@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -10,6 +11,7 @@
 #include <format>
 #include <initializer_list>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -183,6 +185,9 @@ constexpr OptionSet kBuildsAProgram =
                        LyraOption::kSvRoot,
                        LyraOption::kSvLib,
                        LyraOption::kSvLiblist};
+// What a command that acts on the build cache alone acts on.
+constexpr OptionSet kActsOnTheCache = {
+    LyraOption::kColor, LyraOption::kNoColor, LyraOption::kCacheDir};
 
 // Where a command shows what it is doing when nobody said. The error stream
 // carries it, so the answer follows from what else the command's streams are
@@ -199,6 +204,8 @@ enum class Operands : std::uint8_t {
   kDesignSources,
   // Supported libraries, as `cargo update` names packages.
   kLibraries,
+  // How large the cache may grow.
+  kCacheLimit,
   kNone,
 };
 
@@ -319,9 +326,24 @@ constexpr auto kCommands = std::to_array<CommandSpec>(
       .kind = CommandKind::kCacheClear,
       .requires_out = false,
       .status = SaysStatus::kNever,
-      .takes =
-          {LyraOption::kColor, LyraOption::kNoColor, LyraOption::kCacheDir},
+      .takes = kActsOnTheCache,
       .operands = Operands::kNone,
+      .takes_simulation_args = false},
+     {.verb = "cache",
+      .object = "show",
+      .kind = CommandKind::kCacheShow,
+      .requires_out = false,
+      .status = SaysStatus::kNever,
+      .takes = kActsOnTheCache,
+      .operands = Operands::kNone,
+      .takes_simulation_args = false},
+     {.verb = "cache",
+      .object = "limit",
+      .kind = CommandKind::kCacheLimit,
+      .requires_out = false,
+      .status = SaysStatus::kNever,
+      .takes = kActsOnTheCache,
+      .operands = Operands::kCacheLimit,
       .takes_simulation_args = false},
      // Reads the project's declaration and its ports, never the design, and
      // exists to change the lock, which `--locked` forbids.
@@ -733,7 +755,9 @@ void Register(LyraOption option, slang::CommandLine& cmd, CliOptions& opts) {
       cmd.add(
           "--cache-dir", opts.cache_dir,
           "where built programs, compiled units and prepared headers are kept "
-          "for reuse; $XDG_CACHE_HOME/lyra, then ~/.cache/lyra, when not given",
+          "for reuse, where the least recently used are removed past the size "
+          "`lyra cache limit` sets, 10 GiB unless set; $XDG_CACHE_HOME/lyra, "
+          "then ~/.cache/lyra, when not given",
           "<dir>", slang::CommandLineFlags::FilePath);
       return;
     case LyraOption::kRebuild:
@@ -869,6 +893,7 @@ auto ReadsADesign(CommandKind cmd) -> bool {
     case Operands::kDesignSources:
       return true;
     case Operands::kLibraries:
+    case Operands::kCacheLimit:
     case Operands::kNone:
       return false;
   }
@@ -890,6 +915,9 @@ void RegisterOptions(
   switch (FindCommand(*command).operands) {
     case Operands::kLibraries:
       cmd.setPositional(opts.libraries, "libraries");
+      return;
+    case Operands::kCacheLimit:
+      cmd.setPositional(opts.cache_limit, "size");
       return;
     // The front end's own line reads the design's sources.
     case Operands::kDesignSources:
@@ -1056,6 +1084,36 @@ auto StatusLookOf(CommandKind cmd, const CliOptions& opts, bool use_color)
       .display = DisplayOf(cmd, *asked),
       .color = use_color,
       .tells_the_terminal = TerminalShowsProgress()};
+}
+
+auto ParseCacheLimit(std::span<const std::string> words)
+    -> diag::Result<std::uintmax_t> {
+  constexpr std::string_view kForm =
+      "give a whole number followed by MiB, GiB or TiB, such as 50GiB";
+  if (words.size() != 1) {
+    return std::unexpected(
+        diag::Make(
+            diag::DiagCode::kHostInvalidCliArgs, "'cache limit' takes one size")
+            .WithNote("{}", kForm));
+  }
+  static constexpr std::array<std::pair<std::string_view, unsigned>, 3> kUnits =
+      {{{"MiB", 20}, {"GiB", 30}, {"TiB", 40}}};
+  const std::string& word = words.front();
+  const char* const end = std::to_address(word.end());
+  std::uintmax_t count = 0;
+  const auto read = std::from_chars(word.data(), end, count);
+  const auto* const unit = std::ranges::find(
+      kUnits, std::string_view(read.ptr, end),
+      &decltype(kUnits)::value_type::first);
+  if (read.ec != std::errc{} || unit == kUnits.end() || count == 0 ||
+      count > std::numeric_limits<std::uintmax_t>::max() >> unit->second) {
+    return std::unexpected(
+        diag::Make(
+            diag::DiagCode::kHostInvalidCliArgs,
+            "'{}' given to 'cache limit' is not a size", word)
+            .WithNote("{}", kForm));
+  }
+  return count << unit->second;
 }
 
 // How many host compiles this invocation may run at once, resolved to a

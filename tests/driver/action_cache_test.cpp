@@ -3,18 +3,25 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <csignal>
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <future>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <pwd.h>
 #include <string>
+#include <string_view>
+#include <sys/resource.h>
 #include <thread>
 #include <unistd.h>
 #include <utility>
+#include <vector>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diagnostic.hpp"
@@ -113,7 +120,7 @@ TEST(ActionCache, AKeptResultIsFoundOnlyWhileItsOutputIsKept) {
 
   for (const CacheMode taking_nothing :
        {CacheMode::kRebuild, CacheMode::kVerify}) {
-    const ActionCache building_anew(scratch / "store", scratch, taking_nothing);
+    ActionCache building_anew(scratch / "store", scratch, taking_nothing);
     EXPECT_FALSE(building_anew.Find(action).has_value());
   }
 
@@ -194,6 +201,41 @@ void Restore(const char* name, const std::optional<std::string>& value) {
   } else {
     unsetenv(name);
   }
+}
+
+// An action running the host's compiler or linker is another action once a
+// variable that program reads is set, set otherwise, or set to nothing, which
+// GCC tells apart from unset, and the same one whatever else the environment
+// holds.
+TEST(ActionCache, AHostToolIsNamedWithTheEnvironmentItReads) {
+  const auto digest = [] {
+    Action action("compile");
+    action.InputHostTool("compiler", "/usr/bin/env");
+    return action.Digest();
+  };
+  for (const char* const variable :
+       {"CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH",
+        "COMPILER_PATH", "GCC_EXEC_PREFIX", "SOURCE_DATE_EPOCH",
+        "CCC_OVERRIDE_OPTIONS", "LD_RUN_PATH", "GNUTARGET"}) {
+    const std::optional<std::string> before = EnvironmentValue(variable);
+    unsetenv(variable);
+    const auto unset = digest();
+    setenv(variable, "", 1);
+    const auto empty = digest();
+    setenv(variable, "/one", 1);
+    const auto one = digest();
+    setenv(variable, "/other", 1);
+    const auto other = digest();
+    Restore(variable, before);
+    EXPECT_NE(unset, empty) << variable;
+    EXPECT_NE(empty, one) << variable;
+    EXPECT_NE(one, other) << variable;
+  }
+  const auto before = digest();
+  setenv("LYRA_TEST_READ_BY_NO_TOOL", "1", 1);
+  const auto after = digest();
+  unsetenv("LYRA_TEST_READ_BY_NO_TOOL");
+  EXPECT_EQ(before, after);
 }
 
 // The store is the user's: under the cache directory the environment names,
@@ -344,6 +386,328 @@ TEST(ActionCache, AResultTheStoreRefusedIsAnsweredButNotStored) {
   EXPECT_FALSE(cache.Keeps(*refused));
   EXPECT_TRUE(std::filesystem::is_regular_file(refused->path));
   EXPECT_FALSE(cache.Find(Action("refused")).has_value());
+}
+
+// An output whose bytes in the store are no longer those it was kept under --
+// a disk that filled or lost power leaves a file of zeros or a shorter one --
+// is a miss, so the step is performed again, and what it makes replaces the
+// damaged bytes for every build after. A build as though nothing were kept
+// replaces them as well.
+TEST(ActionCache, ADamagedOutputIsMadeAgainAndReplaced) {
+  constexpr std::string_view kMade = "the bytes the step makes";
+  const auto damage = [](const std::filesystem::path& file,
+                         std::string_view bytes) {
+    std::ofstream(file, std::ios::binary) << bytes;
+  };
+  const std::string zeros(kMade.size(), '\0');
+  std::string one_byte(kMade);
+  one_byte.front() = 'T';
+  for (const std::string_view damaged :
+       {std::string_view(zeros), std::string_view(one_byte), std::string_view(),
+        kMade.substr(0, 4)}) {
+    for (const CacheMode mode : {CacheMode::kUse, CacheMode::kRebuild}) {
+      const auto scratch =
+          std::filesystem::path(::testing::TempDir()) / "action_cache_damage";
+      std::filesystem::remove_all(scratch);
+      const auto step = [&](const std::filesystem::path& output) {
+        std::ofstream(output, std::ios::binary) << kMade;
+        return lyra::diag::Result<void>{};
+      };
+      const Action action("make the bytes");
+      const auto kept = ActionCache(scratch / "store", scratch, CacheMode::kUse)
+                            .Execute(action, step);
+      ASSERT_TRUE(kept.has_value()) << kept.error().message;
+      damage(kept->path, damaged);
+
+      ActionCache next(scratch / "store", scratch, mode);
+      EXPECT_FALSE(next.Find(action).has_value());
+      EXPECT_FALSE(next.Content(kept->digest).has_value());
+      const auto made = next.Execute(action, step);
+      ASSERT_TRUE(made.has_value()) << made.error().message;
+      EXPECT_TRUE(made->performed);
+
+      ActionCache after(scratch / "store", scratch, CacheMode::kUse);
+      const auto found = after.Find(action);
+      ASSERT_TRUE(found.has_value()) << "the damaged bytes were not replaced";
+      std::ifstream in(found->path, std::ios::binary);
+      const std::string bytes(std::istreambuf_iterator<char>(in), {});
+      EXPECT_EQ(bytes, kMade);
+    }
+  }
+}
+
+// A build may read an output long after it was handed it, when it links, so
+// what a running build was handed goes on counting as used for as long as the
+// build performs actions, however small the store.
+TEST(ActionCache, WhatARunningBuildWasHandedStaysInUse) {
+  using std::chrono::hours;
+  constexpr std::uintmax_t kOverTheStoresSize = std::uintmax_t{12} << 30;
+  const auto scratch =
+      std::filesystem::path(::testing::TempDir()) / "action_cache_long";
+  std::filesystem::remove_all(scratch);
+  const auto store = scratch / "store";
+  const auto writing = [](std::string bytes) {
+    return [bytes = std::move(bytes)](const std::filesystem::path& output) {
+      std::ofstream(output) << bytes;
+      return lyra::diag::Result<void>{};
+    };
+  };
+  ASSERT_TRUE(ActionCache(store, scratch, CacheMode::kUse)
+                  .Execute(Action("kept earlier"), writing("earlier"))
+                  .has_value());
+
+  ActionCache build(store, scratch, CacheMode::kUse);
+  const auto found = build.Find(Action("kept earlier"));
+  ASSERT_TRUE(found.has_value());
+  const auto made = build.Execute(Action("made now"), writing("now"));
+  ASSERT_TRUE(made.has_value()) << made.error().message;
+
+  // Two hours of that build go by, in which others fill the store.
+  const auto two_hours_ago =
+      std::filesystem::file_time_type::clock::now() - hours{2};
+  const auto filler = store / "cas" / "filler";
+  std::ofstream(filler).flush();
+  std::filesystem::resize_file(filler, kOverTheStoresSize);
+  for (const auto& file :
+       {found->path, made->path, filler, store / "trimmed"}) {
+    std::filesystem::last_write_time(file, two_hours_ago);
+  }
+  ASSERT_TRUE(
+      build.Execute(Action("made later"), writing("later")).has_value());
+  EXPECT_FALSE(std::filesystem::exists(filler)) << "the store was not trimmed";
+  EXPECT_TRUE(std::filesystem::exists(found->path));
+  EXPECT_TRUE(std::filesystem::exists(made->path));
+  std::filesystem::remove_all(scratch);
+}
+
+// Checking an output's bytes takes as long as the output is large, and a trim
+// that runs meanwhile, for another build or for another thread of this one,
+// leaves it: what a build is handed is there.
+TEST(ActionCache, AnOutputStaysWhileItsBytesAreChecked) {
+  constexpr std::uintmax_t kLarge = std::uintmax_t{256} << 20;
+  const auto scratch =
+      std::filesystem::path(::testing::TempDir()) / "action_cache_checked";
+  std::filesystem::remove_all(scratch);
+  const auto store = scratch / "store";
+  const auto large = [](const std::filesystem::path& output) {
+    std::ofstream(output).flush();
+    std::filesystem::resize_file(output, kLarge);
+    return lyra::diag::Result<void>{};
+  };
+  const auto kept = ActionCache(store, scratch, CacheMode::kUse)
+                        .Execute(Action("large"), large);
+  ASSERT_TRUE(kept.has_value()) << kept.error().message;
+  std::filesystem::last_write_time(
+      kept->path,
+      std::filesystem::file_time_type::clock::now() - std::chrono::hours{2});
+
+  auto asked = std::async(std::launch::async, [&] {
+    return ActionCache(store, scratch, CacheMode::kUse).Find(Action("large"));
+  });
+  // The first trims may come before the output is asked for, and take it: it is
+  // then a miss, and nothing was handed over.
+  std::this_thread::sleep_for(std::chrono::milliseconds{20});
+  while (asked.wait_for(std::chrono::seconds{0}) != std::future_status::ready) {
+    ASSERT_TRUE(lyra::driver::LimitStore(store, 1).has_value());
+  }
+  const auto found = asked.get();
+  if (found.has_value()) {
+    EXPECT_TRUE(std::filesystem::exists(found->path));
+  }
+  std::filesystem::remove_all(scratch);
+}
+
+// Trims that run at once remove between them what one would: the least recently
+// used, down to the limit and no further.
+TEST(ActionCache, TrimsAtOnceRemoveWhatOneWould) {
+  constexpr std::uintmax_t kEntrySize = 1000;
+  constexpr std::size_t kEntries = 2000;
+  constexpr std::size_t kThatFit = 1500;
+  const auto store =
+      std::filesystem::path(::testing::TempDir()) / "action_cache_at_once";
+  std::filesystem::remove_all(store);
+  std::filesystem::create_directories(store / "cas");
+  const auto oldest =
+      std::filesystem::file_time_type::clock::now() - std::chrono::hours{24};
+  for (std::size_t i = 0; i < kEntries; ++i) {
+    const auto entry = store / "cas" / std::to_string(i);
+    std::ofstream(entry).flush();
+    std::filesystem::resize_file(entry, kEntrySize);
+    std::filesystem::last_write_time(entry, oldest + std::chrono::seconds{i});
+  }
+  {
+    std::vector<std::jthread> trims;
+    for (int i = 0; i < 8; ++i) {
+      trims.emplace_back([&] {
+        EXPECT_TRUE(
+            lyra::driver::LimitStore(store, kThatFit * kEntrySize).has_value());
+      });
+    }
+  }
+  const auto usage = lyra::driver::UsageOf(store);
+  ASSERT_TRUE(usage.has_value());
+  EXPECT_EQ(usage->size, kThatFit * kEntrySize);
+  EXPECT_FALSE(std::filesystem::exists(store / "cas" / "0"));
+  std::filesystem::remove_all(store);
+}
+
+// A limit the disk has no room to record is refused, and the one set before
+// stays, rather than a file cut short standing for it.
+TEST(ActionCache, ALimitThatCannotBeWrittenIsRefused) {
+  const auto store =
+      std::filesystem::path(::testing::TempDir()) / "action_cache_no_room";
+  std::filesystem::remove_all(store);
+  ASSERT_TRUE(lyra::driver::LimitStore(store, 1000).has_value());
+
+  // A process that may write no byte to a file meets what a full disk answers.
+  rlimit before{};
+  ASSERT_EQ(getrlimit(RLIMIT_FSIZE, &before), 0);
+  const auto signal_before = std::signal(SIGXFSZ, SIG_IGN);
+  const rlimit nothing{.rlim_cur = 0, .rlim_max = before.rlim_max};
+  setrlimit(RLIMIT_FSIZE, &nothing);
+  const auto limited = lyra::driver::LimitStore(store, 2000);
+  setrlimit(RLIMIT_FSIZE, &before);
+  std::signal(SIGXFSZ, signal_before);
+
+  EXPECT_FALSE(limited.has_value());
+  const auto usage = lyra::driver::UsageOf(store);
+  ASSERT_TRUE(usage.has_value());
+  EXPECT_EQ(usage->limit, 1000U);
+  std::filesystem::remove_all(store);
+}
+
+// A copy of what is not there, as where the store dropped a program between its
+// link and its copy, fails rather than leaving the place it was to go to as it
+// was.
+TEST(ActionCache, CopyingAnOutputThatIsGoneFails) {
+  const auto dir =
+      std::filesystem::path(::testing::TempDir()) / "action_cache_copy";
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  EXPECT_FALSE(
+      lyra::driver::CopyOut(dir / "gone", dir / "program").has_value());
+  EXPECT_TRUE(std::filesystem::is_empty(dir));
+}
+
+// Performing an action trims the store unless it was trimmed minutes ago,
+// whether or not the store then takes the result. A trim removes the least
+// recently used entries until the store is within its size, whichever part of
+// the store holds them, and removes nothing from a store within it, however
+// long unused. What a build may still be reading, having used it within the
+// hour, stays even where that leaves the store over its size.
+TEST(ActionCache, ATrimKeepsTheStoreWithinItsSizeAndKeepsWhatIsInUse) {
+  using std::chrono::days;
+  using std::chrono::hours;
+  using std::chrono::minutes;
+  constexpr std::uintmax_t kGiB = std::uintmax_t{1} << 30;
+  struct Entry {
+    std::string path;
+    minutes unused;
+    std::uintmax_t size;
+    bool stays;
+  };
+  struct Position {
+    std::string label;
+    std::optional<minutes> trimmed;
+    std::vector<Entry> entries;
+  };
+  const std::vector<Position> positions = {
+      {.label = "over its size",
+       .trimmed = std::nullopt,
+       .entries =
+           {{.path = "cas/oldest",
+             .unused = hours{5},
+             .size = 3 * kGiB,
+             .stays = false},
+            {.path = "thinlto/older",
+             .unused = hours{4},
+             .size = 3 * kGiB,
+             .stays = false},
+            {.path = "observed/build/newer",
+             .unused = hours{3},
+             .size = 5 * kGiB,
+             .stays = true},
+            {.path = "cas/newest",
+             .unused = minutes{5},
+             .size = 4 * kGiB,
+             .stays = true}}},
+      {.label = "over its size with entries in use",
+       .trimmed = minutes{30},
+       .entries =
+           {{.path = "cas/unused",
+             .unused = hours{2},
+             .size = kGiB,
+             .stays = false},
+            {.path = "cas/in_use",
+             .unused = minutes{50},
+             .size = 6 * kGiB,
+             .stays = true},
+            {.path = "cas/also_in_use",
+             .unused = minutes{5},
+             .size = 6 * kGiB,
+             .stays = true}}},
+      {.label = "within its size",
+       .trimmed = std::nullopt,
+       .entries =
+           {{.path = "cas/long_unused",
+             .unused = days{60},
+             .size = 1,
+             .stays = true},
+            {.path = "cas/kept",
+             .unused = days{4},
+             .size = 9 * kGiB,
+             .stays = true}}},
+      {.label = "trimmed minutes ago",
+       .trimmed = minutes{10},
+       .entries =
+           {{.path = "cas/unused",
+             .unused = days{6},
+             .size = 12 * kGiB,
+             .stays = true}}},
+      // A file where the store keeps its action entries refuses every write
+      // there, as a full disk refuses every write.
+      {.label = "taking no result",
+       .trimmed = std::nullopt,
+       .entries = {
+           {.path = "ac", .unused = minutes{5}, .size = 0, .stays = true},
+           {.path = "cas/unused",
+            .unused = hours{2},
+            .size = 12 * kGiB,
+            .stays = false}}}};
+  for (const Position& position : positions) {
+    const auto scratch =
+        std::filesystem::path(::testing::TempDir()) / "action_cache_trim";
+    std::filesystem::remove_all(scratch);
+    const auto store = scratch / "store";
+    const auto now = std::filesystem::file_time_type::clock::now();
+    // Each file is a hole of its size, which takes no room on the disk.
+    const auto place = [&](const std::filesystem::path& path,
+                           std::uintmax_t size, minutes age) {
+      std::filesystem::create_directories(path.parent_path());
+      std::ofstream(path).flush();
+      std::filesystem::resize_file(path, size);
+      std::filesystem::last_write_time(path, now - age);
+    };
+    for (const Entry& entry : position.entries) {
+      place(store / entry.path, entry.size, entry.unused);
+    }
+    if (position.trimmed) {
+      place(store / "trimmed", 0, *position.trimmed);
+    }
+
+    ActionCache cache(store, scratch, CacheMode::kUse);
+    const auto stored = cache.Execute(
+        Action("stored"), [](const std::filesystem::path& output) {
+          std::ofstream(output) << "the record";
+          return lyra::diag::Result<void>{};
+        });
+    ASSERT_TRUE(stored.has_value()) << stored.error().message;
+    for (const Entry& entry : position.entries) {
+      EXPECT_EQ(std::filesystem::exists(store / entry.path), entry.stays)
+          << position.label << ": " << entry.path;
+    }
+    std::filesystem::remove_all(scratch);
+  }
 }
 
 }  // namespace

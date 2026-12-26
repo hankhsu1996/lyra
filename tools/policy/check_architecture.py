@@ -2138,13 +2138,13 @@ COPIED_INTO_A_PROJECT = (
 NOT_AN_INPUT = (
     "reads what no build makes anything of -- how its own process is "
     "doing, how progress is shown, what a run of the program is handed")
-NO_ACTION_NAMES_IT_YET = (
-    "hands a host tool the whole environment Lyra runs in, which no action "
-    "running one names yet")
+NAMED_WITH_THE_HOST_TOOL = (
+    "hands a host tool the whole environment Lyra runs in, of which every "
+    "action running one names the variables that change what it makes")
 READS_AROUND_THE_RECORDER = {
     ("include/lyra/driver/action_cache.hpp", "ReadFile"): THE_STORE,
     ("src/lyra/driver/action_cache.cpp", "directory_iterator"): THE_STORE,
-    ("src/lyra/driver/action_cache.cpp", "exists"): THE_STORE,
+    ("src/lyra/driver/action_cache.cpp", "file_size"): THE_STORE,
     ("src/lyra/driver/action_cache.cpp", "getFile"): THE_STORE,
     ("src/lyra/driver/action_cache.cpp", "getenv"): THE_STORE,
     ("src/lyra/driver/action_cache.cpp", "getpwuid_r"): THE_STORE,
@@ -2153,8 +2153,6 @@ READS_AROUND_THE_RECORDER = {
     ("src/lyra/driver/action_cache.cpp", "recursive_directory_iterator"):
         THE_STORE,
     ("src/lyra/driver/action_cache.cpp", "status"): THE_STORE,
-    ("src/lyra/backend/llvm/link_time_optimization.cpp", "last_write_time"):
-        THE_STORE,
     ("src/lyra/driver/file_output.cpp", "ifstream"): WRITTEN_BY_THE_BUILD,
     ("src/lyra/driver/file_output.cpp", "ReadFile"): WRITTEN_BY_THE_BUILD,
     ("src/lyra/driver/pch.cpp", "ifstream"): WRITTEN_BY_THE_BUILD,
@@ -2199,7 +2197,7 @@ READS_AROUND_THE_RECORDER = {
         COPIED_INTO_A_PROJECT,
     ("src/lyra/statistics/statistics.cpp", "ifstream"): NOT_AN_INPUT,
     ("src/lyra/cli/commands.cpp", "getenv"): NOT_AN_INPUT,
-    ("src/lyra/driver/subprocess.cpp", "environ"): NO_ACTION_NAMES_IT_YET,
+    ("src/lyra/driver/subprocess.cpp", "environ"): NAMED_WITH_THE_HOST_TOOL,
 }
 
 

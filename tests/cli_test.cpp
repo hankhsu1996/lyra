@@ -5468,6 +5468,9 @@ TEST(LyraCommandLine, ACommandTakesOnlyWhatItActsOn) {
       {.args = {"cache", "clear", "--help"},
        .listed = {"USAGE: lyra cache clear [options]\n", "--cache-dir"},
        .unlisted = {"--top", "--ports"}},
+      {.args = {"cache", "limit", "--help"},
+       .listed = {"USAGE: lyra cache limit [options] size...", "--cache-dir"},
+       .unlisted = {"--top", "--ports"}},
       {.args = {"check", "--help"},
        .listed =
            {"USAGE: lyra check [options] files...", "--top", "--ports",
@@ -5486,6 +5489,7 @@ TEST(LyraCommandLine, ACommandTakesOnlyWhatItActsOn) {
             "./<library name or top> when not given",
             "units to build at once; 1 when not given",
             "$XDG_CACHE_HOME/lyra, then ~/.cache/lyra, when not given",
+            "past the size `lyra cache limit` sets, 10 GiB unless set",
             "or nothing (none); auto when not given",
             "every one runs when not given"}},
       {.args = {"run", "--help"},
@@ -5749,7 +5753,8 @@ constexpr std::size_t kActionsBuildingOneModule = 8;
 // object runs, and the link read. `build` writes the one file it was asked for
 // and `run` writes nothing, and nothing kept can be reached through what a
 // command handed back: clearing the store leaves nothing of what it kept, and
-// both the built program and a later run whole.
+// both the built program and a later run whole. A variable of the environment
+// the host's linker reads is part of what the link read.
 TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -5826,6 +5831,15 @@ TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
       << "the working directory holds the design and the one program built, "
          "and nothing a run wrote";
 
+  const std::size_t before_environment = CachedActions(store);
+  const auto elsewhere = RunShellScript(
+      std::format(
+          "cd '{}' && LIBRARY_PATH=/nonexistent '{}' run {} design.sv",
+          work.string(), lyra.string(), common));
+  ASSERT_THAT(elsewhere, ExitedWithCode(0)) << elsewhere.stderr_text;
+  EXPECT_EQ(CachedActions(store), before_environment + 1)
+      << "looking for libraries elsewhere performed anew other than the link";
+
   std::vector<std::filesystem::path> records;
   for (const auto& entry : std::filesystem::directory_iterator(store / "ac")) {
     records.push_back(entry.path());
@@ -5874,6 +5888,130 @@ TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
   EXPECT_NE(
       into_directory.stderr_text.find("is a directory"), std::string::npos)
       << into_directory.stderr_text;
+}
+
+// Bytes a disk lost under the cache fail no build: whatever a build takes from
+// the cache is made again where its file no longer holds what was kept, and is
+// kept anew, so the build after takes it. A program optimized at the link takes
+// each module's compile from there besides.
+TEST(LyraBuild, ADamagedCacheIsMadeAnew) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  for (const std::string_view how : {"-O0", "-O2 --lto"}) {
+    auto tmp_or = MakeScratchDir();
+    ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+    const auto store = *tmp_or / "store";
+    WriteTrivialSource(*tmp_or / "design.sv");
+    const std::string run = std::format(
+        "run --backend llvm {} --cache-dir '{}' design.sv", how,
+        store.string());
+    const auto first = RunLyraFrom(lyra, *tmp_or, run);
+    ASSERT_THAT(first, ExitedWithCode(0)) << how << first.stderr_text;
+    const std::size_t actions = CachedActions(store);
+
+    for (const auto& entry :
+         std::filesystem::directory_iterator(store / "cas")) {
+      WriteFile(entry.path(), std::string(entry.file_size(), '\0'));
+    }
+    for (const std::string_view build : {"finding it damaged", "after that"}) {
+      const auto ran = RunLyraFrom(lyra, *tmp_or, run);
+      EXPECT_THAT(ran, ExitedWithCode(0))
+          << how << ", " << build << ": " << ran.stderr_text;
+      EXPECT_EQ(ran.stdout_text, first.stdout_text) << how << ", " << build;
+    }
+    EXPECT_EQ(CachedActions(store), actions) << how;
+  }
+}
+
+// What one build of the compiler made is no answer for another, even one
+// embedding the same release of LLVM: each performs every step of its own,
+// each module's compile at the link among them.
+TEST(LyraBuild, AnotherCompilerTakesNothingOfThisOnes) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto store = *tmp_or / "store";
+  WriteTrivialSource(*tmp_or / "design.sv");
+  const auto other = *tmp_or / "lyra";
+  std::filesystem::copy_file(lyra, other);
+
+  // The copy is started under the first one's name, which is what finds the
+  // runtime library shipped beside it.
+  const auto build_with = [&](const std::filesystem::path& compiler) {
+    const auto ran = RunShellScript(
+        std::format(
+            "cd '{}' && exec bash -c 'exec -a \"$0\" \"$@\"' '{}' '{}' run "
+            "--backend llvm -O2 --lto --cache-dir '{}' design.sv",
+            tmp_or->string(), std::filesystem::absolute(lyra).string(),
+            compiler.string(), store.string()));
+    ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stderr_text;
+  };
+  build_with(std::filesystem::absolute(lyra));
+  const std::size_t of_the_first = CachedActions(store);
+  build_with(other);
+  EXPECT_EQ(CachedActions(store), 2 * of_the_first);
+}
+
+// How large the cache may grow is the cache's own to hold, so it is one number
+// for every project using it: `cache limit` sets it and removes at once what is
+// past it, `cache show` says it beside what the cache holds, and clearing the
+// cache leaves it set.
+TEST(LyraCache, ItsLimitIsSetAndShown) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto store = *tmp_or / "store";
+  const auto cache = [&](std::string_view command) {
+    return RunLyraFrom(
+        lyra, *tmp_or,
+        std::format("cache {} --cache-dir '{}'", command, store.string()));
+  };
+  const auto says = [&](std::string_view command, std::string_view expected) {
+    const auto said = cache(command);
+    EXPECT_THAT(said, ExitedWithCode(0)) << command << said.stderr_text;
+    EXPECT_THAT(said.stdout_text, HasSubstr(std::string(expected))) << command;
+  };
+
+  says("show", "holds 0.0 KiB; past 10.0 GiB, ");
+  EXPECT_FALSE(std::filesystem::exists(store))
+      << "asking what a cache holds made it";
+
+  // A hole of that size, which takes no room on the disk.
+  const auto unused = store / "cas" / "unused";
+  std::filesystem::create_directories(unused.parent_path());
+  WriteFile(unused, "");
+  std::filesystem::resize_file(unused, std::uintmax_t{3} << 30);
+  std::filesystem::last_write_time(
+      unused,
+      std::filesystem::file_time_type::clock::now() - std::chrono::hours{3});
+  says("limit 50GiB", "holds 3.0 GiB; past 50.0 GiB, ");
+  says("show", "holds 3.0 GiB; past 50.0 GiB, ");
+  says("limit 1536MiB", "holds 0.0 KiB; past 1.5 GiB, ");
+  EXPECT_FALSE(std::filesystem::exists(unused));
+  says("clear", "cleared 0 cached files");
+  says("show", "; past 1.5 GiB, ");
+
+  for (const std::string_view size :
+       {"5", "5GB", "GiB", "0GiB", "1.5GiB", "5GiB5", "99999999999TiB",
+        "99999999999999999999GiB"}) {
+    const auto refused = cache(std::format("limit {}", size));
+    EXPECT_THAT(refused, ExitedWithCode(Ne(0))) << size;
+    EXPECT_THAT(
+        refused.stderr_text,
+        HasSubstr(
+            std::format(
+                "error: '{}' given to 'cache limit' is not a size", size)));
+  }
+  for (const std::string_view none_or_two : {"limit", "limit 1GiB 2GiB"}) {
+    const auto refused = cache(none_or_two);
+    EXPECT_THAT(refused, ExitedWithCode(Ne(0))) << none_or_two;
+    EXPECT_THAT(
+        refused.stderr_text,
+        HasSubstr("error: 'cache limit' takes one size\n"));
+  }
+  says("show", "; past 1.5 GiB, ");
 }
 
 // A build that found a cache entry it could not use says so -- the inputs it

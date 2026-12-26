@@ -10,6 +10,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -49,10 +50,14 @@ class Action {
       std::string_view label, const stable_hash::Fingerprint& digest);
   void InputFile(std::string_view label, const std::filesystem::path& file);
   // A program named by path, identified by the file it resolves to, when that
-  // file last changed, and how large it is: another installation, and an
-  // upgrade in place of the same one, both change the action.
+  // file last changed, how large it is, and the build id its linker gave it
+  // where it carries one: another installation, and an upgrade in place of the
+  // same one, both change the action.
   void InputExecutable(
       std::string_view label, const std::filesystem::path& exe);
+  // The host's compiler, or the linker it drives: the program, and every
+  // environment variable such a program reads that can change what it makes.
+  void InputHostTool(std::string_view label, const std::filesystem::path& exe);
 
   [[nodiscard]] auto Digest() const -> stable_hash::Fingerprint;
 
@@ -117,23 +122,30 @@ class RecordEncoder : public base::Encoder {
 
 // What a build does with the result an earlier build cached for an action it
 // asks for. It uses it; or it performs the action as though nothing were
-// cached and stores what it made in its place, which repairs an entry suspected
-// of being stale; or it performs the action and stops where what it made is
-// other than what was cached, as Go's build cache does when told to verify and
-// rustc when told to verify the hashes of what it reuses. A step that reads
-// something its action does not name, or makes other bytes from the same
-// inputs, is found that way by the build that meets it rather than by a stale
-// program later.
+// cached and stores what it made in its place, which replaces an entry
+// suspected of being stale; or it performs the action and stops where what it
+// made is other than what was cached, as Go's build cache does when told to
+// verify and rustc when told to verify the hashes of what it reuses. A step
+// that reads something its action does not name, or makes other bytes from the
+// same inputs, is found that way by the build that meets it rather than by a
+// stale program later.
 enum class CacheMode : std::uint8_t { kUse, kRebuild, kVerify };
 
 // The results of every action a build asks for, kept across builds in two
 // stores under one directory, as Bazel's remote execution API and LLVM's CAS
 // keep them: the action cache, from an action's digest to the digest of its
 // output, and the content-addressable storage, from a digest to the bytes it
-// is the digest of. Both are written once and never changed, so nothing one
+// is the digest of. Both are written whole and never changed, so nothing one
 // build does can change what another reads, and identical outputs of different
 // actions are kept once. An action is performed in this build's scratch
 // directory, and what it produced is then copied into the store.
+//
+// An output is handed out only where its bytes still have the digest it is
+// kept under, as Go's build cache checks what it reads: a disk that filled or
+// failed can leave a file of the right name holding other bytes, which is a
+// miss, and what the action then makes replaces them. What a build was handed
+// counts as used for as long as the build performs actions, since it may read
+// an output long after it was found, when it links.
 class ActionCache {
  public:
   ActionCache(
@@ -168,7 +180,7 @@ class ActionCache {
   // output the store no longer keeps, is dropped, so the step that made it is
   // performed again and kept anew.
   template <typename T>
-  auto FindRecord(const Action& action) const -> std::optional<T>;
+  auto FindRecord(const Action& action) -> std::optional<T>;
 
   // Keeps `value` as the record of `action`, for a caller that knows only
   // once the step has run whether what it made is worth keeping. The result
@@ -191,8 +203,8 @@ class ActionCache {
   // that `mismatch_of` finds nothing wrong with, where the build uses the
   // cache; otherwise why none was found: that nothing is kept under `build`,
   // what `mismatch_of` says of the most recently used set, or that the build
-  // does not use the cache. The one found counts as used, so a set no build
-  // has found for a while is trimmed as an unused entry is.
+  // does not use the cache. The one found counts as used, so a trim removes a
+  // set no build has found for a while before it.
   [[nodiscard]] auto FindObservedInputs(
       const Action& build,
       const std::function<std::optional<statistics::MissReason>(
@@ -205,12 +217,11 @@ class ActionCache {
   // once it has run: the caller looks first, performs the step itself on a
   // miss, and keeps what it made through `Execute` only where it succeeded,
   // as Bazel keeps a spawn's outputs only where it exited zero.
-  [[nodiscard]] auto Find(const Action& action) const
-      -> std::optional<ActionResult>;
+  [[nodiscard]] auto Find(const Action& action) -> std::optional<ActionResult>;
 
   // The bytes the store keeps under the digest `digest`, where it still keeps
   // them: an output one kept result names as another's.
-  [[nodiscard]] auto Content(const stable_hash::Fingerprint& digest) const
+  [[nodiscard]] auto Content(const stable_hash::Fingerprint& digest)
       -> std::optional<ActionResult>;
 
   // Whether the store holds `result`, so a later build asking for its action
@@ -223,10 +234,11 @@ class ActionCache {
   // stale.
   void Evict(const ActionResult& result) const;
 
-  // Where a link that optimizes the whole program keeps each module it
+  // Where a host linker that optimizes the whole program keeps each module it
   // compiled, in `layout`, under a key the link derives from everything that
   // compile reads; none for a build that does not use the cache, since the link
-  // would read what its directory holds. Each layout has a directory of its
+  // would read what its directory holds. The linker reads those files itself,
+  // so nothing here checks their bytes. Each layout has a directory of its
   // own, since each tool prunes only its own files. Clearing the store reaches
   // both. A trim reaches LLVM's as it reaches the store's own entries, since
   // those are flat files named by key, and leaves GCC's to GCC, which prunes it
@@ -238,6 +250,18 @@ class ActionCache {
   class Claim;
 
   [[nodiscard]] auto UsesCache() const -> bool;
+
+  // Notes that this build was handed `result`, where the store holds it.
+  auto HandOut(std::optional<ActionResult> result)
+      -> std::optional<ActionResult>;
+
+  // Trims the store where a trim is due, first marking what this build was
+  // handed as used, so neither this trim nor another build's takes it.
+  void MakeRoom();
+
+  // Performs the step and keeps what it produced.
+  auto Perform(const stable_hash::Fingerprint& digest, ActionStep step)
+      -> diag::Result<ActionResult>;
 
   // What another thread of this build settled `digest` at, waiting while it
   // is performing it; or nothing, once this thread has claimed performing it.
@@ -253,6 +277,10 @@ class ActionCache {
   // what it came to once it has come to something.
   std::map<stable_hash::Fingerprint, std::optional<diag::Result<ActionResult>>>
       in_flight_;
+  // The outputs of the store this build was handed, and when they were last
+  // marked used together.
+  std::set<stable_hash::Fingerprint> handed_out_;
+  std::filesystem::file_time_type marked_used_;
 };
 
 // Reads a record the store keeps. An output of the store the record names
@@ -260,7 +288,7 @@ class ActionCache {
 // otherwise, so the record is not taken.
 class RecordDecoder : public base::Decoder {
  public:
-  RecordDecoder(std::string_view bytes, const ActionCache& actions)
+  RecordDecoder(std::string_view bytes, ActionCache& actions)
       : base::Decoder(bytes), actions_(&actions) {
   }
 
@@ -275,7 +303,7 @@ class RecordDecoder : public base::Decoder {
   }
 
  private:
-  const ActionCache* actions_;
+  ActionCache* actions_;
 };
 
 template <typename T, typename Make>
@@ -308,7 +336,7 @@ auto ActionCache::KeepRecord(const Action& action, const T& value)
 }
 
 template <typename T>
-auto ActionCache::FindRecord(const Action& action) const -> std::optional<T> {
+auto ActionCache::FindRecord(const Action& action) -> std::optional<T> {
   const std::optional<ActionResult> record = Find(action);
   if (!record.has_value()) {
     return std::nullopt;
@@ -353,14 +381,36 @@ auto TemporaryBeside(const std::filesystem::path& target)
     -> std::filesystem::path;
 
 // Copies `from` to `to` through a temporary renamed into place, so `to` is
-// never seen half written. Answers false when there is no `from` to copy.
+// never seen half written.
 auto CopyOut(const std::filesystem::path& from, const std::filesystem::path& to)
-    -> diag::Result<bool>;
+    -> diag::Result<void>;
 
 // Removes every entry of the store at `located`, answering how many were
-// removed. A store that is not there holds none, and nothing is made to clear
-// it. Where nothing was located it is refused, as a command that builds is.
+// removed; the size it is allowed stays as it was set. A store that is not
+// there holds none, and nothing is made to clear it. Where nothing was located
+// it is refused, as a command that builds is.
 auto ClearStore(const std::optional<std::filesystem::path>& located)
     -> diag::Result<std::size_t>;
+
+// How many bytes a store holds of what it trims, and how many a trim leaves it.
+// The cache a host tool lays out and prunes itself is in neither.
+struct StoreUsage {
+  std::uintmax_t size;
+  std::uintmax_t limit;
+};
+
+// What the store at `located` holds and may hold. One that is not there holds
+// nothing, and nothing is made to answer. Where nothing was located it is
+// refused, as a command that builds is.
+auto UsageOf(const std::optional<std::filesystem::path>& located)
+    -> diag::Result<StoreUsage>;
+
+// Sets how many bytes a trim leaves the store at `located`, and trims it to
+// that now. The store keeps the number itself, as ccache keeps its size, since
+// every project of the user shares it: a number each project stated would leave
+// the store at the smallest of them.
+auto LimitStore(
+    const std::optional<std::filesystem::path>& located, std::uintmax_t limit)
+    -> diag::Result<void>;
 
 }  // namespace lyra::driver

@@ -48,6 +48,8 @@ enum class CommandKind : std::uint8_t {
   kBuild,
   kRun,
   kCacheClear,
+  kCacheShow,
+  kCacheLimit,
   kUpdate,
 };
 
@@ -115,6 +117,8 @@ struct ParsedArgs {
 struct CliOptions {
   // The supported libraries `update` names, as `cargo update` names packages.
   std::vector<std::string> libraries;
+  // The size `cache limit` is given, as every word given for it.
+  std::vector<std::string> cache_limit;
   std::optional<bool> color;
   std::optional<bool> no_color;
   std::optional<bool> format;
@@ -254,6 +258,11 @@ auto ResolveDesignDeclaration(
 auto ApplyDeclarations(
     const Declarations& declared, slang::driver::Driver& driver,
     source::SpanTableBuilder& numbering) -> diag::Result<void>;
+
+// The number of bytes `words`, what `cache limit` was given, states: one whole
+// number followed by MiB, GiB or TiB.
+auto ParseCacheLimit(std::span<const std::string> words)
+    -> diag::Result<std::uintmax_t>;
 
 // Turns what the parser recorded into the choices the rest of the run needs,
 // applying Lyra's defaults and rejecting a value no command can act on. A

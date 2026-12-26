@@ -62,6 +62,8 @@ lyra emit cpp -o <dir> [files...]     # Write a self-contained C++ project
 lyra build [-o <file>] [files...]     # Build the program; ./<library name or top> by default
 lyra run [files...]                   # Build the program and execute it; writes nothing here
 lyra cache clear                      # Empty the build cache
+lyra cache show                       # Say how much the build cache holds, and its limit
+lyra cache limit <size>               # Set that limit, such as 50GiB
 lyra update [libraries...]            # Move the lock to each named library's latest port, or all
 ```
 

@@ -141,9 +141,9 @@ inline constexpr std::string_view kNoFloatContractionFlag = "-ffp-contract=off";
 // expression (GCC bug 60875).
 inline constexpr std::string_view kOffsetOfAnyClassFlag =
     "-Wno-invalid-offsetof";
-// Whose layout a directory a link keeps its per-module compiles in has: LLVM's
-// ThinLTO cache, which Lyra's own link and a host clang's linker both write
-// under keys carrying the LLVM release, or GCC's incremental one.
+// Whose layout a directory a host link keeps its per-module compiles in has:
+// LLVM's ThinLTO cache, which a host clang's linker writes under keys carrying
+// the LLVM release, or GCC's incremental one.
 enum class LinkTimeCache : std::uint8_t { kLlvm, kGcc };
 
 // What a link is told, followed directly by a directory, to keep what it

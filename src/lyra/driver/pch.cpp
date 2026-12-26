@@ -50,7 +50,7 @@ auto PrepareHeader(
     const PreparedHeaderFlags& accepted, const CodeGenOptions& options)
     -> Action {
   Action action("prepare header");
-  action.InputExecutable("compiler", cxx);
+  action.InputHostTool("compiler", cxx);
   std::error_code ec;
   const auto root = std::filesystem::canonical(include_root, ec);
   action.Input("runtime root", (ec ? include_root : root).string());
@@ -115,7 +115,7 @@ auto AcceptedPreparedHeaderFlags(
     const std::filesystem::path& cxx, ActionCache& actions)
     -> std::optional<PreparedHeaderFlags> {
   Action action("find what the host compiler takes to prepare a header");
-  action.InputExecutable("compiler", cxx);
+  action.InputHostTool("compiler", cxx);
   action.Input("probe", kCxxStandardFlag);
   for (const OptionalFlag& optional : kOptionalFlags) {
     action.Input("flag", optional.flag);

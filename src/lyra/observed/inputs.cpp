@@ -7,6 +7,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -19,6 +20,10 @@
 #include <variant>
 #include <vector>
 
+#include <llvm/ADT/StringExtras.h>
+#include <llvm/Object/BuildID.h>
+#include <llvm/Object/ObjectFile.h>
+#include <llvm/Support/Error.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <slang/text/Glob.h>
 #include <slang/util/OS.h>
@@ -109,6 +114,11 @@ auto VariableAnswer(const std::optional<std::string_view>& value)
     return "unset";
   }
   return std::format("set {}", *value);
+}
+
+auto ValueOf(const char* variable) -> std::optional<std::string> {
+  const char* const value = std::getenv(variable);
+  return value == nullptr ? std::nullopt : std::optional<std::string>(value);
 }
 
 auto ProbeAnswer(std::filesystem::file_type kind) -> std::string {
@@ -216,6 +226,26 @@ auto Search(std::string_view name)
       base::DiagMessage("'{}' is not on PATH", candidate.string()));
 }
 
+// The build id the program at `path` carries, in hexadecimal, or nothing where
+// it carries none: a script, or a program linked without one.
+auto BuildIdOf(const std::filesystem::path& path) -> std::string {
+  const ReadBytes whole = ReadWhole(path);
+  if (whole.error) {
+    return {};
+  }
+  auto object = llvm::object::ObjectFile::createObjectFile(
+      whole.bytes->getMemBufferRef());
+  if (!object) {
+    llvm::consumeError(object.takeError());
+    return {};
+  }
+  return llvm::toHex(llvm::object::getBuildID(object->get()));
+}
+
+// Which program lies at `path`: the file it resolves to, when that file last
+// changed, how large it is, and its build id, which tells apart two versions a
+// package gave one date. The build id is read once for each file so named,
+// since a build asks this of its compiler for every action.
 auto IdentityOf(const std::filesystem::path& path) -> std::string {
   std::error_code resolve_ec;
   const std::filesystem::path resolved =
@@ -225,10 +255,18 @@ auto IdentityOf(const std::filesystem::path& path) -> std::string {
   std::error_code read_ec;
   const std::filesystem::directory_entry file(
       resolve_ec ? path : resolved, read_ec);
-  return std::format(
+  const std::string found = std::format(
       "{}\n{}\n{}", file.path().string(),
       file.last_write_time(read_ec).time_since_epoch().count(),
       file.file_size(read_ec));
+  static std::mutex mutex;
+  static std::map<std::string, std::string> build_ids;
+  const std::scoped_lock lock(mutex);
+  const auto [at, first] = build_ids.try_emplace(found);
+  if (first) {
+    at->second = BuildIdOf(file.path());
+  }
+  return std::format("{}\n{}", found, at->second);
 }
 
 // The path a question is about, for telling a question about the build's own
@@ -437,10 +475,7 @@ auto AnswerNow(const Input& input) -> std::string {
             return ExpansionAnswer(matches, ec);
           },
           [](const EnvironmentRead& variable) {
-            const char* value = std::getenv(variable.name.c_str());
-            return VariableAnswer(
-                value == nullptr ? std::nullopt
-                                 : std::optional<std::string_view>(value));
+            return VariableAnswer(ValueOf(variable.name.c_str()));
           },
           [](const PathProbe& probe) {
             std::error_code ec;
@@ -702,6 +737,12 @@ auto DigestFile(const std::filesystem::path& path)
       stable_hash::FingerprintOfText(whole.Contents());
   Observe(FileContentRead{.path = path}, DigestAnswer(digest));
   return digest;
+}
+
+auto ReadVariable(const char* name) -> std::optional<std::string> {
+  std::optional<std::string> value = ValueOf(name);
+  Observe(EnvironmentRead{.name = name}, VariableAnswer(value));
+  return value;
 }
 
 auto IdentifyExecutable(const std::filesystem::path& path) -> std::string {

@@ -327,12 +327,13 @@ so `--assertions` takes a named value, and `--coalesce-comb-updates` and `--sing
 
 **A command's command line holds what the command acts on, and nothing else.** A command reading a
 design is read on the front end's command line, which holds the front end's options and takes the
-design's source files, beside the options of Lyra's that command acts on. `update` and `cache clear`
-read no design, so each has a line of its own holding only Lyra's options it acts on and, for
-`update`, the libraries it names, anywhere on the line. Any other option or word is refused by the
-parser, as one no part of the tool defines is, so a path it names is never read, and what is refused
-depends on the command alone, as Cargo's subcommands each declare their own arguments.
-`lyra <command> --help` lists what that command's line holds, and `lyra --help` every option.
+design's source files, beside the options of Lyra's that command acts on. `update` and the `cache`
+commands read no design, so each has a line of its own holding only Lyra's options it acts on and,
+for `update`, the libraries it names, or for `cache limit`, the size, anywhere on the line. Any
+other option or word is refused by the parser, as one no part of the tool defines is, so a path it
+names is never read, and what is refused depends on the command alone, as Cargo's subcommands each
+declare their own arguments. `lyra <command> --help` lists what that command's line holds, and
+`lyra --help` every option.
 
 The merge of Lyra's own fields is per field, over parsed values. A command reading a design reads
 Lyra's options on the front end's command line, where a single-valued option keeps the first value

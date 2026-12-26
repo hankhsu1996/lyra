@@ -629,7 +629,7 @@ auto CompileFile(
     action.InputFile("content", dir / included);
   }
   action.InputDigest("prelude inputs", prelude_inputs);
-  action.InputExecutable("compiler", cxx);
+  action.InputHostTool("compiler", cxx);
   for (const std::string& flag : flags) {
     action.Input("flag", flag);
   }
@@ -1182,7 +1182,7 @@ auto LinkFlagsFor(
 auto AcceptedLinkTimeForm(const HostBuild& host, ActionCache& actions)
     -> std::optional<LinkTimeForm> {
   Action action("find how the host compiler optimizes at the link");
-  action.InputExecutable("compiler", host.cxx);
+  action.InputHostTool("compiler", host.cxx);
   action.Input("probe", kLinkTimeProbe);
   for (const LinkTimeForm& form : kLinkTimeForms) {
     action.Input("compile", form.compile);
@@ -1274,7 +1274,7 @@ auto CompileRuntimeSources(
         action.Input(
             "source", source.lexically_relative(runtime.sources_root).string());
         action.InputDigest("source tree", tree);
-        action.InputExecutable("compiler", host.cxx);
+        action.InputHostTool("compiler", host.cxx);
         for (const std::string& flag : flags) {
           action.Input("flag", flag);
         }

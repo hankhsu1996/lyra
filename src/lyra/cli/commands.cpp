@@ -545,7 +545,7 @@ auto LinkRecipe(
   for (const std::string& flag : runtime.flags) {
     action.Input("runtime flag", flag);
   }
-  action.InputExecutable("linker", host.cxx);
+  action.InputHostTool("linker", host.cxx);
   AddForeignInputs(action, foreign);
   std::ranges::move(
       driver::DpiLinkArguments(foreign), std::back_inserter(linked));
@@ -643,7 +643,7 @@ auto LinkTimeOptimizedCppRecipe(
     action.InputDigest("runtime object", object.digest);
     linked.push_back(object.path.string());
   }
-  action.InputExecutable("linker", host.cxx);
+  action.InputHostTool("linker", host.cxx);
   action.Input("flag", form.compile);
   action.Input("level", driver::OptimizationFlag(host.code_gen.optimization));
   AddForeignInputs(action, foreign);
@@ -736,6 +736,51 @@ auto CppProgramRecipe(
   return *std::move(recipe);
 }
 
+// The objects links that optimize a whole program keep, each the output of an
+// action of its own, so they are checked, trimmed and replaced as every output
+// of a build is. The key states what a compile reads but not which build of
+// `compiler` performs it, so the action names that beside it.
+auto LinkTimeObjects(
+    driver::ActionCache& actions, const std::filesystem::path& compiler)
+    -> backend::llvm_backend::ObjectCache {
+  const auto action_of = [compiler](std::string_view key) {
+    driver::Action action("optimize a module at the link");
+    action.InputExecutable("code generator", compiler);
+    action.Input("key", key);
+    return action;
+  };
+  return {
+      .find = [&actions, action_of](std::string_view key)
+          -> std::optional<std::filesystem::path> {
+        std::optional<driver::ActionResult> found =
+            actions.Find(action_of(key));
+        if (!found) {
+          return std::nullopt;
+        }
+        return std::move(found->path);
+      },
+      .keep = [&actions, action_of](
+                  std::string_view key, const std::filesystem::path& made)
+          -> diag::Result<std::filesystem::path> {
+        auto kept = actions.Execute(
+            action_of(key),
+            [&](const std::filesystem::path& output) -> diag::Result<void> {
+              std::error_code ec;
+              std::filesystem::rename(made, output, ec);
+              if (ec) {
+                return diag::Fail(
+                    diag::DiagCode::kHostIoError, "cannot write '{}' ({})",
+                    output.string(), ec.message());
+              }
+              return {};
+            });
+        if (!kept) {
+          return std::unexpected(std::move(kept.error()));
+        }
+        return std::move(kept->path);
+      }};
+}
+
 // The execution backend's program where the build optimizes at the link: the
 // design's modules and the runtime's bitcode optimized as one program at the
 // build's level, then linked by the host with the foreign code and whatever
@@ -746,7 +791,7 @@ auto LinkTimeOptimizedLlvmRecipe(
     const CommandContext& ctx, std::span<const driver::ActionResult> modules,
     std::span<const driver::DpiLinked> foreign,
     const driver::RuntimeLocation& runtime, const driver::HostBuild& host,
-    const driver::ActionCache& actions) -> ProgramRecipe {
+    driver::ActionCache& actions) -> ProgramRecipe {
   driver::Action action("link, optimizing the whole program");
   std::vector<std::filesystem::path> module_paths;
   module_paths.reserve(modules.size());
@@ -764,15 +809,14 @@ auto LinkTimeOptimizedLlvmRecipe(
   for (const std::string& flag : linked_runtime.flags) {
     action.Input("runtime flag", flag);
   }
-  action.InputExecutable("linker", host.cxx);
-  action.InputExecutable("code generator", ThisCompiler(ctx.program_path));
+  action.InputHostTool("linker", host.cxx);
+  const std::filesystem::path compiler = ThisCompiler(ctx.program_path);
+  action.InputExecutable("code generator", compiler);
   action.Input("level", driver::OptimizationFlag(host.code_gen.optimization));
   AddForeignInputs(action, foreign);
   std::vector<std::filesystem::path> foreign_files = ForeignFiles(foreign);
   std::vector<std::string> foreign_arguments =
       driver::DpiLinkArguments(foreign);
-  std::optional<std::filesystem::path> cache =
-      actions.LinkTimeCacheDir(driver::LinkTimeCache::kLlvm);
   return ProgramRecipe{
       .action = std::move(action),
       .build = [module_paths = std::move(module_paths),
@@ -781,7 +825,8 @@ auto LinkTimeOptimizedLlvmRecipe(
                 linked_runtime = std::move(linked_runtime), cxx = host.cxx,
                 level = program::LlvmLevelOf(host.code_gen.optimization),
                 width = host.compile_width,
-                cache = std::move(cache)](const std::filesystem::path& program)
+                cache = LinkTimeObjects(actions, compiler)](
+                   const std::filesystem::path& program)
           -> std::expected<void, driver::LinkFailure> {
         std::filesystem::path dir = program;
         dir += ".objects";
@@ -865,7 +910,7 @@ auto LlvmProgramObjects(
 auto LlvmProgramRecipe(
     const CommandContext& ctx, const program::ProgramObjects& design,
     const driver::HostBuild& host, const driver::RuntimeLocation& runtime,
-    const std::filesystem::path& scratch, const driver::ActionCache& actions)
+    const std::filesystem::path& scratch, driver::ActionCache& actions)
     -> std::optional<ProgramRecipe> {
   auto foreign =
       BuildDpiLink(ctx, design.dpi_fragments, runtime, host, scratch);
@@ -1407,7 +1452,7 @@ auto DesignReadAction(
 // miss: a set that holds naming a read the store no longer holds whole is a
 // corrupted entry.
 auto FindDesignRead(
-    const driver::ActionCache& actions, const driver::Action& name,
+    driver::ActionCache& actions, const driver::Action& name,
     const observed::Inputs& asked) -> std::optional<DesignRead> {
   observed::CurrentAnswers now(asked);
   const std::expected<std::string, statistics::MissReason> observed_inputs =
@@ -1722,9 +1767,11 @@ auto RunEmitCommand(const Invocation& invocation) -> int {
   return RunOnRequest(invocation, *request, RunEmitCpp);
 }
 
-// Empties the store. It consults no design and never reaches the compiler, so
-// no declaration anywhere on the machine can be read by it or stop it.
-auto RunCacheClear(const Invocation& invocation) -> int {
+// Runs a command that acts on the store alone, `act`, and prints the line it
+// answers with. It consults no design and never reaches the compiler, so no
+// declaration anywhere on the machine can be read by it or stop it.
+template <typename Act>
+auto RunOnStore(const Invocation& invocation, Act act) -> int {
   const Reporter& report = *invocation.report;
   auto parsed = ResolveCliOptions(
       *invocation.options, nullptr, std::string_view{}, invocation.command,
@@ -1733,15 +1780,61 @@ auto RunCacheClear(const Invocation& invocation) -> int {
     report(parsed.error());
     return 1;
   }
-  const auto cleared = driver::ClearStore(parsed->store);
-  if (!cleared) {
-    report(cleared.error());
+  const diag::Result<std::string> said = act(parsed->store);
+  if (!said) {
+    report(said.error());
     return 1;
   }
-  fmt::print(
-      "cleared {} cached file{} from {}\n", *cleared, *cleared == 1 ? "" : "s",
-      parsed->store->string());
+  fmt::print("{}\n", *said);
   return 0;
+}
+
+auto RunCacheClear(const std::optional<std::filesystem::path>& store)
+    -> diag::Result<std::string> {
+  return driver::ClearStore(store).transform([&](std::size_t cleared) {
+    return std::format(
+        "cleared {} cached file{} from {}", cleared, cleared == 1 ? "" : "s",
+        store->string());
+  });
+}
+
+// `bytes` in the largest unit it holds one of, to one decimal place.
+auto ShownSize(std::uintmax_t bytes) -> std::string {
+  constexpr double kStep = 1024;
+  auto size = static_cast<double>(bytes);
+  std::string_view shown = "KiB";
+  size /= kStep;
+  for (const std::string_view unit : {"MiB", "GiB", "TiB"}) {
+    if (size < kStep) {
+      break;
+    }
+    size /= kStep;
+    shown = unit;
+  }
+  return std::format("{:.1f} {}", size, shown);
+}
+
+auto RunCacheShow(const std::optional<std::filesystem::path>& store)
+    -> diag::Result<std::string> {
+  return driver::UsageOf(store).transform([&](const driver::StoreUsage& usage) {
+    return std::format(
+        "{} holds {}; past {}, what is least recently used is removed once "
+        "unused for an hour",
+        store->string(), ShownSize(usage.size), ShownSize(usage.limit));
+  });
+}
+
+auto RunCacheLimit(
+    const std::optional<std::filesystem::path>& store,
+    std::span<const std::string> operands) -> diag::Result<std::string> {
+  const diag::Result<std::uintmax_t> limit = ParseCacheLimit(operands);
+  if (!limit) {
+    return std::unexpected(limit.error());
+  }
+  if (auto limited = driver::LimitStore(store, *limit); !limited) {
+    return std::unexpected(std::move(limited.error()));
+  }
+  return RunCacheShow(store);
 }
 
 // Moves the project's lock to the latest port of each release the libraries
@@ -1828,7 +1921,14 @@ auto RunCommand(const Invocation& invocation) -> int {
     case CommandKind::kRun:
       return RunRunCommand(invocation);
     case CommandKind::kCacheClear:
-      return RunCacheClear(invocation);
+      return RunOnStore(invocation, RunCacheClear);
+    case CommandKind::kCacheShow:
+      return RunOnStore(invocation, RunCacheShow);
+    case CommandKind::kCacheLimit:
+      return RunOnStore(
+          invocation, [&](const std::optional<std::filesystem::path>& store) {
+            return RunCacheLimit(store, invocation.options->cache_limit);
+          });
     case CommandKind::kUpdate:
       return RunUpdate(invocation);
   }

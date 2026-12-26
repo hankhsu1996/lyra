@@ -1,6 +1,9 @@
 #include "lyra/observed/inputs.hpp"
 
 #include <array>
+#include <bit>
+#include <cstddef>
+#include <elf.h>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -77,6 +80,92 @@ TEST(ObservedInputs, KeptInputsNameTheFirstQuestionAnsweredOtherwise) {
       answers.MismatchOf("not a set of inputs");
   ASSERT_TRUE(unreadable.has_value());
   EXPECT_TRUE(std::holds_alternative<CorruptedCacheEntry>(*unreadable));
+}
+
+template <typename Record>
+void Append(std::string& bytes, const Record& record) {
+  const auto raw = std::bit_cast<std::array<char, sizeof(Record)>>(record);
+  bytes.append(raw.data(), raw.size());
+}
+
+// A program's file as far as its headers go, carrying `build_id` in the note a
+// linker writes it in.
+auto ProgramCarrying(const std::array<char, 8>& build_id) -> std::string {
+  constexpr std::array<char, 4> kOwner{'G', 'N', 'U', '\0'};
+  const Elf64_Nhdr note{
+      .n_namesz = kOwner.size(),
+      .n_descsz = build_id.size(),
+      .n_type = NT_GNU_BUILD_ID};
+  constexpr std::size_t kNoteAt = sizeof(Elf64_Ehdr) + sizeof(Elf64_Phdr);
+  constexpr std::size_t kNoteSize = sizeof(note) + kOwner.size() + 8;
+  std::string bytes;
+  Append(
+      bytes, Elf64_Ehdr{
+                 .e_ident =
+                     {ELFMAG0, ELFMAG1, ELFMAG2, ELFMAG3, ELFCLASS64,
+                      ELFDATA2LSB, EV_CURRENT},
+                 .e_type = ET_EXEC,
+                 .e_machine = EM_X86_64,
+                 .e_version = EV_CURRENT,
+                 .e_entry = 0,
+                 .e_phoff = sizeof(Elf64_Ehdr),
+                 .e_shoff = 0,
+                 .e_flags = 0,
+                 .e_ehsize = sizeof(Elf64_Ehdr),
+                 .e_phentsize = sizeof(Elf64_Phdr),
+                 .e_phnum = 1,
+                 .e_shentsize = 0,
+                 .e_shnum = 0,
+                 .e_shstrndx = 0});
+  Append(
+      bytes, Elf64_Phdr{
+                 .p_type = PT_NOTE,
+                 .p_flags = PF_R,
+                 .p_offset = kNoteAt,
+                 .p_vaddr = 0,
+                 .p_paddr = 0,
+                 .p_filesz = kNoteSize,
+                 .p_memsz = kNoteSize,
+                 .p_align = 4});
+  Append(bytes, note);
+  Append(bytes, kOwner);
+  Append(bytes, build_id);
+  return bytes;
+}
+
+// Two versions of a program a package installed at one path, with one date and
+// of one size, are two programs, told apart by the build id each carries. A
+// file carrying none, or no program at all, is named without one.
+TEST(ObservedInputs, AProgramIsNamedByItsBuildId) {
+  const auto dir =
+      std::filesystem::path(::testing::TempDir()) / "observed_build_id";
+  std::filesystem::create_directories(dir);
+  const auto date = std::filesystem::file_time_type::clock::now();
+  const auto identity_of = [&](const std::filesystem::path& path,
+                               const std::string& bytes) {
+    std::ofstream(path, std::ios::binary) << bytes;
+    std::filesystem::last_write_time(path, date);
+    return lyra::observed::IdentifyExecutable(path);
+  };
+  const std::string one =
+      ProgramCarrying({'v', 'e', 'r', 's', 'i', 'o', 'n', '1'});
+  const std::string two =
+      ProgramCarrying({'v', 'e', 'r', 's', 'i', 'o', 'n', '2'});
+  ASSERT_EQ(one.size(), two.size());
+  // The identity but for the path, which has to differ here because one
+  // process reads a file's build id once.
+  const auto after_path = [](const std::string& identity) {
+    return identity.substr(identity.find('\n'));
+  };
+  EXPECT_NE(
+      after_path(identity_of(dir / "one", one)),
+      after_path(identity_of(dir / "two", two)));
+  EXPECT_EQ(
+      after_path(identity_of(dir / "one_again", one)),
+      after_path(identity_of(dir / "one_elsewhere", one)));
+  EXPECT_EQ(
+      after_path(identity_of(dir / "script", "#!/bin/sh\n")),
+      after_path(identity_of(dir / "other_script", "#!/bin/sh\n")));
 }
 
 }  // namespace

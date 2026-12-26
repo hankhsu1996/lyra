@@ -160,10 +160,16 @@ of the compile.
 14. **An entry never changes, and the store is shared.** One store per user serves every checkout
     and every configuration of every design, so two that agree share an entry and two that differ
     get different ones, and nothing one does can change what another reads. An entry is written
-    under a temporary name and renamed into place, an entry that vanishes between being found and
-    being read is a miss, and a command hands back a private copy of a program rather than a link
-    into the store -- so clearing or trimming the store fails no build and breaks no program already
-    handed out.
+    under a temporary name and renamed into place, an entry gone when a build looks for it is a
+    miss, and a command hands back a private copy of a program rather than a link into the store --
+    so clearing or trimming the store breaks no program already handed out.
+15. **The store takes a bounded amount of the disk.** What builds keep is bounded in size and not in
+    age, since how much they write in a day has no bound -- each small program run once leaves a
+    whole linked program behind -- and an old entry within the bound costs nobody anything. What
+    goes first is what was used least recently. What was used recently stays even where that leaves
+    the store over its size, because a running build links from the store what it found or stored
+    there earlier, and the link fails where that is gone. A cache a host tool lays out and prunes
+    itself is outside the bound.
 
 ## Boundary to Adjacent Layers
 
@@ -338,32 +344,58 @@ finds the user's store. Finding it creates nothing, so a command that keeps noth
 A command that builds opens the store before it reads the design, and refuses where none is found or
 the one found cannot be made or written in, as Go's build cache, ccache and rustc's incremental
 directory refuse: a build that kept nothing would compile everything again on every run, with
-nothing it printed to say why. A build removes entries unused for five days, at most once a day, as
-Go's cache does. The inputs each build observed are kept under the build's first name, several sets
-to a name, and tried most recently used first, so going back to an earlier state of the sources hits
-what was cached for it; they are trimmed with the other entries, and a name with none left under it
-goes with them. A run's `--stats-file` says under `design_cache` whether the build hit, and where it
-missed, why, in the reasons Bazel's action cache counts a miss by: nothing was cached under its
-first name, a question of the most recently used set cached there answers otherwise now (which one
-is named), what was cached does not read back whole, or the build was told not to use the cache. A
-build that missed also says whether it stored what it read, and where it did not, why, as ccache
-counts a result it did not store: the build failed, an input changed while it was read (which one is
-named), or the store would not take it. A result is stored only once the store holds both its bytes
-and the entry naming them, so the inputs a build observed never name a read the next build cannot
-find, and a set of inputs is filed under the digest of its own text, so one that no longer reads
-back is written again by the next build that observes it. The bytes of a cached output are trusted
-by their name and not checked against it. `--rebuild` builds as though the store were empty and
-writes what it built over what was cached for the same build, which repairs an entry suspected of
-being stale; `lyra cache clear` empties the store. `--verify-cache` builds as though the store were
-empty too, and stops at the first step whose output is other than what was cached for it, as Go's
-build cache does under `GODEBUG=gocacheverify=1` and rustc under `-Z incremental-verify-ich`: a step
-that reads something its action does not name, or makes other bytes from the same inputs, then fails
-the build that meets it rather than handing a stale program to a later one, and the tests of what a
-build caches run it after each build that hits. A read of a file, a directory or the environment
-around the recorder is refused by `tools/policy/check_architecture.py` unless it is listed there
-with why nothing cached depends on it, as rustc lints a query that reads untracked state. The host
-compiler's own system -- its standard library and C runtime -- is stood in for by the compiler's
-identity, the file its path resolves to with its modification time and size, which is the trade
-ccache makes by default; Lyra's own build is part of the name of an object Lyra's code generator
-compiled. The environment a host tool runs in -- a variable the host compiler or linker reads, such
-as `CPATH` or `LIBRARY_PATH` -- is not yet an input of the action running it.
+nothing it printed to say why. A build trims the store before it performs an action, so one that
+filled the disk makes room again, and at most once every 20 minutes: it removes the least recently
+used entries until the store is within its limit, as Bazel collects its disk cache, and nothing from
+a store within it, however long unused, as ccache and sccache do. The limit is 10 GiB, sccache's
+default, until `lyra cache limit <size>` sets another, which the store holds itself, as ccache's
+does, since every project of the user shares the store: a limit each project stated would leave it
+at the smallest. `lyra cache show` says how much of what the limit bounds the store holds. An entry
+used within the last hour stays, so the store is over its limit by what the last hour used and what
+is written before the next trim. A build marks what it was handed as used again while it performs
+actions, at most every 20 minutes, as Go's build cache refreshes the files a long command is using,
+so a build of any length keeps what it has yet to link; one step longer than an hour marks nothing
+while it runs. A build running while `lyra cache clear` empties the store can still lose an object.
+GCC's link-time cache is GCC's to prune, so it is neither trimmed nor counted.
+
+An output is taken only where its bytes still have the digest it is kept under, as Go's build cache
+and ccache check what they read: a disk that filled or lost power leaves a file of the right name
+holding other bytes. Such an output is a miss, and what the action makes then replaces it. An output
+is marked used before its bytes are read, since reading a large one takes long enough for a trim to
+remove it. The modules Lyra's own link-time optimization compiled are outputs of actions like any
+other, each named by this compiler and the key LLVM derives from the module, what it imports and how
+it is compiled. A host compiler's link, on the C++ path, keeps its modules in a directory the host
+linker reads and writes itself, so nothing here can check them, and they count as used when they
+were written, since that linker marks a use only in the access time; `--rebuild` links without them
+and `lyra cache clear` removes them. The inputs each build observed are kept under the build's first
+name, several sets to a name, and tried most recently used first, so going back to an earlier state
+of the sources hits what was cached for it; they are trimmed with the other entries, and a name with
+none left under it goes with them. A run's `--stats-file` says under `design_cache` whether the
+build hit, and where it missed, why, in the reasons Bazel's action cache counts a miss by: nothing
+was cached under its first name, a question of the most recently used set cached there answers
+otherwise now (which one is named), what was cached does not read back whole, or the build was told
+not to use the cache. A build that missed also says whether it stored what it read, and where it did
+not, why, as ccache counts a result it did not store: the build failed, an input changed while it
+was read (which one is named), or the store would not take it. A result is stored only once the
+store holds both its bytes and the entry naming them, so the inputs a build observed never name a
+read the next build cannot find, and a set of inputs is filed under the digest of its own text, so
+one that no longer reads back is written again by the next build that observes it. `--rebuild`
+builds as though the store were empty and writes what it built over what was cached for the same
+build, which replaces an entry suspected of being stale; `lyra cache clear` empties the store and
+leaves its limit. `--verify-cache` builds as though the store were empty too, and stops at the first
+step whose output is other than what was cached for it, as Go's build cache does under
+`GODEBUG=gocacheverify=1` and rustc under `-Z incremental-verify-ich`: a step that reads something
+its action does not name, or makes other bytes from the same inputs, then fails the build that meets
+it rather than handing a stale program to a later one, and the tests of what a build caches run it
+after each build that hits. A read of a file, a directory or the environment around the recorder is
+refused by `tools/policy/check_architecture.py` unless it is listed there with why nothing cached
+depends on it, as rustc lints a query that reads untracked state. The host compiler's own system --
+its standard library, its C runtime, and the assembler and linker it finds -- is stood in for by the
+compiler's identity, the file its path resolves to with its modification time and size, which is the
+trade ccache makes by default, and the build id its linker wrote into it, which tells apart two
+versions a package gave one date; Lyra's own build is named the same way, and is part of the name of
+an object Lyra's code generator compiled. An action running a host tool also names each variable of
+the environment that a host compiler or the linker it drives reads and that can change what it
+makes, such as `CPATH` or `LIBRARY_PATH`, as ccache names them. A variable that changes only
+messages, where temporary files go or whether a link succeeds is not named, so setting one compiles
+nothing again.
