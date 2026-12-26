@@ -568,6 +568,15 @@ a library.
   let go past a bound on what is kept. Candidates asked about together, the items of a distribution
   say, are first tried over whole values, a few numbers each, and those that does not settle are
   asked of one satisfiability solver, told the conditions once.
+- **A division costs what its divisor can be.** Where a divisor has at most one bit set whatever is
+  chosen, by its own text or because a condition of the same question lists what it may be, the
+  remainder is the dividend's bits below that bit and the quotient those from it up, and a question
+  is restated so once, before any way of answering it (as LLVM does with a divisor it proves to be a
+  power of two, from its operands or from a condition that dominates it). LLVM may leave a zero
+  divisor out, where dividing by zero has no behaviour; here it gives zero, so the restatement asks
+  for it. A condition that tells what a value may be stays as written, since restated by what it
+  tells it would tell less. The text of a constraint is never restated so, because which variables
+  it reads is a question about that text (LRM 18.5.12).
 - **A uniform draw is a count followed down.** A group is drawn set by set where orderings name some
   of it (below), and every set uniformly among the values the rest can complete (LRM 18.5.9), so
   what is counted is always the values some variables take together, the others needing only to

@@ -16,6 +16,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/constraint_bits.hpp"
 #include "lyra/runtime/constraint_circuit.hpp"
+#include "lyra/runtime/constraint_division.hpp"
 #include "lyra/runtime/constraint_sat.hpp"
 #include "lyra/runtime/constraint_term.hpp"
 #include "lyra/runtime/counted_solutions.hpp"
@@ -242,9 +243,13 @@ struct QuestionInBits {
   }
 };
 
-// The answer to `question`, which follows from its text alone, and so does what
+// The answer to `asked`, which follows from its text alone, and so does what
 // working it out spends of `work`.
-auto ComputeAnswer(const Question& question, RandomizeWork& work) -> Answer {
+auto ComputeAnswer(const Question& asked, RandomizeWork& work) -> Answer {
+  const Question question{
+      .text = DivisionsSimplified(asked.text, asked.conditions, work),
+      .conditions = asked.conditions,
+      .ask = asked.ask};
   return std::visit(
       Overloaded{
           [&](const AskDistribution& of) -> Answer {
