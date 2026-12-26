@@ -88,16 +88,20 @@ void Append(std::string& bytes, const Record& record) {
   bytes.append(raw.data(), raw.size());
 }
 
+constexpr std::size_t kBuildIdSize = 8;
+
 // A program's file as far as its headers go, carrying `build_id` in the note a
 // linker writes it in.
-auto ProgramCarrying(const std::array<char, 8>& build_id) -> std::string {
+auto ProgramCarrying(const std::array<char, kBuildIdSize>& build_id)
+    -> std::string {
   constexpr std::array<char, 4> kOwner{'G', 'N', 'U', '\0'};
-  const Elf64_Nhdr note{
+  constexpr Elf64_Nhdr kNote{
       .n_namesz = kOwner.size(),
-      .n_descsz = build_id.size(),
+      .n_descsz = kBuildIdSize,
       .n_type = NT_GNU_BUILD_ID};
   constexpr std::size_t kNoteAt = sizeof(Elf64_Ehdr) + sizeof(Elf64_Phdr);
-  constexpr std::size_t kNoteSize = sizeof(note) + kOwner.size() + 8;
+  constexpr std::size_t kNoteSize =
+      sizeof(kNote) + kOwner.size() + kBuildIdSize;
   std::string bytes;
   Append(
       bytes, Elf64_Ehdr{
@@ -127,7 +131,7 @@ auto ProgramCarrying(const std::array<char, 8>& build_id) -> std::string {
                  .p_filesz = kNoteSize,
                  .p_memsz = kNoteSize,
                  .p_align = 4});
-  Append(bytes, note);
+  Append(bytes, kNote);
   Append(bytes, kOwner);
   Append(bytes, build_id);
   return bytes;
