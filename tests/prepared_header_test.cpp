@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "lyra/driver/action_cache.hpp"
@@ -144,7 +145,12 @@ TEST_P(PreparedHeader, IsNamedByEveryFileItReads) {
     args.insert(args.end(), offered.flags.begin(), offered.flags.end());
     args.insert(
         args.end(), {"-c", unit.string(), "-o", (project / "unit.o").string()});
-    auto compiled = lyra::driver::RunProcessCaptured(Cxx(), args);
+    auto compiled = lyra::driver::RunProcessCaptured(
+        lyra::driver::ProcessRequest{
+            .exe = Cxx(),
+            .args = std::move(args),
+            .environment = {},
+            .working_directory = build_dir});
     ASSERT_TRUE(compiled) << compiled.error().Text();
     EXPECT_EQ(compiled->exit_code, 0) << compiled->stderr_text;
   };

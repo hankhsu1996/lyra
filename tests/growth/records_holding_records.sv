@@ -4,9 +4,11 @@
 // reads, writes, forces and releases (LRM 37.17, 38.15, 38.34), and what lets
 // it is code for each structure, never for each part. The C++ path writes each
 // structure the design names a file of its own.
+// A unit reaching a structure of another unit's declares each of its methods by
+// its signature, and with it the types the signature names.
 // Each structure's typedef declares one typespec, a datum of the module.
 // @each-adds: bytes, mir.callables 3, mir.constants 6, mir.records 1,
-// @each-adds: mir.declared records 1, mir.record methods 15, mir.types 9,
+// @each-adds: mir.declared records 1, mir.record methods 15, mir.types 15,
 // @each-adds: mir.static data 1, lir.definitions 1,
 // @each-adds: lir.constants 6, lir.functions 26, lir.records 2,
 // @each-adds: lir.type steps 8, lir.types 11

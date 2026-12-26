@@ -22,9 +22,13 @@
 
 namespace lyra::test {
 
-auto SourceLinesWithCode(const std::filesystem::path& path)
-    -> std::set<std::pair<std::string, std::uint32_t>> {
-  std::set<std::pair<std::string, std::uint32_t>> lines;
+namespace {
+
+// Each line the program at `path` states some code at, by the path a debugger
+// opens the line's file at.
+auto LinesWithCode(const std::filesystem::path& path)
+    -> std::set<std::pair<std::filesystem::path, std::uint32_t>> {
+  std::set<std::pair<std::filesystem::path, std::uint32_t>> lines;
   auto binary = llvm::object::ObjectFile::createObjectFile(path.string());
   if (!binary) {
     ADD_FAILURE() << path << ": " << llvm::toString(binary.takeError());
@@ -38,17 +42,15 @@ auto SourceLinesWithCode(const std::filesystem::path& path)
         context->getLineTableForUnit(unit.get());
     if (table == nullptr) continue;
     const auto add = [&](std::uint64_t file_index, std::uint32_t line) {
-      std::string file;
+      std::string name;
       if (line == 0 ||
           !table->getFileNameByIndex(
               file_index, unit->getCompilationDir(),
-              llvm::DILineInfoSpecifier::FileLineInfoKind::RawValue, file)) {
+              llvm::DILineInfoSpecifier::FileLineInfoKind::AbsoluteFilePath,
+              name)) {
         return;
       }
-      std::string name = std::filesystem::path(file).filename().string();
-      if (name.ends_with(".sv") || name.ends_with(".svh")) {
-        lines.emplace(std::move(name), line);
-      }
+      lines.emplace(std::filesystem::path(name).lexically_normal(), line);
     };
     for (const llvm::DWARFDebugLine::Row& row : table->Rows) {
       if (row.IsStmt != 0) add(row.File, row.Line);
@@ -65,6 +67,32 @@ auto SourceLinesWithCode(const std::filesystem::path& path)
     }
   }
   return lines;
+}
+
+}  // namespace
+
+auto SourceLinesWithCode(const std::filesystem::path& path)
+    -> std::set<std::pair<std::string, std::uint32_t>> {
+  std::set<std::pair<std::string, std::uint32_t>> lines;
+  for (const auto& [file, line] : LinesWithCode(path)) {
+    if (file.extension() == ".sv" || file.extension() == ".svh") {
+      lines.emplace(file.filename().string(), line);
+    }
+  }
+  return lines;
+}
+
+auto SourcePathsWithCode(
+    const std::filesystem::path& path, const std::filesystem::path& dir)
+    -> std::set<std::filesystem::path> {
+  std::set<std::filesystem::path> files;
+  for (const auto& [file, line] : LinesWithCode(path)) {
+    if (file.string().starts_with((dir / "").string()) &&
+        std::filesystem::is_regular_file(file)) {
+      files.insert(file);
+    }
+  }
+  return files;
 }
 
 auto NameIndexesCoveringPart(const std::filesystem::path& path)

@@ -32,10 +32,10 @@ namespace lyra::driver {
 // input under a label of its own. Every piece is framed by its label and its
 // length, so two different sequences of inputs never produce the same stream,
 // and the action is known by that stream's digest. Two actions with one digest
-// are the same step on the same inputs, so whatever one produced the other
-// would have. A file or a program an action reads is also an input of the
-// build that runs it, which a later build finds unchanged before it skips the
-// action along with the rest.
+// are the same step on the same inputs, so what one produced serves wherever
+// the other's would. A file or a program an action reads is also an input of
+// the build that runs it, which a later build finds unchanged before it skips
+// the action along with the rest.
 class Action {
  public:
   explicit Action(std::string_view step);
@@ -59,11 +59,22 @@ class Action {
   // environment variable such a program reads that can change what it makes.
   void InputHostTool(std::string_view label, const std::filesystem::path& exe);
 
+  // States that performing the action again makes other bytes that serve alike,
+  // so comparing a kept output with one made now says nothing, as rustc
+  // compares no result of a query it calls `no_hash`.
+  void DeclareOutputNotReproducible() {
+    output_is_reproducible_ = false;
+  }
+  [[nodiscard]] auto HasReproducibleOutput() const -> bool {
+    return output_is_reproducible_;
+  }
+
   [[nodiscard]] auto Digest() const -> stable_hash::Fingerprint;
 
  private:
   std::string step_;
   stable_hash::StableHasher hasher_;
+  bool output_is_reproducible_ = true;
 };
 
 // The digest of every file in `files`, each under its path -- relative to
@@ -128,7 +139,9 @@ class RecordEncoder : public base::Encoder {
 // verify and rustc when told to verify the hashes of what it reuses. A step
 // that reads something its action does not name, or makes other bytes from the
 // same inputs, is found that way by the build that meets it rather than by a
-// stale program later.
+// stale program later. An action stated to have no reproducible output is
+// answered with what was cached instead, so what is made from it is made from
+// the same bytes and compared.
 enum class CacheMode : std::uint8_t { kUse, kRebuild, kVerify };
 
 // The results of every action a build asks for, kept across builds in two
@@ -156,11 +169,12 @@ class ActionCache {
   // still there and the build uses the cache, the one another thread of this
   // build is performing when there is one, and otherwise `step` performed now
   // and kept where the store takes it. An action is performed at most once in
-  // a build, however many ask
-  // for it, unless its step throws: the throw reaches the thread that
-  // performed it, and a thread waiting on the same action performs it again.
-  // A build verifying what was kept throws where the output kept for `action`
-  // is other than the one `step` made.
+  // a build, however many ask for it, unless its step throws: the throw reaches
+  // the thread that performed it, and a thread waiting on the same action
+  // performs it again. A build verifying what was kept throws where the output
+  // kept for `action` is other than the one `step` made. Where the action's
+  // output is not reproducible it uses the kept one, so what is made from that
+  // is made from the same bytes as before and can be compared.
   auto Execute(const Action& action, ActionStep step)
       -> diag::Result<ActionResult>;
 
@@ -355,11 +369,12 @@ auto ActionCache::FindRecord(const Action& action) -> std::optional<T> {
   return found;
 }
 
-// Where the store is: `override` when given, and otherwise `lyra` under the
-// user's cache directory -- `XDG_CACHE_HOME`, or else `.cache` in the user's
-// home, which is `HOME`, or else the home the password database records for
-// the user, as LLVM, ccache and Rust find one. Absent where none of them names
-// an absolute path.
+// Where the store is, from the filesystem's root, since what a build runs may
+// read it from another directory: `override` when given, and otherwise `lyra`
+// under the user's cache directory -- `XDG_CACHE_HOME`, or else `.cache` in the
+// user's home, which is `HOME`, or else the home the password database records
+// for the user, as LLVM, ccache and Rust find one. Absent where none of them
+// names an absolute path.
 //
 // Nothing is created here. A command that keeps what it builds opens the
 // store, so one that keeps nothing leaves no trace of having asked.

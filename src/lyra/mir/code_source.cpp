@@ -126,11 +126,9 @@ auto IsEnteredForeign(const CompilationUnit& unit, const CodeSource& at)
 // the body was declared, whichever pass or check is walking.
 void ForEachCode(const CompilationUnit& unit, const CodeVisit& visit) {
   for (const CallableId callable : unit.callables.Ids()) {
-    if (!IsDefinedElsewhere(unit, callable)) {
-      const CallableCode& code = unit.callables.Get(callable).code;
-      const diag::FailureContext declared_at(code.span);
-      visit(CallableTarget{.callable = callable}, code);
-    }
+    const CallableCode& code = unit.callables.Get(callable).code;
+    const diag::FailureContext declared_at(code.span);
+    visit(CallableTarget{.callable = callable}, code);
   }
   for (const ForeignScopeEntry& entry : unit.foreign_scope_entries) {
     const diag::FailureContext declared_at(entry.definition.span);

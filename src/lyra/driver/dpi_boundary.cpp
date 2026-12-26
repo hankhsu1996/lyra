@@ -501,16 +501,20 @@ auto CompileDpiLink(
                       work_dir / (GatheredNameOf(input) + ".o");
                   std::vector<std::string> args =
                       ForeignCompileFlags(source, header_dir, options);
+                  // The names start at the directory the compiler runs in, so
+                  // it runs where they are named from.
                   args.insert(
                       args.end(),
                       {std::format(
                            "-ffile-prefix-map={}=", (root_dir / "").string()),
-                       "-c", source.path.string(), "-o", object.string()});
+                       "-c", std::filesystem::absolute(source.path).string(),
+                       "-o", object.string()});
                   requests.push_back(
                       ProcessRequest{
                           .exe = cxx,
                           .args = std::move(args),
-                          .environment = {}});
+                          .environment = {},
+                          .working_directory = root_dir});
                   names.push_back(source.path.filename().string());
                   sources.push_back(&source);
                   return DpiCompiledCode{.path = object};

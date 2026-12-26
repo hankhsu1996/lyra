@@ -197,9 +197,9 @@ auto PrototypeOf(
     mir::TypeId self) -> mir::CallableCode;
 
 // The same, for a subroutine read off what its unit published rather than off
-// its declaration.
+// its declaration, and with no receiver where it is entered on no object.
 auto PrototypeOf(
     UnitLowerer& unit_lowerer, const hir::SubroutinePrototype& published,
-    mir::TypeId self) -> mir::CallableCode;
+    std::optional<mir::TypeId> self) -> mir::CallableCode;
 
 }  // namespace lyra::lowering::hir_to_mir

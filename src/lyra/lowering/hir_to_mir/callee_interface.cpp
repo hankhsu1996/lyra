@@ -232,16 +232,20 @@ struct PrototypeFormal {
   std::optional<BodyVariable> declared;
 };
 
-// A prototype taking `self`, then each of `formals` that is a parameter, then
-// where a call of `kind` reports what it reads, and yielding `call_type`.
+// A prototype taking `self`, where it is entered on an object, then each of
+// `formals` that is a parameter, then where a call of `kind` reports what it
+// reads, and yielding `call_type`.
 auto BuildPrototype(
-    UnitLowerer& unit_lowerer, mir::TypeId self, hir::SubroutineKind kind,
-    std::span<const PrototypeFormal> formals, mir::TypeId call_type,
-    bool track_caller) -> mir::CallableCode {
+    UnitLowerer& unit_lowerer, std::optional<mir::TypeId> self,
+    hir::SubroutineKind kind, std::span<const PrototypeFormal> formals,
+    mir::TypeId call_type, bool track_caller) -> mir::CallableCode {
   mir::CallableCode code;
   CallableBindings bindings(unit_lowerer.Unit(), code);
-  std::vector<mir::LocalId> params{bindings.Declare(ReceiverOrigin{}, self)};
-  params.reserve(formals.size() + 2);
+  std::vector<mir::LocalId> params;
+  params.reserve(formals.size() + 3);
+  if (self.has_value()) {
+    params.push_back(bindings.Declare(ReceiverOrigin{}, *self));
+  }
   for (const PrototypeFormal& formal : formals) {
     const std::optional<mir::TypeId> type = ParamTypeOf(
         unit_lowerer.Unit(), unit_lowerer.TranslateType(formal.type),
@@ -308,7 +312,7 @@ auto PrototypeOf(
 
 auto PrototypeOf(
     UnitLowerer& unit_lowerer, const hir::SubroutinePrototype& published,
-    mir::TypeId self) -> mir::CallableCode {
+    std::optional<mir::TypeId> self) -> mir::CallableCode {
   std::vector<PrototypeFormal> formals;
   formals.reserve(published.interface.params.size());
   for (const hir::CalleeParam& param : published.interface.params) {

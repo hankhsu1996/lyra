@@ -2031,15 +2031,16 @@ auto UnitLowerer::MakeNamespaceCallableTarget(
         "subroutine it declares before anything naming one lowers -- please "
         "report this as a bug");
   }
-  // Another unit's subroutine is a body declared here under the identifier
-  // that unit published it by, which is how the program's link spells it.
-  const mir::CallableId callable =
-      unit_.AddSubroutineOfUnit(hir_->namespaces.KeyOf(ref.owner).unit_name);
+  // Another unit's subroutine is declared here with the signature that unit
+  // published, under the identifier it published it by, which is how the
+  // program's link spells it.
+  const hir::SubroutinePrototype& published =
+      hir_->namespaces.SubroutineOf(ref.owner, ref.subroutine).prototype;
+  const mir::CallableId callable = unit_.AddSubroutineOfUnit(
+      hir_->namespaces.KeyOf(ref.owner).unit_name,
+      PrototypeOf(*this, published, std::nullopt));
   unit_.named_callables.push_back(
-      mir::NamedCallable{
-          .name = hir_->namespaces.SubroutineOf(ref.owner, ref.subroutine)
-                      .prototype.name,
-          .body = callable});
+      mir::NamedCallable{.name = published.name, .body = callable});
   namespace_callables_.emplace(ref, callable);
   return mir::CallableTarget{.callable = callable};
 }

@@ -74,7 +74,8 @@ struct PreparedHeaderFlags {
 };
 
 // A prelude a compile is offered: the prepared header as the store keeps it,
-// and what a compile is told to be offered it.
+// and what a compile is told to be offered it, which names the header from the
+// directory it was laid out in, where the compile runs.
 struct Offer {
   ActionResult prepared;
   std::vector<std::string> flags;
@@ -106,11 +107,11 @@ auto AcceptedPreparedHeaderFlags(
 //
 // What comes back is an offer and never a requirement. Whether the compiler
 // accepts it is the compiler's to answer, and it answers by failing, so a
-// caller passes it only where it can compile again without it -- nothing a
-// build produces, and no reason a build fails, may depend on what this
-// returned. `options` must be those the including translation unit is compiled
-// under: a header prepared under different options is refused. Returns nullopt
-// when the policy skips it or the compiler prepares no header.
+// caller passes it only where it can compile again without it -- neither the
+// program a build produces nor whether the build succeeds may depend on what
+// this returned. `options` must be those the including translation unit is
+// compiled under: a header prepared under different options is refused. Returns
+// nullopt when the policy skips it or the compiler prepares no header.
 //
 // A header the compiler refuses is evicted from the cache, so that whoever
 // asks next prepares it again.

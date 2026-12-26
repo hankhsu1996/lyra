@@ -280,7 +280,10 @@ TEST(
     ANamespaceMemberOfAnotherUnitIsReferencedWhereNamed) {
   const CompilationUnit calling = UnitWithBody([](CompilationUnit& u,
                                                   Builder body, ClassId) {
-    const CallableId declared = u.AddSubroutineOfUnit("Q");
+    CallableCode prototype;
+    prototype.result_type = u.builtins.void_type;
+    const CallableId declared =
+        u.AddSubroutineOfUnit("Q", std::move(prototype));
     u.named_callables.push_back(NamedCallable{.name = "g", .body = declared});
     body.AppendStmt(
         ExprStmt{

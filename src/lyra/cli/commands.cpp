@@ -566,15 +566,16 @@ auto LinkRecipe(
 // sources by that compiler, which links its own sanitizer's runtime.
 auto CppRuntime(
     const driver::RuntimeLocation& runtime, const driver::HostBuild& host,
-    driver::ActionCache& actions) -> diag::Result<driver::LinkedRuntime> {
+    const std::filesystem::path& scratch, driver::ActionCache& actions)
+    -> diag::Result<driver::LinkedRuntime> {
   switch (host.code_gen.sanitizer) {
     case support::Sanitizer::kNone:
       return driver::LinkedRuntime{.files = {runtime.lib}, .flags = {}};
     case support::Sanitizer::kAddress:
       break;
   }
-  auto objects =
-      driver::CompileRuntimeSources(runtime, host, std::nullopt, actions);
+  auto objects = driver::CompileRuntimeSources(
+      runtime, host, std::nullopt, actions, scratch);
   if (!objects) {
     return std::unexpected(std::move(objects.error()));
   }
@@ -609,8 +610,9 @@ auto PlainCppRecipe(
     std::span<const driver::ActionResult> objects,
     std::span<const driver::DpiLinked> foreign,
     const driver::RuntimeLocation& runtime, const driver::HostBuild& host,
-    driver::ActionCache& actions) -> diag::Result<ProgramRecipe> {
-  auto linked = CppRuntime(runtime, host, actions);
+    const std::filesystem::path& scratch, driver::ActionCache& actions)
+    -> diag::Result<ProgramRecipe> {
+  auto linked = CppRuntime(runtime, host, scratch, actions);
   if (!linked) {
     return std::unexpected(std::move(linked.error()));
   }
@@ -625,10 +627,12 @@ auto LinkTimeOptimizedCppRecipe(
     std::span<const driver::ActionResult> design,
     std::span<const driver::DpiLinked> foreign,
     const driver::RuntimeLocation& runtime, const driver::HostBuild& host,
-    driver::ActionCache& actions) -> diag::Result<ProgramRecipe> {
+    const std::filesystem::path& scratch, driver::ActionCache& actions)
+    -> diag::Result<ProgramRecipe> {
   auto runtime_objects = [&] {
     const profiling::StageScope stage("host compile");
-    return driver::CompileRuntimeSources(runtime, host, form.compile, actions);
+    return driver::CompileRuntimeSources(
+        runtime, host, form.compile, actions, scratch);
   }();
   if (!runtime_objects) {
     return std::unexpected(std::move(runtime_objects.error()));
@@ -725,9 +729,10 @@ auto CppProgramRecipe(
   auto recipe = [&]() -> diag::Result<ProgramRecipe> {
     if (const auto form = HostLinkTimeForm(host, actions)) {
       return LinkTimeOptimizedCppRecipe(
-          *form, design.objects, *foreign, runtime, host, actions);
+          *form, design.objects, *foreign, runtime, host, scratch, actions);
     }
-    return PlainCppRecipe(design.objects, *foreign, runtime, host, actions);
+    return PlainCppRecipe(
+        design.objects, *foreign, runtime, host, scratch, actions);
   }();
   if (!recipe) {
     ctx.sink->Report(std::move(recipe.error()));
@@ -1732,7 +1737,8 @@ auto RunRunCommand(const Invocation& invocation) -> int {
               to_run = driver::ProcessRequest{
                   .exe = std::move(copy),
                   .args = ctx.args->simulation_args,
-                  .environment = ProgramEnvironment(ctx, *program.runtime)};
+                  .environment = ProgramEnvironment(ctx, *program.runtime),
+                  .working_directory = std::nullopt};
               return 0;
             });
         if (!to_run || built != 0) {

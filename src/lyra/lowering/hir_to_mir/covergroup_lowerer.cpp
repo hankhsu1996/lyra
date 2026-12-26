@@ -681,7 +681,9 @@ auto PublishedCovergroupClass(
   const auto define = [&](mir::CallableOrdinal position, std::string_view name,
                           std::optional<mir::VirtualDispatchRole> role) {
     const mir::CallableId callable = unit_lowerer.ClassCallableAt(id, position);
-    unit.StateClassCallable(callable, std::move(role), mir::CallableCode{});
+    unit.StateClassCallable(
+        callable, std::move(role),
+        CovergroupOperationPrototype(unit_lowerer, published, callable));
     declared.named_callables.push_back(
         mir::NamedCallable{.name = std::string{name}, .body = callable});
   };

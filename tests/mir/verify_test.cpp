@@ -154,6 +154,14 @@ auto UnitWithBody(const Fill& fill) -> CompilationUnit {
   });
 }
 
+// The signature of a callable taking nothing and answering nothing, with no
+// body.
+auto SignatureAlone(const CompilationUnit& unit) -> CallableCode {
+  CallableCode prototype;
+  prototype.result_type = unit.builtins.void_type;
+  return prototype;
+}
+
 // Declares, as the record `record`'s one method, the one answering equality,
 // whose code is `code`.
 auto DeclareEquality(CompilationUnit& unit, RecordId record, CallableCode code)
@@ -3763,9 +3771,12 @@ TEST(MirVerifyTest, AnEntryAnotherUnitDefinesHoldsNothingOfItsOwn) {
           RecordDecl{
               .defining_unit = defining, .path = {}, .shape = StructRecord{}});
       if (declared.record_methods) {
-        DeclareEquality(u, RecordId{0}, CallableCode::Defined(kDeclared));
+        CallableCode method = CallableCode::Defined(kDeclared);
+        method.result_type = u.builtins.void_type;
+        DeclareEquality(u, RecordId{0}, std::move(method));
       }
-      const CallableId subroutine = u.AddSubroutineOfUnit(defining);
+      const CallableId subroutine =
+          u.AddSubroutineOfUnit(defining, SignatureAlone(u));
       const StaticVariableId variable = u.static_variables.Add(
           StaticVariableDecl{
               .type = u.builtins.int_type, .defining_unit = defining});
@@ -3789,6 +3800,52 @@ TEST(MirVerifyTest, AnEntryAnotherUnitDefinesHoldsNothingOfItsOwn) {
   ExpectRefused(
       unit_declaring({.named = false}),
       "declares with no name a subroutine another unit defines", kNowhere);
+}
+
+// A call of a subroutine another unit defines meets the signature this unit
+// declares it with, as a call of one of its own does.
+TEST(MirVerifyTest, ACallOfAnotherUnitsSubroutineMeetsItsSignature) {
+  enum class Called : std::uint8_t {
+    kAsDeclared,
+    kWithNoArgument,
+    kWithAnotherType,
+    kForAnotherResult,
+  };
+  const auto calling = [](Called called) {
+    return UnitWithCode([called](CompilationUnit& u, CallableCode& code) {
+      Builder body(code.Body(), kWritten);
+      CallableCode prototype;
+      prototype.params.push_back(prototype.AddLocal(u.builtins.int_type));
+      prototype.result_type = u.builtins.void_type;
+      const CallableId subroutine =
+          u.AddSubroutineOfUnit("Pkg", std::move(prototype));
+      u.named_callables.push_back(
+          NamedCallable{.name = "g", .body = subroutine});
+      const TypeId handed = called == Called::kWithAnotherType
+                                ? u.builtins.real
+                                : u.builtins.int_type;
+      const TypeId answered = called == Called::kForAnotherResult
+                                  ? u.builtins.int_type
+                                  : u.builtins.void_type;
+      std::vector<ExprId> arguments;
+      if (called != Called::kWithNoArgument) {
+        const LocalId held = code.AddLocal(handed);
+        arguments.push_back(body.ReadLocal(held, handed));
+      }
+      body.AppendStmt(
+          ExprStmt{
+              .expr = body.Add(MakeCallExpr(
+                  Direct{.target = CallableTarget{.callable = subroutine}},
+                  std::move(arguments), answered))});
+    });
+  };
+
+  EXPECT_NO_THROW(Verify(calling(Called::kAsDeclared)));
+  ExpectRefused(
+      calling(Called::kWithNoArgument), "calls a callable with 0 arguments");
+  ExpectRefused(calling(Called::kWithAnotherType), "an argument of a callable");
+  ExpectRefused(
+      calling(Called::kForAnotherResult), "calls a callable that answers");
 }
 
 // A definition several bodies each state alike -- a record's method here --
@@ -3993,8 +4050,9 @@ TEST(MirVerifyTest, ADeclaredClassHoldsNothingAndAnOwnBodyIsHere) {
         cls.base = ClassRef{ClassObjectRootRef{}};
         const ClassId id = u.DeclareClass();
         if (declared.method_body) {
-          u.AddClassCallable(
-              id, std::nullopt, CallableCode::Defined(kDeclared));
+          CallableCode method = CallableCode::Defined(kDeclared);
+          method.result_type = u.builtins.void_type;
+          u.AddClassCallable(id, std::nullopt, std::move(method));
         }
         u.DefineClass(id, std::move(cls));
         if (declared.object_record) {
@@ -4007,18 +4065,18 @@ TEST(MirVerifyTest, ADeclaredClassHoldsNothingAndAnOwnBodyIsHere) {
         Class own;
         own.base = ClassRef{ClassObjectRootRef{}};
         const ClassId id = u.DeclareClass();
-        u.AddClassCallable(id, std::nullopt, CallableCode{});
+        u.AddClassCallable(id, std::nullopt, SignatureAlone(u));
         u.DefineClass(id, std::move(own));
       }
       if (declared.own_construction_without_body) {
         Class own;
         own.base = ClassRef{ClassObjectRootRef{}};
         const ClassId id = u.DeclareClass();
-        u.AddClassConstructor(id, CallableCode{});
+        u.AddClassConstructor(id, SignatureAlone(u));
         u.DefineClass(id, std::move(own));
       }
       if (declared.own_subroutine_without_body) {
-        u.AddNamespaceCallable(CallableCode{});
+        u.AddNamespaceCallable(SignatureAlone(u));
       }
     });
   };
@@ -4048,13 +4106,15 @@ TEST(MirVerifyTest, ADeclaredClassHoldsNothingAndAnOwnBodyIsHere) {
 
 // Each callable's owner states who declares it and where it stands, and what
 // the take functions cannot rule out is refused: an identity taken and never
-// stated, a second construction of a class, a record answering one operation
-// twice, and a closure with no body to invoke. Where a callable stands is
-// handed out by its owner's take, so none can stand where another does.
+// stated, one stated with no signature, whichever unit defines it, a second
+// construction of a class, a record answering one operation twice, and a
+// closure with no body to invoke. Where a callable stands is handed out by its
+// owner's take, so none can stand where another does.
 TEST(MirVerifyTest, TheOwnersOfAUnitsCallablesCohere) {
   enum class Keyed : std::uint8_t {
     kByTheUnit,
     kNeverStated,
+    kWithNoSignature,
     kASecondConstruction,
     kOneOperationTwice,
     kAClosureWithNoBody,
@@ -4078,6 +4138,9 @@ TEST(MirVerifyTest, TheOwnersOfAUnitsCallablesCohere) {
           break;
         case Keyed::kNeverStated:
           u.TakeClassCallable(id);
+          break;
+        case Keyed::kWithNoSignature:
+          u.AddSubroutineOfUnit("Pkg", CallableCode{});
           break;
         case Keyed::kASecondConstruction:
           u.AddClassConstructor(id, member());
@@ -4104,6 +4167,8 @@ TEST(MirVerifyTest, TheOwnersOfAUnitsCallablesCohere) {
   EXPECT_NO_THROW(Verify(unit_keyed(Keyed::kByTheUnit)));
   ExpectRefused(
       unit_keyed(Keyed::kNeverStated), "never states the taken", kNowhere);
+  ExpectRefused(
+      unit_keyed(Keyed::kWithNoSignature), "states no signature for", kNowhere);
   ExpectRefused(
       unit_keyed(Keyed::kASecondConstruction),
       "gives a class a second construction", kNowhere);
@@ -4171,7 +4236,8 @@ TEST(MirVerifyTest, AStaticDatumIsDefinedWhereItsEntityIs) {
           name(own_function());
           break;
         case Datum::kAccessesOfAnotherUnitsCallableDefined: {
-          const CallableId declared = u.AddSubroutineOfUnit("Pkg");
+          const CallableId declared =
+              u.AddSubroutineOfUnit("Pkg", SignatureAlone(u));
           u.named_callables.push_back(
               NamedCallable{.name = "g", .body = declared});
           u.DefineStaticData(

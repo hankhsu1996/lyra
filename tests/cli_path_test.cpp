@@ -43,6 +43,7 @@
 #include "lyra/driver/runtime_export.hpp"
 #include "lyra/ports/port.hpp"
 #include "tests/framework/cli_fixture.hpp"
+#include "tests/framework/compiles_at_once.hpp"
 #include "tests/framework/conformance_run.hpp"
 #include "tests/framework/debug_lines.hpp"
 
@@ -62,6 +63,7 @@ using conformance::framework::RunUnderAddressLimit;
 using conformance::framework::Signalled;
 using conformance::framework::StoppedOnCue;
 using lyra::test::CachedActions;
+using lyra::test::CompilesAtOnce;
 using lyra::test::CountOccurrences;
 using lyra::test::DesignCacheOf;
 using lyra::test::NameIndexesCoveringPart;
@@ -71,6 +73,7 @@ using lyra::test::ResolveDeclaredInput;
 using lyra::test::ResolveLyra;
 using lyra::test::RunLyraFrom;
 using lyra::test::SourceLinesWithCode;
+using lyra::test::SourcePathsWithCode;
 using lyra::test::WriteFile;
 using lyra::test::WriteLibraryChain;
 using lyra::test::WriteNotedProject;
@@ -78,6 +81,7 @@ using lyra::test::WriteProjectNamingItsFiles;
 using lyra::test::WriteTrivialSource;
 using testing::AllOf;
 using testing::Each;
+using testing::ElementsAre;
 using testing::Eq;
 using testing::HasSubstr;
 using testing::IsEmpty;
@@ -3968,9 +3972,9 @@ TEST(LyraBuild, AProgramBuiltForADebuggerNamesTheLineOfItsCode) {
     return RunLyraFrom(
         lyra, *tmp_or,
         std::format(
-            "build --backend {} --top Test -o program --cache-dir store {} "
-            "main.sv",
-            backend, options));
+            "build --backend {} -j {} --top Test -o program --cache-dir store "
+            "{} main.sv",
+            backend, CompilesAtOnce(), options));
   };
 
   WriteFile(*tmp_or / "main.sv", std::string(kDesign));
@@ -4007,6 +4011,65 @@ TEST(LyraBuild, AProgramBuiltForADebuggerNamesTheLineOfItsCode) {
   const auto plain = build("");
   ASSERT_THAT(plain, ExitedWithCode(0)) << backend << ": " << plain.stderr_text;
   EXPECT_TRUE(SourceLinesWithCode(*tmp_or / "program").empty()) << backend;
+}
+
+// A program built for a debugger names its sources, the foreign ones among
+// them, where the project building it keeps them, though another project of the
+// same text, or a build started elsewhere, filled the cache first; and what a
+// build keeps is made again to the last byte, wherever the build that makes it
+// again keeps its files. Under
+// `--lto` that covers every source of the runtime the build compiles too.
+TEST(LyraBuild, AProgramBuiltForADebuggerNamesItsOwnProjectsSources) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = std::filesystem::canonical(*tmp_or);
+  for (const std::string_view project : {"first", "second"}) {
+    WriteFile(
+        dir / project / "lyra.toml",
+        "[library]\n"
+        "name = \"top\"\n"
+        "files = [\"design.sv\"]\n"
+        "\n"
+        "[design]\n"
+        "top = [\"Test\"]\n"
+        "dpi = [\"c/foreign.c\"]\n");
+    WriteFile(
+        dir / project / "design.sv",
+        "module Test;\n"
+        "  import \"DPI-C\" function int foreign_value();\n"
+        "  initial $display(\"%0d\", foreign_value());\n"
+        "endmodule\n");
+    WriteFile(
+        dir / project / "c" / "foreign.c",
+        "int foreign_value(void) { return 5; }\n");
+  }
+  std::filesystem::create_directories(dir / "second" / "within");
+  for (const auto& [project, started_in, options] :
+       {std::tuple{"first", "first", ""},
+        std::tuple{"first", "first", "--verify-cache"},
+        std::tuple{"second", "second/within", ""},
+        std::tuple{"second", "second", "--verify-cache"},
+        std::tuple{"first", "first", "-O2 --lto"},
+        std::tuple{"first", "first", "-O2 --lto --verify-cache"}}) {
+    const std::filesystem::path program = dir / "program";
+    const auto built = RunLyraFrom(
+        lyra, dir / started_in,
+        std::format(
+            "build --backend {} -g -j {} {} --cache-dir '{}' -o '{}'", backend,
+            CompilesAtOnce(), options, (dir / "store").string(),
+            program.string()));
+    EXPECT_THAT(built, ExitedWithCode(0))
+        << backend << " in " << started_in << " " << options << ": "
+        << built.stderr_text;
+    EXPECT_THAT(
+        SourcePathsWithCode(program, dir),
+        ElementsAre(
+            dir / project / "c" / "foreign.c", dir / project / "design.sv"))
+        << backend << " in " << started_in << " " << options;
+  }
 }
 
 // Text a bind directive writes is part of the object it binds into, as if
@@ -4664,7 +4727,9 @@ TEST(LyraRun, AForeignNameNothingDefinesIsNamedOnce) {
   for (const auto& [args, said] : positions) {
     const auto run = RunLyraFrom(
         lyra, *tmp_or,
-        std::format("run --backend {} --top Test {}", backend, args));
+        std::format(
+            "run --backend {} -j {} --top Test {}", backend, CompilesAtOnce(),
+            args));
     EXPECT_THAT(run, ExitedWithCode(Ne(0)))
         << backend << " " << args << ": " << run.stdout_text;
     EXPECT_EQ(run.stderr_text, said) << backend << " " << args;
@@ -4675,7 +4740,9 @@ TEST(LyraRun, AForeignNameNothingDefinesIsNamedOnce) {
   // held.
   const auto whole = RunLyraFrom(
       lyra, *tmp_or,
-      std::format("run --backend {} --top Test -O2 --lto own.sv", backend));
+      std::format(
+          "run --backend {} -j {} --top Test -O2 --lto own.sv", backend,
+          CompilesAtOnce()));
   EXPECT_THAT(whole, ExitedWithCode(Ne(0))) << backend << whole.stdout_text;
   EXPECT_TRUE(whole.stderr_text.starts_with(own_names + given))
       << backend << ": " << whole.stderr_text;

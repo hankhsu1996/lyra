@@ -575,11 +575,12 @@ struct CompilationUnit {
   }
 
   // A subroutine the namespace of the unit `defining_unit` defines, which this
-  // unit declares stating nothing of it, its signature being that unit's.
-  auto AddSubroutineOfUnit(std::string defining_unit) -> CallableId {
+  // unit declares with the signature that unit published.
+  auto AddSubroutineOfUnit(std::string defining_unit, CallableCode prototype)
+      -> CallableId {
     const CallableId id =
         TakeOfNamespace(std::nullopt, std::move(defining_unit));
-    StateCallable(id, CallableCode{});
+    StateCallable(id, std::move(prototype));
     return id;
   }
 
@@ -801,8 +802,8 @@ struct CompilationUnit {
   // net types' tables do not fold nothing to resolve (LRM 6.6.1). Each is
   // declared before any body naming one is built: for a record of this unit,
   // defined once every record is, since a method reaches its members' records;
-  // for one another unit declares, stating nothing, since that unit defines
-  // them.
+  // for one another unit declares, its signature alone, since that unit defines
+  // it.
   [[nodiscard]] auto RecordMethodsOf(RecordId record) const
       -> std::span<const CallableId> {
     const std::vector<std::vector<CallableId>>& of_records =

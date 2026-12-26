@@ -1566,43 +1566,16 @@ auto CastReadsAsAnother(const TypePool& types, TypeId from, TypeId to) -> bool {
           from_ref->MutabilityArg() == support::Mutability::kMutable);
 }
 
-// The code of `callable` where the unit states what a call meets: a body it
-// holds; the prototype of a function the foreign program defines, which the
-// unit states as the C side declares it (LRM 35.5.6); or the prototype of
-// another unit's construction, which a construction of its object enters with
-// the call's arguments as one naming it does. None where another unit holds
-// the signature of a body it defines.
-auto CodeHeld(const CompilationUnit& unit, CallableId callable)
-    -> const CallableCode* {
-  const CallableDecl& decl = unit.callables.Get(callable);
-  const auto held_here = [&]() -> const CallableCode* {
-    return IsDefinedElsewhere(unit, callable) ? nullptr : &decl.code;
-  };
-  return std::visit(
-      Overloaded{
-          [&](const DeclaredByClass&) { return held_here(); },
-          [&](const ConstructsClass&) -> const CallableCode* {
-            return &decl.code;
-          },
-          [&](const DeclaredByNamespace&) -> const CallableCode* {
-            return std::holds_alternative<DefinedByForeignCode>(FormOf(decl))
-                       ? &decl.code
-                       : held_here();
-          },
-          [&](const DeclaredByClosure&) -> const CallableCode* {
-            return &decl.code;
-          },
-          [&](const DeclaredByRecord&) { return held_here(); }},
-      decl.owner);
-}
-
-// The code a direct call enters, where the unit states what the call meets.
-// None where another unit or the library holds it.
+// The code a direct call enters, whose signature is what the call meets,
+// whichever unit defines its body. None where the unit declares no callable for
+// it, as for the library's.
 auto CodeEntered(const CompilationUnit& unit, const Direct& direct)
     -> const CallableCode* {
   return std::visit(
       Overloaded{
-          [&](const CallableTarget& t) { return CodeHeld(unit, t.callable); },
+          [&](const CallableTarget& t) -> const CallableCode* {
+            return &unit.callables.Get(t.callable).code;
+          },
           [](support::BuiltinFn) -> const CallableCode* { return nullptr; },
           // Such a body is built once something below this layer finds it
           // is needed, so no unit holds one.
@@ -1619,14 +1592,15 @@ auto TypeOf(const Block& in, ExprId id) -> TypeId {
   return in.exprs.Get(id).type;
 }
 
-// The code `target` names, where this unit holds it: a body of a class of this
-// unit, or the body through which such a class enters one of its methods. None
-// for code another unit holds, whose type is what that unit published, and for
-// a target that names no code. A method of a class of this unit is entered
-// only through an entry the class gives it. Code named as a value is a method
-// or a body of a namespace, and an entry is a method's: a construction, a
-// closure's body and a record's method are each entered only by what they are
-// for, and naming one as a value is refused.
+// The code `target` names, where this unit states it: a body of a class of this
+// unit, the body through which such a class enters one of its methods, or a
+// body of a namespace. None for an entry of a class another unit defines, whose
+// type is what that unit published, and for a target that names no code. A
+// method of a class of this unit is entered only through an entry the class
+// gives it. Code named as a value is a method or a body of a namespace, and an
+// entry is a method's: a construction, a closure's body and a record's method
+// are each entered only by what they are for, and naming one as a value is
+// refused.
 auto CodeNamed(
     const CompilationUnit& unit, const ReferenceTarget& target,
     const auto& describe) -> const CallableCode* {
@@ -1663,7 +1637,7 @@ auto CodeNamed(
                             "names as code a method its class leaves to what "
                             "extends it");
                       }
-                      return CodeHeld(unit, r.callable);
+                      return &unit.callables.Get(r.callable).code;
                     },
                     [&](const DeclaredByNamespace&) {
                       if (std::holds_alternative<DefinedByForeignCode>(
@@ -1672,7 +1646,7 @@ auto CodeNamed(
                             "names as code a function the foreign program "
                             "defines");
                       }
-                      return CodeHeld(unit, r.callable);
+                      return &unit.callables.Get(r.callable).code;
                     },
                     [&](const ConstructsClass&) { return not_a_value(); },
                     [&](const DeclaredByClosure&) { return not_a_value(); },
@@ -2029,7 +2003,7 @@ void VerifyValuesMeetTheirTypes(
         unit.CallablesOf(unit.types.Get(expr.type).Get<ObjectType>().of)
             .constructor;
     if (constructor.has_value()) {
-      callee = CodeHeld(unit, *constructor);
+      callee = &unit.callables.Get(*constructor).code;
     }
   }
   // What the call's arguments meet: the parameters of the code the unit
@@ -4295,9 +4269,10 @@ void VerifyLibraryTypes(const CompilationUnit& unit, std::string_view when) {
 // Each callable's owner is the one statement of who declares it and where it
 // stands. Where a callable stands is handed out by its owner's take, and only
 // an owner the unit has an identity for takes one, so what is left to hold is
-// what the takes cannot rule out: every identity taken is stated, a class has
-// at most one construction, a closure exactly one body, and a record answers
-// each operation with one method at most.
+// what the takes cannot rule out: every identity taken is stated, and with a
+// signature whichever unit defines its body, since a call meets nothing else; a
+// class has at most one construction, a closure exactly one body, and a record
+// answers each operation with one method at most.
 void VerifyMembers(const CompilationUnit& unit, std::string_view when) {
   const auto refuse = [&](CallableId callable, std::string_view what) {
     throw InternalError(
@@ -4314,6 +4289,9 @@ void VerifyMembers(const CompilationUnit& unit, std::string_view when) {
   std::vector<std::vector<support::ValueOperation>> answered(
       unit.records.size());
   for (const CallableId callable : unit.callables.Ids()) {
+    if (unit.callables.Get(callable).code.result_type == TypeId{}) {
+      refuse(callable, "states no signature for");
+    }
     std::visit(
         Overloaded{
             [](const DeclaredByNamespace&) {}, [](const DeclaredByClass&) {},

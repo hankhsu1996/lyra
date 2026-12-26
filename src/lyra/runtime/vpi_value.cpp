@@ -38,7 +38,7 @@ namespace {
 using ValueUnion = decltype(s_vpi_value::value);
 
 template <typename Member>
-auto MemberOf(const ValueUnion& held) -> Member {
+auto GetMember(const ValueUnion& held) -> Member {
   const auto bytes =
       std::bit_cast<std::array<std::byte, sizeof(ValueUnion)>>(held);
   std::array<std::byte, sizeof(Member)> leading{};
@@ -272,7 +272,7 @@ auto IntegralToWrite(const IntegralShape& shape, const s_vpi_value& value)
     return held(*std::move(bits));
   };
   const auto text = [&]() -> std::string_view {
-    return value::CStringText(MemberOf<PLI_BYTE8*>(value.value));
+    return value::CStringText(GetMember<PLI_BYTE8*>(value.value));
   };
   switch (value.format) {
     case vpiBinStrVal:
@@ -290,24 +290,24 @@ auto IntegralToWrite(const IntegralShape& shape, const s_vpi_value& value)
     case vpiScalarVal: {
       value::BitVec bits = value::BitVec::Zeros(shape.width);
       if (shape.width > 0 &&
-          !SetScalar(bits, 0, MemberOf<PLI_INT32>(value.value))) {
+          !SetScalar(bits, 0, GetMember<PLI_INT32>(value.value))) {
         return std::unexpected<std::string>("the scalar value is no scalar");
       }
       return held(std::move(bits));
     }
     case vpiIntVal: {
       value::BitVec bits = value::BitVec::Zeros(shape.width);
-      value::FromInt(bits.MutableView(), MemberOf<PLI_INT32>(value.value));
+      value::FromInt(bits.MutableView(), GetMember<PLI_INT32>(value.value));
       return held(std::move(bits));
     }
     case vpiRealVal: {
       value::BitVec bits = value::BitVec::Zeros(shape.width);
-      value::Real(MemberOf<double>(value.value)).RoundInto(bits.MutableView());
+      value::Real(GetMember<double>(value.value)).RoundInto(bits.MutableView());
       return held(std::move(bits));
     }
     case vpiTimeVal: {
       const auto* time =
-          static_cast<const s_vpi_time*>(MemberOf<void*>(value.value));
+          static_cast<const s_vpi_time*>(GetMember<void*>(value.value));
       if (time == nullptr) {
         return std::unexpected<std::string>("no time value was given");
       }
@@ -321,7 +321,7 @@ auto IntegralToWrite(const IntegralShape& shape, const s_vpi_value& value)
     // The array foreign code hands holds one entry per 32 bits (LRM 38.15).
     case vpiVectorVal: {
       const auto* vector =
-          static_cast<const s_vpi_vecval*>(MemberOf<void*>(value.value));
+          static_cast<const s_vpi_vecval*>(GetMember<void*>(value.value));
       if (vector == nullptr) {
         return std::unexpected<std::string>("no vector value was given");
       }
@@ -349,7 +349,7 @@ auto IntegralToWrite(const IntegralShape& shape, const s_vpi_value& value)
             "a value with strength is put to no vector");
       }
       const auto* strength =
-          static_cast<const s_vpi_strengthval*>(MemberOf<void*>(value.value));
+          static_cast<const s_vpi_strengthval*>(GetMember<void*>(value.value));
       if (strength == nullptr) {
         return std::unexpected<std::string>("no strength value was given");
       }
@@ -402,17 +402,17 @@ auto ValueToWrite(const ValueShape& shape, const s_vpi_value& value)
           [&](const RealShape&) -> VpiAnswer<HeldValue> {
             switch (value.format) {
               case vpiRealVal:
-                return HeldValue{MemberOf<double>(value.value)};
+                return HeldValue{GetMember<double>(value.value)};
               case vpiIntVal:
                 return HeldValue{
-                    static_cast<double>(MemberOf<PLI_INT32>(value.value))};
+                    static_cast<double>(GetMember<PLI_INT32>(value.value))};
               default:
                 return FormatDoesNotApply();
             }
           },
           [&](const TextShape&) -> VpiAnswer<HeldValue> {
             if (value.format != vpiStringVal) return FormatDoesNotApply();
-            return HeldValue{value::String(MemberOf<PLI_BYTE8*>(value.value))};
+            return HeldValue{value::String(GetMember<PLI_BYTE8*>(value.value))};
           }},
       shape.held);
 }

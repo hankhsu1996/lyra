@@ -40,8 +40,7 @@ namespace lyra::mir {
 // C defines. A foreign name is program-global and belongs to no class (LRM
 // 35.4, 35.7), which is why only the namespace states one. `defining_unit`,
 // where present, names the unit whose namespace a subroutine of another unit is
-// a callable of; such a callable's code states nothing, its signature being
-// that unit's too.
+// a callable of; such a callable states its signature and no body.
 struct DeclaredByNamespace {
   CallableOrdinal ordinal;
   std::optional<ForeignLinkage> foreign;
@@ -56,7 +55,7 @@ struct DeclaredByNamespace {
 // a backend renders the marker off stated structure, never re-deriving
 // virtualness by name; it is absent for a direct-only callable. It is the
 // class's to state because only a class dispatches. Which unit holds its body
-// is its class's: a class another unit defines states nothing of its own.
+// is its class's: a class another unit defines states no body.
 struct DeclaredByClass {
   ClassId cls;
   CallableOrdinal ordinal;

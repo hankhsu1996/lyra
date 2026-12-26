@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -30,11 +31,13 @@ struct EnvironmentVariable {
 
 // One process to run, held as a value so a batch of them can be described
 // before any of it starts. It is started with this process's environment and
-// `environment` in it.
+// `environment` in it, in `working_directory` where one is given and in this
+// process's own otherwise.
 struct ProcessRequest {
   std::filesystem::path exe;
   std::vector<std::string> args;
   std::vector<EnvironmentVariable> environment;
+  std::optional<std::filesystem::path> working_directory;
 };
 
 // Run `exe args...`, or the process `request` describes, capturing stdout and
