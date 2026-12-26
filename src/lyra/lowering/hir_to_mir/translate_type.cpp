@@ -211,20 +211,30 @@ auto StructureOf(const hir::CompilationUnit& hir, const hir::Type& source)
 }  // namespace
 
 void UnitLowerer::DeclareRecordMethods(mir::RecordId id, mir::TypeId type) {
-  // A method of a record another unit declares is that unit's, so it is
-  // declared here as stating nothing; one of this unit's own takes its
+  // A method of a record another unit declares is that unit's to define, so it
+  // is declared here by its signature; one of this unit's own takes its
   // identity, and its body is built once every record's methods are declared.
   // Which methods there are is the interface MIR states for the record, which
   // follows from its members alone, so every unit reaching it lists the same.
   const bool is_own = !unit_.GetRecord(id).defining_unit.has_value();
-  const mir::TypeInterface interface =
-      mir::TypeInterfaceOf(unit_, type).value();
-  for (const support::ValueOperation answers : interface.operations) {
+  const std::optional<mir::TypeInterface> interface =
+      mir::TypeInterfaceOf(unit_, type);
+  if (!interface.has_value()) {
+    throw InternalError("hir_to_mir: a record states no interface");
+  }
+  for (const support::ValueOperation answers : interface->operations) {
     if (is_own) {
       unit_.TakeRecordMethod(id, answers);
-    } else {
-      unit_.AddRecordMethod(id, answers, mir::CallableCode{});
+      continue;
     }
+    std::optional<mir::CallableCode> declared = mir::OperationDeclarationOf(
+        unit_, mir::TypeOperationTarget{.type = type, .answers = answers});
+    if (!declared.has_value()) {
+      throw InternalError(
+          "hir_to_mir: a record's interface lists a method it does not "
+          "declare");
+    }
+    unit_.AddRecordMethod(id, answers, *std::move(declared));
   }
 }
 

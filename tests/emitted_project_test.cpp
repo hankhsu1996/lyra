@@ -43,20 +43,21 @@ using lyra::test::ResolveLyra;
 using lyra::test::WriteTrivialSource;
 using testing::Ne;
 
-// A design that crosses the DPI-C boundary in both directions (LRM 35): the
-// module imports a C function, which calls back the package function the
-// package exports.
+// A design that crosses the DPI-C boundary in both directions (LRM 35): a
+// package imports a C function, which calls back the function the package
+// exports. Both lie in one scope, since a context import runs in the scope
+// declaring it and reaches the exports of that scope (LRM 35.5.3).
 auto WriteDpiSource(const std::filesystem::path& path) -> void {
   std::ofstream out(path);
   out << "package pkg;\n"
+      << "  import \"DPI-C\" context function int call_pkg(input int x);\n"
       << "  export \"DPI-C\" function triple;\n"
       << "  function automatic int triple(int x);\n"
       << "    return x * 3;\n"
       << "  endfunction\n"
       << "endpackage\n"
       << "module Test;\n"
-      << "  import \"DPI-C\" context function int call_pkg(input int x);\n"
-      << "  initial $display(\"dpi %0d\", call_pkg(7));\n"
+      << "  initial $display(\"dpi %0d\", pkg::call_pkg(7));\n"
       << "endmodule\n";
 }
 
@@ -326,6 +327,8 @@ class LinkTimeOptimizationRefused
     : public testing::TestWithParam<
           std::tuple<lyra::test::HostCompiler, std::size_t, Builder>> {};
 
+class ProgramBuiltToCheckItsMemory : public testing::TestWithParam<Builder> {};
+
 // What a case is called: the compiler, what its wrapper refuses, and what
 // builds.
 auto LinkTimeRefusalName(
@@ -350,7 +353,9 @@ auto LinkTimeRefusalName(
 // falls back. Each is a wrapper around the compiler that watches, and where it
 // refuses fails, exactly that step. A build that optimizes compiles the runtime
 // whole, so each builder under each refusal is a case of its own, which is what
-// lets a sharded run take them side by side.
+// lets a sharded run take them side by side. The runtime's own sources read the
+// headers the design's files do, so each is compiled with the header prepared
+// for those.
 TEST_P(LinkTimeOptimizationRefused, StillBuildsAProgram) {
   const auto [compiler, refusal, builder] = GetParam();
   const LinkTimeRefusal& watching = kLinkTimeRefusals.at(refusal);
@@ -370,7 +375,15 @@ TEST_P(LinkTimeOptimizationRefused, StillBuildsAProgram) {
   const auto wrapper = *tmp_or / label;
   const auto attempted_marker = *tmp_or / (label + ".attempted");
   const auto plain_marker = *tmp_or / (label + ".plain");
+  const auto offered_marker = *tmp_or / (label + ".offered");
+  const auto unoffered_marker = *tmp_or / (label + ".unoffered");
   std::ofstream(wrapper) << "#!/bin/sh\n"
+                         << "case \" $* \" in\n"
+                         << R"x(*" -include "*" -c "*/src/lyra/*.cpp" "*))x"
+                         << " touch '" << offered_marker.string() << "' ;;\n"
+                         << R"x(*" -c "*/src/lyra/*.cpp" "*))x" << " touch '"
+                         << unoffered_marker.string() << "' ;;\n"
+                         << "esac\n"
                          << "case \" $* \" in " << watching.watched
                          << ") touch '" << attempted_marker.string() << "'"
                          << (watching.refuses ? "; exit 1" : "")
@@ -430,6 +443,10 @@ TEST_P(LinkTimeOptimizationRefused, StillBuildsAProgram) {
       << "the build never attempted link-time optimization";
   EXPECT_EQ(std::filesystem::exists(plain_marker), watching.refuses)
       << "the build's fallback to the plain build";
+  EXPECT_EQ(std::filesystem::exists(offered_marker), !watching.refuses)
+      << "the runtime's own sources compiled with the prepared header";
+  EXPECT_FALSE(std::filesystem::exists(unoffered_marker))
+      << "one of the runtime's own sources compiled without it";
   const auto ran = RunChildProcess(program, {});
   EXPECT_NE(ran.stdout_text.find("ran 42"), std::string::npos)
       << "stdout: " << ran.stdout_text;
@@ -454,10 +471,9 @@ INSTANTIATE_TEST_SUITE_P(
 // foreign function freed. Before that the design waits under a foreign call,
 // which runs on a stack of its own, so a switch the check mistook for a fault
 // would be the report printed instead. The execution backend's own check is
-// held to the same program.
-TEST(
-    LyraEmittedProject,
-    AProgramBuiltToCheckItsMemoryReportsAReadOfFreedStorage) {
+// held to the same program. Each builder compiles the runtime whole, so each is
+// a case of its own.
+TEST_P(ProgramBuiltToCheckItsMemory, ReportsAReadOfFreedStorage) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
   auto sh_or = conformance::framework::FindOnPath("sh");
@@ -494,55 +510,65 @@ TEST(
       << "  free(text);\n"
       << "  return text;\n"
       << "}\n";
-  const auto reports_the_read =
-      [](const conformance::framework::ProcessOutcome& ran) {
-        return testing::Matches(ExitedWithCode(Ne(0)))(ran) &&
-               ran.stderr_text.find(
-                   "ERROR: AddressSanitizer: heap-use-after-free") !=
-                   std::string::npos &&
-               ran.stderr_text.find("freed by thread") != std::string::npos;
-      };
 
-  const auto out_dir = *tmp_or / "out";
-  const std::vector<std::string> emit = {
-      "emit",      "cpp", "--sanitize",     "address",    "--top",
-      "Test",      "-o",  out_dir.string(), "--dpi-link", foreign.string(),
-      src.string()};
-  const auto emitted = RunChildProcess(lyra, emit);
-  ASSERT_THAT(emitted, ExitedWithCode(0)) << emitted.stderr_text;
-  const std::vector<std::string> recipe = {
-      "-c",
-      std::format(
-          "cd '{}' && sh build.sh -j {}", out_dir.string(), CompilesAtOnce())};
-  const auto built = RunChildProcess(*sh_or, recipe);
-  ASSERT_THAT(built, ExitedWithCode(0)) << built.stderr_text;
-  const auto ran = RunChildProcess(out_dir / "program", {});
-  EXPECT_TRUE(reports_the_read(ran)) << "recipe: " << ran.stderr_text;
-
-  const auto program = *tmp_or / "program";
-  const std::vector<std::string> build = {
-      "build",
-      "--backend",
-      "cpp",
-      "--sanitize",
-      "address",
-      "-j",
-      std::to_string(CompilesAtOnce()),
-      "--top",
-      "Test",
-      "--cache-dir",
-      (*tmp_or / "cache").string(),
-      "-o",
-      program.string(),
-      "--dpi-link",
-      foreign.string(),
-      src.string()};
-  const auto in_process = RunChildProcess(lyra, build);
-  ASSERT_THAT(in_process, ExitedWithCode(0)) << in_process.stderr_text;
-  const auto ran_in_process = RunChildProcess(program, {});
-  EXPECT_TRUE(reports_the_read(ran_in_process))
-      << "in-process: " << ran_in_process.stderr_text;
+  std::filesystem::path program;
+  switch (GetParam()) {
+    case Builder::kRecipe: {
+      const auto out_dir = *tmp_or / "out";
+      const std::vector<std::string> emit = {
+          "emit",      "cpp", "--sanitize",     "address",    "--top",
+          "Test",      "-o",  out_dir.string(), "--dpi-link", foreign.string(),
+          src.string()};
+      const auto emitted = RunChildProcess(lyra, emit);
+      ASSERT_THAT(emitted, ExitedWithCode(0)) << emitted.stderr_text;
+      const std::vector<std::string> recipe = {
+          "-c", std::format(
+                    "cd '{}' && sh build.sh -j {}", out_dir.string(),
+                    CompilesAtOnce())};
+      const auto built = RunChildProcess(*sh_or, recipe);
+      ASSERT_THAT(built, ExitedWithCode(0)) << built.stderr_text;
+      program = out_dir / "program";
+      break;
+    }
+    case Builder::kLyra: {
+      program = *tmp_or / "program";
+      const std::vector<std::string> build = {
+          "build",
+          "--backend",
+          "cpp",
+          "--sanitize",
+          "address",
+          "-j",
+          std::to_string(CompilesAtOnce()),
+          "--top",
+          "Test",
+          "--cache-dir",
+          (*tmp_or / "cache").string(),
+          "-o",
+          program.string(),
+          "--dpi-link",
+          foreign.string(),
+          src.string()};
+      const auto built = RunChildProcess(lyra, build);
+      ASSERT_THAT(built, ExitedWithCode(0)) << built.stderr_text;
+      break;
+    }
+  }
+  const auto ran = RunChildProcess(program, {});
+  EXPECT_THAT(ran, ExitedWithCode(Ne(0)));
+  EXPECT_THAT(
+      ran.stderr_text,
+      testing::AllOf(
+          testing::HasSubstr("ERROR: AddressSanitizer: heap-use-after-free"),
+          testing::HasSubstr("freed by thread")));
 }
+
+INSTANTIATE_TEST_SUITE_P(
+    LyraEmittedProject, ProgramBuiltToCheckItsMemory,
+    testing::Values(Builder::kRecipe, Builder::kLyra),
+    [](const testing::TestParamInfo<Builder>& info) {
+      return std::string(NameOf(info.param));
+    });
 
 // Nothing compiled in advance decides whether a build succeeds, at either thing
 // that builds a design. The project's recipe prepares a header, and is handed

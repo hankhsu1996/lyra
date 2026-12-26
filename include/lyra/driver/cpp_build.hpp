@@ -321,13 +321,16 @@ auto LinkFlagsFor(
 // Compiles the runtime's own sources with the host compiler, as many at once as
 // `host` was told to take, each told what the runtime's build states for it,
 // checked for `host`'s sanitizer, and told the flag `link_time` where the build
-// optimizes the program whole at the link. Each compile is an action whose
-// inputs are the file, the whole source tree it may include from, the compiler
-// and what it is told, so the runtime is compiled once per compiler and stays
-// kept across designs.
+// optimizes the program whole at the link. Lyra's own sources read the headers
+// an emitted file reads, so each is offered the header prepared for those, laid
+// out in `dir`. Each compile is an action whose inputs are the file, the whole
+// source tree it may include from, what a compile offered that header reads
+// besides, the compiler and what it is told, so the runtime is compiled once
+// per compiler and stays kept across designs.
 auto CompileRuntimeSources(
     const RuntimeLocation& runtime, const HostBuild& host,
-    std::optional<std::string_view> link_time, ActionCache& actions)
+    std::optional<std::string_view> link_time, ActionCache& actions,
+    const std::filesystem::path& dir)
     -> diag::Result<std::vector<ActionResult>>;
 
 // A link that found names nothing it links defines: each name once, sorted, so

@@ -108,6 +108,10 @@ inline constexpr std::string_view kRuntimeSourceDir = "runtime/src";
 inline constexpr std::string_view kRuntimeSourceList = "sources.txt";
 inline constexpr std::string_view kRuntimeIncludeDirList = "include_dirs.txt";
 inline constexpr std::string_view kRuntimeDefineList = "defines.txt";
+// Where among those sources Lyra's own lie. They are written against the
+// headers a design's files include, so each is compiled as one of those is; the
+// rest are other libraries', which read none of them.
+inline constexpr std::string_view kRuntimeOwnSourceDir = "src/lyra";
 // Where a compiled object lands. Every source is compiled on its own so that a
 // build may work on several at once, which needs somewhere for a finished one
 // to wait until the link reads them all. A foreign source's object sits under

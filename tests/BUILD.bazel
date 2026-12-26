@@ -1026,7 +1026,8 @@ parallel_cc_test(
 # What holds of a run on every path, one target per path. On the path Lyra
 # ships a case is a few small builds, so it gates; on the C++ path each build
 # compiles an emitted project with the host compiler, which is the question the
-# nightly asks.
+# nightly asks. The cases whose build there compiles the runtime from its sources
+# as well build several files at once, so each target says how many.
 CLI_PATH_DATA = [
     "coalesced_comb_updates/main.sv",
     "//:lyra",
@@ -1042,10 +1043,11 @@ CLI_PATH_DEPS = [
     "@nlohmann_json//:json",
 ]
 
-cc_test(
+parallel_cc_test(
     name = "cli_llvm_tests",
     size = "medium",
     srcs = ["cli_path_test.cpp"],
+    compiles_at_once = _COMPILES_AT_ONCE,
     copts = LYRA_COPTS,
     data = CLI_PATH_DATA,
     env = {"LYRA_PATH_UNDER_TEST": "llvm"},
@@ -1053,10 +1055,11 @@ cc_test(
     deps = CLI_PATH_DEPS,
 )
 
-cc_test(
+parallel_cc_test(
     name = "cli_cpp_tests",
     size = "large",
     srcs = ["cli_path_test.cpp"],
+    compiles_at_once = _COMPILES_AT_ONCE,
     copts = LYRA_COPTS,
     data = CLI_PATH_DATA,
     env = {"LYRA_PATH_UNDER_TEST": "cpp"},

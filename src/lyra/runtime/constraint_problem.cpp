@@ -86,7 +86,7 @@ auto HoldsUnknown(const value::ConstIntegralView& value) -> bool {
 
 // Each member of `members` in declared order; none for a member holding x or z,
 // which no constraint gives a variable (LRM 18.3).
-auto MemberValues(const value::Enumeration& members)
+auto TermValuesOf(const value::Enumeration& members)
     -> std::vector<std::optional<TermValue>> {
   std::vector<std::optional<TermValue>> out;
   out.reserve(members.Count());
@@ -463,7 +463,7 @@ auto ConstraintProblem::IsMember(TermId of, const value::Enumeration& members)
     return terms_.IsAmong(of, ValueSet(std::move(numbers)));
   }
   TermId any = terms_.Bool(false);
-  for (const std::optional<TermValue>& member : MemberValues(members)) {
+  for (const std::optional<TermValue>& member : TermValuesOf(members)) {
     if (member.has_value()) {
       any = terms_.Or(any, terms_.Equal(of, terms_.Constant(*member, width)));
     }
@@ -495,7 +495,7 @@ void ConstraintProblem::AddVariable(
             .asks = {.condition = IsMember(held, *members)},
             .from_program = false});
     if (cycle != nullptr) {
-      named = MemberValues(*members);
+      named = TermValuesOf(*members);
     }
   }
   variable_at_.emplace(lent.storage, variables_.size());

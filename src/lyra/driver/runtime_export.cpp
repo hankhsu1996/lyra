@@ -66,6 +66,8 @@ auto OpenShipped(std::string_view binary_path)
 }
 
 // A file the binary ships beside it, under `rlocation`, or why there is none.
+// It is named whole however the binary was, since a tool started in another
+// directory is told this name.
 auto LocateShipped(
     const Runfiles& runfiles, const std::string& rlocation,
     std::string_view what) -> diag::Result<std::filesystem::path> {
@@ -73,7 +75,7 @@ auto LocateShipped(
   if (path.empty() || !std::filesystem::exists(path)) {
     return diag::Fail(diag::DiagCode::kHostIoError, "cannot locate {}", what);
   }
-  return path;
+  return std::filesystem::absolute(path);
 }
 
 // Whether a project carries the runtime's own sources: where its compiler may

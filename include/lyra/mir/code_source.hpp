@@ -56,8 +56,10 @@ using CodeSource =
 
 using CodeVisit = std::function<void(const CodeSource&, const CallableCode&)>;
 
-// Calls `visit` with every code `unit` holds, a definition or a declaration
-// alike, with its source.
+// Calls `visit` with every code `unit` holds, with its source: a definition, or
+// a declaration of what another unit or foreign code defines, which states a
+// signature and no body. A rewrite of how a value is passed has to reach both,
+// since a call is made against whichever of them the unit holds.
 void ForEachCode(const CompilationUnit& unit, const CodeVisit& visit);
 
 using CodeRewrite = std::function<std::optional<CallableCode>(

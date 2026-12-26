@@ -124,39 +124,40 @@ of the compile.
 13. **An entry is named by what its step reads, never by the SystemVerilog sources.** A body's
     lowering is named by its HIR whole, which states every fact of the design the lowering reads --
     each declaration of another unit included, as the lowering to HIR read it -- the settings the
-    lowering reads, and this compiler; a compile by the text it compiles, every file it includes,
-    the compiler that runs and the level it runs at; a link by the bytes of what it links, the
-    runtime library, the foreign code and the driver it runs under. The name of a compile or a link
-    is complete by construction, where one built from the sources and the options would have to list
-    every file the front end opened and every define in effect, and the first one missed is a stale
-    program that runs without a word. A lowering's name reads every field equality compares, through
-    one walk over the structure of HIR that the compiler checks reaches each field, so a field added
-    to HIR is in the name without anyone listing it, as rustc derives the stable hash of a query's
-    input rather than writing it by hand. How many compiles ran at once is in no name, since the
-    objects are the same however many there were. A body's own name is another value, from its code
-    alone -- each type by what it is, each declaration of another unit by the key every unit names
-    it under, and no local variable by its identifier -- so an edit to another unit renames no body
-    and lowers again only those whose copy of what it changed differs (invariant 4). Reading the
-    design is named in two steps, because what it reads is known only once it has read it: first by
-    this compiler, the working directory, whether messages are shown in color, the words of its
-    command line -- all but `--rebuild` and `--verify-cache`, which ask that what is cached under
-    that name be replaced, or held against what this build makes -- and the port of each supported
-    library the project's lock records once the build has resolved them; and then by every question
-    reading the design asked of what lies outside it -- the bytes of a file, where a path resolves,
-    what a pattern matches, an environment variable, which program a name finds -- with the answer
-    each got, as BuildXL names a pip by its weak fingerprint and then by the inputs it observed, and
-    ccache's direct mode by the arguments and then by every file the compile included. Each question
-    is recorded where it is asked, from before the command line is read, since a command file it
-    names is read there, and the set is closed once the design is read, so what the link reads names
-    the link and not the reading; what the build writes is no input, so a question about it is left
-    out. The lock is one such output, as Cargo's is the output of resolving a workspace: a build
-    that writes it changes nothing the next build reads, a lock written differently that records the
-    same ports is the same build, and one moved to other ports names another, which Bazel's and
-    rustc's change pruning would also conclude from the resolution's result. The front end reports
-    every question it asks, and Lyra asks its own through the same recorder wherever what reading
-    the design makes depends on the answer; a question asked around it -- what kind of file a
-    handed-over object is, where the runtime library lies -- is asked again by every build, hit or
-    miss, and nothing cached rests on its answer.
+    lowering reads, and this compiler; a compile by the text it compiles, every file it includes, a
+    prepared header it is offered among them, the compiler that runs and the level it runs at; a
+    link by the bytes of what it links, the runtime library, the foreign code and the driver it runs
+    under. The name of a compile or a link is complete by construction, where one built from the
+    sources and the options would have to list every file the front end opened and every define in
+    effect, and the first one missed is a stale program that runs without a word. A lowering's name
+    reads every field equality compares, through one walk over the structure of HIR that the
+    compiler checks reaches each field, so a field added to HIR is in the name without anyone
+    listing it, as rustc derives the stable hash of a query's input rather than writing it by hand.
+    How many compiles ran at once is in no name, since the objects are the same however many there
+    were. A body's own name is another value, from its code alone -- each type by what it is, each
+    declaration of another unit by the key every unit names it under, and no local variable by its
+    identifier -- so an edit to another unit renames no body and lowers again only those whose copy
+    of what it changed differs (invariant 4). Reading the design is named in two steps, because what
+    it reads is known only once it has read it: first by this compiler, the working directory,
+    whether messages are shown in color, the words of its command line -- all but `--rebuild` and
+    `--verify-cache`, which ask that what is cached under that name be replaced, or held against
+    what this build makes -- and the port of each supported library the project's lock records once
+    the build has resolved them; and then by every question reading the design asked of what lies
+    outside it -- the bytes of a file, where a path resolves, what a pattern matches, an environment
+    variable, which program a name finds -- with the answer each got, as BuildXL names a pip by its
+    weak fingerprint and then by the inputs it observed, and ccache's direct mode by the arguments
+    and then by every file the compile included. Each question is recorded where it is asked, from
+    before the command line is read, since a command file it names is read there, and the set is
+    closed once the design is read, so what the link reads names the link and not the reading; what
+    the build writes is no input, so a question about it is left out. The lock is one such output,
+    as Cargo's is the output of resolving a workspace: a build that writes it changes nothing the
+    next build reads, a lock written differently that records the same ports is the same build, and
+    one moved to other ports names another, which Bazel's and rustc's change pruning would also
+    conclude from the resolution's result. The front end reports every question it asks, and Lyra
+    asks its own through the same recorder wherever what reading the design makes depends on the
+    answer; a question asked around it -- what kind of file a handed-over object is, where the
+    runtime library lies -- is asked again by every build, hit or miss, and nothing cached rests on
+    its answer.
 14. **An entry never changes, and the store is shared.** One store per user serves every checkout
     and every configuration of every design, so two that agree share an entry and two that differ
     get different ones, and nothing one does can change what another reads. An entry is written
@@ -387,15 +388,20 @@ step whose output is other than what was cached for it, as Go's build cache does
 `GODEBUG=gocacheverify=1` and rustc under `-Z incremental-verify-ich`: a step that reads something
 its action does not name, or makes other bytes from the same inputs, then fails the build that meets
 it rather than handing a stale program to a later one, and the tests of what a build caches run it
-after each build that hits. A read of a file, a directory or the environment around the recorder is
-refused by `tools/policy/check_architecture.py` unless it is listed there with why nothing cached
-depends on it, as rustc lints a query that reads untracked state. The host compiler's own system --
-its standard library, its C runtime, and the assembler and linker it finds -- is stood in for by the
-compiler's identity, the file its path resolves to with its modification time and size, which is the
-trade ccache makes by default, and the build id its linker wrote into it, which tells apart two
-versions a package gave one date; Lyra's own build is named the same way, and is part of the name of
-an object Lyra's code generator compiled. An action running a host tool also names each variable of
-the environment that a host compiler or the linker it drives reads and that can change what it
-makes, such as `CPATH` or `LIBRARY_PATH`, as ccache names them. A variable that changes only
-messages, where temporary files go or whether a link succeeds is not named, so setting one compiles
-nothing again.
+after each build that hits. A step whose tool writes other bytes each time, as GCC does preparing a
+header, says so, and such a build takes its kept output instead, as rustc compares no result of a
+query it calls `no_hash`; what is made from that output is still compared. A host compile whose
+object is kept makes the same object whichever build runs it: it runs in the directory the build
+keeps its files in, under a name that directory has in every build, as Bazel runs one, with one date
+and with one seed for the names the compiler invents. A read of a file, a directory or the
+environment around the recorder is refused by `tools/policy/check_architecture.py` unless it is
+listed there with why nothing cached depends on it, as rustc lints a query that reads untracked
+state. The host compiler's own system -- its standard library, its C runtime, and the assembler and
+linker it finds -- is stood in for by the compiler's identity, the file its path resolves to with
+its modification time and size, which is the trade ccache makes by default, and the build id its
+linker wrote into it, which tells apart two versions a package gave one date; Lyra's own build is
+named the same way, and is part of the name of an object Lyra's code generator compiled. An action
+running a host tool also names each variable of the environment that a host compiler or the linker
+it drives reads and that can change what it makes, such as `CPATH` or `LIBRARY_PATH`, as ccache
+names them. A variable that changes only messages, where temporary files go or whether a link
+succeeds is not named, so setting one compiles nothing again.

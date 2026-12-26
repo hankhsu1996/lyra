@@ -3,6 +3,7 @@
 #include <array>
 #include <bit>
 #include <cstddef>
+#include <cstdlib>
 #include <elf.h>
 #include <filesystem>
 #include <format>
@@ -170,6 +171,27 @@ TEST(ObservedInputs, AProgramIsNamedByItsBuildId) {
   EXPECT_EQ(
       after_path(identity_of(dir / "script", "#!/bin/sh\n")),
       after_path(identity_of(dir / "other_script", "#!/bin/sh\n")));
+}
+
+// A program found through a directory PATH names from the working directory is
+// answered whole, since whoever runs it may run it in another directory.
+TEST(ObservedInputs, AProgramFoundThroughARelativeDirectoryIsNamedWhole) {
+  const auto dir =
+      std::filesystem::path(::testing::TempDir()) / "observed_program";
+  std::filesystem::create_directories(dir);
+  const auto program = dir / "found_by_name";
+  std::ofstream(program) << "#!/bin/sh\n";
+  std::filesystem::permissions(program, std::filesystem::perms::owner_all);
+  const char* const path = std::getenv("PATH");
+  const std::string kept = path == nullptr ? "" : path;
+
+  setenv("PATH", std::filesystem::relative(dir).c_str(), 1);
+  const auto found = lyra::observed::FindProgramByName("found_by_name");
+  setenv("PATH", kept.c_str(), 1);
+
+  ASSERT_TRUE(found.has_value());
+  EXPECT_TRUE(found->is_absolute()) << *found;
+  EXPECT_TRUE(std::filesystem::equivalent(*found, program)) << *found;
 }
 
 }  // namespace

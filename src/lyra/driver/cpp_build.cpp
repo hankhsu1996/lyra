@@ -221,13 +221,31 @@ if [ "$USE_PCH" = "1" ]; then
       printf '#include "%s"\n' "@PRELUDE@" > @OFFER@ 2>/dev/null &&
       ln -sf "$(pwd)/$PCH" @OFFER@@GCH@ 2>/dev/null; then
       PCH_FLAG="-include @OFFER@ $COMPILE"
-    else
-      USE_PCH=0
     fi
   fi
 fi
 mkdir -p @OBJDIR@
 LOG=@OBJDIR@/compile.log
+# Runs $1, which compiles a set of files, each offered the precompiled header.
+# That header is an attempt and never a requirement, so it does not get to
+# decide whether this build succeeds: where a compile failed, the set is compiled
+# again the way that needs nothing prepared, and so is whatever comes after. If
+# that works, the header was refused rather than the sources, and it goes so the
+# next build prepares it afresh. Everything is compiled again rather than only
+# what failed, because tracking that costs more shell than the rare path is
+# worth. The log holds the last attempt alone.
+compile() {
+  STATUS=0
+  : > "$LOG"
+  "$1"
+  if [ "$STATUS" -ne 0 ] && [ -n "$PCH_FLAG" ]; then
+    PCH_FLAG=""
+    STATUS=0
+    : > "$LOG"
+    "$1"
+    if [ "$STATUS" -eq 0 ]; then rm -f "$PCH"; fi
+  fi
+}
 reap() {
   for p in $PIDS; do
     wait "$p" || STATUS=1
@@ -235,16 +253,15 @@ reap() {
   PIDS=""
   LIVE=0
 }
-compile_all() {
-  : > "$LOG"
+# Compiles the design's files; OBJS names the objects.
+design() {
   OBJS=""
   PIDS=""
   LIVE=0
-  STATUS=0
   for src in @SOURCES@; do
     OBJS="$OBJS @OBJDIR@/$src.o"
-    "$CXX" @DESIGN_FLAGS@ -I @INCLUDE@ $1 -c "$src" -o "@OBJDIR@/$src.o" \
-      >>"$LOG" 2>&1 &
+    "$CXX" @DESIGN_FLAGS@ -I @INCLUDE@ $PCH_FLAG $LTO -c "$src" \
+      -o "@OBJDIR@/$src.o" >>"$LOG" 2>&1 &
     PIDS="$PIDS $!"
     LIVE=$((LIVE + 1))
     if [ "$LIVE" -ge "$JOBS" ]; then reap; fi
@@ -253,8 +270,9 @@ compile_all() {
 }
 # Compiles the runtime's own sources, which the project carries where it is
 # optimized with them at the link or checked for a sanitizer, each told what the
-# runtime's build states for it and $1; RT_OBJS names the objects.
-compile_runtime() {
+# runtime's build states for it; RT_OBJS names the objects. Lyra's own read the
+# headers a design's file does, so each is compiled as one of those is.
+runtime() {
   RT=@RTSRC@
   RT_FLAGS=""
   while read -r flag dir; do RT_FLAGS="$RT_FLAGS $flag $RT/$dir"; done < "$RT/@RTINCS@"
@@ -270,10 +288,11 @@ compile_runtime() {
     RT_OBJS="$RT_OBJS @OBJDIR@/runtime/$n.o"
     case "$src" in
       *.c) SRC_FLAGS="@C_FLAGS@" ;;
+      @RTOWN@/*.cpp) SRC_FLAGS="@DESIGN_FLAGS@ -I @INCLUDE@ $PCH_FLAG" ;;
       *) SRC_FLAGS="@DESIGN_FLAGS@" ;;
     esac
     for name in $defs; do SRC_FLAGS="$SRC_FLAGS -D$name"; done
-    "$CXX" $SRC_FLAGS $RT_FLAGS $1 -c "$RT/$src" -o "@OBJDIR@/runtime/$n.o" \
+    "$CXX" $SRC_FLAGS $RT_FLAGS $LTO -c "$RT/$src" -o "@OBJDIR@/runtime/$n.o" \
       </dev/null >>"$LOG" 2>&1 &
     PIDS="$PIDS $!"
     LIVE=$((LIVE + 1))
@@ -304,29 +323,19 @@ if [ "@LTO@" = "1" ]; then
 @LTOFORMS@
 FORMS
 fi
-compile_all "$PCH_FLAG $LTO"
-if [ "$STATUS" -ne 0 ] && [ "$USE_PCH" = "1" ]; then
-  # The precompiled header is an attempt and never a requirement, so it does not
-  # get to decide whether this build succeeds. Compile again the way that needs
-  # nothing prepared; if that works, the header was refused rather than the
-  # sources, and it goes so the next build prepares it afresh. Everything is
-  # compiled again rather than only what failed, because tracking that costs
-  # more shell than the rare path is worth.
-  compile_all "$LTO"
-  if [ "$STATUS" -eq 0 ]; then rm -f "$PCH"; fi
-fi
+compile design
 # The program links the runtime compiled from its sources where it is optimized
 # with it at the link, or checked for a sanitizer, since the library beside the
 # project was compiled by another compiler.
 RUNTIME=@LIBDIR@/@LIB@
 if [ "$STATUS" -eq 0 ] && { [ -n "$LTO" ] || [ "@SANITIZE@" = "1" ]; }; then
-  compile_runtime "$LTO"
+  compile runtime
   RUNTIME="$RT_OBJS"
 fi
 # What the compiler said is kept back until the build is known to have failed,
 # so that an attempt which was retried and succeeded says nothing at all. What
-# gets shown is the last attempt, which is the one that needed nothing prepared
-# and so describes the sources rather than the header.
+# gets shown is the last attempt, which needed nothing prepared and so describes
+# the sources rather than the header.
 if [ "$STATUS" -ne 0 ]; then cat "$LOG" >&2; exit 1; fi
 @DPICOMPILE@if [ -n "$LTO" ]; then
   "$CXX" @OPT@ @SANLINK@ $LTO_LINK$OBJS $RUNTIME@DPIOBJS@ -o @PROG@
@@ -505,7 +514,7 @@ auto RenderBuildScript(
   }();
   const std::string link_time_forms = RenderLinkTimeForms();
   const std::string optional_flags = RenderOptionalFlags();
-  const std::array<std::pair<std::string_view, std::string_view>, 27> bindings =
+  const std::array<std::pair<std::string_view, std::string_view>, 28> bindings =
       {{
           {"@INCLUDE@", kRuntimeIncludeDir},
           {"@PRELUDE@", support::kRuntimePreludeHeader},
@@ -527,6 +536,7 @@ auto RenderBuildScript(
           {"@DPIOBJS@", dpi.link_inputs},
           {"@LTO@", lto},
           {"@RTSRC@", kRuntimeSourceDir},
+          {"@RTOWN@", kRuntimeOwnSourceDir},
           {"@RTLIST@", kRuntimeSourceList},
           {"@RTINCS@", kRuntimeIncludeDirList},
           {"@RTDEFS@", kRuntimeDefineList},
@@ -613,22 +623,38 @@ auto CompileFlags(
   return flags;
 }
 
+// What a compile written against the runtime's headers reads of them and of the
+// system: the digest of every file the prelude reads, and the prepared header
+// the compile is offered, where there is one.
+struct RuntimeHeaders {
+  stable_hash::Fingerprint prelude_inputs;
+  std::optional<pch::Offer> prepared;
+};
+
+// Names `headers` among what `action`, a compile, reads. The prepared one is
+// named by its own bytes, as ccache names it: the program is the same with or
+// without it, and the object is not, since GCC orders what an object holds by
+// the header it loaded.
+void InputHeaders(Action& action, const RuntimeHeaders& headers) {
+  action.InputDigest("prelude inputs", headers.prelude_inputs);
+  if (headers.prepared) {
+    action.InputDigest("prepared header", headers.prepared->prepared.digest);
+  }
+}
+
 // The action compiling `unit`: the file, every file of the project it
 // includes, each under its path, and what else the compiler reads or is told.
-// A prepared header is no input, since nothing a compile produces may depend on
-// whether it was offered one.
 auto CompileFile(
     const std::filesystem::path& dir, const TranslationUnit& unit,
-    const stable_hash::Fingerprint& prelude_inputs,
-    const std::filesystem::path& cxx, std::span<const std::string> flags)
-    -> Action {
+    const RuntimeHeaders& headers, const std::filesystem::path& cxx,
+    std::span<const std::string> flags) -> Action {
   Action action("compile C++ file");
   action.InputFile("source", dir / unit.relpath);
   for (const std::string& included : unit.includes) {
     action.Input("included", included);
     action.InputFile("content", dir / included);
   }
-  action.InputDigest("prelude inputs", prelude_inputs);
+  InputHeaders(action, headers);
   action.InputHostTool("compiler", cxx);
   for (const std::string& flag : flags) {
     action.Input("flag", flag);
@@ -636,16 +662,40 @@ auto CompileFile(
   return action;
 }
 
-// Compiles `source` to `object`. A header compiled in advance may not decide
-// whether a build succeeds, so a compile that failed with one is run again
-// without it before its output counts as a failure; one that then succeeds was
-// refused the header rather than the source, and the header is dropped so the
-// next build prepares a fresh one.
+// What makes the names a compiler invents for what a file leaves unnamed the
+// same each time it compiles the file: GCC draws them from this rather than at
+// random, and asks that no two files share it. Clang invents none, and takes
+// the flag for GCC's sake.
+auto RandomSeedFlag(std::string_view source) -> std::string {
+  return std::format("-frandom-seed={}", source);
+}
+
+// Compiles `source` to `object` in `dir`, where the build keeps its files; the
+// header offered, and a `source` named relatively, are found from there. That
+// is another directory in each build, and an object states where it was
+// compiled and what its source was called there, so the compiler runs in `dir`,
+// is told what lies there by its name from it, and is told the directory by a
+// name it has in every build, as Bazel runs one.
+//
+// A source may also state when it was compiled, so the compiler is given one
+// date for every build where the user gave none. The object is then the same
+// whichever build makes it.
+//
+// A header compiled in advance may not decide whether a build succeeds, so a
+// compile that failed with one is run again without it before its output counts
+// as a failure; one that then succeeds was refused the header rather than the
+// source, and the header is dropped so the next build prepares a fresh one.
 auto CompileOne(
-    const std::filesystem::path& source, const std::filesystem::path& object,
-    const std::filesystem::path& cxx, std::span<const std::string> flags,
+    const std::filesystem::path& dir, const std::filesystem::path& source,
+    const std::filesystem::path& object, const std::filesystem::path& cxx,
+    std::span<const std::string> flags,
     const std::optional<pch::Offer>& prelude, const ActionCache& actions)
     -> diag::Result<void> {
+  constexpr const char* kDateVariable = "SOURCE_DATE_EPOCH";
+  const std::vector<EnvironmentVariable> environment{
+      {.name = "PWD", .value = "/proc/self/cwd"},
+      {.name = kDateVariable,
+       .value = observed::ReadVariable(kDateVariable).value_or("0")}};
   const auto run = [&](const pch::Offer* offer) {
     std::vector<std::string> args(flags.begin(), flags.end());
     if (offer != nullptr) {
@@ -655,7 +705,12 @@ auto CompileOne(
     args.push_back(source.string());
     args.emplace_back("-o");
     args.push_back(object.string());
-    return RunProcessCaptured(cxx, args);
+    return RunProcessCaptured(
+        ProcessRequest{
+            .exe = cxx,
+            .args = std::move(args),
+            .environment = environment,
+            .working_directory = dir});
   };
   if (prelude.has_value()) {
     auto fast = run(&*prelude);
@@ -714,6 +769,25 @@ auto CompileEach(std::size_t count, std::size_t width, Compile compile)
     return std::unexpected(*std::move(failures));
   }
   return compiled;
+}
+
+// The headers of `runtime` as every compile `host` makes against them reads
+// them, the prepared one laid out in `dir`. It is prepared before anything
+// reads it, so several compiles cannot each find it missing and race to build
+// the same file.
+auto HeadersOf(
+    const RuntimeLocation& runtime, const HostBuild& host, ActionCache& actions,
+    const std::filesystem::path& dir) -> diag::Result<RuntimeHeaders> {
+  const auto inputs =
+      DigestOfPreludeInputs(host.cxx, runtime.include_root, host.code_gen);
+  if (!inputs) {
+    return std::unexpected(inputs.error());
+  }
+  return RuntimeHeaders{
+      .prelude_inputs = *inputs,
+      .prepared = pch::OfferPrelude(
+          host.cxx, runtime.include_root, *inputs, host.pch, actions,
+          host.code_gen, dir)};
 }
 
 // One source the runtime carries, and what its own library's build adds to
@@ -1133,21 +1207,10 @@ auto CompileTranslationUnits(
     const RuntimeLocation& runtime, const HostBuild& host,
     std::optional<std::string_view> link_time, ActionCache& actions)
     -> diag::Result<std::vector<ActionResult>> {
-  const auto prelude_inputs =
-      DigestOfPreludeInputs(host.cxx, runtime.include_root, host.code_gen);
-  if (!prelude_inputs) {
-    return std::unexpected(prelude_inputs.error());
+  const auto headers = HeadersOf(runtime, host, actions, dir);
+  if (!headers) {
+    return std::unexpected(headers.error());
   }
-  std::vector<std::string> flags =
-      CompileFlags(runtime.include_root, host.code_gen);
-  if (link_time) {
-    flags.emplace_back(*link_time);
-  }
-  // The prelude is compiled before anything reads it, so several compiles
-  // cannot each find it missing and race to build the same file.
-  const std::optional<pch::Offer> prelude = pch::OfferPrelude(
-      host.cxx, runtime.include_root, *prelude_inputs, host.pch, actions,
-      host.code_gen, dir);
 
   const status::Phase phase("Compiling C++");
   status::Pieces(translation_units.size());
@@ -1155,12 +1218,18 @@ auto CompileTranslationUnits(
       translation_units.size(), host.compile_width,
       [&](std::size_t i) -> diag::Result<ActionResult> {
         const TranslationUnit& unit = translation_units[i];
+        std::vector<std::string> flags =
+            CompileFlags(runtime.include_root, host.code_gen);
+        if (link_time) {
+          flags.emplace_back(*link_time);
+        }
+        flags.push_back(RandomSeedFlag(unit.relpath));
         const status::Piece piece(unit.source_name);
         return actions.Execute(
-            CompileFile(dir, unit, *prelude_inputs, host.cxx, flags),
+            CompileFile(dir, unit, *headers, host.cxx, flags),
             [&](const std::filesystem::path& object) {
               return CompileOne(
-                  dir / unit.relpath, object, host.cxx, flags, prelude,
+                  dir, unit.relpath, object, host.cxx, flags, headers->prepared,
                   actions);
             });
       });
@@ -1246,13 +1315,20 @@ auto AcceptedLinkTimeForm(const HostBuild& host, ActionCache& actions)
 
 auto CompileRuntimeSources(
     const RuntimeLocation& runtime, const HostBuild& host,
-    std::optional<std::string_view> link_time, ActionCache& actions)
+    std::optional<std::string_view> link_time, ActionCache& actions,
+    const std::filesystem::path& dir)
     -> diag::Result<std::vector<ActionResult>> {
   auto sources = ReadRuntimeSources(runtime.sources_root);
   if (!sources) {
     return std::unexpected(std::move(sources.error()));
   }
+  const auto headers = HeadersOf(runtime, host, actions, dir);
+  if (!headers) {
+    return std::unexpected(headers.error());
+  }
   const stable_hash::Fingerprint tree = DigestOfTree(runtime.sources_root);
+  const stable_hash::Fingerprint include_tree =
+      DigestOfTree(runtime.include_root);
 
   const status::Phase phase("Compiling the runtime");
   status::Pieces(sources->translation_units.size());
@@ -1261,19 +1337,36 @@ auto CompileRuntimeSources(
       [&](std::size_t i) -> diag::Result<ActionResult> {
         const RuntimeSource& unit = sources->translation_units[i];
         const std::filesystem::path& source = unit.path;
-        std::vector<std::string> flags =
-            source.extension() == ".c" ? RuntimeCCompileFlags(host.code_gen)
-                                       : DesignCompileFlags(host.code_gen);
+        const std::string name =
+            source.lexically_relative(runtime.sources_root).generic_string();
+        const bool is_c = source.extension() == ".c";
+        // Lyra's own source finds the runtime's headers where a design's file
+        // does, since a header reached under two paths is two headers.
+        const bool reads_runtime_headers =
+            !is_c && name.starts_with(std::format("{}/", kRuntimeOwnSourceDir));
+        std::vector<std::string> flags = [&] {
+          if (is_c) {
+            return RuntimeCCompileFlags(host.code_gen);
+          }
+          if (reads_runtime_headers) {
+            return CompileFlags(runtime.include_root, host.code_gen);
+          }
+          return DesignCompileFlags(host.code_gen);
+        }();
         flags.insert(flags.end(), sources->flags.begin(), sources->flags.end());
         flags.insert(flags.end(), unit.flags.begin(), unit.flags.end());
         if (link_time) {
           flags.emplace_back(*link_time);
         }
+        flags.push_back(RandomSeedFlag(name));
         const status::Piece piece(source.filename().string());
         Action action("compile runtime source");
-        action.Input(
-            "source", source.lexically_relative(runtime.sources_root).string());
+        action.Input("source", name);
         action.InputDigest("source tree", tree);
+        if (reads_runtime_headers) {
+          action.InputDigest("runtime headers", include_tree);
+          InputHeaders(action, *headers);
+        }
         action.InputHostTool("compiler", host.cxx);
         for (const std::string& flag : flags) {
           action.Input("flag", flag);
@@ -1281,7 +1374,9 @@ auto CompileRuntimeSources(
         return actions.Execute(
             action, [&](const std::filesystem::path& object) {
               return CompileOne(
-                  source, object, host.cxx, flags, std::nullopt, actions);
+                  dir, source, object, host.cxx, flags,
+                  reads_runtime_headers ? headers->prepared : std::nullopt,
+                  actions);
             });
       });
 }
@@ -1302,7 +1397,8 @@ auto LinkProgram(
       ProcessRequest{
           .exe = cxx,
           .args = std::move(args),
-          .environment = {{.name = "LC_ALL", .value = "C"}}});
+          .environment = {{.name = "LC_ALL", .value = "C"}},
+          .working_directory = std::nullopt});
   if (!result_or) {
     return std::unexpected<LinkFailure>(
         diag::Make(diag::DiagCode::kHostIoError, std::move(result_or.error())));

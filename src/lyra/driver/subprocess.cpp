@@ -121,14 +121,18 @@ struct StreamOwner {
   bool is_stdout = false;
 };
 
-// Starts the process `request` describes, its streams arranged by `actions`
-// where any are given. This process holds off the signals that ask it to end so
-// that one thread can answer them, and a child started as it is would hold them
-// off too, so the child is started receiving every signal. Answers the child,
-// or what the system said in refusing to start one.
-auto Spawn(
-    const ProcessRequest& request, const posix_spawn_file_actions_t* actions)
+// Starts the process `request` describes, its streams arranged by `actions`,
+// which also puts it in its working directory. This process holds off the
+// signals that ask it to end so that one thread can answer them, and a child
+// started as it is would hold them off too, so the child is started receiving
+// every signal. Answers the child, or what the system said in refusing to start
+// one.
+auto Spawn(const ProcessRequest& request, posix_spawn_file_actions_t& actions)
     -> std::expected<pid_t, base::DiagMessage> {
+  if (request.working_directory) {
+    ::posix_spawn_file_actions_addchdir_np(
+        &actions, request.working_directory->c_str());
+  }
   const std::string exe = request.exe.string();
   std::vector<std::string> argv = BuildArgv(exe, request.args);
   auto argv_ptrs = ToCharPointers(argv);
@@ -144,7 +148,8 @@ auto Spawn(
   const std::optional<pid_t> child = StartChild([&]() -> std::optional<pid_t> {
     pid_t pid = 0;
     refused = ::posix_spawn(
-        &pid, exe.c_str(), actions, &attributes, argv_ptrs.data(), envp.data());
+        &pid, exe.c_str(), &actions, &attributes, argv_ptrs.data(),
+        envp.data());
     return refused == 0 ? std::optional<pid_t>{pid} : std::nullopt;
   });
   ::posix_spawnattr_destroy(&attributes);
@@ -181,7 +186,7 @@ auto SpawnCaptured(const ProcessRequest& request, std::size_t index)
   posix_spawn_file_actions_adddup2(&actions, err_pipe[1], STDERR_FILENO);
 
   const auto started = std::chrono::steady_clock::now();
-  const auto pid = Spawn(request, &actions);
+  const auto pid = Spawn(request, actions);
   posix_spawn_file_actions_destroy(&actions);
   close(out_pipe[1]);
   close(err_pipe[1]);
@@ -380,7 +385,10 @@ auto RunProcessCaptured(
     -> std::expected<ProcessResult, base::DiagMessage> {
   return RunProcessCaptured(
       ProcessRequest{
-          .exe = exe, .args = {args.begin(), args.end()}, .environment = {}});
+          .exe = exe,
+          .args = {args.begin(), args.end()},
+          .environment = {},
+          .working_directory = std::nullopt});
 }
 
 auto RunProcessCaptured(const ProcessRequest& request)
@@ -413,7 +421,10 @@ auto RunProcessesCaptured(
 
 auto RunProcessStreaming(const ProcessRequest& request)
     -> std::expected<int, base::DiagMessage> {
-  const auto pid = Spawn(request, nullptr);
+  posix_spawn_file_actions_t actions{};
+  posix_spawn_file_actions_init(&actions);
+  const auto pid = Spawn(request, actions);
+  posix_spawn_file_actions_destroy(&actions);
   if (!pid) {
     return std::unexpected(pid.error());
   }

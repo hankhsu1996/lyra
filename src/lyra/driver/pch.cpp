@@ -58,6 +58,9 @@ auto PrepareHeader(
   for (const auto& flag : PreparationFlags(accepted, options)) {
     action.Input("flag", flag);
   }
+  // GCC writes one out as its own memory stood, which is laid out otherwise
+  // each time it runs.
+  action.DeclareOutputNotReproducible();
   return action;
 }
 
@@ -87,26 +90,23 @@ auto BuildAt(
 }
 
 // Writes the header a compile is told to include, and points the name beside
-// it at `prepared`. The link is made again on every build, since the entry it
-// names is the one this build found.
+// it at `prepared`, answering whether both were written. The link is made again
+// on every build, since the entry it names is the one this build found.
 auto LayOutOffer(
     const std::filesystem::path& prepared, const std::filesystem::path& dir)
-    -> std::optional<std::filesystem::path> {
+    -> bool {
   const std::filesystem::path header = dir / kPreludeOfferHeader;
   if (!WriteFile(
           header,
           std::format("#include \"{}\"\n", support::kRuntimePreludeHeader))) {
-    return std::nullopt;
+    return false;
   }
   std::filesystem::path link = header;
   link += kPreparedHeaderSuffix;
   std::error_code ec;
   std::filesystem::remove(link, ec);
   std::filesystem::create_symlink(prepared, link, ec);
-  if (ec) {
-    return std::nullopt;
-  }
-  return header;
+  return !ec;
 }
 
 }  // namespace
@@ -202,16 +202,12 @@ auto OfferPrelude(
       [&](const std::filesystem::path& pch_path) {
         return BuildAt(cxx, include_root, *accepted, pch_path, options);
       });
-  if (!prepared) {
+  if (!prepared || !LayOutOffer(prepared->path, dir)) {
     return std::nullopt;
   }
-  const std::optional<std::filesystem::path> header =
-      LayOutOffer(prepared->path, dir);
-  if (!header) {
-    return std::nullopt;
-  }
-  Offer offer{.prepared = *std::move(prepared), .flags = {"-include"}};
-  offer.flags.push_back(header->string());
+  Offer offer{
+      .prepared = *std::move(prepared),
+      .flags = {"-include", std::string(kPreludeOfferHeader)}};
   offer.flags.insert(
       offer.flags.end(), accepted->compiling.begin(),
       accepted->compiling.end());

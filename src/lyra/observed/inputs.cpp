@@ -212,7 +212,9 @@ auto Search(std::string_view name)
     const auto sep = path.find(':');
     const auto entry = path.substr(0, sep);
     if (!entry.empty()) {
-      auto full = std::filesystem::path(entry) / candidate;
+      // Whole, since whoever is told of the program may run it elsewhere.
+      auto full =
+          std::filesystem::absolute(std::filesystem::path(entry) / candidate);
       if (IsExecutableFile(full)) {
         return full;
       }

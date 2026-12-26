@@ -678,7 +678,11 @@ auto ActionCache::Execute(const Action& action, ActionStep step)
     case CacheMode::kRebuild:
       break;
     case CacheMode::kVerify:
-      to_verify = Kept(store_, digest);
+      if (action.HasReproducibleOutput()) {
+        to_verify = Kept(store_, digest);
+      } else if (auto kept = HandOut(Kept(store_, digest))) {
+        return *std::move(kept);
+      }
       break;
   }
   if (auto shared = AwaitOrClaim(digest)) {
@@ -815,7 +819,7 @@ auto ActionCache::LinkTimeCacheDir(LinkTimeCache layout) const
 auto LocateStore(const std::optional<std::filesystem::path>& override)
     -> std::optional<std::filesystem::path> {
   if (override) {
-    return override;
+    return std::filesystem::absolute(*override);
   }
   if (auto base = AbsoluteDirectory(std::getenv("XDG_CACHE_HOME"))) {
     return *base / "lyra";

@@ -133,7 +133,9 @@ TEST(ActionCache, AKeptResultIsFoundOnlyWhileItsOutputIsKept) {
 // where what it makes is other than what was kept for the same action: the
 // step read something the action does not name, or made other bytes from the
 // same inputs. An action nothing was kept for, or one making what was kept, is
-// performed and answered as in any build.
+// performed and answered as in any build. One stating that it makes other bytes
+// each time is answered with what was kept, so what is made from it is compared
+// over the same input.
 TEST(ActionCache, AVerifyingBuildStopsWhereAStepMakesOtherThanWasKept) {
   const auto scratch =
       std::filesystem::path(::testing::TempDir()) / "action_cache_verify";
@@ -156,6 +158,14 @@ TEST(ActionCache, AVerifyingBuildStopsWhereAStepMakesOtherThanWasKept) {
       verifying.Execute(Action("kept nowhere"), writing("anything"));
   ASSERT_TRUE(never_kept.has_value()) << never_kept.error().message;
   EXPECT_TRUE(never_kept->performed);
+  Action varying("write out the tool's own memory");
+  varying.DeclareOutputNotReproducible();
+  const auto stood = taking.Execute(varying, writing("as it stood"));
+  ASSERT_TRUE(stood.has_value()) << stood.error().message;
+  const auto taken = verifying.Execute(varying, writing("as it stands now"));
+  ASSERT_TRUE(taken.has_value()) << taken.error().message;
+  EXPECT_FALSE(taken->performed);
+  EXPECT_EQ(taken->digest, stood->digest);
 
   ActionCache verifying_again(scratch / "store", scratch, CacheMode::kVerify);
   try {
@@ -265,6 +275,7 @@ TEST(ActionCache, TheStoreIsUnderTheUsersHomeWhereverItIsFound) {
   unsetenv("HOME");
   const auto with_no_home_stated = located();
   const auto named = lyra::driver::LocateStore("/named/store");
+  const auto named_from_here = lyra::driver::LocateStore("named/store");
   Restore("XDG_CACHE_HOME", cache_home);
   Restore("HOME", home);
 
@@ -276,6 +287,7 @@ TEST(ActionCache, TheStoreIsUnderTheUsersHomeWhereverItIsFound) {
   EXPECT_EQ(past_a_relative_home, under_registered);
   EXPECT_EQ(with_no_home_stated, under_registered);
   EXPECT_EQ(named, std::filesystem::path("/named/store"));
+  EXPECT_EQ(named_from_here, std::filesystem::current_path() / "named/store");
 }
 
 // A command that keeps what it builds opens the store first, making it where

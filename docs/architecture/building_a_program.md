@@ -115,9 +115,9 @@ behind `build` and `run`, and the `build.sh` a project ships, which may assume n
 sh.
 
 **An accelerator may change how long a build takes. It may not change whether the build succeeds,
-and it may not change what the build produces.** The two halves fail in opposite directions -- a
-refused header must not fail the build, and a stale one must not be used -- and anything that only
-makes either rarer tunes a probability where the requirement is absolute.
+and it may not change the program the build produces.** The two halves fail in opposite directions
+-- a refused header must not fail the build, and a stale one must not be used -- and anything that
+only makes either rarer tunes a probability where the requirement is absolute.
 
 - **A prepared header is offered to a compile and never required by one.** Where a compile given one
   fails, it runs again without one before its output counts as a failure. A compile that then
@@ -136,6 +136,10 @@ makes either rarer tunes a probability where the requirement is absolute.
   whatever the compiler would have said of it, and two entries with one name are equivalent by
   construction. The files are those the prelude reads and nothing else, so an edit no design can
   observe renames no entry.
+- **A compile names the prepared header it is offered, by its bytes, among what it reads.** The
+  program is the same with one or without, and the object is not: GCC orders what an object holds by
+  the header it loaded, and under `-flto` two copies prepared from the same files give two objects.
+  ccache puts the header's content in the name of a compile for the same reason.
 - **Two measures keep the fast path fast, and neither is load-bearing.** Where the compiler checks a
   header's inputs as it loads it, it is asked to decide by content rather than by timestamp, on the
   command line that prepares the header and every one that loads it; and whatever writes a file
@@ -153,10 +157,12 @@ makes either rarer tunes a probability where the requirement is absolute.
 
 Both builders offer the header the same way whichever compiler runs: every compile is told to
 include a header holding one include of the prelude, and the prepared header sits beside it under
-its name and `.gch`, where GCC looks for it and clang's driver looks too. The shipped recipe
-compiles everything again rather than only what failed, since tracking which jobs failed costs more
-shell than the rare path is worth, and holds back what the compiler said until the build is known to
-have failed, so a retried build that succeeded says nothing.
+its name and `.gch`, where GCC looks for it and clang's driver looks too. Where the runtime is
+compiled beside the design, for `--lto` or a sanitizer, each of Lyra's own sources reads those
+headers as an emitted unit does and is offered the same one. The shipped recipe compiles the
+design's files, or the runtime's, all again rather than only what failed, since tracking which jobs
+failed costs more shell than the rare path is worth, and holds back what the compiler said until the
+build is known to have failed, so a retried build that succeeded says nothing.
 
 ## A build under `--lto`
 
@@ -244,8 +250,10 @@ a statement written over several lines, and what its nested statements leave aft
 its line, and what follows a definition stands at the emitted file's own line, as the preprocessed
 output clang writes and the code Bison copies from a grammar keep their lines. Every host compile is
 given `-g1`, which clang reads as `-gline-tables-only` and GCC as line tables with no local
-variable, the user's foreign C sources included, and those name their files relative to the
-project's root, as the compilation directory every unit states.
+variable, the user's foreign C sources included. A debugger finds a source wherever the build was
+started: a foreign source is compiled in the project's root and named by its path from there, a unit
+of the execution backend states that root as its compilation directory, and the C++ backend's text
+names each of the design's sources whole.
 
 ## A program built to check its memory
 

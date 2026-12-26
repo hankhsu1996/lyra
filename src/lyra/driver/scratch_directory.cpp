@@ -60,7 +60,11 @@ void RemoveAbandoned(const std::filesystem::path& parent) {
 auto ScratchDirectory::Create()
     -> std::expected<ScratchDirectory, base::DiagMessage> {
   std::error_code ec;
-  const std::filesystem::path parent = std::filesystem::temp_directory_path(ec);
+  // Named whole, since a tool started in another directory is told this name.
+  std::filesystem::path parent = std::filesystem::temp_directory_path(ec);
+  if (!ec) {
+    parent = std::filesystem::absolute(parent, ec);
+  }
   if (ec) {
     return std::unexpected(
         base::DiagMessage(
