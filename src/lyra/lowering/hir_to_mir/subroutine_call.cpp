@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <optional>
 #include <span>
-#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -737,9 +736,7 @@ auto IdentityText(
     -> mir::ExprId {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   return block.Add(
-      mir::MakeStringLiteral(
-          unit.builtins.machine_c_string,
-          EquivalenceIdentityOf(unit_lowerer, type)));
+      mir::MakeStringLiteral(unit, EquivalenceIdentityOf(unit_lowerer, type)));
 }
 
 // `value`, of `type`, as a value of the type `any` holding a copy of it.
@@ -1237,13 +1234,8 @@ auto EmitSubroutineCall(
   }
 
   return EmittedCall{
-      .call =
-          mir::Expr{
-              .data =
-                  mir::CallExpr{
-                      .callee = std::move(resolved.callee),
-                      .arguments = std::move(call_args)},
-              .type = call_result_type},
+      .call = mir::MakeCallExpr(
+          std::move(resolved.callee), std::move(call_args), call_result_type),
       .payload_type = payload_type,
       .writebacks = std::move(bound->writebacks)};
 }
@@ -1369,8 +1361,7 @@ auto BuildMethodCall(
 }
 
 auto LowerSubroutineCallStmtForm(
-    ProcessLowerer& lowerer, WalkFrame frame,
-    const std::optional<std::string>& label, const hir::CallExpr& call,
+    ProcessLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     mir::TypeId result_type) -> std::optional<diag::Result<mir::Stmt>> {
   const std::optional<SubroutineCallee> planned =
       PlanSubroutineCall(lowerer, call, result_type);
@@ -1391,9 +1382,7 @@ auto LowerSubroutineCallStmtForm(
   if (!bound) {
     return diag::Result<mir::Stmt>{std::unexpected(std::move(bound.error()))};
   }
-  mir::Stmt stmt = steps.BuildStatement();
-  stmt.label = label;
-  return diag::Result<mir::Stmt>{std::move(stmt)};
+  return diag::Result<mir::Stmt>{steps.BuildStatement()};
 }
 
 template <ExprLowerer Lowerer>

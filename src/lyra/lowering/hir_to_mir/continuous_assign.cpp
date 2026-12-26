@@ -525,19 +525,18 @@ auto AppendArm(
   auto ticks =
       PropagationDelayOf(lowerer, frame, delay, transition, changed_to);
   if (!ticks) return std::unexpected(std::move(ticks.error()));
-  const mir::ExprId runtime = block.Add(BuildCurrentRuntimeCallExpr(unit));
   const mir::ExprId precision_power = mir::BuildMachineIntLiteral(
       unit, block,
       std::int64_t{lowerer.HirScope().time_resolution.precision_power});
   block.AppendStmt(
       mir::ExprStmt{
           .expr = block.Add(
-              mir::MakeCallExpr(
+              mir::MakeRuntimeCall(
+                  unit, block,
                   mir::Direct{
                       .target = support::BuiltinFn::kTimerArm,
                       .receiver = FieldOfSelf(unit, frame, block, timer)},
-                  {runtime, *ticks, precision_power},
-                  unit.builtins.void_type))});
+                  {*ticks, precision_power}, unit.builtins.void_type))});
   return {};
 }
 

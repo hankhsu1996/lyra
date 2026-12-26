@@ -153,16 +153,8 @@ concept Ordered = LyraValue<T> && requires(const T& a, const T& b) {
   { a >= b } -> ComparisonAnswer;
 };
 
-// Sized: integer-positioned container exposing the SV `.size()` query (LRM
-// 7.4.3 dynamic, 7.5 associative, 7.10.2 queue, 7.4.6 unpacked), which
-// answers an `int`. SV does not expose `.size()` on packed types.
-template <typename T>
-concept Sized = requires(const T& t) {
-  { t.Size() } -> std::same_as<Int>;
-};
-
-// Lengthable: String's LRM 6.16.1 `.len()`, the LRM-named sibling of Sized.
-// The same shape under a different method name (LRM-mandated spelling).
+// Lengthable: a value answering how many characters it holds, as an `int` (LRM
+// 6.16.1 `len()`).
 template <typename T>
 concept Lengthable = requires(const T& t) {
   { t.Len() } -> std::same_as<Int>;

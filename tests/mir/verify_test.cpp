@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -416,10 +418,8 @@ TEST(MirVerifyTest, AComputationUnderDifferentArmsIsNotReachedTwice) {
 TEST(MirVerifyTest, ANodeThatComputesNothingMayStandAtSeveralPlaces) {
   EXPECT_NO_THROW(
       Verify(UnitWithBody([](const CompilationUnit& u, Builder body) {
-        const ExprId literal = body.Add(
-            Expr{
-                .data = MachineIntLiteral{.value = 1},
-                .type = u.builtins.int_type});
+        const ExprId literal =
+            body.Add(Expr{.data = NullLiteral{}, .type = u.builtins.int_type});
         body.AppendStmt(ExprStmt{.expr = AddSum(u, body, literal, literal)});
       })));
 
@@ -583,13 +583,11 @@ TEST(MirVerifyTest, StorageIsReadOnlyWhereAReadSaysSo) {
       "a place stands as one only under a read");
   ExpectRefused(
       UnitWithBody([&](const CompilationUnit& u, Builder body) {
-        const ExprId literal = body.Add(
-            Expr{
-                .data = MachineIntLiteral{.value = 1},
-                .type = u.builtins.int_type});
+        const ExprId literal = body.Add(MakeMachineIntLiteral(u, 1));
         body.AppendStmt(
             ExprStmt{
-                .expr = body.Add(MakeCopyExpr(literal, u.builtins.int_type))});
+                .expr =
+                    body.Add(MakeCopyExpr(literal, u.builtins.machine_int64))});
       }),
       "names no place");
   ExpectRefused(
@@ -636,16 +634,13 @@ TEST(MirVerifyTest, ADereferenceReadsAPointerAndNotAnOwner) {
       "reads a copy of a value of a type that has none");
   ExpectRefused(
       UnitWithBody([](const CompilationUnit& u, Builder body) {
-        const ExprId literal = body.Add(
-            Expr{
-                .data = MachineIntLiteral{.value = 1},
-                .type = u.builtins.int_type});
+        const ExprId literal = body.Add(MakeMachineIntLiteral(u, 1));
         body.AppendStmt(
             ExprStmt{
                 .expr = body.Add(
                     Expr{
                         .data = MoveExpr{.operand = literal},
-                        .type = u.builtins.int_type})});
+                        .type = u.builtins.machine_int64})});
       }),
       "which names no place");
 }
@@ -661,9 +656,7 @@ TEST(MirVerifyTest, AValueBoundAmongStepsIsNamedAtEachPlace) {
         const ExprId call = AddCall(u, steps_at);
         steps_at.AppendStmt(ExprStmt{.expr = call});
         const ExprId literal = steps_at.Add(
-            Expr{
-                .data = MachineIntLiteral{.value = 1},
-                .type = u.builtins.int_type});
+            Expr{.data = NullLiteral{}, .type = u.builtins.int_type});
         const ExprId value = AddSum(u, steps_at, literal, literal);
         const BlockId scope = body.AddScope(std::move(steps));
         body.AppendStmt(
@@ -2303,11 +2296,9 @@ TEST(MirVerifyTest, AnAddressMovesByACountAndYieldsWhatItPointsAt) {
       const ExprId start =
           body.Add(Expr{.data = NullLiteral{}, .type = address});
       const ExprId count = body.Add(
-          Expr{
-              .data = MachineIntLiteral{.value = 1},
-              .type = wrong == Wrong::kCountNotAMachineInteger
-                          ? held
-                          : u.builtins.machine_int64});
+          wrong == Wrong::kCountNotAMachineInteger
+              ? Expr{.data = NullLiteral{}, .type = held}
+              : MakeMachineIntLiteral(u, 1));
       const ExprId moved = body.Add(
           Expr{
               .data =
@@ -2335,6 +2326,35 @@ TEST(MirVerifyTest, AnAddressMovesByACountAndYieldsWhatItPointsAt) {
       taking(Wrong::kTakenAsAnotherType), "hands a value taken out of storage");
   ExpectRefused(
       taking(Wrong::kTakenThroughAnOwner), "one address owning nothing");
+}
+
+// A literal is a value of the type it is stated at, so a machine integer or
+// boolean, a text and a floating-point number are each refused at a type that
+// holds another kind of value.
+TEST(MirVerifyTest, ALiteralIsAValueOfTheTypeItIsStatedAt) {
+  const auto stating = [](const ExprData& literal,
+                          TypeId BuiltinMirTypes::* at) {
+    return UnitWithBody([&](const CompilationUnit& u, Builder body) {
+      body.AppendStmt(
+          ExprStmt{
+              .expr = body.Add(Expr{.data = literal, .type = u.builtins.*at})});
+    });
+  };
+  const ExprData number = MachineIntLiteral{.value = 1};
+  const ExprData flag = MachineBoolLiteral{.value = true};
+  const ExprData text = StringLiteral{.value = "text"};
+  const ExprData real = FloatingLiteral{.value = 1.5};
+
+  EXPECT_NO_THROW(Verify(stating(number, &BuiltinMirTypes::machine_word)));
+  EXPECT_NO_THROW(Verify(stating(flag, &BuiltinMirTypes::machine_bool)));
+  EXPECT_NO_THROW(Verify(stating(text, &BuiltinMirTypes::machine_c_string)));
+  EXPECT_NO_THROW(Verify(stating(real, &BuiltinMirTypes::real)));
+
+  constexpr std::string_view kWhy = "states a literal at a type it is no value";
+  ExpectRefused(stating(number, &BuiltinMirTypes::int_type), kWhy);
+  ExpectRefused(stating(flag, &BuiltinMirTypes::bit1), kWhy);
+  ExpectRefused(stating(text, &BuiltinMirTypes::string), kWhy);
+  ExpectRefused(stating(real, &BuiltinMirTypes::machine_word), kWhy);
 }
 
 // A composite is its parts and nothing more, so each part is a value of the
@@ -3073,9 +3093,7 @@ TEST(MirVerifyTest, ABlockExpressionYieldsNothingThatEndsWithIt) {
   ExpectRefused(
       yielding([&](const Yielding& y) {
         const ExprId literal = y.steps->Add(
-            Expr{
-                .data = MachineIntLiteral{.value = 1},
-                .type = y.unit->builtins.int_type});
+            Expr{.data = NullLiteral{}, .type = y.unit->builtins.int_type});
         return borrow(y, AddSum(*y.unit, *y.steps, literal, literal));
       }),
       kWhy);
@@ -3641,9 +3659,11 @@ TEST(MirVerifyTest, AnAnswerDependsOnWhatItsEntryBoundsByIt) {
           BoxedAndUnsized(u, body, DeclareAnEffect(u, reference), captured);
       const TypeId wait =
           WaitBuiltBy(u.types, support::BuiltinFn::kForeignTaskCall);
+      const LocalId run = code.AddLocal(u.builtins.effects);
+      body.AppendStmt(LocalDeclStmt{.target = run, .init = AddCall(u, body)});
       const ExprId answer = body.Add(MakeCallExpr(
-          Direct{.target = support::BuiltinFn::kForeignTaskCall}, {handed},
-          wait));
+          Direct{.target = support::BuiltinFn::kForeignTaskCall},
+          {body.ReadLocal(run, u.builtins.effects), handed}, wait));
       if (!assigned) {
         body.AppendStmt(
             LocalDeclStmt{.target = code.AddLocal(wait), .init = answer});
@@ -4490,6 +4510,42 @@ TEST(MirVerifyTest, ACallReportingAtItsCallerIsHandedWhereThatIs) {
       "states a location of its own, though it reports where it was called");
 }
 
+// A runtime entry is handed the running simulation exactly where its
+// declaration says it takes it: right after the object it acts on, or first.
+TEST(MirVerifyTest, AnEntryIsHandedTheRunExactlyWhereItsDeclarationSays) {
+  // A call of `entry` with a number beside the run, which `run_at` places
+  // before it, after it, or nowhere.
+  const auto calling = [](support::BuiltinFn entry,
+                          std::optional<std::size_t> run_at) {
+    return UnitWithBody([=](const CompilationUnit& u, Builder body) {
+      std::vector<ExprId> arguments{BuildMachineIntLiteral(u, body, 1)};
+      if (run_at.has_value()) {
+        arguments.insert(
+            std::next(arguments.begin(), static_cast<std::ptrdiff_t>(*run_at)),
+            AddCall(u, body));
+      }
+      body.AppendStmt(
+          ExprStmt{
+              .expr = body.Add(MakeCallExpr(
+                  Direct{.target = entry}, std::move(arguments),
+                  u.builtins.void_type))});
+    });
+  };
+
+  EXPECT_NO_THROW(Verify(calling(support::BuiltinFn::kDumpLimit, 0)));
+  EXPECT_NO_THROW(
+      Verify(calling(support::BuiltinFn::kDelayTicks, std::nullopt)));
+  ExpectRefused(
+      calling(support::BuiltinFn::kDumpLimit, std::nullopt),
+      "does not hand the running simulation where the entry takes it");
+  ExpectRefused(
+      calling(support::BuiltinFn::kDumpLimit, 1),
+      "does not hand the running simulation where the entry takes it");
+  ExpectRefused(
+      calling(support::BuiltinFn::kDelayTicks, 0),
+      "hands the running simulation to an entry that does not take it");
+}
+
 // Once a unit is legalized a class handle is opened by the library's call,
 // which answers a pointer the dereference then reads through, so nothing
 // reaches an object through a handle itself.
@@ -4540,12 +4596,15 @@ TEST(MirVerifyTest, AnObjectReachedThroughAHandleIsAnEvaluation) {
   }
 }
 
-void AppendCall(const CompilationUnit& unit, Builder block, Callee callee) {
-  const ExprId call = block.Add(
-      Expr{
-          .data = CallExpr{.callee = std::move(callee), .arguments = {}},
-          .type = unit.builtins.void_type});
-  block.AppendStmt(ExprStmt{.expr = call});
+// Appends a call of the library entry `entry`, which takes nothing but, where
+// it is declared to, the run.
+void AppendCall(
+    const CompilationUnit& unit, Builder block, support::BuiltinFn entry) {
+  block.AppendStmt(
+      ExprStmt{
+          .expr = block.Add(MakeRuntimeCall(
+              unit, block, Direct{.target = entry}, {},
+              unit.builtins.void_type))});
 }
 
 // A unit whose one body is a statement nested in a block labelled 0, that
@@ -4573,25 +4632,27 @@ auto UnitWhoseCleanupHolds(const Fill& fill) -> CompilationUnit {
 TEST(MirVerifyTest, ACleanupLeavesOnlyByRunningToItsEnd) {
   EXPECT_NO_THROW(Verify(UnitWhoseCleanupHolds(
       [](const CompilationUnit& u, CallableCode&, Builder cleanup) {
-        AppendCall(
-            u, cleanup, Direct{.target = support::BuiltinFn::kLeaveStaticInit});
+        AppendCall(u, cleanup, support::BuiltinFn::kLeaveStaticInit);
       })));
   ExpectRefused(
-      UnitWhoseCleanupHolds([](const CompilationUnit& u, CallableCode&,
-                               Builder cleanup) {
-        AppendCall(u, cleanup, Direct{.target = support::BuiltinFn::kDisable});
-      }),
+      UnitWhoseCleanupHolds(
+          [](const CompilationUnit& u, CallableCode&, Builder cleanup) {
+            AppendCall(u, cleanup, support::BuiltinFn::kDisable);
+          }),
       "a cleanup holds a call of the library entry 'disable', which is not "
       "stated not to leave it");
   ExpectRefused(
-      UnitWhoseCleanupHolds([](CompilationUnit& u, CallableCode&,
-                               Builder cleanup) {
-        CallableCode callee = CallableCode::Defined(kDeclared);
-        callee.result_type = u.builtins.void_type;
-        const CallableId called = u.AddNamespaceCallable(std::move(callee));
-        AppendCall(
-            u, cleanup, Direct{.target = CallableTarget{.callable = called}});
-      }),
+      UnitWhoseCleanupHolds(
+          [](CompilationUnit& u, CallableCode&, Builder cleanup) {
+            CallableCode callee = CallableCode::Defined(kDeclared);
+            callee.result_type = u.builtins.void_type;
+            const CallableId called = u.AddNamespaceCallable(std::move(callee));
+            cleanup.AppendStmt(
+                ExprStmt{
+                    .expr = cleanup.Add(MakeCallExpr(
+                        Direct{.target = CallableTarget{.callable = called}},
+                        {}, u.builtins.void_type))});
+          }),
       "a cleanup holds a call of a body, which is not stated not to leave it");
   ExpectRefused(
       UnitWhoseCleanupHolds([](const CompilationUnit& u, CallableCode&,

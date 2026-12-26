@@ -6,7 +6,6 @@
 #include <expected>
 #include <functional>
 #include <optional>
-#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -24,7 +23,6 @@
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/qualified_statement_check.hpp"
-#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
 #include "lyra/lowering/hir_to_mir/switch_stmt.hpp"
@@ -70,9 +68,9 @@ auto LowerCatchAll(
 // arm that holds.
 auto BuildWrappedBranching(
     ProcessLowerer& process, const WalkFrame& frame, mir::Builder wrapper,
-    std::optional<std::string> label, std::optional<hir::QualifiedCheck> check,
-    QualifiedArmKind arm_kind, std::vector<SearchedArm> arms,
-    std::optional<hir::StmtId> catch_all) -> diag::Result<mir::Stmt> {
+    std::optional<hir::QualifiedCheck> check, QualifiedArmKind arm_kind,
+    std::vector<SearchedArm> arms, std::optional<hir::StmtId> catch_all)
+    -> diag::Result<mir::Stmt> {
   UnitLowerer& owner = process.Owner();
   const mir::CompilationUnit& unit = owner.Unit();
   const WalkFrame wrapper_frame = frame.WithBlock(&wrapper.Body());
@@ -112,17 +110,16 @@ auto BuildWrappedBranching(
   if (!search_or) return std::unexpected(std::move(search_or.error()));
   wrapper.AppendStmt(*std::move(search_or));
   return mir::Stmt{
-      .label = std::move(label),
       .data = mir::BlockStmt{
           .scope = frame.Builder().AddScope(std::move(wrapper.Body()))}};
 }
 
 // An if-else-if series: its arms in order, each the `else if` of the one
-// before, and the `else` that ends it. A nested `if` with a qualifier or a
-// label of its own is a statement in its own right, so it ends the series as
-// its `else`. A qualifier governs the whole series rather than the one `if`
-// that carries it (LRM 12.4.2), so both the arms it checks and the `else` that
-// discharges its totality assertion are read off the series.
+// before, and the `else` that ends it. A nested `if` with a qualifier of its
+// own is a statement in its own right, so it ends the series as its `else`. A
+// qualifier governs the whole series rather than the one `if` that carries it
+// (LRM 12.4.2), so both the arms it checks and the `else` that discharges its
+// totality assertion are read off the series.
 struct IfSeries {
   std::vector<const hir::IfStmt*> arms;
   std::optional<hir::StmtId> else_arm;
@@ -134,10 +131,7 @@ auto SeriesOf(const hir::ProceduralBody& body, const hir::IfStmt& root)
   while (series.else_arm.has_value()) {
     const hir::Stmt& stmt = body.stmts.Get(*series.else_arm);
     const auto* nested = std::get_if<hir::IfStmt>(&stmt.data);
-    if (nested == nullptr || nested->check.has_value() ||
-        stmt.label.has_value()) {
-      break;
-    }
+    if (nested == nullptr || nested->check.has_value()) break;
     series.arms.push_back(nested);
     series.else_arm = nested->else_stmt;
   }
@@ -190,9 +184,8 @@ auto TakenByValue(
 // order.
 auto LowerComparedCase(
     ProcessLowerer& process, const WalkFrame& frame, mir::Builder wrapper,
-    std::optional<std::string> label, const hir::CaseStmt& c,
-    hir::CaseKeyword keyword, const CaseSubject& subject)
-    -> diag::Result<mir::Stmt> {
+    const hir::CaseStmt& c, hir::CaseKeyword keyword,
+    const CaseSubject& subject) -> diag::Result<mir::Stmt> {
   const mir::CompilationUnit& unit = process.Owner().Unit();
   const WalkFrame wrapper_frame = frame.WithBlock(&wrapper.Body());
 
@@ -249,8 +242,8 @@ auto LowerComparedCase(
       items.push_back(std::move(lowering));
     }
     return BuildWrappedBranching(
-        process, frame, wrapper, std::move(label), c.check,
-        QualifiedArmKind::kCaseItem, std::move(items), c.default_stmt);
+        process, frame, wrapper, c.check, QualifiedArmKind::kCaseItem,
+        std::move(items), c.default_stmt);
   }
 
   std::vector<ValueArm> cases;
@@ -267,7 +260,6 @@ auto LowerComparedCase(
   if (!chosen) return std::unexpected(std::move(chosen.error()));
   wrapper.AppendStmt(*std::move(chosen));
   return mir::Stmt{
-      .label = std::move(label),
       .data = mir::BlockStmt{
           .scope = frame.Builder().AddScope(std::move(wrapper.Body()))}};
 }
@@ -278,9 +270,8 @@ auto LowerComparedCase(
 // arm holding when its predicate is a known nonzero value. The identifiers an
 // arm's patterns introduce are declared ahead of the series, in the block the
 // series stands in.
-auto LowerIfStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::IfStmt& i) -> diag::Result<mir::Stmt> {
+auto LowerIfStmt(ProcessLowerer& process, WalkFrame frame, const hir::IfStmt& i)
+    -> diag::Result<mir::Stmt> {
   const IfSeries series = SeriesOf(process.HirBody(), i);
 
   if (AssertionsOf(i.check, series.else_arm.has_value()).uniqueness) {
@@ -301,7 +292,7 @@ auto LowerIfStmt(
               }});
     }
     return BuildWrappedBranching(
-        process, frame, declared_in.Builder(), std::move(label), i.check,
+        process, frame, declared_in.Builder(), i.check,
         QualifiedArmKind::kCondition, std::move(arms), series.else_arm);
   }
 
@@ -346,7 +337,7 @@ auto LowerIfStmt(
   }
   auto first = arm_at(frame, 0, std::move(rest));
   if (!first) return std::unexpected(std::move(first.error()));
-  return mir::Stmt{.label = std::move(label), .data = *std::move(first)};
+  return mir::Stmt{.data = *std::move(first)};
 }
 
 // LRM 12.5: the subject is evaluated once, the items are searched in order,
@@ -355,8 +346,8 @@ auto LowerIfStmt(
 // comparing it as the case keyword compares two values, and LRM 12.5.4 by set
 // membership instead, which is the whole difference between the forms.
 auto LowerCaseStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::CaseStmt& c) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::CaseStmt& c)
+    -> diag::Result<mir::Stmt> {
   mir::Block wrapper;
   const WalkFrame wrapper_frame = frame.WithBlock(&wrapper);
   auto subject_or = SnapshotCaseSubject(process, wrapper_frame, c.condition);
@@ -367,8 +358,7 @@ auto LowerCaseStmt(
       Overloaded{
           [&](hir::CaseKeyword keyword) -> diag::Result<mir::Stmt> {
             return LowerComparedCase(
-                process, frame, wrapper_frame.Builder(), std::move(label), c,
-                keyword, subject);
+                process, frame, wrapper_frame.Builder(), c, keyword, subject);
           },
           [&](hir::CaseInside) -> diag::Result<mir::Stmt> {
             const mir::CompilationUnit& unit = process.Owner().Unit();
@@ -394,9 +384,8 @@ auto LowerCaseStmt(
               items.push_back(std::move(lowering));
             }
             return BuildWrappedBranching(
-                process, frame, wrapper_frame.Builder(), std::move(label),
-                c.check, QualifiedArmKind::kCaseItem, std::move(items),
-                c.default_stmt);
+                process, frame, wrapper_frame.Builder(), c.check,
+                QualifiedArmKind::kCaseItem, std::move(items), c.default_stmt);
           }},
       c.label_test);
 }
@@ -408,8 +397,8 @@ auto LowerCaseStmt(
 // statement both reach them. A qualifier applies as it does to an ordinary
 // case statement.
 auto LowerPatternCaseStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::PatternCaseStmt& c) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::PatternCaseStmt& c)
+    -> diag::Result<mir::Stmt> {
   const mir::CompilationUnit& unit = process.Owner().Unit();
   mir::Block wrapper;
   const WalkFrame wrapper_frame = frame.WithBlock(&wrapper);
@@ -438,7 +427,7 @@ auto LowerPatternCaseStmt(
   }
 
   return BuildWrappedBranching(
-      process, frame, wrapper_frame.Builder(), std::move(label), c.check,
+      process, frame, wrapper_frame.Builder(), c.check,
       QualifiedArmKind::kCaseItem, std::move(items), c.default_stmt);
 }
 
@@ -486,14 +475,9 @@ auto DrawWord(
   return ConvertToType(
       unit, block,
       block.Add(
-          mir::Expr{
-              .data =
-                  mir::CallExpr{
-                      .callee =
-                          mir::Direct{.target = support::BuiltinFn::kUrandom},
-                      .arguments = {block.Add(
-                          BuildCurrentRuntimeCallExpr(unit))}},
-              .type = unit.builtins.int_unsigned}),
+          mir::MakeRuntimeCall(
+              unit, block, mir::Direct{.target = support::BuiltinFn::kUrandom},
+              {}, unit.builtins.int_unsigned)),
       type);
 }
 
@@ -569,8 +553,8 @@ auto DrawBelow(
 // came to be, no item is taken. The draws are the running thread's own, so they
 // are as stable as `$urandom` is (LRM 18.14.2).
 auto LowerRandCaseStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::RandCaseStmt& r) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::RandCaseStmt& r)
+    -> diag::Result<mir::Stmt> {
   const mir::CompilationUnit& unit = process.Owner().Unit();
   mir::Block wrapper;
   const WalkFrame wrapper_frame = frame.WithBlock(&wrapper);
@@ -643,7 +627,6 @@ auto LowerRandCaseStmt(
           .then_scope = block.AddScope(std::move(drawn)),
           .else_scope = std::nullopt});
   return mir::Stmt{
-      .label = std::move(label),
       .data = mir::BlockStmt{
           .scope = frame.Builder().AddScope(std::move(wrapper))}};
 }

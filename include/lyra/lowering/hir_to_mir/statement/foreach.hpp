@@ -3,7 +3,6 @@
 #include <functional>
 #include <optional>
 #include <span>
-#include <string>
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr_id.hpp"
@@ -37,8 +36,8 @@ namespace lyra::lowering::hir_to_mir {
 // next tuple of indices; a `break` leaves every loop, so it names the outermost
 // one (LRM 12.8).
 auto LowerForeachStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ForeachStmt& f) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::ForeachStmt& f)
+    -> diag::Result<mir::Stmt>;
 
 // What a `foreach` runs once per tuple of indices, lowered into a scope of its
 // own under `frame`, where a `break` leaves every loop through `leaves`.
@@ -49,8 +48,7 @@ using ForeachPass =
 // same loops a `foreach` statement has, each pass running `pass`: what a
 // `foreach` constraint (LRM 18.5.7) states once per tuple of indices too.
 auto LowerForeachLoops(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    hir::ExprId array,
+    ProcessLowerer& process, WalkFrame frame, hir::ExprId array,
     std::span<const std::optional<hir::ProceduralVarId>> loop_vars,
     const ForeachPass& pass) -> diag::Result<mir::Stmt>;
 

@@ -17,8 +17,10 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/lir/compilation_unit.hpp"
+#include "lyra/lir/constant.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/function_id.hpp"
+#include "lyra/lir/operator.hpp"
 #include "lyra/lir/place_query.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
@@ -49,8 +51,7 @@ auto LentValues(const CompilationUnit& unit, TypeId storage) -> TypeId {
 void RequireDesignatedBitsOnlyStored(
     const CompilationUnit& unit, const Function& fn, const Place& place,
     bool stored) {
-  if (unit.types.Get(OperandType(fn, place.base)).DereferenceReaches() !=
-          support::DereferenceReaches::kLanding ||
+  if (!unit.types.Get(OperandType(fn, place.base)).DereferencesToLanding() ||
       place.chain.empty()) {
     return;
   }
@@ -121,23 +122,26 @@ auto MeetsParameter(
 // answers. Below this layer two references are one machine address, so nothing
 // later can tell a call of the wrong type from a call of the right one.
 void RequireCallMeetsFunction(
-    const TypePool& types, const Function& caller, const Function& callee,
+    const CompilationUnit& unit, const Function& caller, FunctionId called,
     std::span<const Operand> args, TypeId result_type) {
-  if (args.size() != callee.params.size()) {
+  const TypePool& types = unit.types;
+  const std::string& name = unit.functions.Declaration(called).name;
+  const Function& callee = unit.functions.Get(called);
+  if (args.size() != callee.arg_count) {
     throw InternalError(
         std::format(
             "lir verify: a call of '{}' states {} arguments where it takes {}",
-            callee.name, args.size(), callee.params.size()));
+            name, args.size(), callee.arg_count));
   }
   for (std::size_t i = 0; i < args.size(); ++i) {
     const TypeId argument = OperandType(caller, args[i]);
-    const TypeId parameter = callee.values.Get(callee.params[i]).type;
+    const TypeId parameter = callee.locals.Get(callee.Arg(i)).type;
     if (!MeetsParameter(types, i, argument, parameter)) {
       throw InternalError(
           std::format(
               "lir verify: argument {} of a call of '{}' is of another type "
               "than its parameter ({} [{}], parameter {} [{}])",
-              i, callee.name, types.Get(argument).KindName(), argument.value,
+              i, name, types.Get(argument).KindName(), argument.value,
               types.Get(parameter).KindName(), parameter.value));
     }
   }
@@ -146,7 +150,7 @@ void RequireCallMeetsFunction(
         std::format(
             "lir verify: a call of '{}' takes its answer at another type than "
             "it answers",
-            callee.name));
+            name));
   }
 }
 
@@ -156,10 +160,7 @@ void RequireCallWellFormed(
     const CompilationUnit& unit, const Function& fn, const CallTarget& target,
     std::span<const Operand> args, TypeId result_type) {
   if (const auto* called = std::get_if<FunctionTarget>(&target)) {
-    RequireCallMeetsFunction(
-        unit.types, fn, unit.functions.Get(called->function), args,
-        result_type);
-    return;
+    RequireCallMeetsFunction(unit, fn, called->function, args, result_type);
   }
 }
 
@@ -183,11 +184,11 @@ auto AllocatesStorage(const CallTarget& target) -> bool {
   return false;
 }
 
-// The values that name storage of dynamic duration just allocated, by value
+// The values that name storage of dynamic duration just allocated, by local
 // id: storage holding no value yet, as a frame slot is before its first. An
 // allocation stated as an invoke defines its value the same way.
 auto AllocatedStorage(const Function& fn) -> std::vector<bool> {
-  std::vector<bool> allocated(fn.values.size(), false);
+  std::vector<bool> allocated(fn.locals.size(), false);
   const auto record = [&](const Destination& destination,
                           const CallTarget& target) {
     const auto* defined = std::get_if<Transient>(&destination);
@@ -282,12 +283,81 @@ void RequireInitializes(
       destination);
 }
 
-// A variable is named by a position the body stated a variable at.
-void RequireStatedVariable(const Function& fn, VariablePosition position) {
-  if (position.value >= fn.variables.size()) {
+// Whether `op` moves the address `lhs` by a count, as C's pointer arithmetic
+// does, rather than computing over two values of one type.
+auto MovesAnAddress(const CompilationUnit& unit, BinaryOp op, TypeId lhs)
+    -> bool {
+  if (!unit.types.Get(lhs).Is<PointerType>()) {
+    return false;
+  }
+  switch (BinaryAnswerOf(op)) {
+    case BinaryAnswer::kOperandType:
+      return true;
+    case BinaryAnswer::kOneBit:
+      return false;
+  }
+  throw InternalError("lir verify: unknown binary answer");
+}
+
+// An operator computes over two values of one type, as rustc's MIR requires of
+// its binary operators, and answers one of that type unless it compares. Two
+// integers of one width and different signedness are one type to a target that
+// keeps signedness on the instruction, so it could not find the difference.
+void RequireOperatorWellFormed(
+    const CompilationUnit& unit, const Function& fn, const BinaryInstr& binary,
+    TypeId result_type) {
+  const TypeId lhs = OperandType(fn, binary.lhs);
+  const TypeId rhs = OperandType(fn, binary.rhs);
+  if (MovesAnAddress(unit, binary.op, lhs)) {
+    if (!unit.types.Get(rhs).Is<MachineIntType>()) {
+      throw InternalError(
+          "lir verify: an address is moved by something other than a machine "
+          "integer");
+    }
+  } else if (lhs != rhs) {
     throw InternalError(
-        "lir verify: a variable is reached at a position the body stated no "
-        "variable at");
+        std::format(
+            "lir verify: '{}' computes over values of two types, {} and {}",
+            BinaryOpName(binary.op), unit.types.Get(lhs).KindName(),
+            unit.types.Get(rhs).KindName()));
+  }
+  switch (BinaryAnswerOf(binary.op)) {
+    case BinaryAnswer::kOperandType:
+      if (result_type != lhs) {
+        throw InternalError(
+            std::format(
+                "lir verify: '{}' answers a value of another type than the "
+                "values it computes over",
+                BinaryOpName(binary.op)));
+      }
+      return;
+    case BinaryAnswer::kOneBit:
+      return;
+  }
+  throw InternalError("lir verify: unknown binary answer");
+}
+
+// A switch transfers on a machine integer and names each value once, so that
+// which target a value goes to is settled by the switch.
+void RequireSwitchWellFormed(
+    const CompilationUnit& unit, const Function& fn,
+    const SwitchTerm& dispatch) {
+  if (!unit.types.Get(OperandType(fn, dispatch.discriminant))
+           .Is<MachineIntType>()) {
+    throw InternalError(
+        "lir verify: a switch transfers on something other than a machine "
+        "integer");
+  }
+  std::vector<std::int64_t> values;
+  values.reserve(dispatch.targets.size());
+  for (const SwitchTarget& target : dispatch.targets) {
+    values.push_back(target.value);
+  }
+  std::ranges::sort(values);
+  if (const auto twice = std::ranges::adjacent_find(values);
+      twice != values.end()) {
+    throw InternalError(
+        std::format("lir verify: a switch names the value {} twice", *twice));
   }
 }
 
@@ -345,7 +415,7 @@ void VerifyInstr(
             // makes it, so only a slot is stated to.
             switch (storage.op) {
               case StorageInstr::Op::kLive:
-                if (!fn.values.Get(storage.of).NamesStorage()) {
+                if (!fn.locals.Get(storage.of).NamesStorage()) {
                   throw InternalError(
                       "lir verify: storage is stated to come into use for a "
                       "value that is not a slot");
@@ -354,9 +424,6 @@ void VerifyInstr(
               case StorageInstr::Op::kDead:
                 break;
             }
-          },
-          [&](const EndVariableInstr& ended) {
-            RequireStatedVariable(fn, ended.position);
           },
           [&](const BeginStorageInstr& begun) {
             PlaceType(unit, fn, begun.place);
@@ -511,16 +578,10 @@ void VerifyRvalue(
             for (const Operand& part : built.parts) {
               const bool laid_out_as_data = std::visit(
                   Overloaded{
+                      [](const ConstOperand&) { return true; },
                       [](const ConstantRef&) { return true; },
-                      [](const FloatConst&) { return true; },
                       [](const Use&) { return false; },
-                      [](const IntConst&) { return false; },
-                      [](const StrConst&) { return false; },
-                      [](const NullConst&) { return false; },
-                      [](const BoolConst&) { return false; },
-                      [](const VoidConst&) { return false; },
                       [](const LayoutConst&) { return false; },
-                      [](const AddressConst&) { return false; },
                       [](const PromiseAddress&) { return false; }},
                   part);
               if (!laid_out_as_data) {
@@ -530,17 +591,16 @@ void VerifyRvalue(
               }
             }
           },
-          [](const BinaryInstr&) {}, [](const UnaryInstr&) {},
-          [](const VariableStorageInstr&) {},
+          [&](const BinaryInstr& binary) {
+            RequireOperatorWellFormed(unit, fn, binary, result_type);
+          },
+          [](const UnaryInstr&) {},
           [&](const UseInstr& use) {
             if (OperandType(fn, use.operand) != result_type) {
               throw InternalError(
                   "lir verify: a value moved in is of another type than where "
                   "it goes");
             }
-          },
-          [&](const BeginVariableInstr& begun) {
-            RequireStatedVariable(fn, begun.position);
           }},
       value);
 }
@@ -581,7 +641,7 @@ auto CallsWhatCanUnwind(
 void VerifyUnwinding(
     const CompilationUnit& unit, const Function& fn, bool cannot_unwind) {
   const auto is_cleanup = [&](BlockId id) {
-    return fn.blocks[id.value].is_cleanup;
+    return fn.blocks.Get(id).is_cleanup;
   };
   const auto refuse = [](std::string_view what) {
     throw InternalError(
@@ -690,10 +750,12 @@ void VerifyDefaults(const CompilationUnit& unit) {
   }
 }
 
-void VerifyFunction(
-    const CompilationUnit& unit, FunctionId id, const Function& fn) {
-  const auto in_function = diag::FailureContext::InFunction(fn.name, fn.span);
-  const bool cannot_unwind = !unit.functions.Attributes(id).can_unwind;
+void VerifyFunction(const CompilationUnit& unit, FunctionId id) {
+  const FunctionDecl& declared = unit.functions.Declaration(id);
+  const Function& fn = unit.functions.Get(id);
+  const auto in_function =
+      diag::FailureContext::InFunction(declared.name, fn.span);
+  const bool cannot_unwind = !declared.can_unwind;
   const bool is_coroutine = unit.types.Get(fn.result_type).Is<CoroutineType>();
   const std::vector<bool> allocated = AllocatedStorage(fn);
   for (const BasicBlock& block : fn.blocks) {
@@ -709,6 +771,20 @@ void VerifyFunction(
       RequireCallWellFormed(
           unit, fn, call->call.target, call->call.args,
           DestinationType(unit, fn, call->destination));
+    }
+    if (const auto* dispatch =
+            std::get_if<SwitchTerm>(&block.terminator.data)) {
+      RequireSwitchWellFormed(unit, fn, *dispatch);
+    }
+    // A branch goes one of two ways, so it is taken on a value that is one of
+    // two.
+    if (const auto* branch =
+            std::get_if<CondBranchTerm>(&block.terminator.data);
+        branch != nullptr && !unit.types.Get(OperandType(fn, branch->condition))
+                                  .Is<MachineBoolType>()) {
+      throw InternalError(
+          "lir verify: a branch is taken on something other than a machine "
+          "boolean");
     }
     if (const auto* taken =
             std::get_if<ReceiveDepartureTerm>(&block.terminator.data)) {
@@ -734,6 +810,461 @@ void VerifyFunction(
   VerifyUnwinding(unit, fn, cannot_unwind);
 }
 
+// Tells `named` each local a statement names and each constant it states, as
+// rustc's MIR visitor does through `visit_local` and `visit_const_operand`.
+template <typename Named>
+class OperandVisitor {
+ public:
+  explicit OperandVisitor(const Named& named) : named_(&named) {
+  }
+
+  void operator()(const Operand& operand) const {
+    std::visit(
+        Overloaded{
+            [&](const Use& use) { (*named_)(use.value); },
+            [&](const ConstOperand& constant) { (*named_)(constant); },
+            [](const ConstantRef&) {}, [](const LayoutConst&) {},
+            [](const PromiseAddress&) {}},
+        operand);
+  }
+
+  void operator()(const Place& place) const {
+    (*this)(place.base);
+    for (const Projection& step : place.chain) {
+      std::visit(
+          Overloaded{
+              [](const DerefProjection&) {}, [](const MemberProjection&) {},
+              [](const ComponentProjection&) {},
+              [&](const ElementProjection& element) {
+                EachOf(element.coordinates);
+              },
+              [&](const SliceProjection& slice) { (*this)(slice.start); },
+              [&](const IndexProjection& at) { (*this)(at.index); }},
+          step);
+    }
+  }
+
+  void operator()(const Destination& destination) const {
+    std::visit(
+        Overloaded{
+            [&](const Transient& defined) { (*named_)(defined.value); },
+            [&](const Place& place) { (*this)(place); }},
+        destination);
+  }
+
+  void operator()(const CallInstr& call) const {
+    if (const auto* indirect = std::get_if<IndirectTarget>(&call.target)) {
+      (*this)(indirect->callee);
+    }
+    EachOf(call.args);
+  }
+
+  void operator()(const Rvalue& value) const {
+    std::visit(
+        Overloaded{
+            [&](const CallInstr& call) { (*this)(call); },
+            [&](const AggregateInstr& whole) { EachOf(whole.parts); },
+            [&](const DiscriminantInstr& read) { (*this)(read.place); },
+            [&](const LoadInstr& load) { (*this)(load.place); },
+            [&](const AddrOfInstr& address) { (*this)(address.place); },
+            [&](const BinaryInstr& binary) {
+              (*this)(binary.lhs);
+              (*this)(binary.rhs);
+            },
+            [&](const UnaryInstr& unary) { (*this)(unary.operand); },
+            [&](const CastInstr& cast) { (*this)(cast.operand); },
+            [&](const UseInstr& use) { (*this)(use.operand); }},
+        value);
+  }
+
+  void operator()(const InstrData& instr) const {
+    std::visit(
+        Overloaded{
+            [&](const AssignInstr& assign) {
+              (*this)(assign.destination);
+              (*this)(assign.value);
+            },
+            [&](const StoreInstr& store) {
+              (*this)(store.place);
+              (*this)(store.value);
+            },
+            // States when a local's bytes are in use, and uses none of them.
+            [](const StorageInstr&) {},
+            [&](const BeginStorageInstr& begun) { (*this)(begun.place); },
+            [&](const EndStorageInstr& ended) { (*this)(ended.place); },
+            [&](const SetObjectClassInstr& set) { (*this)(set.object); },
+            [&](const SetDiscriminantInstr& set) { (*this)(set.place); },
+            [&](const SetClosureVTableInstr& set) { (*this)(set.place); },
+            [&](const EndAndReplaceInstr& replaced) {
+              (*this)(replaced.place);
+              (*this)(replaced.value);
+            }},
+        instr);
+  }
+
+  void operator()(const TerminatorData& terminator) const {
+    std::visit(
+        Overloaded{
+            [](const ReturnTerm&) {}, [](const BranchTerm&) {},
+            [](const SuspendTerm&) {}, [](const AbandonTerm&) {},
+            [](const UnwindResumeTerm&) {}, [](const UnreachableTerm&) {},
+            [&](const CondBranchTerm& branch) { (*this)(branch.condition); },
+            [&](const SwitchTerm& dispatch) { (*this)(dispatch.discriminant); },
+            [&](const DepartTerm& depart) { (*this)(depart.departure); },
+            [&](const InvokeTerm& call) {
+              (*this)(call.destination);
+              (*this)(call.call);
+            },
+            [&](const ReceiveDepartureTerm& taken) {
+              (*this)(taken.departure);
+            }},
+        terminator);
+  }
+
+ private:
+  void EachOf(const std::vector<Operand>& operands) const {
+    for (const Operand& operand : operands) {
+      (*this)(operand);
+    }
+  }
+
+  const Named* named_;
+};
+
+// A constant carries no type of its own, so whatever holds it states one it can
+// be a value of: a target reads the constant's bytes by that type, and one of
+// another kind is laid out as something else without a sign of it.
+void RequireConstantOfType(
+    const CompilationUnit& unit, TypeId type, const Constant& constant) {
+  const Type& stated = unit.types.Get(type);
+  const auto require = [&](bool holds, std::string_view what) {
+    if (!holds) {
+      throw InternalError(
+          std::format(
+              "lir verify: {} is stated as a value of a type it is no value "
+              "of, a {} -- please report this as a bug",
+              what, stated.KindName()));
+    }
+  };
+  const auto require_parts = [&](std::span<const Constant> parts,
+                                 std::span<const TypeId> types) {
+    require(parts.size() == types.size(), "a structure of another shape");
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+      RequireConstantOfType(unit, types[i], parts[i]);
+    }
+  };
+  std::visit(
+      Overloaded{
+          [&](const ConstantInt&) {
+            require(
+                stated.Is<MachineIntType>() || stated.Is<MachineBoolType>(),
+                "a machine integer");
+          },
+          [&](const ConstantOffsetOf&) {
+            require(stated.Is<MachineIntType>(), "a member's offset");
+          },
+          [&](const ConstantIntegral&) {
+            require(stated.Is<IntegralType>(), "an integral value");
+          },
+          [&](const ConstantFloating&) {
+            require(
+                stated.Is<RealType>() || stated.Is<MachineFloatType>(),
+                "a floating-point value");
+          },
+          // Every type that refers has a value naming nothing.
+          [&](const ConstantNull&) {
+            require(
+                stated.Is<PointerType>() || stated.Is<MachineCStringType>() ||
+                    stated.Is<MachineFunctionType>() ||
+                    stated.Is<ManagedRefType>() ||
+                    stated.Is<UnmanagedRefType>(),
+                "a null");
+          },
+          [&](const ConstantPointer&) {
+            require(
+                stated.Is<PointerType>() || stated.Is<MachineCStringType>() ||
+                    stated.Is<MachineFunctionType>(),
+                "an address");
+          },
+          [&](const ConstantRecord& record) {
+            if (stated.Is<VoidType>()) {
+              require_parts(record.parts, {});
+              return;
+            }
+            const auto members = stated.Is<LibraryType>()
+                                     ? ComponentTypes(unit, type)
+                                     : ProductElements(unit, type);
+            require(members.has_value(), "a structure");
+            require_parts(record.parts, *members);
+          },
+          [&](const ConstantArray& array) {
+            const auto* run = stated.As<ArrayType>();
+            require(
+                run != nullptr && run->size == array.elements.size(),
+                "a run of values");
+            for (const Constant& element : array.elements) {
+              RequireConstantOfType(unit, run->element, element);
+            }
+          },
+          [&](const ConstantSpan& span) {
+            const auto* view = stated.As<MachineSpanType>();
+            const auto* viewed =
+                unit.types.Get(unit.constants.Get(span.array).type)
+                    .As<ArrayType>();
+            require(
+                view != nullptr && viewed != nullptr &&
+                    view->element == viewed->element,
+                "a view of a run of values");
+          }},
+      constant.value);
+}
+
+// Holds every constant the unit states, as data or as an operand, to the type
+// it is stated at.
+void VerifyConstants(const CompilationUnit& unit) {
+  for (const ConstantDecl& constant : unit.constants) {
+    RequireConstantOfType(unit, constant.type, constant.value);
+  }
+  for (const GlobalConstant& definition : unit.definitions) {
+    RequireConstantOfType(unit, definition.type, definition.initializer);
+  }
+  const auto named = Overloaded{
+      [](LocalId) {},
+      [&](const ConstOperand& constant) {
+        RequireConstantOfType(unit, constant.type, constant.value);
+      }};
+  const OperandVisitor visit(named);
+  for (const FunctionId id : unit.functions.Ids()) {
+    const Function& fn = unit.functions.Get(id);
+    const auto in_function = diag::FailureContext::InFunction(
+        unit.functions.Declaration(id).name, fn.span);
+    for (const BasicBlock& block : fn.blocks) {
+      for (const Instr& instr : block.instrs) {
+        const diag::FailureContext at(instr.span);
+        visit(instr.data);
+      }
+      const diag::FailureContext ended_at(block.terminator.span);
+      visit(block.terminator.data);
+    }
+  }
+}
+
+// Whether control leaves the body at `terminator`.
+auto LeavesTheBody(const TerminatorData& terminator) -> bool {
+  return std::visit(
+      Overloaded{
+          [](const ReturnTerm&) { return true; },
+          [](const AbandonTerm&) { return true; },
+          [](const DepartTerm&) { return true; },
+          [](const UnwindResumeTerm&) { return true; },
+          [](const BranchTerm&) { return false; },
+          [](const CondBranchTerm&) { return false; },
+          [](const SwitchTerm&) { return false; },
+          [](const SuspendTerm&) { return false; },
+          [](const UnreachableTerm&) { return false; },
+          [](const InvokeTerm&) { return false; },
+          [](const ReceiveDepartureTerm&) { return false; }},
+      terminator);
+}
+
+// Follows a body's storage along its control flow: which locals' bytes are in
+// use, and which locals begun are there, on the way to each point.
+//
+// The blocks of a design nest, so what is begun where ways meet is what the
+// blocks open there declare, the same on each of them. What is in use is not:
+// unwinding leaves bytes in use that another way there has put out of use, so
+// only what is in use on every way counts.
+class StorageCheck {
+ public:
+  StorageCheck(const CompilationUnit& unit, const Function& fn)
+      : unit_(&unit),
+        fn_(&fn),
+        followed_as_(fn.locals.size()),
+        reached_(fn.blocks.size()) {
+    for (const BasicBlock& block : fn.blocks) {
+      for (const Instr& instr : block.instrs) {
+        if (const auto* storage = std::get_if<StorageInstr>(&instr.data)) {
+          if (storage->op == StorageInstr::Op::kLive) {
+            Follow(storage->of);
+          }
+        }
+        if (const auto* begun = std::get_if<BeginStorageInstr>(&instr.data)) {
+          if (const std::optional<LocalId> local = WholeLocal(begun->place)) {
+            begins_[Follow(*local)] = true;
+          }
+        }
+      }
+    }
+  }
+
+  void Run() {
+    Reach(
+        BlockId{0}, Open{
+                        .in_use = std::vector<bool>(begins_.size()),
+                        .begun = std::vector<bool>(begins_.size())});
+    while (!pending_.empty()) {
+      const BlockId at = pending_.back();
+      pending_.pop_back();
+      Open open = *reached_[at.value];
+      const BasicBlock& block = fn_->blocks.Get(at);
+      for (const Instr& instr : block.instrs) {
+        Pass(instr.data, open);
+      }
+      const diag::FailureContext ended_at(block.terminator.span);
+      for (const BlockId next : SuccessorsOf(block.terminator.data)) {
+        Reach(next, open);
+      }
+    }
+    for (const BlockId at : fn_->blocks.Ids()) {
+      if (reached_[at.value].has_value()) {
+        Check(fn_->blocks.Get(at), *reached_[at.value]);
+      }
+    }
+  }
+
+ private:
+  // A bit for each local followed. A bit rather than an entry of a set,
+  // because one is kept for each block, as rustc's dataflow keeps its own.
+  struct Open {
+    std::vector<bool> in_use;
+    std::vector<bool> begun;
+  };
+
+  // The bit `local` is followed as, given one where it has none yet.
+  auto Follow(LocalId local) -> std::size_t {
+    std::optional<std::size_t>& bit = followed_as_[local.value];
+    if (!bit.has_value()) {
+      bit = begins_.size();
+      begins_.push_back(false);
+    }
+    return *bit;
+  }
+
+  // The bit of the local whose whole storage `place` is, where it is one's
+  // that is followed.
+  [[nodiscard]] auto BitOf(const Place& place) const
+      -> std::optional<std::size_t> {
+    const std::optional<LocalId> local = WholeLocal(place);
+    return local.has_value() ? followed_as_[local->value] : std::nullopt;
+  }
+
+  [[noreturn]] static void Refuse(std::string_view what) {
+    throw InternalError(
+        std::format("lir verify: {} -- please report this as a bug", what));
+  }
+
+  // The local whose whole storage `place` is, where it is one's.
+  [[nodiscard]] auto WholeLocal(const Place& place) const
+      -> std::optional<LocalId> {
+    if (!place.chain.empty() || !IsPlaceLocal(*fn_, place.base)) {
+      return std::nullopt;
+    }
+    return std::get<Use>(place.base).value;
+  }
+
+  // Takes `open` past an instruction.
+  void Pass(const InstrData& instr, Open& open) const {
+    if (const auto* storage = std::get_if<StorageInstr>(&instr)) {
+      if (const auto bit = followed_as_[storage->of.value]) {
+        open.in_use[*bit] = storage->op == StorageInstr::Op::kLive;
+      }
+    } else if (const auto* begun = std::get_if<BeginStorageInstr>(&instr)) {
+      if (const auto bit = BitOf(begun->place)) {
+        open.begun[*bit] = true;
+      }
+    } else if (const auto* ended = std::get_if<EndStorageInstr>(&instr)) {
+      if (const auto bit = BitOf(ended->place)) {
+        open.begun[*bit] = false;
+      }
+    }
+  }
+
+  // One more way to `at`, with `open` on it.
+  void Reach(BlockId at, const Open& open) {
+    std::optional<Open>& known = reached_[at.value];
+    if (!known.has_value()) {
+      known = open;
+      pending_.push_back(at);
+      return;
+    }
+    if (known->begun != open.begun) {
+      Refuse("a variable is there on one way to a block and not on another");
+    }
+    bool dropped = false;
+    for (std::size_t bit = 0; bit < known->in_use.size(); ++bit) {
+      if (known->in_use[bit] && !open.in_use[bit]) {
+        known->in_use[bit] = false;
+        dropped = true;
+      }
+    }
+    if (dropped) {
+      pending_.push_back(at);
+    }
+  }
+
+  void Check(const BasicBlock& block, Open open) const {
+    for (const Instr& instr : block.instrs) {
+      const diag::FailureContext at(instr.span);
+      if (const auto* begun = std::get_if<BeginStorageInstr>(&instr.data)) {
+        const std::optional<std::size_t> bit = BitOf(begun->place);
+        if (bit.has_value() && open.begun[*bit]) {
+          Refuse("a variable is begun while it is there");
+        }
+        // Begun by this instruction, so there for the check of what it names.
+        Pass(instr.data, open);
+        CheckNamed(instr.data, open);
+      } else {
+        CheckNamed(instr.data, open);
+        Pass(instr.data, open);
+      }
+      if (CallsWhatCanUnwind(*unit_, *fn_, instr)) {
+        CheckLeft(open);
+      }
+    }
+    const diag::FailureContext ended_at(block.terminator.span);
+    CheckNamed(block.terminator.data, open);
+    if (LeavesTheBody(block.terminator.data)) {
+      CheckLeft(open);
+    }
+  }
+
+  template <typename Statement>
+  void CheckNamed(const Statement& statement, const Open& open) const {
+    const auto named = Overloaded{
+        [&](LocalId local) {
+          const std::optional<std::size_t> bit = followed_as_[local.value];
+          if (!bit.has_value()) {
+            return;
+          }
+          if (!open.in_use[*bit]) {
+            Refuse("a local is named with no storage in use");
+          }
+          if (begins_[*bit] && !open.begun[*bit]) {
+            Refuse("a variable is named that has not begun, or has ended");
+          }
+        },
+        [](const ConstOperand&) {}};
+    OperandVisitor{named}(statement);
+  }
+
+  static void CheckLeft(const Open& open) {
+    if (std::ranges::contains(open.begun, true)) {
+      Refuse("control leaves the body while a variable is there");
+    }
+  }
+
+  const CompilationUnit* unit_;
+  const Function* fn_;
+  // The bit of each local some statement brings into use or begins, by the
+  // local's id. Any other is in use wherever the body can name it.
+  std::vector<std::optional<std::size_t>> followed_as_;
+  // For each bit, whether some statement begins the local it is for.
+  std::vector<bool> begins_;
+  // What is open on reaching each block, none for one no way reaches.
+  std::vector<std::optional<Open>> reached_;
+  std::vector<BlockId> pending_;
+};
+
 }  // namespace
 
 void Verify(const CompilationUnit& unit) {
@@ -747,9 +1278,19 @@ void Verify(const CompilationUnit& unit) {
     }
   }
   for (const FunctionId id : unit.functions.Ids()) {
-    VerifyFunction(unit, id, unit.functions.Get(id));
+    VerifyFunction(unit, id);
   }
+  VerifyConstants(unit);
   VerifyDefaults(unit);
+}
+
+void VerifyStorage(const CompilationUnit& unit) {
+  for (const FunctionId id : unit.functions.Ids()) {
+    const Function& fn = unit.functions.Get(id);
+    const auto in_function = diag::FailureContext::InFunction(
+        unit.functions.Declaration(id).name, fn.span);
+    StorageCheck(unit, fn).Run();
+  }
 }
 
 }  // namespace lyra::lir

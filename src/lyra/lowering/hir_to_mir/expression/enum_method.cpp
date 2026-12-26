@@ -17,7 +17,6 @@
 #include "lyra/mir/enum_table.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
-#include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
@@ -33,12 +32,9 @@ auto AskMembers(
     mir::TypeId answer_type) -> mir::Expr {
   const mir::ExprId members = mir::BuildEnumMemberTable(
       unit_lowerer.Unit(), block, unit_lowerer.TranslateType(enum_type));
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee = mir::Direct{.target = question, .receiver = members},
-              .arguments = std::move(operands)},
-      .type = answer_type};
+  return mir::MakeCallExpr(
+      mir::Direct{.target = question, .receiver = members}, std::move(operands),
+      answer_type);
 }
 
 // The member list an enumeration declares.

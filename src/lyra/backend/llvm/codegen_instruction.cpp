@@ -25,14 +25,11 @@
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
 #include "lyra/backend/llvm/runtime_entry.hpp"
 #include "lyra/backend/llvm/target_lowering.hpp"
-#include "lyra/backend/llvm/type_realization.hpp"
 #include "lyra/base/component_index.hpp"
-#include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/lir/compilation_unit.hpp"
-#include "lyra/lir/integral_constant.hpp"
+#include "lyra/lir/constant.hpp"
 #include "lyra/lir/place_query.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/value_step.hpp"
@@ -41,7 +38,6 @@
 #include "lyra/support/declared_member_storage.hpp"
 #include "lyra/support/float_width.hpp"
 #include "lyra/support/layout.hpp"
-#include "lyra/support/runtime_object.hpp"
 #include "lyra/support/value_domain.hpp"
 #include "lyra/support/value_step.hpp"
 #include "lyra/value/integral.hpp"
@@ -69,28 +65,20 @@ auto PrefixOf(const lir::Place& place, std::size_t kept) -> lir::Place {
           place.chain.begin() + static_cast<std::ptrdiff_t>(kept)}};
 }
 
-// The constant `operand` names, where the unit lays it out as data: one of the
-// unit's constants, or a real.
+// The constant `operand` is, stated in place or held by the unit, or nothing
+// where it is no constant the unit states.
 auto ConstantNamedBy(
     const lir::CompilationUnit& unit, const lir::Operand& operand)
     -> std::optional<lir::Constant> {
   using Answer = std::optional<lir::Constant>;
   return std::visit(
       Overloaded{
+          [](const lir::ConstOperand& c) -> Answer { return c.value; },
           [&](const lir::ConstantRef& c) -> Answer {
             return unit.constants.Get(c.constant).value;
           },
-          [](const lir::FloatConst& c) -> Answer {
-            return lir::Constant{lir::ConstantFloating{.value = c.value}};
-          },
           [](const lir::Use&) -> Answer { return std::nullopt; },
-          [](const lir::IntConst&) -> Answer { return std::nullopt; },
-          [](const lir::StrConst&) -> Answer { return std::nullopt; },
-          [](const lir::NullConst&) -> Answer { return std::nullopt; },
-          [](const lir::BoolConst&) -> Answer { return std::nullopt; },
-          [](const lir::VoidConst&) -> Answer { return std::nullopt; },
           [](const lir::LayoutConst&) -> Answer { return std::nullopt; },
-          [](const lir::AddressConst&) -> Answer { return std::nullopt; },
           [](const lir::PromiseAddress&) -> Answer { return std::nullopt; }},
       operand);
 }
@@ -120,18 +108,6 @@ auto AggregateAsData(
 
 }  // namespace
 
-namespace {
-
-template <typename... Args>
-auto Unsupported(base::DiagFormatFor<Args...> format, Args&&... args)
-    -> std::unexpected<diag::Diagnostic> {
-  return diag::Fail(
-      diag::DiagCode::kUnsupportedExpressionForm, format,
-      std::forward<Args>(args)...);
-}
-
-}  // namespace
-
 auto CodeGenFunction::LowerInstrInto(const lir::Instr& instr)
     -> diag::Result<void> {
   using Done = diag::Result<void>;
@@ -154,9 +130,6 @@ auto CodeGenFunction::LowerInstrInto(const lir::Instr& instr)
           [&](const lir::StorageInstr& storage) -> Done {
             LowerStorage(storage);
             return {};
-          },
-          [&](const lir::EndVariableInstr& ended) -> Done {
-            return done(LowerEndVariable(ended));
           },
           [&](const lir::BeginStorageInstr& begun) -> Done {
             return done(LowerBeginStorage(begun));
@@ -257,12 +230,6 @@ auto CodeGenFunction::LowerRvalue(
           },
           [&](const lir::CastInstr& cast) -> Lowered {
             return LowerCast(cast, result_type);
-          },
-          [&](const lir::VariableStorageInstr&) -> Lowered {
-            return LowerVariableStorage();
-          },
-          [&](const lir::BeginVariableInstr& begun) -> Lowered {
-            return LowerBeginVariable(begun);
           }},
       value);
 }
@@ -1472,20 +1439,19 @@ auto CodeGenFunction::MakeLandingPad(
 }
 
 auto CodeGenFunction::BlocksEndingInTaking() const -> std::vector<bool> {
-  // By each block's position, the positions of the blocks reached only by
-  // unwinding that go on to it.
+  // Of each block, the blocks reached only by unwinding that go on to it.
   const std::size_t count = fn_->blocks.size();
-  std::vector<std::vector<std::size_t>> reached_from(count);
+  std::vector<std::vector<lir::BlockId>> reached_from(count);
   std::vector<bool> ends(count, false);
-  std::vector<std::size_t> pending;
-  for (std::size_t at = 0; at < count; ++at) {
-    const lir::BasicBlock& block = fn_->blocks[at];
+  std::vector<lir::BlockId> pending;
+  for (const lir::BlockId at : fn_->blocks.Ids()) {
+    const lir::BasicBlock& block = fn_->blocks.Get(at);
     if (!block.is_cleanup) {
       continue;
     }
     if (std::holds_alternative<lir::ReceiveDepartureTerm>(
             block.terminator.data)) {
-      ends[at] = true;
+      ends[at.value] = true;
       pending.push_back(at);
     }
     for (const lir::BlockId next : lir::SuccessorsOf(block.terminator.data)) {
@@ -1493,11 +1459,11 @@ auto CodeGenFunction::BlocksEndingInTaking() const -> std::vector<bool> {
     }
   }
   while (!pending.empty()) {
-    const std::size_t at = pending.back();
+    const lir::BlockId at = pending.back();
     pending.pop_back();
-    for (const std::size_t from : reached_from[at]) {
-      if (!ends[from]) {
-        ends[from] = true;
+    for (const lir::BlockId from : reached_from[at.value]) {
+      if (!ends[from.value]) {
+        ends[from.value] = true;
         pending.push_back(from);
       }
     }
@@ -2031,8 +1997,7 @@ auto CodeGenFunction::StoreBits(const lir::StoreInstr& store)
   // written crosses in the span, and the one written as where the bits start.
   const lir::TypeId base_type = OperandType(place.base);
   if (const lir::Type& designated = module_->Unit().types.Get(base_type);
-      designated.DereferenceReaches() ==
-      support::DereferenceReaches::kLanding) {
+      designated.DereferencesToLanding()) {
     auto designation = LowerOperand(place.base);
     if (!designation) {
       return std::unexpected(std::move(designation.error()));
@@ -2335,26 +2300,8 @@ auto CodeGenFunction::LowerOperand(const lir::Operand& operand)
           [&](const lir::Use& use) -> diag::Result<llvm::Value*> {
             return values_.at(use.value);
           },
-          [&](const lir::IntConst& c) -> diag::Result<llvm::Value*> {
-            return LowerIntConst(c);
-          },
-          [&](const lir::StrConst& c) -> diag::Result<llvm::Value*> {
-            return LowerStrConst(c);
-          },
-          [&](const lir::FloatConst& c) -> diag::Result<llvm::Value*> {
-            return LowerFloatConst(c);
-          },
-          [&](const lir::NullConst& c) -> diag::Result<llvm::Value*> {
-            return LowerNullConst(c);
-          },
-          [&](const lir::BoolConst& c) -> diag::Result<llvm::Value*> {
-            return llvm::ConstantInt::get(
-                llvm::Type::getInt1Ty(module_->Context()),
-                static_cast<std::uint64_t>(c.value));
-          },
-          // The void value has no bits, so nothing stands for it.
-          [](const lir::VoidConst&) -> diag::Result<llvm::Value*> {
-            return nullptr;
+          [&](const lir::ConstOperand& c) -> diag::Result<llvm::Value*> {
+            return LowerConstOperand(c);
           },
           // A type's size or alignment is a number of its layout, which this
           // layer lays the type out to answer.
@@ -2380,10 +2327,6 @@ auto CodeGenFunction::LowerOperand(const lir::Operand& operand)
           [&](const lir::ConstantRef& c) -> diag::Result<llvm::Value*> {
             return module_->GetAddrOfConstant(c.constant);
           },
-          // An address is what it names, wherever it stands.
-          [&](const lir::AddressConst& c) -> diag::Result<llvm::Value*> {
-            return module_->AddressOf(c.to);
-          },
           // The promise is the storage the frame was identified by as it
           // began, where a C++ compiler lays a coroutine's promise out.
           [&](const lir::PromiseAddress&) -> diag::Result<llvm::Value*> {
@@ -2397,70 +2340,35 @@ auto CodeGenFunction::LowerOperand(const lir::Operand& operand)
       operand);
 }
 
-// A machine integer's constant is a native LLVM constant. A constant of an
-// integral type of the design is data the unit states, reached by reference.
-auto CodeGenFunction::LowerIntConst(const lir::IntConst& constant)
-    -> diag::Result<llvm::Value*> {
-  const auto* machine =
-      module_->Unit().types.Get(constant.type).As<lir::MachineIntType>();
-  if (machine == nullptr) {
-    return Unsupported(
-        "a constant of type '{}' is not yet supported with '--backend llvm'",
-        module_->Unit().types.Get(constant.type).KindName());
-  }
-  return llvm::ConstantInt::get(
-      llvm::cast<llvm::IntegerType>(module_->Types().Map(constant.type)),
-      constant.value.value_words.front(),
-      machine->signedness == lir::Signedness::kSigned);
-}
-
-// A string literal materializes as its native constant bytes, every one of
-// them, a zero one included; whatever owns them is built from them by a
-// constructor or a call, not at the use site.
-auto CodeGenFunction::LowerStrConst(const lir::StrConst& constant)
-    -> llvm::Value* {
-  return builder_.CreateGlobalString(constant.value);
-}
-
-// A machine float's constant is a native LLVM constant. A real is held where
-// the IEEE value it is lies (LRM 6.12), so its constant is that float put
-// there, as a real is made from any float.
-auto CodeGenFunction::LowerFloatConst(const lir::FloatConst& constant)
+// A constant is the bytes it is laid out as, put in the frame where a value of
+// its type is held where it lies, since whoever takes the value may take it out
+// of there. A machine boolean is one byte held and one bit computed with, as
+// clang tells `emitForMemory` from a constant standing as a scalar, and the
+// void value has no bytes, so nothing stands for it.
+auto CodeGenFunction::LowerConstOperand(const lir::ConstOperand& constant)
     -> llvm::Value* {
   const lir::Type& type = module_->Unit().types.Get(constant.type);
-  if (type.Is<lir::MachineFloatType>()) {
-    return llvm::ConstantFP::get(
-        module_->Types().Map(constant.type), constant.value);
+  if (type.Is<lir::VoidType>()) {
+    return nullptr;
+  }
+  llvm::Constant* const data =
+      module_->ValueData(constant.type, constant.value);
+  if (type.Is<lir::MachineBoolType>()) {
+    return builder_.getInt1(!data->isNullValue());
   }
   llvm::Value* const storage = StorageFor(constant.type);
-  builder_.CreateStore(
-      llvm::ConstantFP::get(FloatOf(constant.type), constant.value), storage);
+  if (storage == nullptr) {
+    return data;
+  }
+  const support::Layout layout =
+      module_->Types().LayoutOf(constant.type).layout;
+  const llvm::Align align(layout.align);
+  if (data->isNullValue()) {
+    builder_.CreateMemSet(storage, builder_.getInt8(0), layout.size, align);
+  } else {
+    builder_.CreateAlignedStore(data, storage, align);
+  }
   return storage;
-}
-
-auto CodeGenFunction::LowerNullConst(const lir::NullConst& constant)
-    -> llvm::Value* {
-  // Referring to nothing is a value of the type like any other, so where the
-  // type's values are objects the null one is too, built in the frame like any
-  // other, and where they are an address held where it lies the null one is
-  // the null address held there. It holds nothing, so its storage going away
-  // is the whole of its end. A pointer has no object behind it to build, so
-  // there the null is the null pointer itself.
-  if (module_->Unit().types.Get(constant.type).Is<lir::UnmanagedRefType>()) {
-    llvm::Value* const storage = StorageFor(constant.type);
-    builder_.CreateStore(
-        llvm::ConstantPointerNull::get(module_->Types().Ptr()), storage);
-    return storage;
-  }
-  const std::optional<support::ValueDomain> domain =
-      ValueDomainOf(module_->Unit(), constant.type);
-  if (domain.has_value()) {
-    return BuildInto(
-        RuntimeSymbol(*domain, RuntimeOp::kDefault), {}, {},
-        ObjectStorage(*domain));
-  }
-  return llvm::ConstantPointerNull::get(
-      llvm::cast<llvm::PointerType>(module_->Types().Map(constant.type)));
 }
 
 // The library's part at the start of a closure's storage is the address of its

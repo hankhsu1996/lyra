@@ -33,6 +33,7 @@
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
+#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/statement/assertions.hpp"
 #include "lyra/lowering/hir_to_mir/statement/assignment.hpp"
 #include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
@@ -143,107 +144,97 @@ auto ProcessLowerer::LowerStmt(const hir::Stmt& stmt, WalkFrame frame)
   // such a statement, so the form one runs leaves it out rather than keep the
   // call's own variables past the call.
   if (frame.IsImmediateFunctionContext() && OutlivesItsCall(*hir_body_, stmt)) {
-    return mir::Stmt{.label = stmt.label, .data = mir::EmptyStmt{}};
+    return mir::Stmt{.data = mir::EmptyStmt{}};
   }
   diag::Result<mir::Stmt> lowered = std::visit(
       Overloaded{
-          [&](const hir::EmptyStmt&) { return LowerEmptyStmt(stmt.label); },
+          [&](const hir::EmptyStmt&) { return LowerEmptyStmt(); },
           [&](const hir::VarDeclStmt& v) {
-            return LowerVarDeclStmt(*this, frame, stmt.label, v);
+            return LowerVarDeclStmt(*this, frame, v);
           },
           [&](const hir::ExprStmt& e) {
-            return LowerExprStmt(*this, frame, stmt.label, e);
+            return LowerExprStmt(*this, frame, e);
           },
           [&](const hir::BlockStmt& b) {
-            return LowerBlockStmt(*this, frame, stmt.label, b);
+            return LowerBlockStmt(*this, frame, b);
           },
           [&](const hir::ForkStmt& f) {
-            return LowerForkStmt(*this, frame, stmt.label, f);
+            return LowerForkStmt(*this, frame, f);
           },
-          [&](const hir::IfStmt& i) {
-            return LowerIfStmt(*this, frame, stmt.label, i);
-          },
+          [&](const hir::IfStmt& i) { return LowerIfStmt(*this, frame, i); },
           [&](const hir::CaseStmt& c) {
-            return LowerCaseStmt(*this, frame, stmt.label, c);
+            return LowerCaseStmt(*this, frame, c);
           },
           [&](const hir::PatternCaseStmt& c) {
-            return LowerPatternCaseStmt(*this, frame, stmt.label, c);
+            return LowerPatternCaseStmt(*this, frame, c);
           },
           [&](const hir::RandCaseStmt& r) {
-            return LowerRandCaseStmt(*this, frame, stmt.label, r);
+            return LowerRandCaseStmt(*this, frame, r);
           },
           [&](const hir::AssertStmt& a) {
-            return LowerAssertStmt(*this, frame, stmt.label, a);
+            return LowerAssertStmt(*this, frame, a);
           },
           [&](const hir::CoverStmt& c) {
-            return LowerCoverStmt(*this, frame, stmt.label, c);
+            return LowerCoverStmt(*this, frame, c);
           },
           [&](const hir::ConcurrentAssertStmt& a) {
             return LowerProceduralConcurrentAssertionStmt(
-                *this, frame, stmt.label, hir::ConcurrentAssertion{a});
+                *this, frame, hir::ConcurrentAssertion{a});
           },
           [&](const hir::ConcurrentCoverStmt& c) {
             return LowerProceduralConcurrentAssertionStmt(
-                *this, frame, stmt.label, hir::ConcurrentAssertion{c});
+                *this, frame, hir::ConcurrentAssertion{c});
           },
           [&](const hir::ExpectStmt& e) {
-            return LowerExpectStmt(*this, frame, stmt.label, e, stmt.span);
+            return LowerExpectStmt(*this, frame, e, stmt.span);
           },
-          [&](const hir::ForStmt& f) {
-            return LowerForStmt(*this, frame, stmt.label, f);
-          },
+          [&](const hir::ForStmt& f) { return LowerForStmt(*this, frame, f); },
           [&](const hir::ForeachStmt& f) {
-            return LowerForeachStmt(*this, frame, stmt.label, f);
+            return LowerForeachStmt(*this, frame, f);
           },
           [&](const hir::WhileStmt& w) {
-            return LowerWhileStmt(*this, frame, stmt.label, w);
+            return LowerWhileStmt(*this, frame, w);
           },
           [&](const hir::RepeatStmt& r) {
-            return LowerRepeatStmt(*this, frame, stmt.label, r);
+            return LowerRepeatStmt(*this, frame, r);
           },
           [&](const hir::DoWhileStmt& d) {
-            return LowerDoWhileStmt(*this, frame, stmt.label, d);
+            return LowerDoWhileStmt(*this, frame, d);
           },
           [&](const hir::ForeverStmt& f) {
-            return LowerForeverStmt(*this, frame, stmt.label, f);
+            return LowerForeverStmt(*this, frame, f);
           },
-          [&](const hir::BreakStmt&) {
-            return LowerBreakStmt(stmt.label, frame);
-          },
-          [&](const hir::ContinueStmt&) {
-            return LowerContinueStmt(stmt.label, frame);
-          },
+          [&](const hir::BreakStmt&) { return LowerBreakStmt(frame); },
+          [&](const hir::ContinueStmt&) { return LowerContinueStmt(frame); },
           [&](const hir::ReturnStmt& r) {
-            return LowerReturnStmt(*this, frame, stmt.label, r);
+            return LowerReturnStmt(*this, frame, r);
           },
           [&](const hir::TimedStmt& t) {
-            return LowerTimedStmt(*this, frame, stmt.label, t);
+            return LowerTimedStmt(*this, frame, t);
           },
           [&](const hir::EventTriggerStmt& et) {
-            return LowerEventTriggerStmt(*this, frame, stmt.label, et);
+            return LowerEventTriggerStmt(*this, frame, et);
           },
           [&](const hir::WaitStmt& w) {
-            return LowerWaitStmt(*this, frame, stmt.label, w);
+            return LowerWaitStmt(*this, frame, w);
           },
           [&](const hir::WaitForkStmt&) {
-            return LowerWaitForkStmt(*this, frame, stmt.label);
+            return LowerWaitForkStmt(*this, frame);
           },
           [&](const hir::DisableForkStmt&) {
-            return LowerDisableForkStmt(*this, frame, stmt.label);
+            return LowerDisableForkStmt(*this, frame);
           },
           [&](const hir::DisableStmt& d) {
-            return LowerDisableStmt(*this, frame, stmt.label, d);
+            return LowerDisableStmt(*this, frame, d);
           },
           [&](const hir::ProceduralContinuousAssignStmt& pca) {
-            return LowerProceduralContinuousAssignStmt(
-                *this, frame, stmt.label, pca);
+            return LowerProceduralContinuousAssignStmt(*this, frame, pca);
           },
           [&](const hir::ProceduralContinuousEndStmt& pce) {
-            return LowerProceduralContinuousEndStmt(
-                *this, frame, stmt.label, pce);
+            return LowerProceduralContinuousEndStmt(*this, frame, pce);
           },
           [&](const hir::ConstraintStmt& c) {
-            return LowerConstraintStmt(*this, frame, stmt.label, c);
+            return LowerConstraintStmt(*this, frame, c);
           },
       },
       stmt.data);
@@ -824,15 +815,11 @@ auto ProcessLowerer::Run(
             const mir::LocalId param = bindings.DeclareAnonymous(handed);
             params.push_back(param);
             mir::Builder block = frame.Builder();
-            const mir::LocalId held =
-                bindings.DeclareAnonymous(unit.builtins.constraint_problem);
-            block.AppendStmt(
-                mir::LocalDeclStmt{
-                    .target = held,
-                    .init = block.Read(block.Add(
-                        mir::MakeDerefExpr(
-                            block.ReadLocal(param, handed),
-                            unit.builtins.constraint_problem)))});
+            const mir::LocalId held = DeclareLocal(
+                frame, block.Add(
+                           mir::MakeDerefExpr(
+                               block.ReadLocal(param, handed),
+                               unit.builtins.constraint_problem)));
             frame = frame.WithConstraintProblem(held);
             return {};
           });

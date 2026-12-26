@@ -37,19 +37,14 @@ namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
-// A call of `entry`, handed the runtime and then `operands`.
+// A call of `entry` on the run, with `operands`.
 auto DumpCall(
     ProcessLowerer& process, mir::Builder block, support::BuiltinFn entry,
     std::vector<mir::ExprId> operands) -> mir::Expr {
-  std::vector<mir::ExprId> arguments{
-      block.Add(BuildCurrentRuntimeCallExpr(process.Owner().Unit()))};
-  arguments.insert(arguments.end(), operands.begin(), operands.end());
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee = mir::Direct{.target = entry},
-              .arguments = std::move(arguments)},
-      .type = process.Owner().Unit().builtins.void_type};
+  const mir::CompilationUnit& unit = process.Owner().Unit();
+  return mir::MakeRuntimeCall(
+      unit, block, mir::Direct{.target = entry}, std::move(operands),
+      unit.builtins.void_type);
 }
 
 // The file an operand names, as a string, or `otherwise` where the call names

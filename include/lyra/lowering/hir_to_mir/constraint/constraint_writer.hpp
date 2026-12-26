@@ -174,8 +174,9 @@ class ConstraintWriter {
       support::BuiltinFn fn, std::vector<mir::ExprId> arguments,
       mir::TypeId type) const -> mir::ExprId {
     return Block().Add(
-        mir::MakeCallExpr(
-            mir::Direct{.target = fn}, std::move(arguments), type));
+        mir::MakeRuntimeCall(
+            Unit(), Block(), mir::Direct{.target = fn}, std::move(arguments),
+            type));
   }
 
   // A term the problem answers, a machine integer.
@@ -202,11 +203,8 @@ class ConstraintWriter {
 
   // `value` held in a local of the body, so the steps after it may name it more
   // than once.
-  [[nodiscard]] auto Bind(mir::TypeId type, mir::ExprId value) const
-      -> mir::LocalId {
-    const mir::LocalId local = frame_.bindings->DeclareAnonymous(type);
-    Block().AppendStmt(mir::LocalDeclStmt{.target = local, .init = value});
-    return local;
+  [[nodiscard]] auto Bind(mir::ExprId value) const -> mir::LocalId {
+    return DeclareLocal(frame_, value);
   }
 
   [[nodiscard]] auto ReadTerm(mir::LocalId term) const -> mir::ExprId {
@@ -370,7 +368,7 @@ auto ReferenceBound(const ConstraintWriter& w, const AccessPath& at)
     -> NamedReference;
 
 // Whether `id` is a slice of an unpacked array, which is several elements
-// rather than storage of its own (LRM 7.4.6), so that no reference names it.
+// rather than storage of its own (LRM 7.4.5), so that no reference names it.
 auto IsArraySlice(const ConstraintWriter& w, hir::ExprId id) -> bool;
 
 // The place the name `name` reaches, where the value its selects begin from is

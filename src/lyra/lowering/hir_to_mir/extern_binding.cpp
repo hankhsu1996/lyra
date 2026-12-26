@@ -25,6 +25,7 @@
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
@@ -58,11 +59,8 @@ auto DefinitionCallee(
 auto CallOf(
     const ExternBinding& binding, mir::Callee callee,
     std::vector<mir::ExprId> arguments) -> mir::Expr {
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee = std::move(callee), .arguments = std::move(arguments)},
-      .type = binding.invoke.result_type};
+  return mir::MakeCallExpr(
+      std::move(callee), std::move(arguments), binding.invoke.result_type);
 }
 
 // The object the body of `code`, a method of `cls`, runs on, as a place.
@@ -229,17 +227,12 @@ auto RunEveryDefinition(
   const mir::TypeId queue = ExternStorageType(unit, binding);
   mir::Builder block = frame.Builder();
 
-  const mir::ExprId runtime = block.Add(BuildCurrentRuntimeCallExpr(unit));
   ClosureBuilder starting(unit, frame, support::ClosureKind::kFnOnce);
   const WalkFrame starter = starting.Frame().WithRunsAsFunctionCall(false);
   mir::Builder start = starter.Builder();
 
-  const mir::LocalId left = starter.bindings->DeclareAnonymous(queue);
-  start.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = left,
-          .init = start.Read(
-              ExternStoragePlace(unit, starter, owner, storage, queue))});
+  const mir::LocalId left = DeclareLocal(
+      starter, ExternStoragePlace(unit, starter, owner, storage, queue));
   const mir::ExprId any_left = ReduceToCondition(
       unit, start,
       start.Add(BuildBuiltinMethodCall(
@@ -270,31 +263,20 @@ auto RunEveryDefinition(
   step.AppendStmt(
       mir::ExprStmt{
           .expr = step.Add(
-              mir::Expr{
-                  .data =
-                      mir::CallExpr{
-                          .callee =
-                              mir::Direct{
-                                  .target = support::BuiltinFn::kSpawnAll},
-                          .arguments =
-                              {step.Add(BuildCurrentRuntimeCallExpr(unit)),
-                               one}},
-                  .type = builtins.void_type})});
+              mir::MakeRuntimeCall(
+                  unit, step,
+                  mir::Direct{.target = support::BuiltinFn::kSpawnAll}, {one},
+                  builtins.void_type))});
   start.AppendStmt(
       mir::WhileStmt{
           .condition = any_left, .scope = start.AddScope(std::move(loop))});
   start.AppendStmt(BuildStopStmt(
       unit_lowerer, starter,
       start.Add(
-          mir::Expr{
-              .data =
-                  mir::CallExpr{
-                      .callee =
-                          mir::Direct{.target = support::BuiltinFn::kWaitFork},
-                      .arguments = {start.Add(
-                          BuildCurrentRuntimeCallExpr(unit))}},
-              .type = mir::WaitBuiltBy(
-                  unit.types, support::BuiltinFn::kWaitFork)})));
+          mir::MakeRuntimeCall(
+              unit, start, mir::Direct{.target = support::BuiltinFn::kWaitFork},
+              {},
+              mir::WaitBuiltBy(unit.types, support::BuiltinFn::kWaitFork)))));
 
   const mir::ExprId branches = block.Add(
       mir::Expr{
@@ -305,15 +287,12 @@ auto RunEveryDefinition(
   block.AppendStmt(BuildStopStmt(
       unit_lowerer, frame,
       block.Add(
-          mir::Expr{
-              .data =
-                  mir::CallExpr{
-                      .callee =
-                          mir::Direct{
-                              .target = support::BuiltinFn::kForkWaitAll},
-                      .arguments = {runtime, branches}},
-              .type = mir::WaitBuiltBy(
-                  unit.types, support::BuiltinFn::kForkWaitAll)})));
+          mir::MakeRuntimeCall(
+              unit, block,
+              mir::Direct{.target = support::BuiltinFn::kForkWaitAll},
+              {branches},
+              mir::WaitBuiltBy(
+                  unit.types, support::BuiltinFn::kForkWaitAll)))));
   return {};
 }
 

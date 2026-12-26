@@ -17,6 +17,7 @@
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
+#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/class_ref.hpp"
@@ -157,12 +158,8 @@ auto LowerHirDynamicCastExpr(
     }
     throw InternalError("LowerHirDynamicCastExpr: unknown run-time check");
   }();
-  const mir::LocalId answer_var =
-      steps.Bindings().DeclareAnonymous(result_type);
-  body.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = answer_var,
-          .init = answer_of(ReduceToCondition(unit, body, valid))});
+  const mir::LocalId answer_var = DeclareLocal(
+      steps.Frame(), answer_of(ReduceToCondition(unit, body, valid)));
   const auto read_answer = [&] {
     return body.ReadLocal(answer_var, result_type);
   };

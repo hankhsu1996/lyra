@@ -1,6 +1,5 @@
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 
-#include <optional>
 #include <utility>
 
 #include "lyra/base/internal_error.hpp"
@@ -16,13 +15,6 @@ BlockBuilder::BlockBuilder(const WalkFrame& enclosing)
     : outer_(enclosing.current_block),
       body_{},
       frame_(enclosing.WithBlock(&body_)) {
-}
-
-auto BlockBuilder::DeclareLocal(mir::TypeId type, mir::ExprId init)
-    -> mir::LocalId {
-  const mir::LocalId local = frame_.bindings->DeclareAnonymous(type);
-  Body().AppendStmt(mir::LocalDeclStmt{.target = local, .init = init});
-  return local;
 }
 
 auto BlockBuilder::Build(mir::ExprId value) -> mir::Expr {
@@ -53,8 +45,7 @@ auto BlockBuilder::BuildPlace(const mir::TypePool& types, mir::ExprId place)
 }
 
 auto BlockBuilder::BuildStatement() -> mir::Stmt {
-  return mir::Stmt{
-      .label = std::nullopt, .data = mir::BlockStmt{.scope = Attach()}};
+  return mir::Stmt{.data = mir::BlockStmt{.scope = Attach()}};
 }
 
 auto BlockBuilder::Attach() -> mir::BlockId {

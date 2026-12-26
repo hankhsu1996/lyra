@@ -475,12 +475,9 @@ constexpr std::array kForBitsWritten{
     RealizedFor{.domains = kIntegral, .told = ToldWidthMetadata{.after = 0}}};
 
 // The values the types the library declares start as, each realized for the
-// domains whose declarations name its entry for it, and the null handle a
-// class handle referring to nothing is.
+// domains whose declarations name its entry for it.
 constexpr std::array kForDefaults{
     RealizedFor{.domains = DomainsBuiltBy(support::BuiltinFn::kDefault)}};
-constexpr std::array kForNullHandles{
-    RealizedFor{.domains = {Domain::kManagedRef}}};
 // What is read as true where it refers to an object and false where it is
 // null (LRM 12.4): a class handle.
 constexpr std::array kForHandlesReadAsConditions{
@@ -728,8 +725,6 @@ auto RealizationsOf(RuntimeOp op) -> std::span<const RealizedFor> {
       return kForUnresolvedNetsReferred;
     case RuntimeOp::kSharedCellMake:
       return kForCellsMade;
-    case RuntimeOp::kDefault:
-      return kForNullHandles;
     case RuntimeOp::kRepeat:
       return kForValuesLaidOutByType;
     case RuntimeOp::kToBool:

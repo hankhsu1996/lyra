@@ -397,7 +397,7 @@ which bodies reach it, as protobuf's reflection finds a field by its offset and 
 type. So the code compiled grows with the types, never with the data objects or the paths through
 them, and how each type is laid out and each select maps an index is stated once, by the design's
 own steps. A read takes each step as the design's own read does, so an element it does not hold
-reads as its type's default and is not made (LRM 7.4.6, 7.8.6); a write takes each step as a
+reads as its type's default and is not made (LRM 7.4.5, 7.8.6); a write takes each step as a
 reference to the part is taken, so it lands as the design's own write through a `ref` does (LRM
 13.5.2, 9.4.2) and an entry it names is made (LRM 7.8.7). A member of a union is never lent by
 reference (LRM 13.5.2), so a read reads the member's value and a write writes the union whole with

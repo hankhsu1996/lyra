@@ -22,12 +22,9 @@ auto Call(
     std::optional<mir::CallPart> part, mir::ExprId object, mir::TypeId type)
     -> mir::ExprId {
   return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Direct{.target = fn, .part = part},
-                  .arguments = {block.AsValue(unit.types, object)}},
-          .type = type});
+      mir::MakeCallExpr(
+          mir::Direct{.target = fn, .part = part},
+          {block.AsValue(unit.types, object)}, type));
 }
 
 }  // namespace
@@ -51,15 +48,12 @@ auto OpenObjectWrite(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId receiver)
     -> mir::ExprId {
   return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Construct{},
-                  .arguments = {block.AsValue(unit.types, receiver)}},
-          .type = mir::LibraryTypeOf(
+      mir::MakeCallExpr(
+          mir::Construct{}, {block.AsValue(unit.types, receiver)},
+          mir::LibraryTypeOf(
               unit.types, support::LibraryDecl::kObjectWrite,
               mir::ObjectReachedThrough(
-                  unit.types, block.Get(receiver).type))});
+                  unit.types, block.Get(receiver).type))));
 }
 
 auto PropertyReference(

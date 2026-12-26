@@ -1,7 +1,6 @@
 #pragma once
 
 #include <optional>
-#include <string>
 #include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
@@ -72,7 +71,7 @@ struct AssertionCheckCode {
 // reaches it first, and then has the attempt it begins be one yet to, with the
 // values the statement saved (LRM 16.14.6.1).
 auto LowerProceduralConcurrentAssertionStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
+    ProcessLowerer& process, WalkFrame frame,
     const hir::ConcurrentAssertion& assertion) -> diag::Result<mir::Stmt>;
 
 // LRM 16.17: the process waits for one evaluation of the property, which its
@@ -80,8 +79,7 @@ auto LowerProceduralConcurrentAssertionStmt(
 // from the leading one's next on, and goes on after that region once the
 // evaluation succeeds or fails, running the arm the answer selects.
 auto LowerExpectStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ExpectStmt& expect, source::SpanId span)
-    -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::ExpectStmt& expect,
+    source::SpanId span) -> diag::Result<mir::Stmt>;
 
 }  // namespace lyra::lowering::hir_to_mir

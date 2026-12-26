@@ -94,8 +94,8 @@ auto BuildUnpackedConcatSteps(
   const mir::TypeId queue_type = mir::QueueOf(unit.types, element_type);
   BlockBuilder steps(frame);
   mir::Builder body = steps.Body();
-  const mir::LocalId appended = steps.DeclareLocal(
-      queue_type, body.Add(BuildDefaultValueExpr(unit, body, queue_type)));
+  const mir::LocalId appended = DeclareLocal(
+      steps.Frame(), body.Add(BuildDefaultValueExpr(unit, body, queue_type)));
   for (const hir::ExprId id : parts) {
     auto value = LowerAndAddOperand(lowerer, steps.Frame(), id);
     if (!value) return std::unexpected(std::move(value.error()));
@@ -345,15 +345,10 @@ auto LowerHirReplicationExpr(
   mir::Builder block = frame.Builder();
   auto count = LowerAndAddOperand(lowerer, frame, r.count);
   if (!count) return std::unexpected(std::move(count.error()));
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target = support::BuiltinFn::kReplicateString,
-                      .receiver = *run},
-              .arguments = {BuildToInt64Call(unit, block, *count)}},
-      .type = result_type};
+  return mir::MakeCallExpr(
+      mir::Direct{
+          .target = support::BuiltinFn::kReplicateString, .receiver = *run},
+      {BuildToInt64Call(unit, block, *count)}, result_type);
 }
 
 auto BuildPositionalAggregate(
@@ -512,9 +507,8 @@ auto BuildKeyedPattern(
 
   auto base = build_base(step_frame);
   if (!base) return std::unexpected(std::move(base.error()));
-  const mir::LocalId built = steps.Bindings().DeclareAnonymous(result_type);
-  body.AppendStmt(
-      mir::LocalDeclStmt{.target = built, .init = body.Add(*std::move(base))});
+  const mir::LocalId built =
+      DeclareLocal(step_frame, body.Add(*std::move(base)));
 
   for (const auto& entry : k.entries) {
     auto index = LowerAndAddOperand(lowerer, step_frame, entry.index);

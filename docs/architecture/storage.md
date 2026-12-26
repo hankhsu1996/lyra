@@ -317,7 +317,7 @@ Each names the requirement it fails.
   owner, fails LRM 13.5.2: the write reports when the call's full-expression ends rather than when
   it lands, and a write by anyone else to the same variable while the callee runs is lost.
 - **A slice read realized as a view that outlives its statement** fails LRM 7.4.5 and 7.5.1: the
-  window may hold positions no storage backs, and a dynamic array's generation may be replaced while
+  slice may hold positions no storage backs, and a dynamic array's generation may be replaced while
   the view is held.
 - **A subscriber list on a component's storage**, or a link from it to what contains it walked at
   each write, fails invariant 12: the event a process waits on is a change of an expression's

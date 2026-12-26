@@ -6,7 +6,6 @@
 #include <functional>
 #include <limits>
 #include <optional>
-#include <string>
 #include <utility>
 #include <vector>
 
@@ -98,8 +97,8 @@ auto LowerLoopBody(
 }  // namespace
 
 auto LowerForStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ForStmt& f) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::ForStmt& f)
+    -> diag::Result<mir::Stmt> {
   const hir::ProceduralBody& hir_proc = process.HirBody();
   mir::Builder block = frame.Builder();
 
@@ -141,7 +140,6 @@ auto LowerForStmt(
       frame.Builder().AddScope(std::move(*body_or));
 
   return mir::Stmt{
-      .label = std::move(label),
       .data = mir::ForStmt{
           .init = std::move(mir_init),
           .condition = cond_id,
@@ -151,8 +149,8 @@ auto LowerForStmt(
 }
 
 auto LowerWhileStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::WhileStmt& w) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::WhileStmt& w)
+    -> diag::Result<mir::Stmt> {
   auto cond_or = LowerLoopCondition(process, frame, w.condition);
   if (!cond_or) {
     return std::unexpected(std::move(cond_or.error()));
@@ -169,7 +167,6 @@ auto LowerWhileStmt(
       frame.Builder().AddScope(std::move(*body_or));
 
   return mir::Stmt{
-      .label = std::move(label),
       .data = mir::WhileStmt{
           .condition = cond_id,
           .scope = body_scope_id,
@@ -177,8 +174,8 @@ auto LowerWhileStmt(
 }
 
 auto LowerDoWhileStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::DoWhileStmt& d) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::DoWhileStmt& d)
+    -> diag::Result<mir::Stmt> {
   BreakTarget leaves(*frame.bindings);
   auto body_or = LowerLoopBody(process, frame, d.body, leaves);
   if (!body_or) {
@@ -195,7 +192,6 @@ auto LowerDoWhileStmt(
       frame.Builder().AddScope(std::move(*body_or));
 
   return mir::Stmt{
-      .label = std::move(label),
       .data = mir::DoWhileStmt{
           .condition = cond_id,
           .scope = body_scope_id,
@@ -230,7 +226,6 @@ auto BuildIndexLoopStmt(
   std::vector<mir::ForInit> for_init;
   for_init.push_back(std::move(init));
   return mir::Stmt{
-      .label = std::nullopt,
       .data = mir::ForStmt{
           .init = std::move(for_init),
           .condition = cond_id,
@@ -261,12 +256,9 @@ auto SampledCount(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     mir::Builder block, mir::ExprId count) -> mir::ExprId {
   const mir::TypeId int_type = unit.builtins.int_type;
-  const mir::LocalId count_var = frame.bindings->DeclareAnonymous(int_type);
-  block.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = count_var,
-          .init = ConvertToType(unit, block, count, int_type)});
-  return block.ReadLocal(count_var, int_type);
+  return block.ReadLocal(
+      DeclareLocal(frame, ConvertToType(unit, block, count, int_type)),
+      int_type);
 }
 
 // The index loop over `position`, an `int` local the loop's own header
@@ -434,7 +426,6 @@ auto BuildRepeatLoopStmt(
           .induction_var = pass,
           .init = mir::BuildMachineIntLiteral(unit, block, 0)});
   return mir::Stmt{
-      .label = std::nullopt,
       .data = mir::ForStmt{
           .init = std::move(init),
           .condition = goes_on,
@@ -470,7 +461,6 @@ auto BuildKeyLoopStmt(
   std::vector<mir::ForInit> init;
   init.emplace_back(mir::ForInitDecl{.induction_var = more, .init = first});
   return mir::Stmt{
-      .label = std::nullopt,
       .data = mir::ForStmt{
           .init = std::move(init),
           .condition =
@@ -481,8 +471,8 @@ auto BuildKeyLoopStmt(
 }
 
 auto LowerRepeatStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::RepeatStmt& r) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::RepeatStmt& r)
+    -> diag::Result<mir::Stmt> {
   const mir::CompilationUnit& unit = process.Owner().Unit();
   mir::Block wrapper;
   mir::Builder wrapper_builder(wrapper, frame.span);
@@ -513,14 +503,12 @@ auto LowerRepeatStmt(
   const mir::BlockId wrapper_scope_id =
       frame.Builder().AddScope(std::move(wrapper));
 
-  return mir::Stmt{
-      .label = std::move(label),
-      .data = mir::BlockStmt{.scope = wrapper_scope_id}};
+  return mir::Stmt{.data = mir::BlockStmt{.scope = wrapper_scope_id}};
 }
 
 auto LowerForeverStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ForeverStmt& f) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::ForeverStmt& f)
+    -> diag::Result<mir::Stmt> {
   BreakTarget leaves(*frame.bindings);
   auto body_or = LowerLoopBody(process, frame, f.body, leaves);
   if (!body_or) {
@@ -531,7 +519,6 @@ auto LowerForeverStmt(
       frame.Builder().AddScope(std::move(*body_or));
 
   return mir::Stmt{
-      .label = std::move(label),
       .data = mir::ForStmt{
           .init = {},
           .condition = std::nullopt,

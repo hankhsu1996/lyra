@@ -82,12 +82,8 @@ class Expander {
     mir::PassedOperands passed = mir::PassedAsDeclared(
         *unit_, rebuild.Builder(), *declaration, std::nullopt,
         std::move(values));
-    return mir::Expr{
-        .data =
-            mir::CallExpr{
-                .callee = mir::Direct{.target = target},
-                .arguments = std::move(passed.arguments)},
-        .type = answer};
+    return mir::MakeCallExpr(
+        mir::Direct{.target = target}, std::move(passed.arguments), answer);
   }
 
   // The low part of `operand`, read at `type`.

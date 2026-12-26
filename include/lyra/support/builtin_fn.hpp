@@ -35,17 +35,17 @@ enum class BuiltinFn : std::uint16_t {
   //
   // They are two operations, each with operands of its own. Elements of a
   // fixed-size or dynamic array are named by where they start, and are as many
-  // as the array type they are read at holds (LRM 7.4.6). A queue's slice is
+  // as the array type they are read at holds (LRM 7.4.5). A queue's slice is
   // bounded by two positions the running program can move, and is read as a
   // queue the slice builds (LRM 7.10.1). Bits of an integral value are no
   // entry: they are a step of the place the value is.
   kElementSlice,
   kQueueSlice,
   // LRM 7.6: a value written into several elements of a fixed-size or dynamic
-  // array in a row, one assignment to the whole window, answering the
-  // positions of the elements it changed (LRM 4.3). A window is several
-  // elements rather than one storage, so it is written by the array type's own
-  // operation on the place the array lies in.
+  // array in a row, one assignment to the whole slice, answering the positions
+  // of the elements it changed (LRM 4.3). A slice is several elements rather
+  // than one storage, so it is written by the array type's own operation on
+  // the place the array lies in.
   kAssignElementSlice,
   // LRM 7.6, 7.10.1: the same for a queue's slice. It is bounded, as a read of
   // it is, by two positions the running program can move, so the queue clamps
@@ -2196,17 +2196,6 @@ enum class EntryAnswer : std::uint8_t {
   kReferenceToSampledContents,
 };
 
-// How an entry that reaches one part of the value it acts on names that part:
-// by a coordinate the program computes (LRM 7.4.5, 7.8, 7.10.1), by a
-// declaration-order position (LRM 7.2, 7.3), or as a slice of consecutive
-// elements (LRM 7.4.6). Reading the part and writing into it name it the same
-// way, so the entry for each shares the answer.
-enum class PartSelection : std::uint8_t {
-  kElement,
-  kComponent,
-  kSlice,
-};
-
 // How an entry reads one operand it is handed, which is the whole of what a
 // caller composing a call has to know of that operand: what crosses for it
 // follows from this and from nothing about the value in hand. Each names one
@@ -2347,7 +2336,7 @@ struct HandsTheRunABody {
 // (LRM 7.6), by the operands bounding it, numbered as its operand readings
 // number them: it starts at the position operand `first_at` holds and is as
 // many elements as a count operand counts (LRM 11.4.14.4), as the type of the
-// run it is handed holds (LRM 7.4.6), or as lie between that position and the
+// run it is handed holds (LRM 7.4.5), or as lie between that position and the
 // one the next operand holds, a queue's slice, which the write may replace
 // with a run of another count (LRM 7.10.1). A write in progress into the array
 // keeps what the run may change before it is written and is told what changed
@@ -2398,10 +2387,9 @@ struct RuntimeEntry {
   // opened from the rest the way a member access opens its receiver.
   std::optional<ObjectView> acts_on_object_as = std::nullopt;
   // Whether the entry's implementation takes the engine handle -- to reach the
-  // scheduler, or to identify the process that is running. It is an ordinary
-  // operand, riding immediately after the object the entry acts on and first
-  // where there is none, so a call site composing the operands has to know
-  // whether to supply it and only the entry knows.
+  // scheduler, or to identify the process that is running. A call hands it
+  // right after the object the entry acts on, or first where there is none, and
+  // as the object itself where the entry is the engine's own method.
   bool takes_the_runtime_handle = false;
   // The wait the entry builds, where it builds one its caller then stops at,
   // whatever the source-level call it lowers yields (LRM 9.7 `await`, a void
@@ -2456,9 +2444,11 @@ struct RuntimeEntry {
   // answers a caller owns and ends is this, so the property stays with the
   // entry and not with each target that has to know it.
   EntryAnswer answer = EntryAnswer::kNewValue;
-  // How the entry names the part it reaches, absent for an entry that reaches
-  // none.
-  std::optional<PartSelection> selects = std::nullopt;
+  // Whether the entry reaches a part of the value it acts on -- an element
+  // (LRM 7.4.5, 7.8, 7.10.1), a component (LRM 7.2, 7.3) or elements in a row
+  // (LRM 7.4.5) -- so what a write lands on through its answer lies in that
+  // value.
+  bool selects_a_part = false;
   // Whether the entry answers with an index by writing it into the variable
   // the source named (LRM 7.9.4 -- 7.9.7), so the call lowers to a block
   // expression: binding the answer and writing it back are steps rather than

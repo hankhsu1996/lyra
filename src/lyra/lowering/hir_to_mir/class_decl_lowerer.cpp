@@ -155,12 +155,7 @@ class HookBody {
       mir::Callee callee, std::vector<mir::ExprId> arguments,
       mir::TypeId type) const -> mir::ExprId {
     return Block().Add(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee = std::move(callee),
-                    .arguments = std::move(arguments)},
-            .type = type});
+        mir::MakeCallExpr(std::move(callee), std::move(arguments), type));
   }
   void Run(mir::Callee callee, std::vector<mir::ExprId> arguments) const {
     Block().AppendStmt(
@@ -171,18 +166,15 @@ class HookBody {
   }
 
   // A reference to the part `path` reaches, of type `type`.
-  [[nodiscard]] auto Name(const AccessPath& path, mir::TypeId type)
+  [[nodiscard]] auto Name(const AccessPath& path, mir::TypeId type) const
       -> NamedReference {
     mir::Builder block = Block();
     const mir::TypeId reference_type =
         *ParamTypeOf(Unit(), type, hir::ParamDirection::kRef);
-    const mir::LocalId reference = bindings_.DeclareAnonymous(reference_type);
-    block.AppendStmt(
-        mir::LocalDeclStmt{
-            .target = reference,
-            .init = AtType(
-                Unit(), block, PathReference(Unit(), block, path),
-                reference_type)});
+    const mir::LocalId reference = DeclareLocal(
+        Frame(),
+        AtType(
+            Unit(), block, PathReference(Unit(), block, path), reference_type));
     return NamedReference{
         .local = reference, .reference_type = reference_type, .type = type};
   }
@@ -818,23 +810,19 @@ void ClassDeclLowerer::DefineRandomizationHooks(
       then_block_builder.AppendStmt(
           mir::ExprStmt{
               .expr = then_block_builder.Add(
-                  mir::Expr{
-                      .data =
-                          mir::CallExpr{
-                              .callee =
-                                  mir::Virtual{
-                                      .receiver = BuildObjectDeref(
-                                          unit, then_block_builder,
-                                          AsIntroducer(
-                                              unit, then_block_builder,
-                                              then_block_builder.Add(
-                                                  MakeSelfRefExpr(
-                                                      body.Frame())),
-                                              slot)),
-                                      .slot = slot},
-                              .arguments = {then_block_builder.ReadLocal(
-                                  body.HandedLocal(), body.HandedType())}},
-                      .type = unit.builtins.void_type})});
+                  mir::MakeCallExpr(
+                      mir::Virtual{
+                          .receiver = BuildObjectDeref(
+                              unit, then_block_builder,
+                              AsIntroducer(
+                                  unit, then_block_builder,
+                                  then_block_builder.Add(
+                                      MakeSelfRefExpr(body.Frame())),
+                                  slot)),
+                          .slot = slot},
+                      {then_block_builder.ReadLocal(
+                          body.HandedLocal(), body.HandedType())},
+                      unit.builtins.void_type))});
       block.AppendStmt(
           mir::IfStmt{
               .condition = enabled,

@@ -1,8 +1,5 @@
 #pragma once
 
-#include <optional>
-#include <string>
-
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -23,7 +20,7 @@ auto LowerHostCommandSystemSubroutineCall(
 // `$system` called as a task (LRM 20.17.1): the same command run, with no
 // answer, as a statement.
 auto LowerHostCommandSystemSubroutineCallStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::CallExpr& call) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call)
+    -> diag::Result<mir::Stmt>;
 
 }  // namespace lyra::lowering::hir_to_mir

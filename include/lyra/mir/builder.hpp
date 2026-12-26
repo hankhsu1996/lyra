@@ -163,7 +163,7 @@ class Builder {
     return id;
   }
   auto AppendStmt(StmtData data) -> StmtId {
-    return AppendStmt(Stmt{.label = std::nullopt, .data = std::move(data)});
+    return AppendStmt(Stmt{.data = std::move(data)});
   }
 
   // Append an `if (cond) <then_body>` statement, registering `then_body` as a

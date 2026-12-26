@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
-#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -16,6 +15,7 @@
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
+#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -128,15 +128,11 @@ auto BuildDeferredActionStart(
   scope_builder.AppendStmt(
       mir::ExprStmt{
           .expr = scope_builder.Add(
-              mir::Expr{
-                  .data =
-                      mir::CallExpr{
-                          .callee =
-                              mir::Direct{
-                                  .target = DeferredSubmitBuiltin(timing),
-                                  .receiver = control_place},
-                          .arguments = {body_id}},
-                  .type = unit.builtins.void_type})});
+              mir::MakeCallExpr(
+                  mir::Direct{
+                      .target = DeferredSubmitBuiltin(timing),
+                      .receiver = control_place},
+                  {body_id}, unit.builtins.void_type))});
   return scope;
 }
 
@@ -173,13 +169,11 @@ auto GuardedBy(
 // execution may do is read as it begins, into `allowed`, and `checked` is the
 // whole of the statement, run only where checking is on.
 auto Checked(
-    ProcessLowerer& process, const WalkFrame& frame,
-    std::optional<std::string> label, mir::LocalId allowed, mir::Block checked)
-    -> mir::Stmt {
+    ProcessLowerer& process, const WalkFrame& frame, mir::LocalId allowed,
+    mir::Block checked) -> mir::Stmt {
   const mir::CompilationUnit& unit = process.Owner().Unit();
   mir::Builder block = frame.Builder();
   return mir::Stmt{
-      .label = std::move(label),
       .data = mir::IfStmt{
           .condition = Allows(unit, block, allowed, support::kAssertionChecks),
           .then_scope = block.AddScope(std::move(checked)),
@@ -298,8 +292,8 @@ auto HasRealArm(
 }
 
 auto LowerAssertStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::AssertStmt& a) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::AssertStmt& a)
+    -> diag::Result<mir::Stmt> {
   const mir::CompilationUnit& unit = process.Owner().Unit();
   const mir::LocalId allowed = ReadAllowed(process, frame, a.control);
   mir::Block checked;
@@ -347,12 +341,12 @@ auto LowerAssertStmt(
           .else_scope = block.AddScope(GuardedBy(
               unit, block, allowed, support::kAssertionFails,
               *std::move(fail_or)))});
-  return Checked(process, frame, std::move(label), allowed, std::move(checked));
+  return Checked(process, frame, allowed, std::move(checked));
 }
 
 auto LowerCoverStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::CoverStmt& c) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::CoverStmt& c)
+    -> diag::Result<mir::Stmt> {
   const mir::CompilationUnit& unit = process.Owner().Unit();
   const mir::TypeId bool_type = unit.builtins.machine_bool;
   const mir::LocalId allowed = ReadAllowed(process, frame, c.control);
@@ -368,11 +362,7 @@ auto LowerCoverStmt(
   // LRM 16.3 evaluates the expression once, and both the coverage result and
   // the statement the goal carries read that one outcome.
   const mir::LocalId succeeded =
-      checked_frame.bindings->DeclareAnonymous(bool_type);
-  block.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = succeeded,
-          .init = ReduceToCondition(unit, block, condition)});
+      DeclareLocal(checked_frame, ReduceToCondition(unit, block, condition));
   // A condition consumes a machine boolean, and the outcome already is one.
   const mir::ExprId taken_id = block.ReadLocal(succeeded, bool_type);
 
@@ -429,8 +419,7 @@ auto LowerCoverStmt(
             .condition = taken_id,
             .then_scope = block.AddScope(std::move(hit)),
             .else_scope = block.AddScope(*std::move(missed_or))});
-    return Checked(
-        process, frame, std::move(label), allowed, std::move(checked));
+    return Checked(process, frame, allowed, std::move(checked));
   }
 
   // A constant function call acts on nothing but its value (LRM 13.4.3), so the
@@ -450,7 +439,7 @@ auto LowerCoverStmt(
               unit, block, allowed, support::kAssertionPassesNonvacuously,
               *std::move(pass_or))),
           .else_scope = std::nullopt});
-  return Checked(process, frame, std::move(label), allowed, std::move(checked));
+  return Checked(process, frame, allowed, std::move(checked));
 }
 
 }  // namespace lyra::lowering::hir_to_mir

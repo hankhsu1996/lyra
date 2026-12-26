@@ -187,10 +187,8 @@ auto SubmitOnceDue(
   if (!wait) return std::unexpected(std::move(wait.error()));
   due.Body().AppendStmt(*std::move(wait));
   const mir::ExprId started = block.Add(due.BuildCallOnce());
-  return mir::MakeCallExpr(
-      mir::Direct{
-          .target = support::BuiltinFn::kSubmitNbaOnceDue,
-          .receiver = block.Add(BuildCurrentRuntimeCallExpr(unit))},
+  return mir::MakeRuntimeCall(
+      unit, block, mir::Direct{.target = support::BuiltinFn::kSubmitNbaOnceDue},
       {started, update}, unit.builtins.void_type);
 }
 
@@ -213,15 +211,12 @@ auto BuildDriveLandingStmt(
       unit_lowerer, outer_frame, carrier,
       ConvertToType(unit, outer, count, unit.builtins.int_type));
   const mir::ExprId landed = body.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = BuildLandingCallee(
-                      process, outer_frame, carrier, drive.landing),
-                  .arguments = {cycles}},
-          .type = SubroutineCallType(
+      mir::MakeCallExpr(
+          BuildLandingCallee(process, outer_frame, carrier, drive.landing),
+          {cycles},
+          SubroutineCallType(
               unit, hir::SubroutineKind::kTask,
-              CompletionPayloadType(unit, {}))});
+              CompletionPayloadType(unit, {}))));
   return BuildAwaitStmt(unit_lowerer, body, landed);
 }
 
@@ -255,11 +250,9 @@ auto RunWithoutLineage(
   mir::CompilationUnit& unit = process.Owner().Unit();
   mir::Builder block = frame.Builder();
   const mir::ExprId started_id = block.Add(std::move(started));
-  return mir::MakeCallExpr(
-      mir::Direct{
-          .target = run,
-          .receiver = block.Add(BuildCurrentRuntimeCallExpr(unit))},
-      {started_id}, unit.builtins.void_type);
+  return mir::MakeRuntimeCall(
+      unit, block, mir::Direct{.target = run}, {started_id},
+      unit.builtins.void_type);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

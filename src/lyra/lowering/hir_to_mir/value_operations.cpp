@@ -599,7 +599,7 @@ auto StructBodies::WalkRandom() -> mir::CallableCode {
               [&] {
                 return LentStep(
                     Unit(), at,
-                    DescentStep{
+                    LendableStep{
                         .to = StepToComponent{.position = member.position},
                         .part_type = type},
                     at.ReadLocal(p[0], reference_type));
@@ -1134,13 +1134,9 @@ class TaggedUnionBodies : public OperationBodies {
     std::vector<mir::LocalId> tags;
     tags.reserve(locals.size());
     for (const mir::LocalId local : locals) {
-      const mir::LocalId tag = code.AddLocal(tag_type);
-      block.AppendStmt(
-          mir::LocalDeclStmt{
-              .target = tag,
-              .init = block.Add(
-                  mir::MakeDiscriminantExpr(Whole(block, local), tag_type))});
-      tags.push_back(tag);
+      tags.push_back(Declared(
+          code, block, tag_type,
+          block.Add(mir::MakeDiscriminantExpr(Whole(block, local), tag_type))));
     }
     for (const mir::LocalId other : std::span{tags}.subspan(1)) {
       const mir::ExprId lhs = block.ReadLocal(tags.front(), tag_type);
@@ -1473,15 +1469,11 @@ auto BuildToPositions(
   }
   if (t.Is<mir::RealType>()) {
     const mir::ExprId pattern = block.Add(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee =
-                        mir::Direct{
-                            .target = support::BuiltinFn::kToBits,
-                            .receiver = block.AsValue(unit.types, value)},
-                    .arguments = {}},
-            .type = unit.builtins.machine_int64});
+        mir::MakeCallExpr(
+            mir::Direct{
+                .target = support::BuiltinFn::kToBits,
+                .receiver = block.AsValue(unit.types, value)},
+            {}, unit.builtins.machine_int64));
     return block.Add(
         mir::MakeBuiltinCall(
             unit, block.Body(), support::BuiltinFn::kIntegralFromInt,
@@ -1503,15 +1495,10 @@ auto BuildFromPositions(
     return BuildValueConversion(unit, block, positions, type);
   }
   if (t.Is<mir::RealType>()) {
-    return mir::Expr{
-        .data =
-            mir::CallExpr{
-                .callee =
-                    mir::Direct{
-                        .target = support::BuiltinFn::kFromBits,
-                        .type_arguments = {type}},
-                .arguments = {BuildToInt64Call(unit, block, positions)}},
-        .type = type};
+    return mir::MakeCallExpr(
+        mir::Direct{
+            .target = support::BuiltinFn::kFromBits, .type_arguments = {type}},
+        {BuildToInt64Call(unit, block, positions)}, type);
   }
   // A type's own operation, asked of the type rather than of a value, which
   // takes the positions by reference.

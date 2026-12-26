@@ -2,7 +2,6 @@
 
 #include <array>
 #include <cstddef>
-#include <cstdint>
 #include <format>
 #include <optional>
 #include <span>
@@ -24,7 +23,6 @@
 #include "lyra/backend/llvm/codegen_types.hpp"
 #include "lyra/backend/llvm/codegen_value_type.hpp"
 #include "lyra/backend/llvm/runtime_entry.hpp"
-#include "lyra/backend/llvm/type_realization.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
@@ -53,19 +51,17 @@ auto CodeGenFunction::IsCoroutine() const -> bool {
 }
 
 auto CodeGenFunction::BindParameters() -> void {
-  for (std::size_t i = 0; i < fn_->params.size(); ++i) {
+  for (const lir::LocalId arg : fn_->Args()) {
     // A body is declared at the type every call of it crosses as, where a
     // structure crosses as its fields, so one taking a structure would be
     // handed each field as an argument of its own; no body the unit states
     // takes one.
-    if (module_->Types()
-            .Map(fn_->values.Get(fn_->params[i]).type)
-            ->isStructTy()) {
+    if (module_->Types().Map(fn_->locals.Get(arg).type)->isStructTy()) {
       throw InternalError(
           "llvm codegen: a body takes a structure, which crosses as its "
           "fields -- please report this as a bug");
     }
-    values_.emplace(fn_->params[i], value_->getArg(i));
+    values_.emplace(arg, value_->getArg(arg.value));
   }
 }
 
@@ -82,17 +78,18 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
   // its frame -- stands at its declaration, as clang's prologue does.
   if (CodeGenDebugInfo* const debug_info = module_->ModuleDebugInfo();
       debug_info != nullptr) {
-    debug_info->EmitFunctionStart(*value_, fn_->name, fn_->span);
+    debug_info->EmitFunctionStart(
+        *value_, module_->Unit().functions.Declaration(id_).name, fn_->span);
   }
   ApplyDebugLocation(fn_->span);
 
   // Every block exists before any is filled, so a branch resolves its successor
   // regardless of the order the blocks are emitted in.
   blocks_.reserve(fn_->blocks.size());
-  for (std::uint32_t i = 0; i < fn_->blocks.size(); ++i) {
+  for (const lir::BlockId id : fn_->blocks.Ids()) {
     blocks_.push_back(
         llvm::BasicBlock::Create(
-            module_->Context(), std::format("bb{}", i), value_));
+            module_->Context(), std::format("bb{}", id.value), value_));
   }
   landing_pads_.assign(fn_->blocks.size(), nullptr);
   ends_in_taking_ = BlocksEndingInTaking();
@@ -110,44 +107,36 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
   }
 
   // A place local is frame storage: its slot is allocated once, in the entry
-  // block, so every path that reaches it names the same address. A slot of an
-  // owned type holds the value itself, as a C++ local of class type does. The
-  // return place of an answer lying in storage is the storage the caller gave,
-  // as clang's return value is the address an indirect result arrives in, and a
+  // block, so every path that reaches it names the same address. The return
+  // place of an answer lying in storage is the storage the caller gave, as
+  // clang's return value is the address an indirect result arrives in, and a
   // coroutine's lies in its promise.
   builder_.SetInsertPoint(entry);
   frame_storage_point_ =
       builder_.CreateAlloca(builder_.getInt8Ty(), nullptr, "frame.storage");
-  for (const lir::ValueId id : fn_->values.Ids()) {
-    const lir::Local& local = fn_->values.Get(id);
+  for (const lir::LocalId id : fn_->locals.Ids()) {
+    const lir::LocalDecl& local = fn_->locals.Get(id);
     if (!local.NamesStorage()) {
       continue;
     }
-    const auto own_storage = [&] -> llvm::Value* {
-      llvm::Value* owned = StorageFor(local.type);
-      return owned != nullptr ? owned
-                              : FrameStorage(module_->Types().Map(local.type));
-    };
-    if (id != fn_->return_place) {
-      values_.emplace(id, own_storage());
-      continue;
-    }
-    if (IsCoroutine()) {
+    if (id == fn_->return_place && IsCoroutine()) {
       values_.emplace(
           id, builder_.CreateConstInBoundsGEP1_64(
                   builder_.getInt8Ty(), coro_promise_,
                   module_->Types().PromiseLayoutOf(local.type).offsets.back()));
       continue;
     }
-    values_.emplace(
-        id,
-        std::visit(
-            Overloaded{
-                [&](const ReturnDirect&) { return own_storage(); },
-                [&](const ReturnIndirect&) -> llvm::Value* {
-                  return value_->getArg(value_->arg_size() - 1);
-                }},
-            CallArranger::ReturnOfValue(module_->Types(), fn_->result_type)));
+    if (id == fn_->return_place &&
+        std::holds_alternative<ReturnIndirect>(
+            CallArranger::ReturnOfValue(module_->Types(), fn_->result_type))) {
+      values_.emplace(id, value_->getArg(value_->arg_size() - 1));
+      continue;
+    }
+    auto storage = LocalStorage(local.type);
+    if (!storage) {
+      return std::unexpected(std::move(storage.error()));
+    }
+    values_.emplace(id, *storage);
   }
   if (IsCoroutine()) {
     // The ramp only places the arguments in the frame. Where the body stops
@@ -156,9 +145,9 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
     builder_.CreateBr(blocks_.front());
   }
 
-  for (std::uint32_t i = 0; i < fn_->blocks.size(); ++i) {
-    builder_.SetInsertPoint(blocks_[i]);
-    const lir::BasicBlock& block = fn_->blocks[i];
+  for (const lir::BlockId id : fn_->blocks.Ids()) {
+    builder_.SetInsertPoint(blocks_[id.value]);
+    const lir::BasicBlock& block = fn_->blocks.Get(id);
     // Each instruction and terminator is generated for the piece of source it
     // was lowered from, so a failure or a refusal while generating it stands
     // there, and so does the code it is generated as.
@@ -188,25 +177,32 @@ auto CodeGenFunction::FrameStorage(llvm::Type* type) -> llvm::Value* {
   return at.CreateAlloca(type);
 }
 
-auto CodeGenFunction::LaidOutStorage(support::ObjectLayout layout)
-    -> llvm::Value* {
+auto CodeGenFunction::LaidOutStorage(support::Layout layout) -> llvm::Value* {
   llvm::IRBuilder<> at(frame_storage_point_);
   llvm::AllocaInst* storage =
-      at.CreateAlloca(llvm::ArrayType::get(at.getInt8Ty(), layout.layout.size));
-  storage->setAlignment(llvm::Align(layout.layout.align));
+      at.CreateAlloca(llvm::ArrayType::get(at.getInt8Ty(), layout.size));
+  storage->setAlignment(llvm::Align(layout.align));
   return storage;
-}
-
-auto CodeGenFunction::ObjectStorage(support::RuntimeObject object)
-    -> llvm::Value* {
-  return LaidOutStorage(HolderStorageOf(object));
 }
 
 auto CodeGenFunction::StorageFor(lir::TypeId type) -> llvm::Value* {
   if (!module_->Types().HasAggregateEvaluationKind(type)) {
     return nullptr;
   }
-  return LaidOutStorage(module_->Types().LayoutOf(type));
+  return LaidOutStorage(module_->Types().LayoutOf(type).layout);
+}
+
+auto CodeGenFunction::LocalStorage(lir::TypeId type)
+    -> diag::Result<llvm::Value*> {
+  if (!module_->Unit().types.Get(type).IsAddressOnly()) {
+    llvm::Value* const owned = StorageFor(type);
+    return owned != nullptr ? owned : FrameStorage(module_->Types().Map(type));
+  }
+  auto layout = module_->AllocationLayoutOf(type);
+  if (!layout) {
+    return std::unexpected(std::move(layout.error()));
+  }
+  return LaidOutStorage(*layout);
 }
 
 auto CodeGenFunction::ResolveDestination(const lir::Destination& destination)
@@ -234,7 +230,7 @@ auto CodeGenFunction::TypeOf(const DestinationRef& destination) const
   return std::visit(
       Overloaded{
           [&](const PendingOperand& pending) {
-            return fn_->values.Get(pending.value).type;
+            return fn_->locals.Get(pending.value).type;
           },
           [](const PlaceRef& place) { return place.type; }},
       destination);
@@ -245,7 +241,7 @@ auto CodeGenFunction::EnsureDestination(const DestinationRef& destination)
   return std::visit(
       Overloaded{
           [&](const PendingOperand& pending) {
-            return StorageFor(fn_->values.Get(pending.value).type);
+            return StorageFor(fn_->locals.Get(pending.value).type);
           },
           [&](const PlaceRef& place) -> llvm::Value* {
             if (!module_->Types().HasAggregateEvaluationKind(place.type)) {
@@ -372,25 +368,13 @@ auto CodeGenFunction::ComponentAddress(
       module_->Types().FieldsOf(aggregate));
 }
 
-auto CodeGenFunction::Variables() -> diag::Result<const PlacedMembers*> {
-  if (variables_.has_value()) {
-    return &*variables_;
-  }
-  auto placed = module_->PlaceMembers(
-      fn_->variables, MemberSlotRole::kVariable, PlacedMembers{}, "a variable");
-  if (!placed) {
-    return std::unexpected(std::move(placed.error()));
-  }
-  return &variables_.emplace(*std::move(placed));
-}
-
 // A coroutine's slots state their lifetimes whatever the optimization level, as
 // clang's do: splitting the body asks of every slot whether it is in use across
 // a suspension, and without a lifetime it answers from every pair of the slot's
 // uses. A value a transient holds in frame bytes has the few uses of the
 // statement making it, so that answer costs it nothing.
 void CodeGenFunction::LowerStorage(const lir::StorageInstr& storage) {
-  if (!IsCoroutine() || !fn_->values.Get(storage.of).NamesStorage()) {
+  if (!IsCoroutine() || !fn_->locals.Get(storage.of).NamesStorage()) {
     return;
   }
   llvm::Value* const slot = values_.at(storage.of);
@@ -405,48 +389,11 @@ void CodeGenFunction::LowerStorage(const lir::StorageInstr& storage) {
   throw InternalError("llvm codegen: unknown storage statement");
 }
 
-auto CodeGenFunction::LowerVariableStorage() -> diag::Result<llvm::Value*> {
-  auto placed = Variables();
-  if (!placed) {
-    return std::unexpected(std::move(placed.error()));
-  }
-  llvm::IRBuilder<> at(frame_storage_point_);
-  llvm::AllocaInst* storage = at.CreateAlloca(
-      llvm::ArrayType::get(at.getInt8Ty(), (*placed)->layout.size), nullptr,
-      "variables");
-  storage->setAlignment(llvm::Align((*placed)->layout.align));
-  // The variables' storage lasts the whole body, so nothing ends it.
-  if (IsCoroutine()) {
-    builder_.CreateLifetimeStart(storage);
-  }
-  return storage;
-}
-
-auto CodeGenFunction::LowerBeginVariable(const lir::BeginVariableInstr& begun)
-    -> diag::Result<llvm::Value*> {
-  auto placed = Variables();
-  if (!placed) {
-    return std::unexpected(std::move(placed.error()));
-  }
-  auto storage = LowerOperand(begun.variables);
-  if (!storage) {
-    return std::unexpected(std::move(storage.error()));
-  }
-  if (auto built = module_->BeginMember(
-          builder_, *storage, **placed, begun.position.value);
-      !built) {
-    return std::unexpected(std::move(built.error()));
-  }
-  return builder_.CreateConstInBoundsGEP1_64(
-      builder_.getInt8Ty(), *storage,
-      (*placed)->offsets.at(begun.position.value));
-}
-
 // The storage a place names, as its type says: the part a class of the
 // library defines, the parts an object of a class is built of, or a member's
 // storage as the declaration it lies in gives a member of its type -- the
 // members a closure captures are copies it was built with -- which a variable's
-// cell reached by a dereference is too.
+// cell is too, whether a local or reached by a dereference.
 auto CodeGenFunction::StorageAtPlace(const lir::Place& place)
     -> diag::Result<NamedStorage> {
   const lir::TypeId type = lir::PlaceType(module_->Unit(), *fn_, place);
@@ -513,24 +460,6 @@ auto CodeGenFunction::LowerSetObjectClass(const lir::SetObjectClassInstr& set)
   return nullptr;
 }
 
-auto CodeGenFunction::LowerEndVariable(const lir::EndVariableInstr& ended)
-    -> diag::Result<llvm::Value*> {
-  auto placed = Variables();
-  if (!placed) {
-    return std::unexpected(std::move(placed.error()));
-  }
-  auto storage = LowerOperand(ended.variables);
-  if (!storage) {
-    return std::unexpected(std::move(storage.error()));
-  }
-  if (auto finished = module_->EndMember(
-          builder_, *storage, **placed, ended.position.value);
-      !finished) {
-    return std::unexpected(std::move(finished.error()));
-  }
-  return nullptr;
-}
-
 void CodeGenFunction::OpenCoroutine() {
   llvm::Module& mod = module_->Module();
   llvm::LLVMContext& ctx = module_->Context();
@@ -549,7 +478,7 @@ void CodeGenFunction::OpenCoroutine() {
   const support::RuntimeObject library_promise =
       support::LibraryObject::kPromise;
   const std::optional<lir::TypeId> answer = fn_->return_place.transform(
-      [&](lir::ValueId place) { return fn_->values.Get(place).type; });
+      [&](lir::LocalId place) { return fn_->locals.Get(place).type; });
   const support::Layout promise_layout =
       module_->Types().PromiseLayoutOf(answer).whole;
   llvm::AllocaInst* const promise = builder_.CreateAlloca(

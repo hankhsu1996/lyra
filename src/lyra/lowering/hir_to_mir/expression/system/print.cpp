@@ -64,15 +64,10 @@ auto EmitFormatThenWrite(
   const mir::ExprId files =
       block.Add(BuildFilesCallExpr(process.Owner(), block));
   return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{
-                          .target = WriteCalleeFor(append_newline),
-                          .receiver = files},
-                  .arguments = {fd, text}},
-          .type = unit.builtins.void_type});
+      mir::MakeCallExpr(
+          mir::Direct{
+              .target = WriteCalleeFor(append_newline), .receiver = files},
+          {fd, text}, unit.builtins.void_type));
 }
 
 // LRM 21.2.2 / 21.3.1: $strobe family. The postponed-region closure formats
@@ -101,16 +96,12 @@ auto LowerStrobeCall(
     const mir::ExprId outer_files =
         block.Add(BuildFilesCallExpr(process.Owner(), block));
     outer_cancellation = block.Add(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee =
-                        mir::Direct{
-                            .target = support::BuiltinFn::kCancellationFor,
-                            .receiver = outer_files},
-                    .arguments = {BuildToInt64Call(
-                        unit, block, *outer_user_descriptor)}},
-            .type = unit.builtins.channel_cancellation});
+        mir::MakeCallExpr(
+            mir::Direct{
+                .target = support::BuiltinFn::kCancellationFor,
+                .receiver = outer_files},
+            {BuildToInt64Call(unit, block, *outer_user_descriptor)},
+            unit.builtins.channel_cancellation));
   }
 
   ClosureBuilder closure(unit, frame, support::ClosureKind::kFn);
@@ -127,15 +118,11 @@ auto LowerStrobeCall(
     const mir::ExprId cancellation = SnapshotValueIntoClosure(
         process.Owner(), frame, closure, *outer_cancellation);
     const mir::ExprId is_cancelled = body.Add(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee =
-                        mir::Direct{
-                            .target = support::BuiltinFn::kIsCancelled,
-                            .receiver = cancellation},
-                    .arguments = {}},
-            .type = unit.builtins.bit1});
+        mir::MakeCallExpr(
+            mir::Direct{
+                .target = support::BuiltinFn::kIsCancelled,
+                .receiver = cancellation},
+            {}, unit.builtins.bit1));
     mir::Block guard;
     mir::Builder guard_builder = body.Into(guard);
     guard_builder.AppendStmt(mir::ReturnStmt{.value = std::nullopt});

@@ -16,6 +16,7 @@
 #include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/container_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/operation_bodies.hpp"
+#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/mir/array_impls.hpp"
 #include "lyra/mir/binary_op.hpp"
@@ -1077,7 +1078,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                     [&] {
                       return LentStep(
                           Unit(), body,
-                          DescentStep{
+                          LendableStep{
                               .to =
                                   StepToAssocElement{
                                       .key = body.AsValue(

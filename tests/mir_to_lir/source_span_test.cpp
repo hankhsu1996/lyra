@@ -17,6 +17,7 @@
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
@@ -50,10 +51,7 @@ auto UnitOfTwoStatements() -> mir::CompilationUnit {
           .ownership = mir::PointerOwnership::kShared}});
   const auto declare = [&](mir::Builder body, source::SpanId made_at) {
     const mir::LocalId local = code.locals.Add(mir::LocalDecl{.type = shared});
-    const mir::ExprId zero = body.Add(
-        mir::Expr{
-            .data = mir::MachineIntLiteral{.value = 0},
-            .type = unit.builtins.int_type});
+    const mir::ExprId zero = mir::BuildIntLiteral(unit, body, 0);
     body.AppendStmt(
         mir::LocalDeclStmt{
             .target = local,
@@ -75,11 +73,11 @@ auto UnitOfTwoStatements() -> mir::CompilationUnit {
 auto PiecesOfNamedBody(const lir::CompilationUnit& unit)
     -> std::vector<source::SpanId> {
   std::vector<source::SpanId> pieces;
-  for (const lir::Function& function : unit.functions) {
-    if (!function.name.ends_with(":f")) {
+  for (const lir::FunctionId id : unit.functions.Ids()) {
+    if (!unit.functions.Declaration(id).name.ends_with(":f")) {
       continue;
     }
-    for (const lir::BasicBlock& block : function.blocks) {
+    for (const lir::BasicBlock& block : unit.functions.Get(id).blocks) {
       for (const lir::Instr& instr : block.instrs) {
         if (instr.span.IsValid()) {
           pieces.push_back(instr.span);
@@ -135,9 +133,9 @@ TEST(MirToLirSourceSpanTest, AFunctionStandsWhereItsBodyWasDeclared) {
   const std::optional<lir::CompilationUnit> lowered = Lowered(declared);
   ASSERT_TRUE(lowered.has_value());
   std::vector<source::SpanId> declared_at;
-  for (const lir::Function& function : lowered->functions) {
-    if (function.name.ends_with(":f")) {
-      declared_at.push_back(function.span);
+  for (const lir::FunctionId id : lowered->functions.Ids()) {
+    if (lowered->functions.Declaration(id).name.ends_with(":f")) {
+      declared_at.push_back(lowered->functions.Get(id).span);
     }
   }
   EXPECT_EQ(declared_at, std::vector<source::SpanId>{kDeclared});

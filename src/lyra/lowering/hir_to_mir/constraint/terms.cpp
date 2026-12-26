@@ -165,7 +165,6 @@ auto ChoiceTerm(
     const ConstraintWriter& w, hir::ExprId name,
     const PositionedElement& element, const Place& array, std::int64_t width,
     const PartForm& form) -> diag::Result<mir::ExprId> {
-  const mir::TypeId term_type = w.Unit().builtins.machine_int64;
   // The term of the part, written where the frame binds the element's index to
   // a position, or the element to what a read past the array gives.
   const PartForm reached =
@@ -199,11 +198,10 @@ auto ChoiceTerm(
           auto past_end = WithBound(
               at, element.select, AbsentElement(at, element, array), reached);
           if (!past_end) return std::unexpected(std::move(past_end.error()));
-          const mir::LocalId absent = at.Bind(term_type, *past_end);
+          const mir::LocalId absent = at.Bind(*past_end);
           const mir::LocalId so_far = at.Bind(
-              term_type, sized == nullptr
-                             ? at.ReadTerm(absent)
-                             : PastStorageRead(at, *sized, absent));
+              sized == nullptr ? at.ReadTerm(absent)
+                               : PastStorageRead(at, *sized, absent));
           auto each = AtEachPosition(
               at, element, array,
               [&](const ConstraintWriter& in) -> diag::Result<void> {
@@ -411,9 +409,7 @@ auto RangeBounds(const ConstraintWriter& w, hir::ExprId id)
       std::optional<mir::TypeId> type;
     };
     const auto held = [&] {
-      return HeldBound{
-          .local = w.Bind(w.Unit().builtins.machine_int64, w.Machine(0)),
-          .type = std::nullopt};
+      return HeldBound{.local = w.Bind(w.Machine(0)), .type = std::nullopt};
     };
     HeldBound lo = held();
     HeldBound hi = held();
@@ -550,7 +546,7 @@ auto FoldEachElement(
     const ConstraintWriter& w, const Place& array, hir::TypeId type,
     source::SpanId span, mir::ExprId start, const ElementFold& fold)
     -> diag::Result<mir::ExprId> {
-  const mir::LocalId acc = w.Bind(w.Unit().builtins.machine_int64, start);
+  const mir::LocalId acc = w.Bind(start);
   auto walked = AtEachElement(
       w, array, type, span, [&](const WalkedElement& e) -> diag::Result<void> {
         auto next = fold(e, e.writer->ReadTerm(acc));
@@ -571,17 +567,14 @@ auto FoldEachElement(
 auto ElementsMatch(
     const ConstraintWriter& w, SymbolicValue left, hir::ExprId array)
     -> diag::Result<mir::ExprId> {
-  const mir::LocalId held = w.Bind(w.Unit().builtins.machine_int64, left.term);
+  const mir::LocalId held = w.Bind(left.term);
   const ArrayForm found_in_place =
       [&](const ConstraintWriter& at,
           const Place& place) -> diag::Result<mir::ExprId> {
-    const mir::LocalId membership = at.Bind(
-        at.Unit().builtins.machine_int64,
-        at.Term(BuiltinFn::kConstraintMembership, {at.ReadTerm(held)}));
-    const mir::LocalId past_storage =
-        at.Bind(at.Unit().builtins.machine_int64, NumberTermOfWidth(at, 0, 1));
-    const mir::LocalId whole =
-        at.Bind(at.Unit().builtins.machine_int64, NumberTermOfWidth(at, 1, 1));
+    const mir::LocalId membership =
+        at.Bind(at.Term(BuiltinFn::kConstraintMembership, {at.ReadTerm(held)}));
+    const mir::LocalId past_storage = at.Bind(NumberTermOfWidth(at, 0, 1));
+    const mir::LocalId whole = at.Bind(NumberTermOfWidth(at, 1, 1));
     auto walked = AtEachSingularElement(
         at, place, HirExpr(at, array).type, HirExpr(at, array).span, whole,
         [&](const WalkedElement& e, mir::ExprId present) -> diag::Result<void> {
@@ -815,10 +808,8 @@ auto ReductionTerm(
     const ConstraintWriter& w, hir::ExprId id, const Reduction& reduction)
     -> diag::Result<mir::ExprId> {
   const mir::TypeId result = MirTypeOf(w, id);
-  const mir::LocalId seeded =
-      w.Bind(w.Unit().builtins.machine_bool, w.Bool(false));
-  const mir::LocalId start = w.Bind(
-      w.Unit().builtins.machine_int64, NumberTermOfWidth(w, 0, WidthOf(w, id)));
+  const mir::LocalId seeded = w.Bind(w.Bool(false));
+  const mir::LocalId start = w.Bind(NumberTermOfWidth(w, 0, WidthOf(w, id)));
   const ElementFold fold =
       [&](const WalkedElement& e,
           mir::ExprId so_far) -> diag::Result<mir::ExprId> {
@@ -842,10 +833,8 @@ auto ReductionTerm(
     auto converted =
         ConstraintLowerer(at).DomainAt(at.Frame()).ValueConversion(key, result);
     if (!converted) return std::unexpected(std::move(converted.error()));
-    const mir::LocalId before =
-        at.Bind(at.Unit().builtins.machine_int64, so_far);
-    const mir::LocalId held =
-        at.Bind(at.Unit().builtins.machine_int64, converted->term);
+    const mir::LocalId before = at.Bind(so_far);
+    const mir::LocalId held = at.Bind(converted->term);
     auto next = TermStated(at, [&](mir::LocalId folded) {
       return WhereHolds(
           at, at.Block().ReadLocal(seeded, at.Unit().builtins.machine_bool),
@@ -914,13 +903,10 @@ auto TaggedMemberTerm(
     const hir::PackedLayout& layout, base::ComponentIndex member,
     mir::ExprId bits) -> diag::Result<mir::ExprId> {
   const auto tag_width = static_cast<std::int64_t>(layout.tag_bits);
-  const mir::LocalId tag = w.Bind(
-      w.Unit().builtins.machine_int64,
-      PartTerm(
-          w, w.ReadTerm(whole),
-          NumberTerm(
-              w, static_cast<std::int64_t>(layout.bit_width) - tag_width),
-          tag_width));
+  const mir::LocalId tag = w.Bind(PartTerm(
+      w, w.ReadTerm(whole),
+      NumberTerm(w, static_cast<std::int64_t>(layout.bit_width) - tag_width),
+      tag_width));
   auto other = TermStated(w, [&](mir::LocalId result) {
     return WhereHolds(
         w,
@@ -1083,8 +1069,7 @@ auto DistItemBounds(
   if (!std::holds_alternative<hir::ValueRangeExpr>(HirExpr(w, value).data)) {
     auto single = ConstraintLowerer(w).LowerOperand(value, w.Frame());
     if (!single) return std::unexpected(std::move(single.error()));
-    const mir::LocalId held =
-        w.Bind(w.Unit().builtins.machine_int64, at_width(*single));
+    const mir::LocalId held = w.Bind(at_width(*single));
     return std::pair{w.ReadTerm(held), w.ReadTerm(held)};
   }
   auto bounds = RangeBounds(w, value);
@@ -1221,8 +1206,7 @@ auto TermOf(const ConstraintWriter& w, hir::ExprId id)
             if (layout.tag_bits == 0) {
               return bits_of(*whole);
             }
-            const mir::LocalId held =
-                w.Bind(w.Unit().builtins.machine_int64, *whole);
+            const mir::LocalId held = w.Bind(*whole);
             return TaggedMemberTerm(
                 w, id, held, layout, e.field_index, bits_of(w.ReadTerm(held)));
           },
@@ -1406,14 +1390,12 @@ auto ElementsInserted(
     -> diag::Result<SymbolicValue> {
   const ConstraintWriter w = lowerer.writer_->At(frame);
   const std::int64_t width = WidthOfType(w, result_type);
-  const mir::LocalId value = w.Bind(
-      w.Unit().builtins.machine_int64,
-      fill.has_value() ? fill->term : NumberTermOfWidth(w, 0, width));
+  const mir::LocalId value =
+      w.Bind(fill.has_value() ? fill->term : NumberTermOfWidth(w, 0, width));
   const hir::PositionMap map =
       hir::PositionMapOf(w.Lowerer().Owner().Hir(), array_type);
   for (const auto& [index, element] : inserts) {
     const mir::LocalId position = w.Bind(
-        w.Unit().builtins.machine_int64,
         hir::PositionOfIndex(
             map, AsPosition(w, index), 0, PositionTermArithmetic(w)));
     const auto placed = [&](mir::ExprId bits) {

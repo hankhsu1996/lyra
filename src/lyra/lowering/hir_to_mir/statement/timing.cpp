@@ -6,7 +6,6 @@
 #include <functional>
 #include <optional>
 #include <span>
-#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -58,8 +57,8 @@ namespace {
 // and may lower whatever it needs into the child block, which is where a
 // controlled body's own wait keeps the values it evaluated on the way in.
 auto LowerTimedWaitWrapper(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    hir::StmtId inner_stmt, auto build_wait) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, hir::StmtId inner_stmt,
+    auto build_wait) -> diag::Result<mir::Stmt> {
   mir::Block child_block;
   mir::Builder child_block_builder(child_block, frame.span);
   const WalkFrame child_frame = frame.WithBlock(&child_block);
@@ -72,8 +71,7 @@ auto LowerTimedWaitWrapper(
   child_block_builder.AppendStmt(*std::move(inner_or));
   const mir::BlockId scope_id =
       frame.Builder().AddScope(std::move(child_block));
-  return mir::Stmt{
-      .label = std::move(label), .data = mir::BlockStmt{.scope = scope_id}};
+  return mir::Stmt{.data = mir::BlockStmt{.scope = scope_id}};
 }
 
 // The LRM 9.4.2.3 `iff` qualifier, as the closure that answers it whenever what
@@ -473,13 +471,10 @@ auto BuildDelayWaitStmt(
       unit, block, block.Add(*std::move(duration_or)), process.Resolution(),
       {.integral = support::BuiltinFn::kDelay,
        .real = support::BuiltinFn::kDelayReal});
-  read.operands.insert(
-      read.operands.begin(),
-      block.Add(BuildCurrentRuntimeCallExpr(process.Owner().Unit())));
   const mir::ExprId wait_id = block.Add(
-      mir::MakeCallExpr(
-          mir::Direct{.target = read.entry}, std::move(read.operands),
-          mir::WaitBuiltBy(unit.types, read.entry)));
+      mir::MakeRuntimeCall(
+          unit, block, mir::Direct{.target = read.entry},
+          std::move(read.operands), mir::WaitBuiltBy(unit.types, read.entry)));
   return BuildStopStmt(
       process.Owner(), frame.WithBlock(&block.Body()), wait_id);
 }
@@ -560,7 +555,6 @@ auto WaitUntilOneFires(
           mir::BuildMachineIntLiteral(unit, block, 0),
           unit.builtins.machine_bool));
   return mir::Stmt{
-      .label = std::nullopt,
       .data = mir::WhileStmt{
           .condition = none, .scope = block.AddScope(std::move(waiting))}};
 }
@@ -652,7 +646,6 @@ auto BuildProcessDecidedEventWaitStmt(
       WaitUntilOneFires(unit, own_builder, observations, std::move(waiting)));
   AppendLettingReportsGo(unit, outer_builder, held.reports, std::move(own));
   return mir::Stmt{
-      .label = std::nullopt,
       .data = mir::BlockStmt{.scope = block.AddScope(std::move(outer))}};
 }
 
@@ -725,9 +718,7 @@ auto EvaluatedReporting(
     at.AppendStmt(
         mir::ExprStmt{
             .expr = BuildReportCall(
-                unit, at, report, entry,
-                {at.Add(BuildCurrentRuntimeCallExpr(unit_lowerer.Unit()))},
-                unit.builtins.void_type)});
+                unit, at, report, entry, {}, unit.builtins.void_type)});
   };
   mir::Builder block = frame.Builder();
   on_the_report(block, support::BuiltinFn::kAccessReportBeginEvaluation);
@@ -813,23 +804,15 @@ void AppendStopAtReached(
 }
 
 // LRM 15.5.1: triggering reaches RuntimeEffects to wake what waits on the
-// object the event names. The engine handle rides after the event, the way
-// every runtime effect threads it.
+// object the event names.
 auto BuildTriggerCallExpr(
     UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId event_id)
     -> mir::Expr {
-  const mir::ExprId runtime_id =
-      block.Add(BuildCurrentRuntimeCallExpr(unit_lowerer.Unit()));
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target = support::BuiltinFn::kTrigger,
-                      .receiver = event_id},
-              .arguments = {runtime_id},
-          },
-      .type = unit_lowerer.Unit().builtins.void_type};
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  return mir::MakeRuntimeCall(
+      unit, block,
+      mir::Direct{.target = support::BuiltinFn::kTrigger, .receiver = event_id},
+      {}, unit.builtins.void_type);
 }
 
 template <ExprLowerer Lowerer>
@@ -1070,10 +1053,10 @@ template auto BuildOccurrencesWaitStmt(
     const EventRead&) -> diag::Result<mir::Stmt>;
 
 auto LowerTimedStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::TimedStmt& t) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::TimedStmt& t)
+    -> diag::Result<mir::Stmt> {
   return LowerTimedWaitWrapper(
-      process, frame, std::move(label), t.stmt,
+      process, frame, t.stmt,
       [&](mir::Builder block, WalkFrame inner) -> diag::Result<mir::Stmt> {
         return std::visit(
             Overloaded{
@@ -1102,8 +1085,8 @@ auto LowerTimedStmt(
 // it needs where the statement is reached: the object the event names then is
 // the one triggered where the effect lands, whatever the event names by then.
 auto LowerEventTriggerStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::EventTriggerStmt& et) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::EventTriggerStmt& et)
+    -> diag::Result<mir::Stmt> {
   mir::Builder block = frame.Builder();
   const hir::Expr& event_hir = process.HirBody().exprs.Get(et.event);
 
@@ -1140,14 +1123,13 @@ auto LowerEventTriggerStmt(
       et.timing);
   if (!effect_or) return std::unexpected(std::move(effect_or.error()));
   return mir::Stmt{
-      .label = std::move(label),
       .data = mir::ExprStmt{.expr = block.Add(*std::move(effect_or))}};
 }
 
 // LRM 9.4.3 `wait (cond) body`.
 auto LowerWaitStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::WaitStmt& w) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::WaitStmt& w)
+    -> diag::Result<mir::Stmt> {
   const hir::ProceduralBody& hir_proc = process.HirBody();
   mir::CompilationUnit& unit = process.Owner().Unit();
   mir::Block wrapper;
@@ -1213,9 +1195,7 @@ auto LowerWaitStmt(
   const mir::BlockId whole_scope_id =
       frame.Builder().AddScope(std::move(whole));
 
-  return mir::Stmt{
-      .label = std::move(label),
-      .data = mir::BlockStmt{.scope = whole_scope_id}};
+  return mir::Stmt{.data = mir::BlockStmt{.scope = whole_scope_id}};
 }
 
 }  // namespace lyra::lowering::hir_to_mir

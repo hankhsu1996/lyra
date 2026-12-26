@@ -41,7 +41,7 @@ class TypeOperationCollector {
   [[nodiscard]] auto CollectUsed() -> std::vector<lir::TypeOperation>;
 
  private:
-  void VisitFunction(const lir::Function& fn);
+  void VisitFunction(lir::FunctionId id);
   void VisitPlace(
       const TargetLowering& lowering, const lir::Function& fn,
       const lir::Place& place);

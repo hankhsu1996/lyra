@@ -22,7 +22,7 @@ constexpr source::SpanId kDeclared{
 constexpr source::SpanId kWritten{
     .owner = {.value = 0}, .local_id = {.value = 1}};
 
-constexpr lir::Use kMissing{.value = lir::ValueId{999}};
+constexpr lir::Use kMissing{.value = lir::LocalId{999}};
 
 // A unit holding one function `f`, declared at `kDeclared`, that computes
 // `computed` of a value it does not hold, in an instruction written at `span`.
@@ -35,12 +35,12 @@ auto UnitComputing(lir::Rvalue computed, source::SpanId span)
           .width = lir::MachineIntWidth::k32,
           .signedness = lir::Signedness::kSigned}});
   lir::Function fn;
-  fn.name = "f";
   fn.span = kDeclared;
   fn.result_type = unit.types.Intern(lir::Type{lir::VoidType{}});
-  const lir::ValueId read = fn.values.Add(
-      lir::Local{.name = "t", .type = integer, .kind = lir::LocalKind::kTemp});
-  fn.blocks.push_back(
+  const lir::LocalId read = fn.locals.Add(
+      lir::LocalDecl{
+          .name = "t", .type = integer, .kind = lir::LocalKind::kValue});
+  fn.blocks.Add(
       lir::BasicBlock{
           .instrs = {lir::Instr{
               .data =
@@ -49,7 +49,7 @@ auto UnitComputing(lir::Rvalue computed, source::SpanId span)
                       .value = std::move(computed)},
               .span = span}},
           .terminator = lir::Terminator{.data = lir::ReturnTerm{}}});
-  unit.functions.Add(lir::FunctionAttributes{}, std::move(fn));
+  unit.functions.Add(lir::FunctionDecl{.name = "f"}, std::move(fn));
   return unit;
 }
 

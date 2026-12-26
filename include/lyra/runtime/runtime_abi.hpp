@@ -832,10 +832,10 @@ void lyra_rt_assertion_control_describe(
     void* control, std::uint64_t type, std::uint64_t directive,
     const void* written_at);
 void lyra_rt_assertion_control_register_in(
-    void* control, void* effects, void* scope);
-void lyra_rt_assertion_control_register(void* control, void* effects);
+    void* control, void* runtime, void* scope);
+void lyra_rt_assertion_control_register(void* control, void* runtime);
 void lyra_rt_assertion_control_register_within(
-    void* control, void* effects, const void* block);
+    void* control, void* runtime, const void* block);
 auto lyra_rt_assertion_control_allowed(const void* control) -> std::uint64_t;
 auto lyra_rt_assertion_control_generation(const void* control) -> std::uint64_t;
 void lyra_rt_assertion_control_submit_observed(const void* control, void* body);
@@ -1183,7 +1183,7 @@ auto lyra_rt_event_reports_to(const void* event) -> void*;
 // cleared.
 void lyra_rt_enter_target(void* runtime, void* target);
 void lyra_rt_leave_target(void* runtime, void* target) noexcept;
-void lyra_rt_disable(void* target, void* runtime);
+void lyra_rt_disable(void* runtime, void* target);
 auto lyra_rt_region_lands_effect(
     void* runtime, void* effect, void* target, void* out) noexcept -> void*;
 void lyra_rt_take_departure_if_due(void* runtime);
@@ -2044,8 +2044,8 @@ auto lyra_rt_unmanagedref_cell_sampled_get(void* cell, const void* location)
 // of its ownership, and a share cannot be recovered from an address alone, so
 // the two travel together and a store copies both. LRM Table 11-1's "Any data
 // type" row is the whole operator surface -- the equality family and the
-// boolean test. A null handle is the domain's default value.
-auto lyra_rt_managedref_default(void* out) -> void*;
+// boolean test. A null handle is every byte of it zero, so generated code
+// writes one with no entry.
 auto lyra_rt_managedref_eq(const void* lhs, const void* rhs) -> std::uint8_t;
 auto lyra_rt_managedref_ne(const void* lhs, const void* rhs) -> std::uint8_t;
 auto lyra_rt_managedref_case_equal(const void* lhs, const void* rhs, void* out)

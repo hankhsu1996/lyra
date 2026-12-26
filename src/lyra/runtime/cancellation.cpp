@@ -257,7 +257,7 @@ auto EndedByDisabling(CancellationTarget& target, RuntimeEffects& effects)
 
 }  // namespace
 
-void Disable(CancellationTarget* target, RuntimeEffects& effects) {
+void Disable(RuntimeEffects& effects, CancellationTarget* target) {
   // LRM 38.36.1 cbDisable: foreign code is called back for each named block
   // and task the disable ended, once they have been disabled and before the
   // execution that disabled them goes on, which it may be about to leave.

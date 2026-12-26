@@ -325,6 +325,9 @@ class Type {
   [[nodiscard]] auto DereferenceReaches() const
       -> std::optional<support::DereferenceReaches>;
 
+  // Whether a dereference reaches the part a write in progress lands on.
+  [[nodiscard]] auto DereferencesToLanding() const -> bool;
+
   // The type of the value the storage this type stands for holds, as its
   // declaration's value parameter names it, and nothing for a type naming
   // none.

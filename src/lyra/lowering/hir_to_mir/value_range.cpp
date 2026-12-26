@@ -61,12 +61,8 @@ auto Truncated(
   const mir::TypeId real = block.Get(held).type;
   const auto whole = [&](support::BuiltinFn toward) {
     return block.Add(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee = mir::Direct{.target = toward, .receiver = held},
-                    .arguments = {}},
-            .type = real});
+        mir::MakeCallExpr(
+            mir::Direct{.target = toward, .receiver = held}, {}, real));
   };
   const mir::ExprId negative =
       Below(unit, block, held, BuildRealLiteral(unit, block, real, 0.0));

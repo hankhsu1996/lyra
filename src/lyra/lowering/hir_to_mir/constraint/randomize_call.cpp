@@ -211,12 +211,7 @@ auto EnterCallsTo(const ConstraintWriter& w, const AccessPath& at)
   mir::Builder block = w.Block();
   mir::TypeId within = OwnerValueType(unit, block.Body(), at.owner);
   std::vector<RandomWalkCall> calls;
-  const auto within_value = []() -> void {
-    throw InternalError(
-        "randomize: a step within a value is taken as a step to storage of its "
-        "own -- please report this as a bug");
-  };
-  for (const DescentStep& step : at.descent.ToStorage()) {
+  for (const StorageStep& step : at.descent.ToStorage()) {
     std::visit(
         Overloaded{
             [&](const StepToElement& element) {
@@ -228,7 +223,7 @@ auto EnterCallsTo(const ConstraintWriter& w, const AccessPath& at)
             [&](const StepToAssocElement& entry) {
               const mir::TypeId index =
                   unit.types.Get(within).IndexType().value();
-              const mir::LocalId key = w.Bind(index, entry.key);
+              const mir::LocalId key = w.Bind(entry.key);
               calls.push_back(RandomWalkEnterEntry(
                   unit, block, within,
                   block.Add(
@@ -247,13 +242,7 @@ auto EnterCallsTo(const ConstraintWriter& w, const AccessPath& at)
               throw InternalError(
                   "randomize: a member of a tagged union is named as part of "
                   "a random variable -- please report this as a bug");
-            },
-            [&](const StepToBits&) { within_value(); },
-            [&](const StepToWindow&) { within_value(); },
-            [&](const StepToCharacter&) { within_value(); },
-            [&](const StepToQueueWindow&) { within_value(); },
-            [&](const StepToArrayRange&) { within_value(); },
-            [&](const StepToUnionMember&) { within_value(); }},
+            }},
         step.to);
     within = step.part_type;
   }
@@ -427,11 +416,7 @@ auto ModeWalkTo(const ConstraintWriter& w, hir::ExprId variable)
   if (!reached) return std::unexpected(std::move(reached.error()));
   mir::CompilationUnit& unit = w.Unit();
   const mir::LocalId problem = w.Bind(
-      unit.builtins.constraint_problem,
-      w.Call(
-          BuiltinFn::kRandModeBegin,
-          {w.Block().Add(BuildCurrentRuntimeCallExpr(unit))},
-          unit.builtins.constraint_problem));
+      w.Call(BuiltinFn::kRandModeBegin, {}, unit.builtins.constraint_problem));
   AppendModeWalk(
       ConstraintWriter(w.Lowerer(), w.Frame().WithConstraintProblem(problem)),
       *reached);
@@ -494,7 +479,7 @@ auto LowerRandomizeExpr(
             auto handle = ObjectArgument(outer, target.object);
             if (!handle) return std::unexpected(std::move(handle.error()));
             const mir::TypeId handle_type = outer.Block().Get(*handle).type;
-            object = outer.Bind(handle_type, *handle);
+            object = outer.Bind(*handle);
             const BuiltinFn begin = std::visit(
                 Overloaded{
                     [](const hir::DeclaredRandomVariables&) {
@@ -509,27 +494,18 @@ auto LowerRandomizeExpr(
                       return BuiltinFn::kRandomizeObjectListed;
                     }},
                 target.variables);
-            problem = outer.Bind(
-                unit.builtins.constraint_problem,
-                outer.Call(
-                    begin,
-                    {outer.Block().ReadLocal(*object, handle_type),
-                     outer.Block().Add(
-                         BuildCurrentRuntimeCallExpr(lowerer.Owner().Unit()))},
-                    unit.builtins.constraint_problem));
+            problem = outer.Bind(outer.Call(
+                begin, {outer.Block().ReadLocal(*object, handle_type)},
+                unit.builtins.constraint_problem));
             return {};
           },
           [&](const hir::RandomizedScopeVariables& target)
               -> diag::Result<void> {
             listed = target.variables;
             as_written();
-            problem = outer.Bind(
-                unit.builtins.constraint_problem,
-                outer.Call(
-                    BuiltinFn::kRandomizeScope,
-                    {outer.Block().Add(
-                        BuildCurrentRuntimeCallExpr(lowerer.Owner().Unit()))},
-                    unit.builtins.constraint_problem));
+            problem = outer.Bind(outer.Call(
+                BuiltinFn::kRandomizeScope, {},
+                unit.builtins.constraint_problem));
             return {};
           }},
       call.target);

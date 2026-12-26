@@ -123,8 +123,7 @@ auto TermStated(
     const ConstraintWriter& w,
     const std::function<diag::Result<void>(mir::LocalId)>& stating)
     -> diag::Result<mir::ExprId> {
-  const mir::LocalId result =
-      w.Bind(w.Unit().builtins.machine_int64, w.Machine(0));
+  const mir::LocalId result = w.Bind(w.Machine(0));
   if (auto r = stating(result); !r) {
     return std::unexpected(std::move(r.error()));
   }

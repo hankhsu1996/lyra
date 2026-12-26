@@ -10,7 +10,6 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/class_definition.hpp"
-#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/mir/builder.hpp"
@@ -152,15 +151,9 @@ void HoldReceiverShare(
       mir::LocalDeclStmt{
           .target = share,
           .init = body.Add(
-              mir::Expr{
-                  .data =
-                      mir::CallExpr{
-                          .callee =
-                              mir::Direct{
-                                  .target = support::BuiltinFn::kSelfHandle},
-                          .arguments = {body.ReadLocal(
-                              receiver, self_pointer_type)}},
-                  .type = share_type})});
+              mir::MakeCallExpr(
+                  mir::Direct{.target = support::BuiltinFn::kSelfHandle},
+                  {body.ReadLocal(receiver, self_pointer_type)}, share_type))});
 }
 
 // Writes the instance the body recording it in a new object of a covergroup's
@@ -360,11 +353,10 @@ auto BuildLoadRunTimeClass(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ClassId cls,
     std::vector<mir::ExprId> instances) -> mir::ExprId {
   return block.Add(
-      mir::MakeBuiltinCall(
-          unit, block.Body(), support::BuiltinFn::kLoadRunTimeClass,
-          std::nullopt,
-          {block.Add(BuildCurrentRuntimeCallExpr(unit)),
-           BuildDefinitionRead(unit, block, cls),
+      mir::MakeRuntimeCall(
+          unit, block,
+          mir::Direct{.target = support::BuiltinFn::kLoadRunTimeClass},
+          {BuildDefinitionRead(unit, block, cls),
            mir::BuildMachineArray(
                unit, block, unit.builtins.scope_ptr, std::move(instances))},
           mir::RunTimeClassPointer(unit.types)));
@@ -575,11 +567,7 @@ auto BuildReferenceArg(
   const mir::TypeId ref_type = mir::VariableReferenceTo(
       unit.types, support::LibraryDecl::kVariableReference, pointee,
       support::Mutability::kMutable);
-  return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{.callee = mir::Construct{}, .arguments = {cell}},
-          .type = ref_type});
+  return block.Add(mir::MakeCallExpr(mir::Construct{}, {cell}, ref_type));
 }
 
 auto IsThisHandle(const hir::Expr& expr) -> bool {

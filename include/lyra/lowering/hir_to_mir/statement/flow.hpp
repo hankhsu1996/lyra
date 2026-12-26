@@ -35,7 +35,7 @@ auto DefaultInitialValue(
 // cell it is promoted to where a detached branch names it -- is bound so every
 // later reference reaches that storage, and starts at `initial`. `name` is the
 // identifier the binding answers to. The statement that brings the storage up
-// is returned unlabelled, for the caller to place.
+// is returned for the caller to place.
 auto LowerVarStart(
     ProcessLowerer& process, WalkFrame frame, hir::ProceduralVarId var,
     const std::optional<std::string>& name, const InitialValue& initial)
@@ -51,20 +51,18 @@ auto LowerVarDeclaration(
     -> diag::Result<mir::Stmt>;
 
 auto LowerVarDeclStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::VarDeclStmt& v) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::VarDeclStmt& v)
+    -> diag::Result<mir::Stmt>;
 
 auto LowerReturnStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ReturnStmt& r) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::ReturnStmt& r)
+    -> diag::Result<mir::Stmt>;
 
 // A `break` leaves the innermost loop the source wrote around it (LRM 12.8),
 // and names the loop the frame says that is: for a `foreach`, the outermost
 // loop of the nest it is built as.
-auto LowerBreakStmt(std::optional<std::string> label, const WalkFrame& frame)
-    -> diag::Result<mir::Stmt>;
+auto LowerBreakStmt(const WalkFrame& frame) -> diag::Result<mir::Stmt>;
 
-auto LowerContinueStmt(std::optional<std::string> label, const WalkFrame& frame)
-    -> diag::Result<mir::Stmt>;
+auto LowerContinueStmt(const WalkFrame& frame) -> diag::Result<mir::Stmt>;
 
 }  // namespace lyra::lowering::hir_to_mir

@@ -41,7 +41,6 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
-#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/value_parts.hpp"
@@ -98,19 +97,13 @@ auto OneElementStep(mir::ExprId position, mir::TypeId part_type)
       .to = StepToElement{.position = position}, .part_type = part_type};
 }
 
-// The two positions a queue's slice runs between, both in it, lowest first.
-struct QueueWindow {
-  mir::ExprId lo;
-  mir::ExprId hi;
-};
-
 // `base +: w` spans `base` through `base + w - 1`, and `base -: w` spans
 // `base - w + 1` through `base`, both in positions, since a queue is declared
 // zero-based.
 template <ExprLowerer Lowerer>
 auto QueueSpan(
     Lowerer& lowerer, WalkFrame frame, hir::ExprId base, hir::ExprId width,
-    bool up) -> diag::Result<QueueWindow> {
+    bool up) -> diag::Result<StepToQueueSlice> {
   mir::Builder block = frame.Builder();
   auto base_or = lowerer.LowerExpr(lowerer.HirExprs().Get(base), frame);
   if (!base_or) return std::unexpected(std::move(base_or.error()));
@@ -123,8 +116,8 @@ auto QueueSpan(
   if (!width_or) return std::unexpected(std::move(width_or.error()));
   const mir::ExprId width_id = block.Add(*std::move(width_or));
   const mir::ExprId other = BuildSpanEnd(unit, block, base_id, width_id, up);
-  return up ? QueueWindow{.lo = base_id, .hi = other}
-            : QueueWindow{.lo = other, .hi = base_id};
+  return up ? StepToQueueSlice{.lowest = base_id, .highest = other}
+            : StepToQueueSlice{.lowest = other, .highest = base_id};
 }
 
 // A queue's slice runs between two positions, which the running program can
@@ -136,9 +129,10 @@ auto QueueSliceStep(
     mir::TypeId result_type) -> diag::Result<DescentStep> {
   mir::Builder block = frame.Builder();
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  auto window = std::visit(
+  auto slice = std::visit(
       Overloaded{
-          [&](const hir::RangeConstantBounds& c) -> diag::Result<QueueWindow> {
+          [&](const hir::RangeConstantBounds& c)
+              -> diag::Result<StepToQueueSlice> {
             auto lo =
                 lowerer.LowerExpr(lowerer.HirExprs().Get(c.left_bound), frame);
             if (!lo) return std::unexpected(std::move(lo.error()));
@@ -147,9 +141,9 @@ auto QueueSliceStep(
             auto hi =
                 lowerer.LowerExpr(lowerer.HirExprs().Get(c.right_bound), frame);
             if (!hi) return std::unexpected(std::move(hi.error()));
-            return QueueWindow{
-                .lo = lo_id,
-                .hi = BuildOrdinalPosition(
+            return StepToQueueSlice{
+                .lowest = lo_id,
+                .highest = BuildOrdinalPosition(
                     unit, block, block.Add(*std::move(hi)))};
           },
           [&](const hir::RangeIndexedUpBounds& c) {
@@ -160,10 +154,8 @@ auto QueueSliceStep(
           },
       },
       bounds);
-  if (!window) return std::unexpected(std::move(window.error()));
-  return DescentStep{
-      .to = StepToQueueWindow{.lowest = window->lo, .highest = window->hi},
-      .part_type = result_type};
+  if (!slice) return std::unexpected(std::move(slice.error()));
+  return DescentStep{.to = *slice, .part_type = result_type};
 }
 
 // The step a slice of `result_type` takes from the index `index_id` its start
@@ -178,11 +170,11 @@ auto SliceStepAt(
     return BitsStep(position, result_type);
   }
   return DescentStep{
-      .to = StepToWindow{.start = position}, .part_type = result_type};
+      .to = StepToSlice{.start = position}, .part_type = result_type};
 }
 
 // The step `receiver[hi:lo]`, `receiver[base+:w]` and `receiver[base-:w]` take
-// (LRM 7.4.5 / 7.4.6 / 7.10.1 / 11.5.1). A packed value and a fixed-size or
+// (LRM 7.4.5 / 7.10.1 / 11.5.1). A packed value and a fixed-size or
 // dynamic array take a slice of a fixed count, starting at the part of the
 // slice lowest in the receiver's numbering.
 template <ExprLowerer Lowerer>
@@ -494,9 +486,9 @@ auto SettleSelectedQueue(
 }  // namespace
 
 template <ExprLowerer Lowerer>
-auto LowerStreamWindow(
+auto LowerArrayRangeStep(
     Lowerer& lowerer, const WalkFrame& frame, hir::TypeId array_type,
-    const hir::StreamRange& range) -> diag::Result<StreamWindow> {
+    const hir::StreamRange& range) -> diag::Result<StepToArrayRange> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const hir::PositionMap map =
@@ -522,7 +514,7 @@ auto LowerStreamWindow(
                    unit, block, base, block.Add(*std::move(lowered)),
                    up != map.reversed));
   };
-  // The window's lowest and highest positions in the array's own numbering.
+  // The range's lowest and highest positions in the array's own numbering.
   struct Ends {
     mir::ExprId lowest;
     mir::ExprId highest;
@@ -599,7 +591,7 @@ auto LowerStreamWindow(
       unit, block, mir::BinaryOp::kLessEqual, spanned,
       mir::BuildMachineIntLiteral(unit, block, 0));
   const mir::ExprId none = mir::BuildMachineIntLiteral(unit, block, 0);
-  return StreamWindow{
+  return StepToArrayRange{
       .start = ends->lowest,
       .count = EvaluatedOnce(
           frame, mir::BuildMachineIntConditional(
@@ -623,10 +615,10 @@ auto LowerArrayRange(
   if (!base) return std::unexpected(std::move(base.error()));
   const bool queue =
       unit_lowerer.Hir().types.Get(array.type).Is<hir::QueueType>();
-  auto window = LowerStreamWindow(
+  const auto range = LowerArrayRangeStep(
       lowerer, queue ? frame.WithSelectedQueue(&base->path) : frame, array.type,
       *operand.with);
-  if (!window) return std::unexpected(std::move(window.error()));
+  if (!range) return std::unexpected(range.error());
   const mir::TypeId elements = mir::DynamicArrayOf(
       unit.types, *unit.types.Get(unit_lowerer.TranslateType(array.type))
                        .ContainerElementType());
@@ -634,11 +626,7 @@ auto LowerArrayRange(
       unit, block,
       DescendInto(
           NamedIn(unit, base->path, block),
-          DescentStep{
-              .to =
-                  StepToArrayRange{
-                      .start = window->start, .count = window->count},
-              .part_type = elements}));
+          DescentStep{.to = *range, .part_type = elements}));
 }
 
 auto MemberTypesOf(const UnitLowerer& unit_lowerer, const hir::Type& aggregate)
@@ -851,14 +839,19 @@ auto LowerHirElementSelectExpr(
     auto index = lowerer.LowerExpr(index_expr, index_frame);
     if (!index) return std::unexpected(std::move(index.error()));
     const mir::ExprId index_id = body.Add(*std::move(index));
-    const DescentStep element =
-        ElementStep(unit_lowerer, body, base_expr.type, index_id, result_type);
+    const StepToElement element{
+        .position = WrapIndexAsPosition(
+            unit_lowerer.Unit(), body,
+            hir::PositionMapOf(unit_lowerer.Hir(), base_expr.type), index_id,
+            0)};
     if (!queue->outlives_the_steps) {
-      return steps.Build(
-          body.Add(StepRead(unit_lowerer.Unit(), body, element, queue_id)));
+      return steps.Build(body.Add(StepRead(
+          unit_lowerer.Unit(), body,
+          DescentStep{.to = element, .part_type = result_type}, queue_id)));
     }
-    const mir::ExprId reference = frame.Builder().Add(steps.Build(body.Add(
-        ElementReference(unit_lowerer.Unit(), body, element, queue_id))));
+    const mir::ExprId reference =
+        frame.Builder().Add(steps.Build(body.Add(ElementReference(
+            unit_lowerer.Unit(), body, element, result_type, queue_id))));
     return mir::MakeDerefExpr(reference, result_type);
   }
   mir::Builder block = frame.Builder();
@@ -1122,7 +1115,7 @@ auto PlaceContents(
     const mir::CompilationUnit& unit, const WalkFrame& frame, mir::Expr place,
     bool keeps_sampled_value) -> mir::Expr {
   const mir::Type& type = unit.types.Get(place.type);
-  if (type.DereferenceReaches() != support::DereferenceReaches::kStorage) {
+  if (!type.DereferencesToStorage()) {
     return place;
   }
   // What the wrapper holds is the value the storage it names holds.
@@ -1278,12 +1271,12 @@ template auto LowerHirInterfaceInstanceAccessExpr(
     const hir::InterfaceInstanceAccessExpr&, mir::TypeId)
     -> diag::Result<mir::Expr>;
 
-template auto LowerStreamWindow(
+template auto LowerArrayRangeStep(
     ProcessLowerer&, const WalkFrame&, hir::TypeId, const hir::StreamRange&)
-    -> diag::Result<StreamWindow>;
-template auto LowerStreamWindow(
+    -> diag::Result<StepToArrayRange>;
+template auto LowerArrayRangeStep(
     const StructuralScopeLowerer&, const WalkFrame&, hir::TypeId,
-    const hir::StreamRange&) -> diag::Result<StreamWindow>;
+    const hir::StreamRange&) -> diag::Result<StepToArrayRange>;
 template auto LowerArrayRange(
     ProcessLowerer&, const WalkFrame&, const hir::StreamOperand&)
     -> diag::Result<mir::Expr>;

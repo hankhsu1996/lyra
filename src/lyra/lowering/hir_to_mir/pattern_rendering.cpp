@@ -170,15 +170,7 @@ auto AssignmentPatternTextOf(UnitLowerer& owner, hir::TypeId declared)
 
 auto Renderer::Text(const WalkFrame& frame, std::string_view literal)
     -> mir::ExprId {
-  mir::Builder block = frame.Builder();
-  const mir::ExprId raw = block.Add(
-      mir::Expr{
-          .data = mir::StringLiteral{.value = std::string{literal}},
-          .type = StringType()});
-  return block.Add(
-      mir::Expr{
-          .data = mir::CallExpr{.callee = mir::Construct{}, .arguments = {raw}},
-          .type = StringType()});
+  return BuildStringValueExpr(Unit(), frame.Builder(), std::string{literal});
 }
 
 auto Renderer::Join(const WalkFrame& frame, std::vector<mir::ExprId> parts)
@@ -270,14 +262,9 @@ auto Renderer::Render(
     case PatternReading::kTheTypeNamesTheValue:
     case PatternReading::kTheTypeNamesItsMembers:
       return frame.Builder().Add(
-          mir::Expr{
-              .data =
-                  mir::CallExpr{
-                      .callee =
-                          mir::Direct{
-                              .target = AssignmentPatternTextOf(Owner(), type)},
-                      .arguments = {value}},
-              .type = StringType()});
+          mir::MakeCallExpr(
+              mir::Direct{.target = AssignmentPatternTextOf(Owner(), type)},
+              {value}, StringType()));
     case PatternReading::kNothingCanAnswer:
       throw InternalError(
           "Renderer::Render: a type nothing can answer for is reached from a "
@@ -501,14 +488,9 @@ auto Renderer::BuildEnumeration(
       FormatLeaf(frame, frame.Builder().ReadLocal(value, mir_type));
 
   const mir::ExprId length = block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{
-                          .target = support::BuiltinFn::kLen, .receiver = name},
-                  .arguments = {}},
-          .type = IntType()});
+      mir::MakeCallExpr(
+          mir::Direct{.target = support::BuiltinFn::kLen, .receiver = name}, {},
+          IntType()));
   const mir::ExprId has_name = block.Add(
       mir::MakeBinary(
           Unit(), block.Body(), mir::BinaryOp::kInequality, length,
@@ -550,17 +532,12 @@ auto Renderer::BuildIndexedElements(
         frame.Builder().LocalPlace(value, mir_type), {}, IntType()));
   }
 
-  const mir::LocalId text = frame.bindings->DeclareAnonymous(StringType());
-  block.AppendStmt(
-      mir::LocalDeclStmt{.target = text, .init = Text(frame, kOpen)});
+  const mir::LocalId text = DeclareLocal(frame, Text(frame, kOpen));
   // The index runs in the container's own coordinates and the ordinal counts
   // from zero, so they are two locals; only one of them can be the loop's own
   // declaration, which is why the index is declared ahead of it.
-  const mir::LocalId index = frame.bindings->DeclareAnonymous(IntType());
-  block.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = index,
-          .init = mir::BuildIntLiteral(Unit(), block, first_index)});
+  const mir::LocalId index =
+      DeclareLocal(frame, mir::BuildIntLiteral(Unit(), block, first_index));
   const mir::LocalId ordinal = frame.bindings->DeclareAnonymous(IntType());
 
   mir::Block loop_body;
@@ -639,18 +616,11 @@ auto Renderer::BuildAssociativeEntries(
   const mir::TypeId element_mir = Owner().TranslateType(array.element_type);
   mir::Builder block = frame.Builder();
 
-  const mir::LocalId text = frame.bindings->DeclareAnonymous(StringType());
-  block.AppendStmt(
-      mir::LocalDeclStmt{.target = text, .init = Text(frame, kOpen)});
-  const mir::LocalId key = frame.bindings->DeclareAnonymous(key_type);
-  block.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = key,
-          .init = block.Add(BuildDefaultValueExpr(Unit(), block, key_type))});
-  const mir::LocalId ordinal = frame.bindings->DeclareAnonymous(IntType());
-  block.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = ordinal, .init = mir::BuildIntLiteral(Unit(), block, 0)});
+  const mir::LocalId text = DeclareLocal(frame, Text(frame, kOpen));
+  const mir::LocalId key = DeclareLocal(
+      frame, block.Add(BuildDefaultValueExpr(Unit(), block, key_type)));
+  const mir::LocalId ordinal =
+      DeclareLocal(frame, mir::BuildIntLiteral(Unit(), block, 0));
   const mir::LocalId more = frame.bindings->DeclareAnonymous(IntType());
 
   mir::Block loop_body;

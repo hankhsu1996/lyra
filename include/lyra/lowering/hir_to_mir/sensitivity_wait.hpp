@@ -244,7 +244,6 @@ auto BuildStopAtWait(
   }
   inside.AppendStmt(*std::move(stop));
   return mir::Stmt{
-      .label = std::nullopt,
       .data = mir::BlockStmt{.scope = stop_block.AddScope(std::move(own))}};
 }
 

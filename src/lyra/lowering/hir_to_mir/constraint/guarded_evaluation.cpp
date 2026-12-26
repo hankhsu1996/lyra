@@ -312,15 +312,13 @@ void RecordFailure(
 auto WhereGuardedEvaluable(
     const ConstraintWriter& w, hir::ExprId id, const PartStatement& then,
     const TermStatement& cannot) -> diag::Result<void> {
-  mir::CompilationUnit& unit = w.Unit();
   const EvaluationFailure failure{
-      .failed = w.Bind(unit.builtins.machine_bool, w.Bool(false)),
-      .error = w.Bind(unit.builtins.machine_int64, w.Machine(0))};
+      .failed = w.Bind(w.Bool(false)), .error = w.Bind(w.Machine(0))};
   const GuardedLowerer lowerer(w, failure);
   auto value = LowerAndAddOperand(lowerer, w.Frame(), id);
   if (!value) return std::unexpected(std::move(value.error()));
   const mir::TypeId type = w.Block().Get(*value).type;
-  const mir::LocalId held = w.Bind(type, *value);
+  const mir::LocalId held = w.Bind(*value);
   return WhereHolds(
       w, HasFailed(w, failure),
       [&](const ConstraintWriter& at) {
@@ -420,7 +418,7 @@ auto UnlessFailed(
     const ConstraintWriter w = writer->At(at);
     mir::Builder block = w.Block();
     const mir::LocalId given =
-        w.Bind(type, block.Add(BuildDefaultValueExpr(w.Unit(), block, type)));
+        w.Bind(block.Add(BuildDefaultValueExpr(w.Unit(), block, type)));
     auto stated = WhereHolds(
         w, HasFailed(w, failure), StatesNothing(),
         [&](const ConstraintWriter& in) -> diag::Result<void> {
@@ -475,12 +473,12 @@ auto WithEachComputed(
   const mir::TypeId type = MirTypeOf(w, value);
   mir::Builder block = w.Block();
   const mir::LocalId held =
-      w.Bind(type, block.Add(BuildDefaultValueExpr(w.Unit(), block, type)));
+      w.Bind(block.Add(BuildDefaultValueExpr(w.Unit(), block, type)));
   // An error reads no variable, and a value not known leaves `computation` not
   // ready, where no failure is asked for, so either is recorded as both.
   const TermStatement record = [&](const ConstraintWriter& at,
                                    mir::ExprId why) -> diag::Result<void> {
-    const mir::LocalId unread = at.Bind(at.Unit().builtins.machine_int64, why);
+    const mir::LocalId unread = at.Bind(why);
     AddRead(at, computation, at.ReadTerm(unread));
     if (failure.has_value()) {
       RecordFailure(at, *failure, at.ReadTerm(unread));
@@ -611,17 +609,15 @@ auto WhereComputed(
     return then(w);
   }
   const mir::CompilationUnit& unit = w.Unit();
-  const mir::LocalId computation = w.Bind(
-      unit.builtins.machine_int64,
-      w.Term(BuiltinFn::kConstraintComputation, {}));
+  const mir::LocalId computation =
+      w.Bind(w.Term(BuiltinFn::kConstraintComputation, {}));
   std::vector<hir::ExprId> values;
   AddTemporaries(w, id, true, values);
   std::optional<EvaluationFailure> failure;
   if (std::ranges::any_of(
           values, [&](hir::ExprId value) { return MayMeetError(w, value); })) {
     failure = EvaluationFailure{
-        .failed = w.Bind(unit.builtins.machine_bool, w.Bool(false)),
-        .error = w.Bind(unit.builtins.machine_int64, w.Machine(0))};
+        .failed = w.Bind(w.Bool(false)), .error = w.Bind(w.Machine(0))};
   }
   return WithEachComputed(
       w, values, computation, failure,
@@ -674,14 +670,12 @@ auto GuardedDomain::Search(
   const ConstraintWriter w = writer_->At(Frame());
   mir::CompilationUnit& unit = w.Unit();
   const mir::TypeId boolean = unit.builtins.machine_bool;
-  const mir::TypeId machine = unit.builtins.machine_int64;
   const EvaluationFailure failure = failure_;
   const EvaluationFailure before{
-      .failed = w.Bind(boolean, w.Block().ReadLocal(failure.failed, boolean)),
-      .error = w.Bind(machine, w.ReadTerm(failure.error))};
+      .failed = w.Bind(w.Block().ReadLocal(failure.failed, boolean)),
+      .error = w.Bind(w.ReadTerm(failure.error))};
   const EvaluationFailure met{
-      .failed = w.Bind(boolean, w.Bool(false)),
-      .error = w.Bind(machine, w.Machine(0))};
+      .failed = w.Bind(w.Bool(false)), .error = w.Bind(w.Machine(0))};
   std::vector<Predicate> guarded;
   guarded.reserve(terms.size());
   for (const Predicate& term : terms) {
@@ -727,7 +721,7 @@ auto GuardedDomain::Search(
   auto answer = BuildSearch(unit, Frame(), rule, guarded, type);
   if (!answer) return std::unexpected(std::move(answer.error()));
   mir::Builder block = w.Block();
-  const mir::LocalId held = w.Bind(type, *answer);
+  const mir::LocalId held = w.Bind(*answer);
   const mir::ExprId truth =
       BuildTruth(unit, block, block.ReadLocal(held, type));
   const mir::ExprId decided = settled_by_true
@@ -801,7 +795,7 @@ auto GuardedLowerer::LowerOperand(hir::ExprId id, WalkFrame frame) const
   }
   mir::Builder block = w.Block();
   const mir::LocalId given =
-      w.Bind(type, block.Add(BuildDefaultValueExpr(w.Unit(), block, type)));
+      w.Bind(block.Add(BuildDefaultValueExpr(w.Unit(), block, type)));
   auto stated = WhereEvaluable(
       w, id,
       [&](const ConstraintWriter& at) -> diag::Result<void> {

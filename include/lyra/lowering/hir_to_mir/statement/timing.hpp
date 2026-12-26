@@ -7,9 +7,7 @@
 
 #include <cstddef>
 #include <functional>
-#include <optional>
 #include <span>
-#include <string>
 #include <vector>
 
 #include "lyra/base/arena.hpp"
@@ -141,15 +139,15 @@ auto BuildOccurrencesWaitStmt(
     const EventRead& event) -> diag::Result<mir::Stmt>;
 
 auto LowerTimedStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::TimedStmt& t) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::TimedStmt& t)
+    -> diag::Result<mir::Stmt>;
 
 auto LowerEventTriggerStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::EventTriggerStmt& et) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::EventTriggerStmt& et)
+    -> diag::Result<mir::Stmt>;
 
 auto LowerWaitStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::WaitStmt& w) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::WaitStmt& w)
+    -> diag::Result<mir::Stmt>;
 
 }  // namespace lyra::lowering::hir_to_mir

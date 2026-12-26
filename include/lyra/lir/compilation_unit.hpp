@@ -7,7 +7,6 @@
 #include <span>
 #include <string>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
@@ -16,11 +15,11 @@
 #include "lyra/base/translation.hpp"
 #include "lyra/lir/class_id.hpp"
 #include "lyra/lir/closure_id.hpp"
+#include "lyra/lir/constant.hpp"
 #include "lyra/lir/constant_id.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/function_id.hpp"
 #include "lyra/lir/function_registry.hpp"
-#include "lyra/lir/integral_constant.hpp"
 #include "lyra/lir/record_id.hpp"
 #include "lyra/lir/referent.hpp"
 #include "lyra/lir/type.hpp"
@@ -59,71 +58,6 @@ using UsedTypeOperations = std::function<std::vector<TypeOperation>()>;
 struct Member {
   TypeId type;
   std::optional<FunctionId> initializer = std::nullopt;
-};
-
-struct Constant;
-
-// A machine integer, at the width of whatever it is placed in.
-struct ConstantInt {
-  std::int64_t value = 0;
-};
-
-// A value of an integral type: its bits, laid out as the value layer lays a
-// value of that type out.
-struct ConstantIntegral {
-  IntegralConstant value;
-};
-
-// How far into a value of the class that declares it `member` lies, in bytes
-// from the value's start, as a machine integer the target works out from how
-// it lays that class out.
-struct ConstantOffsetOf {
-  StatedMemberRef member;
-};
-
-// An address naming nothing.
-struct ConstantNull {};
-
-// The address of what `to` names.
-struct ConstantPointer {
-  Referent to;
-};
-
-// A floating-point value, which a type of single precision holds rounded to
-// its width.
-struct ConstantFloating {
-  double value = 0.0;
-};
-
-// A structure, a part per member its type declares, in that order -- a
-// structure of the runtime library or one the source declares -- a member that
-// is a structure of its own given as a record of its own.
-struct ConstantRecord {
-  std::vector<Constant> parts;
-};
-
-// Values of the array's element type, one after another.
-struct ConstantArray {
-  std::vector<Constant> elements;
-};
-
-// A view of every entry of the array constant `array` of this unit: where the
-// first is and how many there are, which is how long the array's type says it
-// is.
-struct ConstantSpan {
-  ConstantId array;
-};
-
-// A value fixed where the unit is compiled and built from nothing that runs --
-// literals, addresses, and structures, arrays and views of them -- so a target
-// emits it as data. It carries no type: whatever holds it states the type it is
-// a value of, which says how it is laid out.
-struct Constant {
-  std::variant<
-      ConstantInt, ConstantIntegral, ConstantFloating, ConstantOffsetOf,
-      ConstantNull, ConstantPointer, ConstantRecord, ConstantArray,
-      ConstantSpan>
-      value;
 };
 
 // One value the unit settled before the program runs, and its type. It is data

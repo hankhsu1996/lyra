@@ -234,7 +234,7 @@ class Change {
  private:
   // Nothing known but that the part may have changed.
   struct Unknown {};
-  // A window of elements reached.
+  // Several elements in a row reached.
   struct ElementRun {
     PositionRun reached;
   };

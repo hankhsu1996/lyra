@@ -260,7 +260,7 @@ module Top;
   logic [3:0] deep_out = 4'hf;
   always_comb deep_out = deep[1][0][1][0][1][0][1];
 
-  // Two slices of one array are two parts of it (LRM 7.4.6). A procedure that
+  // Two slices of one array are two parts of it (LRM 7.4.5). A procedure that
   // gives its own slice a default and reads it back is not on the list of one
   // doing the same with the other. A reader of a slice is run by a write to an
   // element in it and by no other, and a reader of an element is not run by a

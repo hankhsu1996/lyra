@@ -5,9 +5,7 @@
 // control-flow statement uses to package a body / branch as its own fresh
 // `mir::Block`.
 
-#include <optional>
 #include <span>
-#include <string>
 #include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
@@ -20,8 +18,7 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-auto LowerEmptyStmt(std::optional<std::string> label)
-    -> diag::Result<mir::Stmt>;
+auto LowerEmptyStmt() -> diag::Result<mir::Stmt>;
 
 // Brackets an already-lowered `body` with the extent of `target` (LRM 9.6.2),
 // so a `disable` reaches every execution inside it and a check finds the target
@@ -53,8 +50,8 @@ void OpenActivationScope(
     std::span<const hir::ProceduralVarId> declared);
 
 auto LowerBlockStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::BlockStmt& b) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::BlockStmt& b)
+    -> diag::Result<mir::Stmt>;
 
 // The address of the target a region claims and a `disable` invalidates (LRM
 // 9.6.2), as a cell of `target`'s home reached where it sits. A target is
@@ -76,8 +73,8 @@ auto LowerBlockStmt(
 // what is inside it, and leaves the disabling execution when that execution is
 // inside the target too.
 auto LowerDisableStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::DisableStmt& d) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::DisableStmt& d)
+    -> diag::Result<mir::Stmt>;
 
 // Lowers a single HIR stmt into its own fresh `mir::Block`: opens a child
 // block, descends through `frame.WithBlock(...)`, and packages the result as

@@ -12,6 +12,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/lowering/hir_to_mir/bitstream.hpp"
 #include "lyra/lowering/hir_to_mir/container_construction.hpp"
+#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
@@ -34,13 +35,9 @@ namespace {
 auto MakeRealConversionCall(
     support::BuiltinFn entry, mir::ExprId operand_id, mir::TypeId dst_type)
     -> mir::Expr {
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{.target = entry, .type_arguments = {dst_type}},
-              .arguments = {operand_id}},
-      .type = dst_type};
+  return mir::MakeCallExpr(
+      mir::Direct{.target = entry, .type_arguments = {dst_type}}, {operand_id},
+      dst_type);
 }
 
 // The language defines no conversion between the two types, so the front end
@@ -76,16 +73,12 @@ auto ToIntegral(
   // LRM 6.12.1: the real rounded to the nearest integer, kept to the
   // destination's width.
   if (source.Is<mir::RealType>()) {
-    return mir::Expr{
-        .data =
-            mir::CallExpr{
-                .callee =
-                    mir::Direct{
-                        .target = support::BuiltinFn::kToIntegral,
-                        .receiver = operand,
-                        .type_arguments = {destination}},
-                .arguments = {}},
-        .type = destination};
+    return mir::MakeCallExpr(
+        mir::Direct{
+            .target = support::BuiltinFn::kToIntegral,
+            .receiver = operand,
+            .type_arguments = {destination}},
+        {}, destination);
   }
   if (source.IsIntegral()) {
     return mir::MakeIntegralConversion(
@@ -118,21 +111,11 @@ auto ToString(
   if (source.IsIntegral()) {
     if (std::optional<std::string> text =
             mir::FoldStringFromBits(unit, block.Get(operand))) {
-      return mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Construct{},
-                  .arguments = {block.Add(
-                      mir::MakeStringLiteral(destination, *std::move(text)))}},
-          .type = destination};
+      return block.Get(BuildStringValueExpr(unit, block, *std::move(text)));
     }
-    return mir::Expr{
-        .data =
-            mir::CallExpr{
-                .callee =
-                    mir::Direct{.target = support::BuiltinFn::kStringFromBits},
-                .arguments = {operand}},
-        .type = destination};
+    return mir::MakeCallExpr(
+        mir::Direct{.target = support::BuiltinFn::kStringFromBits}, {operand},
+        destination);
   }
   RefuseConversion("a string");
 }
@@ -144,10 +127,7 @@ auto ToWildcardIndex(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId operand,
     mir::TypeId destination) -> mir::Expr {
   if (unit.types.Get(block.Get(operand).type).IsIntegral()) {
-    return mir::Expr{
-        .data =
-            mir::CallExpr{.callee = mir::Construct{}, .arguments = {operand}},
-        .type = destination};
+    return mir::MakeCallExpr(mir::Construct{}, {operand}, destination);
   }
   RefuseConversion("a wildcard index");
 }

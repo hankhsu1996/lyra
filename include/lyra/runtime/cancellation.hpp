@@ -446,6 +446,6 @@ auto RegionLandsEffect(
 // execution inside it, then raise the effect in the disabling execution itself
 // when it is inside the target too -- which is what makes a self-disable leave
 // immediately rather than at some later boundary.
-void Disable(CancellationTarget* target, RuntimeEffects& effects);
+void Disable(RuntimeEffects& effects, CancellationTarget* target);
 
 }  // namespace lyra::runtime

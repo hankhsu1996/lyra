@@ -8,7 +8,7 @@
 // themselves; of an array reached as a module variable, an automatic variable,
 // a class property, a `ref` argument, an element of another array, a member of
 // a structure or an untagged union, a slice, which reorders only the elements
-// it names (LRM 7.4.6), and another instance's variable by hierarchical name;
+// it names (LRM 7.4.5), and another instance's variable by hierarchical name;
 // and of a shuffle in a static initializer's function, a forked thread, a
 // class method and a final procedure.
 module Child;

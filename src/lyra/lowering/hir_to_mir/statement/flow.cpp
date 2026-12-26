@@ -57,7 +57,6 @@ auto InitializePromotedVar(
   const mir::ExprId cell =
       block.Add(PromotedVarPlace(unit.types, frame, promoted));
   return mir::Stmt{
-      .label = std::nullopt,
       .data = mir::ExprStmt{
           .expr = block.Add(
               mir::MakeCapabilityInstallCallExpr(
@@ -120,24 +119,20 @@ auto LowerVarDeclaration(
       .owner = block.Add(LowerProceduralVarRefExpr(process, frame, var)),
       .descent = {}};
   return mir::Stmt{
-      .label = std::nullopt,
       .data = mir::ExprStmt{
           .expr = block.Add(
               BuildStoreExpr(process.Owner().Unit(), block, variable, value))}};
 }
 
 auto LowerVarDeclStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::VarDeclStmt& v) -> diag::Result<mir::Stmt> {
-  auto declared = LowerVarDeclaration(process, frame, v.var);
-  if (!declared) return std::unexpected(std::move(declared.error()));
-  declared->label = std::move(label);
-  return declared;
+    ProcessLowerer& process, WalkFrame frame, const hir::VarDeclStmt& v)
+    -> diag::Result<mir::Stmt> {
+  return LowerVarDeclaration(process, frame, v.var);
 }
 
 auto LowerReturnStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ReturnStmt& r) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::ReturnStmt& r)
+    -> diag::Result<mir::Stmt> {
   mir::Builder block = frame.Builder();
   // The value is bound to the result as an actual is bound to a formal: its
   // value brought to the result's type (LRM 13.4.1, 10.8), or the place it
@@ -163,12 +158,10 @@ auto LowerReturnStmt(
     payload = block.ReadLocal(DeclareLocal(frame, *payload), type);
   }
   EmitNormalCleanups(frame, nullptr);
-  return mir::Stmt{
-      .label = std::move(label), .data = mir::ReturnStmt{.value = payload}};
+  return mir::Stmt{.data = mir::ReturnStmt{.value = payload}};
 }
 
-auto LowerBreakStmt(std::optional<std::string> label, const WalkFrame& frame)
-    -> diag::Result<mir::Stmt> {
+auto LowerBreakStmt(const WalkFrame& frame) -> diag::Result<mir::Stmt> {
   if (frame.break_leaves == nullptr) {
     throw InternalError(
         "LowerBreakStmt: a break stands in no loop of its body, which the "
@@ -176,14 +169,12 @@ auto LowerBreakStmt(std::optional<std::string> label, const WalkFrame& frame)
   }
   EmitNormalCleanups(frame, frame.loop_normal_cleanups);
   return mir::Stmt{
-      .label = std::move(label),
       .data = mir::BreakStmt{.target = frame.break_leaves->Name()}};
 }
 
-auto LowerContinueStmt(std::optional<std::string> label, const WalkFrame& frame)
-    -> diag::Result<mir::Stmt> {
+auto LowerContinueStmt(const WalkFrame& frame) -> diag::Result<mir::Stmt> {
   EmitNormalCleanups(frame, frame.loop_normal_cleanups);
-  return mir::Stmt{.label = std::move(label), .data = mir::ContinueStmt{}};
+  return mir::Stmt{.data = mir::ContinueStmt{}};
 }
 
 }  // namespace lyra::lowering::hir_to_mir

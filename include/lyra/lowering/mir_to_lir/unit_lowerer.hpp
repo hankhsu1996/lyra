@@ -41,6 +41,8 @@
 
 namespace lyra::lowering::mir_to_lir {
 
+class FunctionLowerer;
+
 // The symbol a namespace unit's bring-up entry is emitted and linked under. It
 // is composed from the unit and which of them it is, never from a name, so the
 // unit that defines it and whoever calls it arrive at the same string with
@@ -310,8 +312,10 @@ class UnitLowerer {
       -> std::string;
 
   auto TranslateType(const mir::Type& ty) -> lir::Type;
-  // The class `owner` defines, its bodies made functions of the unit. A body
-  // that cannot be lowered is reported, and the others are still lowered.
+  // Defines the declared function `id` by the body `body` lowers. One that
+  // cannot be lowered is reported, and the others are still lowered.
+  void LowerFunction(lir::FunctionId id, FunctionLowerer body);
+  // The class `owner`, which this unit defines, without its bodies.
   auto LowerClass(mir::ClassId owner, const mir::Class& cls) -> lir::Class;
   // `value`, a value of `type`, as the data it is.
   auto LowerConstant(mir::TypeId type, const mir::ConstantValue& value)
@@ -383,9 +387,9 @@ class UnitLowerer {
   auto GetOrDeclareFunction(
       const lir::TypeOperation& operation,
       const mir::TypeOperationTarget& target) -> lir::FunctionId;
-  // Declares the function answering `operation` with the attributes the
-  // declaration of `target` in MIR states, which hold of the function before
-  // its body is lowered, or the default where MIR declares nothing for it.
+  // Declares the function answering `operation` as the declaration of `target`
+  // in MIR states it, which holds of the function before its body is lowered;
+  // one MIR declares nothing for is taken to unwind.
   auto DeclareTypeOperationFunction(
       const lir::TypeOperation& operation,
       const mir::TypeOperationTarget& target) -> lir::FunctionId;

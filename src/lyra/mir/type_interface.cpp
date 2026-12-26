@@ -385,8 +385,8 @@ constexpr SignatureType kT = Element(kSelf);
 // The type a family is taken at, named as each family's role names it, as a
 // Rust method names its own generic parameter: the closure a `with` clause
 // gives (LRM 7.12), and another type an operation takes or answers -- the
-// array whose elements it takes (LRM 7.6), the fixed-size array a window is
-// read as (LRM 7.4.6), another integral operand (LRM 11.4).
+// array whose elements it takes (LRM 7.6), the fixed-size array a slice is
+// read as (LRM 7.4.5), another integral operand (LRM 11.4).
 constexpr SignatureType kF = Named(SignatureBase::kTypeArgument);
 constexpr SignatureType kA = Named(SignatureBase::kTypeArgument);
 

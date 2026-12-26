@@ -1,7 +1,12 @@
 #include "lyra/lir/function.hpp"
 
+#include <cstddef>
+#include <cstdint>
+#include <format>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -14,6 +19,29 @@
 #include "lyra/support/library_decl.hpp"
 
 namespace lyra::lir {
+
+auto Function::AddArg(std::string name, TypeId type) -> LocalId {
+  if (locals.size() != arg_count) {
+    throw InternalError(
+        "lir: a body takes an argument after a local of its own -- please "
+        "report this as a bug");
+  }
+  ++arg_count;
+  return locals.Add(
+      LocalDecl{
+          .name = std::move(name), .type = type, .kind = LocalKind::kValue});
+}
+
+auto Function::Arg(std::size_t position) const -> LocalId {
+  if (position >= arg_count) {
+    throw InternalError(
+        std::format(
+            "lir: argument {} is asked of a body taking {} -- please report "
+            "this as a bug",
+            position, arg_count));
+  }
+  return LocalId{static_cast<std::uint32_t>(position)};
+}
 
 auto OpenWriteOpName(OpenWriteTarget::Op op) -> std::string_view {
   switch (op) {
@@ -150,7 +178,7 @@ auto CallCanUnwind(
   return std::visit(
       Overloaded{
           [&](const FunctionTarget& called) {
-            return unit.functions.Attributes(called.function).can_unwind;
+            return unit.functions.Declaration(called.function).can_unwind;
           },
           [](const DispatchTarget&) { return true; },
           [](const InterfaceDispatchTarget&) { return true; },
@@ -199,16 +227,10 @@ auto CallCanUnwind(
 auto OperandType(const Function& fn, const Operand& operand) -> TypeId {
   return std::visit(
       Overloaded{
-          [&](const Use& use) { return fn.values.Get(use.value).type; },
-          [](const IntConst& c) { return c.type; },
-          [](const StrConst& c) { return c.type; },
-          [](const FloatConst& c) { return c.type; },
-          [](const NullConst& c) { return c.type; },
-          [](const BoolConst& c) { return c.type; },
-          [](const VoidConst& c) { return c.type; },
-          [](const LayoutConst& c) { return c.type; },
+          [&](const Use& use) { return fn.locals.Get(use.value).type; },
+          [](const ConstOperand& c) { return c.type; },
           [](const ConstantRef& c) { return c.type; },
-          [](const AddressConst& c) { return c.type; },
+          [](const LayoutConst& c) { return c.type; },
           [](const PromiseAddress& p) { return p.type; }},
       operand);
 }

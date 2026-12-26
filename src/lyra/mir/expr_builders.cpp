@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -426,8 +427,7 @@ auto BuildMachineIntBinary(
 void AppendRunTimeCheck(
     const CompilationUnit& unit, Builder block, ExprId holds,
     std::string message) {
-  const ExprId text = block.Add(
-      MakeStringLiteral(unit.builtins.machine_c_string, std::move(message)));
+  const ExprId text = block.Add(MakeStringLiteral(unit, std::move(message)));
   block.AppendStmt(
       ExprStmt{
           .expr =
@@ -602,23 +602,48 @@ auto MakeBuiltinCall(
   operands.insert(operands.end(), arguments.begin(), arguments.end());
   const support::BuiltinFn entry = EntryCalled(unit, block, stated, operands);
   const support::RuntimeEntry declared = support::RuntimeEntryOf(entry);
-  Expr call{
-      .data =
-          CallExpr{
-              .callee =
-                  Direct{
-                      .target = entry,
-                      .receiver = receiver,
-                      .part = part,
-                      .type_arguments = std::move(type_arguments)},
-              .arguments = std::move(arguments)},
-      .type = result_type};
+  Expr call = MakeCallExpr(
+      Direct{
+          .target = entry,
+          .receiver = receiver,
+          .part = part,
+          .type_arguments = std::move(type_arguments)},
+      std::move(arguments), result_type);
   // An entry that is not an operation over integral values has no value this
   // evaluates.
   if (!declared.integral.has_value()) {
     return call;
   }
   return FoldedOr(unit, block, *declared.integral, operands, std::move(call));
+}
+
+void HandRuntime(
+    const CompilationUnit& unit, Builder block, Direct& callee,
+    std::vector<ExprId>& arguments) {
+  const support::RuntimeEntry entry =
+      support::RuntimeEntryOf(std::get<support::BuiltinFn>(callee.target));
+  if (!entry.takes_the_runtime_handle) {
+    return;
+  }
+  const ExprId runtime =
+      block.Add(MakeCurrentRuntimeCallExpr(unit.builtins.effects));
+  const bool acts_on_an_operand = entry.acts_on_object_as.has_value();
+  if (!callee.receiver.has_value() && !acts_on_an_operand &&
+      std::holds_alternative<support::Method>(entry.declaration)) {
+    callee.receiver = runtime;
+    return;
+  }
+  const bool after_an_operand =
+      !callee.receiver.has_value() && acts_on_an_operand;
+  arguments.insert(
+      std::next(arguments.begin(), after_an_operand ? 1 : 0), runtime);
+}
+
+auto MakeRuntimeCall(
+    const CompilationUnit& unit, Builder block, Direct callee,
+    std::vector<ExprId> arguments, TypeId type) -> Expr {
+  HandRuntime(unit, block, callee, arguments);
+  return MakeCallExpr(std::move(callee), std::move(arguments), type);
 }
 
 auto MakeSameRepresentationCast(

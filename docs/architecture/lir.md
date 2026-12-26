@@ -69,9 +69,9 @@ below LIR, at LIR-to-LLVM.
   the next, and since bits lie at no address of their own, no address is taken of such a place. Bits
   of the value a write in progress designates are stored through the designation's dereference,
   which names nothing else, so the write hears which bits move and wakes only what waits on them. A
-  string's character is no step; the string's own operations read and write it. A window of several
-  elements is no step either, because it is several elements rather than one storage, and storage
-  behind an indirection is reached by a dereference step.
+  string's character is no step; the string's own operations read and write it. A slice of an array
+  is no step either, because it is several elements rather than one storage, and storage behind an
+  indirection is reached by a dereference step.
 - When the bytes a frame keeps for a value are in use: from where a slot or a value is made, to a
   point stated on every way out of the extent it belongs to but unwinding out of the body, which
   ends every byte of the frame. The statement is a promise a target may act on -- the bytes may hold
@@ -139,7 +139,9 @@ below LIR, at LIR-to-LLVM.
   destination, and an evaluation yielding nothing stands as the void value where one is wanted.
 - Where a callable's answer goes: its return place, storage of the answer's type that every way out
   makes the answer in before returning, as Rust's MIR writes `_0`, whose value the caller then owns.
-  Whether that storage is the caller's or the frame's is the target's convention for answering.
+  Whether that storage is the caller's or the frame's is the target's convention for answering. A
+  callable that answers nothing has no return place, where rustc's `_0` is always there, because the
+  void type here is no value that storage holds.
 - Logical storage topology: which local, member, element, or referent a place names, and the logical
   identity of every class member and callable a node refers to. A member step names the class that
   declares the member and the slot that class gave it; the type the place arrived at is checked
@@ -167,6 +169,9 @@ below LIR, at LIR-to-LLVM.
   them.
 - Effect ordering within a block.
 - Low-level operations: arithmetic, comparisons, machine conversions, loads, stores, calls.
+- A value fixed before the program runs, stated one way whether it is an operand or data of the
+  unit, as rustc's `ConstOperand` and a static hold one `ConstValue`. It carries no type of its own,
+  and whatever holds it states one it can be a value of, which is what a target lays it out by.
 - How far into a value of its class a member lies, which a constant may hold as a machine integer.
   LIR names the member, and the target answers the number from how it lays the class out.
 - What an address fixed before the program runs names -- a function of this unit or of another, a
@@ -186,11 +191,12 @@ below LIR, at LIR-to-LLVM.
   are kept apart because the second is entered by another language's convention and no departure
   comes out of it, though the release of a stack waiting beneath it unwinds through it, so both are
   called as calls that can be unwound out of.
-- What each function of the unit is said to be where it is declared, before its body exists: whether
-  a call of it can be unwound out of, as LLVM's `nounwind` is an attribute of a function's
-  declaration and rustc's `FnAbi::can_unwind` a fact of a callee apart from its body. A function
-  lowered from a body takes what MIR declares of that body, and one this layer builds can be unwound
-  out of unless it hands its place to an operation that cannot.
+- What each function of the unit is said to be where it is declared, before its body exists: the
+  symbol it links under, its linkage, and whether a call of it can be unwound out of. A body states
+  none of the three, as rustc's `mir::Body` does not: there the symbol follows from the instance,
+  the linkage from the unit the instance is placed in, and `FnAbi::can_unwind` from the callee. A
+  function lowered from a body takes what MIR declares of that body, and one this layer builds can
+  be unwound out of unless it hands its place to an operation that cannot.
 - Where unwinding goes in a body, as rustc's MIR states a call's unwind action: a call that can be
   unwound out of at a point where the body owes something on the way out names the first block of
   what is owed, and so ends its block; any other call is an instruction, unwinding from it leaving
@@ -466,15 +472,19 @@ The structured nesting MIR carried is gone; the CFG is the only control structur
 flattening is the core of MIR-to-LIR -- a backend that targets a structured language (the C++
 backend) never performs it, so it is work LIR introduces from scratch.
 
-A callable's locals are the receiver `self`, its parameters, the automatic variables its body
-declares, and the temporaries the lowering introduces. Every declared local has storage, and where
-it lies follows from what it is: a variable MIR states as a cell, which a process may wait on, lies
-among the body's variables, and every other local is a slot of the frame, which a reference binds as
-it binds any storage and which the target keeps across a suspension. A source-level variable with
-static lifetime is not a function local; it is a cell of whatever its declaration belongs to, which
-for a body of the design hierarchy is a member of the enclosing class reached through `self` as a
-place. The bulk of a program's state is member storage reached through receivers, not locals on a
-frame.
+A callable's locals are its arguments, the receiver `self` leading them, then its return place where
+it answers something, the automatic variables its body declares, and the temporaries the lowering
+introduces. They are one pool, the arguments its first in signature order, as rustc's `Body` lays
+out `local_decls` by `arg_count`, so a local's position and its declaration say all it is. Every
+declared local has storage of its own in the frame, which a reference binds as it binds any storage
+and which the target keeps across a suspension. A variable MIR states as a cell, which a process may
+wait on, is such a local too: its bytes come into use where it is declared, the storage is begun
+there and ended on each way out of its block, and its bytes then go out of use, as clang gives each
+C++ local of class type an `alloca`, a constructor call and a destructor call. So two variables of
+blocks that are never open together may share bytes. A source-level variable with static lifetime is
+not a function local; it is a cell of whatever its declaration belongs to, which for a body of the
+design hierarchy is a member of the enclosing class reached through `self` as a place. The bulk of a
+program's state is member storage reached through receivers, not locals on a frame.
 
 LIR is not an SSA form. A local is either a transient -- computed once, consumed, with a pure
 dataflow origin -- or a place, which is named storage: the frame's, or for the callable's return
@@ -486,17 +496,24 @@ else is a transient. So there is no phi and none is needed: a value produced on 
 is a place each path writes, a conditional expression writes its result into a place from each arm,
 and a loop-carried variable is a place the body updates. A parameter is a declared local whose first
 write is the incoming argument: the argument arrives as a transient, and before the body's first
-statement it is put in the parameter's storage -- a cell where MIR states one, a slot of the frame
-otherwise -- whether or not the body ever writes it or takes its address. Recovering a register
-where the address is never truly needed is a target-side derivation, not a property LIR must
-establish: LIR states the storage topology, it does not minimize it.
+statement it is put in the parameter's slot of the frame, whether or not the body ever writes it or
+takes its address. Recovering a register where the address is never truly needed is a target-side
+derivation, not a property LIR must establish: LIR states the storage topology, it does not minimize
+it.
+
+On every way control takes through a body, a local's bytes are in use wherever it is named, and a
+variable that is begun is begun once, ended once, and there on no way out of the body. No one
+instruction says so of itself, so the unit's verification follows the control flow for it, where a
+run asks for every check rather than in every build, as rustc's MIR lint does for `StorageLive` and
+`StorageDead`. Blocks nest, so the variables there where ways meet are the same on each of them,
+which the check holds too.
 
 The current execution backend realizes the statements of when a coroutine's slot is in use as
 `llvm.lifetime.start` and `llvm.lifetime.end` at every optimization level, as clang does for a
 coroutine. LLVM's coroutine split asks of every slot whether it is in use across a suspension, and
 without those statements answers from every pair of the slot's uses, which costs the square of a
-long body. Storage no way out ends -- the body's variables, the slot a landing keeps what is
-unwinding in -- has a start and no end.
+long body. Storage no way out ends -- the slot a landing keeps what is unwinding in -- has a start
+and no end.
 
 A closure lowers to a value of its declaration, built from its captures by an instruction of its
 own; its one body is entered with a borrow of that value, or its box, as `self`, by its kind -- a

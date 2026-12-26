@@ -127,7 +127,7 @@ auto RootOf(const ConstraintWriter& w, hir::ExprId id) -> Root {
 
 // What one select alone settles of whether the part lies in a variable of the
 // problem: a property of an object is storage of its own, whatever handle
-// reaches it; a slice is several elements (LRM 7.4.6); an element or a member
+// reaches it; a slice is several elements (LRM 7.4.5); an element or a member
 // of a value whose parts cannot be random lies in none; any other select
 // leaves it to the selects further in.
 enum class SelectSettles : std::uint8_t {
@@ -540,11 +540,9 @@ auto ReferenceBound(const ConstraintWriter& w, const AccessPath& at)
   const mir::TypeId value_type = PathValueType(w.Unit(), w.Block().Body(), at);
   const mir::TypeId reference_type =
       *ParamTypeOf(w.Unit(), value_type, hir::ParamDirection::kRef);
-  const mir::LocalId reference = w.Bind(
-      reference_type,
-      AtType(
-          w.Unit(), w.Block(), PathReference(w.Unit(), w.Block(), at),
-          reference_type));
+  const mir::LocalId reference = w.Bind(AtType(
+      w.Unit(), w.Block(), PathReference(w.Unit(), w.Block(), at),
+      reference_type));
   return NamedReference{
       .local = reference, .reference_type = reference_type, .type = value_type};
 }
@@ -646,11 +644,18 @@ auto ReferenceTo(const ConstraintWriter& w, const VariablePlace& place)
 
 auto DeclaredVariableOf(const AccessPath& at) -> AccessPath {
   AccessPath declared{.owner = at.owner, .descent = {}};
-  for (const DescentStep& step : at.descent) {
-    if (!std::holds_alternative<StepToComponent>(step.to)) {
+  for (const StorageStep& step : at.descent.ToStorage()) {
+    const bool declares_its_part = std::visit(
+        Overloaded{
+            [](const StepToComponent&) { return true; },
+            [](const StepToElement&) { return false; },
+            [](const StepToAssocElement&) { return false; },
+            [](const StepToTaggedMember&) { return false; }},
+        step.to);
+    if (!declares_its_part) {
       break;
     }
-    declared.descent.Append(step);
+    declared.descent.Append(AsDescentStep(step));
   }
   return declared;
 }

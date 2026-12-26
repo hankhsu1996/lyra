@@ -7,7 +7,7 @@
 // the vector, which a process waiting on the vector sees, whether the write is
 // blocking, nonblocking or continuous (LRM 9.4.2, 10.3.2). A slice of an
 // unpacked array taking every element is the array in the same way (LRM
-// 7.4.6). A select one bit short of the whole names only the bits it names.
+// 7.4.5). A select one bit short of the whole names only the bits it names.
 module Flop #(parameter int W = 8) (
     input logic clk,
     input logic [W-1:0] din,

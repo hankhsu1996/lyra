@@ -9,8 +9,8 @@
 
 namespace lyra::hir {
 
-// One endpoint pair of a window into a published member, in the form the
-// declaration wrote it (LRM 11.5.1). Which endpoint is the physically low one
+// The bounds of a slice of a published member, in the form the declaration
+// wrote them (LRM 11.5.1). Which endpoint is the physically low one
 // follows from the orientation the member's own type carries, so the written
 // form is what crosses and the coordinate resolves against that orientation
 // where the member is reached.
@@ -47,7 +47,7 @@ struct PublishedElementSelector {
   auto operator==(const PublishedElementSelector&) const -> bool = default;
 };
 
-// One fixed-width window into a value (LRM 7.4.6, 11.5.1).
+// A slice of a value, of a width its type fixes (LRM 7.4.5, 11.5.1).
 struct PublishedSliceSelector {
   PublishedRange range;
   TypeId projected_type;

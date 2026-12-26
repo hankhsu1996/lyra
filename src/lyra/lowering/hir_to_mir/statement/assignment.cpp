@@ -2,7 +2,6 @@
 
 #include <expected>
 #include <optional>
-#include <string>
 #include <utility>
 #include <variant>
 
@@ -56,14 +55,8 @@ auto YieldsNoValue(const UnitLowerer& unit_lowerer, hir::TypeId type) -> bool {
 // 20.17.1). Nullopt for every family that lowers as an ordinary expression.
 // Exhaustive over the semantic families, so a new one forces a decision about
 // whether it has a statement form.
-//
-// The label is borrowed rather than taken: this may decline, and a caller that
-// had handed its label over would carry on with an emptied one and silently
-// drop the name a `disable` resolves against (LRM 9.6.2). Only the paths that
-// commit to a statement copy it.
 auto LowerSystemSubroutineCallStmtForm(
-    ProcessLowerer& process, WalkFrame frame,
-    const std::optional<std::string>& label, const hir::CallExpr& call,
+    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
     const hir::SystemSubroutineRef& ref, hir::TypeId call_type)
     -> std::optional<diag::Result<mir::Stmt>> {
   const bool called_as_a_task = YieldsNoValue(process.Owner(), call_type);
@@ -79,7 +72,7 @@ auto LowerSystemSubroutineCallStmtForm(
             // The statement form writes into the call's own output variable
             // (`$sformat` / `$swrite`) or discards the text (`$sformatf`).
             return LowerSFormatSystemSubroutineCallStmt(
-                process, frame, label, call, sformat);
+                process, frame, call, sformat);
           },
           [](const support::PrintSystemSubroutineInfo&)
               -> std::optional<diag::Result<mir::Stmt>> {
@@ -129,13 +122,12 @@ auto LowerSystemSubroutineCallStmtForm(
               -> std::optional<diag::Result<mir::Stmt>> {
             if (!called_as_a_task) return std::nullopt;
             return LowerHostCommandSystemSubroutineCallStmt(
-                process, frame, label, call);
+                process, frame, call);
           },
           [&](const support::StacktraceSystemSubroutineInfo&)
               -> std::optional<diag::Result<mir::Stmt>> {
             if (!called_as_a_task) return std::nullopt;
-            return LowerStacktraceSystemSubroutineCallStmt(
-                process, frame, label);
+            return LowerStacktraceSystemSubroutineCallStmt(process, frame);
           },
           [](const support::RandomSystemSubroutineInfo&)
               -> std::optional<diag::Result<mir::Stmt>> {
@@ -174,13 +166,13 @@ auto LowerSystemSubroutineCallStmtForm(
               -> std::optional<diag::Result<mir::Stmt>> {
             // A task of LRM 20.11: its only form is a statement.
             return LowerAssertionControlSystemSubroutineCallStmt(
-                process, frame, label, call, control);
+                process, frame, call, control);
           },
           [&](const support::MemFileSystemSubroutineInfo& mem_file)
               -> std::optional<diag::Result<mir::Stmt>> {
             // A void task (LRM 21.4 / 21.5): its only form is a statement.
             return LowerMemFileSystemSubroutineCallStmt(
-                process, frame, label, call, mem_file);
+                process, frame, call, mem_file);
           },
       },
       desc.semantic);
@@ -201,8 +193,8 @@ auto CallsSystemTask(const UnitLowerer& unit_lowerer, const hir::Expr& expr)
 }  // namespace
 
 auto LowerExprStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ExprStmt& e) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::ExprStmt& e)
+    -> diag::Result<mir::Stmt> {
   const hir::ProceduralBody& hir_proc = process.HirBody();
   mir::Builder block = frame.Builder();
   const hir::Expr& inner = hir_proc.exprs.Get(e.expr);
@@ -215,8 +207,8 @@ auto LowerExprStmt(
           std::get_if<hir::StaticMemberAccessExpr>(&inner.data)) {
     BlockBuilder steps(frame);
     const auto append = [&](hir::ExprId part) -> diag::Result<void> {
-      auto stmt = LowerExprStmt(
-          process, steps.Frame(), std::nullopt, hir::ExprStmt{.expr = part});
+      auto stmt =
+          LowerExprStmt(process, steps.Frame(), hir::ExprStmt{.expr = part});
       if (!stmt) return std::unexpected(std::move(stmt.error()));
       steps.Body().AppendStmt(*std::move(stmt));
       return {};
@@ -229,9 +221,7 @@ auto LowerExprStmt(
     if (auto member = append(access->member); !member) {
       return std::unexpected(std::move(member.error()));
     }
-    mir::Stmt stmt = steps.BuildStatement();
-    stmt.label = std::move(label);
-    return stmt;
+    return steps.BuildStatement();
   }
 
   // A constant function call ignores every system task call within it (LRM
@@ -240,7 +230,7 @@ auto LowerExprStmt(
   // instance that reached one.
   if (frame.IsImmediateFunctionContext() &&
       CallsSystemTask(process.Owner(), inner)) {
-    return mir::Stmt{.label = std::move(label), .data = mir::EmptyStmt{}};
+    return mir::Stmt{.data = mir::EmptyStmt{}};
   }
 
   // The task form of a dynamic cast has no answer to discard; what it does
@@ -248,10 +238,7 @@ auto LowerExprStmt(
   // it is a statement of its own.
   if (const auto* cast = std::get_if<hir::DynamicCastExpr>(&inner.data);
       cast != nullptr && YieldsNoValue(process.Owner(), inner.type)) {
-    auto stmt = LowerHirDynamicCastStmt(process, frame, *cast);
-    if (!stmt) return std::unexpected(std::move(stmt.error()));
-    stmt->label = std::move(label);
-    return *std::move(stmt);
+    return LowerHirDynamicCastStmt(process, frame, *cast);
   }
 
   // An assignment statement to a join of lvalues (LRM A.8.5) is a block of its
@@ -262,9 +249,7 @@ auto LowerExprStmt(
       BlockBuilder steps(frame);
       auto stored = AssignToJoin(process, steps.Frame(), *assign, lhs);
       if (!stored) return std::unexpected(std::move(stored.error()));
-      mir::Stmt stmt = steps.BuildStatement();
-      stmt.label = std::move(label);
-      return stmt;
+      return steps.BuildStatement();
     }
   }
 
@@ -277,19 +262,19 @@ auto LowerExprStmt(
     if (const auto* sys_ref =
             std::get_if<hir::SystemSubroutineRef>(&call->callee)) {
       if (auto stmt = LowerSystemSubroutineCallStmtForm(
-              process, frame, label, *call, *sys_ref, inner.type)) {
+              process, frame, *call, *sys_ref, inner.type)) {
         return *std::move(stmt);
       }
     }
     if (const auto* import_ref =
             std::get_if<hir::ForeignImportRef>(&call->callee)) {
       if (auto stmt = LowerForeignImportCallStmtForm(
-              process, frame, label, *call, *import_ref)) {
+              process, frame, *call, *import_ref)) {
         return *std::move(stmt);
       }
     }
-    if (auto stmt = LowerSubroutineCallStmtForm(
-            process, frame, label, *call, inner_type)) {
+    if (auto stmt =
+            LowerSubroutineCallStmtForm(process, frame, *call, inner_type)) {
       return *std::move(stmt);
     }
     auto call_or = process.LowerExpr(inner, frame);
@@ -300,18 +285,13 @@ auto LowerExprStmt(
     // execution, awaited (LRM 13.3); a wait, stopped at (LRM 9.7 `await`); or
     // a value nothing reads.
     const mir::CompilationUnit& unit = process.Owner().Unit();
-    mir::Stmt stmt = [&] {
-      if (unit.types.Get(call_type).Is<mir::CoroutineType>()) {
-        return BuildAwaitStmt(process.Owner(), block, call_id);
-      }
-      if (unit.types.Get(call_type).IsAWait()) {
-        return BuildStopStmt(process.Owner(), frame, call_id);
-      }
-      return mir::Stmt{
-          .label = std::nullopt, .data = mir::ExprStmt{.expr = call_id}};
-    }();
-    stmt.label = std::move(label);
-    return stmt;
+    if (unit.types.Get(call_type).Is<mir::CoroutineType>()) {
+      return BuildAwaitStmt(process.Owner(), block, call_id);
+    }
+    if (unit.types.Get(call_type).IsAWait()) {
+      return BuildStopStmt(process.Owner(), frame, call_id);
+    }
+    return mir::Stmt{.data = mir::ExprStmt{.expr = call_id}};
   }
   // The expression is an evaluation of its own, so what its lowering stages to
   // carry it out -- an object read and then written, a value a deferred update
@@ -330,12 +310,9 @@ auto LowerExprStmt(
   const mir::ExprId value = evaluation.Body().Add(*std::move(expr_or));
   if (!evaluation.Body().Body().root_stmts.empty()) {
     evaluation.Body().AppendStmt(mir::ExprStmt{.expr = value});
-    mir::Stmt stmt = evaluation.BuildStatement();
-    stmt.label = std::move(label);
-    return stmt;
+    return evaluation.BuildStatement();
   }
   return mir::Stmt{
-      .label = std::move(label),
       .data = mir::ExprStmt{.expr = block.Add(evaluation.Build(value))}};
 }
 

@@ -28,7 +28,6 @@
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/callable_bounds.hpp"
-#include "lyra/support/library_decl.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -121,7 +120,6 @@ auto ClosureBuilder::Finish(mir::TypeId result_type) -> mir::Expr {
     mir::Block& root = invoke_.Body();
     const mir::StmtId declared = root.stmts.Add(
         mir::Stmt{
-            .label = std::nullopt,
             .data = mir::LocalDeclStmt{
                 .target = held, .init = body.Read(captured)}});
     root.root_stmts.insert(root.root_stmts.begin(), declared);
@@ -145,7 +143,6 @@ auto ClosureBuilder::Finish(mir::TypeId result_type) -> mir::Expr {
     mir::Block& root = invoke_.Body();
     const mir::StmtId declared = root.stmts.Add(
         mir::Stmt{
-            .label = std::nullopt,
             .data = mir::LocalDeclStmt{.target = held, .init = positions}});
     root.root_stmts.insert(root.root_stmts.begin(), declared);
     invoke_.supplied_positions = held;
@@ -178,15 +175,10 @@ auto ClosureBuilder::BuildCallOnce() -> mir::Expr {
   Body().AppendStmt(mir::ReturnStmt{.value = std::nullopt});
   const mir::TypeId result_type = unit_->builtins.coroutine_void;
   const mir::ExprId box = BuildClosureBox(*unit_, outer_, Finish(result_type));
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target = mir::CallableTarget{.callable = *body_},
-                      .receiver = box},
-              .arguments = {}},
-      .type = result_type};
+  return mir::MakeCallExpr(
+      mir::Direct{
+          .target = mir::CallableTarget{.callable = *body_}, .receiver = box},
+      {}, result_type);
 }
 
 auto BuildKeptClosure(

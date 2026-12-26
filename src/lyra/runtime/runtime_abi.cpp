@@ -3383,20 +3383,20 @@ void lyra_rt_assertion_control_describe(
 }
 
 void lyra_rt_assertion_control_register_in(
-    void* control, void* effects, void* scope) {
+    void* control, void* runtime, void* scope) {
   static_cast<AssertionControl*>(control)->RegisterIn(
-      *static_cast<RuntimeEffects*>(effects), static_cast<Scope*>(scope));
+      *static_cast<RuntimeEffects*>(runtime), static_cast<Scope*>(scope));
 }
 
-void lyra_rt_assertion_control_register(void* control, void* effects) {
+void lyra_rt_assertion_control_register(void* control, void* runtime) {
   static_cast<AssertionControl*>(control)->Register(
-      *static_cast<RuntimeEffects*>(effects));
+      *static_cast<RuntimeEffects*>(runtime));
 }
 
 void lyra_rt_assertion_control_register_within(
-    void* control, void* effects, const void* block) {
+    void* control, void* runtime, const void* block) {
   static_cast<AssertionControl*>(control)->RegisterWithin(
-      *static_cast<RuntimeEffects*>(effects),
+      *static_cast<RuntimeEffects*>(runtime),
       static_cast<const CancellationTarget*>(block));
 }
 
@@ -3904,10 +3904,10 @@ void lyra_rt_leave_target(void* runtime, void* target) noexcept {
       static_cast<CancellationTarget*>(target));
 }
 
-void lyra_rt_disable(void* target, void* runtime) {
+void lyra_rt_disable(void* runtime, void* target) {
   Disable(
-      static_cast<CancellationTarget*>(target),
-      *static_cast<RuntimeEffects*>(runtime));
+      *static_cast<RuntimeEffects*>(runtime),
+      static_cast<CancellationTarget*>(target));
 }
 
 auto lyra_rt_region_lands_effect(
@@ -6026,12 +6026,6 @@ void lyra_rt_unmanagedref_cell_arm_sampling(void* cell) {
 auto lyra_rt_unmanagedref_cell_sampled_get(void* cell, const void* location)
     -> const void* {
   return &VariableAt<UnmanagedRef>(cell).SampledGet(SourceLocationAt(location));
-}
-
-// A handle referring to nothing (LRM 8.4), a value of the domain like any
-// other.
-auto lyra_rt_managedref_default(void* out) -> void* {
-  return Emplace(out, ObjectRef{});
 }
 
 // Comparing two handles asks which object each names (LRM 11.4.5). The clause

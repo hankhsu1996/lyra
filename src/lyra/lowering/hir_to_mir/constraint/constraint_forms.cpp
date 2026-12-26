@@ -3,7 +3,6 @@
 #include <functional>
 #include <optional>
 #include <span>
-#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -86,7 +85,6 @@ auto GuardWithin(
   const mir::ExprId truth =
       ConstraintLowerer(w).DomainAt(w.Frame()).Condition(condition).term;
   return w.Bind(
-      w.Unit().builtins.machine_int64,
       guard.has_value()
           ? w.Term(
                 BuiltinFn::kConstraintLogicalAnd, {w.ReadTerm(*guard), truth})
@@ -153,8 +151,7 @@ auto LowerForeachLoopsInto(
   const PartStatement each =
       [&](const ConstraintWriter& at) -> diag::Result<void> {
     auto loops = LowerForeachLoops(
-        at.Lowerer(), at.Frame(), std::nullopt, foreach.array,
-        foreach.loop_vars,
+        at.Lowerer(), at.Frame(), foreach.array, foreach.loop_vars,
         [&](const WalkFrame& in, BreakTarget&) -> diag::Result<mir::Block> {
           mir::Block pass;
           if (auto r = LowerConstraintInto(
@@ -218,9 +215,8 @@ auto LowerForeachThroughEntryInto(
     return WithBound(
         at, entry.index.expr, *key,
         [&](const ConstraintWriter& keyed) -> diag::Result<void> {
-          const mir::LocalId absent = keyed.Bind(
-              MirTypeOf(keyed, entry.select),
-              AbsentElement(keyed, entry, *from));
+          const mir::LocalId absent =
+              keyed.Bind(AbsentElement(keyed, entry, *from));
           auto held = HoldsBoundPosition(keyed, entry, *from);
           if (!held) return std::unexpected(std::move(held.error()));
           return WithEntryOrAbsent(
@@ -297,7 +293,6 @@ auto LowerForeachInto(
     return WhereKnown(
         at, *index_term,
         [&](const ConstraintWriter& known) -> diag::Result<void> {
-          const mir::TypeId term_type = known.Unit().builtins.machine_int64;
           // The array one pass reaches, iterated under the condition the local
           // `taken` holds, while which the index reads as `position` does.
           const auto iterate = [&](const ConstraintWriter& in,
@@ -335,24 +330,20 @@ auto LowerForeachInto(
                 [&](const ConstraintWriter& in) -> diag::Result<void> {
                   auto here = TermOf(in, index);
                   if (!here) return std::unexpected(std::move(here.error()));
-                  const mir::LocalId position = in.Bind(term_type, *here);
-                  return iterate(
-                      in, in.Bind(term_type, takes(in, position)), position);
+                  const mir::LocalId position = in.Bind(*here);
+                  return iterate(in, in.Bind(takes(in, position)), position);
                 });
           }
           // Whether the answer takes none of the keys visited so far, which is
           // what the pass for a key not held is stated under; the index is then
           // no one key, and reads as itself.
-          const mir::LocalId none =
-              known.Bind(term_type, NumberTermOfWidth(known, 1, 1));
+          const mir::LocalId none = known.Bind(NumberTermOfWidth(known, 1, 1));
           return AtEachEntryAndAbsent(
               known, *element, *from,
               [&](const ConstraintWriter& in,
                   mir::LocalId held) -> diag::Result<void> {
-                const mir::LocalId taken =
-                    in.Bind(term_type, in.ReadTerm(none));
-                const mir::LocalId position =
-                    in.Bind(term_type, in.ReadTerm(*index_term));
+                const mir::LocalId taken = in.Bind(in.ReadTerm(none));
+                const mir::LocalId position = in.Bind(in.ReadTerm(*index_term));
                 auto entry = WhereHolds(
                     in,
                     in.Block().ReadLocal(held, in.Unit().builtins.machine_bool),
@@ -440,8 +431,7 @@ auto LowerConstraintInto(
             }
             auto term = ConditionTerm(w, c.condition);
             if (!term) return std::unexpected(std::move(term.error()));
-            const mir::LocalId held =
-                w.Bind(w.Unit().builtins.machine_int64, *term);
+            const mir::LocalId held = w.Bind(*term);
             std::vector<mir::LocalId> named;
             if (auto r = NamedDirectly(w, c.condition, named); !r) return r;
             w.Effect(
@@ -455,11 +445,9 @@ auto LowerConstraintInto(
           [&](const hir::DistConstraint& c) -> diag::Result<void> {
             auto subject = TermOf(w, c.subject);
             if (!subject) return std::unexpected(std::move(subject.error()));
-            const mir::LocalId distribution = w.Bind(
-                w.Unit().builtins.machine_int64,
-                w.Term(
-                    BuiltinFn::kConstraintDistribution,
-                    {*subject, w.Bool(IsSigned(w, c.subject))}));
+            const mir::LocalId distribution = w.Bind(w.Term(
+                BuiltinFn::kConstraintDistribution,
+                {*subject, w.Bool(IsSigned(w, c.subject))}));
             const auto weight_of = [&](std::optional<hir::ExprId> weight)
                 -> diag::Result<mir::ExprId> {
               return weight.has_value()
@@ -525,8 +513,7 @@ auto LowerConstraintInto(
                 ExpressionPredicate(lowerer, c.predicate);
             auto term = predicate.evaluate(w.Frame());
             if (!term) return std::unexpected(std::move(term.error()));
-            const mir::LocalId held =
-                w.Bind(w.Unit().builtins.machine_int64, *term);
+            const mir::LocalId held = w.Bind(*term);
             if (auto r = LowerGuardedInto(
                     w, c.then_body,
                     GuardWithin(
@@ -552,9 +539,8 @@ auto LowerConstraintInto(
           // LRM 18.5.4: an array stands for each of its elements, which
           // only the running program counts.
           [&](const hir::UniquenessConstraint& c) -> diag::Result<void> {
-            const mir::LocalId set = w.Bind(
-                w.Unit().builtins.machine_int64,
-                w.Term(BuiltinFn::kConstraintUniqueSet, {}));
+            const mir::LocalId set =
+                w.Bind(w.Term(BuiltinFn::kConstraintUniqueSet, {}));
             // A member is one where `present` holds.
             const auto member = [&](const ConstraintWriter& at,
                                     mir::ExprId term, mir::ExprId present) {
@@ -644,18 +630,16 @@ auto LowerConstraintInto(
                 auto read = PositionReadNow(at, *element, *array);
                 if (!read) return std::unexpected(std::move(read.error()));
                 const mir::TypeId position_type = at.Block().Get(*read).type;
-                const mir::LocalId position = at.Bind(position_type, *read);
+                const mir::LocalId position = at.Bind(*read);
                 const PartStatement held = [&](const ConstraintWriter& in) {
                   return walk_where(in, present);
                 };
                 // Both of `present` and `also`, bound for what reads it.
                 const auto present_and = [&](const ConstraintWriter& in,
                                              mir::ExprId also) {
-                  return in.Bind(
-                      in.Unit().builtins.machine_int64,
-                      in.Term(
-                          BuiltinFn::kConstraintLogicalAnd,
-                          {in.ReadTerm(present), also}));
+                  return in.Bind(in.Term(
+                      BuiltinFn::kConstraintLogicalAnd,
+                      {in.ReadTerm(present), also}));
                 };
                 // An array at a position of an array whose size is open is
                 // the answer's own where the answer's size holds that
@@ -674,9 +658,8 @@ auto LowerConstraintInto(
                             if (!count) {
                               return std::unexpected(std::move(count.error()));
                             }
-                            const mir::LocalId holds = x.Bind(
-                                x.Unit().builtins.machine_int64,
-                                HoldsTerm(x, sized, *count));
+                            const mir::LocalId holds =
+                                x.Bind(HoldsTerm(x, sized, *count));
                             if (auto r = walk_where(
                                     x, present_and(x, x.ReadTerm(holds)));
                                 !r) {
@@ -725,10 +708,7 @@ auto LowerConstraintInto(
                     });
               };
               const PartStatement walk = [&](const ConstraintWriter& at) {
-                return walk_where(
-                    at, at.Bind(
-                            at.Unit().builtins.machine_int64,
-                            NumberTermOfWidth(at, 1, 1)));
+                return walk_where(at, at.Bind(NumberTermOfWidth(at, 1, 1)));
               };
               if (auto r = WhereNamed(
                       w, item, *element_width, walk, stand_in, stand_in);
@@ -824,8 +804,7 @@ auto LowerConstraintInto(
 
 auto LowerConstraintStmt(
     ProcessLowerer& lowerer, const WalkFrame& frame,
-    std::optional<std::string> label, const hir::ConstraintStmt& stmt)
-    -> diag::Result<mir::Stmt> {
+    const hir::ConstraintStmt& stmt) -> diag::Result<mir::Stmt> {
   mir::Block body;
   if (auto r = LowerConstraintInto(
           ConstraintWriter(lowerer, frame.WithBlock(&body)), stmt.constraints,
@@ -834,8 +813,7 @@ auto LowerConstraintStmt(
     return std::unexpected(std::move(r.error()));
   }
   const mir::BlockId scope = frame.Builder().AddScope(std::move(body));
-  return mir::Stmt{
-      .label = std::move(label), .data = mir::BlockStmt{.scope = scope}};
+  return mir::Stmt{.data = mir::BlockStmt{.scope = scope}};
 }
 
 }  // namespace lyra::lowering::hir_to_mir

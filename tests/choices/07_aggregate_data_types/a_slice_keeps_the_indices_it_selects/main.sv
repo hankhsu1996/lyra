@@ -1,4 +1,4 @@
-// A slice of an unpacked array is an unpacked array (LRM 7.4.6), and an array
+// A slice of an unpacked array is an unpacked array (LRM 7.4.5), and an array
 // method's index locators and `item.index` answer an element's actual index
 // (LRM 7.12.1, 7.12.4). The standard fixes how many elements a slice has and
 // not which range indexes them, nor which of two ranges a conditional operator

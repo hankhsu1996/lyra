@@ -1,4 +1,6 @@
+#include <cstddef>
 #include <cstdint>
+#include <format>
 #include <gtest/gtest.h>
 #include <optional>
 #include <set>
@@ -7,6 +9,7 @@
 #include <tuple>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/lir/compilation_unit.hpp"
@@ -34,13 +37,12 @@ namespace {
 void AppendCall(
     const mir::CompilationUnit& unit, mir::Builder block,
     support::BuiltinFn callee) {
-  const mir::ExprId call = block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Direct{.target = callee}, .arguments = {}},
-          .type = unit.builtins.void_type});
-  block.AppendStmt(mir::ExprStmt{.expr = call});
+  block.AppendStmt(
+      mir::ExprStmt{
+          .expr = block.Add(
+              mir::MakeRuntimeCall(
+                  unit, block, mir::Direct{.target = callee}, {},
+                  unit.builtins.void_type))});
 }
 
 // A namespace unit whose one named body holds `extents` extents one after
@@ -122,12 +124,8 @@ auto UnitHoldingAnIntAcrossACall() -> mir::CompilationUnit {
   mir::Builder body(code.Body(), source::SpanId{});
   const auto call_h = [&]() {
     return body.Add(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee = mir::Direct{.target = mir::CallableTarget{h}},
-                    .arguments = {}},
-            .type = int_type});
+        mir::MakeCallExpr(
+            mir::Direct{.target = mir::CallableTarget{h}}, {}, int_type));
   };
   body.AppendStmt(mir::LocalDeclStmt{.target = held, .init = call_h()});
   body.AppendStmt(mir::ExprStmt{.expr = call_h()});
@@ -163,6 +161,59 @@ auto UnitWithRegions(int regions) -> mir::CompilationUnit {
   }
   AddNamedBody(unit, "g", std::move(code));
   return unit;
+}
+
+// A namespace unit whose one named body holds two scopes one after another,
+// each declaring a variable a process may wait on and making a call that can
+// depart while the variable is there.
+auto UnitWithAVariableInEachOfTwoScopes() -> mir::CompilationUnit {
+  mir::CompilationUnit unit = NamespaceUnit();
+  const mir::TypeId cell = mir::LibraryTypeOf(
+      unit.types, support::LibraryDecl::kCell, unit.builtins.int_type);
+  mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
+  code.result_type = unit.builtins.void_type;
+  for (int i = 0; i < 2; ++i) {
+    const mir::LocalId variable = code.locals.Add(mir::LocalDecl{.type = cell});
+    mir::Block scope;
+    mir::Builder within(scope, source::SpanId{});
+    within.AppendStmt(
+        mir::LocalDeclStmt{.target = variable, .init = std::nullopt});
+    AppendCall(unit, within, support::BuiltinFn::kDisable);
+    mir::Builder body(code.Body(), source::SpanId{});
+    body.AppendStmt(mir::BlockStmt{.scope = body.AddScope(std::move(scope))});
+  }
+  AddNamedBody(unit, "h", std::move(code));
+  return unit;
+}
+
+// What the blocks of `function` reached by unwinding, or those reached
+// otherwise, state of its locals' storage, in order.
+auto StorageStatementsIn(const lir::Function& function, bool unwinding)
+    -> std::vector<std::string> {
+  std::vector<std::string> stated;
+  const auto record = [&](std::string_view what, const lir::Operand& of) {
+    if (const auto* local = std::get_if<lir::Use>(&of)) {
+      stated.push_back(std::format("{} %{}", what, local->value.value));
+    }
+  };
+  for (const lir::BasicBlock& block : function.blocks) {
+    if (block.is_cleanup != unwinding) {
+      continue;
+    }
+    for (const lir::Instr& instr : block.instrs) {
+      if (const auto* used = std::get_if<lir::StorageInstr>(&instr.data)) {
+        record(lir::StorageOpName(used->op), lir::Use{.value = used->of});
+      } else if (
+          const auto* begun =
+              std::get_if<lir::BeginStorageInstr>(&instr.data)) {
+        record("begin", begun->place.base);
+      } else if (
+          const auto* ended = std::get_if<lir::EndStorageInstr>(&instr.data)) {
+        record("end", ended->place.base);
+      }
+    }
+  }
+  return stated;
 }
 
 // Two calls that can depart, in one scope.
@@ -204,9 +255,11 @@ TEST(MirToLirCleanupTest, ACallOwingNothingNamesNoBlockToUnwindTo) {
     const std::optional<lir::CompilationUnit> lowered = Lowered(unit);
     ASSERT_TRUE(lowered.has_value());
     EXPECT_NO_THROW(lir::Verify(*lowered));
-    for (const lir::Function& function : lowered->functions) {
-      EXPECT_EQ(InvokesIn(function), 0) << function.name;
-      EXPECT_EQ(UnwindResumesIn(function), 0) << function.name;
+    for (const lir::FunctionId id : lowered->functions.Ids()) {
+      const lir::Function& function = lowered->functions.Get(id);
+      const std::string& name = lowered->functions.Declaration(id).name;
+      EXPECT_EQ(InvokesIn(function), 0) << name;
+      EXPECT_EQ(UnwindResumesIn(function), 0) << name;
     }
   }
 }
@@ -220,21 +273,22 @@ TEST(MirToLirCleanupTest, CallsThatOweTheSameShareACleanupBlock) {
   ASSERT_TRUE(lowered.has_value());
   EXPECT_NO_THROW(lir::Verify(*lowered));
   int calling = 0;
-  for (const lir::Function& function : lowered->functions) {
+  for (const lir::FunctionId id : lowered->functions.Ids()) {
+    const lir::Function& function = lowered->functions.Get(id);
+    const std::string& name = lowered->functions.Declaration(id).name;
     std::set<std::uint32_t> unwinds;
     for (const lir::BasicBlock& block : function.blocks) {
       if (const auto* call =
               std::get_if<lir::InvokeTerm>(&block.terminator.data)) {
         unwinds.insert(call->unwind.value);
-        EXPECT_TRUE(function.blocks[call->unwind.value].is_cleanup)
-            << function.name;
+        EXPECT_TRUE(function.blocks.Get(call->unwind).is_cleanup) << name;
       }
     }
     if (unwinds.empty()) {
       continue;
     }
     ++calling;
-    EXPECT_EQ(unwinds.size(), 1U) << function.name;
+    EXPECT_EQ(unwinds.size(), 1U) << name;
   }
   EXPECT_EQ(calling, 1);
 }
@@ -253,16 +307,61 @@ TEST(MirToLirCleanupTest, EveryWayOutByUnwindingResumesAtOneBlock) {
       ASSERT_TRUE(lowered.has_value());
       EXPECT_NO_THROW(lir::Verify(*lowered));
       int unwinding = 0;
-      for (const lir::Function& function : lowered->functions) {
+      for (const lir::FunctionId id : lowered->functions.Ids()) {
+        const lir::Function& function = lowered->functions.Get(id);
         if (InvokesIn(function) == 0) {
           continue;
         }
         ++unwinding;
-        EXPECT_EQ(UnwindResumesIn(function), 1) << function.name;
+        EXPECT_EQ(UnwindResumesIn(function), 1)
+            << lowered->functions.Declaration(id).name;
       }
       EXPECT_EQ(unwinding, 1);
     }
   }
+}
+
+// A variable a process may wait on is a local like any other: it has storage of
+// its own, in use from its declaration to the end of the scope declaring it
+// (LRM 6.21), as clang gives each local of a class type a slot it constructs
+// and destroys there. Unwinding out of the body ends the variable and says
+// nothing of its bytes, which end with the frame.
+TEST(MirToLirCleanupTest, AVariableHasStorageOfItsOwnInItsScope) {
+  const std::optional<lir::CompilationUnit> lowered =
+      Lowered(UnitWithAVariableInEachOfTwoScopes());
+  ASSERT_TRUE(lowered.has_value());
+  EXPECT_NO_THROW(lir::Verify(*lowered));
+  using Stated = std::vector<std::string>;
+  std::vector<std::pair<Stated, Stated>> stated;
+  for (const lir::Function& function : lowered->functions) {
+    if (InvokesIn(function) != 0) {
+      stated.emplace_back(
+          StorageStatementsIn(function, false),
+          StorageStatementsIn(function, true));
+    }
+  }
+  ASSERT_EQ(stated.size(), 1U);
+  const auto& [ordinary, unwinding] = stated.front();
+  ASSERT_EQ(ordinary.size(), 8U);
+  std::set<std::string> slots;
+  Stated ended;
+  for (const std::size_t from : {std::size_t{0}, std::size_t{4}}) {
+    const std::string slot = ordinary[from].substr(ordinary[from].find('%'));
+    slots.insert(slot);
+    ended.push_back("end " + slot);
+    EXPECT_EQ(
+        ordinary[from],
+        std::format(
+            "{} {}", lir::StorageOpName(lir::StorageInstr::Op::kLive), slot));
+    EXPECT_EQ(ordinary[from + 1], "begin " + slot);
+    EXPECT_EQ(ordinary[from + 2], "end " + slot);
+    EXPECT_EQ(
+        ordinary[from + 3],
+        std::format(
+            "{} {}", lir::StorageOpName(lir::StorageInstr::Op::kDead), slot));
+  }
+  EXPECT_EQ(slots.size(), 2U);
+  EXPECT_EQ(unwinding, ended);
 }
 
 // The lowering of `unit` refuses it, saying a cleanup is what holds the way out

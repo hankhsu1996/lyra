@@ -39,15 +39,11 @@ auto LowerRealConversionCall(
     if (!pattern) return std::unexpected(std::move(pattern.error()));
     const mir::ExprId bits =
         BuildToInt64Call(unit_lowerer.Unit(), block, *pattern);
-    return mir::Expr{
-        .data =
-            mir::CallExpr{
-                .callee =
-                    mir::Direct{
-                        .target = support::BuiltinFn::kFromBits,
-                        .type_arguments = {result_type}},
-                .arguments = {bits}},
-        .type = result_type};
+    return mir::MakeCallExpr(
+        mir::Direct{
+            .target = support::BuiltinFn::kFromBits,
+            .type_arguments = {result_type}},
+        {bits}, result_type);
   }
 
   // The other direction acts on the real it reads out of, and answers in a
@@ -57,13 +53,9 @@ auto LowerRealConversionCall(
   auto subject = lower(ObjectActedOn(b));
   if (!subject) return std::unexpected(std::move(subject.error()));
   const mir::ExprId read_out = block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{.target = b.method, .receiver = *subject},
-                  .arguments = {}},
-          .type = unit_lowerer.Unit().builtins.machine_int64});
+      mir::MakeCallExpr(
+          mir::Direct{.target = b.method, .receiver = *subject}, {},
+          unit_lowerer.Unit().builtins.machine_int64));
   return mir::MakeBuiltinCall(
       unit_lowerer.Unit(), block.Body(), support::BuiltinFn::kIntegralFromInt,
       std::nullopt, {read_out}, result_type);

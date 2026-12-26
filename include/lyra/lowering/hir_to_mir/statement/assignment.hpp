@@ -4,9 +4,6 @@
 // subroutine calls in statement position). Includes the copy-in/copy-out
 // desugar for user subroutines with output / inout arguments.
 
-#include <optional>
-#include <string>
-
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -16,7 +13,7 @@
 namespace lyra::lowering::hir_to_mir {
 
 auto LowerExprStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ExprStmt& e) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::ExprStmt& e)
+    -> diag::Result<mir::Stmt>;
 
 }  // namespace lyra::lowering::hir_to_mir

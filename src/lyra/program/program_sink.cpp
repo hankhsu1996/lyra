@@ -1146,7 +1146,6 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_unmanagedref_cell_arm_sampling);
   add("lyra_rt_unmanagedref_cell_sampled_get",
       &lyra_rt_unmanagedref_cell_sampled_get);
-  add("lyra_rt_managedref_default", &lyra_rt_managedref_default);
   add("lyra_rt_managedref_value_cell_store",
       &lyra_rt_managedref_value_cell_store);
   add("lyra_rt_managedref_value_cell_load",

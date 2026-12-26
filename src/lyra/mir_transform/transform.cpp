@@ -112,19 +112,6 @@ auto Timed(const Pass& pass, mir::CompilationUnit unit)
   return unit;
 }
 
-// Whether the unit is checked as lowered, after every optional rewrite and on
-// reaching each phase.
-auto VerifiesEachStep(VerifierKind verifier) -> bool {
-  switch (verifier) {
-    case VerifierKind::kEachStep:
-      return true;
-    case VerifierKind::kOutput:
-    case VerifierKind::kNone:
-      return false;
-  }
-  throw InternalError("mir_transform: unknown verifier kind");
-}
-
 // Which checks each verification makes: every check where the unit is checked
 // after each step, which is a run asking to find a defect, and otherwise what
 // every build checks.
@@ -190,6 +177,17 @@ void WalkPipeline(
 }
 
 }  // namespace
+
+auto VerifiesEachStep(VerifierKind verifier) -> bool {
+  switch (verifier) {
+    case VerifierKind::kEachStep:
+      return true;
+    case VerifierKind::kOutput:
+    case VerifierKind::kNone:
+      return false;
+  }
+  throw InternalError("mir_transform: unknown verifier kind");
+}
 
 auto TransformBody(
     const mir::CompilationUnit& unit, const mir::CodeSource& at,

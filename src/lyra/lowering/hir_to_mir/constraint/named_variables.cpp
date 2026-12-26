@@ -269,17 +269,14 @@ void HoistPrimaries(
     std::span<const mir::LocalId> reached, mir::LocalId otherwise,
     std::vector<mir::LocalId>& out) {
   for (const mir::LocalId primary : reached) {
-    out.push_back(
-        w.Bind(w.Unit().builtins.machine_int64, w.ReadTerm(otherwise)));
+    out.push_back(w.Bind(w.ReadTerm(otherwise)));
     at.AssignTerm(out.back(), at.ReadTerm(primary));
   }
 }
 
 // A primary that names no part, held in a local.
 auto BindNoPart(const ConstraintWriter& w) -> mir::LocalId {
-  return w.Bind(
-      w.Unit().builtins.machine_int64,
-      w.Term(BuiltinFn::kConstraintPrimaryNoPart, {}));
+  return w.Bind(w.Term(BuiltinFn::kConstraintPrimaryNoPart, {}));
 }
 
 // Each part `id` stands for where `w` is, made one the primary `placed` may
@@ -350,7 +347,6 @@ auto PrimariesThroughElement(
   if (!array) return std::unexpected(std::move(array.error()));
   // A value no variable is holds no part a primary names.
   const mir::LocalId none = w.Bind(
-      w.Unit().builtins.machine_int64,
       std::visit(
           Overloaded{
               [&](const VariablePlace& variable) {
@@ -421,7 +417,7 @@ auto PrimariesThroughBits(
   auto position = TermOf(w, bits.index.expr);
   if (!position) return std::unexpected(std::move(position.error()));
   return PrimariesByChoice(
-      w, bits.index.expr, w.Bind(w.Unit().builtins.machine_int64, *position),
+      w, bits.index.expr, w.Bind(*position),
       [&](const ConstraintWriter& at, mir::LocalId placed) {
         return MayBeEachPartOf(at, placed, bits.from, cannot);
       },
@@ -454,16 +450,10 @@ auto PrimariesReached(
     return ReferenceBound(w, at).Reference(w.Block());
   };
   const auto add = [&](BuiltinFn fn, std::vector<mir::ExprId> operands) {
-    out.push_back(
-        w.Bind(unit.builtins.machine_int64, w.Term(fn, std::move(operands))));
+    out.push_back(w.Bind(w.Term(fn, std::move(operands))));
   };
   const auto every_part = [&](const AccessPath& at) {
     add(BuiltinFn::kConstraintPrimaryEveryPart, {bind(DeclaredVariableOf(at))});
-  };
-  // A member of a tagged union lies under the union's tag, not in storage of
-  // its own, so no reference names it (LRM 7.3.2, 13.5.2).
-  const auto lent = [](const AccessPath& storage) {
-    return LendableSteps(storage) == storage.descent.size();
   };
   const auto array_part = [&](const StorageNamed& array, BuiltinFn part) {
     add(part, {bind(DeclaredVariableOf(array.settled)), bind(array.settled)});
@@ -471,7 +461,7 @@ auto PrimariesReached(
   if (const std::optional<hir::ExprId> array = SizedArray(w, id)) {
     auto named = NameStorage(w, *array);
     if (!named) return std::unexpected(std::move(named.error()));
-    if (!lent(named->storage)) {
+    if (!MayBeLent(named->storage)) {
       every_part(named->settled);
       return {};
     }
@@ -480,7 +470,7 @@ auto PrimariesReached(
   }
   auto named = NameStorage(w, id);
   if (!named) return std::unexpected(std::move(named.error()));
-  if (lent(named->storage) &&
+  if (MayBeLent(named->storage) &&
       IsDynamicArrayOrQueueOfNumbers(w, HirExpr(w, id).type)) {
     array_part(*named, BuiltinFn::kConstraintPrimarySize);
     array_part(*named, BuiltinFn::kConstraintPrimaryElements);
@@ -496,7 +486,7 @@ auto PrimariesReached(
   const mir::Type& stored =
       unit.types.Get(PathValueType(unit, w.Block().Body(), named->storage));
   const bool numbered = !named->bits.has_value() || named->bits->has_value();
-  if (!stored.IsIntegral() || !numbered || !lent(named->storage)) {
+  if (!stored.IsIntegral() || !numbered || !MayBeLent(named->storage)) {
     every_part(named->settled);
     return {};
   }
@@ -537,7 +527,7 @@ auto NameStorage(const ConstraintWriter& w, hir::ExprId id)
   AccessPath settled = NamedIn(w.Unit(), PathOf(*place), w.Block());
   AccessPath storage = StorageOf(settled);
   std::optional<std::expected<PositionsOfPart, UnnumberedPart>> bits;
-  if (!settled.descent.WithinValue().empty()) {
+  if (settled.descent.WithinValue().has_value()) {
     bits = PositionsWithinStorage(w.Unit(), w.Frame(), settled);
   }
   return StorageNamed{

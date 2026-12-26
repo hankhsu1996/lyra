@@ -244,10 +244,9 @@ struct AdmitsVariable : std::bool_constant<
                             !std::is_same_v<T, value::AnyValue> &&
                             !std::is_same_v<T, value::BitVec>> {};
 
-// A local of a body -- held inline, in a cell, or among the body's variables --
-// may be of every value class a variable may, and a run of bits
-// besides, which a streaming operator keeps in a local while it packs or
-// unpacks one (LRM 11.4.14).
+// A local of a body, held as its value or in a cell, may be of every value
+// class a variable may, and a run of bits besides, which a streaming operator
+// keeps in a local while it packs or unpacks one (LRM 11.4.14).
 template <typename T>
 struct AdmitsLocal
     : std::bool_constant<

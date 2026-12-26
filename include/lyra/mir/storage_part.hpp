@@ -14,17 +14,12 @@
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
-#include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::mir {
 
-// How a call names the part it reaches, and nothing for a call that reaches
-// none. The entry's own declaration says, so reading and writing one part
-// answer alike.
-auto SelectionOf(const CallExpr& call) -> std::optional<support::PartSelection>;
-
 // Whether a call names a library entry answering with a reference into the
-// storage it is taken on, whose dereference is part of that storage.
+// storage it is taken on, whose dereference is part of that storage: the
+// element its arguments are the coordinates of.
 auto AnswersReferenceIntoReceiver(const CallExpr& call) -> bool;
 
 // Whether a call names a library entry answering with a reference through

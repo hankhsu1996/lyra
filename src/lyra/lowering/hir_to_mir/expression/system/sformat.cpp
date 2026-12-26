@@ -3,8 +3,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <optional>
-#include <string>
 #include <utility>
 #include <vector>
 
@@ -92,8 +90,8 @@ auto LowerSFormatSystemSubroutineCall(
 }
 
 auto LowerSFormatSystemSubroutineCallStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::CallExpr& call, const support::SFormatSystemSubroutineInfo& info)
+    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
+    const support::SFormatSystemSubroutineInfo& info)
     -> diag::Result<mir::Stmt> {
   const auto& hir_proc = process.HirBody();
   mir::Builder block = frame.Builder();
@@ -103,8 +101,7 @@ auto LowerSFormatSystemSubroutineCallStmt(
         BuildSFormatCallExpr(process, frame, call, info, 0, FormattedAs::kText);
     if (!call_expr_or) return std::unexpected(std::move(call_expr_or.error()));
     const mir::ExprId expr_id = block.Add(*std::move(call_expr_or));
-    return mir::Stmt{
-        .label = std::move(label), .data = mir::ExprStmt{.expr = expr_id}};
+    return mir::Stmt{.data = mir::ExprStmt{.expr = expr_id}};
   }
 
   // $sformat / $swrite write into their first operand (LRM 21.3.3); the
@@ -134,9 +131,7 @@ auto LowerSFormatSystemSubroutineCallStmt(
 
   auto stored = AppendStores(process.Owner(), steps.Frame(), *out_or, value_id);
   if (!stored) return std::unexpected(std::move(stored.error()));
-  mir::Stmt stmt = steps.BuildStatement();
-  stmt.label = std::move(label);
-  return stmt;
+  return steps.BuildStatement();
 }
 
 template auto LowerSFormatSystemSubroutineCall(

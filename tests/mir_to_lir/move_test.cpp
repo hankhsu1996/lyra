@@ -13,6 +13,7 @@
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
@@ -37,10 +38,7 @@ auto UnitTakingASharedPointer(bool moved) -> mir::CompilationUnit {
   const mir::LocalId source = code.locals.Add(mir::LocalDecl{.type = shared});
   const mir::LocalId taker = code.locals.Add(mir::LocalDecl{.type = shared});
   mir::Builder body(code.Body(), source::SpanId{});
-  const mir::ExprId zero = body.Add(
-      mir::Expr{
-          .data = mir::MachineIntLiteral{.value = 0},
-          .type = unit.builtins.int_type});
+  const mir::ExprId zero = mir::BuildIntLiteral(unit, body, 0);
   body.AppendStmt(
       mir::LocalDeclStmt{
           .target = source,
@@ -75,10 +73,7 @@ auto UnitMovingOutOfABox() -> mir::CompilationUnit {
   const mir::LocalId source = code.locals.Add(mir::LocalDecl{.type = box});
   const mir::LocalId taker = code.locals.Add(mir::LocalDecl{.type = shared});
   mir::Builder body(code.Body(), source::SpanId{});
-  const mir::ExprId zero = body.Add(
-      mir::Expr{
-          .data = mir::MachineIntLiteral{.value = 0},
-          .type = unit.builtins.int_type});
+  const mir::ExprId zero = mir::BuildIntLiteral(unit, body, 0);
   const mir::ExprId held = body.Add(
       mir::Expr{.data = mir::NewExpr{.initializer = zero}, .type = shared});
   body.AppendStmt(
@@ -199,9 +194,9 @@ auto SlotsOf(const lir::Function& function) -> Slots {
 
 // The function the body named `f` was lowered to, or none.
 auto NamedBody(const lir::CompilationUnit& unit) -> const lir::Function* {
-  for (const lir::Function& function : unit.functions) {
-    if (function.name.ends_with(":f")) {
-      return &function;
+  for (const lir::FunctionId id : unit.functions.Ids()) {
+    if (unit.functions.Declaration(id).name.ends_with(":f")) {
+      return &unit.functions.Get(id);
     }
   }
   return nullptr;

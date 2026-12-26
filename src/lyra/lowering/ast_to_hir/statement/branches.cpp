@@ -123,7 +123,6 @@ auto LowerCaseStmt(
         frame.current_procedural_body->stmts.Add(*std::move(default_stmt));
   }
   return hir::Stmt{
-      .label = std::nullopt,
       .data =
           hir::CaseStmt{
               .label_test = label_test,
@@ -152,7 +151,6 @@ auto LowerConditionalStmt(
     else_id = frame.current_procedural_body->stmts.Add(*std::move(else_stmt));
   }
   return hir::Stmt{
-      .label = std::nullopt,
       .data =
           hir::IfStmt{
               .conditions = *std::move(clauses_or),
@@ -199,7 +197,6 @@ auto LowerPatternCaseStmt(
         frame.current_procedural_body->stmts.Add(*std::move(default_stmt));
   }
   return hir::Stmt{
-      .label = std::nullopt,
       .data =
           hir::PatternCaseStmt{
               .keyword = keyword,
@@ -227,7 +224,6 @@ auto LowerRandCaseStmt(
     items.push_back(hir::RandCaseItem{.weight = weight_id, .stmt = stmt_id});
   }
   return hir::Stmt{
-      .label = std::nullopt,
       .data = hir::RandCaseStmt{.items = std::move(items)},
       .span = frame.InternSpan(span)};
 }

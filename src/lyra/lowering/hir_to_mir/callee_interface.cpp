@@ -18,10 +18,10 @@
 #include "lyra/hir/subroutine_prototype.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
+#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
-#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/support/library_decl.hpp"
@@ -352,10 +352,7 @@ auto BindCompletion(
                     .data = mir::AwaitExpr{.execution = call_id},
                     .type = payload_type})
           : call_id;
-  const mir::LocalId completion =
-      frame.bindings->DeclareAnonymous(payload_type);
-  body.AppendStmt(
-      mir::LocalDeclStmt{.target = completion, .init = completion_value});
+  const mir::LocalId completion = DeclareLocal(frame, completion_value);
 
   for (const CompletionWriteback& writeback : writebacks) {
     const mir::ExprId component = ProjectCompletionComponent(

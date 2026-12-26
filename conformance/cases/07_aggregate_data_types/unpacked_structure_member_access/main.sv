@@ -6,7 +6,7 @@
 // is itself a structure or an array the next select applies to it in turn. That
 // holds for a structure reached through an array element as much as for one
 // named directly, and for a structure of one member as much as for one of
-// several (LRM 7.2, 7.4.6).
+// several (LRM 7.2, 7.4.5).
 module Top;
   typedef struct {
     int count;

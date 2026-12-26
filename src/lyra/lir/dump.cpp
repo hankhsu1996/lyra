@@ -68,7 +68,7 @@ class LirDumper {
                 R"("{}" of {} = "{}")",
                 support::ValueOperationName(operation.answers),
                 FormatType(operation.type),
-                unit_->functions.Get(*function).name));
+                unit_->functions.Declaration(*function).name));
       }
     }
     for (const ClassId id : unit_->classes.Ids()) {
@@ -80,8 +80,8 @@ class LirDumper {
     for (const RecordId id : unit_->records.Ids()) {
       DumpRecord(id);
     }
-    for (const Function& fn : unit_->functions) {
-      DumpFunction(fn);
+    for (const FunctionId id : unit_->functions.Ids()) {
+      DumpFunction(id);
     }
     Dedent();
     return std::move(out_);
@@ -103,7 +103,7 @@ class LirDumper {
       Line(
           std::format(
               R"("{}": {})", support::ValueOperationName(method.answers),
-              unit_->functions.Get(method.function).name));
+              unit_->functions.Declaration(method.function).name));
     }
     Dedent();
   }
@@ -219,9 +219,9 @@ class LirDumper {
         referent);
   }
 
-  [[nodiscard]] auto FormatConstant(const Constant& constant) const
+  [[nodiscard]] static auto FormatConstant(const Constant& constant)
       -> std::string {
-    const auto list = [&](std::span<const Constant> parts) {
+    const auto list = [](std::span<const Constant> parts) {
       std::string out;
       for (const Constant& part : parts) {
         if (!out.empty()) {
@@ -280,33 +280,34 @@ class LirDumper {
           std::format(
               "capture[{}] : {}", i, FormatType(closure.captures[i].type)));
     }
-    Line(std::format("invoke: {}", unit_->functions.Get(closure.invoke).name));
+    Line(
+        std::format(
+            "invoke: {}", unit_->functions.Declaration(closure.invoke).name));
     Dedent();
   }
 
-  void DumpFunction(const Function& fn) {
-    std::string params;
-    for (std::size_t i = 0; i < fn.params.size(); ++i) {
-      if (i != 0) {
-        params += ", ";
+  void DumpFunction(FunctionId id) {
+    const Function& fn = unit_->functions.Get(id);
+    std::string args;
+    for (const LocalId arg : fn.Args()) {
+      if (!args.empty()) {
+        args += ", ";
       }
-      const ValueId pid = fn.params[i];
-      params += std::format("%{} {}", pid.value, fn.values.Get(pid).name);
+      args += std::format("%{} {}", arg.value, fn.locals.Get(arg).name);
     }
     Line(
         std::format(
-            "fn \"{}\"({}) -> {}{}", fn.name, params,
-            FormatType(fn.result_type),
+            "fn \"{}\"({}) -> {}{}", unit_->functions.Declaration(id).name,
+            args, FormatType(fn.result_type),
             fn.return_place.has_value()
                 ? std::format(" return %{}", fn.return_place->value)
                 : std::string{}));
     Indent();
-    for (std::size_t v = 0; v < fn.variables.size(); ++v) {
-      Line(std::format("var {}: {}", v, FormatType(fn.variables[v])));
-    }
-    for (std::size_t b = 0; b < fn.blocks.size(); ++b) {
-      const BasicBlock& block = fn.blocks[b];
-      Line(std::format("bb{}{}:", b, block.is_cleanup ? " (cleanup)" : ""));
+    for (const BlockId at : fn.blocks.Ids()) {
+      const BasicBlock& block = fn.blocks.Get(at);
+      Line(
+          std::format(
+              "bb{}{}:", at.value, block.is_cleanup ? " (cleanup)" : ""));
       Indent();
       for (const Instr& instr : block.instrs) {
         Line(FormatInstr(fn, instr.data));
@@ -325,7 +326,7 @@ class LirDumper {
             [&](const Transient& defined) -> std::string {
               return std::format(
                   "%{}: {}", defined.value.value,
-                  FormatType(fn.values.Get(defined.value).type));
+                  FormatType(fn.locals.Get(defined.value).type));
             },
             [&](const Place& place) -> std::string {
               return std::format("init {}", FormatPlace(place));
@@ -341,11 +342,6 @@ class LirDumper {
               return std::format(
                   "{} = {}", FormatDestination(fn, assign.destination),
                   FormatRvalue(assign.value));
-            },
-            [&](const EndVariableInstr& ended) -> std::string {
-              return std::format(
-                  "end variable {}[{}]", FormatOperand(ended.variables),
-                  ended.position.value);
             },
             [&](const BeginStorageInstr& begun) -> std::string {
               return std::format("begin storage {}", FormatPlace(begun.place));
@@ -392,14 +388,6 @@ class LirDumper {
             },
             [&](const AggregateInstr& built) -> std::string {
               return std::format("aggregate({})", FormatOperands(built.parts));
-            },
-            [](const VariableStorageInstr&) -> std::string {
-              return "variable storage";
-            },
-            [&](const BeginVariableInstr& begun) -> std::string {
-              return std::format(
-                  "begin variable {}[{}]", FormatOperand(begun.variables),
-                  begun.position.value);
             },
             [&](const CastInstr& cast) -> std::string {
               return std::format("cast {}", FormatOperand(cast.operand));
@@ -499,7 +487,7 @@ class LirDumper {
               return std::string{support::RuntimeEntryOf(b.fn).name};
             },
             [&](const FunctionTarget& f) -> std::string {
-              return unit_->functions.Get(f.function).name;
+              return unit_->functions.Declaration(f.function).name;
             },
             [](const DispatchTarget& d) -> std::string {
               return std::format(
@@ -593,28 +581,11 @@ class LirDumper {
             [](const Use& use) -> std::string {
               return std::format("%{}", use.value.value);
             },
-            [](const IntConst& c) -> std::string {
-              const std::uint64_t word = c.value.value_words.empty()
-                                             ? 0U
-                                             : c.value.value_words.front();
-              return std::format("int:{:#x}", word);
+            // With its type, which decides how a value stated alike is held.
+            [](const ConstOperand& c) -> std::string {
+              return std::format(
+                  "{}:{}", FormatConstant(c.value), FormatType(c.type));
             },
-            [](const StrConst& c) -> std::string {
-              return std::format("str:\"{}\"", c.value);
-            },
-            [](const FloatConst& c) -> std::string {
-              return std::format("float:{}", c.value);
-            },
-            // Its type, where every other constant prints its value: referring
-            // to nothing is the whole of a null's value, and which type's
-            // nothing it is decides how it is realized.
-            [](const NullConst& c) -> std::string {
-              return std::format("null:{}", FormatType(c.type));
-            },
-            [](const BoolConst& c) -> std::string {
-              return std::format("bool:{}", c.value ? "true" : "false");
-            },
-            [](const VoidConst&) -> std::string { return "void"; },
             [](const LayoutConst& c) -> std::string {
               const auto measure = [&]() -> std::string_view {
                 switch (c.measure) {
@@ -629,9 +600,6 @@ class LirDumper {
             },
             [](const ConstantRef& c) -> std::string {
               return std::format("const:{}", c.constant.value);
-            },
-            [](const AddressConst& c) -> std::string {
-              return FormatReferent(c.to);
             },
             [](const PromiseAddress&) -> std::string { return "promise"; }},
         op);

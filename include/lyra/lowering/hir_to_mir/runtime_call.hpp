@@ -24,23 +24,10 @@ struct Block;
 
 namespace lyra::lowering::hir_to_mir {
 
-// Builds the engine-handle expression `lyra::runtime::current_runtime()`:
-// a zero-argument free-function call the owning Engine backs with a per-
-// thread pointer. Returns the call node detached; the caller interns it.
-// Every runtime-effect generic call -- `$finish`, the `$time` family,
-// named-event trigger / triggered, `$display` and its diagnostic siblings --
-// threads the result as the engine handle. Reachable from any body kind,
-// so a package function, a class method on a plain SV class, and a class
-// static method all use the same runtime-access path as a scope-method
-// body.
-[[nodiscard]] auto BuildCurrentRuntimeCallExpr(const mir::CompilationUnit& unit)
-    -> mir::Expr;
-
-// Appends a statement calling `entry`, a runtime entry that answers nothing and
-// reads the engine handle first, over `operands`. The handle is composed here,
-// so a caller supplies only what the entry takes after it; `operands` are
-// already interned into `block`. Both ends of an extent are one of these --
-// what entering it does, and what leaving it gives back.
+// Appends a statement calling `entry`, a runtime entry that answers nothing,
+// over `operands`, everything it takes but the running simulation, already
+// interned into `block`. Both ends of an extent are one of these -- what
+// entering it does, and what leaving it gives back.
 void AppendRuntimeEffectStmt(
     const UnitLowerer& unit_lowerer, mir::Builder block,
     support::BuiltinFn entry, std::vector<mir::ExprId> operands);

@@ -26,7 +26,7 @@ struct RunFinally {
 };
 // The end of an owned value the scope made.
 struct EndValue {
-  lir::ValueId value;
+  lir::LocalId value;
 };
 // The end of the owned value lying in `place`: what a frame slot holds, or a
 // part of a value still being built from parts, owed until the whole is
@@ -42,12 +42,12 @@ struct EndValueAt {
 // out stays in the body, since no value was made, as clang ends a call
 // temporary's lifetime.
 struct StorageDead {
-  lir::ValueId slot;
+  lir::LocalId slot;
 };
-// A variable among the body's own, which ends with the scope declaring it while
-// its storage lasts the whole body.
-struct EndVariable {
-  lir::VariablePosition position;
+// The end of the storage begun at `place`: a local declared of a type that is
+// storage rather than a value, which ends with the scope declaring it.
+struct EndStorage {
+  lir::Place place;
 };
 // Storage of dynamic duration holding nothing whole, which is given back and
 // ends nothing: what a new-expression allocated, while what it is to hold is
@@ -58,7 +58,7 @@ struct ReleaseStorage {
   lir::Operand storage;
 };
 using Cleanup = std::variant<
-    RunFinally, EndValue, EndValueAt, StorageDead, EndVariable, ReleaseStorage>;
+    RunFinally, EndValue, EndValueAt, StorageDead, EndStorage, ReleaseStorage>;
 
 using CleanupId = base::Id<struct CleanupIdTag>;
 

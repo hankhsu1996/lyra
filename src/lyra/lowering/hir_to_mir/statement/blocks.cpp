@@ -5,7 +5,6 @@
 #include <expected>
 #include <optional>
 #include <span>
-#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -28,6 +27,7 @@
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
@@ -92,11 +92,7 @@ void OpenActivationScope(
         mir::LocalDeclStmt{
             .target = handle,
             .init = block.Add(
-                mir::Expr{
-                    .data =
-                        mir::CallExpr{
-                            .callee = mir::Construct{}, .arguments = {}},
-                    .type = handle_type})});
+                mir::MakeCallExpr(mir::Construct{}, {}, handle_type))});
     process.RecordPendingActivation(
         promoted[i],
         PromotedVarBinding{
@@ -202,17 +198,11 @@ auto BuildRegion(
   const mir::ExprId caught_ref = handler_builder.ReadLocal(caught, effect_type);
   const mir::ExprId reached =
       CancellationTarget(process, handler_frame, target);
-  const mir::ExprId services =
-      handler_builder.Add(BuildCurrentRuntimeCallExpr(unit_lowerer.Unit()));
   const mir::ExprId lands = handler_builder.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{
-                          .target = support::BuiltinFn::kRegionLandsEffect},
-                  .arguments = {services, caught_ref, reached}},
-          .type = unit.builtins.bit1});
+      mir::MakeRuntimeCall(
+          unit, handler_builder,
+          mir::Direct{.target = support::BuiltinFn::kRegionLandsEffect},
+          {caught_ref, reached}, unit.builtins.bit1));
   const mir::ExprId declined = BuildLogicalNot(unit, handler_builder, lands);
 
   mir::Block decline;
@@ -242,14 +232,13 @@ auto BuildTargetExtent(
       target);
 }
 
-auto LowerEmptyStmt(std::optional<std::string> label)
-    -> diag::Result<mir::Stmt> {
-  return mir::Stmt{.label = std::move(label), .data = mir::EmptyStmt{}};
+auto LowerEmptyStmt() -> diag::Result<mir::Stmt> {
+  return mir::Stmt{.data = mir::EmptyStmt{}};
 }
 
 auto LowerBlockStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::BlockStmt& b) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::BlockStmt& b)
+    -> diag::Result<mir::Stmt> {
   mir::Block child_block;
   mir::Builder child_block_builder(child_block, frame.span);
   // A block the source named is part of the name everything inside it reports
@@ -293,39 +282,31 @@ auto LowerBlockStmt(
   // it binds runs once the body has already been left.
   if (disable_target.has_value()) {
     return mir::Stmt{
-        .label = std::move(label),
         .data = BuildTargetExtent(
             process, frame, std::move(child_block), *disable_target)};
   }
   const mir::BlockId scope_id =
       frame.Builder().AddScope(std::move(child_block));
-  return mir::Stmt{
-      .label = std::move(label), .data = mir::BlockStmt{.scope = scope_id}};
+  return mir::Stmt{.data = mir::BlockStmt{.scope = scope_id}};
 }
 
 auto LowerDisableStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::DisableStmt& d) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::DisableStmt& d)
+    -> diag::Result<mir::Stmt> {
   UnitLowerer& unit_lowerer = process.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = frame.Builder();
 
   const mir::ExprId member = NamedTarget(process, frame, d.target);
-  const mir::ExprId services =
-      block.Add(BuildCurrentRuntimeCallExpr(unit_lowerer.Unit()));
   // One call carries the whole statement (LRM 9.6.2): it invalidates the
   // target, wakes or ends what is inside it, and -- when the disabling
   // execution is itself inside the target -- leaves from here, which is what a
   // self-disable means.
   const mir::ExprId disable = block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Direct{.target = support::BuiltinFn::kDisable},
-                  .arguments = {member, services}},
-          .type = unit.builtins.void_type});
-  return mir::Stmt{
-      .label = std::move(label), .data = mir::ExprStmt{.expr = disable}};
+      mir::MakeRuntimeCall(
+          unit, block, mir::Direct{.target = support::BuiltinFn::kDisable},
+          {member}, unit.builtins.void_type));
+  return mir::Stmt{.data = mir::ExprStmt{.expr = disable}};
 }
 
 auto LowerStmtIntoChildScope(

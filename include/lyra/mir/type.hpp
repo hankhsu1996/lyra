@@ -459,6 +459,16 @@ class Type {
   [[nodiscard]] auto DereferenceReaches() const
       -> std::optional<support::DereferenceReaches>;
 
+  // Whether a dereference reaches the storage a value of this type stands for.
+  [[nodiscard]] auto DereferencesToStorage() const -> bool;
+
+  // Whether a dereference reaches the part a write in progress lands on.
+  [[nodiscard]] auto DereferencesToLanding() const -> bool;
+
+  // Whether a dereference reaches the object a write into its properties
+  // writes.
+  [[nodiscard]] auto DereferencesToWrittenObject() const -> bool;
+
   // Whether a dereference takes what it opens, of this type, as the storage
   // itself rather than as a value it reads. A dereference reads its pointer, as
   // clang reads the operand of builtin `*p`, except where the pointer owns what

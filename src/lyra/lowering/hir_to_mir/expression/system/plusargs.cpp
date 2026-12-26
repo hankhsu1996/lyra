@@ -17,10 +17,11 @@
 #include "lyra/lowering/hir_to_mir/expression/system/operand.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"  // IWYU pragma: keep
-#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
+#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
@@ -44,15 +45,9 @@ auto LowerTestPlusargs(
 
   auto user_or = BuildStringOperand(lowerer, frame, operands[0]);
   if (!user_or) return std::unexpected(std::move(user_or.error()));
-  const mir::ExprId runtime_id =
-      body.Add(BuildCurrentRuntimeCallExpr(lowerer.Owner().Unit()));
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{.target = support::BuiltinFn::kTestPlusargs},
-              .arguments = {runtime_id, *user_or}},
-      .type = unit.builtins.int_type};
+  return mir::MakeRuntimeCall(
+      unit, body, mir::Direct{.target = support::BuiltinFn::kTestPlusargs},
+      {*user_or}, unit.builtins.int_type);
 }
 
 template <ExprLowerer Lowerer>
@@ -87,19 +82,10 @@ auto LowerValuePlusargs(
 
   const mir::TypeId payload =
       CompletionPayloadType(unit, {unit.builtins.int_type, converted_type});
-  const mir::ExprId runtime_id =
-      body.Add(BuildCurrentRuntimeCallExpr(unit_lowerer.Unit()));
-  const mir::LocalId completion = steps.Bindings().DeclareAnonymous(payload);
-  body.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = completion,
-          .init = body.Add(
-              mir::Expr{
-                  .data =
-                      mir::CallExpr{
-                          .callee = std::move(callee),
-                          .arguments = {runtime_id, *user_or}},
-                  .type = payload})});
+  const mir::LocalId completion = DeclareLocal(
+      step_frame, body.Add(
+                      mir::MakeRuntimeCall(
+                          unit, body, std::move(callee), {*user_or}, payload)));
 
   // The variable is formed where it is stored, so a miss evaluates nothing it
   // names and allocates nothing it reaches (LRM 7.8.7).

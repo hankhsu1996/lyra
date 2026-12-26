@@ -48,11 +48,11 @@
 #include "lyra/lowering/hir_to_mir/expression/system/timescale.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/value_dump.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/sampled_history.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
+#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/subroutine_call.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -121,22 +121,16 @@ auto LowerAssociativeEdgeQuery(
       unit.types.Get(body.Get(array).type).IndexType().value();
   const mir::TypeId edge_type = mir::BorrowedPointerTo(
       unit.types, index_type, support::Mutability::kReadOnly);
-  const mir::LocalId edge = steps.Bindings().DeclareAnonymous(edge_type);
-  body.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = edge,
-          .init = body.Add(ContainerOperationCall(
-                               unit, body,
-                               b.method == support::BuiltinFn::kAssocMinIndex
-                                   ? support::BuiltinFn::kAssocFirst
-                                   : support::BuiltinFn::kAssocLast,
-                               array, {}, edge_type)
-                               .value())});
-  const mir::LocalId answer = steps.Bindings().DeclareAnonymous(result_type);
-  body.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = answer,
-          .init = body.Add(BuildDefaultValueExpr(unit, body, result_type))});
+  const mir::LocalId edge = DeclareLocal(
+      steps.Frame(), body.Add(ContainerOperationCall(
+                                  unit, body,
+                                  b.method == support::BuiltinFn::kAssocMinIndex
+                                      ? support::BuiltinFn::kAssocFirst
+                                      : support::BuiltinFn::kAssocLast,
+                                  array, {}, edge_type)
+                                  .value()));
+  const mir::LocalId answer = DeclareLocal(
+      steps.Frame(), body.Add(BuildDefaultValueExpr(unit, body, result_type)));
   mir::Block held;
   mir::Builder held_builder = body.Into(held);
   held_builder.AppendStmt(
@@ -522,7 +516,7 @@ auto LowerBuiltinMethodCall(
     if (entry.mutates_receiver) {
       auto path = lowerer.LowerLhsExpr(object, frame);
       if (!path) return std::unexpected(std::move(path.error()));
-      // A view of storage keeps the count its selection fixes (LRM 7.3, 7.4.6,
+      // A view of storage keeps the count its selection fixes (LRM 7.3, 7.4.5,
       // 7.10.1), so of the methods changing an array only an ordering, which
       // keeps it, changes one.
       if (!ChangedInPlace(*path) &&
@@ -630,15 +624,8 @@ auto BuildBuiltinMethodCall(
     std::vector<mir::ExprId> operands, mir::TypeId result_type) -> mir::Expr {
   const support::RuntimeEntry entry = support::RuntimeEntryOf(method);
 
-  // The entry's operands after the object it acts on, in the order it takes
-  // them. The engine rides immediately after that object, and first where
-  // there is none.
-  std::vector<mir::ExprId> arguments;
-  arguments.reserve(operands.size() + 2);
-  if (entry.takes_the_runtime_handle) {
-    arguments.push_back(block.Add(BuildCurrentRuntimeCallExpr(unit)));
-  }
-  arguments.insert(arguments.end(), operands.begin(), operands.end());
+  mir::Direct callee{.target = method, .receiver = receiver};
+  mir::HandRuntime(unit, block, callee, operands);
 
   // An entry answering a wait answers the wait its caller then stops at, so
   // that is what the call is, whatever the source-level call it came from
@@ -651,12 +638,13 @@ auto BuildBuiltinMethodCall(
   // A container's operation is the body its type has for it.
   if (receiver.has_value()) {
     if (std::optional<mir::Expr> own = ContainerOperationCall(
-            unit, block, method, *receiver, arguments, answered)) {
+            unit, block, method, *receiver, operands, answered)) {
       return *std::move(own);
     }
   }
   return mir::MakeBuiltinCall(
-      unit, block.Body(), method, receiver, std::move(arguments), answered);
+      unit, block.Body(), method, callee.receiver, std::move(operands),
+      answered);
 }
 
 auto BuildAssociativeTraversal(
@@ -675,9 +663,7 @@ auto BuildAssociativeTraversal(
       ReadModifyWrite(unit, steps.Frame(), std::move(index));
   // What the index held is read once, and is both the bound a search starts
   // past and what the index keeps where none is visited.
-  const mir::LocalId held = steps.Bindings().DeclareAnonymous(key_type);
-  body.AppendStmt(
-      mir::LocalDeclStmt{.target = held, .init = visited_into.incoming});
+  const mir::LocalId held = DeclareLocal(steps.Frame(), visited_into.incoming);
   std::vector<mir::ExprId> operands;
   const mir::CallableCode method_declared =
       mir::OperationDeclarationOf(
@@ -689,20 +675,15 @@ auto BuildAssociativeTraversal(
   }
   const mir::TypeId visited_type = mir::BorrowedPointerTo(
       unit.types, index_type, support::Mutability::kReadOnly);
-  const mir::LocalId visited = steps.Bindings().DeclareAnonymous(visited_type);
-  body.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = visited,
-          .init =
-              body.Add(ContainerOperationCall(
-                           unit, body, method, array, operands, visited_type)
-                           .value())});
+  const mir::LocalId visited = DeclareLocal(
+      steps.Frame(),
+      body.Add(ContainerOperationCall(
+                   unit, body, method, array, operands, visited_type)
+                   .value()));
   const mir::ExprId found = BuildConditionNot(
       unit, body,
       BuildIsNull(unit, body, body.ReadLocal(visited, visited_type)));
-  const mir::LocalId visited_one =
-      steps.Bindings().DeclareAnonymous(unit.builtins.machine_bool);
-  body.AppendStmt(mir::LocalDeclStmt{.target = visited_one, .init = found});
+  const mir::LocalId visited_one = DeclareLocal(steps.Frame(), found);
 
   // Where an index was visited the variable takes it, truncated where it is
   // narrower than the index type (LRM 7.9.8), and where none was it keeps the

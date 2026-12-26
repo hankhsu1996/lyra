@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <expected>
 #include <format>
 #include <optional>
 #include <span>
@@ -50,10 +49,6 @@
 namespace lyra::lowering::mir_to_lir {
 
 namespace {
-
-auto AttributesOf(const mir::CallableCode& code) -> lir::FunctionAttributes {
-  return lir::FunctionAttributes{.can_unwind = code.can_unwind};
-}
 
 // Where the block body an entry makes a block of stands among its body's, or
 // none for the entry making an object of the body itself.
@@ -140,9 +135,14 @@ void UnitLowerer::Populate() {
   std::vector<std::optional<lir::FunctionId>> functions(
       mir_->callables.size(), std::nullopt);
   for (const mir::CallableId id : mir_->callables.Ids()) {
-    if (mir::IsDefinedHere(mir_->callables.Get(id))) {
-      functions.at(id.value) =
-          out_.functions.Declare(AttributesOf(mir_->callables.Get(id).code));
+    const mir::CallableDecl& callable = mir_->callables.Get(id);
+    if (mir::IsDefinedHere(callable)) {
+      functions.at(id.value) = out_.functions.Declare(
+          lir::FunctionDecl{
+              .name = CallableSymbolOf(id),
+              .linkage =
+                  mir::LinkageOf(*mir_, mir::CallableTarget{.callable = id}),
+              .can_unwind = callable.code.can_unwind});
     }
   }
   functions_ = {mir_->callables.size(), std::move(functions)};
@@ -265,56 +265,8 @@ void UnitLowerer::Populate() {
     }
   }
 
-  // The symbol each name a scope exports under is called by (LRM 35.5.3).
-  for (const mir::ForeignScopeEntry& shared : mir_->foreign_scope_entries) {
-    auto fn =
-        FunctionLowerer(*this, shared.definition, shared.linkage.foreign_name)
-            .Run();
-    if (!fn) {
-      Report(std::move(fn.error()));
-      continue;
-    }
-    fn->linkage = mir::ForeignScopeEntryLinkage();
-    out_.functions.Add(AttributesOf(shared.definition), *std::move(fn));
-  }
-
-  // A callable the unit's namespace owns -- a package's own body (LRM 26.3) --
-  // is a body like any other and becomes a function of the unit. A DPI-C
-  // import is reached as a foreign symbol and defined elsewhere.
-  for (const mir::CallableId id : mir_->NamespaceCallables()) {
-    const mir::CallableDecl& callable = mir_->callables.Get(id);
-    if (!mir::IsDefinedHere(callable)) {
-      continue;
-    }
-    auto fn =
-        FunctionLowerer(*this, callable.code, NamespaceCallableSymbolOf(id))
-            .Run();
-    if (!fn) {
-      Report(std::move(fn.error()));
-      continue;
-    }
-    fn->linkage = mir::LinkageOf(*mir_, mir::CallableTarget{.callable = id});
-    out_.functions.Define(FunctionOf(id), *std::move(fn));
-  }
-
-  // A record's method is a function under a symbol composed from the record
-  // and the operation it answers, which is how every unit reaching it names it.
-  for (const mir::RecordId id : mir_->records.Ids()) {
-    if (mir_->GetRecord(id).defining_unit.has_value()) continue;
-    for (const mir::CallableId method : mir_->RecordMethodsOf(id)) {
-      auto fn = FunctionLowerer(
-                    *this, mir_->callables.Get(method).code,
-                    RecordMethodSymbolOf(method))
-                    .Run();
-      if (!fn) {
-        Report(std::move(fn.error()));
-        continue;
-      }
-      fn->linkage = mir::LinkageOf(*mir_, id);
-      out_.functions.Define(FunctionOf(method), *std::move(fn));
-    }
-  }
-
+  // What every class declares is settled before any body lowers too, since a
+  // type a body names may be spelled by the class it is an object of.
   for (const mir::ClassId id : mir_->classes.Ids()) {
     const mir::Class& declared = mir_->GetClass(id);
     if (declared.defining_unit.has_value()) {
@@ -331,18 +283,38 @@ void UnitLowerer::Populate() {
     out_.definitions.push_back(StaticDatumDefinition(id, value));
   }
 
-  for (const mir::ClosureId id : mir_->closures.Ids()) {
-    const mir::CallableId body = mir_->BodyOf(id);
-    auto fn = FunctionLowerer(
-                  *this, id, lir::ClosureInvokeSymbol(out_.body_name, id.value))
-                  .Run();
-    if (!fn) {
-      Report(std::move(fn.error()));
+  // The symbol each name a scope exports under is called by (LRM 35.5.3).
+  for (const mir::ForeignScopeEntry& shared : mir_->foreign_scope_entries) {
+    LowerFunction(
+        out_.functions.Declare(
+            lir::FunctionDecl{
+                .name = shared.linkage.foreign_name,
+                .linkage = mir::ForeignScopeEntryLinkage(),
+                .can_unwind = shared.definition.can_unwind}),
+        FunctionLowerer(*this, shared.definition));
+  }
+
+  for (const mir::CallableId id : mir_->callables.Ids()) {
+    const std::optional<lir::FunctionId>& function = functions_.Get(id);
+    if (!function.has_value()) {
       continue;
     }
-    fn->linkage = mir::LinkageOf(*mir_, mir::CallableTarget{.callable = body});
-    out_.functions.Define(FunctionOf(body), *std::move(fn));
+    const auto* closure =
+        std::get_if<mir::DeclaredByClosure>(&mir_->OwnerOf(id));
+    LowerFunction(
+        *function, closure != nullptr
+                       ? FunctionLowerer(*this, closure->closure)
+                       : FunctionLowerer(*this, mir_->callables.Get(id).code));
   }
+}
+
+void UnitLowerer::LowerFunction(lir::FunctionId id, FunctionLowerer body) {
+  auto fn = std::move(body).Run(out_.functions.Declaration(id).name);
+  if (!fn) {
+    Report(std::move(fn.error()));
+    return;
+  }
+  out_.functions.Define(id, *std::move(fn));
 }
 
 auto UnitLowerer::ResolveTarget(
@@ -364,9 +336,18 @@ auto UnitLowerer::DeclareTypeOperationFunction(
     -> lir::FunctionId {
   const std::optional<mir::CallableCode> declared =
       mir::OperationDeclarationOf(*mir_, target);
+  std::vector<lir::SymbolPart> arguments;
+  arguments.reserve(operation.arguments.size());
+  for (const lir::TypeId argument : operation.arguments) {
+    arguments.push_back(lir::SymbolPartOf(out_, argument));
+  }
   const lir::FunctionId function = out_.functions.Declare(
-      declared.has_value() ? AttributesOf(*declared)
-                           : lir::FunctionAttributes{});
+      lir::FunctionDecl{
+          .name = lir::TypeOperationSymbol(
+              out_.body_name, lir::SymbolPartOf(out_, operation.type),
+              operation.answers, arguments),
+          .linkage = mir::LinkageOf(*mir_, target),
+          .can_unwind = !declared.has_value() || declared->can_unwind});
   out_.type_operations.insert_or_assign(operation, function);
   return function;
 }
@@ -410,23 +391,7 @@ auto UnitLowerer::LowerPendingOperations(const OperationBodyProvider& bodies)
         called != out_.type_operations.end()
             ? *called->second
             : DeclareTypeOperationFunction(operation, target);
-    std::vector<lir::SymbolPart> arguments;
-    arguments.reserve(operation.arguments.size());
-    for (const lir::TypeId argument : operation.arguments) {
-      arguments.push_back(lir::SymbolPartOf(out_, argument));
-    }
-    auto fn = FunctionLowerer(
-                  *this, *body,
-                  lir::TypeOperationSymbol(
-                      out_.body_name, lir::SymbolPartOf(out_, operation.type),
-                      operation.answers, arguments))
-                  .Run();
-    if (!fn) {
-      Report(std::move(fn.error()));
-      continue;
-    }
-    fn->linkage = mir::LinkageOf(*mir_, target);
-    out_.functions.Define(function, *std::move(fn));
+    LowerFunction(function, FunctionLowerer(*this, *body));
   }
   return !pending.empty();
 }
@@ -630,44 +595,6 @@ auto UnitLowerer::LowerClass(mir::ClassId owner, const mir::Class& cls)
   }
   out.dispatch = LowerDispatch(cls);
   out.interface_tables = LowerInterfaceTables(cls);
-
-  // A class's bodies become functions of the program, and a body's own name is
-  // unique only within its class -- so the class qualifies it, being itself
-  // unique program-wide.
-  const mir::DeclaredCallables& declared = mir_->CallablesOf(owner);
-  if (declared.constructor.has_value() &&
-      functions_.Get(*declared.constructor).has_value()) {
-    const lir::FunctionId function = FunctionOf(*declared.constructor);
-    auto constructor =
-        FunctionLowerer(
-            *this, mir_->callables.Get(*declared.constructor).code,
-            ConstructorSymbolOf(owner))
-            .Run();
-    if (constructor) {
-      constructor->linkage = out.linkage;
-      out_.functions.Define(function, *std::move(constructor));
-    } else {
-      Report(std::move(constructor.error()));
-    }
-  }
-
-  // Only a callable this unit defines becomes a function: a pure virtual has
-  // no implementation here (LRM 8.21).
-  for (const mir::CallableId cid : declared.callables) {
-    const std::optional<lir::FunctionId>& body = functions_.Get(cid);
-    if (!body.has_value()) {
-      continue;
-    }
-    const mir::CallableCode& code = mir_->callables.Get(cid).code;
-    std::string symbol = ClassBodySymbolOf(cid);
-    auto fn = FunctionLowerer(*this, code, std::move(symbol)).Run();
-    if (!fn) {
-      Report(std::move(fn.error()));
-      continue;
-    }
-    fn->linkage = out.linkage;
-    out_.functions.Define(*body, *std::move(fn));
-  }
   return out;
 }
 
@@ -1018,12 +945,9 @@ auto UnitLowerer::CallableSymbolOf(mir::CallableId callable) const
           [&](const mir::DeclaredByRecord&) {
             return RecordMethodSymbolOf(callable);
           },
-          [&](const mir::DeclaredByClosure&) -> std::string {
-            throw InternalError(
-                std::format(
-                    "mir_to_lir: the body of a closure, callable {}, is "
-                    "defined elsewhere -- please report this as a bug",
-                    callable.value));
+          [&](const mir::DeclaredByClosure& owner) {
+            return lir::ClosureInvokeSymbol(
+                out_.body_name, owner.closure.value);
           }},
       mir_->OwnerOf(callable));
 }

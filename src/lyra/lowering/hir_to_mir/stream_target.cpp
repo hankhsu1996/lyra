@@ -19,9 +19,9 @@
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/bitstream.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -53,15 +53,15 @@ struct FixedSegment {
   mir::StreamShape shape;
   Recipient recipient;
 };
-struct WindowSegment {
-  const WindowedPlace* array;
+struct ArrayRangeSegment {
+  const ArrayRangeTarget* target;
   std::uint64_t element_width;
 };
 struct RestSegment {
   StreamFill fill;
   Recipient recipient;
 };
-using Segment = std::variant<FixedSegment, WindowSegment, RestSegment>;
+using Segment = std::variant<FixedSegment, ArrayRangeSegment, RestSegment>;
 
 // The bits an operand is given where every operand whose width the running
 // program decides is empty, which is all that each of those after the first
@@ -70,7 +70,7 @@ auto EmptyWidth(const Segment& segment) -> std::uint64_t {
   return std::visit(
       Overloaded{
           [](const FixedSegment& f) { return f.shape.width; },
-          [](const WindowSegment&) -> std::uint64_t { return 0; },
+          [](const ArrayRangeSegment&) -> std::uint64_t { return 0; },
           [](const RestSegment& r) { return r.fill.empty_width; }},
       segment);
 }
@@ -124,10 +124,10 @@ auto NestedSegmentOf(
                 shape.state_kind = mir::IntegralStateKind::kFourState;
               }
             },
-            [&](const WindowSegment& w) {
+            [&](const ArrayRangeSegment& a) {
               fixed = false;
               if (fill.multiplier == 0) {
-                fill.multiplier = w.element_width;
+                fill.multiplier = a.element_width;
               }
             },
             [&](const RestSegment& r) {
@@ -160,11 +160,11 @@ auto SegmentOf(
                 .fill = StreamFillOf(unit, variable.target.type),
                 .recipient = recipient};
           },
-          [&](const WindowedPlace& windowed) -> Segment {
-            return WindowSegment{
-                .array = &windowed,
+          [&](const ArrayRangeTarget& target) -> Segment {
+            return ArrayRangeSegment{
+                .target = &target,
                 .element_width =
-                    mir::FixedStreamShapeOf(unit, windowed.element)->width};
+                    mir::FixedStreamShapeOf(unit, target.element)->width};
           },
           [&](const StreamTarget& nested) -> Segment {
             return NestedSegmentOf(
@@ -306,8 +306,8 @@ auto DistributeRun(
     std::visit(
         Overloaded{
             [](const FixedSegment&) {},
-            [&](const WindowSegment& w) {
-              step = std::gcd(step, w.element_width);
+            [&](const ArrayRangeSegment& a) {
+              step = std::gcd(step, a.element_width);
             },
             [&](const RestSegment& r) {
               if (!greedy.has_value()) {
@@ -368,16 +368,16 @@ auto DistributeRun(
               move_at(count(f.shape.width));
               return Deliver(unit_lowerer, frame, f.recipient, bits, sink);
             },
-            [&](const WindowSegment& w) -> diag::Result<void> {
-              const WindowedPlace& windowed = *w.array;
-              auto window = windowed.window(frame, windowed.array);
-              if (!window) return std::unexpected(std::move(window.error()));
+            [&](const ArrayRangeSegment& a) -> diag::Result<void> {
+              const ArrayRangeTarget& target = *a.target;
+              const auto range = target.range(frame, target.array);
+              if (!range) return std::unexpected(range.error());
               const mir::ExprId bits = EvaluatedOnce(
-                  frame, mul(window->count, count(w.element_width)));
+                  frame, mul(range->count, count(a.element_width)));
               require_enough(compare(
                   mir::BinaryOp::kLessEqual, add(at_now(), bits), usable));
               const mir::TypeId elements =
-                  mir::DynamicArrayOf(unit.types, windowed.element);
+                  mir::DynamicArrayOf(unit.types, target.element);
               const mir::ExprId read = EvaluatedOnce(
                   frame, BuildFromBitVec(
                              unit, block,
@@ -390,13 +390,8 @@ auto DistributeRun(
               sink(
                   Share{
                       .place = DescendInto(
-                          windowed.array,
-                          DescentStep{
-                              .to =
-                                  StepToArrayRange{
-                                      .start = window->start,
-                                      .count = window->count},
-                              .part_type = elements}),
+                          target.array,
+                          DescentStep{.to = *range, .part_type = elements}),
                       .value = read});
               return {};
             },
@@ -515,18 +510,18 @@ auto LowerStreamOperand(
       unit_lowerer.Hir().types.Get(array_type).Is<hir::QueueType>();
   return StreamTargetOperand{
       .form =
-          WindowedPlace{
+          ArrayRangeTarget{
               .array = *std::move(place),
               .element =
                   *unit_lowerer.Unit().types.Get(type).ContainerElementType(),
-              .window =
+              .range =
                   [&lowerer, array_type, range, queue](
                       const WalkFrame& at, const AccessPath& array) {
                     const SettledPath settled{
                         .named_in = at.current_block,
                         .owner = array.owner,
                         .descent = array.descent};
-                    return LowerStreamWindow(
+                    return LowerArrayRangeStep(
                         lowerer, queue ? at.WithSelectedQueue(&settled) : at,
                         array_type, range);
                   }},

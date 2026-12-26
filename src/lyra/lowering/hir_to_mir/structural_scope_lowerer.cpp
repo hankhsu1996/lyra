@@ -293,12 +293,9 @@ auto BuildHierarchySegment(
   const mir::ExprId indices_id =
       mir::BuildMachineIntArray(unit, block, std::move(numbers));
   return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Construct{},
-                  .arguments = {declaration, indices_id}},
-          .type = unit.builtins.hierarchy_segment});
+      mir::MakeCallExpr(
+          mir::Construct{}, {declaration, indices_id},
+          unit.builtins.hierarchy_segment));
 }
 
 // The construction table the object under construction in `frame` was
@@ -322,12 +319,7 @@ auto ReadConstructionTableAt(
   mir::Builder block = frame.Builder();
   const mir::ExprId table = block.Add(ReadConstructionTable(unit, frame));
   return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Direct{.target = read},
-                  .arguments = {table, at}},
-          .type = type});
+      mir::MakeCallExpr(mir::Direct{.target = read}, {table, at}, type));
 }
 
 // Where the object of the instance member `member` that `coords` name stands
@@ -433,12 +425,9 @@ auto BuildOwnedInstance(
   const mir::ExprId entry = block.Add(
       mir::Expr{.data = mir::CastExpr{.operand = erased}, .type = entry_type});
   const mir::ExprId ctor_call_id = block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Indirect{.code = entry},
-                  .arguments = std::move(entry_arguments)},
-          .type = mir::ScopeBox(unit.types)});
+      mir::MakeCallExpr(
+          mir::Indirect{.code = entry}, std::move(entry_arguments),
+          mir::ScopeBox(unit.types)));
 
   // The runtime tree owns the instance, under the parent it was built with,
   // and hands back a borrowed handle, which is what the parent keeps and what
@@ -660,12 +649,9 @@ auto BuildInstanceMemberValue(
 
   BlockBuilder steps(frame);
   mir::Builder body = steps.Body();
-  const mir::LocalId sequence =
-      steps.Bindings().DeclareAnonymous(sequence_type);
-  body.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = sequence,
-          .init = body.Add(BuildDefaultValueExpr(unit, body, sequence_type))});
+  const mir::LocalId sequence = DeclareLocal(
+      steps.Frame(),
+      body.Add(BuildDefaultValueExpr(unit, body, sequence_type)));
 
   const mir::LocalId position =
       steps.Bindings().DeclareAnonymous(unit.builtins.int_type);
@@ -857,26 +843,18 @@ auto BuildRouteAnchor(
           },
           [&](const hir::EnclosingScopeBase& eb) {
             const mir::ExprId found = block.Add(
-                mir::Expr{
-                    .data =
-                        mir::CallExpr{
-                            .callee =
-                                mir::Direct{
-                                    .target =
-                                        support::BuiltinFn::kEnclosingScope,
-                                    .receiver = BuildObjectDeref(
-                                        unit, block,
-                                        BuildEnclosingScopeReceiver(
-                                            frame, unit,
-                                            frame.HopsToUnitRoot()))},
-                            .arguments =
-                                {BuildDefinitionRead(
-                                     unit, block,
-                                     unit_lowerer.ScopeClassIdentity(
-                                         eb.scope_class)),
-                                 mir::BuildMachineCount(
-                                     unit, block, eb.passed.value)}},
-                    .type = unit.builtins.scope_ptr});
+                mir::MakeCallExpr(
+                    mir::Direct{
+                        .target = support::BuiltinFn::kEnclosingScope,
+                        .receiver = BuildObjectDeref(
+                            unit, block,
+                            BuildEnclosingScopeReceiver(
+                                frame, unit, frame.HopsToUnitRoot()))},
+                    {BuildDefinitionRead(
+                         unit, block,
+                         unit_lowerer.ScopeClassIdentity(eb.scope_class)),
+                     mir::BuildMachineCount(unit, block, eb.passed.value)},
+                    unit.builtins.scope_ptr));
             // The query answered with a scope of that unit's class, so it is
             // read as one.
             const mir::TypeId object_pointer = unit.types.Intern(
@@ -1691,7 +1669,6 @@ auto BuildNetJoinStmt(
       block.Add(mir::MakeAddressOfExpr(other, net_ptr_type));
   if (JoinsWholeNetsOfOneType(block, coupling)) {
     return mir::Stmt{
-        .label = std::nullopt,
         .data = mir::ExprStmt{
             .expr = block.Add(
                 mir::MakeNetJoinWholeCallExpr(
@@ -1704,7 +1681,6 @@ auto BuildNetJoinStmt(
   const mir::ExprId width =
       mir::BuildMachineIntLiteral(unit, block, coupling.width);
   return mir::Stmt{
-      .label = std::nullopt,
       .data = mir::ExprStmt{
           .expr = block.Add(
               mir::MakeNetJoinCallExpr(
@@ -1781,18 +1757,11 @@ void InstallExternDefinition(
   block.AppendStmt(
       mir::ExprStmt{
           .expr = block.Add(
-              mir::Expr{
-                  .data =
-                      mir::CallExpr{
-                          .callee =
-                              mir::Virtual{
-                                  .receiver =
-                                      BuildObjectDeref(unit, block, interface),
-                                  .slot =
-                                      mir::VirtualSlot{
-                                          .introduced_by = binding.bind}},
-                          .arguments = {handed}},
-                  .type = unit.builtins.void_type})});
+              mir::MakeCallExpr(
+                  mir::Virtual{
+                      .receiver = BuildObjectDeref(unit, block, interface),
+                      .slot = mir::VirtualSlot{.introduced_by = binding.bind}},
+                  {handed}, unit.builtins.void_type))});
 }
 
 // Realizes the positions of nets one of this scope's constructs places in one
@@ -2239,16 +2208,11 @@ auto BuildBlockAt(
   const mir::ExprId at = EvaluatedOnce(frame, place);
   const auto read = [&](support::BuiltinFn which, mir::TypeId type) {
     return block.Add(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee = mir::Direct{.target = which},
-                    .arguments =
-                        {block.Add(ReadConstructionTable(unit, frame)),
-                         mir::BuildMachineIntLiteral(
-                             unit, block, generate.value),
-                         at}},
-            .type = type});
+        mir::MakeCallExpr(
+            mir::Direct{.target = which},
+            {block.Add(ReadConstructionTable(unit, frame)),
+             mir::BuildMachineIntLiteral(unit, block, generate.value), at},
+            type));
   };
 
   const std::optional<mir::ExprId> handed =
@@ -2279,25 +2243,16 @@ auto BuildBlockAt(
                       mir::ErasedFunction(unit.types))},
           .type = entry_type});
   const mir::ExprId built = block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Indirect{.code = entry},
-                  .arguments = std::move(arguments)},
-          .type = unit.types.Get(entry_type)
-                      .Get<mir::MachineFunctionType>()
-                      .result});
+      mir::MakeCallExpr(
+          mir::Indirect{.code = entry}, std::move(arguments),
+          unit.types.Get(entry_type).Get<mir::MachineFunctionType>().result));
 
   // The runtime tree owns the block, under this object, and hands back a
   // borrowed handle, which is what the generate's member holds.
   return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{.target = support::BuiltinFn::kAttachScope},
-                  .arguments = {built}},
-          .type = unit.builtins.scope_ptr});
+      mir::MakeCallExpr(
+          mir::Direct{.target = support::BuiltinFn::kAttachScope}, {built},
+          unit.builtins.scope_ptr));
 }
 
 // Stores the block `built` into the member the generate `generate` holds what
@@ -2371,10 +2326,8 @@ auto LowerRepeatedGenerate(
               unit_lowerer.Unit(), body,
               AccessPath{.owner = index_owner, .descent = {}}, initial))});
   const mir::TypeId place_type = unit.builtins.int_type;
-  const mir::LocalId place = steps.Bindings().DeclareAnonymous(place_type);
-  body.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = place, .init = mir::BuildIntLiteral(unit, body, 0)});
+  const mir::LocalId place =
+      DeclareLocal(steps.Frame(), mir::BuildIntLiteral(unit, body, 0));
 
   mir::Block loop_body;
   mir::Builder loop_body_builder = body.Into(loop_body);
@@ -2400,15 +2353,11 @@ auto LowerRepeatedGenerate(
   loop_body_builder.AppendStmt(
       mir::ExprStmt{
           .expr = loop_body_builder.Add(
-              mir::Expr{
-                  .data =
-                      mir::CallExpr{
-                          .callee =
-                              mir::Direct{
-                                  .target = support::BuiltinFn::kLoopBlocksAdd,
-                                  .receiver = member},
-                          .arguments = {number, built}},
-                  .type = unit.builtins.void_type})});
+              mir::MakeCallExpr(
+                  mir::Direct{
+                      .target = support::BuiltinFn::kLoopBlocksAdd,
+                      .receiver = member},
+                  {number, built}, unit.builtins.void_type))});
   const mir::ExprId place_target =
       loop_body_builder.LocalPlace(place, place_type);
   const mir::ExprId next_place = loop_body_builder.Add(
@@ -2638,7 +2587,6 @@ auto LowerChosenGenerate(
   if (!built) return std::unexpected(std::move(built.error()));
 
   return mir::Stmt{
-      .label = std::nullopt,
       .data = mir::BlockStmt{.scope = block.AddScope(std::move(body))}};
 }
 
@@ -2659,7 +2607,6 @@ auto LowerSingleBlockGenerate(
           mir::BuildMachineIntLiteral(lowerer.Owner().Unit(), body_builder, 0),
           std::nullopt));
   return mir::Stmt{
-      .label = std::nullopt,
       .data = mir::BlockStmt{.scope = block.AddScope(std::move(body))}};
 }
 
@@ -2863,16 +2810,13 @@ void AppendDesignRootProcessRegistration(
     mir::CallableId body, source::SpanId written_at) {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = activate_frame.Builder();
-  const mir::LocalId root =
-      activate_frame.bindings->DeclareAnonymous(unit.builtins.scope_ptr);
-  block.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = root,
-          .init = block.Add(
-              mir::MakeCallExpr(
-                  mir::Direct{.target = support::BuiltinFn::kDesignRoot},
-                  {block.Add(BuildCurrentRuntimeCallExpr(unit))},
-                  unit.builtins.scope_ptr))});
+  const mir::LocalId root = DeclareLocal(
+      activate_frame,
+      block.Add(
+          mir::MakeRuntimeCall(
+              unit, block,
+              mir::Direct{.target = support::BuiltinFn::kDesignRoot}, {},
+              unit.builtins.scope_ptr)));
   const auto read_root = [&] {
     return block.ReadLocal(root, unit.builtins.scope_ptr);
   };
@@ -4246,7 +4190,6 @@ void StructuralScopeLowerer::PopulateBodies() {
           unit_lowerer.Unit().types.Get(mir_field_type).Driving().value());
       ctor_block.AppendStmt(
           mir::Stmt{
-              .label = std::nullopt,
               .data = mir::ExprStmt{
                   .expr = ctor_block.Add(BuildNetInstall(
                       unit_lowerer.Unit(), ctor_block, *net, net_target, data,
@@ -4274,16 +4217,12 @@ void StructuralScopeLowerer::PopulateBodies() {
                                        const std::string& unit_name,
                                        mir::BringUpEntry entry) {
     const mir::ExprId call = block.Add(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee =
-                        mir::Direct{
-                            .target =
-                                mir::ExternalBringUpTarget{
-                                    .unit_name = unit_name, .entry = entry}},
-                    .arguments = {}},
-            .type = void_type});
+        mir::MakeCallExpr(
+            mir::Direct{
+                .target =
+                    mir::ExternalBringUpTarget{
+                        .unit_name = unit_name, .entry = entry}},
+            {}, void_type));
     block.AppendStmt(mir::ExprStmt{.expr = call});
   };
   if (design_root_.has_value()) {

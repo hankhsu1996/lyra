@@ -1,8 +1,10 @@
 #include "lyra/runtime/object_ref.hpp"
 
 #include <array>
+#include <cstddef>
 #include <gtest/gtest.h>
 #include <memory>
+#include <new>
 #include <tuple>
 
 #include "lyra/abi/records.hpp"
@@ -80,6 +82,17 @@ class ObjectRefTest : public ::testing::Test {
     Counted::alive = 0;
   }
 };
+
+// A handle naming nothing (LRM 8.4) is every byte of it zero, whatever lay
+// where it is made, since generated code states one as data and never asks the
+// library for it.
+TEST_F(ObjectRefTest, ANullHandleIsAllZeroBytes) {
+  using Bytes = std::array<std::byte, sizeof(ObjectRef)>;
+  alignas(ObjectRef) Bytes storage{};
+  storage.fill(std::byte{0xff});
+  ::new (static_cast<void*>(storage.data())) ObjectRef();
+  EXPECT_EQ(storage, Bytes{});
+}
 
 TEST_F(ObjectRefTest, LastReferenceDropReleasesObject) {
   {

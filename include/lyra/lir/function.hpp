@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -11,40 +12,39 @@
 #include "lyra/base/arena.hpp"
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/id.hpp"
+#include "lyra/base/id_range.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/lir/constant.hpp"
 #include "lyra/lir/constant_id.hpp"
 #include "lyra/lir/function_id.hpp"
-#include "lyra/lir/integral_constant.hpp"
+#include "lyra/lir/member_ref.hpp"
 #include "lyra/lir/operator.hpp"
-#include "lyra/lir/referent.hpp"
 #include "lyra/lir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
-#include "lyra/support/linkage.hpp"
 
 namespace lyra::lir {
 
 struct CompilationUnit;
 
-// A value of a body: a parameter, a transient an assignment defines, or a
-// place local naming storage. Values are numbered per function in the
-// function's value arena.
-using ValueId = base::Id<struct ValueIdTag>;
+// A local of a body: an argument, a transient an assignment defines, or a place
+// naming storage.
+using LocalId = base::Id<struct LocalIdTag>;
 
 using BlockId = base::Id<struct BlockIdTag>;
 
-// How a value is realized. A parameter arrives in the callable's signature; a
-// temporary is a transient computed once and consumed. A place local is named
-// storage: the frame's, or, for the answer, wherever the backend's convention
-// for answering puts it. Which one a local is follows a canonical lowering
-// rule, not the source notion of a variable: a local is a place exactly when
-// the lowering names it as storage -- a declared local, a value a part is
-// reached in, a result that control-flow paths join at, or the answer. LIR is
-// not SSA, so a value produced on several paths is a place each path writes,
-// not a merge of transients.
-enum class LocalKind : std::uint8_t { kParam, kTemp, kPlace };
+// How a local is realized. A value local stands for the one value it is bound
+// to, by the assignment defining it or, for an argument, by the call. A place
+// local is named storage: the frame's, or, for the answer, wherever the
+// backend's convention for answering puts it. Which one a local is follows a
+// canonical lowering rule, not the source notion of a variable: a local is a
+// place exactly when the lowering names it as storage -- a declared local, a
+// value a part is reached in, a result that control-flow paths join at, or the
+// answer. LIR is not SSA, so a value produced on several paths is a place each
+// path writes, not a merge of value locals.
+enum class LocalKind : std::uint8_t { kValue, kPlace };
 
-struct Local {
+struct LocalDecl {
   std::string name;
   TypeId type;
   LocalKind kind;
@@ -55,63 +55,23 @@ struct Local {
     switch (kind) {
       case LocalKind::kPlace:
         return true;
-      case LocalKind::kParam:
-      case LocalKind::kTemp:
+      case LocalKind::kValue:
         return false;
     }
-    throw InternalError("lir::Local::NamesStorage: unknown LocalKind");
-  }
-
-  // Whether the bytes the local lies in are the body's own, whose use the body
-  // states the end of. A parameter's are the caller's, as rustc schedules no
-  // storage end for an argument.
-  [[nodiscard]] constexpr auto HasBytesOfTheBody() const -> bool {
-    switch (kind) {
-      case LocalKind::kTemp:
-      case LocalKind::kPlace:
-        return true;
-      case LocalKind::kParam:
-        return false;
-    }
-    throw InternalError("lir::Local::HasBytesOfTheBody: unknown LocalKind");
+    throw InternalError("lir::LocalDecl::NamesStorage: unknown LocalKind");
   }
 };
 
 struct Use {
-  ValueId value;
+  LocalId value;
 };
 
-struct IntConst {
-  IntegralConstant value;
-  TypeId type;
-};
-
-struct StrConst {
-  std::string value;
-  TypeId type;
-};
-
-struct FloatConst {
-  double value;
-  TypeId type;
-};
-
-// A null value, the sole literal of the types that refer: a reference owning
-// nothing (a chandle, LRM 6.14; a virtual interface, LRM 25.9), a class handle
-// (LRM 8.4), a pointer. It carries only its type, which decides what referring
-// to nothing is.
-struct NullConst {
-  TypeId type;
-};
-
-struct BoolConst {
-  bool value;
-  TypeId type;
-};
-
-// The one value of the void type, as rustc's MIR writes `()`: what an
-// evaluation yielding nothing stands as where an operand is wanted.
-struct VoidConst {
+// A value of `type` fixed where the unit is compiled and stated where it is
+// used, in the one form a constant the unit holds is stated in too, as rustc's
+// `ConstOperand` carries the same value a static does: a literal, or the
+// address of what the unit or the program holds.
+struct ConstOperand {
+  Constant value;
   TypeId type;
 };
 
@@ -137,17 +97,6 @@ struct ConstantRef {
   TypeId type;
 };
 
-// The address of what `to` names, read as a value: code handed to whatever
-// calls back through it, or storage a place opens at and dereferences --
-// storage no instance owns, reached by it rather than by a local slot or a
-// receiver chain, and data the unit emits, which is only read. `type` is
-// the address's own: a pointer to what is named, or a function's machine
-// function type.
-struct AddressConst {
-  Referent to;
-  TypeId type;
-};
-
 // The address of the promise of the coroutine this body is, as
 // `llvm.coro.promise` and a C++ awaiter's coroutine handle name it: what a step
 // of the coroutine protocol acts on where it acts on the frame taking it. Only
@@ -156,13 +105,12 @@ struct PromiseAddress {
   TypeId type;
 };
 
-// An instruction input: a prior value, an inline constant, a constant of the
-// unit, an address, or the promise of the coroutine the body is. A constant or
-// an address is an operand rather than a value of its own because it has no
-// dataflow origin to name -- it is materialized at the use site.
-using Operand = std::variant<
-    Use, IntConst, StrConst, FloatConst, NullConst, BoolConst, VoidConst,
-    LayoutConst, ConstantRef, AddressConst, PromiseAddress>;
+// An instruction input: a prior value, a constant stated in place, a constant
+// of the unit, a number of a type's layout, or the promise of the coroutine the
+// body is. A constant is an operand rather than a value of its own because it
+// has no dataflow origin to name -- it is materialized at the use site.
+using Operand =
+    std::variant<Use, ConstOperand, ConstantRef, LayoutConst, PromiseAddress>;
 
 // A runtime-library entry. `position` names the part the entry acts on where
 // the call itself fixes it, carried on the callee rather than among the
@@ -474,31 +422,11 @@ struct AggregateInstr {
   std::vector<Operand> parts;
 };
 
-// Where one declaration put one of its own members: the member's stable
-// position in that declaration's own member list, carried over from the MIR
-// field it lowers from. It is meaningless alone -- slot 0 of one declaration is
-// unrelated to slot 0 of another -- which is why every use of one names the
-// declaration beside it. Never a physical index or byte offset.
-using MemberSlot = base::Id<struct MemberSlotTag>;
-
 // Reaches the storage a reference-like value refers to. A projection chain may
 // only cross a pointer through this step: a member step never implicitly
 // dereferences, so `self.counter` -- whose receiver arrives as a pointer -- is
 // the chain `deref, member`, never `member` alone.
 struct DerefProjection {};
-
-// Which member an access names: the declaration that declares it, and the slot
-// that declaration gave it. Both halves are needed because a class extending
-// another carries its base's members as well as its own and may declare one of
-// the same name, so a slot alone does not say which storage is meant -- and
-// which of the two an access means is fixed where the access is written, never
-// by the object it runs on (LRM 8.14).
-struct StatedMemberRef {
-  TypeId declared_by;
-  MemberSlot slot;
-
-  auto operator==(const StatedMemberRef&) const -> bool = default;
-};
 
 // Selects a member of whatever the projection has reached so far -- an
 // instance's own storage, or the captures a closure value holds. What the chain
@@ -621,7 +549,7 @@ struct UseInstr {
 struct StorageInstr {
   enum class Op : std::uint8_t { kLive, kDead };
   Op op;
-  ValueId of;
+  LocalId of;
 };
 
 auto StorageOpName(StorageInstr::Op op) -> std::string_view;
@@ -658,43 +586,15 @@ struct CastInstr {
   Operand operand;
 };
 
-// Which of a body's declared variables: the position the body's statement of
-// its variables gave it. Meaningless outside that body.
-using VariablePosition = base::Id<struct VariablePositionTag>;
-
-// The storage a body's declared variables live in, reserved where the body
-// begins and lasting the whole body, as clang makes a local's storage in the
-// entry block. Its result is the storage, which the others name.
-//
-// A declaration is what gives a variable storage, so none of these reads
-// anything about what the body does with one. What each piece of storage is
-// follows from the type the body stated at the position, the same way a
-// declaration's storage follows its type everywhere else. Where the storage
-// sits is the target's to choose; a target whose own language gives a
-// declaration storage is handed none of this.
-struct VariableStorageInstr {};
-
-// A variable exists from its declaration to the end of the block declaring it
-// (LRM 6.21), as a C automatic variable does: it is begun each time its
-// declaration is reached, which yields a borrowed pointer to its storage, and
-// ended on every way out of that block. Between an end and the next begin the
-// position holds nothing.
-struct BeginVariableInstr {
-  Operand variables;
-  VariablePosition position;
-};
-
-struct EndVariableInstr {
-  Operand variables;
-  VariablePosition position;
-};
-
 // Begins the storage at `place`, holding nothing yet, and ends it with what it
 // holds, as the place's type says: a member's storage as the declaration it
 // lies in gives a member of its type -- a variable's cell, a net -- the part a
 // class of the library defines, and the parts an object of a class is built of,
 // by that class's own beginning and end, which is what lets a class extending
-// one of another unit begin and end that one's parts. The end is rustc's
+// one of another unit begin and end that one's parts. A local declared of a
+// type that is storage rather than a value is begun each time its declaration
+// is reached and ended on every way out of the block declaring it (LRM 6.21),
+// as clang constructs and destroys a local of a class type. The end is rustc's
 // `Drop` of a place, stated where the storage, and not only a value read out
 // of it, is what ends: a capture of a closure a body ends, the cell an owning
 // pointer points at, a member of an object.
@@ -743,13 +643,12 @@ struct SetClosureVTableInstr {
 // nothing included, whose value is the void one.
 using Rvalue = std::variant<
     CallInstr, AggregateInstr, DiscriminantInstr, LoadInstr, AddrOfInstr,
-    BinaryInstr, UnaryInstr, CastInstr, VariableStorageInstr,
-    BeginVariableInstr, UseInstr>;
+    BinaryInstr, UnaryInstr, CastInstr, UseInstr>;
 
 // A value computed once and consumed where it is used, with a pure dataflow
 // origin and no storage of its own to name.
 struct Transient {
-  ValueId value;
+  LocalId value;
 };
 
 // Where a computed value goes, as rustc's MIR states the place an assignment
@@ -780,14 +679,13 @@ struct EndAndReplaceInstr {
 
 // One step of a block: an assignment, or a statement that yields nothing --
 // a write into a value already there, a frame's bytes coming into or going out
-// of use, a variable ending, the storage at a place beginning or ending, an
-// object being given its class, a tagged union being given the member it
-// holds, a closure being given its vtable, or a value ended and built anew
-// where it lies.
+// of use, the storage at a place beginning or ending, an object being given its
+// class, a tagged union being given the member it holds, a closure being given
+// its vtable, or a value ended and built anew where it lies.
 using InstrData = std::variant<
-    AssignInstr, StoreInstr, StorageInstr, EndVariableInstr, BeginStorageInstr,
-    EndStorageInstr, SetObjectClassInstr, SetDiscriminantInstr,
-    SetClosureVTableInstr, EndAndReplaceInstr>;
+    AssignInstr, StoreInstr, StorageInstr, BeginStorageInstr, EndStorageInstr,
+    SetObjectClassInstr, SetDiscriminantInstr, SetClosureVTableInstr,
+    EndAndReplaceInstr>;
 
 struct Instr {
   InstrData data;
@@ -868,10 +766,9 @@ struct DepartTerm {
 // run is the target's.
 struct UnwindResumeTerm {};
 
-// Ends a block control never reaches -- the join of a conditional whose arms
-// all returned, or the tail of a value-returning body that always returns
-// earlier. Reaching it is undefined, which is what lets a target drop the
-// block.
+// Ends a block control never reaches -- what follows a call that never returns,
+// or where a switch goes on a value none of its targets names and none can
+// hold. Reaching it is undefined, which is what lets a target drop the block.
 struct UnreachableTerm {};
 
 // A call that can be unwound out of (LRM 9.6.2, 9.7) at a point where the
@@ -940,34 +837,42 @@ struct BasicBlock {
   bool is_cleanup = false;
 };
 
-// A callable lowered to a CFG. `name` is unique across the unit, so it is the
-// symbol the function is emitted and linked under; a consumer never composes
-// one from where the function is listed. `values` holds every value of the
-// body -- parameters first, then the temporaries and place locals it minted;
-// `params` names the parameter subset in signature order, with the receiver
-// `self` at `params[0]`. The entry block is `blocks[0]`, and a `BlockId`
-// indexes `blocks`. A body whose call protocol is the coroutine one carries
-// that fact in its `result_type` (a `CoroutineType`): it may hold
-// `SuspendTerm`s and its completion is a coroutine completion, which a backend
-// realizes through the scheduling protocol rather than a single call.
+// A callable lowered to a CFG. `locals` holds every local of the body, the
+// first `arg_count` of them its arguments in signature order, the receiver
+// `self` leading them, as rustc's MIR body lays its locals out. The first of
+// `blocks` is where the body is entered. A body whose call protocol is the
+// coroutine one carries that fact in its `result_type` (a `CoroutineType`): it
+// may hold `SuspendTerm`s and its completion is a coroutine completion, which a
+// backend realizes through the scheduling protocol rather than a single call.
 struct Function {
-  std::string name;
-  base::Arena<Local, ValueId> values;
-  std::vector<ValueId> params;
-  std::vector<TypeId> variables;
+  base::Arena<LocalDecl, LocalId> locals;
+  std::uint32_t arg_count = 0;
   TypeId result_type;
   // The storage the answer is put in, as rustc's return place: a place local
   // every way out initializes before it returns, whose value the caller then
   // owns. A coroutine's answer is the value it completes with rather than its
   // result type, and is taken by its awaiter. None where the callable answers
   // nothing.
-  std::optional<ValueId> return_place;
-  std::vector<BasicBlock> blocks;
-  support::Linkage linkage = support::Linkage::kExternal;
+  std::optional<LocalId> return_place;
+  base::Arena<BasicBlock, BlockId> blocks;
   // The piece of source the body was declared at, or no span where it was
   // declared nowhere, as rustc's MIR body carries one: what a failure in the
   // body that no narrower piece locates stands at.
   source::SpanId span{};
+
+  // Takes the next argument of the signature, which comes before every other
+  // local of the body.
+  auto AddArg(std::string name, TypeId type) -> LocalId;
+  [[nodiscard]] auto Args() const -> base::IdRange<LocalId> {
+    return base::IdRange<LocalId>{arg_count};
+  }
+  [[nodiscard]] auto Arg(std::size_t position) const -> LocalId;
+  // Whether `local` is an argument, whose bytes are the caller's: a body marks
+  // the end of use of every other local's, as rustc schedules no storage end
+  // for an argument.
+  [[nodiscard]] auto IsArg(LocalId local) const -> bool {
+    return local.value < arg_count;
+  }
 };
 
 // The type of an operand: the type of the value a use names, or the `type` a

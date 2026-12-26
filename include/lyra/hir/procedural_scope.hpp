@@ -113,8 +113,6 @@ struct ProceduralScopeDecl {
   // which is escaped where such a name has to escape it; absent when the
   // source gave none. Its presence is what a hierarchical path can reach (LRM
   // 23.9), so everything that follows from reachability reads it here.
-  // Distinct from `Stmt.label` (LRM 6.21 statement label); the two never share
-  // storage.
   std::optional<std::string> source_name;
   std::vector<ProceduralVarId> declarations;
   std::vector<ControlledAssertionId> controlled_assertions;

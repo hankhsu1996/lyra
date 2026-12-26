@@ -1415,10 +1415,13 @@ using ClassBodyReach = std::variant<
   return ProductElements(unit, type);
 }
 
+// `text` as C++ writes a string literal: the address of its characters, which
+// whatever owns a text is constructed from.
 [[nodiscard]] inline auto MakeStringLiteral(
-    TypeId string_type, std::string text) -> Expr {
+    const CompilationUnit& unit, std::string text) -> Expr {
   return Expr{
-      .data = StringLiteral{.value = std::move(text)}, .type = string_type};
+      .data = StringLiteral{.value = std::move(text)},
+      .type = unit.builtins.machine_c_string};
 }
 
 // The component type a tagged union carries at `tag_index` (LRM 7.3.2).

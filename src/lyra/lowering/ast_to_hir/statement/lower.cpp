@@ -38,18 +38,15 @@ namespace {
 // constructor, not large enough to warrant its own subsystem file.
 
 auto LowerEmptyStmt(source::SpanId span) -> diag::Result<hir::Stmt> {
-  return hir::Stmt{
-      .label = std::nullopt, .data = hir::EmptyStmt{}, .span = span};
+  return hir::Stmt{.data = hir::EmptyStmt{}, .span = span};
 }
 
 auto LowerBreakStmt(source::SpanId span) -> diag::Result<hir::Stmt> {
-  return hir::Stmt{
-      .label = std::nullopt, .data = hir::BreakStmt{}, .span = span};
+  return hir::Stmt{.data = hir::BreakStmt{}, .span = span};
 }
 
 auto LowerContinueStmt(source::SpanId span) -> diag::Result<hir::Stmt> {
-  return hir::Stmt{
-      .label = std::nullopt, .data = hir::ContinueStmt{}, .span = span};
+  return hir::Stmt{.data = hir::ContinueStmt{}, .span = span};
 }
 
 auto LowerVariableDeclStmt(
@@ -78,7 +75,6 @@ auto LowerVariableDeclStmt(
   }
   proc.DefineProceduralVar(body, local_id, sym, *type_id_or, init_id);
   return hir::Stmt{
-      .label = std::nullopt,
       .data = hir::VarDeclStmt{.var = local_id},
       .span = frame.InternSpan(span)};
 }
@@ -111,9 +107,7 @@ auto LowerExpressionStmt(
   if (!expr) return std::unexpected(std::move(expr.error()));
   const hir::ExprId id = frame.Exprs().Add(*std::move(expr));
   return hir::Stmt{
-      .label = std::nullopt,
-      .data = hir::ExprStmt{.expr = id},
-      .span = frame.InternSpan(span)};
+      .data = hir::ExprStmt{.expr = id}, .span = frame.InternSpan(span)};
 }
 
 // LRM 9.6.2 `disable <named block or task>`.
@@ -133,7 +127,6 @@ auto LowerDisableStmt(
   if (!target) return std::unexpected(std::move(target.error()));
   if (!target->has_value()) return LowerEmptyStmt(frame.InternSpan(span));
   return hir::Stmt{
-      .label = std::nullopt,
       .data = hir::DisableStmt{.target = **std::move(target)},
       .span = frame.InternSpan(span)};
 }
@@ -163,7 +156,6 @@ auto LowerProceduralContinuousAssignStmt(
   auto sensitivity = proc.Owner().StaticPrefixesOf(proc, reads, frame);
   if (!sensitivity) return std::unexpected(std::move(sensitivity.error()));
   return hir::Stmt{
-      .label = std::nullopt,
       .data =
           hir::ProceduralContinuousAssignStmt{
               .level = pa.isForce ? support::TakeoverLevel::kForce
@@ -183,7 +175,6 @@ auto LowerProceduralContinuousEndStmt(
   auto target_or = proc.LowerExpr(pd.lvalue, frame);
   if (!target_or) return std::unexpected(std::move(target_or.error()));
   return hir::Stmt{
-      .label = std::nullopt,
       .data =
           hir::ProceduralContinuousEndStmt{
               .level = pd.isRelease ? support::TakeoverLevel::kForce
@@ -206,9 +197,7 @@ auto LowerReturnStmt(
     value = frame.Exprs().Add(*std::move(expr_or));
   }
   return hir::Stmt{
-      .label = std::nullopt,
-      .data = hir::ReturnStmt{.value = value},
-      .span = frame.InternSpan(span)};
+      .data = hir::ReturnStmt{.value = value}, .span = frame.InternSpan(span)};
 }
 
 }  // namespace
@@ -232,15 +221,11 @@ auto LowerStatement(
 
     case slang::ast::StatementKind::WaitFork:
       return hir::Stmt{
-          .label = std::nullopt,
-          .data = hir::WaitForkStmt{},
-          .span = frame.InternSpan(span)};
+          .data = hir::WaitForkStmt{}, .span = frame.InternSpan(span)};
 
     case slang::ast::StatementKind::DisableFork:
       return hir::Stmt{
-          .label = std::nullopt,
-          .data = hir::DisableForkStmt{},
-          .span = frame.InternSpan(span)};
+          .data = hir::DisableForkStmt{}, .span = frame.InternSpan(span)};
 
     case slang::ast::StatementKind::Disable:
       return LowerDisableStmt(

@@ -101,7 +101,7 @@ auto WholeSliceAt(
   }
   mir::TypeId taken_on = block.exprs.Get(slice->receiver).type;
   if (const mir::Type& receiver = unit.types.Get(taken_on);
-      receiver.DereferenceReaches() == support::DereferenceReaches::kLanding) {
+      receiver.DereferencesToLanding()) {
     taken_on = receiver.ValueType();
   }
   return BitsSpanTheWhole(unit, expr.type, taken_on) ? slice : nullptr;
@@ -155,9 +155,8 @@ class Simplifier {
     if (const auto* read = std::get_if<mir::CopyExpr>(&expr.data)) {
       const mir::SliceExpr* whole = WholeSliceAt(*unit_, block, read->place);
       return whole != nullptr &&
-             unit_->types.Get(block.exprs.Get(whole->receiver).type)
-                     .DereferenceReaches() !=
-                 support::DereferenceReaches::kLanding;
+             !unit_->types.Get(block.exprs.Get(whole->receiver).type)
+                  .DereferencesToLanding();
     }
     if (const mir::CallExpr* read =
             RunCallOf(expr, support::BuiltinFn::kElementSlice)) {
@@ -275,8 +274,7 @@ class Simplifier {
     const mir::Block& from = rebuild.From();
     const mir::Type& destination_type =
         unit_->types.Get(from.exprs.Get(destination).type);
-    const bool designated = destination_type.DereferenceReaches() ==
-                            support::DereferenceReaches::kLanding;
+    const bool designated = destination_type.DereferencesToLanding();
     const mir::TypeId landed = designated ? destination_type.ValueType()
                                           : from.exprs.Get(destination).type;
     // What is written is held at the select's type, which a signed whole
@@ -287,15 +285,9 @@ class Simplifier {
           mir::MakeIntegralConversion(*unit_, rebuild.To(), written, landed));
     }
     const auto set_on = [&](mir::ExprId receiver) {
-      return mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{
-                          .target = support::BuiltinFn::kSet,
-                          .receiver = receiver},
-                  .arguments = {written}},
-          .type = unit_->builtins.void_type};
+      return mir::MakeCallExpr(
+          mir::Direct{.target = support::BuiltinFn::kSet, .receiver = receiver},
+          {written}, unit_->builtins.void_type);
     };
     if (!designated) {
       return mir::MakeAssignExpr(

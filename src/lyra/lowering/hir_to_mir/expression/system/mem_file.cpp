@@ -5,7 +5,6 @@
 #include <format>
 #include <optional>
 #include <span>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -239,8 +238,8 @@ auto MemoryIndicesOf(
 }
 
 auto LowerMemFileSystemSubroutineCallStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::CallExpr& call, const support::MemFileSystemSubroutineInfo& info)
+    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
+    const support::MemFileSystemSubroutineInfo& info)
     -> diag::Result<mir::Stmt> {
   auto& unit_lowerer = process.Owner();
   auto& unit = unit_lowerer.Unit();
@@ -367,9 +366,7 @@ auto LowerMemFileSystemSubroutineCallStmt(
     if (!stored) return std::unexpected(std::move(stored.error()));
   }
 
-  mir::Stmt stmt = steps.BuildStatement();
-  stmt.label = std::move(label);
-  return stmt;
+  return steps.BuildStatement();
 }
 
 }  // namespace lyra::lowering::hir_to_mir

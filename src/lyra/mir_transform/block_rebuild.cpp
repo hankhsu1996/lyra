@@ -78,7 +78,6 @@ auto BlockRebuild::Stmt(mir::StmtId old) -> mir::StmtId {
   std::optional<mir::StmtData> replaced = rules_->stmt(*this, stmt);
   const mir::StmtId id = to_.stmts.Add(
       mir::Stmt{
-          .label = stmt.label,
           .data = replaced.has_value() ? *std::move(replaced)
                                        : WithOperandsCarried(stmt.data),
           .span = stmt.span});
@@ -109,17 +108,13 @@ auto BlockRebuild::Add(mir::Expr expr) -> mir::ExprId {
 }
 
 auto BlockRebuild::Add(mir::StmtData data) -> mir::StmtId {
-  return to_.stmts.Add(
-      mir::Stmt{.label = std::nullopt, .data = std::move(data), .span = span_});
+  return to_.stmts.Add(mir::Stmt{.data = std::move(data), .span = span_});
 }
 
 auto BlockRebuild::AddInPlaceOf(mir::StmtId old, mir::StmtData data)
     -> mir::StmtId {
   return to_.stmts.Add(
-      mir::Stmt{
-          .label = std::nullopt,
-          .data = std::move(data),
-          .span = from_->stmts.Get(old).span});
+      mir::Stmt{.data = std::move(data), .span = from_->stmts.Get(old).span});
 }
 
 auto BlockRebuild::Add(mir::Block block) -> mir::BlockId {

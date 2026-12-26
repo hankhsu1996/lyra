@@ -63,20 +63,12 @@ class CodeGenDebugInfo;
 auto LinkageOf(support::Linkage linkage) -> llvm::GlobalValue::LinkageTypes;
 
 // Where the storage of one declaration's own members sits in a value of it,
-// laid out after whatever the declaration extends: what each member holds and
-// its offset from the value's start, where the last of them ends -- which is
-// where a declaration extending this one places its first -- and what the
-// whole value occupies. A value of a class holds its class's definition at its
-// start, where the library's root class, which every class extends, places it.
-//
-// A member holding a product, a fixed-size unpacked array, an integral value
-// or a machine integer inline holds its bytes, laid out by this backend as a
-// product holds a component that is one, so that member is built and ended as
-// its type says rather than as an object of the library is; which type each
-// member holds is kept beside its storage for that.
+// laid out after whatever the declaration extends: each member's offset from
+// the value's start, where the last of them ends -- which is where a
+// declaration extending this one places its first -- and what the whole value
+// occupies. A value of a class holds its class's definition at its start, where
+// the library's root class, which every class extends, places it.
 struct PlacedMembers {
-  std::vector<lir::TypeId> types;
-  std::vector<support::DeclaredMemberStorage> storage;
   std::vector<std::uint64_t> offsets;
   std::uint64_t end = 0;
   support::Layout layout{.size = 0, .align = 1};
@@ -204,6 +196,9 @@ class CodeGenModule {
   // symbol is the global itself, so its address is what a reference names.
   auto GlobalNamed(const std::string& symbol) -> llvm::GlobalVariable*;
 
+  // `value`, a value of `type`, as the data it is laid out as.
+  auto ValueData(lir::TypeId type, const lir::Constant& value)
+      -> llvm::Constant*;
   // One of the unit's constants: data laid out as a value of its type is, whose
   // address is where the value lies. The module defines the ones its code and
   // its definitions name.
@@ -266,15 +261,6 @@ class CodeGenModule {
   // it does in the introducer's own table, in every class extending that one.
   auto DispatchSlotOf(const lir::StatedDispatchRef& behavior) -> std::uint64_t;
 
-  // Building the member at `i` that `placed` lays out, in the storage at
-  // `value`, and ending it: a body's variable, begun where its declaration is
-  // reached and ended where its block is left.
-  auto BeginMember(
-      llvm::IRBuilderBase& builder, llvm::Value* value,
-      const PlacedMembers& placed, std::size_t i) -> diag::Result<void>;
-  auto EndMember(
-      llvm::IRBuilderBase& builder, llvm::Value* value,
-      const PlacedMembers& placed, std::size_t i) -> diag::Result<void>;
   // Begins, and ends, the parts of the value at `value` that the class `cls`
   // places -- its own and those of what it extends: by that class's own base
   // object creation and destructor, or by the library where it is one of the
@@ -325,9 +311,10 @@ class CodeGenModule {
       lir::TypeId type, support::DeclaredMemberStorage storage)
       -> support::ObjectLayout;
   // How a variable's cell of the type `cell` is held, which is how a body holds
-  // one of its variables.
+  // one of its variables. Fails where the library realizes no variable of the
+  // type.
   [[nodiscard]] auto CellStorage(lir::TypeId cell) const
-      -> support::DeclaredMemberStorage;
+      -> diag::Result<support::DeclaredMemberStorage>;
   // The arguments that tell an entry how wide an integral type is, and whether
   // it is four-state.
   auto WidthArg(const value::IntegralShape& shape) -> llvm::Constant*;
@@ -385,9 +372,6 @@ class CodeGenModule {
   auto EmitClosureVTable(lir::ClosureId id) -> diag::Result<void>;
   // Defines the data `constant` states, under its symbol and linkage.
   auto DefineData(const lir::GlobalConstant& constant) -> llvm::GlobalVariable*;
-  // `value`, a value of `type`, as the data it is laid out as.
-  auto ValueData(lir::TypeId type, const lir::Constant& value)
-      -> llvm::Constant*;
   // An address a constant holds, as the data it is.
   auto AddressData(const lir::Constant& address) -> llvm::Constant*;
 

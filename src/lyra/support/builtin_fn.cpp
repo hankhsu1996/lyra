@@ -126,7 +126,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_location = false,
           .can_unwind = false,
           .answer = EntryAnswer::kReadOnlyReferenceIntoTheReceiver,
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kPosition}};
     case BuiltinFn::kElementMut:
       return {
@@ -134,7 +134,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"ElementMut"},
           .takes_the_location = false,
           .answer = EntryAnswer::kMutableReferenceIntoTheReceiver,
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kPosition},
           .over_queues = BuiltinFn::kQueueElementMut};
     case BuiltinFn::kQueueElementMut:
@@ -142,21 +142,21 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "queue_element_mut",
           .declaration = Method{"ElementMut"},
           .answer = EntryAnswer::kMutableReferenceIntoTheReceiver,
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kPosition}};
     case BuiltinFn::kAssocElement:
       return {
           .name = "assoc_element",
           .declaration = Method{"Element"},
           .answer = EntryAnswer::kReadOnlyReferenceIntoTheReceiver,
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kKey}};
     case BuiltinFn::kAssocElementMut:
       return {
           .name = "assoc_element_mut",
           .declaration = Method{"ElementMut"},
           .answer = EntryAnswer::kMutableReferenceIntoTheReceiver,
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kKey}};
     case BuiltinFn::kWithSlice:
       return IntegralEntry(IntegralOp::kWithSlice, ValueFunction("WithSlice"));
@@ -166,7 +166,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"Slice"},
           .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
-          .selects = PartSelection::kSlice,
+          .selects_a_part = true,
           .operands = {kMachine, kPosition}};
     case BuiltinFn::kQueueAllocate:
       return {
@@ -178,7 +178,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "queue_slice",
           .declaration = Method{"Slice"},
           .takes_the_location = false,
-          .selects = PartSelection::kSlice,
+          .selects_a_part = true,
           .operands = {kMachine, kPosition, kPosition}};
     // A write of a run is handed where it was written, whatever array it
     // writes, so the designation's own write of one hands it on to whichever
@@ -203,7 +203,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "array_range",
           .declaration = Method{"ArrayRange"},
           .takes_the_location = false,
-          .selects = PartSelection::kSlice,
+          .selects_a_part = true,
           .operands = {kMachine, kPosition, kMachine}};
     case BuiltinFn::kAssignArrayRange:
       return {
@@ -1225,7 +1225,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "designate_element",
           .declaration = Method{"DesignateElement"},
           .takes_the_location = false,
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kPosition},
           .over_queues = BuiltinFn::kQueueDesignateElement,
           .over_dynamic_arrays = BuiltinFn::kDynamicArrayDesignateElement};
@@ -1234,37 +1234,37 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "dynamic_array_designate_element",
           .declaration = Method{"DesignateElement"},
           .takes_the_location = false,
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kPosition}};
     case BuiltinFn::kQueueDesignateElement:
       return {
           .name = "queue_designate_element",
           .declaration = Method{"DesignateElement"},
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kPosition}};
     case BuiltinFn::kAssocDesignateElement:
       return {
           .name = "assoc_designate_element",
           .declaration = Method{"DesignateElement"},
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kKey}};
     case BuiltinFn::kDesignateComponent:
       return {
           .name = "designate_component",
           .declaration = Method{"DesignateComponent"},
           .takes_the_location = false,
-          .selects = PartSelection::kComponent};
+          .selects_a_part = true};
     case BuiltinFn::kDesignateMember:
       return {
           .name = "designate_member",
           .declaration = Method{"DesignateMember"},
           .takes_the_location = false,
-          .selects = PartSelection::kComponent};
+          .selects_a_part = true};
     case BuiltinFn::kReferElement:
       return {
           .name = "refer_element",
           .declaration = Method{"ReferElement"},
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kPosition},
           .over_queues = BuiltinFn::kQueueReferElement,
           .over_dynamic_arrays = BuiltinFn::kDynamicArrayReferElement};
@@ -1272,26 +1272,26 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "dynamic_array_refer_element",
           .declaration = Method{"ReferElement"},
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kPosition}};
     case BuiltinFn::kQueueReferElement:
       return {
           .name = "queue_refer_element",
           .declaration = Method{"ReferElement"},
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kPosition}};
     case BuiltinFn::kAssocReferElement:
       return {
           .name = "assoc_refer_element",
           .declaration = Method{"ReferElement"},
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kKey}};
     case BuiltinFn::kReferComponent:
       return {
           .name = "refer_component",
           .declaration = Method{"ReferComponent"},
           .takes_the_location = false,
-          .selects = PartSelection::kComponent};
+          .selects_a_part = true};
     case BuiltinFn::kReferProperty:
       return {
           .name = "refer_property",
@@ -1307,20 +1307,20 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "dynamic_array_refer_element_leased",
           .declaration = Method{"ReferElementLeased"},
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kPosition},
           .over_queues = BuiltinFn::kQueueReferElementLeased};
     case BuiltinFn::kQueueReferElementLeased:
       return {
           .name = "queue_refer_element_leased",
           .declaration = Method{"ReferElementLeased"},
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kPosition}};
     case BuiltinFn::kAssocReferElementLeased:
       return {
           .name = "assoc_refer_element_leased",
           .declaration = Method{"ReferElementLeased"},
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kKey}};
     case BuiltinFn::kLeasedReference:
       return {
@@ -1559,16 +1559,19 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "assertion_control_register_in",
           .declaration = Method{"RegisterIn"},
+          .takes_the_runtime_handle = true,
           .takes_the_location = false};
     case BuiltinFn::kAssertionControlRegister:
       return {
           .name = "assertion_control_register",
           .declaration = Method{"Register"},
+          .takes_the_runtime_handle = true,
           .takes_the_location = false};
     case BuiltinFn::kAssertionControlRegisterWithin:
       return {
           .name = "assertion_control_register_within",
           .declaration = Method{"RegisterWithin"},
+          .takes_the_runtime_handle = true,
           .takes_the_location = false};
     case BuiltinFn::kAssertionControlAllowed:
       return {
@@ -3853,7 +3856,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_location = false,
           .can_unwind = false,
           .answer = EntryAnswer::kReadOnlyReferenceIntoTheReceiver,
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kMachine}};
     case BuiltinFn::kGetUncheckedMut:
       return {
@@ -3862,7 +3865,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_location = false,
           .can_unwind = false,
           .answer = EntryAnswer::kMutableReferenceIntoTheReceiver,
-          .selects = PartSelection::kElement,
+          .selects_a_part = true,
           .operands = {kMachine, kMachine}};
     case BuiltinFn::kResized:
       return {.name = "resized", .declaration = Method{"Resized"}};
