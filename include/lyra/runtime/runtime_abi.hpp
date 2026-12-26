@@ -795,6 +795,8 @@ auto lyra_rt_nba_effects(void* runtime) -> void*;
 auto lyra_rt_postponed_effects(void* runtime) -> void*;
 auto lyra_rt_observed_effects(void* runtime) -> void*;
 auto lyra_rt_reactive_effects(void* runtime) -> void*;
+auto lyra_rt_next_observed_effects(void* runtime) -> void*;
+auto lyra_rt_now(void* runtime) -> std::uint64_t;
 auto lyra_rt_deferred_effects_allocate(
     void* effects, std::uint64_t size, std::uint64_t alignment) -> void*;
 void lyra_rt_deferred_effects_commit(void* effects, void* made);
@@ -806,6 +808,10 @@ void lyra_rt_assertion_control_commit(const void* control, void* made);
 // final procedures: writing the coverage database (LRM 19.9). It takes the
 // closure's box over.
 void lyra_rt_submit_at_run_end(void* runtime, void* closure);
+// The same before the final procedures: answering the evaluation attempts an
+// assertion has in flight by what the finished trace says of them (LRM Annex
+// F.5.3.1).
+void lyra_rt_submit_at_trace_end(void* runtime, void* closure);
 
 // What a statement's assertion control holds: what the assertion control tasks
 // set for it (LRM 20.11) and what an immediate cover records on it.
@@ -815,12 +821,13 @@ void lyra_rt_submit_at_run_end(void* runtime, void* closure);
 // make it one the tasks select under the run's `effects`, held by the instance
 // `scope` or by none; `register_within` makes it one a task naming `block`
 // selects under the same `effects`. `allowed` is what an execution beginning
-// now may do, as `support::kAssertion*` bits. `submit_observed` and
-// `submit_final` queue a deferred assertion's action, which is started as an
-// execution of its own once the report matures (LRM 16.4), each taking
-// ownership of the coroutine `body` points at, built where the statement is.
-// `record_coverage` records one evaluation of an immediate cover and whether it
-// succeeded (LRM 16.3).
+// now may do, as `support::kAssertion*` bits, and `generation` what an attempt
+// begun now is of, which a Kill ends. `submit_observed` and `submit_final`
+// queue a deferred assertion's action, which is started as an execution of its
+// own once the report matures (LRM 16.4), each taking ownership of the
+// coroutine `body` points at, built where the statement is. `record_coverage`
+// records one evaluation of an immediate cover and whether it succeeded (LRM
+// 16.3).
 void lyra_rt_assertion_control_describe(
     void* control, std::uint64_t type, std::uint64_t directive,
     const void* written_at);
@@ -830,6 +837,7 @@ void lyra_rt_assertion_control_register(void* control, void* effects);
 void lyra_rt_assertion_control_register_within(
     void* control, void* effects, const void* block);
 auto lyra_rt_assertion_control_allowed(const void* control) -> std::uint64_t;
+auto lyra_rt_assertion_control_generation(const void* control) -> std::uint64_t;
 void lyra_rt_assertion_control_submit_observed(const void* control, void* body);
 void lyra_rt_assertion_control_submit_final(const void* control, void* body);
 void lyra_rt_assertion_control_record_coverage(void* control, bool succeeded);
@@ -1061,26 +1069,33 @@ auto lyra_rt_wait_continuously_on(
     void* triggers, std::uint64_t triggers_count, void* out) -> void*;
 
 // The wait an expect statement stops at (LRM 16.17): it watches the leaves of
-// the clocking events of the property's clocks, `clocks`, each of the clock its
-// program numbers as `clock_of_leaf` says at the leaf's position, and what the
-// conditions tested between ticks read, `read_between_ticks`, and holds the
-// one attempt the statement began, in an evaluation taken from
-// `pool`, the statement's, over a property whose program is `program`, which
-// `attempts_of` answers and the `evaluation_attempts` entries below act on,
-// numbering its local variable contexts in `contexts`, the pool of the waiting
-// body. `property_evaluation_wait_allocate` hands out a block for the closure
-// of its one attempt, a closure of the waiting body, and
-// `bind_property_evaluation` says it is made.
+// the clocking events of the property's clocks, `clocks`, each of the clock
+// `clock_of_leaf` numbers at the leaf's position, and what the conditions
+// tested between ticks read, `read_between_ticks`. The evaluation waited on
+// keeps what is in flight inside the property in the table
+// `property_evaluation_table` answers, and is the closure `bind_step` takes,
+// called for each time step a clock ticks in, and the one `bind_test` takes,
+// called after each change of the rest, or of what `watch` was last handed the
+// report of a test as having reached. Those ask `take_tick` whether a clock
+// has ticked since it was last asked of, `step_in_this_slot` and
+// `step_at_next_slot` for a call in this time slot and in the next whatever
+// ticks, and say by `answer` that the process goes on and by `abandon` that it
+// never does.
 auto lyra_rt_wait_on_property_evaluation(
     void* runtime, void* clocks, std::uint64_t clocks_count,
     void* clock_of_leaf, std::uint64_t clock_of_leaf_count,
-    void* read_between_ticks, std::uint64_t read_between_ticks_count,
-    void* pool, void* program, std::uint64_t program_count, const void* control,
-    void* contexts, void* out) -> void*;
-auto lyra_rt_attempts_of(void* wait) -> void*;
-auto lyra_rt_property_evaluation_wait_allocate(
-    void* wait, std::uint64_t size, std::uint64_t alignment) -> void*;
-void lyra_rt_bind_property_evaluation(void* wait, void* made);
+    void* read_between_ticks, std::uint64_t read_between_ticks_count, void* out)
+    -> void*;
+auto lyra_rt_property_evaluation_table(void* wait) -> void*;
+void lyra_rt_property_evaluation_bind_step(void* wait, void* closure);
+void lyra_rt_property_evaluation_bind_test(void* wait, void* closure);
+void lyra_rt_property_evaluation_watch(void* wait, void* report);
+auto lyra_rt_property_evaluation_take_tick(void* wait, std::uint64_t clock)
+    -> bool;
+void lyra_rt_property_evaluation_step_in_this_slot(void* wait);
+void lyra_rt_property_evaluation_step_at_next_slot(void* wait);
+void lyra_rt_property_evaluation_answer(void* wait);
+void lyra_rt_property_evaluation_abandon(void* wait);
 
 // Every wait above is built in storage the caller gives, as an object of its
 // own construct's class, and every stop is this, at one of them, answering
@@ -1719,37 +1734,126 @@ void lyra_rt_unmanagedref_sampled_history_push(
 auto lyra_rt_unmanagedref_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 
-// What one concurrent assertion has in flight (LRM 16.14.1), reached only
-// through the storage's own address. The property is a program of machine
-// integers rather than code of the design, which is why one entry serves every
-// assertion.
-//
-// `install` fixes the property's program, the assertion's control, the
-// outcomes the statement gives an action, as the bits the control allows each
-// by, and the pool of the body the statement is written in, which numbers the
-// local variable contexts of its attempts. `bind` gives a static assertion the
-// one closure its attempts ask. `allocate` hands out storage for one procedural
-// attempt's closure, which the code making it builds in place, and `commit`
-// says the attempt it begins has matured; `tick` says `clock`, one of those the
-// property's program numbers, ticked, and has every attempt evaluated at it,
-// which a commit later in the same time step does again for the attempt it
-// opens. `test_disable` asks whether the disable
-// condition holds, of each closure or, where every attempt reads it alike, of
-// one, and `abort_condition_changed` says an asynchronous abort condition may
-// now hold. `answer` and `action_runs` read what the one attempt an expect
-// statement holds came to and whether the arm it selects may run.
-void lyra_rt_evaluation_attempts_install(
-    void* attempts, void* effects, void* program, std::uint64_t program_count,
-    void* control, std::uint64_t acting_outcomes, void* contexts);
-void lyra_rt_evaluation_attempts_bind(void* attempts, void* closure);
-auto lyra_rt_evaluation_attempts_allocate(
-    void* attempts, std::uint64_t size, std::uint64_t alignment) -> void*;
-void lyra_rt_evaluation_attempts_commit(void* attempts, void* made);
-void lyra_rt_evaluation_attempts_tick(void* attempts, std::uint64_t clock);
-void lyra_rt_evaluation_attempts_test_disable(void* attempts);
-void lyra_rt_evaluation_attempts_abort_condition_changed(void* attempts);
-auto lyra_rt_evaluation_attempts_answer(const void* attempts) -> std::uint64_t;
-auto lyra_rt_evaluation_attempts_action_runs(const void* attempts) -> bool;
+// The evaluations of one property that have no answer yet (LRM 16.14.1), a row
+// each, which code compiled from the property takes through a tick 64 at a
+// time: the words of a block hold a bit a row, and its queues the rows waiting
+// for a number of ticks. `begin_tick` answers how many blocks there are, and
+// `settle` how many evaluations stood in the rows `acting`. A table inside
+// holds the evaluations of a part of the property that rows of the block
+// `asker` of the one around `ask` for. Code keeping values of each evaluation,
+// by the number of its row, also says which of those `standing_as` a row
+// `share` it. Rows can `need` others of their table to hold or to fail, and
+// `resolve` settles each by its own part and by those.
+void lyra_rt_evaluation_table_install(
+    void* table, std::uint64_t words, std::uint64_t queues,
+    std::uint64_t inner);
+auto lyra_rt_evaluation_table_inner(void* table, std::uint64_t inner) -> void*;
+void lyra_rt_evaluation_table_keep_values(void* table);
+auto lyra_rt_evaluation_row_number(std::uint64_t block, std::uint64_t row)
+    -> std::uint64_t;
+auto lyra_rt_evaluation_table_lacks_room(void* table) -> bool;
+void lyra_rt_evaluation_table_make_room(void* table);
+auto lyra_rt_evaluation_table_standing_as(
+    const void* table, std::uint64_t block, std::uint64_t row) -> std::uint64_t;
+void lyra_rt_evaluation_table_share(
+    void* table, std::uint64_t block, std::uint64_t into, std::uint64_t other);
+auto lyra_rt_evaluation_table_blocks(const void* table) -> std::uint64_t;
+void lyra_rt_evaluation_table_ask(
+    void* table, const void* from, std::uint64_t asker, std::uint64_t rows,
+    std::uint64_t place);
+auto lyra_rt_evaluation_table_begun_for(
+    const void* table, const void* from, std::uint64_t asker,
+    std::uint64_t rows, std::uint64_t place, std::uint64_t after)
+    -> std::uint64_t;
+void lyra_rt_evaluation_table_join(
+    void* table, const void* from, std::uint64_t asker, std::uint64_t rows,
+    std::uint64_t evaluation_row);
+auto lyra_rt_evaluation_table_begin(
+    void* table, const void* from, std::uint64_t asker, std::uint64_t rows,
+    std::uint64_t place) -> std::uint64_t;
+auto lyra_rt_evaluation_table_next_begun(void* table) -> std::uint64_t;
+void lyra_rt_evaluation_table_run_for(
+    void* table, const void* from, std::uint64_t asker, std::uint64_t rows,
+    std::uint64_t evaluation_row);
+auto lyra_rt_evaluation_table_attempts_yet_to_run(
+    void* table, std::uint64_t block, std::uint64_t row) -> std::uint64_t;
+auto lyra_rt_evaluation_table_askers(
+    const void* table, std::uint64_t asker, std::uint64_t word)
+    -> std::uint64_t;
+void lyra_rt_evaluation_table_need(
+    void* table, std::uint64_t block, std::uint64_t rows,
+    std::uint64_t evaluation_row, bool holds);
+void lyra_rt_evaluation_table_need_from(
+    void* table, std::uint64_t block, std::uint64_t rows, std::uint64_t place,
+    bool holds);
+void lyra_rt_evaluation_table_stand_under(
+    void* table, std::uint64_t block, std::uint64_t rows, std::uint64_t abort,
+    bool holds);
+auto lyra_rt_evaluation_table_standing_under(
+    const void* table, std::uint64_t block, std::uint64_t abort)
+    -> std::uint64_t;
+void lyra_rt_evaluation_table_end_under(
+    void* table, std::uint64_t block, std::uint64_t rows, std::uint64_t abort);
+auto lyra_rt_evaluation_table_begun_to_need(
+    const void* table, std::uint64_t block, std::uint64_t row,
+    std::uint64_t place, bool holds, std::uint64_t after) -> std::uint64_t;
+void lyra_rt_evaluation_table_resolve(
+    void* table, std::uint64_t holds, std::uint64_t fails, std::uint64_t waits);
+void lyra_rt_evaluation_table_resolve_as_it_stands(
+    void* table, std::uint64_t holds, std::uint64_t would_hold,
+    std::uint64_t would_fail);
+void lyra_rt_evaluation_table_answer(
+    void* table, std::uint64_t block, std::uint64_t rows);
+auto lyra_rt_evaluation_table_begin_tick(void* table, std::uint64_t evaluations)
+    -> std::uint64_t;
+auto lyra_rt_evaluation_table_stand(void* table, std::uint64_t word)
+    -> std::uint64_t;
+void lyra_rt_evaluation_table_begin_standing(void* table, std::uint64_t word);
+auto lyra_rt_evaluation_table_block(void* table, std::uint64_t block) -> void*;
+void lyra_rt_evaluation_table_wait(
+    void* table, std::uint64_t block, std::uint64_t queue, std::uint64_t rows,
+    std::uint64_t seen);
+auto lyra_rt_evaluation_table_release(
+    void* table, std::uint64_t block, std::uint64_t queue, std::uint64_t least,
+    std::uint64_t most) -> std::uint64_t;
+auto lyra_rt_evaluation_table_waiting(
+    const void* table, std::uint64_t block, std::uint64_t queue)
+    -> std::uint64_t;
+void lyra_rt_evaluation_table_withdraw(
+    void* table, std::uint64_t block, std::uint64_t rows,
+    std::uint64_t first_word, std::uint64_t end_word, std::uint64_t first_queue,
+    std::uint64_t end_queue, std::uint64_t first_inner,
+    std::uint64_t end_inner);
+auto lyra_rt_evaluation_table_settle(
+    void* table, std::uint64_t block, std::uint64_t rows, std::uint64_t acting)
+    -> std::uint64_t;
+auto lyra_rt_evaluation_table_asked(
+    const void* table, std::uint64_t asker, std::uint64_t rows,
+    std::uint64_t block) -> std::uint64_t;
+auto lyra_rt_evaluation_table_remaining(
+    const void* table, void* sets, std::uint64_t block, std::uint64_t queue,
+    std::uint64_t row, std::uint64_t least, std::uint64_t most)
+    -> std::uint64_t;
+auto lyra_rt_evaluation_table_sets(void* table) -> void*;
+
+// The sets of ticks the code of a property works out at one tick, each named by
+// the number the call making it answers until `clear`.
+void lyra_rt_tick_sets_clear(void* sets);
+auto lyra_rt_tick_sets_between(
+    void* sets, std::uint64_t first, std::uint64_t last) -> std::uint64_t;
+auto lyra_rt_tick_sets_union(void* sets, std::uint64_t lhs, std::uint64_t rhs)
+    -> std::uint64_t;
+auto lyra_rt_tick_sets_sum(void* sets, std::uint64_t lhs, std::uint64_t rhs)
+    -> std::uint64_t;
+auto lyra_rt_tick_sets_repeated(
+    void* sets, std::uint64_t of, std::uint64_t done, std::uint64_t least,
+    std::uint64_t most) -> std::uint64_t;
+auto lyra_rt_tick_sets_shared(void* sets, std::uint64_t lhs, std::uint64_t rhs)
+    -> std::uint64_t;
+auto lyra_rt_tick_sets_later(void* sets, std::uint64_t lhs, std::uint64_t rhs)
+    -> std::uint64_t;
+auto lyra_rt_tick_sets_share_any(
+    const void* sets, std::uint64_t lhs, std::uint64_t rhs) -> bool;
 
 // A value cell keeping an object of the library's own, read and written where
 // the library keeps it. `store` overwrites the cell -- the first store
@@ -3161,9 +3265,7 @@ void lyra_rt_unmanagedref_sampled_history_construct(void* storage);
 void lyra_rt_laidout_sampled_history_construct(void* storage);
 void lyra_rt_managedref_sampled_history_construct(void* storage);
 void lyra_rt_cancellation_target_construct(void* storage);
-void lyra_rt_evaluation_attempts_construct(void* storage);
-void lyra_rt_local_contexts_construct(void* storage);
-void lyra_rt_property_evaluation_pool_construct(void* storage);
+void lyra_rt_evaluation_table_construct(void* storage);
 void lyra_rt_assertion_control_construct(void* storage);
 void lyra_rt_timer_construct(void* storage);
 void lyra_rt_sampled_histories_construct(void* storage);
@@ -3195,9 +3297,7 @@ void lyra_rt_unmanagedref_sampled_history_destroy(void* storage);
 void lyra_rt_laidout_sampled_history_destroy(void* storage);
 void lyra_rt_managedref_sampled_history_destroy(void* storage);
 void lyra_rt_cancellation_target_destroy(void* storage);
-void lyra_rt_evaluation_attempts_destroy(void* storage);
-void lyra_rt_local_contexts_destroy(void* storage);
-void lyra_rt_property_evaluation_pool_destroy(void* storage);
+void lyra_rt_evaluation_table_destroy(void* storage);
 void lyra_rt_assertion_control_destroy(void* storage);
 void lyra_rt_timer_destroy(void* storage);
 void lyra_rt_sampled_histories_destroy(void* storage);

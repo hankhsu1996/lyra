@@ -778,11 +778,21 @@ cc_test(
 )
 
 cc_test(
-    name = "runtime_attempt_evaluation_test",
-    srcs = ["runtime/attempt_evaluation_test.cpp"],
+    name = "runtime_evaluation_table_test",
+    srcs = ["runtime/evaluation_table_test.cpp"],
     copts = LYRA_COPTS,
     deps = [
         "//:base",
+        "//:runtime",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "runtime_tick_set_test",
+    srcs = ["runtime/tick_set_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
         "//:runtime",
         "//:support",
         "@googletest//:gtest_main",
@@ -1258,6 +1268,7 @@ cc_test(
     srcs = ["assertion_verdicts_test.cpp"],
     copts = LYRA_COPTS,
     data = ["//:lyra"],
+    shard_count = 10,
     deps = [
         ":framework",
         "//:base",

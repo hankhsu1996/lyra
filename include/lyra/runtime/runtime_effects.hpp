@@ -15,6 +15,7 @@
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/deferred_effects.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
+#include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/trigger.hpp"
@@ -43,7 +44,6 @@ class BoundMembers;
 class CarriedDrives;
 class EffectStorage;
 class VariableCell;
-class EvaluationAttempts;
 class CoroutineThread;
 class ConnectableNet;
 class Observable;
@@ -309,6 +309,11 @@ class RuntimeEffects {
   // a sequence's match in Reactive (LRM 16.11).
   [[nodiscard]] auto ObservedEffects() -> DeferredEffects*;
   [[nodiscard]] auto ReactiveEffects() -> DeferredEffects*;
+  // The effects run in the Observed region of the next time slot the run has,
+  // whenever that is, once the clocks ticking there have been told: where a
+  // sampled value first shows what changed in the current slot (LRM 16.5.1), as
+  // an asynchronous abort reads its condition (LRM 16.12.14).
+  [[nodiscard]] auto NextObservedEffects() -> DeferredEffects*;
   // LRM 12.4.2.1: the effects a violation report made now is made in and
   // matures in -- the Observed region's of the current slot, or, once the slot
   // has reached its Postponed region, after which no earlier region runs again,
@@ -387,8 +392,9 @@ class RuntimeEffects {
   // it comes to then is what the finished trace says of it rather than anything
   // a tick settles (Annex F.5.3.1), and the run's own tail is what supplies it
   // -- ahead of the design's `final` procedures, which read what the statements
-  // it runs wrote.
-  void RegisterConcurrentAssertion(EvaluationAttempts& attempts);
+  // it runs wrote. Holds `settle`, which answers the attempts one assertion has
+  // in flight, until then.
+  void SubmitAtTraceEnd(OwnedCall settle);
 
   // A net declared while the design is built, whose connections and drivers
   // the design states as it resolves (LRM 23.3.3.7, 10.11). It is told once

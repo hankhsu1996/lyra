@@ -179,13 +179,11 @@ auto ProcessLowerer::LowerStmt(const hir::Stmt& stmt, WalkFrame frame)
           },
           [&](const hir::ConcurrentAssertStmt& a) {
             return LowerProceduralConcurrentAssertionStmt(
-                *this, frame, stmt.label, hir::ConcurrentAssertion{a},
-                stmt.span);
+                *this, frame, stmt.label, hir::ConcurrentAssertion{a});
           },
           [&](const hir::ConcurrentCoverStmt& c) {
             return LowerProceduralConcurrentAssertionStmt(
-                *this, frame, stmt.label, hir::ConcurrentAssertion{c},
-                stmt.span);
+                *this, frame, stmt.label, hir::ConcurrentAssertion{c});
           },
           [&](const hir::ExpectStmt& e) {
             return LowerExpectStmt(*this, frame, stmt.label, e, stmt.span);
@@ -1214,49 +1212,6 @@ auto ProcessLowerer::ControlCellOf(hir::ControlledAssertionId assertion) const
     throw InternalError(
         "ProcessLowerer::ControlCellOf: a statement the assertion control "
         "tasks select was given no control cell");
-  }
-  return found->second;
-}
-
-auto ProcessLowerer::AttemptsCellOf(hir::ControlledAssertionId assertion) const
-    -> const StaticCellBinding& {
-  const auto found = attempts_.find(assertion);
-  if (found == attempts_.end()) {
-    throw InternalError(
-        "ProcessLowerer::AttemptsCellOf: a concurrent assertion statement was "
-        "given no attempts -- please report this as a bug");
-  }
-  return found->second;
-}
-
-auto ProcessLowerer::EvaluationsCellOf(
-    hir::ControlledAssertionId assertion) const -> const StaticCellBinding& {
-  const auto found = expect_evaluations_.find(assertion);
-  if (found == expect_evaluations_.end()) {
-    throw InternalError(
-        "ProcessLowerer::EvaluationsCellOf: an expect statement was given no "
-        "evaluations to keep between its reaches -- please report this as a "
-        "bug");
-  }
-  return found->second;
-}
-
-auto ProcessLowerer::ContextsCell() const -> const StaticCellBinding& {
-  if (!local_contexts_.has_value()) {
-    throw InternalError(
-        "ProcessLowerer::ContextsCell: a body evaluating a property was given "
-        "no numbering of its contexts -- please report this as a bug");
-  }
-  return *local_contexts_;
-}
-
-auto ProcessLowerer::PropertyLocalCellOf(hir::ProceduralVarId var) const
-    -> const StaticCellBinding& {
-  const auto found = property_locals_.find(var);
-  if (found == property_locals_.end()) {
-    throw InternalError(
-        "ProcessLowerer::PropertyLocalCellOf: a local variable of a property "
-        "was given no cell -- please report this as a bug");
   }
   return found->second;
 }

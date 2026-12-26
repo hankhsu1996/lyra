@@ -316,44 +316,118 @@ enum class BuiltinFn : std::uint16_t {
   // the sampled reads of its class's bodies to answer for the rest of the
   // slot.
   kKeepSampledProperty,
-  // LRM 16.14.1 concurrent assertion evaluation, reached through the storage
-  // that holds one property's attempts. `Install` fixes the property's program
-  // and the assertion's control (LRM 20.11). `Bind` gives a static assertion
-  // the one closure every attempt it begins asks, which saves nothing.
-  // `Allocate` hands out storage for one procedural attempt's closure and
-  // `Commit` says the attempt it begins has matured; `Tick` says a clock of the
-  // property, by the number its program gives it, ticked: every attempt is
-  // evaluated at it, and at the leading clock a static assertion's attempt
-  // begins, which a commit later in the same time step does again for the
-  // attempt it opens (LRM 16.14.5, 16.14.6). Those that answered are settled,
-  // and the statement each answer selects starts in Reactive where its control
-  // allowed it.
-  // `TestDisable` asks whether the disable condition holds between ticks (LRM
-  // 16.12), of each closure or, where every attempt reads it alike, of one, and
-  // `AbortConditionChanged` says an asynchronous abort condition may now hold
-  // (LRM 16.12.14).
-  // `Answer` and `ActionRuns` read what the attempt an expect statement's wait
-  // holds came to, and whether the arm that answer selects may run.
-  kEvaluationAttemptsInstall,
-  kEvaluationAttemptsBind,
-  kEvaluationAttemptsAllocate,
-  kEvaluationAttemptsCommit,
-  kEvaluationAttemptsTick,
-  kEvaluationAttemptsTestDisable,
-  kEvaluationAttemptsAbortConditionChanged,
-  kEvaluationAttemptsAnswer,
-  kEvaluationAttemptsActionRuns,
+  // LRM 16.14.1 the evaluations of a property its own code takes through each
+  // tick, 64 to a block, one a row. `Install` says how many words and queues a
+  // block has, and how many tables stand inside, which `Inner` answers, each
+  // for a part of the property one evaluation begins at several ticks. `Ask`
+  // has rows of the table around, or of the same one, ask for the one begun at
+  // this tick from a place of the property. Where that place is given values,
+  // `BegunFor` answers those begun from it one after another, for the
+  // property's code to find the one given the same, which `Join` has the rows
+  // ask for, or to `Begin` one. `NextBegun` answers those yet to take the tick.
+  // `Askers` answers which rows around ask for one whose bit in a word is set,
+  // and `Answer` has evaluations leave as the next tick comes.
+  // `BeginTick` has a tick pass and an evaluation begin at it or not, and
+  // answers how many blocks there are, as `Blocks` does; `Block` is where the
+  // words of one lie. `Stand` gives an evaluation that begins at a tick still
+  // to come a row standing in a word, and `BeginStanding` has those standing in
+  // one begin. `Wait`, `Release` and `Waiting` act on rows waiting in a queue
+  // for a number of ticks. `Withdraw` ends one part of what rows evaluate, all
+  // of which is in a run of words, one of queues and one of the tables inside.
+  // `Settle` frees rows and says how many evaluations of those named act on
+  // their answer. `Asked` answers which rows of a block those of one around ask
+  // for, `Remaining` the set of ticks the waits of a row in a queue can still
+  // be over at, and `Sets` where such sets are kept.
+  // `KeepValues` says the property's code keeps values of each evaluation, by
+  // the number `EvaluationRowNumber` answers. That code then has evaluations
+  // going on alike share a row: `LacksRoom` answers whether that is called for
+  // before the next tick, `StandingAs` which rows wait as a row does, `Share`
+  // has one row stand for another too, and `MakeRoom` makes what is lacking
+  // still.
+  //
+  // An evaluation can need others of its own table to hold or to fail. `Need`
+  // has rows need the one an evaluation row names, `NeedFrom` the one begun at
+  // this tick from a place, and `BegunToNeed` answers those begun from a place
+  // that are given values, as `BegunFor` does. Rows `StandUnder` an abort, and
+  // so does all they need; `StandingUnder` answers those its condition can end
+  // and `EndUnder` ends them. `Resolve` settles what each comes to from what
+  // its own part and those it needs did, and `ResolveAsItStands` what each
+  // would if the run ended now.
+  //
+  // What a match has a subroutine called for is done by an evaluation inside,
+  // `RunFor` the ones that matched, and `AttemptsYetToRun` answers how many of
+  // the outermost it has still to call it for.
+  kEvaluationTableInstall,
+  kEvaluationTableInner,
+  kEvaluationTableKeepValues,
+  kEvaluationRowNumber,
+  kEvaluationTableLacksRoom,
+  kEvaluationTableMakeRoom,
+  kEvaluationTableStandingAs,
+  kEvaluationTableShare,
+  kEvaluationTableBlocks,
+  kEvaluationTableAsk,
+  kEvaluationTableBegunFor,
+  kEvaluationTableJoin,
+  kEvaluationTableBegin,
+  kEvaluationTableNextBegun,
+  kEvaluationTableRunFor,
+  kEvaluationTableAttemptsYetToRun,
+  kEvaluationTableAskers,
+  kEvaluationTableNeed,
+  kEvaluationTableNeedFrom,
+  kEvaluationTableStandUnder,
+  kEvaluationTableStandingUnder,
+  kEvaluationTableEndUnder,
+  kEvaluationTableBegunToNeed,
+  kEvaluationTableResolve,
+  kEvaluationTableResolveAsItStands,
+  kEvaluationTableAnswer,
+  kEvaluationTableBeginTick,
+  kEvaluationTableStand,
+  kEvaluationTableBeginStanding,
+  kEvaluationTableBlock,
+  kEvaluationTableWait,
+  kEvaluationTableRelease,
+  kEvaluationTableWaiting,
+  kEvaluationTableWithdraw,
+  kEvaluationTableSettle,
+  kEvaluationTableAsked,
+  kEvaluationTableRemaining,
+  kEvaluationTableSets,
+  // The sets of ticks an evaluation can still match at (LRM 16.9.6), each named
+  // by the number the entry making it answers until `Clear`: the ticks of a
+  // window, and what two sets or one come to. `ShareAny` answers whether two
+  // have a tick in common.
+  kTickSetsClear,
+  kTickSetsBetween,
+  kTickSetsUnion,
+  kTickSetsSum,
+  kTickSetsRepeated,
+  kTickSetsShared,
+  kTickSetsLater,
+  kTickSetsShareAny,
   // LRM 16.17 the wait an expect statement stops at, which watches the leaves
-  // of the property's clocks, told which clock each is of, and the disable
-  // condition, and holds the one attempt the statement began,
-  // in an evaluation the statement keeps between reaches; that attempt, which
-  // the wait answers; and the attempt's closure, a closure of the waiting body
-  // and so made once the wait exists, in a block the wait hands out, and bound
-  // to it.
+  // of the property's clocks, told which clock each is of, and of what the
+  // conditions tested between ticks read. `Table` is the table the evaluation
+  // of the property keeps in it. `BindStep` and `BindTest` name, once, the
+  // closures of the waiting body that take the evaluation through a time step
+  // and test those conditions. `Watch` has the wait watch what a test reached,
+  // as a report holds it, where only evaluating the conditions tells. A step
+  // asks by `TakeTick` whether a clock ticked. `StepInThisSlot` and
+  // `StepAtNextSlot` ask for a step in this time slot and in the next, whether
+  // or not a clock ticks there. `Answer` says that the process goes on, and
+  // `Abandon` that it never will.
   kWaitOnPropertyEvaluation,
-  kAttemptsOf,
-  kPropertyEvaluationWaitAllocate,
-  kBindPropertyEvaluation,
+  kPropertyEvaluationTable,
+  kPropertyEvaluationBindStep,
+  kPropertyEvaluationBindTest,
+  kPropertyEvaluationWatch,
+  kPropertyEvaluationTakeTick,
+  kPropertyEvaluationStepInThisSlot,
+  kPropertyEvaluationStepAtNextSlot,
+  kPropertyEvaluationAnswer,
+  kPropertyEvaluationAbandon,
   // LRM 10.3.3 the timer a delayed continuous assignment propagates through.
   // `Bind` names, once, what firing does; `Arm` schedules the one event
   // pending, some steps of the scope's precision from now, in place of the one
@@ -708,9 +782,19 @@ enum class BuiltinFn : std::uint16_t {
   // LRM 19.9: the coverage database is written once the run has ended, after
   // the final procedures.
   kSubmitAtRunEnd,
+  // LRM Annex F.5.3.1: the attempts an assertion has in flight as the run ends
+  // come to what the finished trace says of them, before the final procedures.
+  kSubmitAtTraceEnd,
   // LRM 14.10: the Observed region's effects of the current slot, where a
   // clocking block's event is triggered.
   kObservedEffects,
+  // LRM 16.12.14: the effects the Observed region of the next slot runs once
+  // the clocks ticking there have been told, where an asynchronous abort first
+  // reads what changed in the current one.
+  kNextObservedEffects,
+  // The simulation time as the run counts it, in whatever its time step is, so
+  // two answers are the same only within one time slot (LRM 4.4).
+  kNow,
   // LRM 16.11: the Reactive region's effects of the current slot, where a
   // subroutine call attached to a sequence's match is made.
   kReactiveEffects,
@@ -729,7 +813,8 @@ enum class BuiltinFn : std::uint16_t {
   // where its storage is constructed; `RegisterIn` and `Register` make it one
   // the tasks select, held by an instance or by none, `RegisterWithin` one a
   // task naming a block it stands in selects; `Allowed` is what an execution
-  // beginning now may do, as `support::kAssertion*` bits. `SubmitObserved` and
+  // beginning now may do, as `support::kAssertion*` bits, and `Generation` what
+  // an attempt begun now is of, which a Kill ends. `SubmitObserved` and
   // `SubmitFinal` queue a deferred immediate assertion's action (LRM 16.4),
   // taking the coroutine the action runs as: the observed (`#0`) form matures
   // in Observed and runs its action in Reactive, the final form matures and
@@ -743,6 +828,7 @@ enum class BuiltinFn : std::uint16_t {
   kAssertionControlRegister,
   kAssertionControlRegisterWithin,
   kAssertionControlAllowed,
+  kAssertionControlGeneration,
   kAssertionControlSubmitObserved,
   kAssertionControlSubmitFinal,
   kAssertionControlRecordCoverage,

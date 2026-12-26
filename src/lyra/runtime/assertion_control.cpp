@@ -13,7 +13,6 @@
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/deferred_effects.hpp"
 #include "lyra/runtime/diagnostic.hpp"
-#include "lyra/runtime/evaluation_attempts.hpp"
 #include "lyra/runtime/hierarchy_levels.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/scope.hpp"
@@ -73,10 +72,6 @@ void AssertionControl::RegisterWithin(
   effects.AssertionControlsOfTheRun().AddWithin(*this, *block);
 }
 
-void AssertionControl::Watch(EvaluationAttempts& attempts) {
-  attempts_ = &attempts;
-}
-
 auto AssertionControl::SelectedBy(
     std::uint64_t types, std::uint64_t directives) const -> bool {
   if ((types & static_cast<std::uint64_t>(type_)) == 0) {
@@ -115,9 +110,6 @@ void AssertionControl::Apply(support::AssertionControlType control) {
     case support::AssertionControlType::kKill:
       set(support::kAssertionChecks, false);
       ++generation_;
-      if (attempts_ != nullptr) {
-        attempts_->Discard();
-      }
       return;
     case support::AssertionControlType::kPassOn:
       set(support::kAssertionPasses, true);

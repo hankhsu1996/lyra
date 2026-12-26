@@ -38,7 +38,7 @@
 #include "lyra/runtime/distribution.hpp"
 #include "lyra/runtime/dpi_context.hpp"
 #include "lyra/runtime/erased_value_families.hpp"
-#include "lyra/runtime/evaluation_attempts.hpp"
+#include "lyra/runtime/evaluation_table.hpp"
 #include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/finish.hpp"
 #include "lyra/runtime/fork.hpp"
@@ -72,6 +72,7 @@
 #include "lyra/runtime/stacktrace.hpp"
 #include "lyra/runtime/stated_storage.hpp"
 #include "lyra/runtime/synchronization_object.hpp"
+#include "lyra/runtime/tick_sets.hpp"
 #include "lyra/runtime/timer.hpp"
 #include "lyra/runtime/value_cell.hpp"
 #include "lyra/runtime/value_change_wait.hpp"
@@ -1984,8 +1985,7 @@ using lyra::runtime::ErasedAt;
 using lyra::runtime::ErasedDesignation;
 using lyra::runtime::ErasedObjectWrite;
 using lyra::runtime::ErasedReference;
-using lyra::runtime::EvaluationAttempt;
-using lyra::runtime::EvaluationAttempts;
+using lyra::runtime::EvaluationTable;
 using lyra::runtime::EventSourceOf;
 using lyra::runtime::FileTable;
 using lyra::runtime::FindExportEntry;
@@ -2011,7 +2011,6 @@ using lyra::runtime::LeaseObject;
 using lyra::runtime::LeaveActivation;
 using lyra::runtime::LeaveCancellationTarget;
 using lyra::runtime::LevelConditionAwaiter;
-using lyra::runtime::LocalContexts;
 using lyra::runtime::Logic16;
 using lyra::runtime::Logic32;
 using lyra::runtime::Logic64;
@@ -2047,7 +2046,6 @@ using lyra::runtime::ProcessSuspend;
 using lyra::runtime::ProcessTerminationAwaiter;
 using lyra::runtime::ProgramLifetime;
 using lyra::runtime::PropertyEvaluationAwaiter;
-using lyra::runtime::PropertyEvaluationPool;
 using lyra::runtime::QueueStepAppends;
 using lyra::runtime::QueueTypeAt;
 using lyra::runtime::RaiseDeclinedDeparture;
@@ -2100,6 +2098,7 @@ using lyra::runtime::SuppliedPositions;
 using lyra::runtime::TakeBranches;
 using lyra::runtime::TestPlusargs;
 using lyra::runtime::ThreeStateNetDriverAt;
+using lyra::runtime::TickSets;
 using lyra::runtime::Timer;
 using lyra::runtime::Trigger;
 using lyra::runtime::UnresolvedNet;
@@ -3342,6 +3341,11 @@ void lyra_rt_submit_at_run_end(void* runtime, void* closure) {
       AdoptClosure<lyra::support::EffectSignature>(closure));
 }
 
+void lyra_rt_submit_at_trace_end(void* runtime, void* closure) {
+  static_cast<RuntimeEffects*>(runtime)->SubmitAtTraceEnd(
+      AdoptClosure<lyra::support::EffectSignature>(closure));
+}
+
 auto lyra_rt_postponed_effects(void* runtime) -> void* {
   return static_cast<RuntimeEffects*>(runtime)->PostponedEffects();
 }
@@ -3352,6 +3356,14 @@ auto lyra_rt_observed_effects(void* runtime) -> void* {
 
 auto lyra_rt_reactive_effects(void* runtime) -> void* {
   return static_cast<RuntimeEffects*>(runtime)->ReactiveEffects();
+}
+
+auto lyra_rt_next_observed_effects(void* runtime) -> void* {
+  return static_cast<RuntimeEffects*>(runtime)->NextObservedEffects();
+}
+
+auto lyra_rt_now(void* runtime) -> std::uint64_t {
+  return static_cast<const RuntimeEffects*>(runtime)->Now();
 }
 
 auto lyra_rt_assertion_control_allocate(
@@ -3390,6 +3402,11 @@ void lyra_rt_assertion_control_register_within(
 
 auto lyra_rt_assertion_control_allowed(const void* control) -> std::uint64_t {
   return static_cast<const AssertionControl*>(control)->Allowed();
+}
+
+auto lyra_rt_assertion_control_generation(const void* control)
+    -> std::uint64_t {
+  return static_cast<const AssertionControl*>(control)->Generation();
 }
 
 void lyra_rt_assertion_control_submit_observed(
@@ -3648,35 +3665,56 @@ auto lyra_rt_wait_continuously_on(
 auto lyra_rt_wait_on_property_evaluation(
     void* runtime, void* clocks, std::uint64_t clocks_count,
     void* clock_of_leaf, std::uint64_t clock_of_leaf_count,
-    void* read_between_ticks, std::uint64_t read_between_ticks_count,
-    void* pool, void* program, std::uint64_t program_count, const void* control,
-    void* contexts, void* out) -> void* {
+    void* read_between_ticks, std::uint64_t read_between_ticks_count, void* out)
+    -> void* {
   BuildWait<PropertyEvaluationAwaiter>(out, [&] {
     return WaitOnPropertyEvaluation(
         *static_cast<RuntimeEffects*>(runtime),
         SpanAt<const Trigger>(clocks, clocks_count),
         SpanAt<const std::int64_t>(clock_of_leaf, clock_of_leaf_count),
-        SpanAt<const Trigger>(read_between_ticks, read_between_ticks_count),
-        static_cast<PropertyEvaluationPool*>(pool),
-        SpanAt<const std::int64_t>(program, program_count),
-        static_cast<const AssertionControl*>(control),
-        static_cast<LocalContexts*>(contexts));
+        SpanAt<const Trigger>(read_between_ticks, read_between_ticks_count));
   });
   return out;
 }
 
-auto lyra_rt_attempts_of(void* wait) -> void* {
-  return static_cast<PropertyEvaluationAwaiter*>(wait)->Attempts();
+auto lyra_rt_property_evaluation_table(void* wait) -> void* {
+  return static_cast<PropertyEvaluationAwaiter*>(wait)->Table();
 }
 
-auto lyra_rt_property_evaluation_wait_allocate(
-    void* wait, std::uint64_t size, std::uint64_t alignment) -> void* {
-  return static_cast<PropertyEvaluationAwaiter*>(wait)->Allocate(
-      size, alignment);
+void lyra_rt_property_evaluation_bind_step(void* wait, void* closure) {
+  static_cast<PropertyEvaluationAwaiter*>(wait)->BindStep(
+      AdoptClosure<lyra::support::EffectSignature>(closure));
 }
 
-void lyra_rt_bind_property_evaluation(void* wait, void* made) {
-  static_cast<PropertyEvaluationAwaiter*>(wait)->Bind(made);
+void lyra_rt_property_evaluation_bind_test(void* wait, void* closure) {
+  static_cast<PropertyEvaluationAwaiter*>(wait)->BindTest(
+      AdoptClosure<lyra::support::EffectSignature>(closure));
+}
+
+void lyra_rt_property_evaluation_watch(void* wait, void* report) {
+  static_cast<PropertyEvaluationAwaiter*>(wait)->Watch(
+      static_cast<AccessReport*>(report));
+}
+
+auto lyra_rt_property_evaluation_take_tick(void* wait, std::uint64_t clock)
+    -> bool {
+  return static_cast<PropertyEvaluationAwaiter*>(wait)->TakeTick(clock);
+}
+
+void lyra_rt_property_evaluation_step_in_this_slot(void* wait) {
+  static_cast<PropertyEvaluationAwaiter*>(wait)->StepInThisSlot();
+}
+
+void lyra_rt_property_evaluation_step_at_next_slot(void* wait) {
+  static_cast<PropertyEvaluationAwaiter*>(wait)->StepAtNextSlot();
+}
+
+void lyra_rt_property_evaluation_answer(void* wait) {
+  static_cast<PropertyEvaluationAwaiter*>(wait)->Answer();
+}
+
+void lyra_rt_property_evaluation_abandon(void* wait) {
+  static_cast<PropertyEvaluationAwaiter*>(wait)->Abandon();
 }
 
 auto lyra_rt_park_coroutine(void* runtime, void* stopping, void* wait) -> bool {
@@ -5234,49 +5272,264 @@ auto lyra_rt_unmanagedref_sampled_history_at(
           ticks_back));
 }
 
-void lyra_rt_evaluation_attempts_install(
-    void* attempts, void* effects, void* program, std::uint64_t program_count,
-    void* control, std::uint64_t acting_outcomes, void* contexts) {
-  static_cast<EvaluationAttempts*>(attempts)->Install(
-      *static_cast<RuntimeEffects*>(effects),
-      SpanAt<const std::int64_t>(program, program_count),
-      static_cast<AssertionControl*>(control), acting_outcomes,
-      static_cast<LocalContexts*>(contexts));
+void lyra_rt_evaluation_table_install(
+    void* table, std::uint64_t words, std::uint64_t queues,
+    std::uint64_t inner) {
+  static_cast<EvaluationTable*>(table)->Install(words, queues, inner);
 }
 
-void lyra_rt_evaluation_attempts_bind(void* attempts, void* closure) {
-  static_cast<EvaluationAttempts*>(attempts)->Bind(
-      lyra::runtime::OwnedClosure<lyra::support::AttemptClosureSignature>(
-          static_cast<lyra::runtime::ClosureValue*>(closure)));
+auto lyra_rt_evaluation_table_inner(void* table, std::uint64_t inner) -> void* {
+  return static_cast<EvaluationTable*>(table)->Inner(inner);
 }
 
-auto lyra_rt_evaluation_attempts_allocate(
-    void* attempts, std::uint64_t size, std::uint64_t alignment) -> void* {
-  return static_cast<EvaluationAttempts*>(attempts)->Allocate(size, alignment);
+void lyra_rt_evaluation_table_keep_values(void* table) {
+  static_cast<EvaluationTable*>(table)->KeepValues();
 }
 
-void lyra_rt_evaluation_attempts_commit(void* attempts, void* made) {
-  static_cast<EvaluationAttempts*>(attempts)->Commit(made);
+auto lyra_rt_evaluation_row_number(std::uint64_t block, std::uint64_t row)
+    -> std::uint64_t {
+  return lyra::runtime::EvaluationRowNumber(block, row);
 }
 
-void lyra_rt_evaluation_attempts_tick(void* attempts, std::uint64_t clock) {
-  static_cast<EvaluationAttempts*>(attempts)->Tick(clock);
+auto lyra_rt_evaluation_table_lacks_room(void* table) -> bool {
+  return static_cast<EvaluationTable*>(table)->LacksRoom();
 }
 
-void lyra_rt_evaluation_attempts_test_disable(void* attempts) {
-  static_cast<EvaluationAttempts*>(attempts)->TestDisable();
+void lyra_rt_evaluation_table_make_room(void* table) {
+  static_cast<EvaluationTable*>(table)->MakeRoom();
 }
 
-void lyra_rt_evaluation_attempts_abort_condition_changed(void* attempts) {
-  static_cast<EvaluationAttempts*>(attempts)->AbortConditionChanged();
+auto lyra_rt_evaluation_table_standing_as(
+    const void* table, std::uint64_t block, std::uint64_t row)
+    -> std::uint64_t {
+  return static_cast<const EvaluationTable*>(table)->StandingAs(block, row);
 }
 
-auto lyra_rt_evaluation_attempts_answer(const void* attempts) -> std::uint64_t {
-  return static_cast<const EvaluationAttempts*>(attempts)->Answer();
+void lyra_rt_evaluation_table_share(
+    void* table, std::uint64_t block, std::uint64_t into, std::uint64_t other) {
+  static_cast<EvaluationTable*>(table)->Share(block, into, other);
 }
 
-auto lyra_rt_evaluation_attempts_action_runs(const void* attempts) -> bool {
-  return static_cast<const EvaluationAttempts*>(attempts)->ActionRuns();
+auto lyra_rt_evaluation_table_blocks(const void* table) -> std::uint64_t {
+  return static_cast<const EvaluationTable*>(table)->Blocks();
+}
+
+void lyra_rt_evaluation_table_ask(
+    void* table, const void* from, std::uint64_t asker, std::uint64_t rows,
+    std::uint64_t place) {
+  static_cast<EvaluationTable*>(table)->Ask(
+      static_cast<const EvaluationTable*>(from), asker, rows, place);
+}
+
+auto lyra_rt_evaluation_table_begun_for(
+    const void* table, const void* from, std::uint64_t asker,
+    std::uint64_t rows, std::uint64_t place, std::uint64_t after)
+    -> std::uint64_t {
+  return static_cast<const EvaluationTable*>(table)->BegunFor(
+      static_cast<const EvaluationTable*>(from), asker, rows, place, after);
+}
+
+void lyra_rt_evaluation_table_join(
+    void* table, const void* from, std::uint64_t asker, std::uint64_t rows,
+    std::uint64_t evaluation_row) {
+  static_cast<EvaluationTable*>(table)->Join(
+      static_cast<const EvaluationTable*>(from), asker, rows, evaluation_row);
+}
+
+auto lyra_rt_evaluation_table_begin(
+    void* table, const void* from, std::uint64_t asker, std::uint64_t rows,
+    std::uint64_t place) -> std::uint64_t {
+  return static_cast<EvaluationTable*>(table)->Begin(
+      static_cast<const EvaluationTable*>(from), asker, rows, place);
+}
+
+auto lyra_rt_evaluation_table_next_begun(void* table) -> std::uint64_t {
+  return static_cast<EvaluationTable*>(table)->NextBegun();
+}
+
+void lyra_rt_evaluation_table_run_for(
+    void* table, const void* from, std::uint64_t asker, std::uint64_t rows,
+    std::uint64_t evaluation_row) {
+  static_cast<EvaluationTable*>(table)->RunFor(
+      static_cast<const EvaluationTable*>(from), asker, rows, evaluation_row);
+}
+
+auto lyra_rt_evaluation_table_attempts_yet_to_run(
+    void* table, std::uint64_t block, std::uint64_t row) -> std::uint64_t {
+  return static_cast<EvaluationTable*>(table)->AttemptsYetToRun(block, row);
+}
+
+auto lyra_rt_evaluation_table_askers(
+    const void* table, std::uint64_t asker, std::uint64_t word)
+    -> std::uint64_t {
+  return static_cast<const EvaluationTable*>(table)->Askers(asker, word);
+}
+
+void lyra_rt_evaluation_table_need(
+    void* table, std::uint64_t block, std::uint64_t rows,
+    std::uint64_t evaluation_row, bool holds) {
+  static_cast<EvaluationTable*>(table)->Need(
+      block, rows, evaluation_row, holds);
+}
+
+void lyra_rt_evaluation_table_need_from(
+    void* table, std::uint64_t block, std::uint64_t rows, std::uint64_t place,
+    bool holds) {
+  static_cast<EvaluationTable*>(table)->NeedFrom(block, rows, place, holds);
+}
+
+void lyra_rt_evaluation_table_stand_under(
+    void* table, std::uint64_t block, std::uint64_t rows, std::uint64_t abort,
+    bool holds) {
+  static_cast<EvaluationTable*>(table)->StandUnder(block, rows, abort, holds);
+}
+
+auto lyra_rt_evaluation_table_standing_under(
+    const void* table, std::uint64_t block, std::uint64_t abort)
+    -> std::uint64_t {
+  return static_cast<const EvaluationTable*>(table)->StandingUnder(
+      block, abort);
+}
+
+void lyra_rt_evaluation_table_end_under(
+    void* table, std::uint64_t block, std::uint64_t rows, std::uint64_t abort) {
+  static_cast<EvaluationTable*>(table)->EndUnder(block, rows, abort);
+}
+
+auto lyra_rt_evaluation_table_begun_to_need(
+    const void* table, std::uint64_t block, std::uint64_t row,
+    std::uint64_t place, bool holds, std::uint64_t after) -> std::uint64_t {
+  return static_cast<const EvaluationTable*>(table)->BegunToNeed(
+      block, row, place, holds, after);
+}
+
+void lyra_rt_evaluation_table_resolve(
+    void* table, std::uint64_t holds, std::uint64_t fails,
+    std::uint64_t waits) {
+  static_cast<EvaluationTable*>(table)->Resolve(holds, fails, waits);
+}
+
+void lyra_rt_evaluation_table_resolve_as_it_stands(
+    void* table, std::uint64_t holds, std::uint64_t would_hold,
+    std::uint64_t would_fail) {
+  static_cast<EvaluationTable*>(table)->ResolveAsItStands(
+      holds, would_hold, would_fail);
+}
+
+void lyra_rt_evaluation_table_answer(
+    void* table, std::uint64_t block, std::uint64_t rows) {
+  static_cast<EvaluationTable*>(table)->Answer(block, rows);
+}
+
+auto lyra_rt_evaluation_table_begin_tick(void* table, std::uint64_t evaluations)
+    -> std::uint64_t {
+  return static_cast<EvaluationTable*>(table)->BeginTick(evaluations);
+}
+
+auto lyra_rt_evaluation_table_stand(void* table, std::uint64_t word)
+    -> std::uint64_t {
+  return static_cast<EvaluationTable*>(table)->Stand(word);
+}
+
+void lyra_rt_evaluation_table_begin_standing(void* table, std::uint64_t word) {
+  static_cast<EvaluationTable*>(table)->BeginStanding(word);
+}
+
+auto lyra_rt_evaluation_table_block(void* table, std::uint64_t block) -> void* {
+  return static_cast<EvaluationTable*>(table)->Block(block);
+}
+
+void lyra_rt_evaluation_table_wait(
+    void* table, std::uint64_t block, std::uint64_t queue, std::uint64_t rows,
+    std::uint64_t seen) {
+  static_cast<EvaluationTable*>(table)->Wait(block, queue, rows, seen);
+}
+
+auto lyra_rt_evaluation_table_release(
+    void* table, std::uint64_t block, std::uint64_t queue, std::uint64_t least,
+    std::uint64_t most) -> std::uint64_t {
+  return static_cast<EvaluationTable*>(table)->Release(
+      block, queue, least, most);
+}
+
+auto lyra_rt_evaluation_table_waiting(
+    const void* table, std::uint64_t block, std::uint64_t queue)
+    -> std::uint64_t {
+  return static_cast<const EvaluationTable*>(table)->Waiting(block, queue);
+}
+
+void lyra_rt_evaluation_table_withdraw(
+    void* table, std::uint64_t block, std::uint64_t rows,
+    std::uint64_t first_word, std::uint64_t end_word, std::uint64_t first_queue,
+    std::uint64_t end_queue, std::uint64_t first_inner,
+    std::uint64_t end_inner) {
+  static_cast<EvaluationTable*>(table)->Withdraw(
+      block, rows, first_word, end_word, first_queue, end_queue, first_inner,
+      end_inner);
+}
+
+auto lyra_rt_evaluation_table_settle(
+    void* table, std::uint64_t block, std::uint64_t rows, std::uint64_t acting)
+    -> std::uint64_t {
+  return static_cast<EvaluationTable*>(table)->Settle(block, rows, acting);
+}
+
+auto lyra_rt_evaluation_table_asked(
+    const void* table, std::uint64_t asker, std::uint64_t rows,
+    std::uint64_t block) -> std::uint64_t {
+  return static_cast<const EvaluationTable*>(table)->Asked(asker, rows, block);
+}
+
+auto lyra_rt_evaluation_table_remaining(
+    const void* table, void* sets, std::uint64_t block, std::uint64_t queue,
+    std::uint64_t row, std::uint64_t least, std::uint64_t most)
+    -> std::uint64_t {
+  return static_cast<const EvaluationTable*>(table)->Remaining(
+      static_cast<TickSets*>(sets), block, queue, row, least, most);
+}
+
+auto lyra_rt_evaluation_table_sets(void* table) -> void* {
+  return static_cast<EvaluationTable*>(table)->Sets();
+}
+
+void lyra_rt_tick_sets_clear(void* sets) {
+  static_cast<TickSets*>(sets)->Clear();
+}
+
+auto lyra_rt_tick_sets_between(
+    void* sets, std::uint64_t first, std::uint64_t last) -> std::uint64_t {
+  return static_cast<TickSets*>(sets)->Between(first, last);
+}
+
+auto lyra_rt_tick_sets_union(void* sets, std::uint64_t lhs, std::uint64_t rhs)
+    -> std::uint64_t {
+  return static_cast<TickSets*>(sets)->Union(lhs, rhs);
+}
+
+auto lyra_rt_tick_sets_sum(void* sets, std::uint64_t lhs, std::uint64_t rhs)
+    -> std::uint64_t {
+  return static_cast<TickSets*>(sets)->Sum(lhs, rhs);
+}
+
+auto lyra_rt_tick_sets_repeated(
+    void* sets, std::uint64_t of, std::uint64_t done, std::uint64_t least,
+    std::uint64_t most) -> std::uint64_t {
+  return static_cast<TickSets*>(sets)->Repeated(of, done, least, most);
+}
+
+auto lyra_rt_tick_sets_shared(void* sets, std::uint64_t lhs, std::uint64_t rhs)
+    -> std::uint64_t {
+  return static_cast<TickSets*>(sets)->Shared(lhs, rhs);
+}
+
+auto lyra_rt_tick_sets_later(void* sets, std::uint64_t lhs, std::uint64_t rhs)
+    -> std::uint64_t {
+  return static_cast<TickSets*>(sets)->Later(lhs, rhs);
+}
+
+auto lyra_rt_tick_sets_share_any(
+    const void* sets, std::uint64_t lhs, std::uint64_t rhs) -> bool {
+  return static_cast<const TickSets*>(sets)->ShareAny(lhs, rhs);
 }
 
 // A store overwrites the cell in place -- the first store installs the declared
@@ -8398,14 +8651,8 @@ void lyra_rt_managedref_sampled_history_construct(void* storage) {
 void lyra_rt_cancellation_target_construct(void* storage) {
   BuildAt<CancellationTarget>(storage);
 }
-void lyra_rt_evaluation_attempts_construct(void* storage) {
-  BuildAt<EvaluationAttempts>(storage);
-}
-void lyra_rt_local_contexts_construct(void* storage) {
-  BuildAt<LocalContexts>(storage);
-}
-void lyra_rt_property_evaluation_pool_construct(void* storage) {
-  BuildAt<PropertyEvaluationPool>(storage);
+void lyra_rt_evaluation_table_construct(void* storage) {
+  BuildAt<EvaluationTable>(storage);
 }
 void lyra_rt_assertion_control_construct(void* storage) {
   BuildAt<AssertionControl>(storage);
@@ -8505,14 +8752,8 @@ void lyra_rt_managedref_sampled_history_destroy(void* storage) {
 void lyra_rt_cancellation_target_destroy(void* storage) {
   std::destroy_at(static_cast<CancellationTarget*>(storage));
 }
-void lyra_rt_evaluation_attempts_destroy(void* storage) {
-  std::destroy_at(static_cast<EvaluationAttempts*>(storage));
-}
-void lyra_rt_local_contexts_destroy(void* storage) {
-  std::destroy_at(static_cast<LocalContexts*>(storage));
-}
-void lyra_rt_property_evaluation_pool_destroy(void* storage) {
-  std::destroy_at(static_cast<PropertyEvaluationPool*>(storage));
+void lyra_rt_evaluation_table_destroy(void* storage) {
+  std::destroy_at(static_cast<EvaluationTable*>(storage));
 }
 void lyra_rt_assertion_control_destroy(void* storage) {
   std::destroy_at(static_cast<AssertionControl*>(storage));

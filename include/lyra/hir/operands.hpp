@@ -715,17 +715,14 @@ struct PropertyTrees {
       property_instantiations;
 };
 
-// The expressions a sequence holds are the Boolean expressions it is built
-// from (LRM 16.7), what it does to its local variables and calls at a match
-// (LRM 16.10, 16.11), and what sets and hands back the local variables of each
-// instance (LRM 16.8.2, 16.10).
-void ForEachSequenceOperand(
-    const PropertyTrees& trees, SequenceExprId id, const auto& operand) {
-  const SequenceExpr& node = trees.sequences->Get(id);
-  const diag::FailureContext at(node.span);
-  const auto sequence = [&](SequenceExprId inner) {
-    ForEachSequenceOperand(trees, inner, operand);
-  };
+// What the sequence `node` holds itself, in the order written: an expression
+// goes to `operand`, a sequence, the body an instance enters among them, to
+// `sequence`.
+void ForEachPartOf(
+    const SequenceExpr& node,
+    const base::Arena<SequenceInstantiation, SequenceInstantiationId>&
+        instantiations,
+    const auto& operand, const auto& sequence) {
   std::visit(
       Overloaded{
           [&](const SequenceBoolean& s) { operand(s.condition); },
@@ -753,7 +750,7 @@ void ForEachSequenceOperand(
               operand(argument.actual);
             }
             const SequenceInstantiation& entered =
-                trees.sequence_instantiations->Get(s.instantiation);
+                instantiations.Get(s.instantiation);
             for (const ExprId initializer : entered.initializers)
               operand(initializer);
             sequence(entered.body);
@@ -763,24 +760,26 @@ void ForEachSequenceOperand(
       node.data);
 }
 
-// The expressions a property holds are its sequences', what an if-else or a
-// case property selects by (LRM 16.12.6, 16.12.16), what an abort is
-// conditioned on (LRM 16.12.14), and what sets the local variables of each
-// instance, with those of the instantiation it enters. A recursive property's
-// instantiation is entered again by an instance within its own body (LRM
-// 16.12.17), so it is followed where an instance enters it and not again from
-// within it; `entering` holds the instantiations the walk is within.
-void ForEachPropertyOperand(
-    const PropertyTrees& trees, PropertyExprId id, const auto& operand,
-    std::vector<PropertyInstantiationId>& entering) {
-  const PropertyExpr& node = trees.properties->Get(id);
+// The expressions a sequence holds are the Boolean expressions it is built
+// from (LRM 16.7), what it does to its local variables and calls at a match
+// (LRM 16.10, 16.11), and what sets and hands back the local variables of each
+// instance (LRM 16.8.2, 16.10).
+void ForEachSequenceOperand(
+    const PropertyTrees& trees, SequenceExprId id, const auto& operand) {
+  const SequenceExpr& node = trees.sequences->Get(id);
   const diag::FailureContext at(node.span);
-  const auto property = [&](PropertyExprId inner) {
-    ForEachPropertyOperand(trees, inner, operand, entering);
-  };
-  const auto sequence = [&](SequenceExprId inner) {
-    ForEachSequenceOperand(trees, inner, operand);
-  };
+  ForEachPartOf(
+      node, *trees.sequence_instantiations, operand, [&](SequenceExprId inner) {
+        ForEachSequenceOperand(trees, inner, operand);
+      });
+}
+
+// What the property `node` holds itself, in the order written: an expression
+// goes to `operand`, a sequence to `sequence`, a property to `property`, and
+// the instantiation an instance enters to `instantiation`.
+void ForEachPartOf(
+    const PropertyExpr& node, const auto& operand, const auto& sequence,
+    const auto& property, const auto& instantiation) {
   std::visit(
       Overloaded{
           [&](const PropertySequence& p) { sequence(p.sequence); },
@@ -824,17 +823,44 @@ void ForEachPropertyOperand(
             for (const LocalArgument& argument : p.arguments) {
               operand(argument.actual);
             }
-            if (std::ranges::contains(entering, p.instantiation)) return;
-            const PropertyInstantiation& entered =
-                trees.property_instantiations->Get(p.instantiation);
-            entering.push_back(p.instantiation);
-            for (const ExprId initializer : entered.initializers)
-              operand(initializer);
-            property(entered.body);
-            entering.pop_back();
+            instantiation(p.instantiation);
           },
           [&](const PropertyClocking& p) { property(p.operand); }},
       node.data);
+}
+
+// The expressions a property holds are its sequences', what an if-else or a
+// case property selects by (LRM 16.12.6, 16.12.16), what an abort is
+// conditioned on (LRM 16.12.14), and what sets the local variables of each
+// instance, with those of the instantiation it enters. A recursive property's
+// instantiation is entered again by an instance within its own body (LRM
+// 16.12.17), so it is followed where an instance enters it and not again from
+// within it; `entering` holds the instantiations the walk is within.
+void ForEachPropertyOperand(
+    const PropertyTrees& trees, PropertyExprId id, const auto& operand,
+    std::vector<PropertyInstantiationId>& entering) {
+  const PropertyExpr& node = trees.properties->Get(id);
+  const diag::FailureContext at(node.span);
+  const auto property = [&](PropertyExprId inner) {
+    ForEachPropertyOperand(trees, inner, operand, entering);
+  };
+  ForEachPartOf(
+      node, operand,
+      [&](SequenceExprId inner) {
+        ForEachSequenceOperand(trees, inner, operand);
+      },
+      property,
+      [&](PropertyInstantiationId instantiation) {
+        if (std::ranges::contains(entering, instantiation)) return;
+        const PropertyInstantiation& entered =
+            trees.property_instantiations->Get(instantiation);
+        entering.push_back(instantiation);
+        for (const ExprId initializer : entered.initializers) {
+          operand(initializer);
+        }
+        property(entered.body);
+        entering.pop_back();
+      });
 }
 
 void ForEachPropertyOperand(

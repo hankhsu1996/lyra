@@ -112,7 +112,7 @@ void ForEachStepOut(
                       [&](Reaction* waiting) { reader(*waiting); },
                       [&](WatchingAwaiter* waiting) { reader(*waiting); },
                       [&](Fanout* fanout) { update(*fanout); },
-                      [](ProgramThreads*) {}, [](PropertyEvaluation*) {},
+                      [](ProgramThreads*) {}, [](PropertyEvaluationAwaiter*) {},
                       [](DumpWatch*) {}, [](CallbackWatch*) {}},
                   membership.observer.Get());
             });

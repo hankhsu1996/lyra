@@ -9,7 +9,9 @@
 // inside, start and end (LRM 16.9.10). `first_match(s)` keeps only the matches
 // of the first tick s matches at (LRM 16.9.8), so an implication triggered by it
 // evaluates its consequent once where the bare sequence would evaluate it at
-// every match.
+// every match. An operand begun at several ticks of one attempt is matched from
+// each apart, so both sides of an `and` and the matches a `first_match` chooses
+// among are those of one beginning.
 //
 // A cover statement counts each attempt that matches once, however many
 // matches it has (LRM 16.14.3).
@@ -52,6 +54,9 @@ module Top;
   int plain = 0, held_throughout = 0;
   int within_b = 0, within_d = 0;
   int first_pass = 0, first_fail = 0, every_pass = 0, every_fail = 0;
+  int and_of_two_starts = 0, and_of_one_start = 0;
+  int first_of_each_start = 0, first_and_no_other = 0, first_of_counts = 0;
+  int first_of_first = 0, first_of_each_pass = 0, first_of_each_fail = 0;
 
   // `a` holds at k = 0, 4, `b` at 1, 5, `c` at 0, 4, 7, `d` at 2.
   c_and_one_late: cover property (@(posedge clk) (a ##1 b) and (c ##[1:3] d))
@@ -110,6 +115,35 @@ module Top;
       every_pass++;
     else
       every_fail++;
+
+  c_and_of_two_starts:
+    cover property (@(posedge clk) a ##[0:2] ((c ##1 1) and (b ##1 1)))
+      and_of_two_starts++;
+  c_and_of_one_start:
+    cover property (@(posedge clk) a ##[0:2] ((1 ##2 1) and (b ##1 1)) ##1 g)
+      and_of_one_start++;
+  c_first_of_each_start:
+    cover property (@(posedge clk)
+        a ##[2:3] first_match(1 ##[2:4] c) ##1 !g)
+      first_of_each_start++;
+  c_first_and_no_other:
+    cover property (@(posedge clk)
+        a ##[0:1] first_match(1 ##[0:7] c) ##1 !g)
+      first_and_no_other++;
+  c_first_of_counts:
+    cover property (@(posedge clk) a ##[0:1] first_match(g[->3:4]) ##1 !g)
+      first_of_counts++;
+  c_first_of_first:
+    cover property (@(posedge clk)
+        (a ##0 first_match(1 ##[0:1] first_match(1 ##[4:6] c)) ##1 !g)
+        or (1 ##9 0))
+      first_of_first++;
+  a_first_of_each:
+    assert property (@(posedge clk)
+        a |-> 1 ##[0:1] first_match(1 ##[1:2] c))
+      first_of_each_pass++;
+    else
+      first_of_each_fail++;
 
   function automatic void check(string name, int got, int want);
     if (got !== want)
@@ -172,6 +206,30 @@ module Top;
     check_answers("first_match(a ##[0:4] c) |=> e", first_pass, first_fail, 9,
                   1);
     check_answers("(a ##[0:4] c) |=> e", every_pass, every_fail, 8, 2);
+    // From 0 `c` holds at 0 and `b` at 1, from 4 `c` at 4 and `b` at 5, so no
+    // tick begins both operands.
+    check("a ##[0:2] ((c ##1 1) and (b ##1 1))", and_of_two_starts, 0);
+    // The `and` begins with `b`, at 1 and at 5, and ends two ticks on, at 3 and
+    // at 7; `g` holds at 4 and not at 8.
+    check("a ##[0:2] ((1 ##2 1) and (b ##1 1)) ##1 g", and_of_one_start, 1);
+    // From 0 the first match begun at 2 ends at 4 and the one begun at 3 ends
+    // at 7, and `g` does not hold at 8.
+    check("a ##[2:3] first_match(1 ##[2:4] c) ##1 !g", first_of_each_start, 1);
+    // From 0 the first matches end at 0 and at 4, and `g` holds at 1 and at 5;
+    // from 4 they end at 4 and at 7.
+    check("a ##[0:1] first_match(1 ##[0:7] c) ##1 !g", first_and_no_other, 1);
+    // From 0 `g` holds a third time at 2 where counted from 0, and from 4 at 7
+    // where counted from 5.
+    check("a ##[0:1] first_match(g[->3:4]) ##1 !g", first_of_counts, 2);
+    // From 0 the inner first match begun at 0 ends at 4, and `g` holds at 5; the
+    // one begun at 1 ends at 7, which is not the first of the outer one. From 4
+    // `c` holds at neither 8 nor 9. The other operand never matches, and keeps
+    // the attempt from 0 going past 7.
+    check("(a ##0 first_match(1 ##[0:1] first_match(1 ##[4:6] c)) ##1 !g) or ..",
+          first_of_first, 0);
+    // From 0 `c` holds at none of 1 to 3; from 4 it holds at 7, two after 5.
+    check_answers("a |-> 1 ##[0:1] first_match(1 ##[1:2] c)",
+                  first_of_each_pass, first_of_each_fail, 9, 1);
     $display("All checks passed");
   end
 endmodule

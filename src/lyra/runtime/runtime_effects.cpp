@@ -317,8 +317,8 @@ auto RuntimeEffects::PostponedEffects() -> DeferredEffects* {
   return &EffectsAt(Now(), support::Region::kPostponed);
 }
 
-void RuntimeEffects::RegisterConcurrentAssertion(EvaluationAttempts& attempts) {
-  AsRuntime(*this).concurrent_assertions_.push_back(&attempts);
+void RuntimeEffects::SubmitAtTraceEnd(OwnedCall settle) {
+  AsRuntime(*this).at_trace_end_.push_back(std::move(settle));
 }
 
 void RuntimeEffects::RegisterNet(ConnectableNet& net) {
@@ -337,6 +337,10 @@ auto RuntimeEffects::ObservedEffects() -> DeferredEffects* {
 
 auto RuntimeEffects::ReactiveEffects() -> DeferredEffects* {
   return &EffectsAt(Now(), support::Region::kReactive);
+}
+
+auto RuntimeEffects::NextObservedEffects() -> DeferredEffects* {
+  return &AsRuntime(*this).next_observed_effects_;
 }
 
 auto RuntimeEffects::ViolationReportEffects() -> DeferredEffects* {
@@ -621,8 +625,8 @@ void Reach(RuntimeEffects& effects, WaitMembership& membership) {
           [&](Reaction* reaction) { reaction->Reached(effects, membership); },
           [&](Fanout* fanout) { fanout->Reached(effects); },
           [&](ProgramThreads* program) { program->RootEnded(effects); },
-          [&](PropertyEvaluation* evaluation) {
-            evaluation->Reached(membership);
+          [&](PropertyEvaluationAwaiter* awaiter) {
+            awaiter->Reached(membership);
           },
           [](DumpWatch* watch) { watch->Reached(); },
           [](CallbackWatch* watch) { watch->Reached(); }},

@@ -176,18 +176,12 @@ enum class LibraryDecl : std::uint8_t {
   // whole -- a member of each instance a virtual interface can name (LRM
   // 25.9) -- which no single type states.
   kSampledHistories,
-  // LRM 16.14.1 what one concurrent assertion has in flight: an attempt per
-  // tick its clock reached and has not answered, and those matured and not
-  // yet begun. An attempt's closure is made in the storage it hands out and
-  // kept there, as a region's deferred effects keep theirs.
-  kEvaluationAttempts,
-  // LRM 16.10 the numbers of the local variable contexts live in the
-  // evaluations of one body's properties, which index the values the body
-  // keeps for each of those local variables.
-  kLocalContexts,
-  // LRM 16.17 the evaluations one expect statement keeps between the reaches
-  // that wait at it, one for each process waiting there at once.
-  kPropertyEvaluationPool,
+  // LRM 16.14.1 the evaluations of one assertion that have no answer yet, side
+  // by side, for the code compiled from its property to take through a tick.
+  kEvaluationTable,
+  // LRM 16.9.6 the sets of ticks two sequences matching together can each still
+  // end at, worked out where an evaluation table keeps them.
+  kTickSets,
   // LRM 20.11 what the assertion control tasks set for one assertion, expect
   // statement or violation report. It is also where the statement's violation
   // reports (LRM 12.4.2.1) and a procedural concurrent assertion's pending
@@ -1478,15 +1472,9 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       return &kForeignTaskCallWait;
     }
     case LibraryDecl::kPropertyEvaluationWait: {
-      static constexpr LibraryDeclData kPropertyEvaluationWait = [] {
-        LibraryDeclData declaration = kWait(
-            "property evaluation wait", "property_evaluation_wait", 40,
-            "lyra::runtime::PropertyEvaluationAwaiter");
-        declaration.keeper = KeeperEntries{
-            .allocate = BuiltinFn::kPropertyEvaluationWaitAllocate,
-            .commit = BuiltinFn::kBindPropertyEvaluation};
-        return declaration;
-      }();
+      static constexpr LibraryDeclData kPropertyEvaluationWait = kWait(
+          "property evaluation wait", "property_evaluation_wait", 640,
+          "lyra::runtime::PropertyEvaluationAwaiter");
       return &kPropertyEvaluationWait;
     }
     // A reference a call binds is copied together with the lease keeping
@@ -1634,29 +1622,16 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           "sampled_histories", "lyra::runtime::SampledHistories");
       return &kSampledHistories;
     }
-    case LibraryDecl::kEvaluationAttempts: {
-      static constexpr LibraryDeclData kEvaluationAttempts = [] {
-        LibraryDeclData declaration = kKeptObject(
-            "concurrent assertion attempts", "evaluation_attempts",
-            "lyra::runtime::EvaluationAttempts");
-        declaration.keeper = KeeperEntries{
-            .allocate = BuiltinFn::kEvaluationAttemptsAllocate,
-            .commit = BuiltinFn::kEvaluationAttemptsCommit};
-        return declaration;
-      }();
-      return &kEvaluationAttempts;
+    case LibraryDecl::kEvaluationTable: {
+      static constexpr LibraryDeclData kEvaluationTable = kKeptObject(
+          "unanswered evaluations of a property", "evaluation_table",
+          "lyra::runtime::EvaluationTable");
+      return &kEvaluationTable;
     }
-    case LibraryDecl::kLocalContexts: {
-      static constexpr LibraryDeclData kLocalContexts = kKeptObject(
-          "property local variable contexts", "local_contexts",
-          "lyra::runtime::LocalContexts");
-      return &kLocalContexts;
-    }
-    case LibraryDecl::kPropertyEvaluationPool: {
-      static constexpr LibraryDeclData kPropertyEvaluationPool = kKeptObject(
-          "property evaluation pool", "property_evaluation_pool",
-          "lyra::runtime::PropertyEvaluationPool");
-      return &kPropertyEvaluationPool;
+    case LibraryDecl::kTickSets: {
+      static constexpr LibraryDeclData kTickSets =
+          kKeptStorage("sets of ticks", "lyra::runtime::TickSets");
+      return &kTickSets;
     }
     case LibraryDecl::kAssertionControl: {
       static constexpr LibraryDeclData kAssertionControl = [] {

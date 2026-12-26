@@ -6,7 +6,6 @@
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
-#include "lyra/mir/type.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -31,12 +30,7 @@ auto Allows(
     std::uint64_t what) -> mir::ExprId {
   const mir::TypeId word = unit.builtins.machine_word;
   const auto literal = [&](std::uint64_t value) {
-    return block.Add(
-        mir::Expr{
-            .data =
-                mir::MachineIntLiteral{
-                    .value = static_cast<std::int64_t>(value)},
-            .type = word});
+    return mir::BuildMachineWord(unit, block, value);
   };
   const mir::ExprId masked = block.Add(
       mir::MakeBinary(

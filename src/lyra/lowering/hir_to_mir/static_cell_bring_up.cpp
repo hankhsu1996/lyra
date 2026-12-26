@@ -1,5 +1,6 @@
 #include "lyra/lowering/hir_to_mir/static_cell_bring_up.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -10,41 +11,80 @@
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
+#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
+#include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/local.hpp"
+#include "lyra/mir/type_builders.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/mutability.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
-auto Word(
-    const mir::CompilationUnit& unit, mir::Builder block, std::uint64_t value)
-    -> mir::ExprId {
-  return block.Add(
-      mir::Expr{
-          .data =
-              mir::MachineIntLiteral{.value = static_cast<std::int64_t>(value)},
-          .type = unit.builtins.machine_word});
+// Calls `fn` on the library object lying at `object`.
+void CallOn(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId object,
+    support::BuiltinFn fn, std::vector<mir::ExprId> arguments) {
+  block.AppendStmt(
+      mir::ExprStmt{
+          .expr = block.Add(
+              mir::MakeCallExpr(
+                  mir::Direct{.target = fn, .receiver = object},
+                  std::move(arguments), unit.builtins.void_type))});
 }
 
-// Calls `fn` on the control `binding` holds, where `frame` lowers.
-void CallOnControl(
+// Calls `fn` on what the cell `binding` binds holds, where `frame` lowers.
+void CallOnCell(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     const StaticCellBinding& binding, support::BuiltinFn fn,
     std::vector<mir::ExprId> arguments) {
   mir::Builder block = frame.Builder();
   const mir::ExprId cell = block.Add(BuildStaticStorageAccess(
       unit, frame, binding.home, binding.cell_type, mir::EnclosingHops{}));
-  block.AppendStmt(
-      mir::ExprStmt{
-          .expr = block.Add(
-              mir::MakeCallExpr(
-                  mir::Direct{.target = fn, .receiver = cell},
-                  std::move(arguments), unit.builtins.void_type))});
+  CallOn(unit, block, cell, fn, std::move(arguments));
 }
+
+}  // namespace
+
+void InstallEvaluationTable(
+    const mir::CompilationUnit& unit, const WalkFrame& frame, mir::ExprId place,
+    mir::TypeId table_type, const EvaluationTableCell& table) {
+  mir::Builder block = frame.Builder();
+  const mir::TypeId pointer = mir::BorrowedPointerTo(
+      unit.types, table_type, support::Mutability::kMutable);
+  CallOn(
+      unit, block, place, support::BuiltinFn::kEvaluationTableInstall,
+      {mir::BuildMachineWord(unit, block, table.words),
+       mir::BuildMachineWord(unit, block, table.queues),
+       mir::BuildMachineWord(unit, block, table.inner.size())});
+  if (table.keeps_values) {
+    CallOn(
+        unit, block, place, support::BuiltinFn::kEvaluationTableKeepValues, {});
+  }
+  for (std::size_t at = 0; at < table.inner.size(); ++at) {
+    const mir::ExprId inner = block.Add(
+        mir::MakeCallExpr(
+            mir::Direct{
+                .target = support::BuiltinFn::kEvaluationTableInner,
+                .receiver = place},
+            {mir::BuildMachineWord(unit, block, at)}, pointer));
+    const mir::LocalId held = DeclareLocal(frame, inner);
+    InstallEvaluationTable(
+        unit, frame,
+        block.Add(
+            mir::MakeDerefExpr(block.ReadLocal(held, pointer), table_type)),
+        table_type, table.inner[at]);
+  }
+}
+
+namespace {
 
 // States what a statement's control is for -- the type and directive the
 // assertion control tasks select it by (LRM 20.11), which also say what it
@@ -59,11 +99,12 @@ void DescribeAssertionControl(
   mir::Builder block = construct_frame.Builder();
   const hir::ControlledAssertionDecl& decl =
       body.controlled_assertions.Get(control.assertion);
-  CallOnControl(
+  CallOnCell(
       unit, construct_frame, binding,
       support::BuiltinFn::kAssertionControlDescribe,
-      {Word(unit, block, static_cast<std::uint64_t>(decl.type)),
-       Word(
+      {mir::BuildMachineWord(
+           unit, block, static_cast<std::uint64_t>(decl.type)),
+       mir::BuildMachineWord(
            unit, block,
            decl.directive.has_value()
                ? static_cast<std::uint64_t>(*decl.directive)
@@ -87,7 +128,7 @@ void RegisterAssertionControl(
           [&](const InstanceFieldHome&) {
             const mir::ExprId instance =
                 block.Read(block.Add(MakeSelfRefExpr(resolve_frame)));
-            CallOnControl(
+            CallOnCell(
                 unit, resolve_frame, binding,
                 support::BuiltinFn::kAssertionControlRegisterIn,
                 {runtime, instance});
@@ -95,17 +136,17 @@ void RegisterAssertionControl(
           // One a class, a run-time class or the program holds stands on no
           // instance.
           [&](const ClassCellHome&) {
-            CallOnControl(
+            CallOnCell(
                 unit, resolve_frame, binding,
                 support::BuiltinFn::kAssertionControlRegister, {runtime});
           },
           [&](const UnitCellHome&) {
-            CallOnControl(
+            CallOnCell(
                 unit, resolve_frame, binding,
                 support::BuiltinFn::kAssertionControlRegister, {runtime});
           },
           [&](const RunTimeClassStaticsHome&) {
-            CallOnControl(
+            CallOnCell(
                 unit, resolve_frame, binding,
                 support::BuiltinFn::kAssertionControlRegister, {runtime});
           }},
@@ -114,7 +155,7 @@ void RegisterAssertionControl(
     const std::optional<StaticStorageHome>& target =
         process.Scopes().Get(scope).disable_target;
     if (!target.has_value()) continue;
-    CallOnControl(
+    CallOnCell(
         unit, resolve_frame, binding,
         support::BuiltinFn::kAssertionControlRegisterWithin,
         {block.Add(BuildCurrentRuntimeCallExpr(unit)),
@@ -127,6 +168,21 @@ void RegisterAssertionControl(
 void BringUpStaticCell(
     ProcessLowerer& process, const hir::ProceduralBody& body,
     const StorageBringUp& bring_up, const StaticCellBinding& binding) {
+  const mir::CompilationUnit& unit = process.Owner().Unit();
+  const WalkFrame& construct = bring_up.construct;
+  const auto start_as = [&](mir::ExprId value) {
+    mir::Builder block = construct.Builder();
+    const mir::ExprId cell = block.Add(BuildStaticStorageAccess(
+        unit, construct, binding.home, binding.cell_type,
+        mir::EnclosingHops{}));
+    block.AppendStmt(
+        mir::ExprStmt{
+            .expr =
+                block.Add(mir::MakeAssignExpr(unit.builtins, cell, value))});
+  };
+  const auto start_at_zero = [&] {
+    start_as(mir::BuildMachineWord(unit, construct.Builder(), 0));
+  };
   std::visit(
       Overloaded{
           [&](const AssertionControlCell& control) {
@@ -137,14 +193,33 @@ void BringUpStaticCell(
             RegisterAssertionControl(
                 process, bring_up.resolve, binding, control);
           },
-          // The assertion fills the storage of its own attempts, whose program
-          // and conditions it alone states.
-          [](const ConcurrentAttemptsCell&) {},
-          // An expect statement keeping no evaluation yet, a pool numbering no
-          // context yet, and a local variable holding no context's value yet,
-          // are what each starts as.
-          [](const ExpectEvaluationsCell&) {}, [](const LocalContextsCell&) {},
-          [](const PropertyLocalCell&) {},
+          // No attempt is in flight before the first tick.
+          [&](const AttemptsTableCell& cell) {
+            std::visit(
+                Overloaded{
+                    [&](const AttemptsGenerationCell&) { start_at_zero(); },
+                    [&](const AttemptsTickedCell&) { start_at_zero(); },
+                    [&](const AttemptsStepDueCell&) { start_at_zero(); },
+                    [&](const AttemptsSteppedAtCell&) { start_at_zero(); },
+                    [&](const AttemptsInFlightCell&) {
+                      start_as(construct.Builder().Add(
+                          mir::MakeCallExpr(
+                              mir::Direct{
+                                  .target = support::BuiltinFn::kEventNew},
+                              {}, unit.builtins.event)));
+                    },
+                    [](const KeptValueCell&) {},
+                    [&](const EvaluationTableCell& table) {
+                      mir::Builder block = construct.Builder();
+                      InstallEvaluationTable(
+                          unit, construct,
+                          block.Add(BuildStaticStorageAccess(
+                              unit, construct, binding.home, binding.cell_type,
+                              mir::EnclosingHops{})),
+                          binding.cell_type, table);
+                    }},
+                cell.of);
+          },
           // A history is filled where the scope keeps its sampled value
           // functions' histories, once what they read is armed.
           [](const SampledHistoryCell&) {}},

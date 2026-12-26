@@ -66,7 +66,8 @@ auto BuildOwnFieldExpr(
 
 auto BuildOwnCallExpr(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
-    mir::CallableId callable, mir::TypeId result) -> mir::ExprId {
+    mir::CallableId callable, std::vector<mir::ExprId> arguments,
+    mir::TypeId result) -> mir::ExprId {
   mir::Builder block = frame.Builder();
   const mir::ExprId self = block.Add(MakeSelfRefExpr(frame));
   return block.Add(
@@ -74,7 +75,7 @@ auto BuildOwnCallExpr(
           mir::Direct{
               .target = mir::CallableTarget{.callable = callable},
               .receiver = BuildObjectDeref(unit, block, self)},
-          {}, result));
+          std::move(arguments), result));
 }
 
 auto BuildOwnSuppliedPositions(

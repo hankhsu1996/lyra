@@ -201,16 +201,8 @@ class ProcessLowerer {
               [&](const AssertionControlCell& control) {
                 controls_.emplace(control.assertion, binding);
               },
-              [&](const ConcurrentAttemptsCell& attempts) {
-                attempts_.emplace(attempts.assertion, binding);
-              },
-              [&](const ExpectEvaluationsCell& evaluations) {
-                expect_evaluations_.emplace(evaluations.assertion, binding);
-              },
-              [&](const LocalContextsCell&) { local_contexts_ = binding; },
-              [&](const PropertyLocalCell& local) {
-                property_locals_.emplace(local.var, binding);
-              },
+              // Only the assertion keeping it reaches it, at its own tick.
+              [](const AttemptsTableCell&) {},
               [&](const SampledHistoryCell& kept) {
                 kept_histories_.Add(
                     kept.call, kept.kept, binding.home, binding.cell_type);
@@ -341,9 +333,10 @@ class ProcessLowerer {
       -> diag::Result<AccessPath>;
 
   // Evaluates each of `saved` once, in order, where `statement` stands, each
-  // held in a binding of its own the bodies of the attempt reach by capture:
+  // held in a binding of its own that a body made later reaches by capture:
   // what a procedural concurrent assertion saves where its statement is
-  // reached (LRM 16.14.6.1).
+  // reached (LRM 16.14.6.1), or a virtual interface one call reads more than
+  // once.
   auto SaveValues(
       std::span<const hir::ExprId> saved, const WalkFrame& statement)
       -> diag::Result<std::vector<BoundExpr>>;
@@ -470,20 +463,19 @@ class ProcessLowerer {
   // it acts through, built in `frame`'s block.
   [[nodiscard]] auto ControlCellOf(hir::ControlledAssertionId assertion) const
       -> const StaticCellBinding&;
-  // The cell holding the attempts a concurrent assertion statement of this
-  // body has in flight, where whatever replicates the statement holds them.
-  [[nodiscard]] auto AttemptsCellOf(hir::ControlledAssertionId assertion) const
-      -> const StaticCellBinding&;
-  // The cell holding the evaluations an expect statement of this body keeps
-  // between the reaches that wait at it.
-  [[nodiscard]] auto EvaluationsCellOf(
-      hir::ControlledAssertionId assertion) const -> const StaticCellBinding&;
-  // The cell numbering the local variable contexts of every property this
-  // body evaluates, and the cell keeping the local variable `var`'s value in
-  // each of them (LRM 16.10).
-  [[nodiscard]] auto ContextsCell() const -> const StaticCellBinding&;
-  [[nodiscard]] auto PropertyLocalCellOf(hir::ProceduralVarId var) const
-      -> const StaticCellBinding&;
+  // The function, a member of the scope's class, that an instance of a
+  // concurrent assertion statement of this body calls as it matures (LRM
+  // 16.14.6), with the values it saved; absent where nothing is owed for one.
+  void SetMatures(
+      hir::ControlledAssertionId assertion, mir::CallableId matures) {
+    matures_.emplace(assertion, matures);
+  }
+  [[nodiscard]] auto MaturesBy(hir::ControlledAssertionId assertion) const
+      -> std::optional<mir::CallableId> {
+    const auto found = matures_.find(assertion);
+    if (found == matures_.end()) return std::nullopt;
+    return found->second;
+  }
   [[nodiscard]] auto ControlPlace(
       const WalkFrame& frame, hir::ControlledAssertionId assertion) const
       -> mir::ExprId;
@@ -646,11 +638,7 @@ class ProcessLowerer {
   base::SymbolTable<hir::ProceduralVarId, ProceduralVarBinding> bindings_;
   // The cell each controlled statement of the body was given, by its id.
   std::map<hir::ControlledAssertionId, StaticCellBinding> controls_;
-  std::map<hir::ControlledAssertionId, StaticCellBinding> attempts_;
-  std::map<hir::ControlledAssertionId, StaticCellBinding> expect_evaluations_;
-  // Present where the body evaluates a property.
-  std::optional<StaticCellBinding> local_contexts_;
-  std::map<hir::ProceduralVarId, StaticCellBinding> property_locals_;
+  std::map<hir::ControlledAssertionId, mir::CallableId> matures_;
   // The cells each sampled value function of the body keeps its pieces in.
   KeptHistories kept_histories_;
 

@@ -128,7 +128,7 @@ class CallbackWatch;
 class DumpWatch;
 class ProgramThreads;
 class Fanout;
-class PropertyEvaluation;
+class PropertyEvaluationAwaiter;
 class Reaction;
 class WatchingAwaiter;
 
@@ -138,9 +138,10 @@ class WatchingAwaiter;
 // the wait it subscribed once is the only thing it ever waits on; the drives
 // that give the place to others, whose update a change queues; a program, told
 // as each of its initial procedures ends, which ends the rest of its threads
-// at once once they all have (LRM 24.3); an expect statement's evaluation, told
-// of each tick of its clock and each change its disable condition reads, which
-// wakes nothing (LRM 16.17); a value dump recording the place, which wakes
+// at once once they all have (LRM 24.3); the wait of an expect statement, told
+// of each tick of its property's clocks and each change a condition tested
+// between ticks reads, which take the evaluation it waits on further and wake
+// nothing (LRM 16.17); a value dump recording the place, which wakes
 // nothing and records the change at the end of the time step (LRM 21.7.1.4); or
 // a callback foreign code placed on the place, told of each write as it lands
 // and called at the occurrence (LRM 38.36.1).
@@ -154,7 +155,7 @@ class Observer {
  public:
   using Kind = std::variant<
       WatchingAwaiter*, Reaction*, Fanout*, ProgramThreads*,
-      PropertyEvaluation*, DumpWatch*, CallbackWatch*>;
+      PropertyEvaluationAwaiter*, DumpWatch*, CallbackWatch*>;
 
   Observer() = default;
 
@@ -343,7 +344,7 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
             [](Fanout* fanout) -> Queued { return fanout; },
             [](WatchingAwaiter*) -> Queued { return std::nullopt; },
             [](ProgramThreads*) -> Queued { return std::nullopt; },
-            [](PropertyEvaluation*) -> Queued { return std::nullopt; },
+            [](PropertyEvaluationAwaiter*) -> Queued { return std::nullopt; },
             [](DumpWatch*) -> Queued { return std::nullopt; },
             [](CallbackWatch*) -> Queued { return std::nullopt; }},
         observer.Get());

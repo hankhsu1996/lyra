@@ -5,6 +5,7 @@
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/operands.hpp"
 #include "lyra/hir/procedural_body.hpp"
+#include "lyra/hir/stmt.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -24,5 +25,9 @@ struct OperandWalk {
     return {.trees = body->Trees(), .visit = this};
   }
 };
+
+// Visits every expression the statement `id` evaluates, its own and its
+// children's, a variable's declaration assignment included.
+void WalkStmt(const OperandWalk& walk, hir::StmtId id);
 
 }  // namespace lyra::lowering::hir_to_mir

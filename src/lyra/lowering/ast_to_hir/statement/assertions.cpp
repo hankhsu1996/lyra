@@ -219,14 +219,15 @@ auto InstanceBodyOf(const slang::ast::AssertionExpr& expr)
   return &instance->body;
 }
 
-// Whether `instance` is of a named property rather than of a named sequence,
-// which is a sequence wherever it stands (LRM 16.12.2).
+// Whether `instance` stands for a property rather than for a sequence, which is
+// one wherever it stands (LRM 16.12.2): an instance of a named property, or a
+// formal argument written in place of a property (LRM 16.12).
 auto NamesProperty(const slang::ast::AssertionInstanceExpression& instance)
     -> bool {
-  return instance.symbol.kind == slang::ast::SymbolKind::Property;
+  return instance.type->isPropertyType();
 }
 
-// The expanded body of an instance of a named property standing at `expr`.
+// The expanded body of an instance that stands for a property at `expr`.
 auto PropertyInstanceBodyOf(const slang::ast::AssertionExpr& expr)
     -> const slang::ast::AssertionExpr* {
   const auto* instance = InstanceOf(expr);
@@ -908,12 +909,24 @@ auto LowerAntecedentAndConsequent(
     source::Span span) -> diag::Result<AntecedentAndConsequent> {
   auto antecedent_or = LowerSequenceExpr(proc, frame, binary.left, span);
   if (!antecedent_or) return std::unexpected(std::move(antecedent_or.error()));
+  // A clock written in the antecedent flows across the operator (LRM 16.13.3).
+  std::optional<ClockingEvent> flows_on;
+  if (const auto* clocking = binary.left.getOutflowingClock();
+      clocking != nullptr) {
+    auto event = ResolvedClockingEvent(frame, *clocking, span);
+    if (!event) return std::unexpected(std::move(event.error()));
+    flows_on = *std::move(event);
+  }
+  auto part_or = EnterClockedPart(proc, frame, flows_on, span);
+  if (!part_or) return std::unexpected(std::move(part_or.error()));
   auto consequent_or =
-      AddPropertyOperand(proc, frame, binary.right, strength, span);
+      LowerPropertyExpr(proc, part_or->frame, binary.right, strength, span);
   if (!consequent_or) return std::unexpected(std::move(consequent_or.error()));
   return AntecedentAndConsequent{
       .antecedent = AddSequence(frame, *std::move(antecedent_or)),
-      .consequent = *consequent_or};
+      .consequent = AddProperty(
+          frame,
+          UnderClock(frame, part_or->begins, *std::move(consequent_or)))};
 }
 
 auto LowerImplication(

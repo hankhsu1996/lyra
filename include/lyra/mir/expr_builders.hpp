@@ -43,6 +43,10 @@ namespace lyra::mir {
 [[nodiscard]] auto BuildMachineCount(
     const CompilationUnit& unit, Builder block, std::uint64_t count) -> ExprId;
 
+// A machine word of the bits `bits`.
+[[nodiscard]] auto BuildMachineWord(
+    const CompilationUnit& unit, Builder block, std::uint64_t bits) -> ExprId;
+
 // A machine integer `op` makes of two machine integers. Where both are
 // literals and `op` is arithmetic the machine does without failing -- a sum, a
 // difference, a product, each wrapping as the machine's does -- the answer is

@@ -1156,7 +1156,7 @@ auto StartedBody(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::CallableId body)
     -> mir::ExprId {
   return BuildOwnCallExpr(
-      unit_lowerer.Unit(), frame, body,
+      unit_lowerer.Unit(), frame, body, {},
       unit_lowerer.Unit().builtins.coroutine_void);
 }
 
@@ -1398,7 +1398,7 @@ void AppendFinalRegistration(
   call.Body().AppendStmt(
       mir::ExprStmt{
           .expr = BuildOwnCallExpr(
-              unit, call.Frame(), body, unit.builtins.void_type)});
+              unit, call.Frame(), body, {}, unit.builtins.void_type)});
   const mir::ExprId kept = BuildKeptClosure(unit, block, call.BuildVoid());
   block.AppendStmt(
       mir::ExprStmt{
@@ -4425,31 +4425,34 @@ void StructuralScopeLowerer::PopulateBodies() {
     const auto& p = hir_scope.processes.Get(id);
     const diag::FailureContext at_process(p.span);
     const StaticCellBindings& statics = process_static_bindings_.Get(id);
+    // What the procedure's body is built of, beyond its statements, is lowered
+    // from the procedure.
+    ProcessLowerer process_lowerer(
+        unit_lowerer, this, p.body, p.root_stmt, ctor_frame.WithSpan(p.span),
+        scopes_, statics);
     for (const hir::StmtId stmt_id : p.body.stmts.Ids()) {
       const hir::Stmt& stmt = p.body.stmts.Get(stmt_id);
       const diag::FailureContext at(stmt.span);
       const std::optional<hir::ConcurrentAssertion> held =
           hir::ConcurrentAssertionOf(stmt.data);
       if (!held.has_value()) continue;
-      auto watcher = LowerProceduralConcurrentAssertion(
+      auto checked = LowerProceduralConcurrentAssertion(
           *this, ctor_frame.WithSpan(stmt.span),
           activate_frame.WithSpan(stmt.span), clocked, scopes_, statics, p.body,
-          *held);
-      if (!watcher) {
-        Refuse(std::move(watcher.error()));
+          *held, stmt.span);
+      if (!checked) {
+        Refuse(std::move(checked.error()));
         continue;
       }
+      const hir::ControlledAssertionId control = hir::ControlOf(*held);
+      if (checked->matures.has_value()) {
+        process_lowerer.SetMatures(control, *checked->matures);
+      }
       AppendWatcherRegistration(
-          unit_lowerer, activate_frame, *std::move(watcher), stmt.span,
-          DescriptionOf(
-              p.body.controlled_assertions.Get(hir::ControlOf(*held))));
+          unit_lowerer, activate_frame, std::move(checked->watcher), stmt.span,
+          DescriptionOf(p.body.controlled_assertions.Get(control)));
     }
 
-    // What the procedure's body is built of, beyond its statements, is lowered
-    // from the procedure.
-    ProcessLowerer process_lowerer(
-        unit_lowerer, this, p.body, p.root_stmt, ctor_frame.WithSpan(p.span),
-        scopes_, statics);
     auto code_or = process_lowerer.Run(p);
     if (!code_or) {
       Refuse(std::move(code_or.error()));
