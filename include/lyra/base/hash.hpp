@@ -1,6 +1,8 @@
 #pragma once
 
+#include <bit>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 
 namespace lyra::base {
@@ -20,6 +22,16 @@ inline void HashCombine(std::size_t& seed, std::size_t value) {
 template <typename T>
 void HashField(std::size_t& seed, const T& value) {
   HashCombine(seed, std::hash<T>{}(value));
+}
+
+// The place a hash is looked for from in an open-addressed table of `size`
+// places, a power of two. Keys alike but for numbers that follow each other,
+// and addresses, hash to neighbours in their low bits, where the runs of places
+// in use would join, so the hash is spread over the word and read from the top
+// (Knuth, The Art of Computer Programming, volume 3, section 6.4).
+inline auto FirstPlaceOf(std::size_t hash, std::size_t size) -> std::size_t {
+  constexpr std::uint64_t kGoldenRatio = 0x9e3779b97f4a7c15ULL;
+  return (hash * kGoldenRatio) >> (64 - std::countr_zero(size));
 }
 
 }  // namespace lyra::base

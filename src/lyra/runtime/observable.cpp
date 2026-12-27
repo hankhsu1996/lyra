@@ -884,7 +884,12 @@ void Observable::ForEachEnrolled(
 void Observable::ForEachWaitListReachedBy(
     const VariablePart& written, base::FunctionRef<void(WaitsReached)> visit) {
   if (written.path.IsWhole() && !written.run.has_value()) {
-    visit(WholePlace{.place = this});
+    if (observers_.InARecord()) {
+      visit(WholePlace{.place = this});
+    } else {
+      // Every wait stands in one list, which is then the whole itself.
+      ForEachWaitList(visit);
+    }
     return;
   }
   const Change change = written.run.has_value() && !written.path.IsInexact()

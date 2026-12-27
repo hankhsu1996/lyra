@@ -1,7 +1,6 @@
 #include "lyra/runtime/constraint_term.hpp"
 
 #include <algorithm>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -30,16 +29,6 @@ using value::Signedness;
 constexpr std::size_t kFirstTableSize = 64;
 
 constexpr std::uint32_t kWordBits = 64;
-
-// The place a hash is looked for from in a table of `size` places, a power of
-// two. The terms of a run are alike but for numbers that follow each other, and
-// a hash of such leaves neighbours in its low bits, where the runs of places in
-// use would join, so it is spread over the word and read from the top (Knuth,
-// The Art of Computer Programming, volume 3, section 6.4).
-auto FirstPlaceOf(std::size_t hash, std::size_t size) -> std::size_t {
-  constexpr std::uint64_t kGoldenRatio = 0x9e3779b97f4a7c15ULL;
-  return (hash * kGoldenRatio) >> (64 - std::countr_zero(size));
-}
 
 auto HashOf(const WideTerm& wide) -> std::size_t {
   std::size_t seed = wide.term.index();
@@ -274,8 +263,8 @@ auto ConstraintTerms::Find(std::size_t hash, const Same& same) const
     return std::nullopt;
   }
   const std::size_t mask = table_.size() - 1;
-  for (std::size_t at = FirstPlaceOf(hash, table_.size()); table_[at] != 0;
-       at = (at + 1) & mask) {
+  for (std::size_t at = base::FirstPlaceOf(hash, table_.size());
+       table_[at] != 0; at = (at + 1) & mask) {
     const TermId id{table_[at] - 1};
     if (records_[id.at].hash == hash && same(id)) {
       return id;
@@ -286,7 +275,7 @@ auto ConstraintTerms::Find(std::size_t hash, const Same& same) const
 
 void ConstraintTerms::Place(std::size_t hash, std::uint32_t entry) {
   const std::size_t mask = table_.size() - 1;
-  std::size_t at = FirstPlaceOf(hash, table_.size());
+  std::size_t at = base::FirstPlaceOf(hash, table_.size());
   while (table_[at] != 0) {
     at = (at + 1) & mask;
   }

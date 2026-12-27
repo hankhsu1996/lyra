@@ -40,6 +40,9 @@
 // which its own write runs again, and one reading a net that two continuous
 // assignments of whole variables drive, one of them written by such a loop.
 //
+// A variable written whole reaches a reader waiting on part of it, beside
+// another waiting on another part.
+//
 // A program's continuous assignments run in the Reactive region and are taken
 // in the same order: the reader there computes the same value from its two
 // inputs before and after the change, so it never changes, which it would
@@ -179,7 +182,7 @@ module Top;
   int runs0 = 0, runs1 = 0, runs2 = 0, runs3 = 0, runs4 = 0, runs5 = 0;
   int runs6 = 0, runs7 = 0, runs8 = 0, runs9 = 0, runs10 = 0, runs11 = 0;
   int runs12 = 0, runs13 = 0, runs15 = 0, runs16 = 0, runs17 = 0, runs18 = 0;
-  int runs19 = 0, runs23 = 0, runs24 = 0, runs25 = 0;
+  int runs19 = 0, runs23 = 0, runs24 = 0, runs25 = 0, runs26 = 0, runs27 = 0;
 
   function automatic void ran0();
     runs0++;
@@ -246,6 +249,12 @@ module Top;
   endfunction
   function automatic void ran25();
     runs25++;
+  endfunction
+  function automatic void ran26();
+    runs26++;
+  endfunction
+  function automatic void ran27();
+    runs27++;
   endfunction
 
   logic c0, d0;
@@ -495,6 +504,18 @@ module Top;
     ran25();
   end
 
+  logic [7:0] c26[2];
+  logic d26, d27;
+  always @* begin
+    d26 = c26[0][0] ^ a;
+    ran26();
+  end
+  always @* begin
+    d27 = c26[1][3] ^ a;
+    ran27();
+  end
+  assign c26 = '{{8{~a}}, {8{~a}}};
+
   reactive_pair pair ();
 
   initial begin
@@ -503,6 +524,7 @@ module Top;
     {runs12, runs13, reader.runs, runs15, runs16, runs17, runs18, runs19} = '0;
     {reader20.runs, down21.leaf.runs, reader22.runs, runs23, runs24, runs25} =
         '0;
+    {runs26, runs27} = '0;
     a = 1;
     #1;
     if ({d0, d1, d2, d3, block.d4, reads_in_block.d5, d6, d7, d8, d9, d10, d11}
@@ -541,6 +563,10 @@ module Top;
       $fatal(1,
              "the reader of the net two variables drive computed %b in %0d runs, expected 0 in 1",
              e25, runs25);
+    if ({d26, d27} !== 2'b11 || runs26 != 1 || runs27 != 1)
+      $fatal(1,
+             "the readers of parts of a variable written whole computed %b in %0d and %0d runs, expected 11 in 1 each",
+             {d26, d27}, runs26, runs27);
     $display("All checks passed");
   end
 endmodule

@@ -348,7 +348,8 @@ class Observable {
 
   // Visits each list of waits a write of `written` reaches, whatever it changes
   // there, as a write telling only that `written` may have changed visits
-  // them; a write of the whole place is handed as the whole place.
+  // them; a write of the whole place is handed as the whole place where its
+  // waits may stand in several lists.
   void ForEachWaitListReachedBy(
       const VariablePart& written, base::FunctionRef<void(WaitsReached)> visit);
 
