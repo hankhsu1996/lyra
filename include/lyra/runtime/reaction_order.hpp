@@ -53,10 +53,12 @@ class RuntimeProcess;
 // what they reach in it as reached at the start. A run whose reactions write
 // nothing as they run, every write of theirs landing in the NBA region, builds
 // no graph.
-// Each node takes the earliest and the latest arrival of what reaches it, and
-// a ranked reaction takes the height of its strongly connected component over
-// the condensation of that graph. A reaction no rank orders stays where it was
-// placed, and runs before every ranked one.
+// Each node takes the one time at which what reaches it arrives, or that there
+// are several, and a ranked reaction takes the height of its strongly connected
+// component over the condensation of that graph. The graph lasts only while
+// the reactions are ranked: the run keeps nothing of it but each rank. A
+// reaction no rank orders stays where it was placed, and runs before every
+// ranked one.
 //
 // The engine sets a ranked reaction aside under its rank as it takes it off
 // its queue, and takes the one set aside under the lowest rank only once the

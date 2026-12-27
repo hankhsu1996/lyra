@@ -936,14 +936,16 @@ in (below) changes no rank, since what waits on the name is reached at the same 
 wherever that is. Ranking walks every write stated, the lists of waits it reaches and the waits in
 each, once each. A write of the whole of a storage -- a variable written whole, every position of a
 net, which is any write of an aggregate net -- reaches one node standing for every list of waits
-there, walked once however many writes reach it, so what ranking costs follows what the design
-states and never the writes times the waits. A reaction's wait is built by its first evaluation,
-which at time zero spreads over several passes as one evaluation wakes the next; so time zero runs
-every execution in the order it was placed, and the design is ranked once after it rather than once
-for each of its passes. An activation that has ended is left out the next time the run ranks, and
-until then what it stated costs at most a rank that need not be. A wait that enrols afresh on what
-each evaluation reaches (LRM 9.4.2) is ranked by what it watched when the reactions were last
-ranked, so a place it reaches only later costs a run more.
+there, or the list itself where a variable has only one, walked once however many writes reach it,
+so what ranking costs follows what the design states and never the writes times the waits. What
+ranking holds meanwhile is a fixed number of bytes for each process, each write stated, each list of
+waits and each wait in one, and only the ranks outlast it. A reaction's wait is built by its first
+evaluation, which at time zero spreads over several passes as one evaluation wakes the next; so time
+zero runs every execution in the order it was placed, and the design is ranked once after it rather
+than once for each of its passes. An activation that has ended is left out the next time the run
+ranks, and until then what it stated costs at most a rank that need not be. A wait that enrols
+afresh on what each evaluation reaches (LRM 9.4.2) is ranked by what it watched when the reactions
+were last ranked, so a place it reaches only later costs a run more.
 
 The order is applied where an execution is taken, never where one is placed: taking a ranked
 reaction off the queue sets it aside under its rank, and once the queue is empty the pass takes the

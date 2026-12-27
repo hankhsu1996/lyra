@@ -8,14 +8,14 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "lyra/base/function_ref.hpp"
+#include "lyra/base/hash.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/clocked_processes.hpp"
@@ -50,18 +50,148 @@ constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
 // component is numbered as it is met, and the two are held as one number.
 using Arrival = std::uint64_t;
 
-constexpr Arrival kAtTheStart = 0;
-// What a loop writes, which arrives again for as long as the loop runs.
-constexpr Arrival kWithoutEnd = std::numeric_limits<Arrival>::max();
+// Nothing found so far reaches it.
+constexpr Arrival kNotReached = 0;
+constexpr Arrival kAtTheStart = 1;
+// Changes arrive more than once: at two different times, or from a loop, whose
+// writes arrive again for as long as it runs.
+constexpr Arrival kApart = std::numeric_limits<Arrival>::max();
 
 constexpr auto AfterRankedComponent(std::uint32_t numbered) -> Arrival {
   return Arrival{numbered} << 32U;
 }
 
+// The arrival at what both `one` and `other` reach.
+constexpr auto Join(Arrival one, Arrival other) -> Arrival {
+  if (one == kNotReached || one == other) {
+    return other;
+  }
+  return other == kNotReached ? one : kApart;
+}
+
 // A node of the graph the ranking walks: a reaction, whose edges are what it
 // writes; the update of what an object is given to, whose edges are the storage
-// that update writes; or waits some write reaches.
-using Node = std::variant<Reaction*, Fanout*, WaitsReached>;
+// that update writes; or waits some write reaches, a list of them or a whole.
+using Node = std::variant<
+    Reaction*, Fanout*, IntrusiveHList<WaitMembership>*, WholePlace,
+    WholeNameAlone, WholeNet>;
+// A ranking holds one for each, so what each takes is fixed here.
+static_assert(sizeof(Node) == 16);
+
+auto NodeOf(const WaitsReached& waits) -> Node {
+  return std::visit([](const auto& reached) -> Node { return reached; }, waits);
+}
+
+// The reaction `node` is, or none.
+auto ReactionAt(const Node& node) -> Reaction* {
+  return std::visit(
+      Overloaded{
+          [](Reaction* reaction) -> Reaction* { return reaction; },
+          [](Fanout*) -> Reaction* { return nullptr; },
+          [](const WaitsReached&) -> Reaction* { return nullptr; }},
+      node);
+}
+
+// The nodes a walk has met, each numbered in the order it was met. The nodes
+// lie in a row, and a table of their numbers alone, probed onward from where
+// a node hashes to, finds one -- the layout of Rust's `IndexSet` -- so a node
+// costs no allocation of its own.
+class NodeSet {
+ public:
+  [[nodiscard]] auto Size() const -> std::uint32_t {
+    return static_cast<std::uint32_t>(nodes_.size());
+  }
+
+  [[nodiscard]] auto At(std::uint32_t number) const -> const Node& {
+    return nodes_[number];
+  }
+
+  // The number of `node`, none where the walk has not met it.
+  [[nodiscard]] auto Find(const Node& node) const
+      -> std::optional<std::uint32_t> {
+    if (numbers_.empty()) {
+      return std::nullopt;
+    }
+    const std::uint32_t number = numbers_[SlotOf(node)];
+    return number == kNone ? std::nullopt : std::optional(number);
+  }
+
+  // The number of `node`, and whether this is the first time it is met.
+  auto Insert(const Node& node) -> std::pair<std::uint32_t, bool> {
+    // A quarter of the table stays free, so a search ends after a few slots.
+    if ((nodes_.size() + 1) * 4 > numbers_.size() * 3) {
+      Grow();
+    }
+    std::uint32_t& number = numbers_[SlotOf(node)];
+    if (number != kNone) {
+      return {number, false};
+    }
+    number = Size();
+    nodes_.push_back(node);
+    return {number, true};
+  }
+
+  // Gives back the table, which only looking for a node needs, leaving each
+  // node at its number.
+  void ReleaseTable() {
+    // Assigned an empty list instead, a vector would keep its storage.
+    numbers_ = std::vector<std::uint32_t>();
+  }
+
+ private:
+  static constexpr std::size_t kFewestSlots = 16;
+
+  // One address can stand for two nodes -- a place holds its first list of
+  // waits at its own address, and a net is a whole of two kinds -- so the kind
+  // is hashed too, in the bits every address leaves clear.
+  [[nodiscard]] static auto HashOf(const Node& node) -> std::size_t {
+    const auto address = std::visit(
+        Overloaded{
+            [](const Reaction* reaction) {
+              return std::bit_cast<std::uintptr_t>(reaction);
+            },
+            [](const Fanout* fanout) {
+              return std::bit_cast<std::uintptr_t>(fanout);
+            },
+            [](const IntrusiveHList<WaitMembership>* list) {
+              return std::bit_cast<std::uintptr_t>(list);
+            },
+            [](const WholePlace& whole) {
+              return std::bit_cast<std::uintptr_t>(whole.place);
+            },
+            [](const WholeNameAlone& whole) {
+              return std::bit_cast<std::uintptr_t>(whole.net);
+            },
+            [](const WholeNet& whole) {
+              return std::bit_cast<std::uintptr_t>(whole.net);
+            }},
+        node);
+    return address + node.index();
+  }
+
+  // The slot holding the number of `node`, or the free one it would take.
+  [[nodiscard]] auto SlotOf(const Node& node) const -> std::size_t {
+    std::size_t slot = base::FirstPlaceOf(HashOf(node), numbers_.size());
+    while (numbers_[slot] != kNone && nodes_[numbers_[slot]] != node) {
+      slot = (slot + 1) & (numbers_.size() - 1);
+    }
+    return slot;
+  }
+
+  void Grow() {
+    const std::size_t slots = std::max(kFewestSlots, numbers_.size() * 2);
+    // The smaller table goes first, since only the nodes are read to fill it.
+    ReleaseTable();
+    numbers_.assign(slots, kNone);
+    for (std::uint32_t number = 0; number < Size(); ++number) {
+      numbers_[SlotOf(nodes_[number])] = number;
+    }
+  }
+
+  std::vector<Node> nodes_;
+  // The number of a node in each slot, or none; a power of two of them.
+  std::vector<std::uint32_t> numbers_;
+};
 
 // Hands to `reach` what the update `fanout` reaches, each target of it written
 // whole.
@@ -71,7 +201,9 @@ void ForEachWaitListReachedBy(
     std::visit(
         Overloaded{
             [](std::monostate) {},
-            [&](Observable* place) { reach(WholePlace{.place = place}); },
+            [&](Observable* place) {
+              place->ForEachWaitListReachedBy(VariablePart{}, reach);
+            },
             [&](ConnectableNet* net) { reach(WholeNet{.net = net}); }},
         written);
   };
@@ -139,87 +271,93 @@ void ForEachStepOut(
 // reactions waiting there, by number, each node's successors one run of
 // `successors`.
 struct Graph {
-  std::vector<Node> nodes;
+  NodeSet nodes;
   // Where each node's successors begin, and past the last node, where they
   // end.
   std::vector<std::uint32_t> first_successor;
   std::vector<std::uint32_t> successors;
 };
 
-// The strongly connected components, numbered in the order Tarjan's algorithm
-// finishes them, so an edge between two components always leaves the higher
-// number for the lower: each node's component, each component's size, and
-// every node in finishing order, those of one component together. Iterative,
-// since a chain of reactions is as deep as a design's logic.
+// The strongly connected components: each node's, and every node in the order
+// the search finishes them, those of one component together, so an edge between
+// two components always leaves the one finished later.
 struct Components {
   std::vector<std::uint32_t> of;
-  std::vector<std::uint32_t> size;
   std::vector<std::uint32_t> finished;
 };
 
+// Pearce's form of Tarjan's algorithm, which holds one number and one mark for
+// each node. A node on the way to being finished holds the lowest place in the
+// order of visiting that it is known to reach, and a finished one its
+// component. Places count up from one and are given back as nodes finish, and
+// components count down from the number of nodes, so every component is above
+// every place in use, and reaching a finished node lowers nothing. Iterative,
+// since a chain of reactions is as deep as a design's logic.
 auto StronglyConnectedComponents(const Graph& graph) -> Components {
-  const auto count = static_cast<std::uint32_t>(graph.nodes.size());
-  std::vector<std::uint32_t> index(count, kNone);
-  std::vector<std::uint32_t> low(count, 0);
-  std::vector<bool> on_stack(count, false);
-  std::vector<std::uint32_t> stack;
+  constexpr std::uint32_t kNotVisited = 0;
+  const std::uint32_t count = graph.nodes.Size();
+  Components components{
+      .of = std::vector<std::uint32_t>(count, kNotVisited), .finished = {}};
+  components.finished.reserve(count);
+  std::vector<std::uint32_t>& reaches = components.of;
+  // Whether a node reaches one visited before it, so it is in the component of
+  // a node visited earlier.
+  std::vector<bool> joins_earlier(count, false);
+  // The nodes whose successors are being visited, each reached from the one
+  // before it, and the edge each visits next.
   struct Visit {
     std::uint32_t node;
     std::uint32_t next;
   };
-  std::vector<Visit> visits;
-  Components components{
-      .of = std::vector<std::uint32_t>(count, kNone),
-      .size = {},
-      .finished = {}};
-  components.finished.reserve(count);
-  std::uint32_t visited = 0;
+  std::vector<Visit> path;
+  // The nodes left whose component is not finished.
+  std::vector<std::uint32_t> unfinished;
+  std::uint32_t next_place = 1;
+  std::uint32_t next_component = count;
   const auto enter = [&](std::uint32_t node) {
-    index[node] = visited;
-    low[node] = visited;
-    ++visited;
-    stack.push_back(node);
-    on_stack[node] = true;
-    visits.push_back({.node = node, .next = graph.first_successor[node]});
+    reaches[node] = next_place++;
+    path.push_back({.node = node, .next = graph.first_successor[node]});
+  };
+  const auto finish = [&](std::uint32_t node) {
+    reaches[node] = next_component;
+    components.finished.push_back(node);
+    --next_place;
   };
   for (std::uint32_t root = 0; root < count; ++root) {
-    if (index[root] != kNone) {
+    if (reaches[root] != kNotVisited) {
       continue;
     }
     enter(root);
-    while (!visits.empty()) {
-      const std::uint32_t node = visits.back().node;
-      if (const std::uint32_t at = visits.back().next;
-          at != graph.first_successor[node + 1]) {
-        ++visits.back().next;
-        const std::uint32_t successor = graph.successors[at];
-        if (index[successor] == kNone) {
+    while (!path.empty()) {
+      const std::uint32_t node = path.back().node;
+      if (const std::uint32_t edge = path.back().next;
+          edge != graph.first_successor[node + 1]) {
+        const std::uint32_t successor = graph.successors[edge];
+        if (reaches[successor] == kNotVisited) {
+          // The edge is taken again once the successor is left, and what the
+          // successor then holds is what `node` learns through it.
           enter(successor);
-        } else if (on_stack[successor]) {
-          low[node] = std::min(low[node], index[successor]);
+          continue;
+        }
+        ++path.back().next;
+        if (reaches[successor] < reaches[node]) {
+          reaches[node] = reaches[successor];
+          joins_earlier[node] = true;
         }
         continue;
       }
-      visits.pop_back();
-      if (!visits.empty()) {
-        const std::uint32_t caller = visits.back().node;
-        low[caller] = std::min(low[caller], low[node]);
-      }
-      if (low[node] != index[node]) {
+      path.pop_back();
+      if (joins_earlier[node]) {
+        unfinished.push_back(node);
         continue;
       }
-      const auto component = static_cast<std::uint32_t>(components.size.size());
-      std::uint32_t size = 0;
-      std::uint32_t member = kNone;
-      while (member != node) {
-        member = stack.back();
-        stack.pop_back();
-        on_stack[member] = false;
-        components.of[member] = component;
-        components.finished.push_back(member);
-        ++size;
+      while (!unfinished.empty() &&
+             reaches[unfinished.back()] >= reaches[node]) {
+        finish(unfinished.back());
+        unfinished.pop_back();
       }
-      components.size.push_back(size);
+      finish(node);
+      --next_component;
     }
   }
   return components;
@@ -240,7 +378,7 @@ class GraphBuilder {
   // Numbers `reaction`, a writer no write has reached, once every node
   // numbered before it has begun its edges, and begins its edges.
   void BeginWriter(Reaction& reaction) {
-    Begin(NodeOf(&reaction));
+    Begin(Number(&reaction));
   }
 
   // Begins the edges of the next node in number order, answering it; none
@@ -248,7 +386,7 @@ class GraphBuilder {
   auto BeginNext() -> std::optional<std::uint32_t> {
     const auto node =
         static_cast<std::uint32_t>(graph_->first_successor.size());
-    if (node == graph_->nodes.size()) {
+    if (node == graph_->nodes.Size()) {
       return std::nullopt;
     }
     Begin(node);
@@ -256,34 +394,8 @@ class GraphBuilder {
   }
 
   // Whether `reaction` is numbered, as a writer or as a write reached it.
-  [[nodiscard]] auto Holds(const Reaction& reaction) const -> bool {
-    const auto procedure =
-        static_cast<std::size_t>(reaction.ProcedureNumber().value);
-    return procedure < reactions_.size() && reactions_[procedure] != kNone;
-  }
-
-  // The node numbered for `reached`, none where no write reached it.
-  [[nodiscard]] auto Find(const WaitsReached& reached) const
-      -> std::optional<std::uint32_t> {
-    return std::visit(
-        Overloaded{
-            [&](IntrusiveHList<WaitMembership>* list) {
-              return Numbered(lists_, list);
-            },
-            [&](const WholePlace& whole) {
-              return Numbered(places_, whole.place);
-            },
-            [&](const WholeNameAlone& whole) {
-              return Numbered(names_, whole.net);
-            },
-            [&](const WholeNet& whole) { return Numbered(nets_, whole.net); }},
-        reached);
-  }
-
-  // The node numbered for the update `fanout`, none where no write reached it.
-  [[nodiscard]] auto Find(const Fanout& fanout) const
-      -> std::optional<std::uint32_t> {
-    return Numbered(fanouts_, &fanout);
+  [[nodiscard]] auto Holds(Reaction& reaction) const -> bool {
+    return graph_->nodes.Find(&reaction).has_value();
   }
 
   void Finish() {
@@ -307,14 +419,14 @@ class GraphBuilder {
         Overloaded{
             [&](Reaction& reader) {
               ++visits_;
-              const std::uint32_t to = NodeOf(&reader);
-              ++memberships_reached_[to];
+              const std::uint32_t to = Number(&reader);
+              ++reached_[to].memberships;
               EdgeTo(to);
             },
             [](const WatchingAwaiter&) {}},
         [&](Fanout& fanout) {
           ++visits_;
-          EdgeTo(NodeOf(&fanout));
+          EdgeTo(Number(&fanout));
         },
         Reach());
   }
@@ -322,7 +434,7 @@ class GraphBuilder {
   // How many memberships of the reaction numbered `node` the walk reached.
   [[nodiscard]] auto MembershipsReached(std::uint32_t node) const
       -> std::uint32_t {
-    return memberships_reached_[node];
+    return reached_[node].memberships;
   }
 
   [[nodiscard]] auto Visits() const -> std::uint64_t {
@@ -330,6 +442,13 @@ class GraphBuilder {
   }
 
  private:
+  // What the walk has found of a node: the node whose edges last gained one
+  // into it, and, for a reaction, how many of its memberships were reached.
+  struct Reached {
+    std::uint32_t last_source = kNone;
+    std::uint32_t memberships = 0;
+  };
+
   void Begin(std::uint32_t node) {
     graph_->first_successor.push_back(
         static_cast<std::uint32_t>(graph_->successors.size()));
@@ -338,147 +457,29 @@ class GraphBuilder {
 
   void EdgeToWaits(WaitsReached reached) {
     ++visits_;
-    EdgeTo(NodeOf(reached));
+    EdgeTo(Number(NodeOf(reached)));
   }
 
-  auto Number(Node node) -> std::uint32_t {
-    const auto number = static_cast<std::uint32_t>(graph_->nodes.size());
-    graph_->nodes.push_back(std::move(node));
-    last_source_.push_back(kNone);
-    memberships_reached_.push_back(0);
+  auto Number(const Node& node) -> std::uint32_t {
+    const auto [number, first_met] = graph_->nodes.Insert(node);
+    if (first_met) {
+      reached_.emplace_back();
+    }
     return number;
   }
 
-  // A reaction's number, found by its number among the run's procedures.
-  auto NodeOf(Reaction* reaction) -> std::uint32_t {
-    const auto procedure =
-        static_cast<std::size_t>(reaction->ProcedureNumber().value);
-    if (procedure >= reactions_.size()) {
-      reactions_.resize(procedure + 1, kNone);
-    }
-    std::uint32_t& node = reactions_[procedure];
-    if (node == kNone) {
-      node = Number(reaction);
-    }
-    return node;
-  }
-
-  auto NodeOf(Fanout* fanout) -> std::uint32_t {
-    const auto [entry, made] = fanouts_.try_emplace(fanout, kNone);
-    if (made) {
-      entry->second = Number(fanout);
-    }
-    return entry->second;
-  }
-
-  // The number `by_key` holds for `key`, none where it holds none.
-  template <class Map, class Key>
-  [[nodiscard]] static auto Numbered(const Map& by_key, const Key* key)
-      -> std::optional<std::uint32_t> {
-    const auto entry = by_key.find(key);
-    if (entry == by_key.end()) {
-      return std::nullopt;
-    }
-    return entry->second;
-  }
-
-  auto NodeOf(const WaitsReached& reached) -> std::uint32_t {
-    const auto numbered = [&](auto& by_key, const auto* key) {
-      const auto [entry, made] = by_key.try_emplace(key, kNone);
-      if (made) {
-        entry->second = Number(reached);
-      }
-      return entry->second;
-    };
-    return std::visit(
-        Overloaded{
-            [&](IntrusiveHList<WaitMembership>* list) {
-              return numbered(lists_, list);
-            },
-            [&](const WholePlace& whole) {
-              return numbered(places_, whole.place);
-            },
-            [&](const WholeNameAlone& whole) {
-              return numbered(names_, whole.net);
-            },
-            [&](const WholeNet& whole) { return numbered(nets_, whole.net); }},
-        reached);
-  }
-
   void EdgeTo(std::uint32_t to) {
-    if (last_source_[to] == from_) {
+    if (reached_[to].last_source == from_) {
       return;
     }
-    last_source_[to] = from_;
+    reached_[to].last_source = from_;
     graph_->successors.push_back(to);
   }
 
   Graph* graph_;
   std::uint32_t from_ = kNone;
-  // The node whose edges last gained one into each node.
-  std::vector<std::uint32_t> last_source_;
-  std::vector<std::uint32_t> memberships_reached_;
-  // The node numbered for each reaction, by its number among the run's
-  // procedures, which every static process takes as the run brings it up, so
-  // the reactions' are among the first; none for one not numbered.
-  std::vector<std::uint32_t> reactions_;
-  // The node numbered for each list of waits and for each whole, one map per
-  // kind, since one address can stand for two nodes: a place holds its first
-  // list of waits at its own address, and a net stands both for itself written
-  // whole and for the waits under its name alone.
-  std::unordered_map<const IntrusiveHList<WaitMembership>*, std::uint32_t>
-      lists_;
-  std::unordered_map<const Observable*, std::uint32_t> places_;
-  std::unordered_map<const ConnectableNet*, std::uint32_t> names_;
-  std::unordered_map<const ConnectableNet*, std::uint32_t> nets_;
-  // The node numbered for each update a write reached.
-  std::unordered_map<const Fanout*, std::uint32_t> fanouts_;
+  std::vector<Reached> reached_;
   std::uint64_t visits_ = 0;
-};
-
-// The wholes a walk of waits has expanded, one set per kind, since one address
-// can stand for two: a net stands both for itself written whole and for the
-// waits under its name alone; and the queued updates it has walked past. A
-// walk expands each whole and passes each update once, which is what ends it
-// where objects are given to one another round a loop.
-class WholesExpanded {
- public:
-  // Whether `reached` is to be stepped out of: a list of waits always, a whole
-  // the first time, which it is now taken to be.
-  auto FirstTime(const WaitsReached& reached) -> bool {
-    return std::visit(
-        Overloaded{
-            [](IntrusiveHList<WaitMembership>*) { return true; },
-            [&](const WholePlace& whole) {
-              return places_.insert(whole.place).second;
-            },
-            [&](const WholeNameAlone& whole) {
-              return names_.insert(whole.net).second;
-            },
-            [&](const WholeNet& whole) {
-              return nets_.insert(whole.net).second;
-            }},
-        reached);
-  }
-
-  // Whether the update `fanout` is to be walked past, the first time it is
-  // reached.
-  auto FirstTime(const Fanout& fanout) -> bool {
-    return fanouts_.insert(&fanout).second;
-  }
-
-  void Clear() {
-    places_.clear();
-    names_.clear();
-    nets_.clear();
-    fanouts_.clear();
-  }
-
- private:
-  std::unordered_set<const Observable*> places_;
-  std::unordered_set<const ConnectableNet*> names_;
-  std::unordered_set<const ConnectableNet*> nets_;
-  std::unordered_set<const Fanout*> fanouts_;
 };
 
 // Takes each node a write of a process run as a coroutine reaches to be reached
@@ -490,12 +491,12 @@ class WholesExpanded {
 // Waits the graph does not hold are reached by no reaction's write, so a
 // reaction waiting there already takes what reaches it there to arrive at the
 // start; the walk goes on past them only through an update a change there
-// queues, to the waits it reaches, and expands each whole once. An update the
-// graph holds is a node of its own, marked there.
+// queues, to the waits it reaches, and goes on past each update and each whole
+// once. An update the graph holds is a node of its own, marked there.
 class StartMarker {
  public:
-  StartMarker(const GraphBuilder& builder, std::span<Arrival> earliest)
-      : builder_(&builder), earliest_(earliest) {
+  StartMarker(const NodeSet& held, std::span<Arrival> arrivals)
+      : held_(&held), arrivals_(arrivals) {
   }
 
   [[nodiscard]] auto Reach() -> base::FunctionRef<void(WaitsReached)> {
@@ -510,34 +511,57 @@ class StartMarker {
 
  private:
   void Mark(const WaitsReached& reached) {
-    ++visits_;
-    if (const std::optional<std::uint32_t> node = builder_->Find(reached)) {
-      earliest_[*node] = kAtTheStart;
-      return;
-    }
-    if (expanded_.FirstTime(reached)) {
-      ForEachStepOut(
-          reached, [](const auto&) {},
-          [&](const Fanout& fanout) { MarkUpdate(fanout); }, Reach());
+    const Node node = NodeOf(reached);
+    if (!MarkIfHeld(node) && passed_.Insert(node).second) {
+      GoOnPast(reached);
     }
   }
 
-  // An update the graph holds is reached at the start; the walk goes on past
-  // one it does not to the storage it writes.
-  void MarkUpdate(const Fanout& fanout) {
-    ++visits_;
-    if (const std::optional<std::uint32_t> node = builder_->Find(fanout)) {
-      earliest_[*node] = kAtTheStart;
-      return;
-    }
-    if (expanded_.FirstTime(fanout)) {
-      ForEachWaitListReachedBy(fanout, Reach());
-    }
+  // The same for what a whole stands for. The walk steps out of a whole once,
+  // so it meets each list there once through it and keeps no record of one.
+  void MarkWithinWhole(const WaitsReached& reached) {
+    std::visit(
+        Overloaded{
+            [&](IntrusiveHList<WaitMembership>* list) {
+              if (!MarkIfHeld(list)) {
+                GoOnPast(reached);
+              }
+            },
+            [&](const WholePlace&) { Mark(reached); },
+            [&](const WholeNameAlone&) { Mark(reached); },
+            [&](const WholeNet&) { Mark(reached); }},
+        reached);
   }
 
-  const GraphBuilder* builder_;
-  std::span<Arrival> earliest_;
-  WholesExpanded expanded_;
+  void GoOnPast(const WaitsReached& reached) {
+    ForEachStepOut(
+        reached, [](const auto&) {},
+        [&](Fanout& fanout) {
+          if (!MarkIfHeld(&fanout) && passed_.Insert(&fanout).second) {
+            ForEachWaitListReachedBy(fanout, Reach());
+          }
+        },
+        {this, [](void* marker, WaitsReached within) {
+           static_cast<StartMarker*>(marker)->MarkWithinWhole(within);
+         }});
+  }
+
+  // Marks `node` reached at the start where the graph holds it, and answers
+  // whether it does.
+  auto MarkIfHeld(const Node& node) -> bool {
+    ++visits_;
+    const std::optional<std::uint32_t> number = held_->Find(node);
+    if (number.has_value()) {
+      arrivals_[*number] = kAtTheStart;
+    }
+    return number.has_value();
+  }
+
+  const NodeSet* held_;
+  std::span<Arrival> arrivals_;
+  // What the walk has gone on past, so that however many writes reach it, it is
+  // stepped out of once.
+  NodeSet passed_;
   std::uint64_t visits_ = 0;
 };
 
@@ -556,7 +580,7 @@ class WakeFinder {
   void Find(ProcedureId writer, const AccessReport::PartOfStorage& write) {
     writer_ = writer;
     storage_ = write.storage;
-    expanded_.Clear();
+    passed_ = {};
     ForEachWaitListReachedBy(write, Reach());
   }
 
@@ -572,7 +596,7 @@ class WakeFinder {
   }
 
   void Visit(const WaitsReached& reached) {
-    if (!expanded_.FirstTime(reached)) {
+    if (!passed_.Insert(NodeOf(reached)).second) {
       return;
     }
     ForEachStepOut(
@@ -590,8 +614,8 @@ class WakeFinder {
                     awaiter.RunsAgainOnAChangeItMakes());
               }
             }},
-        [&](const Fanout& fanout) {
-          if (expanded_.FirstTime(fanout)) {
+        [&](Fanout& fanout) {
+          if (passed_.Insert(&fanout).second) {
             ForEachWaitListReachedBy(fanout, Reach());
           }
         },
@@ -615,7 +639,9 @@ class WakeFinder {
   std::span<const ProcedureId> procedures_;
   ProcedureId writer_;
   WrittenStorage storage_;
-  WholesExpanded expanded_;
+  // What the walk of one write has stepped out of, each once, which is what
+  // ends it where objects are given to one another round a loop.
+  NodeSet passed_;
   std::vector<ReactionOrder::Wake> wakes_;
 };
 
@@ -667,141 +693,141 @@ void ReactionOrder::RankAfresh(ReactionTable& reactions) {
   // reaches them. A reaction whose writes and whose waits no such write
   // reaches can be ranked by nothing, and takes no node.
   Graph graph;
-  GraphBuilder builder(graph);
-  const auto lay_out_reached = [&] {
-    while (const std::optional<std::uint32_t> node = builder.BeginNext()) {
-      const Node reached = graph.nodes[*node];
-      std::visit(
-          Overloaded{
-              [&](Reaction* reaction) {
-                report_writes(*reaction);
-                walk_written(builder.Reach());
-              },
-              [&](Fanout* fanout) {
-                ForEachWaitListReachedBy(*fanout, builder.Reach());
-              },
-              [&](const WaitsReached& waits) { builder.LayOut(waits); }},
-          reached);
-    }
-  };
-  reactions.ForEach([&](Reaction& reaction) {
-    if (builder.Holds(reaction)) {
-      return;
-    }
-    report_writes(reaction);
-    if (writes_.Written().empty()) {
-      return;
-    }
-    builder.BeginWriter(reaction);
-    walk_written(builder.Reach());
-    lay_out_reached();
-  });
-  builder.Finish();
-  const auto count = static_cast<std::uint32_t>(graph.nodes.size());
+  // How what reaches each node arrives there. A place no stated write reaches
+  // is written by a nonblocking assignment, a delayed drive or a write through
+  // a handle, and taken, as a coroutine's write is, to be written at the start
+  // of a pass: only the last can land in the middle of one, and which storage
+  // it reaches is known only as the pass runs (LRM 11.5.3).
+  std::vector<Arrival> arrivals;
+  std::uint64_t visits = 0;
+  {
+    // Every reaction in the design is walked, so what only the walk needs ends
+    // with it, before the search holds as much again.
+    GraphBuilder builder(graph);
+    const auto lay_out_reached = [&] {
+      while (const std::optional<std::uint32_t> node = builder.BeginNext()) {
+        // A copy, since the edges found from it number more nodes.
+        const Node reached = graph.nodes.At(*node);
+        std::visit(
+            Overloaded{
+                [&](Reaction* reaction) {
+                  report_writes(*reaction);
+                  walk_written(builder.Reach());
+                },
+                [&](Fanout* fanout) {
+                  ForEachWaitListReachedBy(*fanout, builder.Reach());
+                },
+                [&](const WaitsReached& waits) { builder.LayOut(waits); }},
+            reached);
+      }
+    };
+    reactions.ForEach([&](Reaction& reaction) {
+      if (builder.Holds(reaction)) {
+        return;
+      }
+      report_writes(reaction);
+      if (writes_.Written().empty()) {
+        return;
+      }
+      builder.BeginWriter(reaction);
+      walk_written(builder.Reach());
+      lay_out_reached();
+    });
+    builder.Finish();
 
-  // A coroutine that has not ended writes what its summary states, each write
-  // taken to arrive at the start of a pass. One that has ended orders nothing:
-  // a thread it started may still write what it stated, which costs a reader
-  // of that a run more and never a value.
-  std::vector<Arrival> earliest(count, kWithoutEnd);
-  StartMarker start(builder, earliest);
-  for (const CoroutineWriter& coroutine : coroutines_) {
-    const std::shared_ptr<RuntimeProcess> held = coroutine.process.lock();
-    if (held == nullptr || held->IsTerminated()) {
-      continue;
+    arrivals.assign(graph.nodes.Size(), kNotReached);
+    for (std::uint32_t node = 0; node < graph.nodes.Size(); ++node) {
+      if (const Reaction* const reaction = ReactionAt(graph.nodes.At(node));
+          reaction != nullptr &&
+          reaction->PlacesWatched() > builder.MembershipsReached(node)) {
+        arrivals[node] = kAtTheStart;
+      }
     }
-    writes_.Clear();
-    writes_.ReportAccesses(coroutine.writes.summary, coroutine.writes.object);
-    walk_written(start.Reach());
+    // A coroutine that has not ended writes what its summary states. One that
+    // has ended orders nothing: a thread it started may still write what it
+    // stated, which costs a reader of that a run more and never a value.
+    StartMarker start(graph.nodes, arrivals);
+    for (const CoroutineWriter& coroutine : coroutines_) {
+      const std::shared_ptr<RuntimeProcess> held = coroutine.process.lock();
+      if (held == nullptr || held->IsTerminated()) {
+        continue;
+      }
+      writes_.Clear();
+      writes_.ReportAccesses(coroutine.writes.summary, coroutine.writes.object);
+      walk_written(start.Reach());
+    }
+    graph.nodes.ReleaseTable();
+    visits = builder.Visits() + start.Visits();
   }
 
   // A reaction runs again in a pass where what it waits on changes after it
   // ran, which is where one change reaches it along two ways that arrive at
-  // different times, or along a way through a loop. So each node takes the
-  // earliest and the latest arrival of what reaches it, a component at a time
-  // in topological order: every edge leaves a component for one finished
-  // before it, so the reverse of finishing order has every edge into a
-  // component come from one taken before it. A reaction whose two differ is
-  // ranked, and so is one in a loop, at its component's height, one more than
-  // the highest of the components before it holding a reaction; what it writes
-  // then arrives once, after it ran. What a reaction no rank orders writes
-  // arrives one reaction later than what woke it. A reaction run at the
-  // occurrence runs inside what woke it, each time, so what it writes arrives
-  // when what woke it did, and it neither takes a height nor is ranked. So with
-  // the update of what an object is given to, which runs before any reaction
-  // the change queuing it woke. A place no stated write reaches is written by
-  // a nonblocking assignment, a delayed drive or a write through a handle, and
-  // taken, as a coroutine's write is, to be written at the start of a pass:
-  // only the last can land in the middle of one, and which storage it reaches
-  // is known only as the pass runs (LRM 11.5.3).
+  // different times, or along a way through a loop. So the arrivals of what
+  // reaches each node are joined, a component at a time in topological order:
+  // every edge leaves a component for one finished before it, so the reverse
+  // of finishing order has every edge into a component come from one taken
+  // before it. A reaction reached at two times is ranked, and so is one in a
+  // loop, at its component's height, one more than the highest of the
+  // components before it holding a reaction; what it writes then arrives once,
+  // after it ran. What a reaction no rank orders writes arrives one reaction
+  // later than what woke it. A reaction run at the occurrence runs inside what
+  // woke it, each time, so what it writes arrives when what woke it did, and
+  // it neither takes a height nor is ranked. So with the update of what an
+  // object is given to, which runs before any reaction the change queuing it
+  // woke.
   const Components components = StronglyConnectedComponents(graph);
-  std::vector<Arrival> latest(count, kAtTheStart);
-  std::vector<std::uint32_t> below(count, 0);
+  std::vector<std::uint32_t> below(graph.nodes.Size(), 0);
   std::vector<std::uint32_t> ranked_heights;
   std::uint32_t highest = 0;
   std::uint32_t ranked_components = 0;
-  for (std::size_t end = components.finished.size(); end > 0;) {
-    const std::uint32_t component = components.of[components.finished[end - 1]];
-    const std::span<const std::uint32_t> block =
-        std::span(components.finished)
-            .subspan(
-                end - components.size[component], components.size[component]);
-    end -= block.size();
-
-    Arrival first = kWithoutEnd;
-    Arrival last = kAtTheStart;
+  std::span<const std::uint32_t> remaining = components.finished;
+  while (!remaining.empty()) {
+    const std::uint32_t component = components.of[remaining.back()];
+    std::size_t size = 0;
+    Arrival arrival = kNotReached;
     std::uint32_t under = 0;
     bool holds_a_reaction = false;
-    for (const std::uint32_t node : block) {
-      first = std::min(first, earliest[node]);
-      last = std::max(last, latest[node]);
+    for (const std::uint32_t node : std::views::reverse(remaining)) {
+      if (components.of[node] != component) {
+        break;
+      }
+      ++size;
+      arrival = Join(arrival, arrivals[node]);
       under = std::max(under, below[node]);
-      std::visit(
-          Overloaded{
-              [&](const Reaction* reaction) {
-                holds_a_reaction =
-                    holds_a_reaction || reaction->WokenIntoAQueue();
-                if (reaction->PlacesWatched() >
-                    builder.MembershipsReached(node)) {
-                  first = kAtTheStart;
-                }
-              },
-              [](const Fanout*) {}, [](const WaitsReached&) {}},
-          graph.nodes[node]);
+      const Reaction* const reaction = ReactionAt(graph.nodes.At(node));
+      holds_a_reaction = holds_a_reaction ||
+                         (reaction != nullptr && reaction->WokenIntoAQueue());
     }
-    if (first == kWithoutEnd) {
-      first = kAtTheStart;
+    const std::span<const std::uint32_t> members = remaining.last(size);
+    remaining = remaining.first(remaining.size() - size);
+    // Nothing the graph holds reaches it, so what does lands before the pass.
+    if (arrival == kNotReached) {
+      arrival = kAtTheStart;
     }
+
     const std::uint32_t height = under + (holds_a_reaction ? 1U : 0U);
-    const bool in_a_loop = holds_a_reaction && block.size() > 1;
-    const bool ranked = in_a_loop || (holds_a_reaction && first != last);
-    if (ranked) {
-      for (const std::uint32_t node : block) {
-        std::visit(
-            Overloaded{
-                [&](Reaction* reaction) {
-                  ranked_.push_back(reaction);
-                  ranked_heights.push_back(height);
-                },
-                [](const Fanout*) {}, [](const WaitsReached&) {}},
-            graph.nodes[node]);
+    const bool in_a_loop = holds_a_reaction && size > 1;
+    if (in_a_loop || (holds_a_reaction && arrival == kApart)) {
+      for (const std::uint32_t node : members) {
+        if (Reaction* const reaction = ReactionAt(graph.nodes.At(node))) {
+          ranked_.push_back(reaction);
+          ranked_heights.push_back(height);
+        }
       }
       highest = std::max(highest, height);
-      first = AfterRankedComponent(++ranked_components);
-      last = in_a_loop ? kWithoutEnd : first;
+      ++ranked_components;
+      arrival = in_a_loop ? kApart : AfterRankedComponent(ranked_components);
     } else if (holds_a_reaction) {
-      first += 1;
-      last = first;
+      ++arrival;
     }
-    for (const std::uint32_t node : block) {
+    for (const std::uint32_t node : members) {
       for (std::uint32_t edge = graph.first_successor[node];
            edge != graph.first_successor[node + 1]; ++edge) {
         const std::uint32_t to = graph.successors[edge];
         if (components.of[to] == component) {
           continue;
         }
-        earliest[to] = std::min(earliest[to], first);
-        latest[to] = std::max(latest[to], last);
+        arrivals[to] = Join(arrivals[to], arrival);
         below[to] = std::max(below[to], height);
       }
     }
@@ -827,7 +853,7 @@ void ReactionOrder::RankAfresh(ReactionTable& reactions) {
   if constexpr (kKeepsStatistics) {
     RunWork& counts = TheKeptWork().counts;
     counts.reactions_ranked = ranked_.size();
-    counts.ranking_visits += builder.Visits() + start.Visits();
+    counts.ranking_visits += visits;
   }
 }
 
