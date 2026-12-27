@@ -4249,21 +4249,26 @@ TEST(LyraBuild, AProgramBuiltForADebuggerNamesItsOwnProjectsSources) {
   std::filesystem::create_directories(dir / "second" / "within");
   for (const auto& [project, started_in, options] :
        {std::tuple{"first", "first", ""},
-        std::tuple{"first", "first", "--verify-cache"},
         std::tuple{"second", "second/within", ""},
-        std::tuple{"second", "second", "--verify-cache"},
-        std::tuple{"first", "first", "-O2 --lto"},
-        std::tuple{"first", "first", "-O2 --lto --verify-cache"}}) {
+        std::tuple{"first", "first", "-O2 --lto"}}) {
     const std::filesystem::path program = dir / "program";
-    const auto built = RunLyraFrom(
-        lyra, dir / started_in,
-        std::format(
-            "build --backend {} -g -j {} {} --cache-dir '{}' -o '{}'", backend,
-            CompilesAtOnce(), options, (dir / "store").string(),
-            program.string()));
-    EXPECT_THAT(built, ExitedWithCode(0))
-        << backend << " in " << started_in << " " << options << ": "
-        << built.stderr_text;
+    // Only a program that is run is kept, so running it is what has the last
+    // command compare the program as well as the objects.
+    for (const auto& [from, command] :
+         {std::pair{
+              std::string(started_in),
+              std::format("build -o '{}'", program.string())},
+          std::pair{std::string(started_in), std::string("run")},
+          std::pair{std::string(project), std::string("run --verify-cache")}}) {
+      const auto done = RunLyraFrom(
+          lyra, dir / from,
+          std::format(
+              "{} --backend {} -g -j {} {} --cache-dir '{}'", command, backend,
+              CompilesAtOnce(), options, (dir / "store").string()));
+      EXPECT_THAT(done, ExitedWithCode(0))
+          << backend << " " << command << " in " << from << " " << options
+          << ": " << done.stderr_text;
+    }
     EXPECT_THAT(
         SourcePathsWithCode(program, dir),
         ElementsAre(
@@ -9970,6 +9975,52 @@ TEST(LyraBuild, ABuildHittingTheCacheShowsWhatItsReadingShowed) {
     EXPECT_EQ(cache.value("not_stored_reason", ""), "build_failed")
         << backend << " " << attempt << ": " << cache.dump();
   }
+}
+
+// `lyra run` leaves nobody holding the program it made, so the cache keeps it
+// for the next run, which links nothing; `lyra build` hands the program to the
+// person who asked, and the cache keeps only what it was linked from. Either
+// way the program is the same one.
+TEST(LyraBuild, OnlyAProgramThatWasRunIsKeptInTheCache) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteTrivialSource(*tmp_or / "design.sv");
+  // Whether `command` linked the program, by its own account of its stages.
+  const auto links_to = [&](std::string_view command) {
+    const auto done = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "{} --backend {} --cache-dir store --stats-file stats.json "
+            "design.sv",
+            command, backend));
+    EXPECT_THAT(done, ExitedWithCode(0))
+        << backend << " " << command << ": " << done.stderr_text;
+    const nlohmann::json stats = ReadJson(*tmp_or / "stats.json");
+    return std::ranges::any_of(
+        stats.value("stages", nlohmann::json::array()),
+        [](const nlohmann::json& stage) {
+          return stage.value("name", "") == "link";
+        });
+  };
+  const auto keeps_the_program = [&] {
+    const std::string program = ReadWholeFile(*tmp_or / "program");
+    EXPECT_FALSE(program.empty()) << backend;
+    return std::ranges::any_of(
+        std::filesystem::directory_iterator(*tmp_or / "store" / "cas"),
+        [&](const std::filesystem::directory_entry& kept) {
+          return kept.file_size() == program.size() &&
+                 ReadWholeFile(kept.path()) == program;
+        });
+  };
+
+  EXPECT_TRUE(links_to("build -o program")) << backend;
+  EXPECT_FALSE(keeps_the_program()) << backend;
+  EXPECT_TRUE(links_to("run")) << backend;
+  EXPECT_TRUE(keeps_the_program()) << backend;
+  EXPECT_FALSE(links_to("run")) << backend;
 }
 
 // What a build makes names a source by its path from the directory of the

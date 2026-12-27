@@ -519,8 +519,8 @@ auto ForeignFiles(std::span<const driver::DpiLinked> foreign)
 // the bytes of the objects it links, the runtime they link against, the driver
 // that links them, and the foreign code beside them -- so an object that
 // comes out the same however it was reached leaves the program kept -- and the
-// link itself, which runs only when the action has no kept result. How many
-// units were built at once changes none of the objects, so it is in no action.
+// link itself. How many units were built at once changes none of the objects,
+// so it is in no action.
 struct ProgramRecipe {
   driver::Action action;
   std::move_only_function<std::expected<void, driver::LinkFailure>(
@@ -1069,36 +1069,31 @@ struct ProgramToLink {
   std::filesystem::path scratch;
 };
 
-// Places the design's program at `destination`: a copy of the output of the
-// action linking it, kept in the store or performed now and kept there.
-auto PlaceProgram(
-    const CommandContext& ctx, const ProgramToLink& program,
-    const std::filesystem::path& destination) -> bool {
+// The action linking a design's program, and the step that performs it, whose
+// failure is told as the user reads it.
+struct LinkAction {
+  driver::Action action;
+  driver::ActionStep step;
+};
+
+auto LinkActionOf(const CommandContext& ctx, const ProgramToLink& program)
+    -> std::optional<LinkAction> {
   const DesignRead& read = *program.read;
   auto recipe = RecipeFor(
       ctx, ctx.args->backend, read.design, *program.host, *program.runtime,
       program.scratch, *program.actions);
   if (!recipe) {
-    return false;
+    return std::nullopt;
   }
-  auto built = program.actions->Execute(
-      recipe->action,
-      [&read, link = std::move(recipe->build)](
-          const std::filesystem::path& linked) mutable -> diag::Result<void> {
+  return LinkAction{
+      .action = std::move(recipe->action),
+      .step = [&read, link = std::move(recipe->build)](
+                  const std::filesystem::path& linked) mutable
+          -> diag::Result<void> {
         return link(linked).transform_error([&](driver::LinkFailure failure) {
           return LinkReport(std::move(failure), read.uvm_names);
         });
-      });
-  if (!built) {
-    ctx.sink->Report(std::move(built.error()));
-    return false;
-  }
-  auto copied = driver::CopyOut(built->path, destination);
-  if (!copied) {
-    ctx.sink->Report(std::move(copied.error()));
-    return false;
-  }
-  return true;
+      }};
 }
 
 // Where `build` writes the program when it was not told: the working
@@ -1127,6 +1122,9 @@ auto DefaultProgramPath(
 // Links the design's program into the place claimed for it. A program the
 // request named is claimed before the design is read; one that takes the
 // design's name is claimed here, which is the first moment that name is known.
+//
+// The program is the user's once it is placed, so the store keeps no copy,
+// which would push out objects that take longer to make again.
 auto RunBuild(
     const CommandContext& ctx, const ProgramToLink& program,
     std::optional<driver::ClaimedFile> named) -> int {
@@ -1142,7 +1140,15 @@ auto RunBuild(
     }
     named = *std::move(claimed);
   }
-  if (!PlaceProgram(ctx, program, named->WorkingPath())) {
+  auto link = LinkActionOf(ctx, program);
+  if (!link) {
+    return 1;
+  }
+  const std::filesystem::path linked = program.scratch / "program";
+  auto copied = link->step(linked).and_then(
+      [&] { return driver::CopyOut(linked, named->WorkingPath()); });
+  if (!copied) {
+    ctx.sink->Report(std::move(copied.error()));
     return 1;
   }
   if (auto placed = named->Finish(); !placed) {
@@ -1718,11 +1724,13 @@ auto RunBuildCommand(const Invocation& invocation) -> int {
       });
 }
 
-// A run starts a copy of the program in this invocation's own directory, which
-// belongs to this run alone, so nothing another process does to what is kept
-// in the store can reach it. The build's account of itself is closed before
-// the program starts, so none of it lands among what the program prints, as
-// Cargo's `run` ends its build's output before it starts the program.
+// A run leaves its user no program, so the store keeps the one it linked and
+// the next run of the same design links nothing. It starts a copy in this
+// invocation's own directory, which belongs to this run alone, so nothing
+// another process does to what is kept in the store can reach it. The build's
+// account of itself is closed before the program starts, so none of it lands
+// among what the program prints, as Cargo's `run` ends its build's output
+// before it starts the program.
 auto RunRunCommand(const Invocation& invocation) -> int {
   return RunWithBuildPlace(
       invocation, [&](const Request& request, const BuildPlace& place) {
@@ -1730,8 +1738,18 @@ auto RunRunCommand(const Invocation& invocation) -> int {
         const int built = BuildProgram(
             invocation, request, place,
             [&](const CommandContext& ctx, const ProgramToLink& program) {
+              auto link = LinkActionOf(ctx, program);
+              if (!link) {
+                return 1;
+              }
               std::filesystem::path copy = place.scratch / "run";
-              if (!PlaceProgram(ctx, program, copy)) {
+              auto copied =
+                  program.actions->Execute(link->action, std::move(link->step))
+                      .and_then([&](const driver::ActionResult& kept) {
+                        return driver::CopyOut(kept.path, copy);
+                      });
+              if (!copied) {
+                ctx.sink->Report(std::move(copied.error()));
                 return 1;
               }
               to_run = driver::ProcessRequest{

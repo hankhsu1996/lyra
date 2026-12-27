@@ -81,9 +81,8 @@ struct ParsedArgs {
   // Where the command writes what it produces, when the caller named a place:
   // the program for `build`, the project directory for `emit cpp`.
   std::optional<std::filesystem::path> out;
-  // Where programs and prepared headers are kept for reuse. Absent when no
-  // cache directory is known, which every command that reads the store
-  // refuses.
+  // Where what a build makes is kept for reuse. Absent when no cache directory
+  // is known, which every command that reads the store refuses.
   std::optional<std::filesystem::path> store;
   driver::CacheMode cache_mode = driver::CacheMode::kUse;
   // The name the declaration gives the library being built, where one was read

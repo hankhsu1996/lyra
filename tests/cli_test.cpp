@@ -5737,16 +5737,17 @@ TEST(LyraCommandLine, AMessageIsInColorExactlyWhereItIsAskedFor) {
       << plain.stderr_text;
 }
 
-// The actions building a design of one module on the LLVM backend performs:
+// The actions making the objects of a design of one module on the LLVM backend:
 // lowering the module's body to its object and compiling that object and the
 // static data its code names -- where its process was written -- lowering
-// and compiling the unit `std` every design holds, compiling the design root
-// and the program's entry, and linking what they produced.
-constexpr std::size_t kActionsBuildingOneModule = 8;
+// and compiling the unit `std` every design holds, and compiling the design
+// root and the program's entry.
+constexpr std::size_t kActionsMakingOneModule = 7;
 
-// Every step of a build is kept under what it read, and the whole build under
-// its command line and what reading the design read, so building a design
-// again performs nothing new. Building it as though nothing were kept writes
+// Every step making an object is kept under what it read, and so is the link of
+// a program that is run, and the whole build under its command line and what
+// reading the design read, so building a design again keeps nothing new and
+// only links. Building it as though nothing were kept writes
 // what it built over what was kept for the same build rather than beside it,
 // so a record suspected of being stale is replaced where the next build looks;
 // verifying what was kept builds everything again, keeps nothing beside it, and
@@ -5762,7 +5763,7 @@ constexpr std::size_t kActionsBuildingOneModule = 8;
 // command handed back: clearing the store leaves nothing of what it kept, and
 // both the built program and a later run whole. A variable of the environment
 // the host's linker reads is part of what the link read.
-TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
+TEST(LyraBuild, KeepsEachStepByWhatItRead) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
   auto tmp_or = MakeScratchDir();
@@ -5785,24 +5786,24 @@ TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
   EXPECT_TRUE(std::filesystem::is_regular_file(work / "Test"))
       << "an anonymous design with one top names its program after the top";
   std::size_t builds = 1;
-  EXPECT_EQ(CachedActions(store), kActionsBuildingOneModule + builds);
+  EXPECT_EQ(CachedActions(store), kActionsMakingOneModule + builds);
 
   auto again = RunLyraFrom(lyra, work, "build " + common + " design.sv");
   ASSERT_THAT(again, ExitedWithCode(0)) << again.stderr_text;
-  EXPECT_EQ(CachedActions(store), kActionsBuildingOneModule + builds)
+  EXPECT_EQ(CachedActions(store), kActionsMakingOneModule + builds)
       << "an unchanged design built again performed a step anew";
 
   auto rebuilt =
       RunLyraFrom(lyra, work, "build --rebuild " + common + " design.sv");
   ASSERT_THAT(rebuilt, ExitedWithCode(0)) << rebuilt.stderr_text;
-  EXPECT_EQ(CachedActions(store), kActionsBuildingOneModule + builds)
+  EXPECT_EQ(CachedActions(store), kActionsMakingOneModule + builds)
       << "a build as though nothing were kept kept its record beside the one "
          "it was asked to replace";
 
   auto verified =
       RunLyraFrom(lyra, work, "build --verify-cache " + common + " design.sv");
   ASSERT_THAT(verified, ExitedWithCode(0)) << verified.stderr_text;
-  EXPECT_EQ(CachedActions(store), kActionsBuildingOneModule + builds)
+  EXPECT_EQ(CachedActions(store), kActionsMakingOneModule + builds)
       << "a build verifying what was kept kept a record beside the one it "
          "verified";
 
@@ -5812,14 +5813,14 @@ TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
       std::format("build -j {} {} design.sv", CompilesAtOnce(), common));
   ASSERT_THAT(wider, ExitedWithCode(0)) << wider.stderr_text;
   ++builds;
-  EXPECT_EQ(CachedActions(store), kActionsBuildingOneModule + builds)
+  EXPECT_EQ(CachedActions(store), kActionsMakingOneModule + builds)
       << "a design built wider performed a step anew";
 
   auto optimized =
       RunLyraFrom(lyra, work, "build -O2 " + common + " design.sv");
   ASSERT_THAT(optimized, ExitedWithCode(0)) << optimized.stderr_text;
   ++builds;
-  EXPECT_EQ(CachedActions(store), (2 * kActionsBuildingOneModule) + builds)
+  EXPECT_EQ(CachedActions(store), (2 * kActionsMakingOneModule) + builds)
       << "a design compiled at another level was handed what was kept for the "
          "first";
 
@@ -5830,7 +5831,7 @@ TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
       << "a changed design ran the program kept for the old one: "
       << changed.stdout_text;
   ++builds;
-  EXPECT_EQ(CachedActions(store), (2 * kActionsBuildingOneModule) + 5 + builds)
+  EXPECT_EQ(CachedActions(store), (2 * kActionsMakingOneModule) + 5 + builds)
       << "a change to the module's text performed anew a step that does not "
          "read it";
 
@@ -6019,6 +6020,54 @@ TEST(LyraCache, ItsLimitIsSetAndShown) {
         HasSubstr("error: 'cache limit' takes one size\n"));
   }
   says("show", "; past 1.5 GiB, ");
+}
+
+// Building programs pushes no compiled unit out of the cache: one allowed less
+// than the size of a single program, but enough for what every design compiles
+// to, still holds all of that after a trim, so building each design again
+// compiles nothing.
+TEST(LyraCache, BuiltProgramsPushOutNoCompiledUnit) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto store = *tmp_or / "store";
+  const std::vector<std::string> designs = {"first", "second", "third"};
+  const auto hits_when_built = [&](const std::string& design) {
+    const auto built = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "build --backend llvm --cache-dir store --stats-file stats.json "
+            "-o {0} {0}.sv",
+            design));
+    EXPECT_THAT(built, ExitedWithCode(0)) << design << built.stderr_text;
+    return DesignCacheOf(*tmp_or / "stats.json").value("hit", false);
+  };
+  for (const std::string& design : designs) {
+    WriteFile(
+        *tmp_or / (design + ".sv"),
+        std::format(
+            "module Test;\n  initial $display(\"{}\");\nendmodule\n", design));
+    EXPECT_FALSE(hits_when_built(design)) << design;
+  }
+
+  // Everything was last used hours ago, in the order it was used, so nothing is
+  // held back from the trim as being in use.
+  for (const auto& entry :
+       std::filesystem::recursive_directory_iterator(store)) {
+    if (entry.is_regular_file()) {
+      std::filesystem::last_write_time(
+          entry.path(), entry.last_write_time() - std::chrono::hours{3});
+    }
+  }
+  constexpr std::uintmax_t kLimit = std::uintmax_t{4} << 20;
+  EXPECT_GT(std::filesystem::file_size(*tmp_or / "first"), kLimit);
+  const auto limited =
+      RunLyraFrom(lyra, *tmp_or, "cache limit 4MiB --cache-dir store");
+  EXPECT_THAT(limited, ExitedWithCode(0)) << limited.stderr_text;
+  for (const std::string& design : designs) {
+    EXPECT_TRUE(hits_when_built(design)) << design;
+  }
 }
 
 // A build that found a cache entry it could not use says so -- the inputs it
@@ -6236,9 +6285,10 @@ TEST(LyraCommandLine, LeavesBehindOnlyWhatItWasAskedFor) {
   ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stderr_text;
   EXPECT_EQ(CountEntries(temporary), 0U)
       << "a run left what it built in the temporary directory";
-  EXPECT_EQ(CachedActions(store), kActionsBuildingOneModule + 1)
-      << "what the run built, each step and the whole, is kept in the user's "
-         "cache directory";
+  EXPECT_EQ(CachedActions(store), kActionsMakingOneModule + 2)
+      << "what the run built, each step, the link and the whole, is kept in "
+         "the "
+         "user's cache directory";
 
   const auto built = run("build --backend llvm -o program design.sv");
   ASSERT_THAT(built, ExitedWithCode(0)) << built.stderr_text;
@@ -6859,10 +6909,10 @@ auto WriteTwoUnitDesign(const std::filesystem::path& path) -> void {
 // this run made it or took it from the store, how often each kind of work
 // ran, and how long each tool the build ran took. Building the design again
 // after a comment is added at its end reads the design, and takes every
-// body's lowering, every object and the program from the store, so no body is
-// lowered past HIR, no unit is made and nothing is spawned. Building it a third
-// time unchanged takes what reading the design made too, and the reports it
-// writes over the second's are of that run, which read nothing.
+// body's lowering and every object from the store, so no body is lowered past
+// HIR, no unit is made and only the link is spawned. Building it a third time
+// unchanged takes what reading the design made too, and the reports it writes
+// over the second's are of that run, which only linked.
 TEST(LyraBuild, ARunReportsWhereItsCostWent) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -6970,9 +7020,9 @@ TEST(LyraBuild, ARunReportsWhereItsCostWent) {
     EXPECT_EQ(units.size(), declared.size() + 1);
     EXPECT_TRUE(std::ranges::includes(units, declared));
 
-    // The link is the one child a build on this backend spawns, and a program
-    // taken from the store needs none.
-    EXPECT_EQ(stats.at("children").size(), first ? 1U : 0U);
+    // The link is the one child a build on this backend spawns, and every build
+    // links, whatever it took from the store.
+    EXPECT_EQ(stats.at("children").size(), 1U);
     for (const nlohmann::json& child : stats.at("children")) {
       EXPECT_GT(child.at("wall_us").get<std::uint64_t>(), 0U);
       EXPECT_GT(child.at("cpu_us").get<std::uint64_t>(), 0U);
@@ -7006,7 +7056,7 @@ TEST(LyraBuild, ARunReportsWhereItsCostWent) {
     EXPECT_NE(stage.at("name").get<std::string>(), "front end")
         << "a build taking what reading the design made reports reading it";
   }
-  EXPECT_EQ(stats.at("children").size(), 0U);
+  EXPECT_EQ(stats.at("children").size(), 1U);
   const nlohmann::json trace = ReadJson(*tmp_or / "second-trace.json");
   ASSERT_FALSE(trace.is_discarded());
   EXPECT_FALSE(SpanDetails(trace).contains("front end"));
