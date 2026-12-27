@@ -23,6 +23,7 @@
 #include <llvm/Support/SHA256.h>
 
 #include "lyra/observed/inputs.hpp"
+#include "lyra/toml_file/parse.hpp"
 
 namespace lyra::ports {
 
@@ -61,14 +62,14 @@ auto ReadPortMetadata(const fs::path& file)
   if (!text) {
     return std::unexpected(std::move(text.error()).TakeText());
   }
-  const toml::parse_result parsed = toml::parse(*text, file.string());
+  const auto parsed = toml_file::Parse(*text, file);
   if (!parsed) {
     return std::unexpected(
         std::format(
             "'{}' cannot be read ({})", file.string(),
             parsed.error().description()));
   }
-  const toml::table& table = parsed.table();
+  const toml::table& table = *parsed;
   const std::optional<std::string> name = table["name"].value<std::string>();
   const std::optional<std::string> version =
       table["version"].value<std::string>();

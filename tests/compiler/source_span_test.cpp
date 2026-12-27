@@ -20,6 +20,8 @@
 #include <utility>
 #include <vector>
 
+#include <slang/diagnostics/Diagnostics.h>
+#include <slang/diagnostics/TextDiagnosticClient.h>
 #include <slang/driver/Driver.h>
 
 #include "lyra/backend/llvm/type_operation_collector.hpp"
@@ -126,16 +128,16 @@ class LoweredDesign {
       ADD_FAILURE() << "the command line was refused";
       return;
     }
-    lyra::compiler::FrontEndResult front =
-        lyra::compiler::RunFrontEnd(*driver_);
-    if (!front.elaborated.has_value()) {
-      ADD_FAILURE() << front.diagnostics;
+    auto elaborated =
+        lyra::compiler::RunFrontEnd(*driver_, slang::Diagnostics{});
+    if (!elaborated.has_value()) {
+      ADD_FAILURE() << driver_->textDiagClient->getString();
       return;
     }
     lyra::diag::DiagnosticSink sink;
     auto design = lyra::compiler::DeclareUnits(
-        std::move(front.elaborated->compilation),
-        lyra::support::LoweringPolicy{}, sink, front.elaborated->sources);
+        std::move(elaborated->compilation), lyra::support::LoweringPolicy{},
+        sink, elaborated->sources);
     if (!design.has_value()) {
       ADD_FAILURE() << "the design was refused";
       return;

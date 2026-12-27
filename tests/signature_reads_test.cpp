@@ -70,12 +70,12 @@ TEST(SignatureReaderTest, EveryAnswerIsRecordedAndTheReadersOwnIsNot) {
 // the same entries the command line uses.
 auto LowerDesign(std::string_view source) -> std::vector<Lowering> {
   test::ElaboratedText text = test::ElaborateText(source);
-  if (!text.front.elaborated.has_value()) return {};
+  if (!text.elaborated.has_value()) return {};
 
   diag::DiagnosticSink sink;
   auto design = compiler::DeclareUnits(
-      std::move(text.front.elaborated->compilation), support::LoweringPolicy{},
-      sink, text.front.elaborated->sources);
+      std::move(text.elaborated->compilation), support::LoweringPolicy{}, sink,
+      text.elaborated->sources);
   EXPECT_TRUE(design.has_value()) << "the design did not declare";
   if (!design.has_value()) return {};
 
@@ -285,11 +285,11 @@ endmodule
 auto PublishedSignature(std::string_view source, const std::string& unit)
     -> std::optional<UnitSignature> {
   test::ElaboratedText text = test::ElaborateText(source);
-  if (!text.front.elaborated.has_value()) return std::nullopt;
+  if (!text.elaborated.has_value()) return std::nullopt;
   diag::DiagnosticSink sink;
   auto design = compiler::DeclareUnits(
-      std::move(text.front.elaborated->compilation), support::LoweringPolicy{},
-      sink, text.front.elaborated->sources);
+      std::move(text.elaborated->compilation), support::LoweringPolicy{}, sink,
+      text.elaborated->sources);
   if (!design.has_value()) return std::nullopt;
   const UnitSignature* published =
       SignatureReader::Untracked(design->units.Signatures(), "").Find(unit);

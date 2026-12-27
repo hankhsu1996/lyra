@@ -67,10 +67,10 @@ auto UnitOf(std::string_view source, std::string_view name)
     -> std::optional<hir::Lowering> {
   diag::DiagnosticSink sink;
   test::ElaboratedText text = test::ElaborateText(source);
-  if (!text.front.elaborated.has_value()) return std::nullopt;
+  if (!text.elaborated.has_value()) return std::nullopt;
   auto design = compiler::DeclareUnits(
-      std::move(text.front.elaborated->compilation), support::LoweringPolicy{},
-      sink, text.front.elaborated->sources);
+      std::move(text.elaborated->compilation), support::LoweringPolicy{}, sink,
+      text.elaborated->sources);
   if (!design.has_value()) return std::nullopt;
   std::optional<hir::Lowering> found;
   compiler::LowerToHir(

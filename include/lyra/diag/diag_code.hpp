@@ -1,18 +1,18 @@
 #pragma once
 
 #include <cstdint>
-#include <optional>
 #include <string_view>
+#include <vector>
 
 #include "lyra/diag/kind.hpp"
 
 namespace lyra::diag {
 
 // Stable identity for primary diagnostics. Notes have no code. Nothing branches
-// per code -- each is looked up by identity for the name and kind it registers,
-// and by name to parse one back -- so it is not a dispatch set. What every code
-// does need is an entry in that registry: a code without one is a lookup that
-// fails while reporting something else, in front of a user.
+// per code -- each is looked up by identity for what it registers -- so it is
+// not a dispatch set. What every code does need is an entry in that registry: a
+// code without one is a lookup that fails while reporting something else, in
+// front of a user.
 enum class DiagCode : std::uint32_t {
   kUnsupportedTypeKind,
 
@@ -56,9 +56,6 @@ enum class DiagCode : std::uint32_t {
   // variable's or that of an automatic, the value it has now (LRM 13.5.2,
   // 16.5.1).
   kErrorSampledValueOfARefStaticArgument,
-  // Said in place of the first error past the reader's limit, after which the
-  // run shows no more of them.
-  kErrorTooManyErrors,
 
   kHostInvalidCliArgs,
   kHostInvalidManifest,
@@ -68,7 +65,6 @@ enum class DiagCode : std::uint32_t {
 
   kInternalFailure,
 
-  kWarningPedantic,
   // A port with a `uwire` net on either side whose nets are not merged into
   // one, which the standard asks a tool to warn of (LRM 23.3.3.6).
   kWarningUwirePortNotMerged,
@@ -76,12 +72,15 @@ enum class DiagCode : std::uint32_t {
 
 struct DiagCodeInfo {
   DiagKind kind;
-  std::string_view name;
+  // The name a warning's level is set by, as `-W<option>` sets it, spelled as
+  // the front end spells its own. Every warning has one, so its reader can
+  // turn it off or make it an error; nothing else does, since nothing else can
+  // be turned off.
+  std::string_view option;
 };
 
 auto Info(DiagCode code) -> const DiagCodeInfo&;
-auto DiagCodeName(DiagCode code) -> std::string_view;
 auto DiagCodeKind(DiagCode code) -> DiagKind;
-auto ParseDiagCode(std::string_view text) -> std::optional<DiagCode>;
+auto EveryDiagCode() -> std::vector<DiagCode>;
 
 }  // namespace lyra::diag

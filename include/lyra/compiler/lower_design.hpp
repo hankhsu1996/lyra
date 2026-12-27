@@ -73,7 +73,7 @@ struct ExecutableDesign {
 //
 // Once an error has come to `sink` past as many as its reader asked to see, a
 // unit not yet started is not lowered and none is consumed, since nothing
-// either could report would be kept.
+// either could report would be shown.
 template <typename Produce, typename Consume>
 void LowerToHir(
     ElaboratedDesign& design, diag::DiagnosticSink& sink, std::size_t width,

@@ -1,7 +1,6 @@
 #include "lyra/frontend/load.hpp"
 
 #include <array>
-#include <cstdint>
 #include <format>
 #include <memory>
 #include <optional>
@@ -14,8 +13,8 @@
 #include <slang/analysis/AnalysisManager.h>
 #include <slang/ast/Compilation.h>
 #include <slang/diagnostics/DiagnosticEngine.h>
+#include <slang/diagnostics/Diagnostics.h>
 #include <slang/diagnostics/StatementsDiags.h>
-#include <slang/diagnostics/TextDiagnosticClient.h>
 #include <slang/driver/Driver.h>
 #include <slang/parsing/Token.h>
 #include <slang/syntax/AllSyntax.h>
@@ -127,8 +126,15 @@ auto TreatAsPublished(slang::driver::Driver& driver, std::string_view pattern)
   return driver.diagEngine.addIgnoreMacroPaths(pattern);
 }
 
-auto Elaborate(slang::driver::Driver& driver) -> std::optional<ParseResult> {
-  if (!ProcessOptions(driver) || !driver.parseAllSources()) {
+auto Elaborate(
+    slang::driver::Driver& driver,
+    const slang::Diagnostics& declaration_warnings)
+    -> std::optional<ParseResult> {
+  if (!ProcessOptions(driver)) {
+    return std::nullopt;
+  }
+  driver.diagEngine.issue(declaration_warnings);
+  if (!driver.parseAllSources()) {
     return std::nullopt;
   }
   // Every design reads the definitions of `std`'s classes beside its own
@@ -156,17 +162,9 @@ auto Elaborate(slang::driver::Driver& driver) -> std::optional<ParseResult> {
                                     : support::ForceTargets::kWholeVariables};
 }
 
-auto ErrorLimit(const slang::driver::Driver& driver) -> std::uint32_t {
-  // Read as the front end reads its option for the errors it prints itself.
-  // The twenty stays out of the option, which would also change how far
-  // elaboration goes, which the front end leaves to its own default.
-  constexpr std::uint32_t kFrontEndErrorLimit = 20;
-  return driver.options.errorLimit.value_or(kFrontEndErrorLimit);
-}
-
 auto ReportSlangDiagnostics(
-    slang::driver::Driver& driver, slang::ast::Compilation& compilation,
-    std::string& out_text) -> bool {
+    slang::driver::Driver& driver, slang::ast::Compilation& compilation)
+    -> bool {
   for (const auto& diagnostic : compilation.getAllDiagnostics()) {
     driver.diagEngine.issue(diagnostic);
   }
@@ -177,8 +175,6 @@ auto ReportSlangDiagnostics(
   // answers it in a pass of its own. Running that pass through the same engine
   // keeps one account of what the front end has to say and one error count.
   driver.runAnalysis(compilation);
-
-  out_text = driver.textDiagClient->getString();
   return driver.diagEngine.getNumErrors() == 0;
 }
 

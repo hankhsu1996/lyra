@@ -81,15 +81,14 @@ auto ReadEveryFileUnder(const std::filesystem::path& dir)
 auto Emit(
     Compilation& compilation, const std::filesystem::path& dir,
     std::size_t width) -> std::map<std::string, std::string> {
-  if (!compilation.front.elaborated.has_value()) {
+  if (!compilation.elaborated.has_value()) {
     return {};
   }
 
   lyra::diag::DiagnosticSink sink;
   auto design = lyra::compiler::DeclareUnits(
-      std::move(compilation.front.elaborated->compilation),
-      lyra::support::LoweringPolicy{}, sink,
-      compilation.front.elaborated->sources);
+      std::move(compilation.elaborated->compilation),
+      lyra::support::LoweringPolicy{}, sink, compilation.elaborated->sources);
   if (!design.has_value()) {
     return {};
   }
@@ -120,7 +119,7 @@ auto Emit(
     return {};
   }
   auto root = lyra::compiler::WorkOnDesignRoot(
-      semantic->root_spans, compilation.front.elaborated->sources, sink,
+      semantic->root_spans, compilation.elaborated->sources, sink,
       [&](const lyra::source::PresumedLocs& positions,
           lyra::diag::DiagnosticSink& refusals) {
         return project.WriteRoot(semantic->root, positions, refusals);

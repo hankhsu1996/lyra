@@ -16,6 +16,21 @@
 
 namespace lyra::diag {
 
+// What a message was told as, which its code only gives the default of: the
+// reader may have turned a warning off or made it an error.
+enum class Level : std::uint8_t {
+  // Not told at all.
+  kIgnored,
+  kWarning,
+  kError,
+  // An error past as many as the reader asked to see, after which nothing of
+  // the design is told.
+  kFatal,
+};
+
+// What a message of `kind` is told as where nobody says otherwise.
+auto DefaultLevel(DiagKind kind) -> Level;
+
 // What a piece of work reported, kept in the order it was reported, each
 // message beside the spans that read where it stands, which the message keeps
 // alive until it is shown. One text lowered several times -- a block a loop
@@ -23,16 +38,12 @@ namespace lyra::diag {
 // so a report already kept is not kept again, as the front end keeps one of a
 // diagnostic every instance raises alike.
 //
-// A run's sink keeps as many errors as its reader asked to see. In place of
-// the one after the last it keeps a message saying it stopped, and from then
-// on no error or warning is kept, as a C++ compiler stops reporting once it
-// has said there are too many. The compiler's own failure is kept whatever the
-// limit, since it is no error of the design the reader is bounding and the run
-// has to say it happened.
-//
-// A run's sink also tells its consumer of each message the moment it is kept,
-// as clang's diagnostic engine hands each one to its consumer, so the reader
-// sees a message when the run has it.
+// A run's sink hands each message to its consumer the moment it is kept, as
+// clang's diagnostic engine hands each one to its consumer, so the reader sees
+// a message when the run has it. The consumer answers with what the message was
+// told as, which is what decides whether the run may go on. A message it told
+// nobody of is kept like any other, so the same one raised again is not handed
+// over twice.
 class DiagnosticSink {
  public:
   // A message as it is kept: the message, and the spans of the numbering it
@@ -45,21 +56,14 @@ class DiagnosticSink {
     [[nodiscard]] auto SpanOf(source::SpanId id) const -> source::Span;
   };
 
-  using Consumer = std::function<void(const Entry&)>;
+  using Consumer = std::function<Level(const Entry&)>;
 
-  // A sink keeping every error, for work whose messages stand at no piece of
-  // source.
+  // A sink nobody reads as it goes, for work whose messages stand at no piece
+  // of source.
   DiagnosticSink() = default;
 
-  // A sink keeping at most `error_limit` errors, or every one where it is
-  // zero, which is what the front end's option of that name means.
-  explicit DiagnosticSink(std::uint32_t error_limit)
-      : error_limit_(error_limit) {
-  }
-
-  // The same, telling `consumer` of each message as it is kept.
-  DiagnosticSink(std::uint32_t error_limit, Consumer consumer)
-      : consumer_(std::move(consumer)), error_limit_(error_limit) {
+  // A run's sink, whose reader `consumer` tells of each message as it is kept.
+  explicit DiagnosticSink(Consumer consumer) : consumer_(std::move(consumer)) {
   }
 
   // A sink for work that numbers the source it reports on in `spans`: a
@@ -86,26 +90,13 @@ class DiagnosticSink {
     }
   }
 
+  // Whether a message was told as an error.
   [[nodiscard]] auto HasErrors() const -> bool {
-    return error_count_ > 0;
+    return has_errors_;
   }
 
-  [[nodiscard]] auto ErrorCount() const -> std::uint32_t {
-    return error_count_;
-  }
-
-  [[nodiscard]] auto WarningCount() const -> std::uint32_t {
-    return warning_count_;
-  }
-
-  // Whether any of the errors was the compiler's own failure, which a caller
-  // answers with a different exit status than a design it refused.
-  [[nodiscard]] auto HasInternalErrors() const -> bool {
-    return has_internal_errors_;
-  }
-
-  // Whether an error came past the limit, after which the sink keeps nothing
-  // but the compiler's own failure.
+  // Whether an error came past as many as the reader asked to see, after which
+  // work that could only report more is not worth doing.
   [[nodiscard]] auto TooManyErrors() const -> bool {
     return too_many_errors_;
   }
@@ -117,21 +108,17 @@ class DiagnosticSink {
  private:
   void Keep(Entry entry);
 
-  // Keeps `entry` and tells the consumer of it.
-  void Emit(Entry entry);
-
-  // A sink nothing reads as it goes, such as one unit's, which joins a run's
-  // sink later, tells nobody.
-  Consumer consumer_ = [](const Entry&) {};
+  // A sink nobody reads as it goes, such as one unit's, joins a run's sink
+  // later, and until then each message is what its code says.
+  Consumer consumer_ = [](const Entry& entry) {
+    return DefaultLevel(entry.diagnostic.Kind());
+  };
   std::shared_ptr<const source::SpanTable> spans_;
   std::vector<Entry> entries_;
   // The entries kept so far by what they say, so a message raised again at
   // the same place is found among those saying the same.
   std::map<std::pair<DiagCode, std::string>, std::vector<std::size_t>> by_text_;
-  std::uint32_t error_limit_ = 0;
-  std::uint32_t error_count_ = 0;
-  std::uint32_t warning_count_ = 0;
-  bool has_internal_errors_ = false;
+  bool has_errors_ = false;
   bool too_many_errors_ = false;
 };
 

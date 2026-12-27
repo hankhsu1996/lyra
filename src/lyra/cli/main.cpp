@@ -8,10 +8,8 @@
 #include <unistd.h>
 #include <utility>
 
-#include <fmt/format.h>
 #include <llvm/Support/ErrorHandling.h>
 #include <slang/driver/Driver.h>
-#include <slang/text/SourceManager.h>
 
 #include "lyra/base/memory_watch.hpp"
 #include "lyra/base/stack_thread.hpp"
@@ -21,9 +19,8 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/diag/render.hpp"
-#include "lyra/diag/sink.hpp"
 #include "lyra/driver/signals.hpp"
-#include "lyra/frontend/slang_diagnostic_renderer.hpp"
+#include "lyra/frontend/reporter.hpp"
 #include "lyra/observed/inputs.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/status/status.hpp"
@@ -69,6 +66,7 @@ auto RunLyra(int argc, char** argv) -> int {
   // a declaration's `[compile]` table states them and `update` reads one.
   slang::driver::Driver driver;
   driver.addStandardArgs();
+  lyra::frontend::Reporter report(driver);
   std::optional<slang::driver::Driver> own;
   slang::driver::Driver& reader =
       named && !lyra::cli::ReadsADesign(*named) ? own.emplace() : driver;
@@ -87,9 +85,7 @@ auto RunLyra(int argc, char** argv) -> int {
           static_cast<int>(argv_split.lyra.size()), argv_split.lyra.data());
 
   const bool use_color = lyra::cli::UseColor(cli_options);
-  const lyra::frontend::SlangDiagnosticRenderer renderer(
-      driver.sourceManager, use_color);
-  const lyra::cli::Reporter report{renderer};
+  driver.setTerminalColorsEnabled(use_color);
 
   if (!command) {
     report(command.error());
@@ -98,7 +94,6 @@ auto RunLyra(int argc, char** argv) -> int {
   if (!options_parsed) {
     return 1;
   }
-  driver.setTerminalColorsEnabled(use_color);
   lyra::cli::PredefineToolIdentity(driver);
 
   if (auto taken = lyra::cli::CheckSimulationArgs(*command, argv_split.child);
@@ -142,16 +137,13 @@ auto RunLyra(int argc, char** argv) -> int {
 // piece of source, since a piece it still names is one of a numbering that is
 // gone.
 auto ShowFailure(const std::exception& failure) -> int {
-  const slang::SourceManager nothing_read;
-  const lyra::frontend::SlangDiagnosticRenderer renderer(nothing_read, false);
-  lyra::diag::Diagnostic report = lyra::diag::InternalFailure(failure);
-  report.span = lyra::source::SpanId{};
-  lyra::diag::DiagnosticSink sink(
-      0, [&](const lyra::diag::DiagnosticSink::Entry& entry) {
-        fmt::print(stderr, "{}", lyra::diag::RenderDiagnostic(entry, renderer));
-      });
-  sink.Report(std::move(report));
-  fmt::print(stderr, "{}", lyra::diag::RenderSummary(sink));
+  slang::driver::Driver nothing_read;
+  lyra::frontend::Reporter report(nothing_read);
+  nothing_read.setTerminalColorsEnabled(false);
+  lyra::diag::Diagnostic raised = lyra::diag::InternalFailure(failure);
+  raised.span = lyra::source::SpanId{};
+  report(std::move(raised));
+  lyra::status::Print(lyra::diag::RenderSummary(report.Shown().counts));
   return lyra::cli::kCompilerFailureExit;
 }
 

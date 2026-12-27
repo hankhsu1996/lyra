@@ -35,20 +35,20 @@ auto ShownAlike(const DiagnosticSink::Entry& a, const DiagnosticSink::Entry& b)
              });
 }
 
-// What a run says in place of the first error past its reader's limit, as
-// clang says it in place of the error that crossed its own. It is counted with
-// none of the errors, so the count is of what the reader was shown.
-auto StoppedAtTheLimit() -> DiagnosticSink::Entry {
-  return DiagnosticSink::Entry{
-      .spans = nullptr,
-      .diagnostic =
-          Make(
-              DiagCode::kErrorTooManyErrors,
-              "too many errors emitted, stopping now")
-              .WithNote("give '--error-limit 0' to show every error")};
-}
-
 }  // namespace
+
+auto DefaultLevel(DiagKind kind) -> Level {
+  switch (kind) {
+    case DiagKind::kError:
+    case DiagKind::kUnsupported:
+    case DiagKind::kHostError:
+    case DiagKind::kInternalError:
+      return Level::kError;
+    case DiagKind::kWarning:
+      return Level::kWarning;
+  }
+  throw InternalError("diag::DefaultLevel: invalid DiagKind");
+}
 
 auto DiagnosticSink::Entry::SpanOf(source::SpanId id) const -> source::Span {
   if (spans != nullptr) {
@@ -76,37 +76,19 @@ void DiagnosticSink::Keep(Entry entry) {
   for (const std::size_t kept : alike) {
     if (ShownAlike(entries_[kept], entry)) return;
   }
-  switch (entry.diagnostic.Kind()) {
-    case DiagKind::kError:
-    case DiagKind::kUnsupported:
-    case DiagKind::kHostError:
-      if (!too_many_errors_ && error_limit_ != 0 &&
-          error_count_ == error_limit_) {
-        too_many_errors_ = true;
-        Emit(StoppedAtTheLimit());
-      }
-      if (too_many_errors_) return;
-      ++error_count_;
+  switch (consumer_(entry)) {
+    case Level::kIgnored:
+    case Level::kWarning:
       break;
-    case DiagKind::kInternalError:
-      ++error_count_;
-      has_internal_errors_ = true;
-      break;
-    case DiagKind::kWarning:
-      if (too_many_errors_) return;
-      ++warning_count_;
-      break;
-    case DiagKind::kNote:
-      if (too_many_errors_) return;
+    case Level::kFatal:
+      too_many_errors_ = true;
+      [[fallthrough]];
+    case Level::kError:
+      has_errors_ = true;
       break;
   }
   alike.push_back(entries_.size());
-  Emit(std::move(entry));
-}
-
-void DiagnosticSink::Emit(Entry entry) {
   entries_.push_back(std::move(entry));
-  consumer_(entries_.back());
 }
 
 }  // namespace lyra::diag

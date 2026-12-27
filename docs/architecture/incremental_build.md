@@ -124,9 +124,12 @@ of the compile.
     did for the writing one only because the record's key names the executable that wrote it and
     everything the step read. A step's cached result holds no diagnostic, so a step that reported
     anything is not cached, and a build that hits one has nothing of the step's to print. Reading
-    the design is cached with what it showed, which a build that hits it shows again and counts, as
-    Bazel and rustc keep what a step printed beside its result: a design that warns would otherwise
-    never hit. An action is performed at most once in a build however many ask for it.
+    the design is cached with everything the run showed of it, the front end's warnings and Lyra's
+    alike, which a build that hits it shows again and counts, as Bazel and rustc keep what a step
+    printed beside its result: a design that warns would otherwise never hit, or would warn once and
+    then fall silent. What was shown is the text at the levels the reader set, and every option and
+    file that sets one is among what the action read, so another level is another action. An action
+    is performed at most once in a build however many ask for it.
 13. **An entry is named by what its step reads, never by the SystemVerilog sources.** A body's
     lowering is named by its HIR whole, which states every fact of the design the lowering reads --
     each declaration of another unit included, as the lowering to HIR read it -- the settings the

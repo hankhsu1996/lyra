@@ -23,6 +23,7 @@
 #include <gtest/gtest.h>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -31,11 +32,13 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <slang/diagnostics/Diagnostics.h>
 #include <slang/driver/Driver.h>
 
 #include "conformance/adapters/lyra/reader.hpp"
 #include "conformance/framework/case.hpp"
 #include "lyra/compiler/compile.hpp"
+#include "lyra/frontend/load.hpp"
 #include "tools/cpp/runfiles/runfiles.h"
 
 namespace lyra::test {
@@ -49,7 +52,7 @@ inline constexpr std::size_t kWide = 4;
 // every span points into and the elaboration points into it.
 struct Compilation {
   std::unique_ptr<slang::driver::Driver> driver;
-  compiler::FrontEndResult front;
+  std::optional<frontend::ParseResult> elaborated;
 };
 
 inline auto Elaborate(const conformance::framework::Case& test_case)
@@ -72,7 +75,7 @@ inline auto Elaborate(const conformance::framework::Case& test_case)
           static_cast<int>(argv.size()), argv.data())) {
     return out;
   }
-  out.front = compiler::RunFrontEnd(*out.driver);
+  out.elaborated = compiler::RunFrontEnd(*out.driver, slang::Diagnostics{});
   return out;
 }
 

@@ -89,12 +89,12 @@ template <typename Use>
 auto WithDeclaredDesign(std::string_view source, const Use& use) -> bool {
   lyra::diag::DiagnosticSink sink;
   lyra::test::ElaboratedText text = lyra::test::ElaborateText(source);
-  if (!text.front.elaborated.has_value()) return false;
+  if (!text.elaborated.has_value()) return false;
 
   auto design = lyra::compiler::DeclareUnits(
-      std::move(text.front.elaborated->compilation),
+      std::move(text.elaborated->compilation),
       lyra::support::LoweringPolicy{.parameters = ThePropagationUnderTest()},
-      sink, text.front.elaborated->sources);
+      sink, text.elaborated->sources);
   EXPECT_TRUE(design.has_value()) << "the probe design did not declare";
   if (!design.has_value()) return false;
 

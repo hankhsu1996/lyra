@@ -2,9 +2,9 @@
 
 #include <memory>
 #include <optional>
-#include <string>
 
 #include <slang/ast/Compilation.h>
+#include <slang/diagnostics/Diagnostics.h>
 #include <slang/driver/Driver.h>
 
 #include "lyra/diag/sink.hpp"
@@ -30,26 +30,19 @@ struct ElaboratedDesign {
   support::ProcessHints process_hints;
 };
 
-// What the front end answered with, and its own account of answering. The
-// elaboration is absent exactly when the front end refused the source, and the
-// account says why.
-//
-// The account is worth having either way: a design that elaborates can still
-// have produced warnings, and whether those reach the terminal is the caller's
-// to decide.
-struct FrontEndResult {
-  std::optional<frontend::ParseResult> elaborated;
-  std::string diagnostics;
-};
-
-// Reads everything the driver was pointed at and elaborates it, rendering
-// every slang diagnostic once so that the engine's error count is the whole
-// account of the front end.
+// Reads everything the driver was pointed at and elaborates it, reporting
+// `declaration_warnings`, found where the design is declared, and every
+// diagnostic of the front end's own once through the driver's engine. Nothing
+// comes back exactly when the front end refused the source, which what it
+// reported says why.
 //
 // The driver arrives configured -- its options parsed, its sources named --
 // and owns the text every resulting span points into, so it must outlive what
 // comes back.
-auto RunFrontEnd(slang::driver::Driver& driver) -> FrontEndResult;
+auto RunFrontEnd(
+    slang::driver::Driver& driver,
+    const slang::Diagnostics& declaration_warnings)
+    -> std::optional<frontend::ParseResult>;
 
 // Declares every unit of the elaborated compilation -- every package, then
 // every module body -- and settles which of them the design begins at. Every

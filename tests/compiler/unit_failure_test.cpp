@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include <slang/diagnostics/Diagnostics.h>
+#include <slang/diagnostics/TextDiagnosticClient.h>
 #include <slang/driver/Driver.h>
 #include <slang/text/SourceManager.h>
 
@@ -73,14 +75,14 @@ auto ReportedWhen(std::string_view source, std::size_t width, Breaks breaks)
   EXPECT_TRUE(
       driver.parseCommandLine(static_cast<int>(args.size()), args.data()));
 
-  lyra::compiler::FrontEndResult front = lyra::compiler::RunFrontEnd(driver);
-  EXPECT_TRUE(front.elaborated.has_value()) << front.diagnostics;
-  if (!front.elaborated.has_value()) return {};
+  auto elaborated = lyra::compiler::RunFrontEnd(driver, slang::Diagnostics{});
+  EXPECT_TRUE(elaborated.has_value()) << driver.textDiagClient->getString();
+  if (!elaborated.has_value()) return {};
 
   lyra::diag::DiagnosticSink sink;
   auto design = lyra::compiler::DeclareUnits(
-      std::move(front.elaborated->compilation), lyra::support::LoweringPolicy{},
-      sink, front.elaborated->sources);
+      std::move(elaborated->compilation), lyra::support::LoweringPolicy{}, sink,
+      elaborated->sources);
   EXPECT_TRUE(design.has_value());
   if (!design.has_value()) return {};
 
@@ -94,7 +96,7 @@ auto ReportedWhen(std::string_view source, std::size_t width, Breaks breaks)
       },
       [&consumed](int) { ++consumed; });
   EXPECT_EQ(consumed, 0U);
-  EXPECT_TRUE(sink.HasInternalErrors());
+  EXPECT_TRUE(sink.HasErrors());
   return sink.Entries();
 }
 

@@ -10,6 +10,7 @@
 #include <variant>
 #include <vector>
 
+#include <slang/diagnostics/Diagnostics.h>
 #include <slang/driver/Driver.h>
 #include <slang/util/CommandLine.h>
 
@@ -254,9 +255,11 @@ auto ResolveDesignDeclaration(
 // Call this after the command line is parsed, since what it selects is only
 // what the command line left unselected. `numbering` is the one `declared` was
 // read in, where each place in the command files it names is numbered too.
+// Answers with what the front end is to warn of in the declarations once it
+// has the options that say each warning's level.
 auto ApplyDeclarations(
     const Declarations& declared, slang::driver::Driver& driver,
-    source::SpanTableBuilder& numbering) -> diag::Result<void>;
+    source::SpanTableBuilder& numbering) -> diag::Result<slang::Diagnostics>;
 
 // The number of bytes `words`, what `cache limit` was given, states: one whole
 // number followed by MiB, GiB or TiB.

@@ -50,7 +50,7 @@ class Elaborated {
   }
 
   [[nodiscard]] auto Compilation() const -> slang::ast::Compilation& {
-    return *text_.front.elaborated->compilation;
+    return *text_.elaborated->compilation;
   }
 
  private:

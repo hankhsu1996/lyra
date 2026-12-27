@@ -46,6 +46,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/driver/runtime_export.hpp"
 #include "lyra/frontend/load.hpp"
+#include "lyra/frontend/reporter.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/observed/inputs.hpp"
 #include "lyra/ports/port.hpp"
@@ -53,6 +54,7 @@
 #include "lyra/source/span_table.hpp"
 #include "lyra/support/assertion_policy.hpp"
 #include "lyra/support/simple_identifier.hpp"
+#include "lyra/toml_file/parse.hpp"
 
 namespace lyra::cli {
 
@@ -502,7 +504,7 @@ auto SettingsOf(const slang::driver::Driver& front_end) -> Settings {
             [](const ModeOption&) {}},
         row.kind);
   }
-  for (const slang::DiagCode code : slang::DiagCode::KnownCodes) {
+  for (const slang::DiagCode code : frontend::KnownDiagnostics()) {
     settings[DiagnosticSetting(front_end.diagEngine, code)].emplace(
         slang::toString(
             front_end.diagEngine.getSeverity(code, slang::SourceLocation())));
@@ -540,6 +542,7 @@ auto QuietFrontEnd(std::shared_ptr<HeardMessages> heard)
   front_end->addStandardArgs();
   front_end->diagEngine.clearClients();
   front_end->diagEngine.addClient(std::move(heard));
+  frontend::AddOwnDiagnostics(front_end->diagEngine);
   return front_end;
 }
 
@@ -1133,7 +1136,7 @@ auto ReadFrontEndOptions(
 }
 
 // How `[compile.warnings]` has each warning it names reported: by a name the
-// front end gives one warning or a group of them, at one of three levels.
+// warning or a group of them is given, at one of three levels.
 auto ReadWarnings(
     const ManifestText& file, const toml::node* node,
     const slang::SourceManager& sources, std::vector<DeclaredWarning>& out)
@@ -1145,7 +1148,8 @@ auto ReadWarnings(
   if (table == nullptr) {
     return Fail(file, node->source(), "'[compile] warnings' is not a table");
   }
-  const slang::DiagnosticEngine engine(sources);
+  slang::DiagnosticEngine engine(sources);
+  frontend::AddOwnDiagnostics(engine);
   for (const auto& [key, value] : *table) {
     const std::string_view name = key.str();
     if (DiagnosticsNamedBy(engine, name).empty()) {
@@ -1851,14 +1855,14 @@ auto LoadManifest(
         path.string(), buffer.error().message());
   }
   const ManifestText file(path, *buffer, numbering);
-  const toml::parse_result parsed = toml::parse(file.Text(), path.string());
+  const auto parsed = toml_file::Parse(file.Text(), path);
   if (!parsed) {
     return Fail(
         file, parsed.error().source(), "this text is not valid TOML ({})",
         parsed.error().description());
   }
 
-  const toml::table& root = parsed.table();
+  const toml::table& root = *parsed;
   static constexpr std::array<std::string_view, 4> kTables = {
       "library", "design", "dependencies", "compile"};
   for (const auto& entry : root) {

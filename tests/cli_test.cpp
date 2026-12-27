@@ -933,11 +933,10 @@ TEST(LyraSupportedLibrary, TheLatestPortOfEveryShippedReleaseNamesItsNotices) {
       ASSERT_FALSE(port_versions.empty()) << version.path().string();
       const std::filesystem::path tree =
           version.path() / std::to_string(std::ranges::max(port_versions));
-      const toml::parse_result manifest =
+      const toml::table manifest =
           toml::parse_file((tree / "lyra.toml").string());
-      ASSERT_TRUE(manifest) << tree.string();
       const toml::array* files =
-          manifest.table()["library"]["license_files"].as_array();
+          manifest["library"]["license_files"].as_array();
       ASSERT_NE(files, nullptr)
           << tree.string() << " names no files its notices are in";
       EXPECT_FALSE(files->empty()) << tree.string();
@@ -3041,6 +3040,548 @@ TEST(LyraRun, AUwirePortWhoseNetsAreNotMergedIsWarnedOf) {
           "error: unconnected input 'r' of type 'real' cannot be pulled"),
       1U)
       << refused.stderr_text;
+}
+
+// How a build tells its user of one warning, by the word its line opens with.
+enum class ToldAs : std::uint8_t { kNothing, kWarning, kError };
+
+// One warning a design gives cause for: the name its level is set by, the
+// file `text` is written to, and the place in it the warning stands at.
+struct CausedWarning {
+  std::string_view name;
+  std::string_view file;
+  std::string_view text;
+  std::string_view place;
+};
+
+// A warning the front end finds as it reads the text, and one found only as
+// the design is lowered.
+constexpr CausedWarning kFoundReading = {
+    .name = "empty-body",
+    .file = "reading.sv",
+    .text =
+        "module Test;\n"
+        "  initial while (0);\n"
+        "endmodule\n",
+    .place = "2:20"};
+constexpr CausedWarning kFoundLowering = {
+    .name = "uwire-port-not-merged",
+    .file = "lowering.sv",
+    .text =
+        "module Leaf(input uwire a); initial $display(a);\n"
+        "endmodule\n"
+        "module Test;\n"
+        "  wire w = 1'b1;\n"
+        "  Leaf leaf(w);\n"
+        "endmodule\n",
+    .place = "5:13"};
+constexpr std::array kCausedWarnings = {kFoundReading, kFoundLowering};
+
+// Builds in `dir` twice into one cache, the second build hitting what the
+// first stored where the first succeeded, holds the two to one account, and
+// answers with it.
+auto BuildTwice(const std::filesystem::path& dir, std::string_view args)
+    -> conformance::framework::ProcessOutcome {
+  const std::string command = std::format(
+      "build --backend llvm --progress none --no-color --cache-dir store -o "
+      "built --stats-file stats.json {}",
+      args);
+  auto first = RunLyraFrom(ResolveLyra(), dir, command);
+  const auto again = RunLyraFrom(ResolveLyra(), dir, command);
+  EXPECT_EQ(first.stderr_text, again.stderr_text) << args;
+  const nlohmann::json cache = DesignCacheOf(dir / "stats.json");
+  const bool built = first.stdout_text.contains("built: ");
+  EXPECT_EQ(cache.value("hit", false), built) << args << ": " << cache.dump();
+  return first;
+}
+
+// Holds `built`, a build of a design giving cause for `warning` alone, to
+// having told of it as `told`.
+void ExpectTold(
+    const conformance::framework::ProcessOutcome& built,
+    const CausedWarning& warning, ToldAs told, std::string_view under) {
+  const std::string place = std::format("{}:{}: ", warning.file, warning.place);
+  const std::string option = std::format("[-W{}]", warning.name);
+  const std::string context =
+      std::format("{} under '{}': {}", warning.name, under, built.stderr_text);
+  switch (told) {
+    case ToldAs::kNothing:
+      EXPECT_THAT(built, ExitedWithCode(0)) << context;
+      EXPECT_THAT(built.stderr_text, Not(HasSubstr(place))) << context;
+      EXPECT_THAT(built.stderr_text, Not(HasSubstr("generated."))) << context;
+      return;
+    case ToldAs::kWarning:
+      EXPECT_THAT(built, ExitedWithCode(0)) << context;
+      EXPECT_THAT(built.stderr_text, HasSubstr(place + "warning: ")) << context;
+      EXPECT_THAT(built.stderr_text, HasSubstr(option)) << context;
+      EXPECT_THAT(built.stderr_text, HasSubstr("1 warning generated.\n"))
+          << context;
+      return;
+    case ToldAs::kError:
+      EXPECT_THAT(built, ExitedWithCode(1)) << context;
+      EXPECT_THAT(built.stderr_text, HasSubstr(place + "error: ")) << context;
+      EXPECT_THAT(built.stderr_text, HasSubstr(option)) << context;
+      EXPECT_THAT(built.stderr_text, HasSubstr("1 error generated.\n"))
+          << context;
+      return;
+  }
+}
+
+// Every warning has a name, and the name or a group setting is what turns it
+// off, back on, or into an error, whichever part of the tool finds it; an
+// option naming it narrowly stands over a broader one. One made an error
+// stops the build.
+TEST(LyraWarnings, AnOptionLevelsAWarningWhicheverPartFindsIt) {
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  // `NAME` stands for the warning's name and `FILE` for the file it is in.
+  struct Level {
+    std::string_view options;
+    ToldAs told;
+  };
+  constexpr std::array<Level, 10> kLevels = {
+      {{.options = "", .told = ToldAs::kWarning},
+       {.options = "-Wnone", .told = ToldAs::kNothing},
+       {.options = "-Wnone -WNAME", .told = ToldAs::kWarning},
+       {.options = "-Weverything", .told = ToldAs::kWarning},
+       {.options = "-Wno-NAME", .told = ToldAs::kNothing},
+       {.options = "-Werror", .told = ToldAs::kError},
+       {.options = "-Werror=NAME", .told = ToldAs::kError},
+       {.options = "-Werror -Wno-error=NAME", .told = ToldAs::kWarning},
+       {.options = "-Werror -Wno-NAME", .told = ToldAs::kNothing},
+       {.options = "--suppress-warnings=.../FILE", .told = ToldAs::kNothing}}};
+  for (const CausedWarning& warning : kCausedWarnings) {
+    WriteFile(*tmp_or / warning.file, warning.text);
+    for (const Level& level : kLevels) {
+      std::string options(level.options);
+      for (const auto& [word, meant] :
+           {std::pair{std::string_view("NAME"), warning.name},
+            std::pair{std::string_view("FILE"), warning.file}}) {
+        if (const auto at = options.find(word); at != std::string::npos) {
+          options.replace(at, word.size(), meant);
+        }
+      }
+      ExpectTold(
+          BuildTwice(
+              *tmp_or, std::format("--top Test {} {}", options, warning.file)),
+          warning, level.told, options);
+    }
+
+    const std::string misspelled = std::format("-Wno-{}s", warning.name);
+    const auto unknown = BuildTwice(
+        *tmp_or, std::format("--top Test {} {}", misspelled, warning.file));
+    EXPECT_THAT(unknown, ExitedWithCode(0)) << unknown.stderr_text;
+    EXPECT_EQ(
+        CountOccurrences(
+            unknown.stderr_text,
+            std::format("unknown warning option '{}'", misspelled)),
+        1U)
+        << unknown.stderr_text;
+    EXPECT_THAT(unknown.stderr_text, HasSubstr("2 warnings generated.\n"));
+  }
+}
+
+// A text sets a warning's level from the line of a pragma on, a listing for
+// the units it lists, and a declaration for the build, each by the name the
+// command line uses, whichever part of the tool finds the warning.
+TEST(LyraWarnings, ATextAListingAndADeclarationLevelAWarningByItsName) {
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  for (const CausedWarning& warning : kCausedWarnings) {
+    const auto dir = *tmp_or / warning.name;
+    WriteFile(dir / warning.file, warning.text);
+
+    for (const auto& [action, told] :
+         {std::pair{"ignore", ToldAs::kNothing},
+          std::pair{"error", ToldAs::kError}}) {
+      // On the first line, so every place in the text stays where it was.
+      WriteFile(
+          dir / "pragma" / warning.file,
+          std::format(
+              "`pragma diagnostic {}=\"-W{}\"\n`line 1 \"{}\" 0\n{}", action,
+              warning.name, warning.file, warning.text));
+      ExpectTold(
+          BuildTwice(dir, std::format("--top Test pragma/{}", warning.file)),
+          warning, told, action);
+    }
+
+    for (const auto& [option, told] :
+         {std::pair{"no-", ToldAs::kNothing},
+          std::pair{"error=", ToldAs::kError}}) {
+      WriteFile(
+          dir / "unit.f",
+          std::format("-W{}{}\n{}\n", option, warning.name, warning.file));
+      ExpectTold(
+          BuildTwice(dir, "--top Test -C unit.f"), warning, told,
+          std::format("a listing's {}", option));
+    }
+
+    const auto project = dir / "project";
+    WriteFile(project / warning.file, warning.text);
+    for (const auto& [level, options, told] :
+         {std::tuple{"ignore", std::string(), ToldAs::kNothing},
+          std::tuple{"warn", std::string("-Werror"), ToldAs::kWarning},
+          std::tuple{"error", std::string(), ToldAs::kError},
+          std::tuple{
+              "error", std::format("-Wno-error={}", warning.name),
+              ToldAs::kWarning}}) {
+      WriteFile(
+          project / "lyra.toml",
+          std::format(
+              "[library]\nname = \"warned\"\nfiles = [\"{}\"]\n"
+              "\n[design]\ntop = [\"Test\"]\n"
+              "\n[compile.warnings]\n{} = \"{}\"\n",
+              warning.file, warning.name, level));
+      ExpectTold(
+          BuildTwice(project, options), warning, told,
+          std::format("declared '{}' {}", level, options));
+    }
+  }
+}
+
+// A dependency stating a warning's level is read as it states only under a
+// build giving that warning the same level, a warning found as the design is
+// lowered included.
+TEST(LyraWarnings, ADependencysLevelIsHeldAgainstTheBuilds) {
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  constexpr std::string_view kStated =
+      "\n[compile.warnings]\nuwire-port-not-merged = \"error\"\n";
+  WriteFile(
+      *tmp_or / "dep" / "lyra.toml",
+      std::format("[library]\nname = \"dep\"\nfiles = []\n{}", kStated));
+  WriteFile(*tmp_or / "app" / "top.sv", "module Top;\nendmodule\n");
+  const auto check_under = [&](std::string_view root) {
+    WriteFile(
+        *tmp_or / "app" / "lyra.toml",
+        std::format(
+            "[library]\nname = \"app\"\nfiles = [\"top.sv\"]\n"
+            "\n[dependencies]\ndep = {{ path = \"../dep\" }}\n{}",
+            root));
+    return RunLyraFrom(ResolveLyra(), *tmp_or / "app", "check");
+  };
+  const auto alike = check_under(kStated);
+  EXPECT_THAT(alike, ExitedWithCode(0)) << alike.stderr_text;
+  const auto unlike = check_under("");
+  EXPECT_THAT(unlike, ExitedWithCode(1)) << unlike.stderr_text;
+  EXPECT_THAT(
+      unlike.stderr_text,
+      HasSubstr(
+          "'[compile.warnings] uwire-port-not-merged' is 'error' for library "
+          "'dep', which reads diagnostic 'uwire-port-not-merged' as 'Error', "
+          "and the build reads it as 'Warning'"));
+}
+
+// A waiver file hides the warnings its rules match -- by file, by the
+// warning's name, by the text of the line -- whichever part of the tool finds
+// them, and nothing else; it is an input of the build, so a build after an
+// edit to it reads the design again.
+TEST(LyraWarnings, AWaiverHidesWhatItsRulesMatch) {
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  for (const CausedWarning& warning : kCausedWarnings) {
+    WriteFile(*tmp_or / warning.file, warning.text);
+    const std::string args =
+        std::format("--top Test --waiver-file waivers.toml {}", warning.file);
+    const std::string by_file =
+        std::format("[[waivers]]\nfile = \"**/{}\"\n", warning.file);
+    const std::string by_name =
+        std::format("{}diagnostic = \"{}\"\n", by_file, warning.name);
+    for (const auto& [rules, told] :
+         {std::pair{by_file, ToldAs::kNothing},
+          std::pair{
+              by_file + "diagnostic = \"unused-variable\"\n", ToldAs::kWarning},
+          std::pair{by_name, ToldAs::kNothing},
+          std::pair{by_name + "regex = 'no such text'\n", ToldAs::kWarning},
+          std::pair{by_name + "regex = 'while|leaf'\n", ToldAs::kNothing},
+          std::pair{
+              std::string("[[waivers]]\nfile = \"**/other.sv\"\n"),
+              ToldAs::kWarning}}) {
+      WriteFile(*tmp_or / "waivers.toml", rules);
+      ExpectTold(BuildTwice(*tmp_or, args), warning, told, rules);
+    }
+  }
+
+  // One lowering serves every instance of a module, so a warning it finds is
+  // about the text and lies in no one instance.
+  WriteFile(
+      *tmp_or / "waivers.toml",
+      "[[waivers]]\nhier = \"**\"\ndiagnostic = \"uwire-port-not-merged\"\n");
+  ExpectTold(
+      BuildTwice(*tmp_or, "--top Test --waiver-file waivers.toml lowering.sv"),
+      kFoundLowering, ToldAs::kWarning, "a rule on the hierarchy");
+
+  // What no option could turn off, no waiver hides, since the design it is
+  // about cannot be built.
+  WriteFile(
+      *tmp_or / "wrong.sv",
+      "module Test;\n  initial nothing = 1;\nendmodule\n");
+  WriteFile(*tmp_or / "waivers.toml", "[[waivers]]\nfile = \"**/wrong.sv\"\n");
+  const auto wrong =
+      BuildTwice(*tmp_or, "--top Test --waiver-file waivers.toml wrong.sv");
+  EXPECT_THAT(wrong, ExitedWithCode(1)) << wrong.stderr_text;
+  EXPECT_THAT(
+      wrong.stderr_text,
+      HasSubstr("wrong.sv:2:11: error: use of undeclared identifier"));
+  EXPECT_THAT(wrong.stderr_text, HasSubstr("1 error generated.\n"));
+
+  // A file that is not one of rules stops the build and says why.
+  WriteFile(*tmp_or / "waivers.toml", "[[waivers]]\nfiel = \"**\"\n");
+  const auto malformed =
+      BuildTwice(*tmp_or, "--top Test --waiver-file waivers.toml lowering.sv");
+  EXPECT_THAT(malformed, ExitedWithCode(1)) << malformed.stderr_text;
+  EXPECT_THAT(malformed.stderr_text, HasSubstr("waivers.toml:"));
+}
+
+// A build asked which waivers matched nothing says so once the whole design
+// has been looked at, so one matching a warning found late is not among them.
+TEST(LyraWarnings, TheWaiversThatMatchedNothingAreListedWhenAsked) {
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(*tmp_or / kFoundLowering.file, kFoundLowering.text);
+  WriteFile(
+      *tmp_or / "waivers.toml",
+      "[[waivers]]\nfile = \"**/lowering.sv\"\n"
+      "\n[[waivers]]\nfile = \"**/other.sv\"\n");
+  const std::string args = "--top Test --waiver-file waivers.toml lowering.sv";
+  const auto quiet = BuildTwice(*tmp_or, args);
+  EXPECT_THAT(quiet, ExitedWithCode(0)) << quiet.stderr_text;
+  EXPECT_EQ(quiet.stderr_text, "");
+  const auto listed = BuildTwice(*tmp_or, args + " --print-unused-waivers");
+  EXPECT_THAT(listed, ExitedWithCode(0)) << listed.stderr_text;
+  EXPECT_THAT(listed.stderr_text, HasSubstr("1 unused waiver"));
+  EXPECT_THAT(listed.stderr_text, HasSubstr("**/other.sv"));
+  EXPECT_THAT(listed.stderr_text, Not(HasSubstr("**/lowering.sv")));
+
+  // A run that stopped at an error never came to all a waiver may match, so
+  // it lists none, whichever part of the tool stopped it.
+  WriteFile(
+      *tmp_or / "lowering_error.sv",
+      "module Test;\n"
+      "  initial randsequence(main) main : { ; }; endsequence\n"
+      "endmodule\n");
+  WriteFile(
+      *tmp_or / "reading_error.sv",
+      "module Test;\n  initial nothing = 1;\nendmodule\n");
+  for (const std::string_view command :
+       {"dump hir", "build", "emit cpp -o e"}) {
+    for (const std::string_view file :
+         {"lowering_error.sv", "reading_error.sv"}) {
+      const auto stopped = RunLyraFrom(
+          ResolveLyra(), *tmp_or,
+          std::format(
+              "{} --progress none --waiver-file waivers.toml "
+              "--print-unused-waivers --top Test {}",
+              command, file));
+      EXPECT_THAT(stopped, ExitedWithCode(1)) << stopped.stderr_text;
+      EXPECT_THAT(stopped.stderr_text, HasSubstr("1 error generated.\n"))
+          << command << " " << file;
+      EXPECT_THAT(stopped.stderr_text, Not(HasSubstr("unused waiver")))
+          << command << " " << file;
+    }
+  }
+}
+
+// A published release is told of nothing its user could not change, a warning
+// found as the design is lowered included, nor is the body of a macro it
+// defines, wherever the user expands it. A path the user names is treated the
+// same.
+TEST(LyraWarnings, AWarningInTextItsUserCannotChangeIsNotTold) {
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  constexpr std::string_view kMacro =
+      "`define NAME_A_WIRE(name) wire named; Leaf name(named);\n";
+  const auto store = *tmp_or / "store";
+  const auto tree = store / "noisy" / "1.0" / "1";
+  WriteFile(
+      tree / "lyra.toml",
+      "[library]\nname = \"noisy\"\nfiles = [\"n.sv\"]\n"
+      "export_incdir = [\"inc\"]\n");
+  WriteFile(
+      tree / "n.sv",
+      "module Leaf(input uwire a);\nendmodule\n"
+      "module Noisy;\n  wire w = 1'b1;\n  Leaf leaf(w);\nendmodule\n");
+  WriteFile(tree / "inc" / "noisy.svh", kMacro);
+  const auto version = lyra::ports::ParsePortVersion("1");
+  ASSERT_TRUE(version.has_value());
+  const auto failed = lyra::test::PreparePort(
+      store, {.name = "noisy", .version = "1.0", .port_version = *version});
+  ASSERT_FALSE(failed.has_value()) << *failed;
+  const auto app = *tmp_or / "app";
+  WriteFile(
+      app / "lyra.toml",
+      "[library]\nname = \"app\"\nfiles = [\"top.sv\"]\n"
+      "\n[design]\ntop = [\"Top\"]\n"
+      "\n[dependencies]\nnoisy = { version = \"1.0\" }\n");
+  WriteFile(
+      app / "top.sv",
+      "`include \"noisy.svh\"\n"
+      "module Top;\n  Noisy n();\n  `NAME_A_WIRE(expanded)\nendmodule\n");
+  const std::string ports =
+      std::format("--ports '{}' -Weverything -Werror", store.string());
+  const auto silent = BuildTwice(app, ports);
+  EXPECT_THAT(silent, ExitedWithCode(0)) << silent.stderr_text;
+  EXPECT_EQ(silent.stderr_text, "");
+
+  const auto own = *tmp_or / "own";
+  WriteFile(own / "macros.svh", kMacro);
+  WriteFile(
+      own / "top.sv",
+      "`include \"macros.svh\"\n"
+      "module Leaf(input uwire a);\nendmodule\n"
+      "module Top;\n  `NAME_A_WIRE(expanded)\nendmodule\n");
+  const auto told = BuildTwice(own, "--top Top top.sv");
+  EXPECT_THAT(told, ExitedWithCode(0)) << told.stderr_text;
+  EXPECT_THAT(told.stderr_text, HasSubstr("1 warning generated.\n"));
+  const auto hidden = BuildTwice(
+      own, "--top Top --suppress-macro-warnings=.../macros.svh top.sv");
+  EXPECT_THAT(hidden, ExitedWithCode(0)) << hidden.stderr_text;
+  EXPECT_EQ(hidden.stderr_text, "");
+}
+
+// A path the command line or a declaration names that is no directory is
+// warned of under the front end's name for it, which levels it as it does any
+// other, and a build hitting an earlier one's says it again.
+TEST(LyraWarnings, AnIncludeDirectoryThatIsNoneIsLevelledToo) {
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  constexpr std::string_view kText = "module Test;\nendmodule\n";
+  WriteFile(*tmp_or / "line" / "t.sv", kText);
+  WriteFile(*tmp_or / "declared" / "t.sv", kText);
+  WriteFile(
+      *tmp_or / "declared" / "lyra.toml",
+      "[library]\nname = \"declared\"\nfiles = [\"t.sv\"]\n"
+      "incdir = [\"absent\"]\n");
+  for (const auto& [dir, args, said] :
+       {std::tuple{"line", "-I absent t.sv", "warning: include directory"},
+        std::tuple{
+            "declared", "",
+            "lyra.toml:4:11: warning: cannot read include directory"}}) {
+    const auto told = BuildTwice(*tmp_or / dir, args);
+    EXPECT_THAT(told, ExitedWithCode(0)) << told.stderr_text;
+    EXPECT_EQ(CountOccurrences(told.stderr_text, said), 1U)
+        << dir << ": " << told.stderr_text;
+    EXPECT_THAT(told.stderr_text, HasSubstr("1 warning generated.\n")) << dir;
+    const auto off =
+        BuildTwice(*tmp_or / dir, std::format("-Wno-command-line {}", args));
+    EXPECT_THAT(off, ExitedWithCode(0)) << off.stderr_text;
+    EXPECT_EQ(off.stderr_text, "") << dir;
+    const auto as_error =
+        BuildTwice(*tmp_or / dir, std::format("-Werror {}", args));
+    EXPECT_THAT(as_error, ExitedWithCode(1)) << as_error.stderr_text;
+    EXPECT_THAT(as_error.stderr_text, HasSubstr("1 error generated.\n")) << dir;
+  }
+}
+
+// Every command that reads a design closes with one count of all it told,
+// whichever part of the tool found each, and `run` closes before the program
+// says anything. `check` looks no further than whether the text is a design.
+TEST(LyraWarnings, EveryCommandCountsAllItTold) {
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(
+      *tmp_or / "both.sv",
+      "module Leaf(input uwire a);\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  wire w = 1'b1;\n"
+      "  Leaf leaf(w);\n"
+      "  initial while (0);\n"
+      "  initial $display(\"ran\");\n"
+      "endmodule\n");
+  constexpr std::string_view kReading = "both.sv:6:20: warning: ";
+  constexpr std::string_view kLowering = "both.sv:5:13: warning: ";
+  for (const std::string_view command :
+       {"build --cache-dir store -o both", "run --cache-dir store", "dump hir",
+        "emit cpp -o emitted"}) {
+    for (const std::string_view attempt : {"first", "again"}) {
+      const auto told = RunLyraFrom(
+          ResolveLyra(), *tmp_or,
+          std::format("{} --progress none --top Test both.sv", command));
+      EXPECT_THAT(told, ExitedWithCode(0)) << command << told.stderr_text;
+      EXPECT_EQ(CountOccurrences(told.stderr_text, kReading), 1U)
+          << command << " " << attempt << ": " << told.stderr_text;
+      EXPECT_EQ(CountOccurrences(told.stderr_text, kLowering), 1U)
+          << command << " " << attempt << ": " << told.stderr_text;
+      EXPECT_TRUE(told.stderr_text.ends_with("2 warnings generated.\n"))
+          << command << " " << attempt << ": " << told.stderr_text;
+    }
+  }
+  const auto checked =
+      RunLyraFrom(ResolveLyra(), *tmp_or, "check --top Test both.sv");
+  EXPECT_THAT(checked, ExitedWithCode(0)) << checked.stderr_text;
+  EXPECT_THAT(checked.stderr_text, HasSubstr(kReading));
+  EXPECT_THAT(checked.stderr_text, Not(HasSubstr(kLowering)));
+  EXPECT_TRUE(checked.stderr_text.ends_with("1 warning generated.\n"))
+      << checked.stderr_text;
+
+  WriteFile(
+      *tmp_or / "wrong.sv",
+      "module Test;\n  initial nothing = 1;\n  initial while "
+      "(0);\nendmodule\n");
+  for (const std::string_view command :
+       {"check", "build --cache-dir store", "dump hir"}) {
+    const auto refused = RunLyraFrom(
+        ResolveLyra(), *tmp_or,
+        std::format("{} --progress none --top Test wrong.sv", command));
+    EXPECT_THAT(refused, ExitedWithCode(1)) << refused.stderr_text;
+    EXPECT_TRUE(
+        refused.stderr_text.ends_with("1 warning and 1 error generated.\n"))
+        << command << ": " << refused.stderr_text;
+  }
+}
+
+// A warning made an error counts against the number of errors a build shows,
+// and one that is hidden does not.
+TEST(LyraWarnings, OnlyAnErrorThatIsToldCountsAgainstTheLimit) {
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(
+      *tmp_or / "two.sv",
+      "module Leaf(input uwire a);\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  wire w = 1'b1;\n"
+      "  Leaf first(w);\n"
+      "  Leaf second(w);\n"
+      "endmodule\n");
+  const std::string args =
+      "--top Test --error-limit 1 -Werror=uwire-port-not-merged two.sv";
+  const auto limited = BuildTwice(*tmp_or, args);
+  EXPECT_THAT(limited, ExitedWithCode(1)) << limited.stderr_text;
+  EXPECT_THAT(limited.stderr_text, HasSubstr("two.sv:5:14: error: "));
+  EXPECT_THAT(limited.stderr_text, Not(HasSubstr("two.sv:6:")));
+  EXPECT_THAT(limited.stderr_text, HasSubstr("error: too many errors"));
+  EXPECT_THAT(limited.stderr_text, HasSubstr("1 error generated.\n"));
+
+  WriteFile(
+      *tmp_or / "waivers.toml",
+      "[[waivers]]\nfile = \"**/two.sv\"\nregex = 'second'\n");
+  const auto waived = BuildTwice(*tmp_or, "--waiver-file waivers.toml " + args);
+  EXPECT_THAT(waived, ExitedWithCode(1)) << waived.stderr_text;
+  EXPECT_THAT(waived.stderr_text, HasSubstr("two.sv:5:14: error: "));
+  EXPECT_THAT(waived.stderr_text, Not(HasSubstr("too many errors")));
+  EXPECT_THAT(waived.stderr_text, HasSubstr("1 error generated.\n"));
+}
+
+// The front end writes its record of what it told, in a form for programs, as
+// it closes its own account, which Lyra closes in its place. So none would be
+// written, and asking for one is refused.
+TEST(LyraWarnings, ARecordOfDiagnosticsForProgramsIsRefused) {
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteTrivialSource(*tmp_or / "t.sv");
+  for (const std::string_view where : {"told.json", "-"}) {
+    const auto refused = RunLyraFrom(
+        ResolveLyra(), *tmp_or,
+        std::format("check --diag-json {} t.sv", where));
+    EXPECT_THAT(refused, ExitedWithCode(1)) << where;
+    EXPECT_THAT(
+        refused.stderr_text,
+        HasSubstr("error: '--diag-json' is not yet supported"))
+        << where;
+    EXPECT_FALSE(std::filesystem::exists(*tmp_or / "told.json"));
+  }
 }
 
 // A module lowered once for each of two parameter values finds whatever its
