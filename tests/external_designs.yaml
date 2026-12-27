@@ -3,8 +3,9 @@
 # suite holds each design as that one simulator is given it, and what is run
 # here is the design as its authors give it to a simulator that follows the
 # standard, so an entry states where the two differ and what someone bringing
-# the design to Lyra has to say. Sources the suite left out are put back by the
-# patches `MODULE.bazel` names.
+# the design to Lyra has to say. Sources the suite left out are put back, and
+# texts that hold only for that simulator corrected, by the patches
+# `MODULE.bazel` names.
 #
 # cases:          the cases built and run, each `<configuration>:<test>` as the
 #                 suite names it. Which they are is Lyra's choice: a case is a
@@ -50,9 +51,11 @@ HummingbirdV2-E203:
   cases: [default:hello, nodelay:hello]
 NVDLA:
   cases: [default:hello]
-  # Defined only by the authors' flows for Verilator and for an emulator, where
-  # it takes the design's assertions out.
-  without: [SYNTHESIS]
+  # The authors define the three together for Verilator, and none of them for a
+  # simulator that follows the standard. SYNTHESIS takes the design's assertions
+  # out, and with it the model of a clock crossing that NO_PLI_OR_EMU leaves
+  # undriven, so taking away the one alone leaves every gated clock x.
+  without: [SYNTHESIS, NO_PLI, NO_PLI_OR_EMU]
   options: [-Wno-error=duplicate-definition]
 OpenPiton:
   cases: [1x1:hello]
