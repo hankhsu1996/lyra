@@ -159,32 +159,21 @@ struct MemFileSystemSubroutineInfo {
   MemFileDirection direction;
 };
 
-// LRM 20.9 bit vector system functions. Every one of them counts the operand's
-// bits that carry one of a set of four-state values, then reports the count or
-// a property of it; the two axes below are the whole difference between them.
-//
-// `$countbits` names the set at the call site, one control bit per trailing
-// argument (LRM 20.9 spells each as a literal); the other four fix it, and take
-// the operand alone.
-enum class BitValueSet : std::uint8_t {
-  kControlArguments,
-  kOnes,
-  kUnknowns,
-};
-
-// What LRM 20.9 reports about the count: the count itself (`$countbits`,
-// `$countones`), or whether it is exactly one (`$onehot`), at most one
-// (`$onehot0`), or non-zero (`$isunknown`).
-enum class BitCountReading : std::uint8_t {
-  kCount,
-  kExactlyOne,
-  kAtMostOne,
-  kAny,
+// LRM 20.9 bit vector system functions: how many bits of the operand hold one
+// of the values the call names, one control bit per trailing argument
+// (`$countbits`), or how many hold 1 (`$countones`); and whether exactly one
+// holds 1 (`$onehot`), at most one does (`$onehot0`), or any holds x or z
+// (`$isunknown`).
+enum class BitVectorFunction : std::uint8_t {
+  kCountBits,
+  kCountOnes,
+  kOneHot,
+  kOneHot0,
+  kIsUnknown,
 };
 
 struct BitVectorSystemSubroutineInfo {
-  BitValueSet values;
-  BitCountReading reading;
+  BitVectorFunction function;
 };
 
 // LRM 20.17.1: `$system` executes its argument through the host's command
@@ -963,8 +952,7 @@ inline constexpr std::array kSystemSubroutines = {
         .arg_policy = ArgCountPolicy{.min_args = 2, .max_args = std::nullopt},
         .semantic =
             BitVectorSystemSubroutineInfo{
-                .values = BitValueSet::kControlArguments,
-                .reading = BitCountReading::kCount},
+                .function = BitVectorFunction::kCountBits},
     },
     SystemSubroutineDesc{
         .id = SystemSubroutineId{61},
@@ -973,8 +961,7 @@ inline constexpr std::array kSystemSubroutines = {
         .arg_policy = ArgCountPolicy{.min_args = 1, .max_args = 1},
         .semantic =
             BitVectorSystemSubroutineInfo{
-                .values = BitValueSet::kOnes,
-                .reading = BitCountReading::kCount},
+                .function = BitVectorFunction::kCountOnes},
     },
     SystemSubroutineDesc{
         .id = SystemSubroutineId{62},
@@ -983,8 +970,7 @@ inline constexpr std::array kSystemSubroutines = {
         .arg_policy = ArgCountPolicy{.min_args = 1, .max_args = 1},
         .semantic =
             BitVectorSystemSubroutineInfo{
-                .values = BitValueSet::kOnes,
-                .reading = BitCountReading::kExactlyOne},
+                .function = BitVectorFunction::kOneHot},
     },
     SystemSubroutineDesc{
         .id = SystemSubroutineId{63},
@@ -993,8 +979,7 @@ inline constexpr std::array kSystemSubroutines = {
         .arg_policy = ArgCountPolicy{.min_args = 1, .max_args = 1},
         .semantic =
             BitVectorSystemSubroutineInfo{
-                .values = BitValueSet::kOnes,
-                .reading = BitCountReading::kAtMostOne},
+                .function = BitVectorFunction::kOneHot0},
     },
     SystemSubroutineDesc{
         .id = SystemSubroutineId{64},
@@ -1003,8 +988,7 @@ inline constexpr std::array kSystemSubroutines = {
         .arg_policy = ArgCountPolicy{.min_args = 1, .max_args = 1},
         .semantic =
             BitVectorSystemSubroutineInfo{
-                .values = BitValueSet::kUnknowns,
-                .reading = BitCountReading::kAny},
+                .function = BitVectorFunction::kIsUnknown},
     },
     SystemSubroutineDesc{
         .id = SystemSubroutineId{65},

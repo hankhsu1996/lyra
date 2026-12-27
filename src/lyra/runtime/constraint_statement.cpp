@@ -28,6 +28,7 @@ namespace lyra::runtime {
 namespace {
 
 constexpr std::uint32_t kWordBits = 64;
+constexpr std::uint32_t kIntWidth = 32;
 // A size is never negative, so it lies below this.
 constexpr std::int64_t kSizeEnd = std::int64_t{1} << (kSizeWidth - 1);
 
@@ -52,6 +53,47 @@ auto ToldAt(std::vector<T>& told, Place place) -> T& {
     FailNeverTold();
   }
   return told[*index];
+}
+
+// How many bits of `of` are ones, as an `int`: the ones of its two halves
+// added, so that a bit lies as few additions below the sum as it can.
+auto OnesIn(ConstraintTerms& terms, TermId of) -> TermId {
+  const std::uint32_t width = terms.WidthOf(of);
+  if (width == 1) {
+    return terms.ZeroExtend(of, kIntWidth);
+  }
+  const std::uint32_t half = width / 2;
+  const TermId low = OnesIn(terms, terms.Slice(of, 0, half));
+  const TermId high = OnesIn(terms, terms.Slice(of, half, width - half));
+  return terms.Binary(BinaryOperator::kAdd, low, high);
+}
+
+// The position of the highest one of `of`, an `int`, and 0 where it has none.
+auto HighestOneOf(ConstraintTerms& terms, TermId of) -> TermId {
+  const std::uint32_t width = terms.WidthOf(of);
+  if (width == 1) {
+    return terms.Number(0, kIntWidth);
+  }
+  const std::uint32_t half = width / 2;
+  const TermId low = terms.Slice(of, 0, half);
+  const TermId high = terms.Slice(of, half, width - half);
+  const TermId in_high = terms.Binary(
+      BinaryOperator::kAdd, terms.Number(half, kIntWidth),
+      HighestOneOf(terms, high));
+  const TermId in_low = HighestOneOf(terms, low);
+  return terms.Select(terms.AnyBit(high), in_high, in_low);
+}
+
+// The ceiling of the base 2 logarithm of `of` read as unsigned, an `int`, and 0
+// for 0 (LRM 20.8.1): the position of its highest one, and one more where that
+// is not its only one.
+auto CeilingLog2Of(ConstraintTerms& terms, TermId of) -> TermId {
+  const TermId only_one =
+      terms.Equal(OnesIn(terms, of), terms.Number(1, kIntWidth));
+  const TermId rounded_up = terms.Binary(
+      BinaryOperator::kAdd, HighestOneOf(terms, of),
+      terms.ZeroExtend(terms.Not(only_one), kIntWidth));
+  return terms.Select(terms.AnyBit(of), rounded_up, terms.Number(0, kIntWidth));
 }
 
 }  // namespace
@@ -456,6 +498,12 @@ void ConstraintProblem::State(const TellUnary& told) {
     }
     case StatedUnary::kLogicalNot:
       Make(terms_.Not(terms_.AnyBit(a)));
+      return;
+    case StatedUnary::kCountOnes:
+      Make(OnesIn(terms_, a));
+      return;
+    case StatedUnary::kCeilingLog2:
+      Make(CeilingLog2Of(terms_, a));
       return;
   }
   throw InternalError("ConstraintProblem: unknown operation over one value");

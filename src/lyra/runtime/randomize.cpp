@@ -696,6 +696,14 @@ auto ConstraintReduceXor(const value::ObjectRef& p, std::int64_t a)
     -> std::int64_t {
   return CallOf(p).ReduceXor(a);
 }
+auto ConstraintCountOnes(const value::ObjectRef& p, std::int64_t a)
+    -> std::int64_t {
+  return CallOf(p).CountOnes(a);
+}
+auto ConstraintCeilingLog2(const value::ObjectRef& p, std::int64_t a)
+    -> std::int64_t {
+  return CallOf(p).CeilingLog2(a);
+}
 auto ConstraintLogicalNot(const value::ObjectRef& p, std::int64_t a)
     -> std::int64_t {
   return CallOf(p).LogicalNot(a);

@@ -223,7 +223,8 @@ using LeafTerms = std::unordered_map<LeafId, TermId, LeafId::Hash>;
 // (LRM 11.4.11, 18.5.12). Nothing else is worked out, `x & 0` least of all,
 // since whether a guard reads a random variable is a question about its text
 // (LRM 18.5.12). Bits picked out of a concatenation are bits of what it joins,
-// so a part of a value reads only what lies there.
+// and those of a bitwise operation are the operation of the bits there, so a
+// part of a value reads only what lies there.
 class ConstraintTerms {
  public:
   ConstraintTerms() = default;
@@ -323,6 +324,17 @@ class ConstraintTerms {
   // position is none of them.
   [[nodiscard]] auto LeavesNamed(std::span<const TermId> roots)
       -> std::vector<LeafId>;
+
+  // Each value nothing holds that `roots` read, in increasing order, with the
+  // positions, in increasing order, where a run of its bits read by itself
+  // begins or ends. A value some operation reads whole has none; a root that
+  // only joins it to others does not read it whole.
+  struct LeafEdges {
+    LeafId leaf;
+    std::vector<std::uint32_t> edges;
+  };
+  [[nodiscard]] auto EdgesRead(std::span<const TermId> roots)
+      -> std::vector<LeafEdges>;
 
   // Restates each term `terms` points at with every value `by` names replaced,
   // whatever that leaves constant being one. It costs the terms they read.

@@ -134,7 +134,7 @@ class ExpressionWriter {
     if (depth == 0) {
       return Leaf();
     }
-    const int form = choices_->Below(14);
+    const int form = choices_->Below(16);
     if (form < 5) {
       const std::string lhs = Operand(depth);
       const std::string_view op =
@@ -175,6 +175,16 @@ class ExpressionWriter {
       }
       case 12:
         return std::format("({} ** 2)", Operand(depth));
+      case 13: {
+        const std::string_view counted =
+            choices_->OneOf({"'0", "'1", "'0, '1", "'x, '1"});
+        return std::format("$countbits({}, {})", Operand(depth), counted);
+      }
+      case 14: {
+        const std::string_view function =
+            choices_->OneOf({"$countones", "$clog2"});
+        return std::format("{}({})", function, Operand(depth));
+      }
       default: {
         const std::string_view op = choices_->OneOf({"&", "|", "^", "~&"});
         return std::format("({}{})", op, SizedLeaf());
@@ -184,7 +194,7 @@ class ExpressionWriter {
 
   // An expression that is true or false.
   auto Test(int depth) -> std::string {
-    const int form = choices_->Below(depth == 0 ? 6 : 9);
+    const int form = choices_->Below(depth == 0 ? 6 : 10);
     if (form < 6) {
       const std::string lhs = Value(depth);
       const std::string_view op =
@@ -199,6 +209,11 @@ class ExpressionWriter {
       }
       case 7:
         return std::format("(!{})", Test(depth - 1));
+      case 8: {
+        const std::string_view function =
+            choices_->OneOf({"$onehot", "$onehot0"});
+        return std::format("{}({})", function, Value(depth));
+      }
       default: {
         const std::string sought = Value(depth);
         const std::string member = Leaf();

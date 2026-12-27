@@ -3119,6 +3119,16 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "constraint_reduce_xor",
           .declaration = RuntimeFunction("ConstraintReduceXor"),
           .takes_the_location = false};
+    case BuiltinFn::kConstraintCountOnes:
+      return {
+          .name = "constraint_count_ones",
+          .declaration = RuntimeFunction("ConstraintCountOnes"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintCeilingLog2:
+      return {
+          .name = "constraint_ceiling_log2",
+          .declaration = RuntimeFunction("ConstraintCeilingLog2"),
+          .takes_the_location = false};
     case BuiltinFn::kConstraintLogicalNot:
       return {
           .name = "constraint_logical_not",

@@ -2466,6 +2466,16 @@ auto lyra_rt_constraint_reduce_xor(const void* problem, std::int64_t a)
   return lyra::runtime::ConstraintReduceXor(Read<ObjectRef>(problem), a);
 }
 
+auto lyra_rt_constraint_count_ones(const void* problem, std::int64_t a)
+    -> std::int64_t {
+  return lyra::runtime::ConstraintCountOnes(Read<ObjectRef>(problem), a);
+}
+
+auto lyra_rt_constraint_ceiling_log2(const void* problem, std::int64_t a)
+    -> std::int64_t {
+  return lyra::runtime::ConstraintCeilingLog2(Read<ObjectRef>(problem), a);
+}
+
 auto lyra_rt_constraint_logical_not(const void* problem, std::int64_t a)
     -> std::int64_t {
   return lyra::runtime::ConstraintLogicalNot(Read<ObjectRef>(problem), a);

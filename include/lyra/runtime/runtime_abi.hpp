@@ -501,6 +501,10 @@ auto lyra_rt_constraint_reduce_or(const void* problem, std::int64_t a)
     -> std::int64_t;
 auto lyra_rt_constraint_reduce_xor(const void* problem, std::int64_t a)
     -> std::int64_t;
+auto lyra_rt_constraint_count_ones(const void* problem, std::int64_t a)
+    -> std::int64_t;
+auto lyra_rt_constraint_ceiling_log2(const void* problem, std::int64_t a)
+    -> std::int64_t;
 auto lyra_rt_constraint_logical_not(const void* problem, std::int64_t a)
     -> std::int64_t;
 auto lyra_rt_constraint_add(const void* problem, std::int64_t a, std::int64_t b)

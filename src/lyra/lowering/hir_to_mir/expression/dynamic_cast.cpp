@@ -46,8 +46,8 @@ auto LowerHirDynamicCastExpr(
   BlockBuilder steps(frame);
   mir::Builder body = steps.Body();
 
-  const hir::TypeId declared = lowerer.HirExprs().Get(c.destination).type;
-  const mir::TypeId destination_type = owner.TranslateType(declared);
+  const mir::TypeId destination_type =
+      owner.TranslateType(lowerer.HirExprs().Get(c.destination).type);
 
   auto source_or =
       lowerer.LowerExpr(lowerer.HirExprs().Get(c.source), steps.Frame());
@@ -120,7 +120,7 @@ auto LowerHirDynamicCastExpr(
       case hir::RunTimeCheck::kValueIsAMemberOfTheEnumeration:
         bind_value(ConvertToType(unit, body, source, destination_type));
         return body.Add(BuildEnumMembershipCallExpr(
-            owner, body, read_value(body), declared));
+            unit, body, read_value(body), destination_type));
       case hir::RunTimeCheck::kValueIsOfAnEquivalentType:
         throw InternalError(
             "LowerHirDynamicCastExpr: a destination of 'dynamic_type' is "

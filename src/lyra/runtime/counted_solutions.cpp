@@ -536,7 +536,7 @@ class SolutionCounter {
       const QuestionBudget& budget) && -> CountedProblem {
     budget_ = budget;
     begun_at_ = work_->Spent();
-    const std::vector<TermId> stated = InWords(roots);
+    const std::vector<TermId> stated = InParts(roots);
     CountedProblem out;
     std::vector<TermId> relations(
         stated.begin(),
@@ -621,7 +621,7 @@ class SolutionCounter {
 
   auto Largest(std::span<const TermId> roots, std::size_t conditions)
       -> std::optional<LargestNumbers> {
-    const std::vector<TermId> stated = InWords(roots);
+    const std::vector<TermId> stated = InParts(roots);
     std::vector<TermId> read(
         stated.begin(),
         stated.begin() + static_cast<std::ptrdiff_t>(conditions));
@@ -662,7 +662,7 @@ class SolutionCounter {
 
   auto Possible(std::span<const TermId> roots, std::size_t conditions)
       -> std::optional<std::vector<bool>> {
-    const std::vector<TermId> stated = InWords(roots);
+    const std::vector<TermId> stated = InParts(roots);
     const auto candidates = std::span(stated).subspan(conditions);
     HeldTogether held = AnythingOf(stated);
     const std::optional<bool> holds =
@@ -684,7 +684,7 @@ class SolutionCounter {
 
   auto Kept(std::span<const TermId> roots, std::size_t conditions)
       -> std::optional<KeptConditions> {
-    const std::vector<TermId> stated = InWords(roots);
+    const std::vector<TermId> stated = InParts(roots);
     const auto ranked = std::span(stated).subspan(conditions);
     HeldTogether held = AnythingOf(stated);
     const std::optional<bool> holds =
@@ -817,32 +817,44 @@ class SolutionCounter {
     ProductOfParts product;
   };
 
-  // `roots` with every value of more bits than a word stated as its words, each
-  // comparison as one of each part, and what a held bit decides decided.
-  auto InWords(std::span<const TermId> roots) -> std::vector<TermId> {
-    std::vector<TermId> stated(roots.begin(), roots.end());
-    LeafTerms words;
-    for (const LeafId leaf : terms_.LeavesRead(roots)) {
+  // `roots` with every value stated as the parts it is read by, none of more
+  // bits than a word, each comparison as one of each part, and what a held bit
+  // decides decided. A part read by itself is then a value of its own, which
+  // stands in a sum, and is chosen, apart from the bits beside it.
+  auto InParts(std::span<const TermId> roots) -> std::vector<TermId> {
+    std::vector<TermId> stated = StatedByParts(roots, {});
+    LeafTerms joined;
+    for (const auto& [leaf, edges] : terms_.EdgesRead(stated)) {
       const std::uint32_t width = terms_.WidthOf(terms_.TermOf(leaf));
-      if (width <= kWordBits) {
-        continue;
-      }
       std::vector<TermId> parts;
-      for (std::uint32_t first = 0; first < width; first += kWordBits) {
-        parts.push_back(
-            terms_.TermOf(terms_.Leaf(std::min(width - first, kWordBits))));
+      std::uint32_t first = 0;
+      const auto part_until = [&](std::uint32_t end) {
+        while (first < end) {
+          const std::uint32_t of_part = std::min(end - first, kWordBits);
+          parts.push_back(terms_.TermOf(terms_.Leaf(of_part)));
+          first += of_part;
+        }
+      };
+      for (const std::uint32_t edge : edges) {
+        part_until(edge);
       }
-      words.emplace(leaf, terms_.Join(parts));
-    }
-    if (!words.empty()) {
-      std::vector<TermId*> places;
-      places.reserve(stated.size());
-      for (TermId& term : stated) {
-        places.push_back(&term);
+      part_until(width);
+      if (parts.size() > 1) {
+        joined.emplace(leaf, terms_.Join(parts));
       }
-      terms_.Substitute(places, words);
     }
-    return terms_.Rewritten(stated, [&](TermId, TermId restated) {
+    return joined.empty() ? stated : StatedByParts(stated, joined);
+  }
+
+  // `roots` with each value `by` names replaced, each comparison stated as one
+  // of each part, and what a held bit decides decided.
+  auto StatedByParts(std::span<const TermId> roots, const LeafTerms& by)
+      -> std::vector<TermId> {
+    return terms_.Rewritten(roots, [&](TermId, TermId restated) {
+      if (const auto* leaf = std::get_if<LeafTerm>(&terms_[restated])) {
+        const auto replaced = by.find(leaf->leaf);
+        return replaced == by.end() ? restated : replaced->second;
+      }
       if (const auto* joined = std::get_if<BinaryTerm>(&terms_[restated]);
           joined != nullptr) {
         const auto [op, a, b] = *joined;

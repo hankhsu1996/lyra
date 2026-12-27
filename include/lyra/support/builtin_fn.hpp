@@ -1627,6 +1627,8 @@ enum class BuiltinFn : std::uint16_t {
   kConstraintReduceAnd,
   kConstraintReduceOr,
   kConstraintReduceXor,
+  kConstraintCountOnes,
+  kConstraintCeilingLog2,
   kConstraintLogicalNot,
   kConstraintAdd,
   kConstraintSubtract,

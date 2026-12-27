@@ -1570,6 +1570,8 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kConstraintReduceAnd:
     case support::BuiltinFn::kConstraintReduceOr:
     case support::BuiltinFn::kConstraintReduceXor:
+    case support::BuiltinFn::kConstraintCountOnes:
+    case support::BuiltinFn::kConstraintCeilingLog2:
     case support::BuiltinFn::kConstraintLogicalNot:
     case support::BuiltinFn::kConstraintAdd:
     case support::BuiltinFn::kConstraintSubtract:

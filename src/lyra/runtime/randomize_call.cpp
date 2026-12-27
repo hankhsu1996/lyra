@@ -943,6 +943,14 @@ auto RandomizeCall::LogicalNot(std::int64_t a) -> std::int64_t {
   return Unary(StatedUnary::kLogicalNot, a);
 }
 
+auto RandomizeCall::CountOnes(std::int64_t a) -> std::int64_t {
+  return Unary(StatedUnary::kCountOnes, a);
+}
+
+auto RandomizeCall::CeilingLog2(std::int64_t a) -> std::int64_t {
+  return Unary(StatedUnary::kCeilingLog2, a);
+}
+
 auto RandomizeCall::Add(std::int64_t a, std::int64_t b) -> std::int64_t {
   return Binary(BinaryOperator::kAdd, a, b);
 }

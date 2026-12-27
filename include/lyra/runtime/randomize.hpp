@@ -335,10 +335,11 @@ template <value::LyraValue T>
 // holds; otherwise draws the answer.
 [[nodiscard]] auto RandomizeNextStep(const value::ObjectRef& problem) -> bool;
 // A value the program computes from random variables where a constraint is
-// evaluated, a function's answer among them (LRM 18.5.11): begun, and the term
-// of each random variable it reads, or of another such value it is reached
-// through, named to it; whether all it reads is chosen, so that it is
-// computed; and the term standing for it, `width` bits wide, until it is.
+// evaluated, the answer of a function the program declares among them (LRM
+// 18.5.11): begun, and the term of each random variable it reads, or of another
+// such value it is reached through, named to it; whether all it reads is
+// chosen, so that it is computed; and the term standing for it, `width` bits
+// wide, until it is.
 [[nodiscard]] auto ConstraintComputation(const value::ObjectRef& p)
     -> std::int64_t;
 void ConstraintComputationReads(
@@ -384,6 +385,10 @@ template <value::LyraValue T>
 [[nodiscard]] auto ConstraintReduceOr(const value::ObjectRef& p, std::int64_t a)
     -> std::int64_t;
 [[nodiscard]] auto ConstraintReduceXor(
+    const value::ObjectRef& p, std::int64_t a) -> std::int64_t;
+[[nodiscard]] auto ConstraintCountOnes(
+    const value::ObjectRef& p, std::int64_t a) -> std::int64_t;
+[[nodiscard]] auto ConstraintCeilingLog2(
     const value::ObjectRef& p, std::int64_t a) -> std::int64_t;
 [[nodiscard]] auto ConstraintLogicalNot(
     const value::ObjectRef& p, std::int64_t a) -> std::int64_t;

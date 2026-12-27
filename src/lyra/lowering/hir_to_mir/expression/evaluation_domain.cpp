@@ -18,21 +18,68 @@
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/concatenation.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
+#include "lyra/lowering/hir_to_mir/expression/enum_method.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
+#include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/enum_table.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/mir/type_interface.hpp"
 #include "lyra/mir/unary_op.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
+
+namespace {
+
+// The control bits the runtime counts under, as a value of their own: the
+// values counted laid out one per bit position, in the order the bit planes
+// give them, and over again into any position left. LRM 20.9 spells the same
+// set as an argument list of any length, which no single runtime entry can
+// take.
+auto BuildControlBits(
+    const mir::CompilationUnit& unit, mir::Builder block, BitValues counted)
+    -> mir::ExprId {
+  struct Planes {
+    bool value;
+    bool state;
+  };
+  std::vector<Planes> named;
+  for (const bool state : {false, true}) {
+    for (const bool value : {false, true}) {
+      if (counted.Has(value, state)) {
+        named.push_back({.value = value, .state = state});
+      }
+    }
+  }
+  if (named.empty()) {
+    throw InternalError(
+        "BuildControlBits: a count names no value to count, which LRM 20.9 "
+        "does not let a call write");
+  }
+  std::uint64_t value_word = 0;
+  std::uint64_t state_word = 0;
+  for (unsigned position = 0; position < mir::kBitValueCount; ++position) {
+    const Planes& planes = named[position % named.size()];
+    value_word |= std::uint64_t{planes.value} << position;
+    state_word |= std::uint64_t{planes.state} << position;
+  }
+  return mir::BuildIntegralLiteral(
+      unit, block, mir::BitCountControlType(unit.types),
+      mir::IntegralConstant{
+          .value_words = {value_word}, .state_words = {state_word}});
+}
+
+}  // namespace
 
 auto ConcreteDomain::Add(Value value) const -> Operand {
   return frame_.Builder().Add(std::move(value));
@@ -240,6 +287,55 @@ auto ConcreteDomain::ReversedBlocks(
     Operand stream, std::uint64_t block_bits) const -> Value {
   mir::Builder block = frame_.Builder();
   return block.Get(BuildReorderedStream(*unit_, block, stream, block_bits));
+}
+
+auto ConcreteDomain::Constant(
+    const mir::IntegralConstant& value, mir::TypeId type) const -> Value {
+  mir::Builder block = frame_.Builder();
+  return block.Get(mir::BuildIntegralLiteral(*unit_, block, type, value));
+}
+
+auto ConcreteDomain::Integer(std::int64_t value) const -> Operand {
+  return mir::BuildIntLiteral(*unit_, frame_.Builder(), value);
+}
+
+auto ConcreteDomain::CountBits(Operand value, BitValues counted) const
+    -> Operand {
+  mir::Builder block = frame_.Builder();
+  return BuildBitCount(
+      *unit_, block, value, BuildControlBits(*unit_, block, counted));
+}
+
+// Every value type answers whether it holds an unknown bit on its own, so
+// nothing is counted.
+auto ConcreteDomain::AnyUnknown(Operand value) const -> Operand {
+  return BuildUnknownTest(*unit_, frame_.Builder(), value);
+}
+
+auto ConcreteDomain::MemberName(Operand value, mir::TypeId enumeration) const
+    -> Value {
+  return BuildEnumNameCallExpr(*unit_, frame_.Builder(), value, enumeration);
+}
+
+auto ConcreteDomain::SteppedMember(
+    StepDirection step, Operand value, Operand count,
+    mir::TypeId enumeration) const -> Value {
+  mir::Builder block = frame_.Builder();
+  const auto entry = [&] {
+    switch (step) {
+      case StepDirection::kNext:
+        return support::BuiltinFn::kEnumerationNext;
+      case StepDirection::kPrev:
+        return support::BuiltinFn::kEnumerationPrev;
+    }
+    throw InternalError("ConcreteDomain::SteppedMember: unknown step");
+  }();
+  const mir::ExprId places = BuildToInt64Call(*unit_, block, count);
+  return mir::MakeCallExpr(
+      mir::Direct{
+          .target = entry,
+          .receiver = mir::BuildEnumMemberTable(*unit_, block, enumeration)},
+      {block.AsValue(unit_->types, value), places}, enumeration);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

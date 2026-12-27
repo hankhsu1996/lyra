@@ -1686,6 +1686,41 @@ leave it no answer. An ordering the program writes joins the same order, and one
 circle with it is an error of the call ("Circular dependencies created by the implicit variable
 ordering shall result in an error").
 
+#### Whether a built-in function in a constraint is called before it is solved
+
+```systemverilog
+class C;
+  rand bit [31:0] v, w;
+  rand int n;
+  rand color_t p;
+  constraint one { $onehot(v); }
+  constraint both { n == $countones(w); }
+  constraint power { $clog2(v) == 3; }
+  constraint step { p.next() == RED; }
+endclass
+```
+
+18.5.11: "Functions shall be called before constraints are solved, and their return values shall be
+treated as state variables", and the random variables handed to one are chosen before the constraint
+reading its answer. Read of `$onehot(v)`, that has `v` chosen freely among 4 294 967 296 values, 32
+of which meet the constraint, so nearly every call fails. The clause does not say whether the
+functions the standard itself defines are among those it means. What it is about is a function a
+program declares: it opens on properties "unwieldy or impossible to express in a single expression",
+which "require temporary states or unbounded loops", and its restrictions are on such a function's
+arguments, lifetime and side effects. A count of ones is its own example of a function that can be
+written out as a sum, and written so "is bidirectional". 18.3 asks that "if a solution exists, the
+constraint solver shall find it".
+
+Lyra reads the clause as about functions a program declares. Where the standard gives the value of a
+built-in function wholly by the value of its integral argument, the function is an operator of the
+constraint: it is solved with it, in either direction, and orders nothing. These are the bit vector
+functions (20.9), `$clog2` (20.8.1), and the methods of an enumeration but for `name()` (6.19.5):
+`next()` and `prev()`, whose step may itself be random, and `first()`, `last()` and `num()`, which
+read nothing of the variable they are called on. A constraint works on two-state values (18.3), so
+no bit of a random variable is counted as x or z. A call of a function the program declares keeps
+the order 18.5.11 gives it, a function that counts ones by a loop included, and an argument that is
+not integral is computed first as any such operand is.
+
 #### Whether a cyclic variable's cycle moves on where the call fails
 
 ```systemverilog

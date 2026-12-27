@@ -1236,6 +1236,8 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_constraint_reduce_and", &lyra_rt_constraint_reduce_and);
   add("lyra_rt_constraint_reduce_or", &lyra_rt_constraint_reduce_or);
   add("lyra_rt_constraint_reduce_xor", &lyra_rt_constraint_reduce_xor);
+  add("lyra_rt_constraint_count_ones", &lyra_rt_constraint_count_ones);
+  add("lyra_rt_constraint_ceiling_log2", &lyra_rt_constraint_ceiling_log2);
   add("lyra_rt_constraint_logical_not", &lyra_rt_constraint_logical_not);
   add("lyra_rt_constraint_add", &lyra_rt_constraint_add);
   add("lyra_rt_constraint_subtract", &lyra_rt_constraint_subtract);

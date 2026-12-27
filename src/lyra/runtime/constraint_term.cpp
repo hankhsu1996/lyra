@@ -7,6 +7,7 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -525,6 +526,18 @@ auto ConstraintTerms::Slice(TermId of, std::uint32_t first, std::uint32_t width)
     const TermId high = Slice(joined->a, 0, first + width - below);
     return Concatenate(high, low);
   }
+  if (const auto* bitwise = std::get_if<BinaryTerm>(&term);
+      bitwise != nullptr && (bitwise->op == BinaryOperator::kAnd ||
+                             bitwise->op == BinaryOperator::kOr ||
+                             bitwise->op == BinaryOperator::kXor)) {
+    const TermId a = Slice(bitwise->a, first, width);
+    const TermId b = Slice(bitwise->b, first, width);
+    return Binary(bitwise->op, a, b);
+  }
+  if (const auto* complement = std::get_if<UnaryTerm>(&term);
+      complement != nullptr && complement->op == UnaryOperator::kNot) {
+    return Not(Slice(complement->a, first, width));
+  }
   return Intern({.term = SliceTerm{.of = of, .first = first}, .width = width});
 }
 
@@ -752,6 +765,67 @@ auto ConstraintTerms::LeavesRead(std::span<const TermId> roots)
 auto ConstraintTerms::LeavesNamed(std::span<const TermId> roots)
     -> std::vector<LeafId> {
   return LeavesMet(roots, false);
+}
+
+auto ConstraintTerms::EdgesRead(std::span<const TermId> roots)
+    -> std::vector<LeafEdges> {
+  std::vector<LeafEdges> read;
+  std::vector<std::pair<LeafId, std::uint32_t>> edges;
+  std::vector<bool> as_itself(leaves_.size(), false);
+  // What joins values reads each as what reads the whole does.
+  std::unordered_set<std::uint32_t> joined_read;
+  std::vector<TermId> open;
+  const auto read_as_itself = [&](TermId operand) {
+    open.push_back(operand);
+    while (!open.empty()) {
+      const TermId id = open.back();
+      open.pop_back();
+      const Term& term = list_[id].term;
+      if (const auto* leaf = std::get_if<LeafTerm>(&term)) {
+        as_itself[leaf->leaf.at] = true;
+      } else if (const auto* joined = std::get_if<BinaryTerm>(&term);
+                 joined != nullptr &&
+                 joined->op == BinaryOperator::kConcatenate &&
+                 joined_read.insert(id.at).second) {
+        open.push_back(joined->a);
+        open.push_back(joined->b);
+      }
+    }
+  };
+  Walk(roots, true, [&](TermId id) {
+    const Term& term = list_[id].term;
+    if (const auto* leaf = std::get_if<LeafTerm>(&term)) {
+      read.push_back({.leaf = leaf->leaf, .edges = {}});
+      return;
+    }
+    if (const auto* slice = std::get_if<SliceTerm>(&term)) {
+      if (const auto* leaf = std::get_if<LeafTerm>(&list_[slice->of].term)) {
+        edges.emplace_back(leaf->leaf, slice->first);
+        edges.emplace_back(leaf->leaf, slice->first + list_[id].width);
+        return;
+      }
+    }
+    if (const auto* joined = std::get_if<BinaryTerm>(&term);
+        joined != nullptr && joined->op == BinaryOperator::kConcatenate) {
+      return;
+    }
+    VisitOperands(term, read_as_itself);
+  });
+  std::ranges::sort(read, {}, &LeafEdges::leaf);
+  std::ranges::sort(edges);
+  const auto repeated = std::ranges::unique(edges);
+  edges.erase(repeated.begin(), repeated.end());
+  auto of = read.begin();
+  for (const auto& [leaf, edge] : edges) {
+    if (as_itself[leaf.at]) {
+      continue;
+    }
+    while (of->leaf != leaf) {
+      ++of;
+    }
+    of->edges.push_back(edge);
+  }
+  return read;
 }
 
 auto ConstraintTerms::Restated(const WideTerm& term) -> TermId {

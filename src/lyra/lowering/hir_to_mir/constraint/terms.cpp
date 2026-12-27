@@ -29,8 +29,10 @@
 #include "lyra/lowering/hir_to_mir/constraint/constraint_writer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/aggregates.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
+#include "lyra/lowering/hir_to_mir/expression/enum_method.hpp"
 #include "lyra/lowering/hir_to_mir/expression/inside.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
+#include "lyra/lowering/hir_to_mir/expression/system/bit_vector.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
@@ -44,6 +46,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/system_subroutine.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -767,6 +770,45 @@ auto ComputedValueTerm(const ConstraintWriter& w, hir::ExprId id)
   });
 }
 
+// The term of a call's answer. LRM 18.5.11 has a function called before the
+// constraints its answer enters are solved, the random variables it is handed
+// chosen before them. Lyra reads that of a function the program declares, whose
+// body may hold what a constraint cannot. A function whose value the standard
+// gives wholly by the integral value it is handed (LRM 6.19.5, 20.8.1, 20.9) is
+// an operator of the constraint, which orders nothing.
+auto CallTerm(
+    const ConstraintWriter& w, hir::ExprId id, const hir::CallExpr& call)
+    -> diag::Result<mir::ExprId> {
+  const ConstraintLowerer lowerer(w);
+  const WalkFrame at = w.Frame().WithSpan(HirExpr(w, id).span);
+  const auto term_of =
+      [](diag::Result<SymbolicValue> value) -> diag::Result<mir::ExprId> {
+    if (!value) return std::unexpected(std::move(value.error()));
+    return value->term;
+  };
+  if (const auto* sys = std::get_if<hir::SystemSubroutineRef>(&call.callee)) {
+    const support::SystemSubroutineDesc& desc =
+        support::LookupSystemSubroutine(sys->id);
+    if (const auto* counted =
+            std::get_if<support::BitVectorSystemSubroutineInfo>(
+                &desc.semantic)) {
+      return term_of(LowerBitVectorSystemSubroutineCall(
+          lowerer, at, call, *counted, HirExpr(w, id).span));
+    }
+  }
+  if (const auto* method = std::get_if<hir::EnumMethodRef>(&call.callee)) {
+    return term_of(
+        LowerEnumMethod(lowerer, at, call, *method, MirTypeOf(w, id)));
+  }
+  if (const auto* method = std::get_if<hir::BuiltinMethodRef>(&call.callee);
+      method != nullptr && method->method == BuiltinFn::kClog2) {
+    auto value = TermOf(w, method->receiver.value());
+    if (!value) return value;
+    return w.Term(BuiltinFn::kConstraintCeilingLog2, {*value});
+  }
+  return ComputedValueTerm(w, id);
+}
+
 // The writer for the `with` clause `clause` at the element `e` (LRM 7.12.4):
 // the clause's element is the array's own element there. The element and the
 // index are also declared as the variables the clause names, as the closure a
@@ -1125,7 +1167,8 @@ auto TermOf(const ConstraintWriter& w, hir::ExprId id)
   }
   // An operation over a value the solver does not hold -- characters, a
   // handle, an unpacked aggregate -- is no part of what it solves (LRM 18.3):
-  // the program computes it, as it computes a function's answer.
+  // the program computes it, as it computes the answer of a function the
+  // program declares.
   if (!ReadsOnlySolverValues(w, id)) {
     return ComputedValueTerm(w, id);
   }
@@ -1181,11 +1224,7 @@ auto TermOf(const ConstraintWriter& w, hir::ExprId id)
           [&](const hir::RangeSelectExpr& e) -> diag::Result<mir::ExprId> {
             return SelectTerm(w, id, e);
           },
-          // LRM 18.5.11: a function is called before the constraints its
-          // answer enters are solved, and the answer is a value they read;
-          // the random variables its arguments are written with are chosen
-          // before those constraints, so the call reads them as chosen.
-          [&](const hir::CallExpr&) { return ComputedValueTerm(w, id); },
+          [&](const hir::CallExpr& e) { return CallTerm(w, id, e); },
           // A member lies where the packed aggregate's layout puts it (LRM
           // 7.2.1, 7.3.1).
           [&](const hir::MemberAccessExpr& e) -> diag::Result<mir::ExprId> {

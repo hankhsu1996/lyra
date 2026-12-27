@@ -481,9 +481,9 @@ auto Renderer::BuildEnumeration(
   // The name is asked for whether it is empty and is then the answer, so it is
   // looked up once.
   const mir::ExprId name = EvaluatedOnce(
-      frame,
-      block.Add(BuildEnumNameCallExpr(
-          Owner(), block, frame.Builder().ReadLocal(value, mir_type), type)));
+      frame, block.Add(BuildEnumNameCallExpr(
+                 Unit(), block, frame.Builder().ReadLocal(value, mir_type),
+                 mir_type)));
   const mir::ExprId base_text =
       FormatLeaf(frame, frame.Builder().ReadLocal(value, mir_type));
 
