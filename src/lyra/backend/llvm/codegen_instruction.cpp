@@ -156,7 +156,10 @@ auto CodeGenFunction::LowerInstrInto(const lir::Instr& instr)
 
 auto CodeGenFunction::LowerAssignInto(const lir::AssignInstr& assign)
     -> diag::Result<void> {
-  auto destination = ResolveDestination(assign.destination);
+  auto destination = ResolveDestination(
+      assign.destination,
+      lir::LocalHolding(
+          module_->Unit(), *fn_, assign.destination, assign.value));
   if (!destination) {
     return std::unexpected(std::move(destination.error()));
   }
@@ -205,30 +208,25 @@ auto CodeGenFunction::LowerRvalue(
             return LowerUse(use, destination);
           },
           [&](const lir::AggregateInstr& built) -> Lowered {
-            return LowerAggregate(
-                built, result_type, EnsureDestination(destination));
+            return LowerAggregate(built, result_type, StorageOf(destination));
           },
           [&](const lir::DiscriminantInstr& read) -> Lowered {
             return LowerDiscriminant(read, result_type);
           },
           [&](const lir::LoadInstr& load) -> Lowered {
             if (SlicesEnding(load.place) != 0) {
-              return LoadBits(
-                  load.place, result_type, EnsureDestination(destination));
+              return LoadBits(load.place, result_type, StorageOf(destination));
             }
             return LoadPlace(load.place, result_type);
           },
           [&](const lir::AddrOfInstr& addr) -> Lowered {
-            return LowerAddrOf(
-                addr, result_type, EnsureDestination(destination));
+            return LowerAddrOf(addr, result_type, StorageOf(destination));
           },
           [&](const lir::BinaryInstr& binary) -> Lowered {
-            return LowerBinary(
-                binary, result_type, EnsureDestination(destination));
+            return LowerBinary(binary, result_type, StorageOf(destination));
           },
           [&](const lir::UnaryInstr& unary) -> Lowered {
-            return LowerUnary(
-                unary, result_type, EnsureDestination(destination));
+            return LowerUnary(unary, result_type, StorageOf(destination));
           },
           [&](const lir::CastInstr& cast) -> Lowered {
             return LowerCast(cast, destination);
@@ -463,7 +461,7 @@ auto CodeGenFunction::LowerUse(
   // A constant lying in storage lies nowhere until it is put there, so it is
   // made where it goes.
   if (const auto* constant = std::get_if<lir::ConstOperand>(&use.operand)) {
-    if (llvm::Value* const out = EnsureDestination(destination)) {
+    if (llvm::Value* const out = StorageOf(destination)) {
       StoreConstant(*constant, out);
       return out;
     }
@@ -1334,7 +1332,7 @@ auto CodeGenFunction::LowerCast(
       constant != nullptr &&
       types.Get(operand_type).HasAggregateEvaluationKind() &&
       types.Get(result_type).HasAggregateEvaluationKind()) {
-    llvm::Value* const out = EnsureDestination(destination);
+    llvm::Value* const out = StorageOf(destination);
     StoreConstant(*constant, out);
     return out;
   }
@@ -1355,7 +1353,7 @@ auto CodeGenFunction::LowerCast(
   }
   if (types.Get(result_type).Is<lir::UnmanagedRefType>() &&
       !types.Get(operand_type).Is<lir::UnmanagedRefType>()) {
-    llvm::Value* const storage = EnsureDestination(destination);
+    llvm::Value* const storage = StorageOf(destination);
     builder_.CreateStore(*operand, storage);
     return storage;
   }
@@ -1371,7 +1369,7 @@ auto CodeGenFunction::LowerCast(
     return held;
   }
   if (types.Get(result_type).Is<lir::RealType>()) {
-    llvm::Value* const storage = EnsureDestination(destination);
+    llvm::Value* const storage = StorageOf(destination);
     builder_.CreateStore(*operand, storage);
     return storage;
   }
@@ -1522,7 +1520,10 @@ auto CodeGenFunction::LowerInvoke(
 
 auto CodeGenFunction::LowerReceiveDepartureInto(
     const lir::ReceiveDepartureTerm& taken) -> diag::Result<void> {
-  auto destination = ResolveDestination(taken.departure);
+  const lir::CallInstr asking = lir::ReceiveDepartureCall();
+  auto destination = ResolveDestination(
+      taken.departure,
+      lir::LocalHolding(module_->Unit(), *fn_, taken.departure, asking.target));
   if (!destination) {
     return std::unexpected(std::move(destination.error()));
   }
@@ -1536,9 +1537,8 @@ auto CodeGenFunction::LowerReceiveDepartureInto(
         EndCatch();
         builder_.CreateBr(BlockFor(taken.otherwise));
       });
-  auto answered = LowerInvoke(
-      lir::ReceiveDepartureCall(), *destination, received,
-      [&] { return declined; });
+  auto answered =
+      LowerInvoke(asking, *destination, received, [&] { return declined; });
   if (!answered) {
     return std::unexpected(std::move(answered.error()));
   }
@@ -1769,7 +1769,7 @@ auto CodeGenFunction::LowerCall(
             if (!write) {
               return std::unexpected(std::move(write.error()));
             }
-            llvm::Value* const out = EnsureDestination(destination);
+            llvm::Value* const out = StorageOf(destination);
             StoreDesignation(
                 *write,
                 builder_.CreateLoad(
@@ -1863,7 +1863,7 @@ auto CodeGenFunction::LowerWriteOpened(
     return std::unexpected(std::move(variable.error()));
   }
   llvm::PointerType* const ptr = module_->Types().Ptr();
-  llvm::Value* const out = EnsureDestination(destination);
+  llvm::Value* const out = StorageOf(destination);
   const auto in_place = [&]() -> diag::Result<void> {
     const runtime::OpenWriteLayout layout = runtime::OpenWriteLayoutOf();
     builder_.CreateStore(
@@ -1892,7 +1892,7 @@ auto CodeGenFunction::LowerWriteOfPart(
   if (!designation) {
     return std::unexpected(std::move(designation.error()));
   }
-  llvm::Value* const out = EnsureDestination(destination);
+  llvm::Value* const out = StorageOf(destination);
   const Designated within = LoadDesignated(*designation);
   const auto lying_at = [&] {
     return std::visit(
@@ -1962,9 +1962,7 @@ auto CodeGenFunction::LowerOrdinaryCall(
               // A transient answered in storage is given storage of its own,
               // as rustc gives an operand local storage for an indirect
               // return.
-              [&](const PendingOperand&) {
-                return EnsureDestination(destination);
-              },
+              [&](const PendingOperand&) { return StorageOf(destination); },
               [](const PlaceRef& place) { return place.address; }},
           destination);
     });
@@ -1986,8 +1984,7 @@ auto CodeGenFunction::LowerOrdinaryCall(
               return called(builtin);
             }
             return LowerIntegralCall(
-                *integral, builtin, call, result_type,
-                EnsureDestination(destination));
+                *integral, builtin, call, result_type, StorageOf(destination));
           },
           // Ending a value, copying one and moving one are steps of its life,
           // which its type says how to carry out.
@@ -2003,7 +2000,7 @@ auto CodeGenFunction::LowerOrdinaryCall(
             return nullptr;
           },
           [&](const lir::CopyValueTarget&) -> Lowered {
-            llvm::Value* const out = EnsureDestination(destination);
+            llvm::Value* const out = StorageOf(destination);
             if (FilledWithZeros(call.args.at(0), result_type, out)) {
               return out;
             }
@@ -2014,7 +2011,7 @@ auto CodeGenFunction::LowerOrdinaryCall(
             return CopyValue(result_type, *copied, out);
           },
           [&](const lir::RelocateValueTarget&) -> Lowered {
-            llvm::Value* const out = EnsureDestination(destination);
+            llvm::Value* const out = StorageOf(destination);
             if (FilledWithZeros(call.args.at(0), result_type, out)) {
               return out;
             }

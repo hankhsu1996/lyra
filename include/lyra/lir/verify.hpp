@@ -22,9 +22,10 @@ void Verify(const CompilationUnit& unit);
 
 // Checks, on every way control can take through each body, that a local whose
 // bytes come into use is named only while they are in use, itself or through a
-// value lying in them, that the bytes of a value made go out of use once on
-// every way that does not unwind out of the body, and that one begun is begun
-// once, ended once, and there on no way out of the body (LRM 6.21).
+// value lying in them, that a value lying in bytes of its own is named only
+// where it was made, that those bytes go out of use once on every way that does
+// not unwind out of the body, and that one begun is begun once, ended once, and
+// there on no way out of the body (LRM 6.21).
 // Throws InternalError as `Verify` does, which has passed the unit already.
 //
 // What each instruction states says nothing about the way to it, so this walks

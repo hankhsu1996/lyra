@@ -521,11 +521,16 @@ it.
 
 On every way control takes through a body, a local's bytes are in use wherever it is named, itself
 or through a value moved or read out of it, and a value made has its bytes put out of use once, on
-every way that does not unwind out of the body. A variable that is begun is begun once, ended once,
-and there on no way out of the body. No one instruction says so of itself, so the unit's
-verification follows the control flow for it, where a run asks for every check rather than in every
-build, as rustc's MIR lint does for `StorageLive` and `StorageDead`. Blocks nest, so the variables
-there where ways meet are the same on each of them, which the check holds too.
+every way that does not unwind out of the body. A value lying in bytes of its own is named only
+where it was made: a call unwound out of leaves the bytes in use and no value in them. A variable
+that is begun is begun once, ended once, and there on no way out of the body. No one instruction
+says so of itself, so the unit's verification follows the control flow for it, where a run asks for
+every check rather than in every build, as rustc's MIR lint does for `StorageLive` and
+`StorageDead`. Blocks nest, so the variables there where ways meet are the same on each of them,
+which the check holds too.
+
+Which instruction makes its value in bytes of its own is LIR's to answer, since LIR states the end
+of those bytes. A target reads the answer and never works it out again.
 
 The current execution backend realizes the statements of when bytes are in use as
 `llvm.lifetime.start` and `llvm.lifetime.end`: in a coroutine at every optimization level, and in

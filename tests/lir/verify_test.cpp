@@ -1110,9 +1110,43 @@ auto Defined(LocalId value, Rvalue computed) -> Instr {
           .value = std::move(computed)}};
 }
 
+// A block ending in a call that makes `value`, which returns to `returned` and
+// unwinds to `unwind`.
+auto InvokingFor(
+    UnwindingBody& body, LocalId value, BlockId returned, BlockId unwind)
+    -> BasicBlock {
+  const TypeId type = body.body.locals.Get(value).type;
+  Function makes;
+  makes.result_type = type;
+  makes.return_place = makes.locals.Add(
+      LocalDecl{.name = "made", .type = type, .kind = LocalKind::kPlace});
+  makes.blocks.Add(Returning({}));
+  const FunctionId callee = body.unit.functions.Add(
+      Declared("makes", Unwinds::kMayUnwind), std::move(makes));
+  BasicBlock calling = body.Invoking(returned, unwind);
+  calling.terminator.data = InvokeTerm{
+      .destination = Transient{.value = value},
+      .call =
+          CallInstr{.target = FunctionTarget{.function = callee}, .args = {}},
+      .returned = returned,
+      .unwind = unwind};
+  return calling;
+}
+
+// The end of `value`, apart from its bytes going out of use.
+auto EndOf(UnwindingBody& body, LocalId value) -> Instr {
+  return Instr{
+      .data = AssignInstr{
+          .destination = body.Transient(),
+          .value = CallInstr{
+              .target = EndValueTarget{}, .args = {Use{.value = value}}}}};
+}
+
 // The bytes of a value made go out of use once on every way out of the extent
 // that made it: round a loop making it each time, over one arm making it, while
-// another value names it, or never where unwinding ends the frame.
+// another value names it, or never where unwinding ends the frame. A call that
+// makes it brings them into use whichever way it is left, and only where it
+// returned is there a value to end.
 TEST(LirVerifyTest, AMadeValueWhoseBytesEndOnceOnEveryWayPasses) {
   const std::vector<std::pair<std::string_view, BlocksOver>> bodies{
       {"a loop",
@@ -1138,6 +1172,14 @@ TEST(LirVerifyTest, AMadeValueWhoseBytesEndOnceOnEveryWayPasses) {
               Defined(
                   RealValue(body), UseInstr{.operand = Use{.value = moved}}),
               OutOfUse(r)})};
+       }},
+      {"made by a call",
+       [](UnwindingBody& body, LocalId r) {
+         BasicBlock unwound = Resuming();
+         unwound.instrs = {OutOfUse(r)};
+         return std::vector<BasicBlock>{
+             InvokingFor(body, r, BlockId{1}, BlockId{2}),
+             Returning({EndOf(body, r), OutOfUse(r)}), std::move(unwound)};
        }},
       {"unwinding", [](UnwindingBody& body, LocalId r) {
          BasicBlock calling = body.Invoking(BlockId{1}, BlockId{2});
@@ -1205,6 +1247,30 @@ TEST(LirVerifyTest, AWayThatBreaksAMadeValuesBytesIsRefused) {
            },
        .because = "no storage in use",
        .where = InstructionsOf(BlockId{0})},
+      // The call that would have made it was unwound out of, here and on one of
+      // two ways to where it is named.
+      {.blocks =
+           [](UnwindingBody& body, LocalId r) {
+             BasicBlock unwound = Resuming();
+             unwound.instrs = {EndOf(body, r), OutOfUse(r)};
+             return std::vector<BasicBlock>{
+                 InvokingFor(body, r, BlockId{1}, BlockId{2}),
+                 Returning({EndOf(body, r), OutOfUse(r)}), std::move(unwound)};
+           },
+       .because = "that was not made",
+       .where = InstructionsOf(BlockId{2})},
+      {.blocks =
+           [](UnwindingBody& body, LocalId r) {
+             BasicBlock unwound = Resuming();
+             unwound.instrs = {EndOf(body, r), OutOfUse(r)};
+             BasicBlock calling = body.Invoking(BlockId{3}, BlockId{2});
+             return std::vector<BasicBlock>{
+                 InvokingFor(body, r, BlockId{1}, BlockId{2}),
+                 std::move(calling), std::move(unwound),
+                 Returning({EndOf(body, r), OutOfUse(r)})};
+           },
+       .because = "that was not made",
+       .where = InstructionsOf(BlockId{2})},
       // Through a value moved out of it, and through one read out of a slot.
       {.blocks =
            [](UnwindingBody& body, LocalId r) {

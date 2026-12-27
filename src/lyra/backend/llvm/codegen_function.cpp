@@ -264,12 +264,20 @@ auto CodeGenFunction::LocalStorage(lir::TypeId type)
   return LaidOutStorage(*layout);
 }
 
-auto CodeGenFunction::ResolveDestination(const lir::Destination& destination)
+auto CodeGenFunction::ResolveDestination(
+    const lir::Destination& destination, std::optional<lir::LocalId> holding)
     -> diag::Result<DestinationRef> {
   return std::visit(
       Overloaded{
           [&](const lir::Transient& defined) -> diag::Result<DestinationRef> {
-            return PendingOperand{.value = defined.value};
+            if (holding != defined.value) {
+              return PendingOperand{.value = defined.value};
+            }
+            llvm::Value* const storage =
+                StorageFor(fn_->locals.Get(defined.value).type);
+            EmitLifetimeStart(storage);
+            transient_storage_.emplace(defined.value, storage);
+            return PendingOperand{.value = defined.value, .storage = storage};
           },
           [&](const lir::Place& place) -> diag::Result<DestinationRef> {
             auto address = ResolvePlaceAddress(place, PlaceAccess::kWrite);
@@ -295,27 +303,24 @@ auto CodeGenFunction::TypeOf(const DestinationRef& destination) const
       destination);
 }
 
-auto CodeGenFunction::EnsureDestination(const DestinationRef& destination)
+auto CodeGenFunction::StorageOf(const DestinationRef& destination) const
     -> llvm::Value* {
+  if (!module_->Unit()
+           .types.Get(TypeOf(destination))
+           .HasAggregateEvaluationKind()) {
+    return nullptr;
+  }
   return std::visit(
       Overloaded{
-          [&](const PendingOperand& pending) {
-            llvm::Value* const storage =
-                StorageFor(fn_->locals.Get(pending.value).type);
-            if (storage != nullptr) {
-              EmitLifetimeStart(storage);
-              transient_storage_.emplace(pending.value, storage);
+          [](const PendingOperand& pending) {
+            if (pending.storage == nullptr) {
+              throw InternalError(
+                  "llvm codegen: a value is built in bytes LIR does not end -- "
+                  "please report this as a bug");
             }
-            return storage;
+            return pending.storage;
           },
-          [&](const PlaceRef& place) -> llvm::Value* {
-            if (!module_->Unit()
-                     .types.Get(place.type)
-                     .HasAggregateEvaluationKind()) {
-              return nullptr;
-            }
-            return place.address;
-          }},
+          [](const PlaceRef& place) { return place.address; }},
       destination);
 }
 
@@ -325,6 +330,11 @@ void CodeGenFunction::StoreInto(
   std::visit(
       Overloaded{
           [&](const PendingOperand& pending) {
+            if (pending.storage != nullptr && value != pending.storage) {
+              throw InternalError(
+                  "llvm codegen: a value LIR says is built in bytes of its own "
+                  "lies elsewhere -- please report this as a bug");
+            }
             values_.emplace(pending.value, value);
           },
           // What lies in storage of its own was built where the place is.
@@ -764,7 +774,10 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
             return {};
           },
           [&](const lir::InvokeTerm& call) -> diag::Result<void> {
-            auto destination = ResolveDestination(call.destination);
+            auto destination = ResolveDestination(
+                call.destination,
+                lir::LocalHolding(
+                    module_->Unit(), *fn_, call.destination, call.call.target));
             if (!destination) {
               return std::unexpected(std::move(destination.error()));
             }

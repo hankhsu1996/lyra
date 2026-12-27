@@ -86,30 +86,34 @@ class CodeGenFunction {
       -> diag::Result<void>;
   // What this target makes of a LIR destination, named as rustc's codegen
   // names what it makes of a MIR place, operand or local (`PlaceRef`,
-  // `OperandRef`, `LocalRef`): a transient whose value is not kept in storage,
-  // still to be defined, as rustc's `LocalRef::PendingOperand`; or storage
-  // lying at `address` that holds a value of `type`, as rustc's `PlaceRef`.
+  // `OperandRef`, `LocalRef`): a transient still to be defined, as rustc's
+  // `LocalRef::PendingOperand`, with the bytes of its own LIR says its value is
+  // made in, or none; or storage lying at `address` that holds a value of
+  // `type`, as rustc's `PlaceRef`.
   struct PendingOperand {
     lir::LocalId value;
+    llvm::Value* storage = nullptr;
   };
   struct PlaceRef {
     llvm::Value* address = nullptr;
     lir::TypeId type;
   };
   using DestinationRef = std::variant<PendingOperand, PlaceRef>;
-  auto ResolveDestination(const lir::Destination& destination)
+  // `holding` is the local whose bytes the value put there lies in, as LIR
+  // answers it. Where that is the transient itself its bytes come into use
+  // here, ahead of any branch the step expands to.
+  auto ResolveDestination(
+      const lir::Destination& destination, std::optional<lir::LocalId> holding)
       -> diag::Result<DestinationRef>;
   // The type of the value `destination` holds.
   [[nodiscard]] auto TypeOf(const DestinationRef& destination) const
       -> lir::TypeId;
   // The storage a value lying in storage is built in: the place `destination`
-  // names, or storage of its own for a transient, made only by the step that
-  // builds a value there, as clang's `EnsureDest` makes a temporary only when
-  // handed no slot -- a transient that reads or moves in a value already made
-  // is that value and takes none. A transient's comes into use here, so this is
-  // asked ahead of any branch the step expands to. Nothing for a value computed
-  // as itself.
-  auto EnsureDestination(const DestinationRef& destination) -> llvm::Value*;
+  // names, or the bytes of its own a transient was given. Nothing for a value
+  // computed as itself. Building one for a transient LIR gave no bytes is a
+  // fault of the compiler, since nothing would end them.
+  [[nodiscard]] auto StorageOf(const DestinationRef& destination) const
+      -> llvm::Value*;
   // What an rvalue computes, built in the storage its destination gives where
   // it is built in storage, as rustc's `codegen_rvalue` and
   // `codegen_rvalue_operand` do for a place and for an operand.
