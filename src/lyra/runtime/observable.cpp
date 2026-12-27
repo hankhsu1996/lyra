@@ -486,7 +486,8 @@ auto Observable::EnsureNodeOf(const PartPath& at) -> Node& {
 // the waits on all of it, where the change reached anything, and the waits on
 // each run holding a position it may have changed.
 template <class Tell>
-void Observable::TellNode(Node& node, const Change& change, const Tell& tell) {
+inline void Observable::TellNode(
+    Node& node, const Change& change, const Tell& tell) {
   if (!node.whole.Empty() && !change.ReachesNothing()) {
     TellPart(node.whole, 0, change, tell);
   }
