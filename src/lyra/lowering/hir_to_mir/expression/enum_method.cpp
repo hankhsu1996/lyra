@@ -1,22 +1,23 @@
 #include "lyra/lowering/hir_to_mir/expression/enum_method.hpp"
 
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <utility>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/hir/enum_method.hpp"
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
-#include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
+#include "lyra/lowering/hir_to_mir/constraint/constraint_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/expression/evaluation_domain.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/enum_table.hpp"
 #include "lyra/mir/expr.hpp"
-#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
@@ -24,31 +25,29 @@ namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
-// A question put to an enumeration's member list about a value, and any
-// operand the question takes after it.
+// A question put to an enumeration's member list about a value.
 auto AskMembers(
-    UnitLowerer& unit_lowerer, mir::Builder block, support::BuiltinFn question,
-    hir::TypeId enum_type, std::vector<mir::ExprId> operands,
+    const mir::CompilationUnit& unit, mir::Builder block,
+    support::BuiltinFn question, mir::TypeId enumeration, mir::ExprId value,
     mir::TypeId answer_type) -> mir::Expr {
-  const mir::ExprId members = mir::BuildEnumMemberTable(
-      unit_lowerer.Unit(), block, unit_lowerer.TranslateType(enum_type));
   return mir::MakeCallExpr(
-      mir::Direct{.target = question, .receiver = members}, std::move(operands),
-      answer_type);
+      mir::Direct{
+          .target = question,
+          .receiver = mir::BuildEnumMemberTable(unit, block, enumeration)},
+      {value}, answer_type);
 }
 
 // The member list an enumeration declares.
-auto MembersOf(UnitLowerer& unit_lowerer, hir::TypeId enum_type)
+auto MembersOf(const mir::CompilationUnit& unit, mir::TypeId enumeration)
     -> const std::vector<mir::EnumMember>& {
-  const mir::TypeId type = unit_lowerer.TranslateType(enum_type);
-  const auto& enumeration =
-      unit_lowerer.Unit().types.Get(type).Get<mir::EnumType>();
-  if (enumeration.members.empty()) {
+  const auto& members =
+      unit.types.Get(enumeration).Get<mir::EnumType>().members;
+  if (members.empty()) {
     throw InternalError(
         "an enumeration reached lowering with no members -- please report this "
         "as a bug");
   }
-  return enumeration.members;
+  return members;
 }
 
 // The operand bearing the enumeration the called method belongs to: for an
@@ -65,87 +64,72 @@ auto BearerOf(const hir::CallExpr& c) -> hir::ExprId {
 
 // LRM 6.19.5.3 `next` and 6.19.5.4 `prev`: the value, and how many members to
 // step, which the source may omit and which then moves by one.
-template <ExprLowerer Lowerer>
+template <ValueLowerer Lowerer>
 auto LowerStepCall(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
-    hir::ExprId bearer, hir::TypeId enum_type, support::BuiltinFn question,
-    mir::TypeId result_type) -> diag::Result<mir::Expr> {
-  auto value_or = lowerer.LowerExpr(lowerer.HirExprs().Get(bearer), frame);
-  if (!value_or) return std::unexpected(std::move(value_or.error()));
-  mir::Builder block = frame.Builder();
-  const mir::ExprId value = block.Add(*std::move(value_or));
-
-  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  mir::ExprId count{};
-  if (const std::optional<hir::ExprId> step = OptionalOperand(c, 1)) {
-    auto count_or = lowerer.LowerExpr(lowerer.HirExprs().Get(*step), frame);
-    if (!count_or) return std::unexpected(std::move(count_or.error()));
-    count = BuildToInt64Call(unit, block, block.Add(*std::move(count_or)));
-  } else {
-    count = mir::BuildMachineIntLiteral(unit, block, 1);
-  }
-  return AskMembers(
-      lowerer.Owner(), block, question, enum_type, {value, count}, result_type);
+    StepDirection step, mir::TypeId enumeration)
+    -> diag::Result<ValueOf<Lowerer>> {
+  using Operand = OperandOf<Lowerer>;
+  auto value = LowerAndAddOperand(lowerer, frame, BearerOf(c));
+  if (!value) return std::unexpected(std::move(value.error()));
+  const auto domain = lowerer.DomainAt(frame);
+  const std::optional<hir::ExprId> written = OptionalOperand(c, 1);
+  auto count = written.has_value()
+                   ? LowerAndAddOperand(lowerer, frame, *written)
+                   : diag::Result<Operand>{domain.Integer(1)};
+  if (!count) return std::unexpected(std::move(count.error()));
+  return domain.SteppedMember(step, *value, *count, enumeration);
 }
 
 }  // namespace
 
 auto BuildEnumNameCallExpr(
-    UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId value_id,
-    hir::TypeId enum_type) -> mir::Expr {
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value,
+    mir::TypeId enumeration) -> mir::Expr {
   return AskMembers(
-      unit_lowerer, block, support::BuiltinFn::kEnumerationName, enum_type,
-      {value_id}, unit_lowerer.Unit().builtins.string);
+      unit, block, support::BuiltinFn::kEnumerationName, enumeration, value,
+      unit.builtins.string);
 }
 
 auto BuildEnumMembershipCallExpr(
-    UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId value_id,
-    hir::TypeId enum_type) -> mir::Expr {
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value,
+    mir::TypeId enumeration) -> mir::Expr {
   return AskMembers(
-      unit_lowerer, block, support::BuiltinFn::kEnumerationHas, enum_type,
-      {value_id}, unit_lowerer.Unit().builtins.machine_int64);
+      unit, block, support::BuiltinFn::kEnumerationHas, enumeration, value,
+      unit.builtins.machine_int64);
 }
 
-template <ExprLowerer Lowerer>
+template <ValueLowerer Lowerer>
 auto LowerEnumMethod(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     hir::EnumMethodRef ref, mir::TypeId result_type)
-    -> diag::Result<mir::Expr> {
+    -> diag::Result<ValueOf<Lowerer>> {
   const hir::ExprId bearer = BearerOf(c);
-  const hir::TypeId enum_type = lowerer.HirExprs().Get(bearer).type;
+  const mir::TypeId enumeration =
+      lowerer.Owner().TranslateType(lowerer.HirExprs().Get(bearer).type);
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  mir::Builder block = frame.Builder();
+  const auto domain = lowerer.DomainAt(frame);
   switch (ref.method) {
     case hir::EnumMethod::kNum:
-      return block.Get(
-          mir::BuildIntLiteral(
-              unit, block,
-              static_cast<std::int64_t>(
-                  MembersOf(lowerer.Owner(), enum_type).size())));
+      return domain.Get(domain.Integer(
+          static_cast<std::int64_t>(MembersOf(unit, enumeration).size())));
     case hir::EnumMethod::kFirst:
-      return block.Get(
-          mir::BuildIntegralLiteral(
-              unit, block, result_type,
-              MembersOf(lowerer.Owner(), enum_type).front().value));
+      return domain.Constant(
+          MembersOf(unit, enumeration).front().value, result_type);
     case hir::EnumMethod::kLast:
-      return block.Get(
-          mir::BuildIntegralLiteral(
-              unit, block, result_type,
-              MembersOf(lowerer.Owner(), enum_type).back().value));
+      return domain.Constant(
+          MembersOf(unit, enumeration).back().value, result_type);
     case hir::EnumMethod::kName: {
-      auto value_or = lowerer.LowerExpr(lowerer.HirExprs().Get(bearer), frame);
-      if (!value_or) return std::unexpected(std::move(value_or.error()));
-      const mir::ExprId value_id = block.Add(*std::move(value_or));
-      return BuildEnumNameCallExpr(lowerer.Owner(), block, value_id, enum_type);
+      auto value = LowerAndAddOperand(lowerer, frame, bearer);
+      if (!value) return std::unexpected(std::move(value.error()));
+      return domain.MemberName(*value, enumeration);
     }
     case hir::EnumMethod::kNext:
       return LowerStepCall(
-          lowerer, frame, c, bearer, enum_type,
-          support::BuiltinFn::kEnumerationNext, result_type);
+          lowerer, frame, c, StepDirection::kNext, enumeration);
     case hir::EnumMethod::kPrev:
       return LowerStepCall(
-          lowerer, frame, c, bearer, enum_type,
-          support::BuiltinFn::kEnumerationPrev, result_type);
+          lowerer, frame, c, StepDirection::kPrev, enumeration);
   }
   throw InternalError("LowerEnumMethod: unknown enumerated type method");
 }
@@ -156,5 +140,8 @@ template auto LowerEnumMethod(
 template auto LowerEnumMethod(
     const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&,
     hir::EnumMethodRef, mir::TypeId) -> diag::Result<mir::Expr>;
+template auto LowerEnumMethod(
+    const ConstraintLowerer&, WalkFrame, const hir::CallExpr&,
+    hir::EnumMethodRef, mir::TypeId) -> diag::Result<SymbolicValue>;
 
 }  // namespace lyra::lowering::hir_to_mir

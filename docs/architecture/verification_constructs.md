@@ -274,7 +274,11 @@ a library.
   enters as a constant. So is an operation reading a value the solver does not hold -- characters, a
   handle, an unpacked aggregate -- since what the solver solves is over integral and real values
   (LRM 18.3): the program computes it where the constraint is stated, after the random variables it
-  reads are chosen, as it computes a function's answer (LRM 18.5.11). A condition is read for its
+  reads are chosen, as it computes the answer of a function the program declares (LRM 18.5.11). A
+  built-in function whose value the standard gives wholly by that of its integral argument -- a
+  count of bits, `$clog2`, a step through an enumeration -- is such an operation as an operator is,
+  a term like any other, since choosing its argument first would fail calls that have an answer (the
+  ruling is in [language_conformance.md](language_conformance.md)). A condition is read for its
   truth alone -- an operand of `&&`, `||` and `->`, the condition of `?:`, a guard, and a constraint
   held of its own -- so each is a term whatever its type, one of a value the solver does not hold
   entering as the truth the program computes of it (where the standard allows no such operand,
@@ -581,23 +585,26 @@ a library.
   of it (below), and every set uniformly among the values the rest can complete (LRM 18.5.9), so
   what is counted is always the values some variables take together, the others needing only to
   complete them. Counting is over whole values, because a sum or an equality is one fact there and
-  many over bits. What each value may be is narrowed by what is asked of it alone and by the bounds
-  of the sums it stands in; a value the others give is taken out (a definition; Lagniez, Lonca and
-  Marquis, IJCAI 2016); and what no constraint ties together is counted apart and multiplied. What
-  is left of a part is counted by the method its form admits: one linear relation by its partial
-  sums, a condition whose decision diagram is small by the diagram, whether anything completes it by
-  a search that ends at the first answer, and any other by fixing one value to each number it may
-  be, which leaves a simpler part, and adding the counts up (search with component analysis and
-  caching; Bayardo and Pehoushek, AAAI 2000; Sang et al., SAT 2004). Numbers nothing tells apart are
-  counted once, and a part is known again under other names of its values, which is what keeps "all
-  differ" and a table read at a chosen position small (symmetric components; van Bremen et al., AAAI
-  2021). Each method is first given little work and then geometrically more, since which is cheap is
-  learned only by trying; where values are only compared, fixing goes first, because a diagram keeps
-  apart every set of numbers already taken. Everything a count does is taken from what it is given,
-  as work and never as time, so a count that is given up is given up on every machine alike. The
-  count is kept as it was found and a draw reads it down without working anything out (Sharma et
-  al., LPAR-22, 2018), so neither what a draw costs nor whether it stops depends on what was asked
-  before.
+  many over bits. A value read only by parts is those parts, each a value of its own, parted
+  wherever a part something reads begins or ends (as LLVM's SROA splits an allocation at the slices
+  its uses read), so a count of a vector's ones is a sum of values and not a circuit over one; a
+  value some operation reads as itself stays whole, but for a word at a time. What each value may be
+  is narrowed by what is asked of it alone and by the bounds of the sums it stands in; a value the
+  others give is taken out (a definition; Lagniez, Lonca and Marquis, IJCAI 2016); and what no
+  constraint ties together is counted apart and multiplied. What is left of a part is counted by the
+  method its form admits: one linear relation by its partial sums, a condition whose decision
+  diagram is small by the diagram, whether anything completes it by a search that ends at the first
+  answer, and any other by fixing one value to each number it may be, which leaves a simpler part,
+  and adding the counts up (search with component analysis and caching; Bayardo and Pehoushek, AAAI
+  2000; Sang et al., SAT 2004). Numbers nothing tells apart are counted once, and a part is known
+  again under other names of its values, which is what keeps "all differ" and a table read at a
+  chosen position small (symmetric components; van Bremen et al., AAAI 2021). Each method is first
+  given little work and then geometrically more, since which is cheap is learned only by trying;
+  where values are only compared, fixing goes first, because a diagram keeps apart every set of
+  numbers already taken. Everything a count does is taken from what it is given, as work and never
+  as time, so a count that is given up is given up on every machine alike. The count is kept as it
+  was found and a draw reads it down without working anything out (Sharma et al., LPAR-22, 2018), so
+  neither what a draw costs nor whether it stops depends on what was asked before.
 - **What costs too much to count is drawn and checked.** The relations of a part that draws are
   found to break most are counted, the others left out, and a draw from that count is kept only
   where the whole part holds, which gives every solution an equal chance still. It is tried before a

@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
@@ -17,6 +19,8 @@
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/expr_builders.hpp"
+#include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
@@ -193,6 +197,15 @@ auto PowerOfTerm(
       {w.ReadTerm(held_exponent), NumberTermOfWidth(w, 0, exponent_width),
        w.Bool(true)});
   return w.Term(BuiltinFn::kConstraintSelect, {below_zero, negative, squared});
+}
+
+// A value as wide as `value`, none of whose bits is set, which reads `value`
+// all the same.
+auto NoBitOf(const ConstraintWriter& w, const SymbolicValue& value)
+    -> mir::ExprId {
+  return w.Term(
+      BuiltinFn::kConstraintBitwiseAnd,
+      {value.term, NumberTermOfWidth(w, 0, WidthOfType(w, value.type))});
 }
 
 }  // namespace
@@ -579,6 +592,147 @@ auto SymbolicDomain::ReversedBlocks(
           BuiltinFn::kConstraintReverseBlocks,
           {stream.term, w.Machine(static_cast<std::int64_t>(block_bits))}),
       .type = stream.type};
+}
+
+auto SymbolicDomain::Constant(
+    const mir::IntegralConstant& value, mir::TypeId type) const -> Value {
+  const ConstraintWriter w = writer_->At(frame_);
+  return Value{
+      .term = w.Term(
+          BuiltinFn::kConstraintConstant,
+          {mir::BuildIntegralLiteral(w.Unit(), w.Block(), type, value)}),
+      .type = type};
+}
+
+auto SymbolicDomain::Integer(std::int64_t value) const -> Operand {
+  const ConstraintWriter w = writer_->At(frame_);
+  const mir::TypeId type = w.Unit().builtins.int_type;
+  return Operand{
+      .term = NumberTermOfWidth(w, value, WidthOfType(w, type)), .type = type};
+}
+
+// What is counted is the ones of a value holding a one wherever `value` holds
+// a bit counted. A constraint's values are two-state (LRM 18.3), so x and z
+// name no bit. Each of these values still reads `value`, whose evaluation may
+// meet an error (LRM 18.5.12).
+auto SymbolicDomain::CountBits(Operand value, BitValues counted) const
+    -> Operand {
+  const ConstraintWriter w = writer_->At(frame_);
+  const bool zeros = counted.Has(false, false);
+  const bool ones = counted.Has(true, false);
+  const mir::ExprId matching = [&] {
+    if (zeros && ones) {
+      return w.Term(
+          BuiltinFn::kConstraintBitwiseOr,
+          {value.term, NumberTermOfWidth(w, -1, WidthOfType(w, value.type))});
+    }
+    if (zeros) {
+      return w.Term(BuiltinFn::kConstraintBitwiseNot, {value.term});
+    }
+    if (ones) {
+      return value.term;
+    }
+    return NoBitOf(w, value);
+  }();
+  return Operand{
+      .term = w.Term(BuiltinFn::kConstraintCountOnes, {matching}),
+      .type = w.Unit().builtins.int_type};
+}
+
+// A constraint's values are two-state (LRM 18.3), so none of its bits is.
+auto SymbolicDomain::AnyUnknown(Operand value) const -> Operand {
+  const ConstraintWriter w = writer_->At(frame_);
+  return Operand{
+      .term = w.Term(BuiltinFn::kConstraintReduceOr, {NoBitOf(w, value)}),
+      .type = w.Unit().builtins.bit1};
+}
+
+// A name is characters, which the solver does not hold, so the program computes
+// whatever reads one and it never reaches a term.
+auto SymbolicDomain::MemberName(Operand value, mir::TypeId enumeration)
+    -> Value {
+  throw InternalError(
+      std::format(
+          "SymbolicDomain::MemberName: the name of a value of type {} in the "
+          "enumeration {} reached a term -- please report this as a bug",
+          value.type.value, enumeration.value));
+}
+
+// The place the value has among the members, moved by the count and wrapped,
+// and the member at the place that gives: each a choice among the members, as
+// the solver reads a table at a position it chooses. A constraint's values are
+// two-state (LRM 18.3), so the value is never at a member holding x or z.
+auto SymbolicDomain::SteppedMember(
+    StepDirection step, Operand value, Operand count,
+    mir::TypeId enumeration) const -> Value {
+  const ConstraintWriter w = writer_->At(frame_);
+  const std::vector<mir::EnumMember>& members =
+      w.Unit().types.Get(enumeration).Get<mir::EnumType>().members;
+  const auto size = static_cast<std::int64_t>(members.size());
+  const auto member_term = [&](const mir::EnumMember& member) {
+    return Constant(member.value, enumeration).term;
+  };
+  const mir::LocalId from = w.Bind(value.term);
+  const mir::ExprId wide_count = w.Term(
+      BuiltinFn::kConstraintResize,
+      {count.term, w.Machine(64), w.Bool(IsSignedType(w, count.type))});
+  const mir::LocalId steps = w.Bind(w.Term(
+      BuiltinFn::kConstraintRemainder,
+      {wide_count, NumberTerm(w, size), w.Bool(false)}));
+  const mir::LocalId is_member = w.Bind(NumberTermOfWidth(w, 0, 1));
+  const mir::LocalId place = w.Bind(NumberTerm(w, 0));
+  for (std::int64_t at = 0; at < size; ++at) {
+    const mir::EnumMember& candidate = members[static_cast<std::size_t>(at)];
+    if (std::ranges::any_of(
+            candidate.value.state_words,
+            [](std::uint64_t word) { return word != 0; })) {
+      continue;
+    }
+    const mir::LocalId here = w.Bind(w.Term(
+        BuiltinFn::kConstraintEqual,
+        {w.ReadTerm(from), member_term(candidate)}));
+    w.AssignTerm(
+        is_member, w.Term(
+                       BuiltinFn::kConstraintLogicalOr,
+                       {w.ReadTerm(is_member), w.ReadTerm(here)}));
+    w.AssignTerm(
+        place, w.Term(
+                   BuiltinFn::kConstraintSelect,
+                   {w.ReadTerm(here), NumberTerm(w, at), w.ReadTerm(place)}));
+  }
+  const mir::ExprId forward = [&] {
+    switch (step) {
+      case StepDirection::kNext:
+        return w.ReadTerm(steps);
+      case StepDirection::kPrev:
+        return w.Term(
+            BuiltinFn::kConstraintSubtract,
+            {NumberTerm(w, size), w.ReadTerm(steps)});
+    }
+    std::unreachable();
+  }();
+  const mir::LocalId reached = w.Bind(w.Term(
+      BuiltinFn::kConstraintRemainder,
+      {w.Term(BuiltinFn::kConstraintAdd, {w.ReadTerm(place), forward}),
+       NumberTerm(w, size), w.Bool(false)}));
+  const std::int64_t width = WidthOfType(w, enumeration);
+  const mir::LocalId member = w.Bind(NumberTermOfWidth(w, 0, width));
+  for (std::int64_t at = 0; at < size; ++at) {
+    w.AssignTerm(
+        member, w.Term(
+                    BuiltinFn::kConstraintSelect,
+                    {w.Term(
+                         BuiltinFn::kConstraintEqual,
+                         {w.ReadTerm(reached), NumberTerm(w, at)}),
+                     member_term(members[static_cast<std::size_t>(at)]),
+                     w.ReadTerm(member)}));
+  }
+  return Value{
+      .term = w.Term(
+          BuiltinFn::kConstraintSelect,
+          {w.ReadTerm(is_member), w.ReadTerm(member),
+           NumberTermOfWidth(w, 0, width)}),
+      .type = enumeration};
 }
 
 // A value the solver does not hold is computed by the program before any term

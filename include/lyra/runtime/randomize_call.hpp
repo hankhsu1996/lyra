@@ -252,17 +252,17 @@ class RandomizeCall final : public GcObject {
   // 18.5.7.1).
   [[nodiscard]] auto PastEndFails(const ErasedReference& array) const -> bool;
   // A value the program computes from random variables where a constraint is
-  // evaluated -- a function's answer, or a handle through which a constraint
-  // names a variable -- is begun, and each term it is computed from is named to
-  // it: it reads the random variables the term does, the size of an array whose
-  // elements the term reads where that is open, and, where the term reads
-  // another such value not known yet, what that one waits for. Functions are
-  // called before constraints are solved, their answers state variables (LRM
-  // 18.5.11): the variables a computation reads are chosen and held first, and
-  // it is ready once they are. Until then nothing that follows from its value
-  // is stated, and where a constraint reads it, an unknown value `width` bits
-  // wide stands for it, each other random variable of that constraint ordered
-  // after them.
+  // evaluated -- the answer of a function the program declares, or a handle
+  // through which a constraint names a variable -- is begun, and each term it
+  // is computed from is named to it: it reads the random variables the term
+  // does, the size of an array whose elements the term reads where that is
+  // open, and, where the term reads another such value not known yet, what that
+  // one waits for. Such a function is called before constraints are solved, its
+  // answer a state variable (LRM 18.5.11): the variables a computation reads
+  // are chosen and held first, and it is ready once they are. Until then
+  // nothing that follows from its value is stated, and where a constraint reads
+  // it, an unknown value `width` bits wide stands for it, each other random
+  // variable of that constraint ordered after them.
   [[nodiscard]] auto Computation() -> std::int64_t;
   void ComputationReads(std::int64_t computation, std::int64_t term);
   [[nodiscard]] auto ComputationReady(std::int64_t computation) -> bool;
@@ -315,6 +315,10 @@ class RandomizeCall final : public GcObject {
   [[nodiscard]] auto ReduceOr(std::int64_t a) -> std::int64_t;
   [[nodiscard]] auto ReduceXor(std::int64_t a) -> std::int64_t;
   [[nodiscard]] auto LogicalNot(std::int64_t a) -> std::int64_t;
+  // How many bits of `a` are ones (LRM 20.9), and the ceiling of the base 2
+  // logarithm of `a` read as unsigned, 0 for 0 (LRM 20.8.1), each an `int`.
+  [[nodiscard]] auto CountOnes(std::int64_t a) -> std::int64_t;
+  [[nodiscard]] auto CeilingLog2(std::int64_t a) -> std::int64_t;
   [[nodiscard]] auto Add(std::int64_t a, std::int64_t b) -> std::int64_t;
   [[nodiscard]] auto Subtract(std::int64_t a, std::int64_t b) -> std::int64_t;
   [[nodiscard]] auto Multiply(std::int64_t a, std::int64_t b) -> std::int64_t;

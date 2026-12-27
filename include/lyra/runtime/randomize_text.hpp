@@ -168,7 +168,8 @@ struct TellNoValue {
   auto operator==(const TellNoValue&) const -> bool = default;
 };
 
-// An operation over values of the statement (LRM 11.4), each making one.
+// An operation over values of the statement (LRM 11.4, 20.8.1, 20.9), each
+// making one.
 enum class StatedUnary : std::uint8_t {
   kNegate,
   kBitwiseNot,
@@ -176,6 +177,8 @@ enum class StatedUnary : std::uint8_t {
   kReduceOr,
   kReduceXor,
   kLogicalNot,
+  kCountOnes,
+  kCeilingLog2,
 };
 struct TellUnary {
   StatedUnary op = StatedUnary::kNegate;

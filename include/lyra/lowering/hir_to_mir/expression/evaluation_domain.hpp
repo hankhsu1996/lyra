@@ -9,15 +9,20 @@
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/conversion.hpp"
 #include "lyra/hir/unary_op.hpp"
+#include "lyra/lowering/hir_to_mir/expression/bit_values.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
+
+// Which way a step through an enumeration's members goes.
+enum class StepDirection : std::uint8_t { kNext, kPrev };
 
 // How the operations an expression means are carried out, once the expression
 // lowering has decided which they are, as LLVM's `IRBuilder` hands each
@@ -117,6 +122,26 @@ class ConcreteDomain {
   // zero leaves it as it is (LRM 11.4.14.2).
   [[nodiscard]] auto ReversedBlocks(
       Operand stream, std::uint64_t block_bits) const -> Value;
+
+  // The constant `value` of the integral type `type`, and the `int` `value`.
+  [[nodiscard]] auto Constant(
+      const mir::IntegralConstant& value, mir::TypeId type) const -> Value;
+  [[nodiscard]] auto Integer(std::int64_t value) const -> Operand;
+  // How many bits of `value` hold one of `counted`, an `int`, and whether any
+  // holds x or z, a `bit` (LRM 20.9).
+  [[nodiscard]] auto CountBits(Operand value, BitValues counted) const
+      -> Operand;
+  [[nodiscard]] auto AnyUnknown(Operand value) const -> Operand;
+  // The name `enumeration` declares for `value`, a string, empty where it is no
+  // member (LRM 6.19.5.6).
+  [[nodiscard]] auto MemberName(Operand value, mir::TypeId enumeration) const
+      -> Value;
+  // The member of `enumeration` that `count` places on from `value`, or back
+  // from it, in declared order and wrapping at the end, or the type's default
+  // where `value` is no member (LRM 6.19.5.3, 6.19.5.4).
+  [[nodiscard]] auto SteppedMember(
+      StepDirection step, Operand value, Operand count,
+      mir::TypeId enumeration) const -> Value;
 
  protected:
   // Where each operation is written, for a domain that carries out some of

@@ -15,6 +15,7 @@
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/hir/unary_op.hpp"
+#include "lyra/lowering/hir_to_mir/expression/bit_values.hpp"
 #include "lyra/lowering/hir_to_mir/expression/evaluation_domain.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/value_range.hpp"
@@ -100,6 +101,17 @@ class SymbolicDomain {
       -> diag::Result<Value>;
   [[nodiscard]] auto ReversedBlocks(
       Operand stream, std::uint64_t block_bits) const -> Value;
+  [[nodiscard]] auto Constant(
+      const mir::IntegralConstant& value, mir::TypeId type) const -> Value;
+  [[nodiscard]] auto Integer(std::int64_t value) const -> Operand;
+  [[nodiscard]] auto CountBits(Operand value, BitValues counted) const
+      -> Operand;
+  [[nodiscard]] auto AnyUnknown(Operand value) const -> Operand;
+  [[nodiscard]] static auto MemberName(Operand value, mir::TypeId enumeration)
+      -> Value;
+  [[nodiscard]] auto SteppedMember(
+      StepDirection step, Operand value, Operand count,
+      mir::TypeId enumeration) const -> Value;
   [[nodiscard]] static auto Null(mir::TypeId type) -> diag::Result<Value>;
 
  private:
@@ -110,17 +122,17 @@ class SymbolicDomain {
 // The pass that lowers an expression of a constraint into the terms of the
 // problem the call of `randomize()` it belongs to holds. An expression means
 // what it means wherever it is written, so every form an operator, a
-// concatenation, a pattern or a set membership makes is lowered by the one
-// handler the program's own lowering uses, carried out by the symbolic domain
-// (LRM 18.3). A name and a select reach their storage by the path the
-// program's lowering gives them; what only a constraint reads differently is
-// whether that storage is a variable the solver chooses and which positions on
-// the way the call chooses, and beside storage, the elements of an array, the
-// bounds of a range a random variable decides, the bits a stream joins, and
-// the element a keyed pattern writes into a value that has no storage. A value
-// the solver does not hold -- characters, a handle, an unpacked aggregate --
-// is computed by the program before any operation here reads it, so only
-// integral forms are lowered here.
+// concatenation, a pattern, a set membership, a bit vector function or a method
+// of an enumeration makes is lowered by the one handler the program's own
+// lowering uses, carried out by the symbolic domain (LRM 18.3). A name and a
+// select reach their storage by the path the program's lowering gives them;
+// what only a constraint reads differently is whether that storage is a
+// variable the solver chooses and which positions on the way the call chooses,
+// and beside storage, the elements of an array, the bounds of a range a random
+// variable decides, the bits a stream joins, and the element a keyed pattern
+// writes into a value that has no storage. A value the solver does not hold --
+// characters, a handle, an unpacked aggregate -- is computed by the program
+// before any operation here reads it, so only integral forms are lowered here.
 class ConstraintLowerer {
  public:
   using Domain = SymbolicDomain;
