@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -77,6 +78,33 @@ struct Observable::Children {
   std::map<std::uint32_t, Node> by_step;
 };
 
+namespace {
+
+// Visits each piece holding a position `change` moved, where the positions from
+// `from` to `end` are cut into pieces: `visit` is handed the first such
+// position of the piece and the one it was handed before, or the lowest there
+// is, and answers where the piece ends.
+template <class Visit>
+void ForEachMovedPiece(
+    const Change& change, std::int64_t from, std::int64_t end, Visit visit) {
+  std::int64_t last_moved = std::numeric_limits<std::int64_t>::min();
+  while (from < end) {
+    const std::int64_t first = FirstMarkedWith(from);
+    const PositionMarks moved = change.EventsIn(
+        first, MarksOf({.first = from, .count = end - from}, first),
+        support::EventEdge::kAnyChange);
+    if (moved == 0U) {
+      from = EndOf({.first = first, .count = kPositionsMarked});
+      continue;
+    }
+    const std::int64_t at = first + std::countr_zero(moved);
+    from = visit(at, last_moved);
+    last_moved = at;
+  }
+}
+
+}  // namespace
+
 // The waits on runs of one part's positions, each run a part of its own, made
 // when a wait first reads it and kept where it is made, since the waits
 // enrolled on it point into it.
@@ -105,15 +133,18 @@ struct Observable::Runs {
   using Entry = std::map<PositionRun, EdgeLists>::value_type;
   using Pieces = std::map<std::int64_t, std::vector<Entry*>>;
 
-  // A page holds as many positions as a change answers for at once, which is
-  // enough of them that what it costs beside its list heads -- its node and the
-  // block holding a kind's heads -- is a small share of what each position
-  // costs.
+  // A page holds enough positions that what it costs beside its list heads --
+  // its node and the block holding a kind's heads -- is a small share of what
+  // each position costs, and few enough that a page made for one position alone
+  // stays small. A change answers for more at once, so all of a page's lie in
+  // what it answers for.
+  static constexpr std::int64_t kPositionsInAPage = 32;
+  static_assert(kPositionsMarked % kPositionsInAPage == 0);
   using PositionLists =
-      std::array<IntrusiveHList<WaitMembership>, kPositionsMarked>;
+      std::array<IntrusiveHList<WaitMembership>, kPositionsInAPage>;
   struct Page {
     ByEdge<std::unique_ptr<PositionLists>> kinds;
-    // Which of its positions a wait has read.
+    // Which of its positions a wait has read, from the first of them on.
     PositionMarks read = 0;
   };
   using Pages = std::map<std::int64_t, Page>;
@@ -132,15 +163,20 @@ struct Observable::Runs {
   // ended may still be among them, which reaching it does not queue.
   std::unique_ptr<PositionReaders> readers;
 
+  // Which of its page's positions `position` is, and which page that is.
+  [[nodiscard]] static auto IndexInPage(std::int64_t position) -> std::size_t {
+    return static_cast<std::uint64_t>(position) % kPositionsInAPage;
+  }
   [[nodiscard]] static auto PageOf(std::int64_t position) -> std::int64_t {
-    return FirstMarkedWith(position) / kPositionsMarked;
+    return (position - static_cast<std::int64_t>(IndexInPage(position))) /
+           kPositionsInAPage;
   }
 
   [[nodiscard]] auto WaitsOn(PositionRun run, support::EventEdge edge)
       -> IntrusiveHList<WaitMembership>& {
     if (run.count == 1) {
       Page& page = pages[PageOf(run.first)];
-      const std::size_t index = MarkIndexOf(run.first);
+      const std::size_t index = IndexInPage(run.first);
       page.read |= PositionMarks{1} << index;
       std::unique_ptr<PositionLists>& kind = page.kinds.For(edge);
       if (kind == nullptr) {
@@ -162,7 +198,7 @@ struct Observable::Runs {
   template <class Fn>
   void ForEachList(Fn fn) {
     for (const auto& [number, page] : pages) {
-      const std::int64_t first = number * kPositionsMarked;
+      const std::int64_t first = number * kPositionsInAPage;
       for (const support::EventEdge edge : kEveryEdge) {
         if (const std::unique_ptr<PositionLists>& lists = page.kinds.For(edge);
             lists != nullptr) {
@@ -203,7 +239,7 @@ struct Observable::Runs {
     const std::int64_t end = EndOf(reached);
     for (auto page = pages.lower_bound(PageOf(reached.first));
          page != pages.end(); ++page) {
-      const std::int64_t first = page->first * kPositionsMarked;
+      const std::int64_t first = page->first * kPositionsInAPage;
       if (first >= end) {
         return;
       }
@@ -225,7 +261,7 @@ struct Observable::Runs {
       }
       // Nothing the change reached lies past this page, so the next one, which
       // costs a step through the tree, is not looked for.
-      if (end - first <= kPositionsMarked) {
+      if (end - first <= kPositionsInAPage) {
         return;
       }
     }
@@ -255,10 +291,11 @@ struct Observable::Runs {
     ForEachMovedPiece(
         change, std::max(pieces.begin()->first, reached.first),
         std::min(pieces.rbegin()->first, EndOf(reached)),
-        [&](MovedPosition moved) {
-          const auto past = pieces.upper_bound(moved.at);
+        [&](std::int64_t moved, std::int64_t last_moved) {
+          const auto past = pieces.upper_bound(moved);
           for (Entry* const entry : std::prev(past)->second) {
-            if (moved.IsFirstWithin(entry->first)) {
+            // A run holding the position moved before has been told.
+            if (last_moved < entry->first.first) {
               TellPart(entry->second, entry->first.first, change, tell);
             }
           }
@@ -269,21 +306,16 @@ struct Observable::Runs {
   // Lays the reactions waiting here out, each wait being one that places its
   // reaction with nothing asked.
   void LayOutReaders() {
-    readers = std::make_unique<PositionReaders>();
+    std::vector<PositionReaders::Reader> waiting;
     ForEachList([&](PositionRun run, IntrusiveHList<WaitMembership>& waits) {
       waits.ForEach([&](WaitMembership& membership) {
-        readers->Add(
-            run, membership.edge, *membership.observer.GetIf<Reaction>());
+        waiting.push_back(
+            {.run = run,
+             .edge = membership.edge,
+             .reaction = membership.observer.GetIf<Reaction>()});
       });
     });
-    std::vector<PositionRun> covering;
-    for (const auto& [begin, entries] : pieces) {
-      covering.clear();
-      std::ranges::transform(
-          entries, std::back_inserter(covering), &Entry::first);
-      readers->AddPiece(begin, covering);
-    }
-    readers->ShrinkToFit();
+    readers = std::make_unique<PositionReaders>(std::move(waiting));
   }
 };
 
@@ -434,22 +466,34 @@ struct Observable::EachWait {
     effects->TellChange(waits, accumulated);
   }
 
-  void TellReachedAlone(Runs& runs, const Change& change) const {
-    if (runs.readers == nullptr) {
-      if (effects->Now() == 0) {
-        runs.TellMoved(change, *this);
-        return;
-      }
-      runs.LayOutReaders();
+  // Kept out of the telling of a place whose parts none of these reads, which
+  // then pays nothing for it.
+  [[gnu::noinline]] void TellReachedAlone(
+      Runs& runs, const Change& change) const {
+    if (runs.readers == nullptr) [[unlikely]] {
+      TellReachedAloneUnlaid(runs, change);
+      return;
     }
-    runs.readers->ForEachMoved(
-        change, [&](PositionReaders::ReactionRow reactions) {
-          RunQueue::BackInserter woken =
-              effects->WokenQueueIn(kRegionOfReachedAlone).PlaceInOrder();
-          for (Reaction* const reaction : reactions) {
-            PlaceReached(*reaction, woken);
-          }
-        });
+    TellLaidOut(*runs.readers, change);
+  }
+
+ private:
+  void TellLaidOut(const PositionReaders& readers, const Change& change) const {
+    RunQueue::BackInserter woken =
+        effects->WokenQueueIn(kRegionOfReachedAlone).PlaceInOrder();
+    readers.ForEachReached(
+        change, [&](Reaction& reaction) { PlaceReached(reaction, woken); });
+  }
+
+  // The same where no layout stands: one is made, once time has advanced.
+  [[gnu::noinline]] void TellReachedAloneUnlaid(
+      Runs& runs, const Change& change) const {
+    if (effects->Now() == 0) {
+      runs.TellMoved(change, *this);
+      return;
+    }
+    runs.LayOutReaders();
+    TellLaidOut(*runs.readers, change);
   }
 };
 
@@ -569,9 +613,8 @@ void Observable::TellChange(
 }
 
 auto Observable::EveryWaitReadsTheWhole() const noexcept -> bool {
-  const ObserverRecord& record = observers_.Record();
-  return record.root.OnlyWhole() && !record.root.whole.WaitsForAnEdge() &&
-         record.accumulator == nullptr;
+  return EveryWaitOnAPartIsReachedAlone() &&
+         observers_.Record().root.runs_reached_alone == nullptr;
 }
 
 void Observable::WakeEveryWait(RuntimeEffects& effects) {
@@ -584,6 +627,23 @@ void Observable::WakeEveryWait(RuntimeEffects& effects) {
   }
   if (!record.root.whole.Empty()) {
     effects.WakeEach(record.root.whole.For(support::EventEdge::kAnyChange));
+  }
+}
+
+auto Observable::EveryWaitOnAPartIsReachedAlone() const noexcept -> bool {
+  const ObserverRecord& record = observers_.Record();
+  return record.root.runs == nullptr && record.root.children == nullptr &&
+         !record.root.whole.WaitsForAnEdge() && record.accumulator == nullptr;
+}
+
+void Observable::PlaceReadersOfMoved(
+    RuntimeEffects& effects, const Change& change) {
+  if (const std::unique_ptr<Runs>& runs =
+          observers_.Record().root.runs_reached_alone;
+      runs != nullptr) {
+    // No wait here is told per interval.
+    const EachWait tell{.effects = &effects, .accumulated = false};
+    tell.TellReachedAlone(*runs, change);
   }
 }
 

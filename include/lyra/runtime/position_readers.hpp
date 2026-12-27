@@ -1,12 +1,10 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
-#include <optional>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -18,165 +16,140 @@ namespace lyra::runtime {
 
 class Reaction;
 
-// The first position of a piece that a change moved, among pieces visited in
-// order, and the one found so in the piece visited before it, if any.
-struct MovedPosition {
-  std::int64_t at = 0;
-  std::optional<std::int64_t> before;
-
-  // Whether `run`, which covers the piece, covers none visited before it, so
-  // that each run a change moved is told once.
-  [[nodiscard]] constexpr auto IsFirstWithin(PositionRun run) const -> bool {
-    return !before.has_value() || *before < run.first;
-  }
-};
-
-// Visits each piece holding a position `change` moved, where the positions from
-// `from` to `end` are cut into pieces: `visit` is handed the first such
-// position of the piece, and answers where the piece ends.
-template <class Visit>
-void ForEachMovedPiece(
-    const Change& change, std::int64_t from, std::int64_t end, Visit visit) {
-  std::optional<std::int64_t> last_moved;
-  while (from < end) {
-    const std::int64_t first = FirstMarkedWith(from);
-    PositionMarks asked = ~PositionMarks{0} << MarkIndexOf(from);
-    if (end - first < kPositionsMarked) {
-      asked &= (PositionMarks{1} << (end - first)) - 1U;
-    }
-    const PositionMarks moved =
-        change.EventsIn(first, asked, support::EventEdge::kAnyChange);
-    if (moved == 0U) {
-      from = first + kPositionsMarked;
-      continue;
-    }
-    const std::int64_t at = first + std::countr_zero(moved);
-    from = visit(MovedPosition{.at = at, .before = last_moved});
-    last_moved = at;
-  }
-}
-
 // The reactions that read runs of one part's positions, laid out for a change
-// to walk: from the positions it moved to a row of the reactions reading them,
-// with no wait of theirs visited on the way. It is made from the waits enrolled
-// there and answers for them until one joins or is withdrawn, as the edges of a
-// graph are laid out in one array once they are known.
+// to walk: from the positions it moved to the reactions reading them, with no
+// wait of theirs visited on the way. It is made from the waits enrolled there
+// and answers for them until one joins or is withdrawn, as the edges of a graph
+// are laid out in one array once they are known.
 //
-// Runs of one position are found by the marks a change answers with, one set of
-// marks for each group of positions marked together and each kind of edge.
-// Longer runs are found by the piece holding a moved position, the positions
-// being cut into pieces wherever a run begins or ends.
+// A change answers for the positions of one word together, so the layout is by
+// the word. A position read alone is found by its bit among those of its word
+// read so, and a longer run by the positions of the word it covers.
+// Neighbouring words that the same runs cover whole are laid out once, so what
+// is held follows the runs read and never how many positions they cover.
 class PositionReaders {
  public:
-  using ReactionRow = std::span<Reaction* const>;
-
-  // Adds `reader`, waiting for `edge` of `run`. Those of one run and one edge
-  // come one after another: first the runs of one position, those of positions
-  // marked together coming edge by edge and then by position, and then the
-  // longer ones, by the run.
-  void Add(PositionRun run, support::EventEdge edge, Reaction& reader);
-  // Adds, once every reader is, the piece from `begin` to where the next one
-  // begins, the longer runs over it being `covering`. They come by where they
-  // begin, and nothing covers the last.
-  void AddPiece(std::int64_t begin, std::span<const PositionRun> covering);
-  // Holds no more memory than what was added takes, once everything is.
-  void ShrinkToFit();
-
-  // Has `tell` tell each row of reactions whose run `change` may be an event
-  // for, once.
-  template <class Tell>
-  void ForEachMoved(const Change& change, Tell tell) const {
-    if (!single_positions_.empty()) {
-      ForEachMovedPosition(change, tell);
-    }
-    // A run of no position, one a select past the value reads, has a row and
-    // lies in no piece.
-    if (!covering_.empty()) {
-      ForEachMovedRun(change, tell);
-    }
-  }
-
- private:
-  // The positions marked together from `first` on that a reaction waiting for
-  // `edge` reads alone. The reactions reading the one at each mark lie in
-  // `readers_` from where its row starts to where the next mark's does, so a
-  // position none reads has an empty row and finding a row counts nothing.
-  struct SinglePositions {
-    std::int64_t first = 0;
-    PositionMarks read = 0;
-    support::EventEdge edge = support::EventEdge::kAnyChange;
-    std::array<std::uint32_t, kPositionsMarked + 1> starts{};
-  };
-  // The reactions waiting for one edge of one longer run, as `readers_` holds
-  // them.
-  struct RunRow {
+  // A reaction waiting for `edge` of `run`.
+  struct Reader {
     PositionRun run;
     support::EventEdge edge = support::EventEdge::kAnyChange;
-    std::uint32_t begin = 0;
-    std::uint32_t end = 0;
-  };
-  // Where a piece begins, and where the rows of the runs over it do in
-  // `covering_`.
-  struct Piece {
-    std::int64_t begin;
-    std::uint32_t covering;
+    Reaction* reaction = nullptr;
   };
 
-  [[nodiscard]] auto ReadersFrom(std::uint32_t begin, std::uint32_t end) const
-      -> ReactionRow {
-    return std::span(readers_).subspan(begin, end - begin);
-  }
+  explicit PositionReaders(std::vector<Reader> readers);
 
-  template <class Tell>
-  void ForEachMovedPosition(const Change& change, Tell& tell) const {
+  // Has `reach` reach each reaction `change` may be an event for. One that
+  // reads several positions the change moved may be reached for each.
+  template <class Reach>
+  void ForEachReached(const Change& change, Reach reach) const {
     const PositionRun reached = change.Reached();
-    const std::int64_t end = EndOf(reached);
-    for (auto positions = std::ranges::lower_bound(
-             single_positions_, FirstMarkedWith(reached.first), {},
-             &SinglePositions::first);
-         positions != single_positions_.end() && positions->first < end;
-         ++positions) {
-      for (PositionMarks events = change.EventsIn(
-               positions->first, positions->read, positions->edge);
-           events != 0U; events &= events - 1U) {
-        const auto row =
-            std::span(positions->starts)
-                .subspan(static_cast<std::size_t>(std::countr_zero(events)), 2);
-        tell(ReadersFrom(row.front(), row.back()));
+    const std::int64_t first = WordOf(reached.first);
+    const std::int64_t end = WordPast(reached);
+    // Nearly every value read so lies in one word, so the first one laid out is
+    // where the change begins unless it ends before.
+    auto words = words_.begin();
+    if (words != words_.end() && words->end <= first) {
+      words = std::ranges::upper_bound(words_, first, {}, &ReadWords::end);
+    }
+    std::int64_t last_moved = std::numeric_limits<std::int64_t>::min();
+    for (; words != words_.end() && words->first < end; ++words) {
+      const std::int64_t past = std::min(end, words->end);
+      for (std::int64_t word = std::max(first, words->first); word < past;
+           ++word) {
+        const PositionMarks events =
+            change.EventsIn(word * kPositionsMarked, words->read, words->edge);
+        if (events == 0U) {
+          continue;
+        }
+        ReachSingle(*words, events, reach);
+        if (words->runs != words->runs_end) {
+          ReachRuns(*words, events, last_moved, reach);
+          last_moved = (word * kPositionsMarked) + std::bit_width(events) - 1;
+        }
+        // Several words laid out once are each covered whole by every run over
+        // them, so the first one moved has told all there is to tell.
+        break;
       }
     }
   }
 
-  template <class Tell>
-  void ForEachMovedRun(const Change& change, Tell& tell) const {
-    const PositionRun reached = change.Reached();
-    const std::span<const RunRow> rows(run_rows_);
-    ForEachMovedPiece(
-        change, std::max(pieces_.front().begin, reached.first),
-        std::min(pieces_.back().begin, EndOf(reached)),
-        [&](MovedPosition moved) {
-          const auto past =
-              std::ranges::upper_bound(pieces_, moved.at, {}, &Piece::begin);
-          const std::uint32_t covering = std::prev(past)->covering;
-          for (const std::uint32_t number : std::span(covering_).subspan(
-                   covering, past->covering - covering)) {
-            const RunRow& row = rows[number];
-            if (moved.IsFirstWithin(row.run) &&
-                (!support::IsAnEdge(row.edge) ||
-                 change.IsAnEventAt(row.run.first, row.edge))) {
-              tell(ReadersFrom(row.begin, row.end));
-            }
-          }
-          return past->begin;
-        });
+ private:
+  // The words from `first` to `end`, in each of which the same positions are
+  // read, by waits for `edge`.
+  struct ReadWords {
+    std::int64_t first = 0;
+    std::int64_t end = 0;
+    // The positions of each that any of those waits reads, and those that one
+    // reads alone, which only a word laid out by itself has.
+    PositionMarks read = 0;
+    PositionMarks single = 0;
+    // Where in `starts_` the rows of the positions read alone begin, one for
+    // each in order and then the end of the last.
+    std::uint32_t starts = 0;
+    // The longer runs over the words, as `runs_` holds them.
+    std::uint32_t runs = 0;
+    std::uint32_t runs_end = 0;
+    support::EventEdge edge = support::EventEdge::kAnyChange;
+  };
+  // A longer run over some words: which positions of each it covers, where the
+  // run itself begins, and its reactions as `reactions_` holds them.
+  struct ReadRun {
+    PositionMarks covered = 0;
+    std::int64_t first = 0;
+    std::uint32_t begin = 0;
+    std::uint32_t end = 0;
+  };
+
+  [[nodiscard]] static constexpr auto WordOf(std::int64_t position)
+      -> std::int64_t {
+    return FirstMarkedWith(position) / kPositionsMarked;
+  }
+  // The word past the last one holding a position of `run`.
+  [[nodiscard]] static auto WordPast(PositionRun run) -> std::int64_t {
+    return WordOf(EndOf(run) - 1) + 1;
   }
 
-  std::vector<SinglePositions> single_positions_;
-  std::vector<Piece> pieces_;
-  // The rows of the runs over each piece, one piece after another.
-  std::vector<std::uint32_t> covering_;
-  std::vector<RunRow> run_rows_;
-  std::vector<Reaction*> readers_;
+  template <class Reach>
+  void ReachFrom(std::uint32_t begin, std::uint32_t end, Reach& reach) const {
+    for (Reaction* const reaction :
+         std::span(reactions_).subspan(begin, end - begin)) {
+      reach(*reaction);
+    }
+  }
+
+  template <class Reach>
+  void ReachSingle(
+      const ReadWords& words, PositionMarks events, Reach& reach) const {
+    for (PositionMarks moved = events & words.single; moved != 0U;
+         moved &= moved - 1U) {
+      const PositionMarks below = ~moved & (moved - 1U);
+      const std::size_t row =
+          words.starts +
+          static_cast<std::size_t>(std::popcount(words.single & below));
+      ReachFrom(starts_[row], starts_[row + 1], reach);
+    }
+  }
+
+  // `last_moved` is the last position read that the change moved in an earlier
+  // word a longer run lies over. A run holding it has been told.
+  template <class Reach>
+  void ReachRuns(
+      const ReadWords& words, PositionMarks events, std::int64_t last_moved,
+      Reach& reach) const {
+    for (const ReadRun& run :
+         std::span(runs_).subspan(words.runs, words.runs_end - words.runs)) {
+      if ((run.covered & events) != 0U && last_moved < run.first) {
+        ReachFrom(run.begin, run.end, reach);
+      }
+    }
+  }
+
+  // By the words, two of them holding either the same word or none in common.
+  // Those of one word come by the edge, any change first.
+  std::vector<ReadWords> words_;
+  std::vector<std::uint32_t> starts_;
+  std::vector<ReadRun> runs_;
+  std::vector<Reaction*> reactions_;
 };
 
 }  // namespace lyra::runtime

@@ -5,61 +5,162 @@
 #include <cstdint>
 #include <iterator>
 #include <ranges>
-#include <span>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 #include "lyra/runtime/part_path.hpp"
-#include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/support/event_edge.hpp"
 
 namespace lyra::runtime {
 
-void PositionReaders::Add(
-    PositionRun run, support::EventEdge edge, Reaction& reader) {
-  const auto at = static_cast<std::uint32_t>(readers_.size());
-  readers_.push_back(&reader);
-  if (run.count == 1) {
-    const std::int64_t first = FirstMarkedWith(run.first);
-    if (single_positions_.empty() || single_positions_.back().first != first ||
-        single_positions_.back().edge != edge) {
-      single_positions_.push_back({.first = first, .edge = edge});
-      single_positions_.back().starts.fill(at);
-    }
-    SinglePositions& positions = single_positions_.back();
-    const std::size_t mark = MarkIndexOf(run.first);
-    positions.read |= PositionMarks{1} << mark;
-    // The rows of the marks above this one start past what it holds so far.
-    std::ranges::fill(std::span(positions.starts).subspan(mark + 1), at + 1);
-    return;
-  }
-  if (run_rows_.empty() || run_rows_.back().run != run ||
-      run_rows_.back().edge != edge) {
-    run_rows_.push_back({.run = run, .edge = edge, .begin = at, .end = at});
-  }
-  run_rows_.back().end = at + 1;
+namespace {
+
+auto IsOfOnePosition(const PositionReaders::Reader& reader) -> bool {
+  return reader.run.count == 1;
 }
 
-void PositionReaders::AddPiece(
-    std::int64_t begin, std::span<const PositionRun> covering) {
-  pieces_.push_back(
-      {.begin = begin,
-       .covering = static_cast<std::uint32_t>(covering_.size())});
-  for (const PositionRun run : covering) {
-    const auto of_run =
-        std::ranges::equal_range(run_rows_, run, {}, &RunRow::run);
-    for (auto row = of_run.begin(); row != of_run.end(); ++row) {
-      covering_.push_back(
-          static_cast<std::uint32_t>(std::distance(run_rows_.begin(), row)));
-    }
-  }
+auto ReadTheSameRun(
+    const PositionReaders::Reader& one, const PositionReaders::Reader& other)
+    -> bool {
+  return one.run == other.run;
 }
 
-void PositionReaders::ShrinkToFit() {
-  single_positions_.shrink_to_fit();
-  pieces_.shrink_to_fit();
-  covering_.shrink_to_fit();
-  run_rows_.shrink_to_fit();
-  readers_.shrink_to_fit();
+// A longer run, and where the reactions reading it lie among all of them.
+struct RowOfRun {
+  PositionRun run;
+  std::uint32_t begin;
+  std::uint32_t end;
+};
+
+}  // namespace
+
+// The words are cut on both sides of each one a run begins or ends inside, and
+// between two where it begins or ends there. Every word from one cut to the
+// next then has the same runs over it, each covering the same positions of it.
+PositionReaders::PositionReaders(std::vector<Reader> readers) {
+  // A run of no position, one a select past the value reads, never changes.
+  std::erase_if(
+      readers, [](const Reader& reader) { return reader.run.count <= 0; });
+  for (Reader& reader : readers) {
+    // An edge of a run is one of its least significant bit (LRM 9.4.2).
+    if (support::IsAnEdge(reader.edge)) {
+      reader.run.count = 1;
+    }
+  }
+  const auto longer =
+      std::ranges::stable_partition(readers, IsOfOnePosition).begin();
+  std::ranges::stable_sort(
+      readers.begin(), longer, {}, [](const Reader& reader) {
+        return std::tuple(
+            WordOf(reader.run.first), reader.edge, reader.run.first);
+      });
+  std::ranges::stable_sort(longer, readers.end(), {}, &Reader::run);
+
+  reactions_.reserve(readers.size());
+  std::ranges::transform(
+      readers, std::back_inserter(reactions_), &Reader::reaction);
+  const auto number_of = [&](auto reader) {
+    return static_cast<std::uint32_t>(std::distance(readers.begin(), reader));
+  };
+
+  std::vector<RowOfRun> rows;
+  for (const auto of_one_run : std::ranges::subrange(longer, readers.end()) |
+                                   std::views::chunk_by(ReadTheSameRun)) {
+    rows.push_back(
+        {.run = of_one_run.front().run,
+         .begin = number_of(of_one_run.begin()),
+         .end = number_of(of_one_run.end())});
+  }
+
+  // Each run is asked for its cuts once, and each word for those around what is
+  // read alone there, so they never take room by how many read them.
+  std::vector<std::int64_t> cuts;
+  const auto cut_around = [&](std::int64_t word) {
+    cuts.push_back(word);
+    cuts.push_back(word + 1);
+  };
+  for (const auto of_one_word :
+       std::ranges::subrange(readers.begin(), longer) |
+           std::views::chunk_by([](const Reader& one, const Reader& next) {
+             return WordOf(one.run.first) == WordOf(next.run.first);
+           })) {
+    cut_around(WordOf(of_one_word.front().run.first));
+  }
+  for (const RowOfRun& row : rows) {
+    for (const std::int64_t end : {row.run.first, EndOf(row.run)}) {
+      if (MarkIndexOf(end) != 0) {
+        cut_around(WordOf(end));
+      } else {
+        cuts.push_back(WordOf(end));
+      }
+    }
+  }
+  std::ranges::sort(cuts);
+  cuts.erase(std::ranges::unique(cuts).begin(), cuts.end());
+
+  // Each longer run with every cut that words it lies over begin at, by the
+  // cut.
+  std::vector<std::pair<std::int64_t, RowOfRun>> over;
+  for (const RowOfRun& row : rows) {
+    for (auto cut = std::ranges::lower_bound(cuts, WordOf(row.run.first));
+         *cut < WordPast(row.run); ++cut) {
+      over.emplace_back(*cut, row);
+    }
+  }
+  std::ranges::stable_sort(
+      over, {}, [](const auto& each) { return each.first; });
+
+  auto run_over = over.begin();
+  auto single = readers.begin();
+  for (std::size_t cut = 0; cut + 1 < cuts.size(); ++cut) {
+    const std::int64_t word = cuts[cut];
+    ReadWords for_any_change{.first = word, .end = cuts[cut + 1]};
+    for_any_change.runs = static_cast<std::uint32_t>(runs_.size());
+    for (; run_over != over.end() && run_over->first == word; ++run_over) {
+      const RowOfRun& row = run_over->second;
+      const PositionMarks covered = MarksOf(row.run, word * kPositionsMarked);
+      for_any_change.read |= covered;
+      runs_.push_back(
+          {.covered = covered,
+           .first = row.run.first,
+           .begin = row.begin,
+           .end = row.end});
+    }
+    for_any_change.runs_end = static_cast<std::uint32_t>(runs_.size());
+
+    const auto add_single = [&](ReadWords& words) {
+      words.starts = static_cast<std::uint32_t>(starts_.size());
+      for (; single != longer && WordOf(single->run.first) == word &&
+             single->edge == words.edge;
+           ++single) {
+        const PositionMarks mark = PositionMarks{1}
+                                   << MarkIndexOf(single->run.first);
+        if ((words.single & mark) == 0U) {
+          starts_.push_back(number_of(single));
+        }
+        words.single |= mark;
+      }
+      if (words.single != 0U) {
+        starts_.push_back(number_of(single));
+      }
+      words.read |= words.single;
+    };
+    add_single(for_any_change);
+    if (for_any_change.read != 0U) {
+      words_.push_back(for_any_change);
+    }
+    while (single != longer && WordOf(single->run.first) == word) {
+      ReadWords for_edge{
+          .first = word, .end = cuts[cut + 1], .edge = single->edge};
+      add_single(for_edge);
+      words_.push_back(for_edge);
+    }
+  }
+  words_.shrink_to_fit();
+  starts_.shrink_to_fit();
+  runs_.shrink_to_fit();
 }
 
 }  // namespace lyra::runtime

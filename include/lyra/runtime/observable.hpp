@@ -254,8 +254,19 @@ class Observable {
   // record, so it is defined in this class's own source file rather than
   // compiled again by every unit whose writes reach it.
   [[nodiscard]] auto EveryWaitReadsTheWhole() const noexcept -> bool;
-  // Tells the waits of such a place that the whole of it changed.
+  // Tells the waits on the whole of a place that it changed, one no other wait
+  // of which is left to tell.
   void WakeEveryWait(RuntimeEffects& effects);
+
+  // Whether the same holds of every wait of the place but those on runs of its
+  // positions a change puts in a queue with nothing asked. A change of the
+  // whole place is then told by placing what reads the positions it moved,
+  // which runs nothing of the design, and then waking every other wait. Asked
+  // only of a place with a record.
+  [[nodiscard]] auto EveryWaitOnAPartIsReachedAlone() const noexcept -> bool;
+  // Puts in their queue the readers, in such a place, of the positions `change`
+  // moved.
+  void PlaceReadersOfMoved(RuntimeEffects& effects, const Change& change);
 
   // Tells the waits on the part at `at`, on each part holding it and on each
   // part inside it that an interval left the part changed, `change`

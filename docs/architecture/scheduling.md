@@ -355,14 +355,22 @@ the pieces it covers.
 Most waits on a range are the reactions of a design's combinational logic, which a change of the
 range queues with nothing asked and which stand there for the whole run. Once time has advanced, the
 first change told at a node lays those out in one array, from positions to the reactions reading
-them, and a change walks that: it reads one row for each position it moved and visits no wait on the
-way, as a graph's edges are laid out in one array once they are known. The lists of waits stay the
-one statement of who waits. The array is made from them alone; a wait of that kind that joins, or
-leaves while its reaction goes on, drops it, and the next change makes it again. A reaction that has
-ended may stay in it, since reaching one queues nothing. Before time advances the lists answer,
-since processes are still enrolling between one change and the next. A wait that comes and goes, one
-for a process that is no reaction, and one told per interval stay in lists of their own at the node,
-so a process that stops and waits again never drops it.
+them, and a change walks that, visiting no wait on the way, as a graph's edges are laid out in one
+array once they are known. The array is by the word of storage, since that is what a change knows: a
+word's bits before and after say at once which positions moved, and from each of those the walk goes
+to the reactions reading that position alone, and to those reading a longer range it lies in. So a
+change costs the words it reached, a test of each longer range over a word it moved, and the
+reactions it reaches. Neighbouring words the same ranges cover whole are laid out once, so the array
+follows the ranges read and never how many positions they cover. A reaction reading two of the
+positions moved may be reached for each, which queues it once. Where every wait on less than the
+whole variable is of this kind, telling a change of it runs nothing of the design before the waits
+on all of it are told, so none of what guards a telling that may run a process is asked for. The
+lists of waits stay the one statement of who waits. The array is made from them alone; a wait of
+that kind that joins, or leaves while its reaction goes on, drops it, and the next change makes it
+again. A reaction that has ended may stay in it, since reaching one queues nothing. Before time
+advances the lists answer, since processes are still enrolling between one change and the next. A
+wait that comes and goes, one for a process that is no reaction, and one told per interval stay in
+lists of their own at the node, so a process that stops and waits again never drops it.
 
 Where writing a part changes more than the part, the written path stops sooner than a watched one:
 every member of a union is one storage (LRM 7.3), so a member's write reports the union, and a
@@ -425,9 +433,10 @@ told to it. Where a select reaches below what it selects within, that bit lies o
 where no write moves it (LRM 11.5.1), so the wait is enrolled on none of the part, which is settled
 with the part's other numbers. A write tells the list first and then part by part -- each part
 holding the one written, that part, its ranges, the parts inside it -- one kind of wait after
-another. So a change costs a constant at each part that holds waits and one for each wait it visits:
-whether a wait for an edge is visited is a test of the one bit, and a part holding no wait of its
-own is passed over.
+another; where every wait on less than the whole is a reaction the change queues, it tells the
+ranges first. So a change costs a constant at each part that holds waits and one for each wait it
+visits: whether a wait for an edge is visited is a test of the one bit, and a part holding no wait
+of its own is passed over.
 
 **The order one change's waits are told in is promised in three things only, and nothing may rely on
 more.** The standard leaves it to the tool (LRM 4.7), and an order across kinds would have every

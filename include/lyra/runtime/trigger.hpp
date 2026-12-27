@@ -133,10 +133,10 @@ struct Trigger {
   [[nodiscard]] static auto OfWhole(WatchedPlace place) -> Trigger;
 };
 
-// Which of 32 adjacent positions of a part are meant, a bit for each from the
-// lowest. The first of them is a multiple of 32, so where the positions are
-// bits, all of them lie in one machine word of the value.
-using PositionMarks = std::uint32_t;
+// Which of 64 adjacent positions of a part are meant, a bit for each from the
+// lowest. The first of them is a multiple of 64, so where the positions are
+// bits, they are those of one machine word of the value.
+using PositionMarks = std::uint64_t;
 inline constexpr std::int64_t kPositionsMarked =
     std::numeric_limits<PositionMarks>::digits;
 
@@ -149,6 +149,10 @@ inline constexpr std::int64_t kPositionsMarked =
     -> std::int64_t {
   return position - static_cast<std::int64_t>(MarkIndexOf(position));
 }
+
+// Those of the positions marked together from `first` on that `run` holds.
+[[nodiscard]] auto MarksOf(PositionRun run, std::int64_t first)
+    -> PositionMarks;
 
 // One word of each plane of an integral value, at the same place in both; a
 // plane a two-state value does not carry is clear.
@@ -295,15 +299,16 @@ class Change {
     return reached_;
   }
 
-  // Those of the bits, or the elements, `asked` marks from `first` on that this
-  // change may be an event for a wait on `edge` of (LRM 9.4.2, Table 9-2). A
-  // wait on any change of a run of them is reached exactly where there is one,
-  // and whatever its observation holds then decides; an edge is decided here,
-  // so only a change saying what the bits held before and after is asked for
-  // one, and every write reaching such a bit is one. They are answered together
-  // because a value's bits move by the word; where the elements of a value have
-  // to be compared to tell, only those asked of are. Bits that lie in one word,
-  // which nearly every write moves, are answered where the question is asked.
+  // Those of the bits, or the elements, `asked` marks from `first` on, all of
+  // one word where they are bits, that this change may be an event for a wait
+  // on `edge` of (LRM 9.4.2, Table 9-2). A wait on any change of a run of them
+  // is reached exactly where there is one, and whatever its observation holds
+  // then decides; an edge is decided here, so only a change saying what the
+  // bits held before and after is asked for one, and every write reaching such
+  // a bit is one. They are answered together because a value's bits move by the
+  // word; where the elements of a value have to be compared to tell, only those
+  // asked of are. Bits that lie in one word, which nearly every write moves,
+  // are answered where the question is asked.
   [[nodiscard]] auto EventsIn(
       std::int64_t first, PositionMarks asked, support::EventEdge edge) const
       -> PositionMarks {
@@ -323,7 +328,7 @@ class Change {
         {.value = words[BitWords::kAfterValue],
          .unknown = words[BitWords::kAfterUnknown]},
         edge);
-    return asked & static_cast<PositionMarks>(events >> offset);
+    return asked & (events >> offset);
   }
   // The same of the one bit, or element, at `position`.
   [[nodiscard]] auto IsAnEventAt(
@@ -381,8 +386,9 @@ class Change {
 
   Change(PositionRun reached, Shape shape);
 
-  // The events of a change of any shape.
-  [[nodiscard]] auto EventsInSlow(
+  // The events of a change of any shape. Few changes are of another than the
+  // one answered where the question is asked, which this is kept apart from.
+  [[nodiscard, gnu::noinline]] auto EventsInSlow(
       std::int64_t first, PositionMarks asked, support::EventEdge edge) const
       -> PositionMarks;
 

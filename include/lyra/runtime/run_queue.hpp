@@ -94,8 +94,12 @@ class RunQueue {
     if (rank >= by_rank_.size()) [[unlikely]] {
       HoldRank(rank);
     }
-    by_rank_[rank].PushBack(execution);
-    MarkHeld(rank);
+    IntrusiveList<Schedulable>& list = by_rank_[rank];
+    // A list that holds something is marked already.
+    if (list.Empty()) {
+      MarkHeld(rank);
+    }
+    list.PushBack(execution);
   }
 
   void MarkHeld(std::size_t rank) noexcept {

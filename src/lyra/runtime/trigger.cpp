@@ -120,16 +120,16 @@ auto Change::BitWords::WordsOf(std::size_t run) const
   return std::span<const std::uint64_t>(words).subspan(run * count, count);
 }
 
-namespace {
-
-// Those of the positions marked together from `first` on that `run` holds.
-auto MarksOf(PositionRun run, std::int64_t first) -> std::uint64_t {
+auto MarksOf(PositionRun run, std::int64_t first) -> PositionMarks {
   const std::int64_t from = std::max(run.first, first);
-  const std::int64_t to = std::min(EndOf(run), first + kPositionsMarked);
+  const std::int64_t to =
+      std::min(EndOf(run), EndOf({.first = first, .count = kPositionsMarked}));
   return from < to ? value::LowBits(static_cast<std::uint64_t>(to - from))
                          << static_cast<std::uint64_t>(from - first)
                    : 0U;
 }
+
+namespace {
 
 // The first bit of the word at `index` of a value.
 auto FirstBitOf(std::size_t index) -> std::int64_t {
@@ -269,7 +269,7 @@ auto Change::EventsInSlow(
     std::int64_t first, PositionMarks asked, support::EventEdge edge) const
     -> PositionMarks {
   const auto asked_and_reached = [&] {
-    return asked & static_cast<PositionMarks>(MarksOf(reached_, first));
+    return asked & MarksOf(reached_, first);
   };
   return std::visit(
       Overloaded{
@@ -284,7 +284,7 @@ auto Change::EventsInSlow(
             }
             const std::uint64_t events =
                 bits.EventsIn(static_cast<std::size_t>(offset / 64), edge);
-            return asked & static_cast<PositionMarks>(events >> (offset % 64));
+            return asked & (events >> (offset % 64));
           },
           [&](const ReplacedValue&) {
             PositionMarks moved = 0;

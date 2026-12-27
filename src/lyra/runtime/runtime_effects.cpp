@@ -714,7 +714,8 @@ void RuntimeEffects::WakeParkedOn(
       }
       return;
     }
-    if (place.EveryWaitReadsTheWhole()) {
+    if (place.EveryWaitOnAPartIsReachedAlone()) {
+      place.PlaceReadersOfMoved(*this, change);
       place.WakeEveryWait(*this);
       return;
     }
