@@ -11,7 +11,7 @@
 // @each-adds: lir.functions 1, mir.types 3, lir.types 3,
 // @each-adds: mir.fields 2, lir.members 2,
 // @each-adds: mir.constants 2, lir.constants 2, mir.static data 7,
-// @each-adds: mir.statements 133,
+// @each-adds: mir.statements 144,
 // @each-adds: mir.nesting depth 2, deepest nesting along cpp,
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked,

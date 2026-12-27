@@ -34,6 +34,8 @@ module Top;
   int past_fails = 0;
   int lane_passes[2] = '{0, 0};
   int lane_fails[2] = '{0, 0};
+  int named_passes = 0;
+  int named_fails = 0;
 
   always #5 clk = ~clk;
   always @(posedge clk) n <= n + kStep;
@@ -58,6 +60,13 @@ module Top;
     else lane_fails[i]++;
   end
 
+  // Named from outside the scope each is declared in.
+  assert property (@(posedge clk)
+      lane[1].i == 1 && given_four.W == 4 && $sampled(lane[0].i) == 0 &&
+      $past(given_three.W) == 3 && n >= 0)
+    named_passes++;
+  else named_fails++;
+
   initial #100 $finish;
 
   final begin
@@ -80,6 +89,9 @@ module Top;
     if (lane_passes[1] !== 10 || lane_fails[1] !== 0)
       $fatal(1, "lane 1 passed %0d and failed %0d, expected 10 and 0",
              lane_passes[1], lane_fails[1]);
+    if (named_passes !== 10 || named_fails !== 0)
+      $fatal(1, "constants of other scopes passed %0d and failed %0d, expected 10 and 0",
+             named_passes, named_fails);
     $display("All checks passed");
   end
 endmodule

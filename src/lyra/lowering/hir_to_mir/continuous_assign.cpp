@@ -315,6 +315,7 @@ auto NamesTheWholeOfAnObject(
   return std::visit(
       Overloaded{
           [](const hir::VariableStorage&) { return true; },
+          [](const hir::ConstantStorage&) { return true; },
           [](const hir::DrivenVariableStorage&) { return true; },
           [](const hir::NetStorage&) { return true; },
           [](const hir::ReferenceStorage&) { return true; },

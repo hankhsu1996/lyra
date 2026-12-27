@@ -316,6 +316,7 @@ class Writer {
       std::visit(
           Overloaded{
               [&](const VariableStorage&) { Mark('v'); },
+              [&](const ConstantStorage&) { Mark('c'); },
               [&](const DrivenVariableStorage&) { Mark('d'); },
               [&](const NetStorage& s) {
                 Mark('n');

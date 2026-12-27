@@ -5486,10 +5486,15 @@ void lyra_rt_evaluation_table_withdraw(
       end_inner);
 }
 
-auto lyra_rt_evaluation_table_settle(
-    void* table, std::uint64_t block, std::uint64_t rows, std::uint64_t acting)
+auto lyra_rt_evaluation_table_evaluations(
+    const void* table, std::uint64_t block, std::uint64_t rows)
     -> std::uint64_t {
-  return static_cast<EvaluationTable*>(table)->Settle(block, rows, acting);
+  return static_cast<const EvaluationTable*>(table)->Evaluations(block, rows);
+}
+
+void lyra_rt_evaluation_table_settle(
+    void* table, std::uint64_t block, std::uint64_t rows) {
+  static_cast<EvaluationTable*>(table)->Settle(block, rows);
 }
 
 auto lyra_rt_evaluation_table_asked(

@@ -524,8 +524,9 @@ auto LowerOwnFunctionOf(
   }
   std::ranges::copy(params, std::back_inserter(code.params));
   code.result_type = unit.builtins.void_type;
-  const WalkFrame frame =
-      ctor_frame.WithBindings(&bindings).WithBlock(&code.Body());
+  const WalkFrame frame = ctor_frame.WithBindings(&bindings)
+                              .WithBlock(&code.Body())
+                              .WithRunsAsFunctionCall(true);
   auto written = write(frame, params);
   if (!written) return std::unexpected(std::move(written.error()));
   frame.Builder().AppendStmt(mir::ReturnStmt{.value = std::nullopt});

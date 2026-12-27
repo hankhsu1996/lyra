@@ -144,6 +144,13 @@ auto AttemptsTable::Union(
       block, BinaryOp::kBitwiseOr, left, Union(block, words.subspan(half)));
 }
 
+auto AttemptsTable::LowestOf(mir::Builder block, mir::LocalId rows) const
+    -> mir::ExprId {
+  return And(
+      block, Of(block, rows),
+      Apply(block, BinaryOp::kSub, Number(block, 0), Of(block, rows)));
+}
+
 auto AttemptsTable::IsAny(mir::Builder block, mir::ExprId word) const
     -> mir::ExprId {
   return block.Add(
@@ -362,28 +369,55 @@ void AttemptsTable::Drop(mir::Builder block, KeptWordId word, Rows rows) const {
 }
 
 void AttemptsTable::EndRows(const WalkFrame& frame, mir::ExprId rows) const {
+  Do(frame, kAttemptsTable, BuiltinFn::kEvaluationTableSettle,
+     {Of(frame.Builder(), written_->number), rows});
+}
+
+auto AttemptsTable::HasTablesInside() const -> bool {
+  return !Laid(kAttemptsTable).inner.empty();
+}
+
+void AttemptsTable::EndAnswered(
+    const WalkFrame& frame, const Answers& answers) const {
+  // Nothing of them is kept.
   if (layout_->answered_as_begun) return;
+  const Rows rows = AnyOf(frame, {answers.fails, answers.holds});
+  if (!rows.has_value()) return;
+  mir::Block leaves;
+  const WalkFrame at = frame.WithBlock(&leaves);
+  if (HasTablesInside()) {
+    EndRows(at, Of(at.Builder(), *rows));
+  } else {
+    mir::Builder block = at.Builder();
+    const LaidTable& table = Laid(kAttemptsTable);
+    for (std::uint32_t queue = 0; queue < table.queues; ++queue) {
+      const mir::ExprId waiting = OnQueue(
+          at, BuiltinFn::kEvaluationTableWaiting, WaitQueueId{queue}, {},
+          WordType());
+      Join(
+          block, KeptWordId{support::kLeavingEvaluationsWord},
+          DeclareLocal(at, And(block, waiting, Of(block, *rows))));
+    }
+    Drop(block, KeptWordId{support::kLiveEvaluationsWord}, rows);
+    Drop(block, KeptWordId{support::kSharedEvaluationsWord}, rows);
+    for (std::uint32_t word = support::kFixedEvaluationWords;
+         word < table.words; ++word) {
+      Drop(block, KeptWordId{word}, rows);
+    }
+  }
   mir::Builder block = frame.Builder();
-  block.AppendStmt(
-      mir::ExprStmt{
-          .expr = Call(
-              frame, written_->table, BuiltinFn::kEvaluationTableSettle,
-              {Of(block, written_->number), rows, Number(block, 0)},
-              WordType())});
+  block.AppendIfThen(IsAny(block, Of(block, *rows)), std::move(leaves));
 }
 
 auto AttemptsTable::DeclareCountOf(
-    const WalkFrame& frame, mir::LocalId rows, mir::LocalId acting) const
-    -> mir::LocalId {
+    const WalkFrame& frame, mir::LocalId acting) const -> mir::LocalId {
   mir::Builder block = frame.Builder();
   // One attempt begins at a tick, in the first row.
   if (layout_->answered_as_begun) return DeclareLocal(frame, Of(block, acting));
   return DeclareLocal(
-      frame,
-      Call(
-          frame, kAttemptsTable, BuiltinFn::kEvaluationTableSettle,
-          {Of(block, written_->number), Of(block, rows), Of(block, acting)},
-          WordType()));
+      frame, Call(
+                 frame, kAttemptsTable, BuiltinFn::kEvaluationTableEvaluations,
+                 {Of(block, written_->number), Of(block, acting)}, WordType()));
 }
 
 auto AttemptsTable::DeclareStarted(
@@ -502,12 +536,10 @@ void AttemptsTable::EndMatured(const WalkFrame& frame) {
 }
 
 void AttemptsTable::Mature(
-    const WalkFrame& frame, std::span<const mir::LocalId> saved) const {
+    const WalkFrame& frame, std::span<const mir::LocalId> saved) {
   mir::Builder block = frame.Builder();
-  const mir::LocalId number = DeclareAsIndex(
-      frame, Call(
-                 frame, kAttemptsTable, BuiltinFn::kEvaluationTableStand,
-                 {Number(block, layout_->matured->waiting.value)}, WordType()));
+  const mir::LocalId number =
+      DeclareAsIndex(frame, StandAttempt(frame, layout_->matured->waiting));
   const EvaluatedFrom& from =
       layout_->PropertyOf(kAttemptsTable).places.front();
   for (const ValueDefId set : from.place.parameters) {
@@ -670,9 +702,7 @@ void AttemptsTable::ForEachRow(
   mir::Block one;
   const WalkFrame at = frame.WithBlock(&one);
   mir::Builder in = at.Builder();
-  const mir::ExprId negated =
-      Apply(in, BinaryOp::kSub, Number(in, 0), Of(in, left));
-  const mir::LocalId row = DeclareLocal(at, And(in, Of(in, left), negated));
+  const mir::LocalId row = DeclareLocal(at, LowestOf(in, left));
   Assign(in, left, Without(in, Of(in, left), Of(in, row)));
   write(at, row);
 
@@ -693,6 +723,71 @@ auto AttemptsTable::DeclareBegun(const WalkFrame& frame) const -> mir::LocalId {
   return DeclareLocal(frame, Kept(frame.Builder(), kBeginsWord));
 }
 
+auto AttemptsTable::BeginAttempts(const WalkFrame& frame, mir::LocalId begins)
+    -> mir::LocalId {
+  mir::Builder block = frame.Builder();
+  const bool stood = layout_->matured.has_value();
+  mir::Block begun;
+  const WalkFrame at = frame.WithBlock(&begun);
+  if (HasTablesInside()) {
+    ShareInside(frame, kAttemptsTable);
+    if (!stood) ShareWhereAlike(frame, kAttemptsTable);
+    const mir::LocalId count = DeclareLocal(
+        frame, Call(
+                   frame, kAttemptsTable, BuiltinFn::kEvaluationTableBeginTick,
+                   {stood ? Number(block, 0) : Of(block, begins)}, WordType()));
+    if (stood) {
+      Do(at, kAttemptsTable, BuiltinFn::kEvaluationTableBeginStanding,
+         {Number(at.Builder(), layout_->matured->waiting.value)});
+      block.AppendIfThen(IsAny(block, Of(block, begins)), std::move(begun));
+    }
+    return count;
+  }
+  if (stood) {
+    InEachBlock(at, kAttemptsTable, [&](const WalkFrame& each) {
+      mir::Builder in = each.Builder();
+      Store(in, kBeginsWord, Kept(in, layout_->matured->waiting));
+      Store(in, layout_->matured->waiting, Number(in, 0));
+    });
+  } else {
+    BeginInVacantRow(at);
+  }
+  block.AppendIfThen(IsAny(block, Of(block, begins)), std::move(begun));
+  return DeclareBlocks(frame, kAttemptsTable);
+}
+
+void AttemptsTable::BeginInVacantRow(const WalkFrame& frame) {
+  mir::Builder block = frame.Builder();
+  const mir::LocalId first = DeclareLocal(frame, Number(block, 0));
+  written_ = DeclareBlock(frame, kAttemptsTable, first);
+  const KeptWordId live{support::kLiveEvaluationsWord};
+  const mir::LocalId vacant = DeclareLocal(
+      frame,
+      Without(
+          block,
+          Without(block, Number(block, ~std::uint64_t{0}), Kept(block, live)),
+          Kept(block, KeptWordId{support::kLeavingEvaluationsWord})));
+  const mir::LocalId row = DeclareLocal(frame, LowestOf(block, vacant));
+  Join(block, live, row);
+  Store(block, kBeginsWord, Of(block, row));
+  written_.reset();
+
+  mir::Block full;
+  const WalkFrame at = frame.WithBlock(&full);
+  at.Builder().AppendStmt(mir::ExprStmt{.expr = StandAttempt(at, kBeginsWord)});
+  block.AppendIfThen(
+      BuildConditionNot(*unit_, block, IsAny(block, Of(block, vacant))),
+      std::move(full));
+}
+
+auto AttemptsTable::StandAttempt(const WalkFrame& frame, KeptWordId word)
+    -> mir::ExprId {
+  ShareWhereAlike(frame, kAttemptsTable);
+  return Call(
+      frame, kAttemptsTable, BuiltinFn::kEvaluationTableStand,
+      {Number(frame.Builder(), word.value)}, WordType());
+}
+
 auto AttemptsTable::Step(
     const WalkFrame& frame, const AttemptsStep& step, mir::LocalId begins,
     mir::LocalId allowed, const WritesOutcome& run) -> diag::Result<void> {
@@ -709,21 +804,7 @@ auto AttemptsTable::Step(
     return took;
   }
   ReachInner(frame, kAttemptsTable);
-  ShareWhereAlike(frame, kAttemptsTable);
-  mir::Builder outer = frame.Builder();
-  const mir::LocalId count = DeclareLocal(
-      frame,
-      Call(
-          frame, kAttemptsTable, BuiltinFn::kEvaluationTableBeginTick,
-          {layout_->matured.has_value() ? Number(outer, 0) : Of(outer, begins)},
-          WordType()));
-  if (layout_->matured.has_value()) {
-    mir::Block begun;
-    const WalkFrame at = frame.WithBlock(&begun);
-    Do(at, kAttemptsTable, BuiltinFn::kEvaluationTableBeginStanding,
-       {Number(at.Builder(), layout_->matured->waiting.value)});
-    outer.AppendIfThen(IsAny(outer, Of(outer, begins)), std::move(begun));
-  }
+  const mir::LocalId count = BeginAttempts(frame, begins);
   auto took = TakeInner(frame, kAttemptsTable);
   if (!took) return took;
   return ForEachBlock(frame, kAttemptsTable, count, take);
@@ -734,6 +815,9 @@ auto AttemptsTable::TakeAttempts(
     -> diag::Result<void> {
   mir::Builder block = frame.Builder();
   const mir::LocalId begin = DeclareBegun(frame);
+  if (!layout_->answered_as_begun && !HasTablesInside()) {
+    Store(block, kBeginsWord, Number(block, 0));
+  }
   for (const AllowedAttempts& kept : layout_->allowed) {
     mir::Block allows;
     Join(block.Into(allows), kept.word, begin);
@@ -1167,10 +1251,14 @@ void AttemptsTable::ResolveAsItStands(
 auto AttemptsTable::TraceEnd(const WalkFrame& frame, const WritesOutcome& run)
     -> diag::Result<void> {
   ReachInner(frame, kAttemptsTable);
-  const mir::LocalId count = DeclareLocal(
-      frame, Call(
-                 frame, kAttemptsTable, BuiltinFn::kEvaluationTableBeginTick,
-                 {Number(frame.Builder(), 0)}, WordType()));
+  const mir::LocalId count =
+      HasTablesInside()
+          ? DeclareLocal(
+                frame,
+                Call(
+                    frame, kAttemptsTable, BuiltinFn::kEvaluationTableBeginTick,
+                    {Number(frame.Builder(), 0)}, WordType()))
+          : DeclareBlocks(frame, kAttemptsTable);
   return TakeTraceEnd(
       frame, kAttemptsTable, count,
       [&](const WalkFrame& at, const Answers& answers) {
@@ -1228,8 +1316,14 @@ auto AttemptsTable::AnswerAsItStands(
   return Merge(frame, parts);
 }
 
+void AttemptsTable::ShareInside(const WalkFrame& frame, LaidTableId id) {
+  for (const LaidTableId inner : Laid(id).inner) {
+    ShareInside(frame, inner);
+    ShareWhereAlike(frame, inner);
+  }
+}
+
 void AttemptsTable::ShareWhereAlike(const WalkFrame& frame, LaidTableId id) {
-  for (const LaidTableId inner : Laid(id).inner) ShareWhereAlike(frame, inner);
   std::vector<KeptValueId> values;
   for (const auto& [value, cell] : values_) {
     if (layout_->values[value.value].table == id) values.push_back(value);
@@ -3881,50 +3975,37 @@ auto AttemptsTable::WherePassingRuns(
   return Union(block, runs);
 }
 
-auto AttemptsTable::SettleAs(
+auto AttemptsTable::RunOutcome(
     const WalkFrame& frame, Rows rows, std::uint64_t outcome,
     const WritesOutcome& run) const -> diag::Result<void> {
-  if (!rows.has_value()) return {};
-  // One that keeps nothing has nothing to leave where no statement runs.
-  if (layout_->answered_as_begun && (layout_->reports & outcome) == 0) {
-    return {};
-  }
+  if (!rows.has_value() || (layout_->reports & outcome) == 0) return {};
   mir::Builder block = frame.Builder();
-  mir::Block answered;
-  const WalkFrame at = frame.WithBlock(&answered);
-  mir::Builder in = at.Builder();
-  if ((layout_->reports & outcome) == 0) {
-    EndRows(at, Of(in, *rows));
-  } else {
-    const bool fails = outcome == support::kAssertionFails;
-    const mir::LocalId acting = DeclareLocal(
-        at, fails ? WhereAllowed(in, Of(in, *rows), outcome)
-                  : WherePassingRuns(in, *rows));
-    const std::vector<ValueUseId>& reads =
-        fails ? layout_->read_by_fail : layout_->read_by_pass;
-    if (reads.empty()) {
-      auto ran = SettleActing(at, *rows, acting, outcome, run);
-      if (!ran) return ran;
-    } else {
-      diag::Result<void> ran;
-      ForEachRow(at, acting, [&](const WalkFrame& each, mir::LocalId row) {
-        TakeValues(each, reads, row, DeclareRowNumber(each, row));
-        ran = SettleActing(each, row, row, outcome, run);
-      });
-      if (!ran) return ran;
-      EndRows(at, Without(in, Of(in, *rows), Of(in, acting)));
-    }
+  const bool fails = outcome == support::kAssertionFails;
+  const mir::LocalId acting = DeclareLocal(
+      frame, fails ? WhereAllowed(block, Of(block, *rows), outcome)
+                   : WherePassingRuns(block, *rows));
+  const std::vector<ValueUseId>& reads =
+      fails ? layout_->read_by_fail : layout_->read_by_pass;
+  if (!reads.empty()) {
+    diag::Result<void> ran;
+    ForEachRow(frame, acting, [&](const WalkFrame& each, mir::LocalId row) {
+      TakeValues(each, reads, row, DeclareRowNumber(each, row));
+      ran = RunOutcomeForEach(each, row, outcome, run);
+    });
+    return ran;
   }
-  block.AppendIfThen(IsAny(block, Of(block, *rows)), std::move(answered));
+  mir::Block runs;
+  auto ran = RunOutcomeForEach(frame.WithBlock(&runs), acting, outcome, run);
+  if (!ran) return ran;
+  block.AppendIfThen(IsAny(block, Of(block, acting)), std::move(runs));
   return {};
 }
 
-auto AttemptsTable::SettleActing(
-    const WalkFrame& frame, mir::LocalId rows, mir::LocalId acting,
-    std::uint64_t outcome, const WritesOutcome& run) const
-    -> diag::Result<void> {
+auto AttemptsTable::RunOutcomeForEach(
+    const WalkFrame& frame, mir::LocalId acting, std::uint64_t outcome,
+    const WritesOutcome& run) const -> diag::Result<void> {
   mir::Builder block = frame.Builder();
-  const mir::LocalId acts = DeclareCountOf(frame, rows, acting);
+  const mir::LocalId acts = DeclareCountOf(frame, acting);
   mir::Block each;
   const WalkFrame one = frame.WithBlock(&each);
   mir::Builder taken = one.Builder();
@@ -3943,9 +4024,13 @@ auto AttemptsTable::SettleActing(
 auto AttemptsTable::Settle(
     const WalkFrame& frame, const Answers& answers,
     const WritesOutcome& run) const -> diag::Result<void> {
-  auto failed = SettleAs(frame, answers.fails, support::kAssertionFails, run);
+  auto failed = RunOutcome(frame, answers.fails, support::kAssertionFails, run);
   if (!failed) return failed;
-  return SettleAs(frame, answers.holds, support::kAssertionPasses, run);
+  auto passed =
+      RunOutcome(frame, answers.holds, support::kAssertionPasses, run);
+  if (!passed) return passed;
+  EndAnswered(frame, answers);
+  return {};
 }
 
 }  // namespace lyra::lowering::hir_to_mir

@@ -857,6 +857,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "evaluation_table_withdraw",
           .declaration = Method{"Withdraw"},
           .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableEvaluations:
+      return {
+          .name = "evaluation_table_evaluations",
+          .declaration = Method{"Evaluations"},
+          .takes_the_location = false};
     case BuiltinFn::kEvaluationTableSettle:
       return {
           .name = "evaluation_table_settle",

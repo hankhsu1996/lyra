@@ -19,6 +19,7 @@
 aggregate_parameter_elements: 512
 array_method_calls: 64
 array_pattern_elements: 512
+assertion_attempts_over_ticks: 4000
 assertion_bounds: 4096
 assertion_choices_in_a_tick: 24
 assertion_operators_nested: 16

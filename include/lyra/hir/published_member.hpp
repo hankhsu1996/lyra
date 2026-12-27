@@ -24,6 +24,12 @@ struct VariableStorage {
   auto operator==(const VariableStorage&) const -> bool = default;
 };
 
+// A member that is a constant (LRM 6.20): its value is settled before the
+// simulation runs and nothing changes it afterwards.
+struct ConstantStorage {
+  auto operator==(const ConstantStorage&) const -> bool = default;
+};
+
 // A member that is a variable one continuous assignment gives the whole of its
 // value (LRM 10.3.2, 23.3.3), which may be kept in one place with the object it
 // is given.
@@ -65,8 +71,8 @@ struct BorrowedObjectStorage {
 // signature states it and a referrer never reads that declaration to learn it
 // -- which is what the external name exists to prevent.
 using PublishedStorage = std::variant<
-    VariableStorage, DrivenVariableStorage, NetStorage, ReferenceStorage,
-    BorrowedObjectStorage>;
+    VariableStorage, ConstantStorage, DrivenVariableStorage, NetStorage,
+    ReferenceStorage, BorrowedObjectStorage>;
 
 // One declaration a scope exposes to another unit by name.
 //
@@ -102,28 +108,24 @@ struct PublishedMember {
             return ReferenceStorage{.binding = reference.binding};
           },
           // The four below hold a value settled before the simulation runs,
-          // which nothing it does changes: not a driver's resolution and not
-          // storage another declaration owns. So each takes a cell of its own,
-          // the same storage a declared variable takes, over-provisioned only
-          // by what nothing ever waits on.
-          //
-          // What differs among them is who may name one, which is a separate
-          // question from what the storage is. A loop's index does not exist at
-          // simulation time so nothing answers its name at all; the others
-          // answer the names the declaring scope and the scopes inside it read,
-          // and a hierarchical name reaching one from elsewhere as well, which
-          // reads the value the object holds as it reads a variable's.
+          // which nothing it does changes. What differs among them is who may
+          // name one, which is a separate question from what the storage is. A
+          // loop's index does not exist at simulation time so nothing answers
+          // its name at all; the others answer the names the declaring scope
+          // and the scopes inside it read, and a hierarchical name reaching one
+          // from elsewhere as well, which reads the value the object holds as
+          // it reads a variable's.
           [](const StructuralGenvarDecl&) -> PublishedStorage {
-            return VariableStorage{};
+            return ConstantStorage{};
           },
           [](const StructuralConstructionValueDecl&) -> PublishedStorage {
-            return VariableStorage{};
+            return ConstantStorage{};
           },
           [](const StructuralParameterDecl&) -> PublishedStorage {
-            return VariableStorage{};
+            return ConstantStorage{};
           },
           [](const StructuralLocalparamDecl&) -> PublishedStorage {
-            return VariableStorage{};
+            return ConstantStorage{};
           }},
       decl.kind);
 }

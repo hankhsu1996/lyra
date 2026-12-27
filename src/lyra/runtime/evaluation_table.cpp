@@ -20,7 +20,9 @@ namespace lyra::runtime {
 namespace {
 
 using support::kBegunEvaluationsWord;
+using support::kLeavingEvaluationsWord;
 using support::kLiveEvaluationsWord;
+using support::kSharedEvaluationsWord;
 
 // How many rows are to be vacant once room was made, so that it is made once in
 // as many ticks at most.
@@ -152,10 +154,26 @@ void RowQueue::AddRemaining(
   }
 }
 
+auto EvaluationTable::RowBlock::EvaluationsOf(std::uint32_t row) const
+    -> std::uint64_t {
+  return (words[kSharedEvaluationsWord] & RowBit(row)) != 0 ? evaluations[row]
+                                                            : 1;
+}
+
+void EvaluationTable::RowBlock::SetEvaluations(
+    std::uint32_t row, std::uint64_t count) {
+  if (count == 1) return;
+  evaluations.resize(kRows);
+  evaluations[row] = count;
+  words[kSharedEvaluationsWord] |= RowBit(row);
+}
+
 void EvaluationTable::Install(
     std::uint64_t words, std::uint64_t queues, std::uint64_t inner) {
   words_ = words;
   queues_ = queues;
+  blocks_.clear();
+  AddBlock();
   inner_.clear();
   for (std::uint64_t table = 0; table < inner; ++table) {
     inner_.push_back(std::make_unique<EvaluationTable>());
@@ -174,9 +192,10 @@ auto EvaluationTable::HasVacant(std::size_t rows) const -> bool {
 }
 
 void EvaluationTable::RemoveLeaving(RowBlock& block) {
-  if (block.leaving == 0) return;
-  for (RowQueue& queue : block.queues) queue.Remove(block.leaving);
-  block.leaving = 0;
+  const std::uint64_t leaving =
+      std::exchange(block.words[kLeavingEvaluationsWord], 0);
+  if (leaving == 0) return;
+  for (RowQueue& queue : block.queues) queue.Remove(leaving);
 }
 
 auto EvaluationTable::AskingAs(
@@ -192,7 +211,6 @@ auto EvaluationTable::AskingAs(
 }
 
 auto EvaluationTable::LacksRoom() -> bool {
-  if (blocks_.empty()) return false;
   const std::size_t wanted = std::max(begun_.size(), std::size_t{1});
   if (HasVacant(wanted)) return false;
   for (const auto& block : blocks_) RemoveLeaving(*block);
@@ -214,7 +232,10 @@ auto EvaluationTable::StandingAs(std::uint64_t block, std::uint64_t row) const
       alike &= ~(left & (0 - left));
     }
   }
-  for (const std::uint64_t word : of.words) alike = AlikeIn(word, as, alike);
+  for (const std::uint64_t word :
+       of.words | std::views::drop(kBegunEvaluationsWord)) {
+    alike = AlikeIn(word, as, alike);
+  }
   for (const RowQueue& queue : of.queues) alike = queue.WaitingAs(as, alike);
   for (const auto& inner : inner_) alike = inner->AskingAs(block, as, alike);
   return alike;
@@ -225,8 +246,11 @@ void EvaluationTable::Share(
   RowBlock& of = *blocks_[block];
   const auto kept = static_cast<std::uint32_t>(std::countr_zero(into));
   const auto left = static_cast<std::uint32_t>(std::countr_zero(other));
-  of.evaluations.at(kept) += of.evaluations.at(left);
-  of.begun.at(kept) = std::max(of.begun.at(kept), of.begun.at(left));
+  of.SetEvaluations(kept, of.EvaluationsOf(kept) + of.EvaluationsOf(left));
+  if (!of.beginnings.empty()) {
+    of.beginnings[kept].tick =
+        std::max(of.beginnings[kept].tick, of.beginnings[left].tick);
+  }
   for (auto& askers : of.askers) {
     askers.at(kept) |= std::exchange(askers.at(left), 0);
   }
@@ -241,7 +265,7 @@ void EvaluationTable::Share(
     needs_[number] = Needs{};
   }
   for (const auto& inner : inner_) inner->Forget(block, other);
-  of.leaving |= other;
+  of.words[kLeavingEvaluationsWord] |= other;
 }
 
 void EvaluationTable::ShareRows(std::uint64_t number) {
@@ -311,8 +335,7 @@ auto EvaluationTable::TakeRow(std::uint64_t evaluations, std::uint64_t word)
   const auto row = static_cast<std::uint32_t>(std::countr_zero(block.Vacant()));
   block.words[kLiveEvaluationsWord] |= RowBit(row);
   block.words[word] |= RowBit(row);
-  block.evaluations.at(row) = evaluations;
-  block.begun.at(row) = now_;
+  block.SetEvaluations(row, evaluations);
   return EvaluationRowNumber(
       static_cast<std::uint64_t>(std::distance(blocks_.begin(), into)),
       RowBit(row));
@@ -327,15 +350,15 @@ auto EvaluationTable::BeginRow(std::uint64_t evaluations, std::uint64_t place)
 }
 
 void EvaluationTable::AddBegun(std::uint64_t row, std::uint64_t place) {
-  blocks_[row / kRows]->begun_as.at(static_cast<std::size_t>(row % kRows)) =
-      begun_.size();
+  std::vector<Beginning>& beginnings = blocks_[row / kRows]->beginnings;
+  beginnings.resize(kRows);
+  beginnings[row % kRows] = Beginning{.tick = now_, .order = begun_.size()};
   begun_.push_back(
       Begun{.row = row, .place = place, .around = {}, .went_on = false});
 }
 
 auto EvaluationTable::FindBegun(std::uint64_t row) const -> std::size_t {
-  const std::size_t at =
-      blocks_[row / kRows]->begun_as.at(static_cast<std::size_t>(row % kRows));
+  const std::size_t at = blocks_[row / kRows]->beginnings[row % kRows].order;
   return at < begun_.size() && begun_[at].row == row ? at : begun_.size();
 }
 
@@ -350,7 +373,6 @@ void EvaluationTable::BeginStanding(std::uint64_t word) {
     const std::uint64_t rows = std::exchange(block.words[word], 0);
     block.words[kBegunEvaluationsWord] |= rows;
     for (std::uint64_t left = rows; left != 0; left &= left - 1) {
-      block.begun.at(static_cast<std::size_t>(std::countr_zero(left))) = now_;
       AddBegun(EvaluationRowNumber(number, left), kBegunEvaluationsWord);
     }
   }
@@ -455,7 +477,7 @@ auto EvaluationTable::RunsFor::Add(const Part& part) -> bool {
 }
 
 auto EvaluationTable::BegunAt(std::uint64_t row) const -> std::uint64_t {
-  return blocks_[row / kRows]->begun.at(static_cast<std::size_t>(row % kRows));
+  return blocks_[row / kRows]->beginnings[row % kRows].tick;
 }
 
 void EvaluationTable::RunFor(
@@ -505,8 +527,7 @@ auto EvaluationTable::AttemptsYetToRun(std::uint64_t block, std::uint64_t row)
   for (const Part& part :
        runs_for.parts | std::views::drop(runs_for.answered)) {
     if (part.table->around_ != nullptr) continue;
-    attempts += part.table->blocks_[part.row / kRows]->evaluations.at(
-        static_cast<std::size_t>(part.row % kRows));
+    attempts += part.table->Evaluations(part.row / kRows, RowBit(part.row));
   }
   runs_for.answered = runs_for.parts.size();
   return attempts;
@@ -529,7 +550,7 @@ void EvaluationTable::LeaveAnswered() {
   ++tellings_;
   for (std::uint64_t number = 0; number < Blocks(); ++number) {
     const std::uint64_t answered = blocks_[number]->answered;
-    if (answered != 0) Settle(number, answered, 0);
+    if (answered != 0) Settle(number, answered);
   }
 }
 
@@ -548,7 +569,7 @@ void EvaluationTable::Forget(std::uint64_t asker, std::uint64_t rows) {
           evaluation < needs_.size() && !needs_[evaluation].needed_by.empty();
       if (!IsAskedFor(evaluation) && !needed) left_alone |= RowBit(row);
     }
-    if (left_alone != 0) Settle(number, left_alone, 0);
+    if (left_alone != 0) Settle(number, left_alone);
   }
 }
 
@@ -611,17 +632,21 @@ auto EvaluationTable::Remaining(
   });
 }
 
-auto EvaluationTable::Settle(
-    std::uint64_t block, std::uint64_t rows, std::uint64_t acting)
+auto EvaluationTable::Evaluations(std::uint64_t block, std::uint64_t rows) const
     -> std::uint64_t {
   const RowBlock& of = *blocks_[block];
-  std::uint64_t acts = 0;
-  for (std::uint64_t left = rows & acting; left != 0; left &= left - 1) {
-    acts += of.evaluations.at(static_cast<std::size_t>(std::countr_zero(left)));
+  const std::uint64_t shared = rows & of.words[kSharedEvaluationsWord];
+  auto evaluations = static_cast<std::uint64_t>(std::popcount(rows & ~shared));
+  for (std::uint64_t left = shared; left != 0; left &= left - 1) {
+    evaluations +=
+        of.EvaluationsOf(static_cast<std::uint32_t>(std::countr_zero(left)));
   }
+  return evaluations;
+}
+
+void EvaluationTable::Settle(std::uint64_t block, std::uint64_t rows) {
   RemoveRows(block, rows);
   LeaveUnwanted();
-  return acts;
 }
 
 void EvaluationTable::RemoveRows(std::uint64_t block, std::uint64_t rows) {
@@ -634,10 +659,12 @@ void EvaluationTable::RemoveRows(std::uint64_t block, std::uint64_t rows) {
     }
   }
   // A row is one evaluation's all through a tick, whose number tells it apart
-  // among those that began at it.
-  of.leaving |= of.words[kBegunEvaluationsWord] & rows;
+  // among those that began at it, and one with waits still queued is no other's
+  // until they are removed.
+  std::uint64_t taken = of.words[kBegunEvaluationsWord];
+  for (const RowQueue& queue : of.queues) taken |= queue.Waiting();
   for (std::uint64_t& word : of.words) word &= ~rows;
-  for (const RowQueue& queue : of.queues) of.leaving |= queue.Waiting() & rows;
+  of.words[kLeavingEvaluationsWord] |= taken & rows;
   of.answered &= ~rows;
   for (auto& askers : of.askers) {
     for (std::uint64_t left = rows; left != 0; left &= left - 1) {

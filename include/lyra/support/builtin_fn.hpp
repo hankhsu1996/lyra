@@ -329,21 +329,21 @@ enum class BuiltinFn : std::uint16_t {
   // and `Answer` has evaluations leave as the next tick comes.
   // `BeginTick` has a tick pass and an evaluation begin at it or not, and
   // answers how many blocks there are, as `Blocks` does; `Block` is where the
-  // words of one lie. `Stand` gives an evaluation that begins at a tick still
-  // to come a row standing in a word, and `BeginStanding` has those standing in
-  // one begin. `Wait`, `Release` and `Waiting` act on rows waiting in a queue
-  // for a number of ticks. `Withdraw` ends one part of what rows evaluate, all
-  // of which is in a run of words, one of queues and one of the tables inside.
-  // `Settle` frees rows and says how many evaluations of those named act on
-  // their answer. `Asked` answers which rows of a block those of one around ask
-  // for, `Remaining` the set of ticks the waits of a row in a queue can still
-  // be over at, and `Sets` where such sets are kept.
+  // words of one lie. `Stand` gives an evaluation that begins at this tick or
+  // at one still to come a row standing in a word, and `BeginStanding` has
+  // those standing in one begin. `Wait`, `Release` and `Waiting` act on rows
+  // waiting in a queue for a number of ticks. `Withdraw` ends one part of what
+  // rows evaluate, all of which is in a run of words, one of queues and one of
+  // the tables inside. `Settle` frees rows, and `Evaluations` answers how many
+  // evaluations rows stand for. `Asked` answers which rows of a block those of
+  // one around ask for, `Remaining` the set of ticks the waits of a row in a
+  // queue can still be over at, and `Sets` where such sets are kept.
   // `KeepValues` says the property's code keeps values of each evaluation, by
   // the number `EvaluationRowNumber` answers. That code then has evaluations
   // going on alike share a row: `LacksRoom` answers whether that is called for
-  // before the next tick, `StandingAs` which rows wait as a row does, `Share`
-  // has one row stand for another too, and `MakeRoom` makes what is lacking
-  // still.
+  // before another is given one, `StandingAs` which rows wait as a row does,
+  // `Share` has one row stand for another too, and `MakeRoom` makes what is
+  // lacking still.
   //
   // An evaluation can need others of its own table to hold or to fail. `Need`
   // has rows need the one an evaluation row names, `NeedFrom` the one begun at
@@ -391,6 +391,7 @@ enum class BuiltinFn : std::uint16_t {
   kEvaluationTableRelease,
   kEvaluationTableWaiting,
   kEvaluationTableWithdraw,
+  kEvaluationTableEvaluations,
   kEvaluationTableSettle,
   kEvaluationTableAsked,
   kEvaluationTableRemaining,

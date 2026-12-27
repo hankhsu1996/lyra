@@ -5,11 +5,17 @@
 namespace lyra::support {
 
 // The words opening every block of a table of evaluations, a bit a row: the
-// rows that hold an evaluation, and those that began to at this tick. The words
+// rows that hold an evaluation, those that hold none and that none takes yet
+// since waits of the last one are still queued, those whose evaluation stands
+// for several that go on alike, and those that began at this tick. The words
 // after them are the property's own.
+//
+// From the last of them on, the words say how an evaluation goes on.
 inline constexpr std::uint32_t kLiveEvaluationsWord = 0;
-inline constexpr std::uint32_t kBegunEvaluationsWord = 1;
-inline constexpr std::uint32_t kFixedEvaluationWords = 2;
+inline constexpr std::uint32_t kLeavingEvaluationsWord = 1;
+inline constexpr std::uint32_t kSharedEvaluationsWord = 2;
+inline constexpr std::uint32_t kBegunEvaluationsWord = 3;
+inline constexpr std::uint32_t kFixedEvaluationWords = 4;
 
 // How many evaluations a block holds, a bit of a machine word each. The number
 // of a row is that of its block times this, and its place in the block.

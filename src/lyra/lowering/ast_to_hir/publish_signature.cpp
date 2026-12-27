@@ -1124,6 +1124,9 @@ auto UnitLowerer::DeclarationStorage(const slang::ast::ValueSymbol& value)
   if (const auto binding = ReferenceBindingOf(value)) {
     return hir::PublishedStorage{hir::ReferenceStorage{.binding = *binding}};
   }
+  if (value.kind == slang::ast::SymbolKind::Parameter) {
+    return hir::PublishedStorage{hir::ConstantStorage{}};
+  }
   if (IsDrivenVariable(value)) {
     return hir::PublishedStorage{hir::DrivenVariableStorage{}};
   }

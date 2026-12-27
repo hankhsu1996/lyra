@@ -33,7 +33,9 @@ operands, a call being made on the sampled values of its arguments. A net is sam
 its default sampled value being its type's default (LRM 6.8, Table 6-7). Three things answer with
 their current value instead -- an automatic variable, an assertion local variable and a `const'`
 cast -- and the exceptions are stated on the variable or the cast, so an expression mixing them is
-composed over each part's own answer: `$past(b[i])` is the past `b` at the current `i`.
+composed over each part's own answer: `$past(b[i])` is the past `b` at the current `i`. A constant
+(LRM 6.20) has one value throughout, so its sampled value is that value and none is kept. The
+signature of the unit declaring it says a name is one, so a read from another unit asks nothing.
 
 **It is kept as a copy the next changing slot brings up to date.** Armed storage keeps, from the
 moment it is armed, a copy of its whole value and the time slot that copy answers for. The first
@@ -448,21 +450,30 @@ instance enters its declaration instantiated, the body with the actuals substitu
 call of a template enters its specialization; a recursive one enters again the instantiation it
 stands within.
 
-**The rows are runtime storage and the values the design's own.** The library's table knows which
-rows are taken, which wait in a queue since when, who asks for or needs whom, and which stand alike,
-and nothing of any Boolean or value. Of the operators it knows only what settles one evaluation by
-another's: whether a needed one is needed to hold or to fail, and which an abort ends. The values
-are cells of the assertion of the types the source declares, an element a row, which the property's
-code reads, sets and compares. Where a tick finds no room, rows that stand alike and have equal
-values are made one before a block is added, so what is kept follows how many evaluations are
-different and not how many began. Two that need others stand alike where they need the same, whoever
-needs them, and none is kept for an answer that follows from the rest of what is needed. That is
-read off what they need and not off the conditions they wait for, so evaluations of a recursion that
-wait for different ones and yet always come to the same are kept apart, one a tick while none is
-answered. Storage belongs to whatever replicates the statement, as its control does, and a row a
-settled attempt left is the next one's, so once as many have been in flight together as ever will
-be, an assertion allocates nothing at a tick. One whose evaluations need one another is the
-exception, since which do is found as a tick is answered.
+**An evaluation begins and ends as it moves, by its bits.** One begins in a row no bit of the block
+says is taken and, once answered, ends as its bit leaves every word, both by the property's own code
+on the words it already holds, so a tick of `a |=> b` calls the library to begin or end none. The
+library is asked for a row where the first block has none vacant or where an instance of a
+procedural assertion matures, how many evaluations rows stand for where a statement runs for each,
+and to end those disabled or killed. It begins and ends every evaluation itself only where tables
+stand inside, since those name the rows of the one around and have to be told.
+
+**The rows are runtime storage and the values the design's own.** The library's table holds the
+words, among them which rows are taken, and knows which rows wait in a queue since when, who asks
+for or needs whom, and which stand alike, and nothing of any Boolean or value. Of the operators it
+knows only what settles one evaluation by another's: whether a needed one is needed to hold or to
+fail, and which an abort ends. The values are cells of the assertion of the types the source
+declares, an element a row, which the property's code reads, sets and compares. Where an evaluation
+to begin finds no room, rows that stand alike and have equal values are made one before a block is
+added, so what is kept follows how many evaluations are different and not how many began. Two that
+need others stand alike where they need the same, whoever needs them, and none is kept for an answer
+that follows from the rest of what is needed. That is read off what they need and not off the
+conditions they wait for, so evaluations of a recursion that wait for different ones and yet always
+come to the same are kept apart, one a tick while none is answered. Storage belongs to whatever
+replicates the statement, as its control does, and a row a settled attempt left is the next one's,
+so once as many have been in flight together as ever will be, an assertion allocates nothing at a
+tick. One whose evaluations need one another is the exception, since which do is found as a tick is
+answered.
 
 A MIR node for a sequence, a property or an attempt fails `mir.md`'s mechanical translation. MIR
 gains two library types, the table and the sets of ticks two sequences that end together are

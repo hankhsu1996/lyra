@@ -108,8 +108,13 @@ class RowQueue {
 // The evaluations of one property that have no answer yet, side by side: 64 to
 // a block, one a row, so what the property's code does to one it does to all of
 // a block at once. A word of a block holds a bit a row, and which words there
-// are and what each says is the property's code's own, but for the first two.
+// are and what each says is the property's code's own, but for the first few.
 // What a row waits for by how often it comes stands in a queue instead.
+//
+// Where nothing but those words and queues tells of an evaluation, the
+// property's code begins and ends one by setting and clearing its bits, and
+// asks for a row here only where the first block has none vacant. The rest is
+// for tables with others inside, which name the rows of the one around.
 //
 // A part of the property one evaluation begins at several ticks is evaluated in
 // a table of its own, inside this one. The part is laid out as one place or
@@ -135,8 +140,9 @@ class EvaluationTable {
   auto operator=(EvaluationTable&&) -> EvaluationTable& = delete;
   ~EvaluationTable() = default;
 
-  // Every block has `words` words, the first two included, and `queues` queues,
-  // and `inner` tables stand inside this one.
+  // Every block has `words` words, the fixed ones included, and `queues`
+  // queues, and `inner` tables stand inside this one. There is a block from now
+  // on.
   void Install(std::uint64_t words, std::uint64_t queues, std::uint64_t inner);
 
   [[nodiscard]] auto Inner(std::uint64_t inner) -> EvaluationTable* {
@@ -170,9 +176,9 @@ class EvaluationTable {
   // alike begin at it, in one row, or none. Answers how many blocks there are.
   auto BeginTick(std::uint64_t evaluations) -> std::uint64_t;
 
-  // An evaluation that begins at a tick still to come has a row from now on and
-  // stands in the word `word`, which is of nothing else. Answers the number of
-  // the row.
+  // An evaluation has a row from now on and stands in the word `word`: that of
+  // those that begin at this tick, or one of nothing else for those that begin
+  // at a tick still to come. Answers the number of the row.
   auto Stand(std::uint64_t word) -> std::uint64_t;
 
   // Those standing in `word` begin at this tick, no longer standing in it.
@@ -339,35 +345,46 @@ class EvaluationTable {
     return &sets_;
   }
 
-  // The evaluations of `rows` leave, having their answer or ended without one.
-  // Answers how many of them were in the rows `acting`.
-  auto Settle(std::uint64_t block, std::uint64_t rows, std::uint64_t acting)
+  // How many evaluations `rows` of a block stand for.
+  [[nodiscard]] auto Evaluations(std::uint64_t block, std::uint64_t rows) const
       -> std::uint64_t;
+
+  // The evaluations of `rows` leave, having their answer or ended without one.
+  void Settle(std::uint64_t block, std::uint64_t rows);
 
  private:
   static constexpr std::uint32_t kRows = support::kEvaluationsOfABlock;
   static constexpr std::uint64_t kNever = ~std::uint64_t{0};
 
+  // When an evaluation began.
+  struct Beginning {
+    // The last one where several share the row.
+    std::uint64_t tick = 0;
+    // Which one in order it was then. One that did not begin at this tick can
+    // have the place of another that did.
+    std::size_t order = 0;
+  };
   struct RowBlock {
     std::vector<std::uint64_t> words;
     std::vector<RowQueue> queues;
-    // The rows whose evaluation has left with waits still in a queue, which
-    // none takes until those are removed.
-    std::uint64_t leaving = 0;
     // The rows that leave as the next tick comes.
     std::uint64_t answered = 0;
-    std::array<std::uint64_t, kRows> evaluations{};
-    // The tick each row began at, the last one where several share it.
-    std::array<std::uint64_t, kRows> begun{};
-    // Which one in order each row was the last time it began. One that did not
-    // begin at this tick can have the place of another that did.
-    std::array<std::size_t, kRows> begun_as{};
+    // How many each row marked as shared stands for, none until one is.
+    std::vector<std::uint64_t> evaluations;
+    // Of each row, none until one is begun here.
+    std::vector<Beginning> beginnings;
     // For each block of the table around, which of its rows ask for each row.
     std::vector<std::array<std::uint64_t, kRows>> askers;
 
     [[nodiscard]] auto Vacant() const -> std::uint64_t {
-      return ~(words[support::kLiveEvaluationsWord] | leaving);
+      return ~(
+          words[support::kLiveEvaluationsWord] |
+          words[support::kLeavingEvaluationsWord]);
     }
+    // How many evaluations the row at `row` stands for.
+    [[nodiscard]] auto EvaluationsOf(std::uint32_t row) const -> std::uint64_t;
+    // The row at `row` stands for `count` evaluations.
+    void SetEvaluations(std::uint32_t row, std::uint64_t count);
   };
 
   // The abort an evaluation stands under, whose condition decides that it
