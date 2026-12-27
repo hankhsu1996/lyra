@@ -361,6 +361,7 @@ auto FormatPublishedStorage(const PublishedStorage& storage) -> std::string {
   return std::visit(
       Overloaded{
           [](const VariableStorage&) { return std::string{}; },
+          [](const ConstantStorage&) { return std::string{" constant"}; },
           [](const DrivenVariableStorage&) { return std::string{" driven"}; },
           [](const NetStorage&) { return std::string{" net"}; },
           [](const ReferenceStorage& reference) {

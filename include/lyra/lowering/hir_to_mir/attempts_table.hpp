@@ -99,8 +99,7 @@ class AttemptsTable {
 
   // Has an instance that matures be an attempt yet to begin, `saved` holding
   // the values it saved, in the order the layout lists them.
-  void Mature(
-      const WalkFrame& frame, std::span<const mir::LocalId> saved) const;
+  void Mature(const WalkFrame& frame, std::span<const mir::LocalId> saved);
 
   // Takes every attempt through a step, `begins`, a machine word, being whether
   // any begin at it -- one, or the matured instances -- and `allowed` which
@@ -171,6 +170,9 @@ class AttemptsTable {
       mir::Builder block, std::span<const mir::ExprId> words) const
       -> mir::ExprId;
   [[nodiscard]] auto IsAny(mir::Builder block, mir::ExprId word) const
+      -> mir::ExprId;
+  // The first of `rows` alone, or nobody where there are none.
+  [[nodiscard]] auto LowestOf(mir::Builder block, mir::LocalId rows) const
       -> mir::ExprId;
   // The union of `words`, absent where there are none.
   [[nodiscard]] auto DeclareUnion(
@@ -299,6 +301,18 @@ class AttemptsTable {
   // The rows of the block being written that began at this tick.
   [[nodiscard]] auto DeclareBegun(const WalkFrame& frame) const -> mir::LocalId;
 
+  // Has the attempts that begin at this step, where `begins` says some do, each
+  // stand in a row as one that does. Declares how many blocks there are then.
+  [[nodiscard]] auto BeginAttempts(const WalkFrame& frame, mir::LocalId begins)
+      -> mir::LocalId;
+  // The same of the one attempt of a tick, by the words of the first block. The
+  // library finds it a row only where that block has none vacant.
+  void BeginInVacantRow(const WalkFrame& frame);
+  // Has the library find an attempt a row, standing in `word`, once those that
+  // go on alike share one where it lacks room. Answers the row's number.
+  [[nodiscard]] auto StandAttempt(const WalkFrame& frame, KeptWordId word)
+      -> mir::ExprId;
+
   // Takes the attempts of the block being written through a step, as `Step`
   // does.
   auto TakeAttempts(
@@ -367,10 +381,12 @@ class AttemptsTable {
       const WalkFrame& frame, LaidTableId id, mir::LocalId count,
       const WritesAnswers& answers) -> diag::Result<void>;
 
-  // Has the evaluations that go on alike share a row, in `id` and every table
-  // inside it that lacks room for the ones to begin. Those of a table with
-  // values do where each value still read is the same of both.
+  // Has the evaluations of `id` that go on alike share a row, where it lacks
+  // room for the ones to begin. Those of a table with values do where each
+  // value still read is the same of both.
   void ShareWhereAlike(const WalkFrame& frame, LaidTableId id);
+  // The same of every table inside `id`.
+  void ShareInside(const WalkFrame& frame, LaidTableId id);
   void ShareAlikeInBlock(
       const WalkFrame& frame, std::span<const KeptValueId> values);
 
@@ -798,25 +814,31 @@ class AttemptsTable {
       const WalkFrame& frame, const KeptRegion& part, mir::LocalId rows) const;
 
   // Lets the answered attempts of a block go, running the statement of each
-  // allowed one, and those of them that came to `outcome`.
+  // allowed one.
   [[nodiscard]] auto Settle(
       const WalkFrame& frame, const Answers& answers,
       const WritesOutcome& run) const -> diag::Result<void>;
-  [[nodiscard]] auto SettleAs(
+  // Runs the statement of each allowed attempt of `rows`, which came to
+  // `outcome`.
+  [[nodiscard]] auto RunOutcome(
       const WalkFrame& frame, Rows rows, std::uint64_t outcome,
       const WritesOutcome& run) const -> diag::Result<void>;
-  // The same of `rows` where the statement is run for those `acting`, with the
-  // values the variables have.
-  [[nodiscard]] auto SettleActing(
-      const WalkFrame& frame, mir::LocalId rows, mir::LocalId acting,
-      std::uint64_t outcome, const WritesOutcome& run) const
-      -> diag::Result<void>;
-  // `rows` of the block being written leave the table with no answer.
+  // Runs it for each attempt of `acting`, with the values the variables have.
+  [[nodiscard]] auto RunOutcomeForEach(
+      const WalkFrame& frame, mir::LocalId acting, std::uint64_t outcome,
+      const WritesOutcome& run) const -> diag::Result<void>;
+  // Whether tables stand inside the attempts', which name its rows. The library
+  // then begins and ends an attempt, having those to tell. Otherwise nothing
+  // but the words and the queues of its block tells of one, so the code written
+  // does.
+  [[nodiscard]] auto HasTablesInside() const -> bool;
+  // `rows` of the block being written, of the attempts, leave the table.
   void EndRows(const WalkFrame& frame, mir::ExprId rows) const;
-  // The same of `rows` with one. Declares how many attempts are in `acting`.
+  // The same of those that have their answer at this step.
+  void EndAnswered(const WalkFrame& frame, const Answers& answers) const;
+  // Declares how many attempts are in `acting`.
   [[nodiscard]] auto DeclareCountOf(
-      const WalkFrame& frame, mir::LocalId rows, mir::LocalId acting) const
-      -> mir::LocalId;
+      const WalkFrame& frame, mir::LocalId acting) const -> mir::LocalId;
   // The attempts of the block being written that have begun, or do at this step
   // where `begins` has the matured instances begin at it.
   [[nodiscard]] auto DeclareStarted(

@@ -60,8 +60,17 @@ auto BeginApart(EvaluationTable& table, int ticks) -> std::uint64_t {
 
 void EndAll(EvaluationTable& table) {
   for (std::uint64_t block = 0; block < table.Blocks(); ++block) {
-    table.Settle(block, WordsOf(table, block)[kLive], 0);
+    table.Settle(block, WordsOf(table, block)[kLive]);
   }
+}
+
+// How many evaluations leave as `rows` of a block do.
+auto SettleCounted(
+    EvaluationTable& table, std::uint64_t block, std::uint64_t rows)
+    -> std::uint64_t {
+  const std::uint64_t evaluations = table.Evaluations(block, rows);
+  table.Settle(block, rows);
+  return evaluations;
 }
 
 // Those standing for a tick to come are none that begin until told to, however
@@ -110,7 +119,7 @@ TEST(EvaluationTable, OnesThatStandAlikeShareARow) {
   std::uint64_t begun = 0;
   for (std::uint64_t block = 0; block < table.Blocks(); ++block) {
     const std::uint64_t rows = WordsOf(table, block, 1)[kBegins];
-    begun += table.Settle(block, rows, rows);
+    begun += SettleCounted(table, block, rows);
   }
   EXPECT_EQ(begun, 1000U);
 }
@@ -148,7 +157,7 @@ TEST(EvaluationTable, EvaluationsStandingAlikeShareARowAndAreEachCounted) {
   std::uint64_t settled = 0;
   for (std::uint64_t block = 0; block < blocks; ++block) {
     const std::uint64_t all = WordsOf(table, block)[kLive];
-    settled += table.Settle(block, all, all);
+    settled += SettleCounted(table, block, all);
   }
   EXPECT_EQ(settled, 1000U);
   EXPECT_EQ(LiveRows(table, blocks), 0);
@@ -186,8 +195,8 @@ TEST(EvaluationTable, RowsWithValuesShareOnlyWhereToldTo) {
   const std::uint64_t blocks = begin_alike();
   EXPECT_EQ(blocks, 1U);
   EXPECT_EQ(LiveRows(table, blocks), 45);
-  EXPECT_EQ(table.Settle(0, 0b1, 0b1), 21U);
-  EXPECT_EQ(table.Settle(0, 0b10, 0b10), 1U);
+  EXPECT_EQ(SettleCounted(table, 0, 0b1), 21U);
+  EXPECT_EQ(SettleCounted(table, 0, 0b10), 1U);
 }
 
 TEST(EvaluationTable, RowsWithValuesThatStayApartAreGivenMoreRoom) {
@@ -207,12 +216,22 @@ TEST(EvaluationTable, RowsAreNumberedThroughEveryBlock) {
   EXPECT_EQ(lyra::runtime::EvaluationRowNumber(2, 0b10), 129U);
 }
 
-TEST(EvaluationTable, SettlingCountsOnlyTheRowsThatAct) {
+// A row that stood for several stands for one once it is another's.
+TEST(EvaluationTable, ARowTakenAgainStandsForOne) {
   EvaluationTable table;
-  table.Install(kOwn, 1, 0);
-  BeginApart(table, 5);
-  EXPECT_EQ(table.Settle(0, 0b11111, 0b00110), 2U);
+  table.Install(kOwn, 0, 0);
+  table.BeginTick(1);
+  table.Stand(kBegins);
+  table.Share(0, 0b01, 0b10);
+  EXPECT_EQ(table.Evaluations(0, 0b01), 2U);
+  table.BeginTick(1);
+  EXPECT_EQ(table.Evaluations(0, 0b101), 3U);
+  table.Settle(0, 0b101);
   EXPECT_EQ(WordsOf(table, 0)[kLive], 0U);
+  table.BeginTick(1);
+  table.BeginTick(1);
+  EXPECT_EQ(WordsOf(table, 0)[kLive] & 0b01, 0b01U);
+  EXPECT_EQ(table.Evaluations(0, WordsOf(table, 0)[kLive]), 2U);
 }
 
 TEST(EvaluationTable, OnesThatEndLeaveNothingForAnEvaluationToMeet) {
@@ -238,7 +257,7 @@ TEST(EvaluationTable, OneThatHasSeenItOnceIsNotHeldBackByOneThatLeft) {
   table.BeginTick(1);
   const std::uint64_t left = WordsOf(table, 0)[kBegins];
   table.Wait(0, 0, left, 0);
-  table.Settle(0, left, 0);
+  table.Settle(0, left);
   EXPECT_EQ(table.Waiting(0, 0), 0U);
   table.BeginTick(1);
   const std::uint64_t begun = WordsOf(table, 0)[kBegins];
@@ -478,7 +497,7 @@ TEST(EvaluationTable, AnEvaluationNothingAsksAnyMoreLeavesWithAllItAsks) {
   inner.Forget(0, 0b01);
   EXPECT_EQ(LiveRows(inner, 1), 1);
   EXPECT_EQ(LiveRows(innermost, 1), 1);
-  table.Settle(0, 0b10, 0);
+  table.Settle(0, 0b10);
   EXPECT_EQ(LiveRows(inner, 1), 0);
   EXPECT_EQ(LiveRows(innermost, 1), 0);
 }
@@ -525,7 +544,7 @@ TEST(EvaluationTable, EvaluationsShareARowOnlyWhereTheyAskTheSame) {
   for (std::uint64_t block = 0; block < blocks; ++block) {
     const std::uint64_t all = WordsOf(table, block)[kLive];
     EXPECT_EQ(inner.Askers(block, kBegins), all);
-    evaluations += table.Settle(block, all, all);
+    evaluations += SettleCounted(table, block, all);
   }
   EXPECT_EQ(evaluations, 1000U);
   EXPECT_EQ(LiveRows(inner, inner.Blocks()), 0);
@@ -749,7 +768,7 @@ TEST(EvaluationTable, OnesThatNeedTheNextToHoldComeToStandAlike) {
   std::uint64_t settled = 0;
   for (std::uint64_t block = 0; block < blocks; ++block) {
     const std::uint64_t failed = inner.Askers(block, kFails);
-    settled += table.Settle(block, failed, failed);
+    settled += SettleCounted(table, block, failed);
   }
   EXPECT_EQ(settled, 2000U);
 }
@@ -817,7 +836,7 @@ TEST(EvaluationTable, OnesThatWaitOnTheNextComeToStandAlike) {
   std::uint64_t settled = 0;
   for (std::uint64_t block = 0; block < blocks; ++block) {
     const std::uint64_t failed = inner.Askers(block, kFails);
-    settled += table.Settle(block, failed, failed);
+    settled += SettleCounted(table, block, failed);
   }
   EXPECT_EQ(settled, 2000U);
 }
@@ -883,7 +902,7 @@ TEST(EvaluationTable, OnesThatAreNeededComeToStandAlike) {
   std::uint64_t settled = 0;
   for (std::uint64_t block = 0; block < blocks; ++block) {
     const std::uint64_t held = inner.Askers(block, kHolds);
-    settled += table.Settle(block, held, held);
+    settled += SettleCounted(table, block, held);
   }
   EXPECT_EQ(settled, 2000U);
 }
@@ -944,7 +963,7 @@ TEST(EvaluationTable, WhatFollowsFromTheRestIsNotNeeded) {
   std::uint64_t settled = 0;
   for (std::uint64_t block = 0; block < blocks; ++block) {
     const std::uint64_t failed = inner.Askers(block, kFails);
-    settled += table.Settle(block, failed, failed);
+    settled += SettleCounted(table, block, failed);
   }
   EXPECT_EQ(settled, 300U);
 }
@@ -1106,7 +1125,7 @@ TEST(EvaluationTable, AnswersAsEvaluationsKeptOneByOneWould) {
           live.erase(name);
           ++count;
         });
-        ASSERT_EQ(table.Settle(block, settled, settled), count);
+        ASSERT_EQ(SettleCounted(table, block, settled), count);
       }
     }
   }

@@ -12,7 +12,9 @@
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/conversion.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/published_member.hpp"
 #include "lyra/hir/reads_storage_only.hpp"
+#include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
@@ -218,12 +220,42 @@ auto LowerHirStaticMemberAccessExprPath(
       .descent = {}};
 }
 
+// Whether `expr` names a constant a scope holds (LRM 6.20), by a route or
+// through a virtual interface.
+template <ExprLowerer L>
+auto NamesConstant(const L& lowerer, const hir::Expr& expr) -> bool {
+  if (const auto* primary = std::get_if<hir::PrimaryExpr>(&expr.data)) {
+    const auto* routed = std::get_if<hir::RoutedValueRef>(&primary->data);
+    return routed != nullptr &&
+           std::holds_alternative<hir::ConstantStorage>(
+               hir::CellOf(lowerer.EnclosingScopeLowerer()
+                               .HirScope()
+                               .routes.values.Get(routed->id)
+                               .leaf)
+                   .storage);
+  }
+  if (const auto* access =
+          std::get_if<hir::InterfaceMemberAccessExpr>(&expr.data)) {
+    const auto* member =
+        std::get_if<hir::PublishedMemberId>(&access->component);
+    return member != nullptr &&
+           std::holds_alternative<hir::ConstantStorage>(
+               lowerer.Owner()
+                   .Hir()
+                   .scope_classes.Signature(access->scope_class)
+                   .members.Get(*member)
+                   .storage);
+  }
+  return false;
+}
+
 // Whether `expr`, read as of the Preponed region, answers with a value its
 // storage kept. A variable a body declares is automatic -- a `ref` formal among
 // them -- and keeps none, its sampled value being its current one (LRM
-// 16.5.1).
-auto KeepsSampledValue(const hir::Expr& expr) -> bool {
-  return !ProceduralVarRead(expr).has_value();
+// 16.5.1). A constant has one value throughout (LRM 6.20).
+template <ExprLowerer L>
+auto KeepsSampledValue(const L& lowerer, const hir::Expr& expr) -> bool {
+  return !ProceduralVarRead(expr).has_value() && !NamesConstant(lowerer, expr);
 }
 
 // A read of storage whose sampled value Lyra does not yet keep.
@@ -543,7 +575,7 @@ auto LowerAsPlaceAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
       },
       expr.data);
   if (!raw_or) return raw_or;
-  const bool keeps_sampled_value = KeepsSampledValue(expr);
+  const bool keeps_sampled_value = KeepsSampledValue(lowerer, expr);
   // A read answering with the Preponed value is what makes its storage one the
   // scope samples, so the two are decided here together.
   if (frame.reads_as_of == ReadsAsOf::kPreponed && keeps_sampled_value &&

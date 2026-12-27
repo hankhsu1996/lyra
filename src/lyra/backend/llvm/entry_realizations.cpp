@@ -1685,6 +1685,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kEvaluationTableRelease:
     case support::BuiltinFn::kEvaluationTableWaiting:
     case support::BuiltinFn::kEvaluationTableWithdraw:
+    case support::BuiltinFn::kEvaluationTableEvaluations:
     case support::BuiltinFn::kEvaluationTableSettle:
     case support::BuiltinFn::kEvaluationTableAsked:
     case support::BuiltinFn::kEvaluationTableRemaining:

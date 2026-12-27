@@ -11,7 +11,7 @@
 // @each-adds: mir.captures 5, lir.captures 5,
 // @each-adds: mir.types 6, lir.types 5,
 // @each-adds: mir.constants 1, lir.constants 1, mir.static data 14,
-// @each-adds: mir.statements 355,
+// @each-adds: mir.statements 348,
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked,
 // @each-adds: llvm.backward branches 17 along llvm

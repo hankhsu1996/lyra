@@ -3,11 +3,16 @@
 // so it stands in an assertion, and in a sampled value function's arguments, as
 // itself. This reads each kind of constant a design writes -- an enumeration
 // name, a member of a structure-typed localparam, a package's localparam, a
-// parameter each instance is handed its own value of, and a loop generate's
-// index -- and counts what each assertion answered at every tick.
+// parameter each instance is handed its own value of, a loop generate's index,
+// and an interface's reached through a virtual interface -- and counts what each
+// assertion answered at every tick.
 package limits;
   localparam int kTicksBack = 2;
 endpackage
+
+interface Bus #(parameter int W = 1);
+  localparam int kNext = W + 1;
+endinterface
 
 module Sub #(parameter int W = 1) (input logic clk);
   int passes = 0;
@@ -34,6 +39,10 @@ module Top;
   int past_fails = 0;
   int lane_passes[2] = '{0, 0};
   int lane_fails[2] = '{0, 0};
+  int named_passes = 0;
+  int named_fails = 0;
+  int reached_passes = 0;
+  int reached_fails = 0;
 
   always #5 clk = ~clk;
   always @(posedge clk) n <= n + kStep;
@@ -58,6 +67,21 @@ module Top;
     else lane_fails[i]++;
   end
 
+  // Named from outside the scope each is declared in.
+  assert property (@(posedge clk)
+      lane[1].i == 1 && given_four.W == 4 && $sampled(lane[0].i) == 0 &&
+      $past(given_three.W) == 3 && n >= 0)
+    named_passes++;
+  else named_fails++;
+
+  // Reached through a virtual interface (LRM 25.9).
+  Bus #(.W(5)) bus ();
+  virtual Bus #(.W(5)) reached = bus;
+  assert property (@(posedge clk)
+      $sampled(reached.W) == 5 && reached.kNext == 6 && n >= 0)
+    reached_passes++;
+  else reached_fails++;
+
   initial #100 $finish;
 
   final begin
@@ -80,6 +104,12 @@ module Top;
     if (lane_passes[1] !== 10 || lane_fails[1] !== 0)
       $fatal(1, "lane 1 passed %0d and failed %0d, expected 10 and 0",
              lane_passes[1], lane_fails[1]);
+    if (named_passes !== 10 || named_fails !== 0)
+      $fatal(1, "constants of other scopes passed %0d and failed %0d, expected 10 and 0",
+             named_passes, named_fails);
+    if (reached_passes !== 10 || reached_fails !== 0)
+      $fatal(1, "constants through a virtual interface passed %0d and failed %0d, expected 10 and 0",
+             reached_passes, reached_fails);
     $display("All checks passed");
   end
 endmodule

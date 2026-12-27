@@ -53,7 +53,7 @@ runs:
         # Point the unsuffixed names at this release, so a caller that shells
         # out to `clang` reaches the version installed above rather than
         # whatever the runner image shipped.
-        for tool in clang clang++ lli clang-tidy run-clang-tidy clang-format; do
+        for tool in clang clang++ lli clang-tidy run-clang-tidy; do
           if [[ -x "/usr/bin/${tool}-${LLVM_VERSION}" ]]; then
             sudo update-alternatives --install \
               "/usr/bin/${tool}" "${tool}" "/usr/bin/${tool}-${LLVM_VERSION}" 100
@@ -79,12 +79,10 @@ runs:
         set -euo pipefail
 
         status=0
-        for tool in clang clang++ lli clang-tidy clang-format; do
+        for tool in clang clang++ lli clang-tidy; do
           # Only the names this job installed a release binary for. A runner
           # image ships older LLVM tools at unsuffixed paths, and one this job
-          # never asked for is not its problem: `cpp-style` requests
-          # clang-format and must not fail over a stale clang-tidy it will
-          # never invoke.
+          # never asked for is not its problem.
           [[ -x "/usr/bin/${tool}-${LLVM_VERSION}" ]] || continue
           command -v "${tool}" >/dev/null 2>&1 || continue
           out=$("${tool}" --version 2>&1 || true)

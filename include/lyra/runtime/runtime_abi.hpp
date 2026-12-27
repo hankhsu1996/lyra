@@ -1831,9 +1831,11 @@ void lyra_rt_evaluation_table_withdraw(
     std::uint64_t first_word, std::uint64_t end_word, std::uint64_t first_queue,
     std::uint64_t end_queue, std::uint64_t first_inner,
     std::uint64_t end_inner);
-auto lyra_rt_evaluation_table_settle(
-    void* table, std::uint64_t block, std::uint64_t rows, std::uint64_t acting)
+auto lyra_rt_evaluation_table_evaluations(
+    const void* table, std::uint64_t block, std::uint64_t rows)
     -> std::uint64_t;
+void lyra_rt_evaluation_table_settle(
+    void* table, std::uint64_t block, std::uint64_t rows);
 auto lyra_rt_evaluation_table_asked(
     const void* table, std::uint64_t asker, std::uint64_t rows,
     std::uint64_t block) -> std::uint64_t;

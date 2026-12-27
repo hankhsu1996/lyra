@@ -10,16 +10,16 @@ jobs:
   format:
     name: clang-format
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
-      - name: Setup Clang
-        uses: ./.github/actions/setup-clang
-        with:
-          tools: clang-format
+      # The one program this job runs, from a package that holds it alone.
+      - name: Install clang-format
+        run: pipx install clang-format==20.1.8
 
       - name: Check formatting
         run: |
@@ -28,6 +28,7 @@ jobs:
   policy:
     name: Check C++ style policy
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@v6

@@ -725,8 +725,8 @@ extra tools it wants:
 ```
 
 The action also points the unsuffixed names at that release, and every call site uses them: a job
-runs `clang-format` or `run-clang-tidy`, never a version-suffixed binary. So the release is written
-once, inside the action, and a bump is one edit with nothing else to keep in step.
+runs `clang` or `run-clang-tidy`, never a version-suffixed binary. So the release is written once,
+inside the action, and a bump is one edit with nothing else to keep in step.
 
 Pointing a name at a release and that name resolving there are different facts, and the action
 verifies the second one before any job proceeds. It has to: `update-alternatives` governs `/usr/bin`

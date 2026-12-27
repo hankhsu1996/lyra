@@ -940,6 +940,8 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_evaluation_table_release", &lyra_rt_evaluation_table_release);
   add("lyra_rt_evaluation_table_waiting", &lyra_rt_evaluation_table_waiting);
   add("lyra_rt_evaluation_table_withdraw", &lyra_rt_evaluation_table_withdraw);
+  add("lyra_rt_evaluation_table_evaluations",
+      &lyra_rt_evaluation_table_evaluations);
   add("lyra_rt_evaluation_table_settle", &lyra_rt_evaluation_table_settle);
   add("lyra_rt_evaluation_table_asked", &lyra_rt_evaluation_table_asked);
   add("lyra_rt_evaluation_table_remaining",

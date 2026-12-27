@@ -470,6 +470,11 @@ auto UnitLowerer::MemberCellType(
           [&](const hir::VariableStorage&) {
             return mir::ObservableCellOf(unit_.types, value_type);
           },
+          // The storage a variable takes, over-provisioned only by what
+          // nothing ever waits on.
+          [&](const hir::ConstantStorage&) {
+            return mir::ObservableCellOf(unit_.types, value_type);
+          },
           // A net whose net type resolves its drivers resolves them by
           // position; any other is a net with no resolution function, which
           // its one driver gives whole (LRM 6.6.7).
