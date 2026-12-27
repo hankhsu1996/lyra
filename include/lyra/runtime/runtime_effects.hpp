@@ -169,8 +169,9 @@ class RuntimeEffects {
   // changed as they wait for, whether that was an event for it, and runs
   // nothing woken. `accumulated` says whether the open interval accumulated the
   // write, which a per-interval observer is then told of only by the interval's
-  // net change when it ends. Asked only inside the extent of telling an
-  // occurrence, which the caller holds for every part it tells.
+  // net change when it ends. Asked inside the extent of telling an occurrence,
+  // which the caller holds for every part it tells, or of waits that being
+  // reached alone puts in a queue, which runs nothing.
   void TellChange(IntrusiveHList<WaitMembership>& enrolled, bool accumulated);
 
   // Tells the waits on `enrolled` the net change an interval left

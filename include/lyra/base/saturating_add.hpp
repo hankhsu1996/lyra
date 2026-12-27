@@ -12,15 +12,12 @@ namespace lyra::base {
 // stands for every position beyond.
 [[nodiscard]] constexpr auto SaturatingAdd(std::int64_t a, std::int64_t b)
     -> std::int64_t {
-  constexpr std::int64_t kMax = std::numeric_limits<std::int64_t>::max();
-  constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min();
-  if (b > 0 && a > kMax - b) {
-    return kMax;
+  std::int64_t sum = 0;
+  if (__builtin_add_overflow(a, b, &sum)) {
+    return b > 0 ? std::numeric_limits<std::int64_t>::max()
+                 : std::numeric_limits<std::int64_t>::min();
   }
-  if (b < 0 && a < kMin - b) {
-    return kMin;
-  }
-  return a + b;
+  return sum;
 }
 
 }  // namespace lyra::base
