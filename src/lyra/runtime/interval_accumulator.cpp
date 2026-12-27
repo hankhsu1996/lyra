@@ -22,7 +22,7 @@ PartOriginal::~PartOriginal() = default;
 
 void ReleaseToEffectStorage::operator()(PartOriginal* original) const noexcept {
   std::destroy_at(original);
-  storage->Release(original, bytes, alignment);
+  storage->Release(original, size_class, alignment);
 }
 
 void BitsOriginal::Words::Insert(

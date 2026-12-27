@@ -1,9 +1,14 @@
 #include "lyra/runtime/deferred_effects.hpp"
 
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <memory>
+#include <new>
+#include <ranges>
 #include <utility>
 #include <vector>
 
@@ -247,6 +252,65 @@ TEST(DeferredEffectsTest, MakesTheNextEffectWhereAnEndedOneLay) {
   EXPECT_EQ(again, made);
   RunAll(second);
   EXPECT_EQ(*log, (Log{1, 2}));
+  EXPECT_EQ(log.use_count(), 1);
+}
+
+// A closure of a chosen size and alignment, which checks its bytes as it runs.
+template <std::size_t kBytes, std::size_t kAlignment>
+class ProgramEffectOf final
+    : public ClosureBase<ProgramEffectOf<kBytes, kAlignment>> {
+ public:
+  ProgramEffectOf(std::shared_ptr<Log> log, int id)
+      : log_(std::move(log)), id_(id) {
+    values_.fill(static_cast<unsigned char>(id));
+  }
+
+  // Logs its id where every byte it was made with still stands.
+  void operator()() {
+    const bool intact =
+        std::ranges::all_of(values_, [this](unsigned char value) {
+          return value == static_cast<unsigned char>(id_);
+        });
+    log_->push_back(intact ? id_ : -1);
+  }
+
+ private:
+  std::shared_ptr<Log> log_;
+  int id_;
+  alignas(kAlignment) std::array<unsigned char, kBytes> values_{};
+};
+
+template <std::size_t kBytes, std::size_t kAlignment>
+void KeepProgramEffectOf(
+    DeferredEffects& effects, const std::shared_ptr<Log>& log, int id) {
+  using Effect = ProgramEffectOf<kBytes, kAlignment>;
+  void* const made = operator new(
+      sizeof(Effect), std::align_val_t{alignof(Effect)}, &effects);
+  EXPECT_EQ(std::bit_cast<std::uintptr_t>(made) % alignof(Effect), 0U);
+  effects.Commit(std::construct_at(static_cast<Effect*>(made), log, id));
+}
+
+// An effect of any size and alignment is made at its alignment and keeps its
+// bytes to itself while others are pending, in bytes earlier effects gave back
+// as in new ones.
+TEST(DeferredEffectsTest, KeepsAnEffectOfAnySizeAndAlignment) {
+  auto log = std::make_shared<Log>();
+  EffectStorage storage;
+  DeferredEffects effects(storage);
+  constexpr int kRounds = 3;
+  constexpr int kEach = 20;
+  int id = 0;
+  for (int round = 0; round < kRounds; ++round) {
+    for (int each = 0; each < kEach; ++each) {
+      KeepProgramEffectOf<1, 16>(effects, log, id++);
+      KeepProgramEffectOf<40, 64>(effects, log, id++);
+      KeepProgramEffectOf<900, 16>(effects, log, id++);
+      KeepProgramEffectOf<4000, 16>(effects, log, id++);
+      KeepProgramEffectOf<4000, 128>(effects, log, id++);
+    }
+    RunAll(effects);
+  }
+  EXPECT_TRUE(std::ranges::equal(*log, std::views::iota(0, id)));
   EXPECT_EQ(log.use_count(), 1);
 }
 

@@ -404,7 +404,7 @@ enum class RunnerKind : std::uint8_t {
 //
 // The kinds are fixed, and one stands for every static process, so it states
 // which it is in a byte rather than through a table of functions, as an LLVM
-// value states its subclass; each entry below is a switch over that byte.
+// value states its subclass, and each entry below is answered by that byte.
 class Runner {
  public:
   Runner(const Runner&) = delete;

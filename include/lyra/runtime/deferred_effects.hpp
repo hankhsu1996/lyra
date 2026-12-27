@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <new>
 #include <type_traits>
@@ -11,6 +12,7 @@
 #include "lyra/runtime/closure.hpp"
 #include "lyra/runtime/effect_storage.hpp"
 #include "lyra/runtime/running_state.hpp"
+#include "lyra/support/callable_bounds.hpp"
 
 namespace lyra::runtime {
 
@@ -34,22 +36,57 @@ class LibraryEffect final : public ClosureBase<LibraryEffect<Effect>> {
 
 // One effect's place in the order of the effects holding it, the procedure
 // that made it, which a report the effect makes names, since no process is
-// running then (LRM 20.10), and how many bytes the run's effect storage handed
-// out for it at which alignment, so they go back as they came: an allocation by
-// placement new is told the alignment every object of its size may need, not
-// the one its type has, so the bytes, not the effect's type, say how they were
-// handed out. The place lies right in front of the effect, in the same bytes,
-// so the effect's address alone finds its place, as the place's alone finds the
-// effect.
+// running then (LRM 20.10), and the size class and the alignment of the bytes
+// the run's effect storage handed out for it, so they go back as they came: an
+// allocation by placement new is told the alignment every object of its size
+// may need, not the one its type has, so the place, not the effect's type, says
+// how they were handed out. The place lies right in front of the effect, in the
+// same bytes, so the effect's address alone finds its place, as the place's
+// alone finds the effect.
 struct EffectPlace {
   EffectPlace* next;
   ProcedureRef made_by;
-  std::uint32_t bytes;
+  EffectStorage::SizeClass size_class;
   std::uint32_t alignment;
 };
 // Every pending effect holds one, so its size is fixed here, and growing it is
 // a decision of its own.
 static_assert(sizeof(EffectPlace) == 24);
+
+// The storage right behind `place`, which is what the place's allocation handed
+// out for an effect to be made in.
+inline auto MadeBehind(EffectPlace* place) -> void* {
+  return std::next(place);
+}
+
+// The effect made behind `place`. Every effect is a closure, which opens with
+// the part this library keeps.
+inline auto EffectAt(EffectPlace* place) -> ClosureValue* {
+  return static_cast<ClosureValue*>(MadeBehind(place));
+}
+
+// How many bytes lie in front of an effect's place, so that the effect right
+// behind it starts at a multiple of `alignment`: the place's size negated,
+// modulo the alignment. An alignment is a power of two ([basic.align]) and a
+// negated size is the complement of one less, so that is one mask, which
+// giving back the bytes of each effect run asks for.
+constexpr auto PaddingBeforePlace(std::size_t alignment) -> std::size_t {
+  return (alignment - 1) & ~(sizeof(EffectPlace) - 1);
+}
+
+// How far past the start of its bytes an effect handed out at `alignment`
+// begins: the first multiple of that alignment past a whole place, which lies
+// right in front of it.
+constexpr auto EffectOffset(std::size_t alignment) -> std::size_t {
+  return PaddingBeforePlace(alignment) + sizeof(EffectPlace);
+}
+
+// Where the bytes holding `place` and its effect begin.
+inline auto StartOf(EffectPlace* place) -> void* {
+  return std::prev(
+      static_cast<std::byte*>(MadeBehind(place)),
+      static_cast<std::ptrdiff_t>(EffectOffset(place->alignment)));
+}
 
 // Effects of one turn, in the order they were kept: from `first` through
 // `last`, or none where `first` is null.
@@ -79,9 +116,21 @@ class OwnedEffect {
       : place_(std::exchange(other.place_, nullptr)), storage_(other.storage_) {
   }
   auto operator=(OwnedEffect&&) -> OwnedEffect& = delete;
-  ~OwnedEffect();
+  ~OwnedEffect() {
+    if (place_ == nullptr) {
+      return;
+    }
+    void* const start = detail::StartOf(place_);
+    const EffectStorage::SizeClass size_class = place_->size_class;
+    const std::size_t alignment = place_->alignment;
+    detail::EffectAt(place_)->End();
+    storage_->Release(start, size_class, alignment);
+  }
 
-  void Call() const;
+  void Call() const {
+    ClosureValue* const effect = detail::EffectAt(place_);
+    detail::VTableAt<support::EffectSignature>(*effect).call(effect);
+  }
 
  private:
   friend class DeferredEffects;
@@ -223,7 +272,18 @@ class DeferredEffects {
 
   // The first effect of the latest run, taken off it, or none where none is
   // held at all.
-  auto PopFront() noexcept -> detail::EffectPlace*;
+  auto PopFront() noexcept -> detail::EffectPlace* {
+    detail::EffectPlace* const place = latest_.first;
+    if (place == nullptr) {
+      return nullptr;
+    }
+    latest_.first = place->next;
+    if (latest_.first == nullptr && !earlier_.empty()) [[unlikely]] {
+      latest_ = earlier_.back();
+      earlier_.pop_back();
+    }
+    return place;
+  }
 
   // Makes one run of them all, in the order of their turns, the effects of one
   // turn staying in the order they were kept.

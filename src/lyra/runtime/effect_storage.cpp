@@ -5,6 +5,7 @@
 #include <memory>
 #include <new>
 #include <span>
+#include <utility>
 
 namespace lyra::runtime {
 
@@ -14,36 +15,21 @@ EffectStorage::~EffectStorage() {
   }
 }
 
-auto EffectStorage::ClassOf(std::size_t size, std::size_t alignment)
-    -> std::size_t {
-  if (size > kLargestClassBytes || alignment > kGranule) {
-    return kNoClass;
+auto EffectStorage::AllocateSlow(std::size_t size, std::size_t alignment)
+    -> Allocation {
+  const SizeClass size_class = ClassOf(size, alignment);
+  if (size_class == kNoClass) {
+    return {
+        .start = ::operator new(size, std::align_val_t{alignment}),
+        .size_class = size_class};
   }
-  return ((std::max(size, std::size_t{1}) + kGranule - 1) / kGranule) - 1;
+  Refill(std::to_underlying(size_class));
+  return Allocate(size, alignment);
 }
 
-auto EffectStorage::Allocate(std::size_t size, std::size_t alignment) -> void* {
-  const std::size_t size_class = ClassOf(size, alignment);
-  if (size_class == kNoClass) {
-    return ::operator new(size, std::align_val_t{alignment});
-  }
-  if (free_.at(size_class) == nullptr) {
-    Refill(size_class);
-  }
-  FreeNode* node = free_.at(size_class);
-  free_.at(size_class) = node->next;
-  return node;
-}
-
-void EffectStorage::Release(
-    void* start, std::size_t size, std::size_t alignment) noexcept {
-  const std::size_t size_class = ClassOf(size, alignment);
-  if (size_class == kNoClass) {
-    ::operator delete(start, std::align_val_t{alignment});
-    return;
-  }
-  free_.at(size_class) = std::construct_at(
-      static_cast<FreeNode*>(start), FreeNode{.next = free_.at(size_class)});
+void EffectStorage::ReleaseToSystem(
+    void* start, std::size_t alignment) noexcept {
+  ::operator delete(start, std::align_val_t{alignment});
 }
 
 void EffectStorage::Refill(std::size_t size_class) {

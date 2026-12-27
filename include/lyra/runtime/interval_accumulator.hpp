@@ -59,7 +59,7 @@ class PartOriginal {
 // instead of asked of the system allocator.
 struct ReleaseToEffectStorage {
   EffectStorage* storage = nullptr;
-  std::size_t bytes = 0;
+  EffectStorage::SizeClass size_class{};
   std::size_t alignment = 0;
 
   void operator()(PartOriginal* original) const noexcept;
@@ -73,12 +73,14 @@ using OwnedOriginal = std::unique_ptr<PartOriginal, ReleaseToEffectStorage>;
 template <class Kind, class... Args>
 [[nodiscard]] auto NewOriginal(EffectStorage& storage, Args&&... args)
     -> OwnedOriginal {
-  void* const start = storage.Allocate(sizeof(Kind), alignof(Kind));
+  const EffectStorage::Allocation made =
+      storage.Allocate(sizeof(Kind), alignof(Kind));
   return {
-      std::construct_at(static_cast<Kind*>(start), std::forward<Args>(args)...),
+      std::construct_at(
+          static_cast<Kind*>(made.start), std::forward<Args>(args)...),
       ReleaseToEffectStorage{
           .storage = &storage,
-          .bytes = sizeof(Kind),
+          .size_class = made.size_class,
           .alignment = alignof(Kind)}};
 }
 

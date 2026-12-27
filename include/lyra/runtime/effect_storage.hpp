@@ -1,8 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <utility>
 #include <vector>
 
 namespace lyra::runtime {
@@ -24,6 +27,17 @@ namespace lyra::runtime {
 // joined in stands.
 class EffectStorage {
  public:
+  // The free list some bytes come from and go back to, or none, which is one
+  // past the last, for bytes of the system allocator.
+  enum class SizeClass : std::uint32_t {};
+
+  // Bytes handed out, and what giving them back asks for beside the alignment
+  // they were asked for at.
+  struct Allocation {
+    void* start;
+    SizeClass size_class;
+  };
+
   EffectStorage() = default;
   EffectStorage(const EffectStorage&) = delete;
   auto operator=(const EffectStorage&) -> EffectStorage& = delete;
@@ -32,7 +46,17 @@ class EffectStorage {
   ~EffectStorage();
 
   // `size` bytes at a multiple of `alignment`, which is a power of two.
-  [[nodiscard]] auto Allocate(std::size_t size, std::size_t alignment) -> void*;
+  [[nodiscard]] auto Allocate(std::size_t size, std::size_t alignment)
+      -> Allocation {
+    const SizeClass size_class = ClassOf(size, alignment);
+    const std::size_t at = std::to_underlying(size_class);
+    if (at >= kClassCount || free_.at(at) == nullptr) [[unlikely]] {
+      return AllocateSlow(size, alignment);
+    }
+    FreeNode* const node = free_.at(at);
+    free_.at(at) = node->next;
+    return {.start = node, .size_class = size_class};
+  }
 
   // The turn of an effect that joins its region as it is made.
   [[nodiscard]] auto Turn() const noexcept -> std::uint64_t {
@@ -46,8 +70,18 @@ class EffectStorage {
     return taken;
   }
 
-  // Gives back what `Allocate(size, alignment)` handed out at `start`.
-  void Release(void* start, std::size_t size, std::size_t alignment) noexcept;
+  // Gives back what was handed out at `start` for `alignment`, of the class it
+  // was handed out with.
+  void Release(
+      void* start, SizeClass size_class, std::size_t alignment) noexcept {
+    const std::size_t at = std::to_underlying(size_class);
+    if (at >= kClassCount) [[unlikely]] {
+      ReleaseToSystem(start, alignment);
+      return;
+    }
+    free_.at(at) = std::construct_at(
+        static_cast<FreeNode*>(start), FreeNode{.next = free_.at(at)});
+  }
 
  private:
   // The step the classes are sized in, which every class's bytes are also
@@ -64,12 +98,26 @@ class EffectStorage {
   };
 
   static constexpr std::size_t kClassCount = kLargestClassBytes / kGranule;
-  static constexpr std::size_t kNoClass = kClassCount;
+  static constexpr SizeClass kNoClass{kClassCount};
 
   // The class serving `size` bytes at `alignment`, or `kNoClass`.
-  [[nodiscard]] static auto ClassOf(std::size_t size, std::size_t alignment)
-      -> std::size_t;
+  [[nodiscard]] static constexpr auto ClassOf(
+      std::size_t size, std::size_t alignment) noexcept -> SizeClass {
+    if (size > kLargestClassBytes || alignment > kGranule) [[unlikely]] {
+      return kNoClass;
+    }
+    const std::size_t granules =
+        (std::max(size, std::size_t{1}) + kGranule - 1) / kGranule;
+    return SizeClass{static_cast<std::uint32_t>(granules - 1)};
+  }
 
+  // What handing out and giving back come to where no free list serves them:
+  // the list is empty, or the bytes are the system allocator's. Kept apart so
+  // that the common path stays small enough to be compiled into its callers.
+  [[nodiscard]] [[gnu::cold]] [[gnu::noinline]] auto AllocateSlow(
+      std::size_t size, std::size_t alignment) -> Allocation;
+  [[gnu::cold]] [[gnu::noinline]] static void ReleaseToSystem(
+      void* start, std::size_t alignment) noexcept;
   void Refill(std::size_t size_class);
 
   std::array<FreeNode*, kClassCount> free_{};

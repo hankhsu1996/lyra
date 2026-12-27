@@ -64,7 +64,11 @@ class ClosureValue {
   auto operator=(ClosureValue&&) -> ClosureValue& = delete;
 
   // Ends the closure where it lies, captures included.
-  void End();
+  void End() {
+    if (vtable_->end != nullptr) {
+      vtable_->end(this);
+    }
+  }
 
   [[nodiscard]] auto VTable() const -> const ClosureCommonEntries* {
     return vtable_;
