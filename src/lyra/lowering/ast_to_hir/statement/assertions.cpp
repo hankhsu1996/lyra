@@ -1,6 +1,7 @@
 #include "lyra/lowering/ast_to_hir/statement/assertions.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <expected>
 #include <optional>
 #include <ranges>
@@ -13,6 +14,7 @@
 #include <vector>
 
 #include <slang/ast/ASTVisitor.h>
+#include <slang/ast/Expression.h>
 #include <slang/ast/SemanticFacts.h>
 #include <slang/ast/Statement.h>
 #include <slang/ast/TimingControl.h>
@@ -20,9 +22,14 @@
 #include <slang/ast/expressions/AssignmentExpressions.h>
 #include <slang/ast/expressions/CallExpression.h>
 #include <slang/ast/expressions/MiscExpressions.h>
+#include <slang/ast/expressions/Operator.h>
+#include <slang/ast/expressions/OperatorExpressions.h>
 #include <slang/ast/statements/MiscStatements.h>
 #include <slang/ast/symbols/BlockSymbols.h>
 #include <slang/ast/symbols/MemberSymbols.h>
+#include <slang/ast/symbols/SubroutineSymbols.h>
+#include <slang/ast/types/Type.h>
+#include <slang/parsing/KnownSystemName.h>
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
@@ -33,11 +40,16 @@
 #include "lyra/hir/assertion_clock.hpp"
 #include "lyra/hir/expr_builders.hpp"
 #include "lyra/lowering/ast_to_hir/accesses.hpp"
+#include "lyra/lowering/ast_to_hir/covergroup_access.hpp"
+#include "lyra/lowering/ast_to_hir/expression/calls.hpp"
+#include "lyra/lowering/ast_to_hir/expression/evaluates_argument.hpp"
 #include "lyra/lowering/ast_to_hir/inferred_clocking.hpp"
 #include "lyra/lowering/ast_to_hir/statement/timing.hpp"
+#include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/event_edge.hpp"
+#include "lyra/support/system_subroutine.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -102,6 +114,100 @@ class StopsBeforeItsEnd
 
  private:
   bool stops_ = false;
+};
+
+// Whether a `randomize` assigns random values. Given `null`, or as the scope
+// randomize given no variable, it only checks its constraints (LRM 18.11.1,
+// 18.12).
+auto AssignsRandomValues(const slang::ast::CallExpression& randomize) -> bool {
+  const auto arguments = randomize.arguments();
+  if (arguments.empty()) return IsClassRandomize(randomize);
+  return std::ranges::none_of(
+      arguments, [](const slang::ast::Expression* argument) {
+        return argument->type->isNull();
+      });
+}
+
+// Whether a call changes the design, as far as what it calls is declared to:
+// an argument it writes, the object it is made on, a random variable, or a
+// state the simulator keeps.
+auto HasSideEffect(const slang::ast::CallExpression& call) -> bool {
+  if (!call.isSystemCall()) {
+    const auto& callee =
+        *std::get<const slang::ast::SubroutineSymbol*>(call.subroutine);
+    if (IsCovergroupMember(callee)) return CountsWereGiven(call);
+    return call.hasOutputArgs() || StdMethodChangesItsObject(callee);
+  }
+  if (call.hasOutputArgs()) return true;
+  if (call.getKnownSystemName() == slang::parsing::KnownSystemName::Randomize) {
+    return AssignsRandomValues(call);
+  }
+  const support::SystemSubroutineDesc* desc =
+      support::FindSystemSubroutine(call.getSubroutineName());
+  return desc != nullptr && desc->changes_simulator_state;
+}
+
+// Warns of each side effect an expression that is not evaluated would have
+// had, the outermost alone where one is written inside another, since moving
+// that one out of the assertion keeps both.
+class SkippedSideEffects
+    : public slang::ast::ASTVisitor<
+          SkippedSideEffects, slang::ast::VisitFlags::Expressions> {
+ public:
+  SkippedSideEffects(ProcessLowerer& proc, const WalkFrame& frame)
+      : proc_(&proc), frame_(&frame) {
+  }
+
+  void handle(const slang::ast::AssignmentExpression& assignment) {
+    WarnOfAssignment(assignment);
+  }
+
+  // An increment or a decrement is an assignment (LRM 11.4.2).
+  void handle(const slang::ast::UnaryExpression& unary) {
+    if (slang::ast::OpInfo::isLValue(unary.op)) {
+      WarnOfAssignment(unary);
+      return;
+    }
+    visitDefault(unary);
+  }
+
+  void handle(const slang::ast::CallExpression& call) {
+    if (HasSideEffect(call)) {
+      Warn(
+          diag::Make(
+              PlaceOf(call), diag::DiagCode::kWarningAssertSideEffect,
+              "the call to '{}' is skipped with its assertion",
+              call.getSubroutineName()));
+      return;
+    }
+    call.visitExprsNoArgs(*this);
+    const auto arguments = call.arguments();
+    for (std::size_t i = 0; i < arguments.size(); ++i) {
+      if (EvaluatesArgument(call, i)) arguments[i]->visit(*this);
+    }
+  }
+
+ private:
+  [[nodiscard]] auto PlaceOf(const slang::ast::Expression& effect) const
+      -> source::SpanId {
+    return frame_->InternSpan(frontend::SpanOf(effect.sourceRange));
+  }
+
+  void WarnOfAssignment(const slang::ast::Expression& assignment) {
+    Warn(
+        diag::Make(
+            PlaceOf(assignment), diag::DiagCode::kWarningAssertSideEffect,
+            "this assignment is skipped with its assertion"));
+  }
+
+  void Warn(diag::Diagnostic warning) {
+    proc_->Owner().Report(
+        std::move(warning).WithNote(
+            "write it outside the assertion to keep it"));
+  }
+
+  ProcessLowerer* proc_;
+  const WalkFrame* frame_;
 };
 
 // One arm of an action block (LRM 16.3), added to `body`. An absent arm is
@@ -1798,6 +1904,13 @@ auto RefusalTheUncheckedBuildGetsPast(diag::Diagnostic refusal)
   return std::unexpected(
       std::move(refusal).WithNote(
           "pass '--assertions skip' to leave the assertion out"));
+}
+
+void WarnOfSkippedSideEffects(
+    ProcessLowerer& proc, const WalkFrame& frame,
+    const slang::ast::ImmediateAssertionStatement& as) {
+  SkippedSideEffects effects(proc, frame);
+  as.cond.visit(effects);
 }
 
 auto StaticConcurrentAssertionOf(const slang::ast::ProceduralBlockSymbol& proc)

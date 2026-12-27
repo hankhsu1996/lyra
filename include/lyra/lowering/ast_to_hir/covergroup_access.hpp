@@ -24,6 +24,11 @@ namespace lyra::lowering::ast_to_hir {
 // -- or is a coverpoint or a cross itself.
 [[nodiscard]] auto IsCovergroupMember(const slang::ast::Symbol& member) -> bool;
 
+// Whether `call`, a call of a covergroup member's method, was handed the two
+// variables a coverage query writes its counts to (LRM 19.8).
+[[nodiscard]] auto CountsWereGiven(const slang::ast::CallExpression& call)
+    -> bool;
+
 // Whether `options` names the `option` or the `type_option` of a covergroup, a
 // coverpoint or a cross (LRM 19.7, 19.10).
 [[nodiscard]] auto NamesCoverageOptions(const slang::ast::Expression& options)

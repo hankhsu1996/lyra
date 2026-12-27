@@ -34,7 +34,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/hir/param_direction.hpp"
-#include "lyra/lowering/ast_to_hir/expression/query_reads_its_operand.hpp"
+#include "lyra/lowering/ast_to_hir/expression/evaluates_argument.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
@@ -201,15 +201,9 @@ class TextCollector : public slang::ast::ASTVisitor<
     if (const auto* system =
             std::get_if<slang::ast::CallExpression::SystemCallInfo>(
                 &call.subroutine)) {
-      const auto& subroutine = *system->subroutine;
-      // A query's operand is bound unevaluated whatever its type, and where
-      // the answer is the operand's current extent the run reads it all the
-      // same (LRM 20.6.2, 20.7).
-      const bool operand_read = QueryReadsItsOperand(call);
       for (std::size_t i = 0; i < args.size(); ++i) {
-        const bool read_all_the_same = i == 0 && operand_read;
-        if (subroutine.isArgUnevaluated(i) && !read_all_the_same) continue;
-        if (subroutine.isArgByRef(i)) {
+        if (!EvaluatesArgument(call, i)) continue;
+        if (system->subroutine->isArgByRef(i)) {
           ReadAndWrite(*args[i]);
         } else {
           args[i]->visit(*this);

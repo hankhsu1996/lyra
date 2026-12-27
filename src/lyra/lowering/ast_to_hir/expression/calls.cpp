@@ -1328,12 +1328,9 @@ auto LowerSubroutineCall(
 
 }  // namespace
 
-namespace {
-
-// Whether `call` is a class's `randomize()` (LRM 18.6.1), as opposed to the
-// scope randomize of the `std` package (LRM 18.12). The front end makes both
-// calls of a system subroutine of the name, and only the class's is the one
-// it keeps on class types.
+// The front end makes a class's `randomize()` and the scope randomize each a
+// call of a system subroutine of that name, and keeps only the class's on class
+// types.
 auto IsClassRandomize(const slang::ast::CallExpression& call) -> bool {
   const auto& info =
       std::get<slang::ast::CallExpression::SystemCallInfo>(call.subroutine);
@@ -1344,6 +1341,8 @@ auto IsClassRandomize(const slang::ast::CallExpression& call) -> bool {
                              slang::ast::SymbolKind::ClassType, "randomize");
   return info.subroutine == class_randomize;
 }
+
+namespace {
 
 // The handle a call of a class's `randomize()` was made on, which the front
 // end lists ahead of the variables the call names; nothing where the call is

@@ -165,15 +165,6 @@ auto MethodOf(std::string_view name) -> hir::CovergroupMethod {
           name));
 }
 
-// Whether a call of a coverage method was handed the two counts (LRM 19.8):
-// where the source leaves them out the front end fills in their defaults,
-// which are constants no variable a `ref` names is.
-auto CountsWereGiven(const slang::ast::CallExpression& call) -> bool {
-  const auto arguments = call.arguments();
-  return !arguments.empty() &&
-         arguments[0]->kind != slang::ast::ExpressionKind::IntegerLiteral;
-}
-
 // The covergroup's type as a use reaching it with no instance names it, which
 // reaches the instance the type belongs to, where it belongs to one (LRM 6.22).
 auto TypeReceiver(
@@ -214,6 +205,14 @@ auto IsCovergroupMember(const slang::ast::Symbol& member) -> bool {
   return kind == slang::ast::SymbolKind::CovergroupBody ||
          kind == slang::ast::SymbolKind::Coverpoint ||
          kind == slang::ast::SymbolKind::CoverCross;
+}
+
+// Where the source leaves the counts out the front end fills in their defaults,
+// which are constants no variable a `ref` names is.
+auto CountsWereGiven(const slang::ast::CallExpression& call) -> bool {
+  const auto arguments = call.arguments();
+  return !arguments.empty() &&
+         arguments[0]->kind != slang::ast::ExpressionKind::IntegerLiteral;
 }
 
 auto NamesCoverageOptions(const slang::ast::Expression& options) -> bool {

@@ -305,13 +305,14 @@ auto LowerStatement(
     // it does there is nothing -- which is what an empty statement is -- while
     // the blocks it opens are the design's all the same.
     case slang::ast::StatementKind::ImmediateAssertion: {
+      const auto& assertion =
+          stmt.as<slang::ast::ImmediateAssertionStatement>();
       if (support::AssertionsDisabled(proc.Owner().AssertionPolicy())) {
+        WarnOfSkippedSideEffects(proc, frame, assertion);
         DefineScopesOf(proc, frame, stmt);
         return LowerEmptyStmt(frame.InternSpan(span));
       }
-      auto lowered = LowerImmediateAssertionStmt(
-          proc, frame, stmt.as<slang::ast::ImmediateAssertionStatement>(),
-          span);
+      auto lowered = LowerImmediateAssertionStmt(proc, frame, assertion, span);
       if (!lowered) {
         return RefusalTheUncheckedBuildGetsPast(std::move(lowered.error()));
       }
