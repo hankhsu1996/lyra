@@ -4,8 +4,8 @@
 // latches are ranked and each makes a nonblocking update (LRM 10.4.2). Each
 // latch is a procedure of its own text, so a step adds its body and its record.
 // What the run holds for each latch is held to a bound: 72 bytes for a process
-// and 48 for each part it waits on, and while the updates are pending 48 for
-// each.
+// and 48 for each part it waits on, 13 for each part a change was told to once
+// time has advanced, and while the updates are pending 48 for each.
 // @each-adds: bytes,
 // @each-adds: mir.callables 2, lir.functions 3,
 // @each-adds: mir.closures 1, lir.closures 1, mir.captures 2, lir.captures 2,
@@ -16,7 +16,7 @@
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
 // @each-adds: held.bytes after ranking at most 168 along llvm,
 // @each-adds: held.most bytes while ranking at most 168 along llvm,
-// @each-adds: held.most bytes while not ranking at most 216 along llvm
+// @each-adds: held.most bytes while not ranking at most 229 along llvm
 module Top #(parameter int N = 4);
   logic [N-1:0] en, d, q;
 [[  always_latch if (en[{i}]) q[{i}] <= d[{i}];|

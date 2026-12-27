@@ -336,10 +336,10 @@ void TypeOperationCollector::VisitStore(
     const lir::TypeId base = lir::OperandType(fn, store.place.base);
     if (const lir::Type& designated = unit_->types.Get(base);
         designated.DereferencesToLanding()) {
-      auto entry = lowering.DesignatedBitsCallOf(
+      auto form = lowering.DesignatedBitsStoreOf(
           base, *designated.FindValueType(), start, written);
-      if (entry) {
-        VisitAbi(entry->abi);
+      if (form) {
+        std::visit([&](const auto& by) { VisitAbi(by.entry.abi); }, *form);
       }
     }
     VisitAbi(lowering

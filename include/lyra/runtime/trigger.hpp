@@ -5,6 +5,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <utility>
 #include <variant>
 
 #include "lyra/base/fixed_array.hpp"
@@ -139,6 +140,16 @@ using PositionMarks = std::uint32_t;
 inline constexpr std::int64_t kPositionsMarked =
     std::numeric_limits<PositionMarks>::digits;
 
+// Which of the positions marked together `position` is among them, and the
+// first of those.
+[[nodiscard]] constexpr auto MarkIndexOf(std::int64_t position) -> std::size_t {
+  return static_cast<std::uint64_t>(position) % kPositionsMarked;
+}
+[[nodiscard]] constexpr auto FirstMarkedWith(std::int64_t position)
+    -> std::int64_t {
+  return position - static_cast<std::int64_t>(MarkIndexOf(position));
+}
+
 // One word of each plane of an integral value, at the same place in both; a
 // plane a two-state value does not carry is clear.
 struct PlaneWords {
@@ -156,6 +167,40 @@ struct PlaneWords {
   return {
       .value = value::WordOrZero(value.value, word),
       .unknown = value::WordOrZero(value.unknown, word)};
+}
+
+// The bits of `words` that hold 0, and those that hold 1.
+[[nodiscard]] constexpr auto Zeros(PlaneWords words) -> std::uint64_t {
+  return ~words.value & ~words.unknown;
+}
+[[nodiscard]] constexpr auto Ones(PlaneWords words) -> std::uint64_t {
+  return words.value & ~words.unknown;
+}
+
+// The bits whose move from `before` to `after` is an event for a wait on `edge`
+// of them (LRM 9.4.2, Table 9-2): any move; a posedge, from 0 to x, z or 1 and
+// from x or z to 1; a negedge, from 1 to x, z or 0 and from x or z to 0; or
+// either edge, which a move between x and z is not.
+[[nodiscard]] constexpr auto EventBits(
+    PlaneWords before, PlaneWords after, support::EventEdge edge)
+    -> std::uint64_t {
+  const auto rose = [&] {
+    return (Zeros(before) & ~Zeros(after)) | (before.unknown & Ones(after));
+  };
+  const auto fell = [&] {
+    return (Ones(before) & ~Ones(after)) | (before.unknown & Zeros(after));
+  };
+  switch (edge) {
+    case support::EventEdge::kAnyChange:
+      return (before.value ^ after.value) | (before.unknown ^ after.unknown);
+    case support::EventEdge::kPosedge:
+      return rose();
+    case support::EventEdge::kNegedge:
+      return fell();
+    case support::EventEdge::kBothEdges:
+      return rose() | fell();
+  }
+  std::unreachable();
 }
 
 // What a write that changed a part of an observable did to that part, as far
@@ -257,13 +302,36 @@ class Change {
   // so only a change saying what the bits held before and after is asked for
   // one, and every write reaching such a bit is one. They are answered together
   // because a value's bits move by the word; where the elements of a value have
-  // to be compared to tell, only those asked of are.
+  // to be compared to tell, only those asked of are. Bits that lie in one word,
+  // which nearly every write moves, are answered where the question is asked.
   [[nodiscard]] auto EventsIn(
       std::int64_t first, PositionMarks asked, support::EventEdge edge) const
-      -> PositionMarks;
+      -> PositionMarks {
+    const auto* const bits = std::get_if<BitWords>(&shape_);
+    if (bits == nullptr || bits->count != 1) {
+      return EventsInSlow(first, asked, edge);
+    }
+    const std::int64_t offset =
+        first - static_cast<std::int64_t>(bits->first_word * 64U);
+    if (offset < 0 || offset >= 64) {
+      return 0U;
+    }
+    const std::span<const std::uint64_t> words(bits->words);
+    const std::uint64_t events = EventBits(
+        {.value = words[BitWords::kBeforeValue],
+         .unknown = words[BitWords::kBeforeUnknown]},
+        {.value = words[BitWords::kAfterValue],
+         .unknown = words[BitWords::kAfterUnknown]},
+        edge);
+    return asked & static_cast<PositionMarks>(events >> offset);
+  }
   // The same of the one bit, or element, at `position`.
   [[nodiscard]] auto IsAnEventAt(
-      std::int64_t position, support::EventEdge edge) const -> bool;
+      std::int64_t position, support::EventEdge edge) const -> bool {
+    return EventsIn(
+               FirstMarkedWith(position),
+               PositionMarks{1} << MarkIndexOf(position), edge) != 0U;
+  }
 
   // What became of the part `step` names inside the part this change is of
   // (LRM 7.2, 7.4): nothing where it is known to be as it was, and otherwise
@@ -312,6 +380,11 @@ class Change {
       .first = 0, .count = std::numeric_limits<std::int64_t>::max()};
 
   Change(PositionRun reached, Shape shape);
+
+  // The events of a change of any shape.
+  [[nodiscard]] auto EventsInSlow(
+      std::int64_t first, PositionMarks asked, support::EventEdge edge) const
+      -> PositionMarks;
 
   PositionRun reached_;
   Shape shape_;

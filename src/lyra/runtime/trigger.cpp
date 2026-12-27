@@ -37,39 +37,6 @@ auto EventEdgeOf(std::int64_t number) -> support::EventEdge {
   return static_cast<support::EventEdge>(number);
 }
 
-// The bits of `words` that hold 0, and those that hold 1.
-auto Zeros(PlaneWords words) -> std::uint64_t {
-  return ~words.value & ~words.unknown;
-}
-auto Ones(PlaneWords words) -> std::uint64_t {
-  return words.value & ~words.unknown;
-}
-
-// The bits whose move from `before` to `after` is an event for a wait on `edge`
-// of them (LRM 9.4.2, Table 9-2): any move; a posedge, from 0 to x, z or 1 and
-// from x or z to 1; a negedge, from 1 to x, z or 0 and from x or z to 0; or
-// either edge, which a move between x and z is not.
-auto EventBits(PlaneWords before, PlaneWords after, support::EventEdge edge)
-    -> std::uint64_t {
-  const auto rose = [&] {
-    return (Zeros(before) & ~Zeros(after)) | (before.unknown & Ones(after));
-  };
-  const auto fell = [&] {
-    return (Ones(before) & ~Ones(after)) | (before.unknown & Zeros(after));
-  };
-  switch (edge) {
-    case support::EventEdge::kAnyChange:
-      return (before.value ^ after.value) | (before.unknown ^ after.unknown);
-    case support::EventEdge::kPosedge:
-      return rose();
-    case support::EventEdge::kNegedge:
-      return fell();
-    case support::EventEdge::kBothEdges:
-      return rose() | fell();
-  }
-  std::unreachable();
-}
-
 }  // namespace
 
 Trigger::Trigger() = default;
@@ -298,7 +265,7 @@ auto EventsWithoutBits(PositionMarks moved, support::EventEdge edge)
 
 }  // namespace
 
-auto Change::EventsIn(
+auto Change::EventsInSlow(
     std::int64_t first, PositionMarks asked, support::EventEdge edge) const
     -> PositionMarks {
   const auto asked_and_reached = [&] {
@@ -331,13 +298,6 @@ auto Change::EventsIn(
           },
       },
       shape_);
-}
-
-auto Change::IsAnEventAt(std::int64_t position, support::EventEdge edge) const
-    -> bool {
-  const auto at = static_cast<std::int64_t>(
-      static_cast<std::uint64_t>(position) % kPositionsMarked);
-  return EventsIn(position - at, PositionMarks{1} << at, edge) != 0U;
 }
 
 auto Change::Inside(std::uint32_t step) const -> std::optional<Change> {

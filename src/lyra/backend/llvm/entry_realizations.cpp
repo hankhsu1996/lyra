@@ -468,11 +468,12 @@ constexpr std::array kForDesignatedParts{
     RealizedFor{.domains = kLaidOutByType}};
 constexpr std::array kForDesignatedRuns{
     RealizedFor{.domains = kLaidOutByType, .told = ToldNothing{}}};
-// A designation of any integral value is told how wide it is where a write of
-// some of its bits is reported (LRM 11.5.1), which holds the bits written to
-// the value's width.
-constexpr std::array kForBitsWritten{
-    RealizedFor{.domains = kIntegral, .told = ToldWidthMetadata{.after = 0}}};
+// A write of some bits of an integral value (LRM 11.5.1) stores one no wider
+// than a word whole, and is told how wide a wider one is, which holds the bits
+// written to the value's width.
+constexpr std::array kForWordsStored{RealizedFor{.domains = kOneWordIntegral}};
+constexpr std::array kForBitsWritten{RealizedFor{
+    .domains = kWideIntegral, .told = ToldWidthMetadata{.after = 0}}};
 
 // The values the types the library declares start as, each realized for the
 // domains whose declarations name its entry for it.
@@ -735,6 +736,8 @@ auto RealizationsOf(RuntimeOp op) -> std::span<const RealizedFor> {
       return kForWhatAnEntryCopies;
     case RuntimeOp::kDestroy:
       return kForWhatEndsWithWork;
+    case RuntimeOp::kStoreDesignated:
+      return kForWordsStored;
     case RuntimeOp::kInsertDesignatedBits:
       return kForBitsWritten;
     case RuntimeOp::kValueCellLoad:

@@ -1,9 +1,11 @@
 #include "lyra/backend/llvm/target_lowering.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -356,30 +358,38 @@ auto TargetLowering::BitsStoreCallOf(
   return BitsCallOf(unit_->types, RuntimeOp::kInsertBits, whole, start, bits);
 }
 
-// The entry takes the designation, the parts the bits lie in as one span,
-// where the bits start, and the bits, whatever number of parts the write
-// reaches them through; it is told how wide the value designated is, which no
-// operand is.
-auto TargetLowering::DesignatedBitsCallOf(
+// Storing takes the designation and the value. Inserting takes the designation,
+// the parts the bits lie in as one span, where the bits start, and the bits,
+// whatever number of parts the write reaches them through; it is told how wide
+// the value designated is, which no operand is.
+auto TargetLowering::DesignatedBitsStoreOf(
     lir::TypeId designation, lir::TypeId value, lir::TypeId start,
-    lir::TypeId bits) const -> diag::Result<EntryCall> {
+    lir::TypeId bits) const -> diag::Result<DesignatedBitsStore> {
   auto domain = RealizedDomainOf(*unit_, value);
   if (!domain) {
     return std::unexpected(std::move(domain.error()));
+  }
+  const auto entry = [&](RuntimeOp op, std::span<const StatedOperand> stated) {
+    return EntryCall{
+        .symbol = RuntimeSymbol(*domain, op),
+        .abi = ArrangeCall(
+            unit_->types, OperandReadingsOf(op), stated,
+            Realization{.told = ToldOf(*domain, op), .of = value}, std::nullopt,
+            {})};
+  };
+  if (std::ranges::any_of(
+          RealizationsOf(RuntimeOp::kStoreDesignated),
+          [&](const RealizedFor& one) { return one.domains.Holds(*domain); })) {
+    const std::array<StatedOperand, 2> stated{
+        ValueOperand{.type = designation}, ValueOperand{.type = value}};
+    return StoreOfValue{.entry = entry(RuntimeOp::kStoreDesignated, stated)};
   }
   const std::array<StatedOperand, 4> stated{
       ValueOperand{.type = designation},
       MachineOperand{.kind = MachineOperandKind::kSpan},
       ValueOperand{.type = start}, ValueOperand{.type = bits}};
-  return EntryCall{
-      .symbol = RuntimeSymbol(*domain, RuntimeOp::kInsertDesignatedBits),
-      .abi = ArrangeCall(
-          unit_->types, OperandReadingsOf(RuntimeOp::kInsertDesignatedBits),
-          stated,
-          Realization{
-              .told = ToldOf(*domain, RuntimeOp::kInsertDesignatedBits),
-              .of = value},
-          std::nullopt, {})};
+  return InsertionOfBits{
+      .entry = entry(RuntimeOp::kInsertDesignatedBits, stated)};
 }
 
 auto TargetLowering::ElementStepOf(

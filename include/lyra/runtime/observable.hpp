@@ -16,7 +16,6 @@
 #include "lyra/runtime/preponed_snapshot.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/runtime/waits_reached.hpp"
-#include "lyra/support/event_edge.hpp"
 #include "lyra/support/region.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/value_type.hpp"
@@ -63,7 +62,12 @@ class VariableTakeovers;
 // Nearly every wait puts something in a queue whenever the whole place
 // changes, with nothing asked: a reaction, or the update of a drive the run
 // carries (LRM 10.3.2). Those are kept in a list of their own, whatever else
-// observes the place, which a change walks placing each and asking nothing.
+// observes the place, which a change walks placing each and asking nothing. The
+// reactions a change of some run of positions places so are kept apart from the
+// other waits at their node, and are laid out in one array for a change to
+// walk, from the positions it moved to the reactions reading them. The lists
+// alone say who waits: the array is made from them, and is made again once one
+// of those waits has joined, or has left while its reaction goes on.
 //
 // A place nothing observes is a value and one word, and a write of it asks that
 // word alone. Whatever makes a write more than a store is reached through the
@@ -219,10 +223,14 @@ class Observable {
   // reads changed.
   [[nodiscard]] auto WatchedInside(const PartPath& at) const -> bool;
 
-  // Enrols `membership` at `part`, until it is unlinked. A per-interval
-  // observer's membership has the place keep, from then on, the original of
-  // each part an interval modifies.
+  // Enrols `membership` at `part`, until it is withdrawn or its observer ends.
+  // A per-interval observer's membership has the place keep, from then on, the
+  // original of each part an interval modifies.
   void Enrol(const VariablePart& part, WaitMembership& membership);
+  // Takes `membership`, enrolled at `part`, off the place while its observer
+  // goes on. A wait that ends with its reaction is only unlinked: a reaction
+  // lasts as long as the run, and reaching one that has ended queues nothing.
+  void Withdraw(const VariablePart& part, WaitMembership& membership);
 
   // Tells the waits a write to the part at `written` reached, `change` being
   // what the write did to that part. The waits on the part itself are told the
@@ -378,11 +386,30 @@ class Observable {
   // One part some wait is enrolled at or under, the whole place at the root:
   // the waits on all of it, the waits on runs of its positions, and the nodes
   // of the parts inside it, none of the last two until a wait is enrolled on
-  // one.
+  // one. The waits on runs that place a reaction in the queue of design code
+  // with nothing asked are kept apart from every other: a wait that comes and
+  // goes is never among them, so they stand still while the design runs.
   struct Node {
     EdgeLists whole;
     std::unique_ptr<Runs> runs;
+    std::unique_ptr<Runs> runs_reached_alone;
     std::unique_ptr<Children> children;
+
+    // Whether no wait was ever enrolled on less than all of the part.
+    [[nodiscard]] auto OnlyWhole() const noexcept -> bool {
+      return runs == nullptr && runs_reached_alone == nullptr &&
+             children == nullptr;
+    }
+
+    // Visits the waits on runs, those of each kind some wait is of.
+    template <class Fn>
+    void ForEachRuns(Fn fn) {
+      for (Runs* const kind : {runs.get(), runs_reached_alone.get()}) {
+        if (kind != nullptr) {
+          fn(*kind);
+        }
+      }
+    }
   };
 
   // Everything a write of the place may have to consult, where that is more
@@ -414,8 +441,7 @@ class Observable {
     bool stays = false;
 
     [[nodiscard]] auto HoldsWaits() const noexcept -> bool {
-      return !reached_alone.Empty() || !root.whole.Empty() ||
-             root.runs != nullptr || root.children != nullptr;
+      return !reached_alone.Empty() || !root.whole.Empty() || !root.OnlyWhole();
     }
   };
 
@@ -509,11 +535,10 @@ class Observable {
     alignas(ReachedAloneList) Word word_;
   };
 
-  // The memberships at `part` waiting for `edge`, its node made if no wait
-  // has needed it yet.
-  [[nodiscard]] auto EnrolledAt(
-      const VariablePart& part, support::EventEdge edge)
-      -> IntrusiveHList<WaitMembership>&;
+  // The node of the part at `at`, none where no wait has needed one.
+  [[nodiscard]] auto NodeOf(const PartPath& at) const -> Node*;
+  // The same, made if no wait has needed it yet.
+  [[nodiscard]] auto EnsureNodeOf(const PartPath& at) -> Node&;
 
   // Places each wait of `enrolled` that is not already queued in the one queue
   // they are all placed into, an update at its front and the rest at its back,
@@ -522,10 +547,18 @@ class Observable {
   // it goes.
   static void PlaceEach(IntrusiveHList<WaitMembership>& enrolled);
 
+  // What a walk of the waits does with those it comes to: with a list of them,
+  // and with those on runs that are reached alone.
+  template <class Tell>
+  struct EachList;
+  struct EachWait;
+
   template <class Tell>
   void TellAround(const PartPath& at, const Change& change, const Tell& tell);
+  // Folded into each walk, since most writes tell one node and nothing else.
   template <class Tell>
-  static void TellNode(Node& node, const Change& change, const Tell& tell);
+  [[gnu::always_inline]] static void TellNode(
+      Node& node, const Change& change, const Tell& tell);
   template <class Tell>
   static void TellInside(Node& holding, const Change& change, const Tell& tell);
 

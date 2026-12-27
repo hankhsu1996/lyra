@@ -193,7 +193,7 @@ void BoundMembers::Move(
         current_runtime().EndInterval();
       }
       const PartPath watched = part.path.StripPrefix(through->path);
-      membership->Unlink();
+      from->Withdraw(part, *membership);
       if (to != nullptr) {
         to->Enrol(
             VariablePart{.path = names.path.Join(watched), .run = part.run},

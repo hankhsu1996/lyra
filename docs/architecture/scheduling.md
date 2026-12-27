@@ -350,10 +350,24 @@ to the next and asks nothing of the rest. Longer ranges at a node are found as a
 finds them: the positions are cut into pieces at both ends of every range, and from each moved
 position the write goes to its piece, tells the ranges covering it, and goes on from the piece's
 end. A range read for the first time splits only the pieces holding its two ends, so adding it costs
-the pieces it covers. Where writing a part changes more than the part, the written path stops sooner
-than a watched one: every member of a union is one storage (LRM 7.3), so a member's write reports
-the union, and a character's write reports the string. A written path is therefore a prefix of every
-watched path it can change, and the walk reaches every wait the write can affect.
+the pieces it covers.
+
+Most waits on a range are the reactions of a design's combinational logic, which a change of the
+range queues with nothing asked and which stand there for the whole run. Once time has advanced, the
+first change told at a node lays those out in one array, from positions to the reactions reading
+them, and a change walks that: it reads one row for each position it moved and visits no wait on the
+way, as a graph's edges are laid out in one array once they are known. The lists of waits stay the
+one statement of who waits. The array is made from them alone; a wait of that kind that joins, or
+leaves while its reaction goes on, drops it, and the next change makes it again. A reaction that has
+ended may stay in it, since reaching one queues nothing. Before time advances the lists answer,
+since processes are still enrolling between one change and the next. A wait that comes and goes, one
+for a process that is no reaction, and one told per interval stay in lists of their own at the node,
+so a process that stops and waits again never drops it.
+
+Where writing a part changes more than the part, the written path stops sooner than a watched one:
+every member of a union is one storage (LRM 7.3), so a member's write reports the union, and a
+character's write reports the string. A written path is therefore a prefix of every watched path it
+can change, and the walk reaches every wait the write can affect.
 
 Nearly every wait puts something in a queue whenever the whole variable changes, with nothing asked
 -- a reaction, or the update of what an object's carried drives give -- so a place keeps those, all
@@ -490,6 +504,8 @@ slot's queue join the current one in constant time. What decides whether a chang
 object for each expression a wait watches, which every membership enrolled for it holds a share of,
 never a copy of its own. A target that needs an operation the ring lacks is a reason to revisit the
 ring; a second primitive beside it puts two kinds of membership in every list the scheduler walks.
+An array made from such lists for a change to walk is no second primitive: nothing enrols in it, and
+it is dropped once the lists it was made from differ.
 
 ## The engine is a mechanism, not a semantics holder
 
