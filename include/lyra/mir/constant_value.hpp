@@ -31,7 +31,9 @@ struct IntegralValue {
   auto operator==(const IntegralValue&) const -> bool = default;
 };
 
-// A machine integer, or a machine boolean as 0 or 1.
+// A machine integer, or a machine boolean as 0 or 1. The type it is a value of
+// says whether the 64 bits are signed, which decides the number a wider type
+// holds.
 struct MachineIntValue {
   std::int64_t value = 0;
 

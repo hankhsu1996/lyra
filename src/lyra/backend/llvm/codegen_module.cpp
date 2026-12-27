@@ -855,10 +855,17 @@ auto CodeGenModule::ValueData(lir::TypeId type, const lir::Constant& value)
     -> llvm::Constant* {
   return std::visit(
       Overloaded{
+          // The type says whether the 64 bits are signed, which fills the bits
+          // above them at a wider type; a narrower one keeps the low bits.
           [&](const lir::ConstantInt& c) -> llvm::Constant* {
-            return Int(
-                static_cast<std::uint64_t>(c.value),
-                types_.LayoutOf(type).layout.size);
+            const bool is_signed =
+                unit_->types.Get(type).MachineIntegerSignedness() ==
+                lir::Signedness::kSigned;
+            const auto width =
+                static_cast<unsigned>(types_.LayoutOf(type).layout.size * 8);
+            return llvm::ConstantInt::get(
+                llvm::Type::getIntNTy(*context_, width),
+                static_cast<std::uint64_t>(c.value), is_signed, true);
           },
           [&](const lir::ConstantOffsetOf& c) -> llvm::Constant* {
             return Int(OffsetOf(c.member), types_.LayoutOf(type).layout.size);

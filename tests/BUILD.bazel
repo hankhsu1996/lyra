@@ -701,6 +701,20 @@ cc_test(
     ],
 )
 
+# Holds a machine integer constant to one number at every width and signedness.
+cc_test(
+    name = "backend_llvm_machine_integer_constant_test",
+    srcs = ["backend_llvm/machine_integer_constant_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        "//:backend_llvm",
+        "//:lir",
+        "@googletest//:gtest_main",
+        "@llvm-project//llvm:Core",
+        "@llvm-project//llvm:Support",
+    ],
+)
+
 # Holds the instructions the execution backend builds for an operation on one
 # word to the library's statement of that operation, by folding the first over
 # constants.
