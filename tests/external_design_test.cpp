@@ -1,7 +1,9 @@
-// Whether Lyra builds and runs code written elsewhere for other simulators.
-// The conformance corpus cannot say: each of its cases is one small unit, and
-// what stops a real design is a hierarchy, a size, or a way of writing that no
-// clause-by-clause case thinks to write.
+// Whether a design that works for its authors works when somebody brings it to
+// Lyra. The conformance corpus cannot say: each of its cases is one small unit,
+// and what stops a real design is a hierarchy, a size, or a way of writing that
+// no clause-by-clause case thinks to write. So a design is built as its authors
+// give it to a simulator that follows the standard, and its run is judged by
+// everything they wrote to judge it, its assertions included.
 //
 // A case is built in the directory its declaration is written to, with the
 // command a failure names. What it is recorded as stopping on is held exactly:
@@ -24,26 +26,19 @@
 
 #include "tests/framework/external_design.hpp"
 
-#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <gtest/gtest.h>
 #include <iostream>
-#include <iterator>
-#include <map>
 #include <memory>
 #include <optional>
 #include <ostream>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -52,209 +47,28 @@
 #include "lyra/cli/lock_file.hpp"
 #include "lyra/ports/port.hpp"
 #include "tests/framework/cli_fixture.hpp"
-#include "tests/framework/compiles_at_once.hpp"
+#include "tests/framework/design_run.hpp"
 #include "tools/cpp/runfiles/runfiles.h"
 
 using bazel::tools::cpp::runfiles::Runfiles;
-using conformance::framework::CouldNotRun;
-using conformance::framework::Describe;
-using conformance::framework::ExitCodeOf;
-using conformance::framework::Exited;
 using conformance::framework::MakeScratchDir;
-using conformance::framework::ProcessOutcome;
-using conformance::framework::RunShellScript;
-using conformance::framework::Signalled;
-using conformance::framework::StoppedOnCue;
-using conformance::framework::TestTimedOut;
-using conformance::framework::TimedOut;
+using lyra::test::BuildCommand;
+using lyra::test::Carry;
+using lyra::test::CaseEnd;
 using lyra::test::DesignCase;
 using lyra::test::DesignCorpus;
-using lyra::test::DesignStep;
 using lyra::test::DesignStop;
-using lyra::test::LayOutDesign;
+using lyra::test::GotAllTheWay;
 using lyra::test::NameOf;
+using lyra::test::OutOfTime;
 
 namespace {
-
-// What a step may address, in kibibytes. A build's memory is the compiler's
-// own and the host compiler's it starts, and nothing else bounds either: one
-// design that asks for more than the machine has takes the machine with it,
-// and every case after it. Past this a design stops at the step that asked,
-// which is the finding. It is set under what the smallest machine these run on
-// holds, so a case ends the same way wherever it is run.
-constexpr std::uint64_t kStepAddressLimitKib = 12ULL << 20;
 
 // How much of what a step said is shown. A design that stops can say thousands
 // of lines; the first name what a build refused, and the last say how a run
 // ended, the time it had reached included when it was asked to end.
 constexpr std::size_t kFirstLinesShown = 30;
 constexpr std::size_t kLastLinesShown = 10;
-
-auto ShellQuoted(std::string_view word) -> std::string {
-  std::string out = "'";
-  for (const char c : word) {
-    if (c == '\'') {
-      out += "'\\''";
-    } else {
-      out += c;
-    }
-  }
-  out += "'";
-  return out;
-}
-
-// Runs a shell command from `dir`, since where a step runs is part of what it
-// is: a declaration is found from there, and a test reads and writes there.
-auto RunFrom(const std::filesystem::path& dir, const std::string& command)
-    -> ProcessOutcome {
-  return RunShellScript(
-      std::format(
-          "ulimit -v {} && cd {} && {}", kStepAddressLimitKib,
-          ShellQuoted(dir.string()), command));
-}
-
-// A case that built, ran, and passed its check where it has one.
-struct GotAllTheWay {};
-
-// A step still going when its time was up, and what it had said by then.
-struct OutOfTime {
-  DesignStep at;
-  std::string said;
-};
-
-using CaseEnd = std::variant<GotAllTheWay, DesignStop, OutOfTime>;
-
-// How a step ended where it did not succeed, with `written`, what it wrote
-// beside its own output, after what it said; nothing where it succeeded.
-auto EndOf(
-    DesignStep step, const ProcessOutcome& outcome,
-    const std::string& written = {}) -> std::optional<CaseEnd> {
-  const std::string said = outcome.stdout_text + outcome.stderr_text + written;
-  const auto stopped = [&]() -> std::optional<CaseEnd> {
-    return DesignStop{.at = step, .said = said};
-  };
-  const auto late = [&]() -> std::optional<CaseEnd> {
-    return OutOfTime{
-        .at = step, .said = std::format("{}\n{}", Describe(outcome.end), said)};
-  };
-  return std::visit(
-      lyra::Overloaded{
-          [&](const Exited& exited) -> std::optional<CaseEnd> {
-            if (exited.code == 0) return std::nullopt;
-            return stopped();
-          },
-          [&](const CouldNotRun&) { return stopped(); },
-          [&](const StoppedOnCue&) { return stopped(); },
-          [&](const Signalled&) { return stopped(); },
-          [&](const TimedOut&) { return late(); },
-          [&](const TestTimedOut&) { return late(); }},
-      outcome.end);
-}
-
-auto ReadWhole(const std::filesystem::path& path) -> std::string {
-  const std::ifstream in(path);
-  std::ostringstream text;
-  text << in.rdbuf();
-  return text.str();
-}
-
-// Each word quoted, after a space.
-auto QuotedWords(const std::vector<std::string>& words) -> std::string {
-  std::string out;
-  for (const std::string& word : words) {
-    out += ' ';
-    out += ShellQuoted(word);
-  }
-  return out;
-}
-
-auto LyraCommand(
-    const std::filesystem::path& lyra, std::string_view command,
-    const std::vector<std::string>& options) -> std::string {
-  return std::format(
-      "{} {}{}", ShellQuoted(lyra.string()), command, QuotedWords(options));
-}
-
-// The build of a case, from the directory its declaration is written to, with
-// the front end's `options` and Lyra's `build_options`. A design of this size
-// draws warnings by the thousand, and what stops it is an error, so only
-// errors are asked for. Its MIR is put to every check, as each conformance
-// case's is, since a real design reaches shapes no case writes and what holds
-// only across a whole body is checked where a run asks for it.
-auto BuildCommand(
-    const std::filesystem::path& lyra, const std::vector<std::string>& options,
-    const std::vector<std::string>& build_options) -> std::string {
-  std::vector<std::string> given = build_options;
-  std::ranges::copy(options, std::back_inserter(given));
-  return LyraCommand(
-      lyra,
-      std::format(
-          "build --backend llvm --progress=none -Wnone --mir-verify-each -j {} "
-          "--cache-dir cache -o sim",
-          lyra::test::CompilesAtOnce()),
-      given);
-}
-
-// Builds the case in `work` with the front end's `options` and Lyra's
-// `build_options`, and runs it there as the suite would, ending at the first
-// step that fails. The run's output is kept where the suite's check reads it,
-// and the check is the suite's: its program, then the cycles the run reached.
-auto Carry(
-    const std::filesystem::path& lyra, const DesignCase& design,
-    const std::vector<std::string>& options,
-    const std::vector<std::string>& build_options,
-    const std::filesystem::path& work) -> CaseEnd {
-  const std::filesystem::path run = LayOutDesign(design, work);
-  const auto built = RunFrom(work, BuildCommand(lyra, options, build_options));
-  if (auto ended = EndOf(DesignStep::kBuild, built)) {
-    return *std::move(ended);
-  }
-
-  // The program is the step's process itself, so that asking the step to end
-  // asks the program, and the step ends when the program does.
-  const std::string command = "exec ../sim" + QuotedWords(design.arguments);
-  const auto ran = RunFrom(run, command + " > _execute/stdout.log 2>&1");
-  if (auto ended = EndOf(
-          DesignStep::kRun, ran, ReadWhole(run / "_execute" / "stdout.log"))) {
-    return *std::move(ended);
-  }
-
-  if (design.check) {
-    // A check is a program of its own, so each is written in whatever its
-    // first line names.
-    const auto checked = RunFrom(run, QuotedWords(*design.check));
-    if (auto ended = EndOf(DesignStep::kCheck, checked)) {
-      return *std::move(ended);
-    }
-  }
-  if (design.cycles) {
-    if (auto outside = lyra::test::CycleCountOutside(run, *design.cycles)) {
-      return DesignStop{.at = DesignStep::kCheck, .said = *std::move(outside)};
-    }
-  }
-  return GotAllTheWay{};
-}
-
-// Of the front end's `options` the case in `work` was built with, each the
-// front end reads it without all the same. Whether an option is needed is a
-// question for the front end alone, so asking costs no lowering.
-auto NotNeeded(
-    const std::filesystem::path& lyra, const std::vector<std::string>& options,
-    const std::filesystem::path& work) -> std::vector<std::string> {
-  std::vector<std::string> not_needed;
-  for (const std::string& option : options) {
-    std::vector<std::string> others;
-    std::ranges::copy_if(
-        options, std::back_inserter(others),
-        [&](const std::string& other) { return other != option; });
-    const auto checked =
-        RunFrom(work, LyraCommand(lyra, "check -Wnone", others));
-    if (ExitCodeOf(checked) == 0) {
-      not_needed.push_back(option);
-    }
-  }
-  return not_needed;
-}
 
 // Where the first `count` lines of `text` end.
 auto EndOfFirstLines(std::string_view text, std::size_t count) -> std::size_t {
@@ -371,15 +185,11 @@ auto LoadCorpus() -> DesignCorpus {
 
 namespace lyra::test {
 
-// One case with what is recorded of it and the front end's options and Lyra's
-// build options its design is built with. The test framework finds how to
-// print a parameter by the parameter's own namespace, which is why this one
-// has a name.
+// One case with what is recorded of it. The test framework finds how to print a
+// parameter by the parameter's own namespace, which is why this one has a name.
 struct DesignSubject {
   DesignCase design;
   std::optional<DesignStop> recorded;
-  std::vector<std::string> options;
-  std::vector<std::string> build_options;
 
   friend auto PrintTo(const DesignSubject& subject, std::ostream* out) -> void {
     *out << subject.design.name;
@@ -397,29 +207,20 @@ auto Subjects() -> std::vector<DesignSubject> {
   std::vector<DesignSubject> subjects;
   for (const DesignCase& design : corpus.cases) {
     const auto recorded = corpus.recorded.find(design.name);
-    const auto listed =
-        [&](const std::map<std::string, std::vector<std::string>>& lists) {
-          const auto found = lists.find(design.design_name);
-          return found == lists.end() ? std::vector<std::string>{}
-                                      : found->second;
-        };
     subjects.push_back(
         DesignSubject{
             .design = design,
             .recorded = recorded == corpus.recorded.end()
                             ? std::nullopt
-                            : std::optional{recorded->second},
-            .options = listed(corpus.options),
-            .build_options = listed(corpus.build_options)});
+                            : std::optional{recorded->second}});
   }
   return subjects;
 }
 
-// A design of the benchmark suite no case is listed for, a listed case or
-// design the suite does not have, a record naming a case no suite has, options
-// listed for a design no case builds, or a suite described with an input this
-// run lacks, would hold nothing or leave cases out, and every other test here
-// would still pass.
+// A design of the benchmark suite no case is listed for, something said of a
+// design, a case or a macro the suite does not have, a record naming a case no
+// suite has, or a suite described with an input this run lacks, would hold
+// nothing or leave cases out, and every other test here would still pass.
 TEST(DesignRecord, AgreesWithTheSuites) {
   const DesignCorpus corpus = LoadCorpus();
   for (const std::string& problem : corpus.problems) {
@@ -438,8 +239,7 @@ TEST_P(Design, GetsAsFarAsIsRecordedOfIt) {
 
   const DesignSubject& subject = GetParam();
   const auto began = std::chrono::steady_clock::now();
-  const CaseEnd end = Carry(
-      lyra, subject.design, subject.options, subject.build_options, *work);
+  const CaseEnd end = Carry(lyra, subject.design, *work);
   const std::string* last_said = LastSaid(end);
   const auto took = std::chrono::duration_cast<std::chrono::seconds>(
       std::chrono::steady_clock::now() - began);
@@ -473,13 +273,12 @@ TEST_P(Design, GetsAsFarAsIsRecordedOfIt) {
                   << (last_said != nullptr
                           ? std::format(
                                 "\nIt is built from the directory above by\n{}",
-                                BuildCommand(
-                                    lyra, subject.options,
-                                    subject.build_options))
+                                BuildCommand(lyra, subject.design))
                           : std::string());
   }
-  for (const std::string& option : NotNeeded(lyra, subject.options, *work)) {
-    ADD_FAILURE() << subject.design.design_name << " is built with " << option
+  for (const std::string& option :
+       lyra::test::OptionsNotNeeded(lyra, subject.design, *work)) {
+    ADD_FAILURE() << subject.design.name << " is built with " << option
                   << " and no longer needs it, so it goes.";
   }
   // A design's objects and program are gigabytes, and nobody looks into one

@@ -1,0 +1,97 @@
+# What Lyra is told of each design of Verilator's benchmark suite, keyed by the
+# design, beyond the sources and the runs the suite's own descriptor states. The
+# suite holds each design as that one simulator is given it, and what is run
+# here is the design as its authors give it to a simulator that follows the
+# standard, so an entry states where the two differ and what someone bringing
+# the design to Lyra has to say. Sources the suite left out are put back by the
+# patches `MODULE.bazel` names.
+#
+# cases:          the cases built and run, each `<configuration>:<test>` as the
+#                 suite names it. Which they are is Lyra's choice: a case is a
+#                 configuration built once and a test run on it, so each costs
+#                 minutes and gigabytes, and these are the shortest test of a
+#                 configuration that builds in that budget.
+# defines:        macros the authors' own flow defines and the descriptor does
+#                 not, a switch that flow offers for its assertions among them.
+#                 A design whose own sources turn its assertions off keeps them
+#                 off.
+# without:        macros the descriptor defines and the authors' flow for a
+#                 simulator that follows the standard does not.
+# options:        the front end's options the design is built with. Each asks for
+#                 a text the front end refuses unless asked, and the design is
+#                 built with it the way someone who cannot edit it would build
+#                 it, so what stands behind that text is still reached.
+#                 `docs/ci/README.md` says which texts one may be listed for. A
+#                 design that builds without one fails the run until it goes.
+# build_options:  Lyra's own options, each selecting a dialect of execution its
+#                 authors wrote the design in and the standard's own reading
+#                 does not settle the way they meant. Whether one is still needed
+#                 is answered only by a whole build, so no run asks it.
+#
+# A design of the suite with no entry fails the run, as does an entry, a case or
+# a macro taken away that the suite does not have, so a design the suite gains is
+# never left out with nothing saying so.
+BlackParrot:
+  cases: [1x1:hello]
+  options: [-Wno-error=multiple-always-assigns]
+Caliptra:
+  cases: [default:hello]
+  # What the authors' Makefile hands the simulator it builds for first.
+  defines: [CLP_ASSERT_ON, ABR_ASSERT_ON]
+  options:
+    - -Wno-error=bad-procedural-force
+    - -Wno-error=mixed-var-assigns
+    - -Wno-error=nonstandard-hierarchical-cross
+Example:
+  cases: [kind:hello]
+HammerBlade:
+  cases: [2x1:hello, 16x8:hello]
+HummingbirdV2-E203:
+  cases: [default:hello, nodelay:hello]
+NVDLA:
+  cases: [default:hello]
+  # Defined only by the authors' flows for Verilator and for an emulator, where
+  # it takes the design's assertions out.
+  without: [SYNTHESIS]
+  options: [-Wno-error=duplicate-definition]
+OpenPiton:
+  cases: [1x1:hello]
+  # Two `always_comb` procedures each assign a default and then a value, each
+  # reading the other's output, and trigger each other for ever under the
+  # standard's own reading.
+  build_options: [--coalesce-comb-updates]
+OpenTitan:
+  cases: [default:hello]
+  options: [--relax-enum-conversions, --allow-use-before-declare]
+  # For what OpenPiton's is for.
+  build_options: [--coalesce-comb-updates]
+Servant:
+  cases: [serv:hello]
+  options: [--allow-use-before-declare]
+VeeR-EH1:
+  cases: [default:hello]
+VeeR-EH2:
+  cases: [default:hello]
+VeeR-EL2:
+  cases: [default:hello]
+  # `make assert=1` in the authors' Makefile.
+  defines: [RV_ASSERT_ON]
+Vortex:
+  cases: [mini:hello]
+  # Verilator is the only simulator its authors build it for: the macros every
+  # source uses are defined for Verilator and for synthesis, and for nothing
+  # else.
+  defines: [VERILATOR]
+  options: [--allow-hierarchical-const]
+XiangShan:
+  cases: [mini-chisel6:hello]
+  # Names one simulator's release, and selects a clock gate written for it.
+  without: [VERILATOR_5]
+XuanTie-C906:
+  cases: [default:hello]
+XuanTie-C910:
+  cases: [default:hello]
+XuanTie-E902:
+  cases: [default:hello]
+XuanTie-E906:
+  cases: [default:hello]

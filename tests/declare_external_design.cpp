@@ -72,13 +72,8 @@ auto main(int argc, char** argv) -> int {
   const std::filesystem::path run = lyra::test::LayOutDesign(*found, work);
   // What the build is handed: Lyra's own options for the design, then the
   // front end's, as the test hands them.
-  std::vector<std::string> options;
-  for (const auto* listed : {&corpus.build_options, &corpus.options}) {
-    if (const auto of_design = listed->find(found->design_name);
-        of_design != listed->end()) {
-      std::ranges::copy(of_design->second, std::back_inserter(options));
-    }
-  }
+  std::vector<std::string> options = found->build_options;
+  std::ranges::copy(found->options, std::back_inserter(options));
   const nlohmann::json described = {
       {"name", found->name},
       {"run", run.lexically_relative(work).string()},

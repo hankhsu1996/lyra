@@ -10,3 +10,13 @@
 # getting all the way. A step still going when its time is up is no stop this
 # file can hold, since how long a step takes is the machine's answer as much as
 # the design's.
+
+# The design runs to its end and its host prints that it passed. The report is an
+# assertion's at a falling edge of the clock, sampled at time zero, before the
+# testbench raises reset: a clock port's first value is a change from x to 0,
+# and which of a net's first value and a process waiting on it comes first is
+# left open (LRM 4.7). The testbench's own comments ask for a clock with no
+# such edge.
+BlackParrot:1x1:hello:
+  stops: check
+  says: 'Command to non-existent register: xxxxx'

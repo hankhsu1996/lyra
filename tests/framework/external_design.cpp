@@ -147,18 +147,82 @@ auto TimeScalesStatedIn(const std::vector<std::string>& files)
   return stated;
 }
 
+// What `tests/external_designs.yaml` says of one design of the benchmark suite
+// beyond its descriptor.
+struct ToldOfDesign {
+  // Each `<configuration>:<test>`.
+  std::set<std::string> cases;
+  // Macros defined beside the descriptor's, and macros of the descriptor's that
+  // are not.
+  std::vector<std::string> defines;
+  std::vector<std::string> without;
+  std::vector<std::string> options;
+  std::vector<std::string> build_options;
+};
+
+// Reads what is said of `design`. A key nothing reads would be a statement that
+// takes no effect, so it is a problem.
+auto ReadTold(
+    const std::string& design, const YAML::Node& entry,
+    std::vector<std::string>& problems) -> ToldOfDesign {
+  ToldOfDesign told;
+  const std::vector<std::string> cases = ListOf({entry}, "cases");
+  told.cases.insert(cases.begin(), cases.end());
+  const std::map<std::string, std::vector<std::string>*> lists = {
+      {"defines", &told.defines},
+      {"without", &told.without},
+      {"options", &told.options},
+      {"build_options", &told.build_options}};
+  for (const auto& [key, list] : lists) {
+    *list = ListOf({entry}, key);
+  }
+  for (const auto& stated : entry) {
+    const auto key = stated.first.as<std::string>();
+    if (key != "cases" && !lists.contains(key)) {
+      problems.push_back(
+          std::format(
+              "'{}' is said of '{}', which nothing reads", key, design));
+    }
+  }
+  return told;
+}
+
+// The macros a design is read with: the descriptor's but those `told` takes
+// away, then those it adds. One it takes away that the descriptor does not
+// define is a problem.
+auto DefinesOf(
+    const std::string& design, const Sections& compile,
+    const ToldOfDesign& told, std::vector<std::string>& problems)
+    -> std::vector<std::string> {
+  std::map<std::string, std::string> described =
+      MapOf(compile, "verilogDefines");
+  for (const std::string& macro : told.without) {
+    if (described.erase(macro) == 0) {
+      problems.push_back(
+          std::format(
+              "'{}' is taken away from '{}', whose descriptor does not define "
+              "it",
+              macro, design));
+    }
+  }
+  std::vector<std::string> defines;
+  for (const auto& [macro, value] : described) {
+    defines.push_back(std::format("{}={}", macro, value));
+  }
+  std::ranges::copy(told.defines, std::back_inserter(defines));
+  return defines;
+}
+
 // The design as its descriptor's compile sections state it, in the form Lyra
-// reads. The suite's own module, which counts the clock the descriptor names,
-// is one more source, as it is for every simulator the suite runs.
-//
-// Two things are said of every design because they are how the suite's
-// reference simulator reads one: every file is one compilation unit, so a
-// macro an early file defines reaches a later one, and assertions are not
-// evaluated.
+// reads, with the macros `defines`. The suite's own module, which counts the
+// clock the descriptor names, is one more source, as it is for every simulator
+// the suite runs. Every file is one compilation unit, as the files of one
+// command line are to the simulators these designs are written for, so a macro
+// an early file defines reaches a later one.
 auto DeclarationOf(
     std::string_view design, const std::filesystem::path& design_dir,
-    const std::filesystem::path& suite, const Sections& compile)
-    -> std::string {
+    const std::filesystem::path& suite, const Sections& compile,
+    std::vector<std::string> defines) -> std::string {
   std::vector<std::string> files;
   for (const std::string& file : ListOf(compile, "verilogSourceFiles")) {
     files.push_back((design_dir / file).string());
@@ -178,15 +242,6 @@ auto DeclarationOf(
   }
   searched(incdir, suite / "rtl");
 
-  // The suite's sources were prepared for its reference simulator and many
-  // select on the macros that simulator predefines -- one naming it, one saying
-  // it carries out delays -- some of them with no branch for any other tool.
-  // The macros are therefore part of the text every design here is, and what is
-  // built is the design that simulator builds.
-  std::vector<std::string> defines = {"VERILATOR=1", "VERILATOR_TIMING=1"};
-  for (const auto& [macro, value] : MapOf(compile, "verilogDefines")) {
-    defines.push_back(std::format("{}={}", macro, value));
-  }
   defines.push_back(
       std::format(
           "__RTLMETER_MAIN_CLOCK={}",
@@ -242,7 +297,7 @@ auto DeclarationOf(
       "[library]\nname = {}\nfiles = {}\nincdir = {}\ndefines = {}\ndpi = {}\n"
       "dpi_defines = {}\ndpi_incdir = {}\n"
       "\n[design]\ntop = [{}]\nparams = {}\n"
-      "\n[compile]\n{}single_unit = true\nassertions = \"skip\"\n",
+      "\n[compile]\n{}single_unit = true\n",
       TomlString(LibraryNameOf(design)), TomlArray(files), TomlArray(incdir),
       TomlArray(defines), TomlArray(native), TomlArray(native_defines),
       TomlArray(native_incdir),
@@ -250,13 +305,14 @@ auto DeclarationOf(
       time_scale);
 }
 
-// The cases of one design that `listed` names, each `<configuration>:<test>`.
-// A listed case the suite does not have, or whose cycle count the suite states
-// as something other than a count, is a problem rather than a case.
+// The cases `told` lists of one design. A listed case the suite does not have,
+// or whose cycle count the suite states as something other than a count, is a
+// problem rather than a case.
 auto ListedCasesOf(
     const std::string& design, const std::filesystem::path& design_dir,
-    const std::filesystem::path& suite, std::set<std::string> listed,
+    const std::filesystem::path& suite, const ToldOfDesign& told,
     std::vector<std::string>& problems) -> std::vector<DesignCase> {
+  std::set<std::string> listed = told.cases;
   const YAML::Node descriptor =
       YAML::LoadFile((design_dir / "descriptor.yaml").string());
   const YAML::Node execute = Section(descriptor, "execute");
@@ -290,17 +346,20 @@ auto ListedCasesOf(
           Section(execute, "common"), Section(Section(execute, "tests"), test),
           Section(configured, "common"),
           Section(Section(configured, "tests"), test)};
+      const Sections compile = {
+          Section(descriptor, "compile"), Section(stated, "compile")};
 
       DesignCase chosen{
           .name = std::format("{}:{}:{}", design, configuration, test),
-          .design_name = design,
           .declaration = DeclarationOf(
-              design, design_dir, suite,
-              {Section(descriptor, "compile"), Section(stated, "compile")}),
+              design, design_dir, suite, compile,
+              DefinesOf(design, compile, told, problems)),
           .files = {},
           .arguments = ListOf(run, "args"),
           .check = std::nullopt,
-          .cycles = std::nullopt};
+          .cycles = std::nullopt,
+          .options = told.options,
+          .build_options = told.build_options};
       for (const std::string& file : ListOf(run, "files")) {
         chosen.files.push_back(design_dir / file);
       }
@@ -366,19 +425,32 @@ auto Locate(
   return Located{.path = path, .root = base};
 }
 
-// The cases `tests/external_design_cases.yaml` lists of the designs the
-// benchmark suite holds. A design of the suite it lists nothing of would be
-// left out of every run with nothing saying so, and a design it lists that the
-// suite does not hold names nothing, so each is a problem of the run's inputs.
+// Where a description names an input of this run by its whole path, the
+// repository the input is of at its head; nothing where the run does not have
+// it.
+auto LocateInput(
+    const bazel::tools::cpp::runfiles::Runfiles& runfiles,
+    const std::string& named) -> std::optional<std::filesystem::path> {
+  const std::size_t slash = named.find('/');
+  if (slash == std::string::npos) return std::nullopt;
+  const auto located =
+      Locate(runfiles, named.substr(0, slash), named.substr(slash + 1));
+  if (!located) return std::nullopt;
+  return located->path;
+}
+
+// The cases `tests/external_designs.yaml` lists of the designs the benchmark
+// suite holds. A design of the suite it lists no case of would be left out of
+// every run with nothing saying so, and a design it names that the suite does
+// not hold names nothing, so each is a problem of the run's inputs.
 auto BenchmarkSuiteCases(
     const bazel::tools::cpp::runfiles::Runfiles& runfiles,
     std::vector<std::string>& problems) -> std::vector<DesignCase> {
-  std::map<std::string, std::set<std::string>> listed;
+  std::map<std::string, ToldOfDesign> told;
   for (const auto& entry : YAML::LoadFile(
-           runfiles.Rlocation("_main/tests/external_design_cases.yaml"))) {
-    for (const YAML::Node& name : entry.second) {
-      listed[entry.first.as<std::string>()].insert(name.as<std::string>());
-    }
+           runfiles.Rlocation("_main/tests/external_designs.yaml"))) {
+    const auto design = entry.first.as<std::string>();
+    told.emplace(design, ReadTold(design, entry.second, problems));
   }
   const auto located = Locate(runfiles, "rtlmeter", "rtl/__rtlmeter_utils.sv");
   if (!located) {
@@ -396,23 +468,22 @@ auto BenchmarkSuiteCases(
   std::vector<DesignCase> cases;
   for (const std::filesystem::path& dir : design_dirs) {
     const std::string design = dir.filename().string();
-    const auto of_design = listed.find(design);
-    if (of_design == listed.end()) {
+    const auto of_design = told.find(design);
+    if (of_design == told.end() || of_design->second.cases.empty()) {
       problems.push_back(
           std::format(
               "no case is listed for '{}', a design of the suite", design));
-      continue;
+    } else {
+      std::ranges::move(
+          ListedCasesOf(design, dir, suite, of_design->second, problems),
+          std::back_inserter(cases));
     }
-    std::ranges::move(
-        ListedCasesOf(
-            design, dir, suite, std::move(of_design->second), problems),
-        std::back_inserter(cases));
-    listed.erase(of_design);
+    told.erase(design);
   }
-  for (const std::string& design : std::views::keys(listed)) {
+  for (const std::string& design : std::views::keys(told)) {
     problems.push_back(
         std::format(
-            "cases are listed for '{}', which is not a design", design));
+            "'{}' is described, which is not a design of the suite", design));
   }
   return cases;
 }
@@ -471,12 +542,35 @@ auto DescribedSuiteCases(
     for (const std::string& path : ListOf({entry}, "incdir")) {
       incdir.push_back((dir / path).lexically_normal().string());
     }
+    // What a case names no top for is elaborated from every module nothing
+    // instantiates.
+    std::string design;
+    if (const std::vector<std::string> top = ListOf({entry}, "top");
+        !top.empty()) {
+      design = std::format(
+          "\n[design]\ntop = {}\nparams = {}\n", TomlArray(top),
+          TomlArray(ListOf({entry}, "params")));
+    }
     const std::string declaration = std::format(
         "[library]\nname = {}\nfiles = {}\nincdir = {}\ndefines = {}\n"
-        "\n[dependencies]\n{}\n[compile]\n{}",
+        "\n[dependencies]\n{}{}\n[compile]\n{}",
         TomlString(LibraryNameOf(std::format("{}_{}", suite, dir_name))),
         TomlArray(files), TomlArray(incdir), TomlArray(ListOf(both, "defines")),
-        dependencies, compile);
+        dependencies, design, compile);
+
+    // What a run reads from the directory it starts in.
+    std::vector<std::filesystem::path> reads;
+    for (const std::string& named : ListOf({entry}, "reads")) {
+      if (auto located = LocateInput(runfiles, named)) {
+        reads.push_back(*std::move(located));
+      } else {
+        problems.push_back(
+            std::format(
+                "a run of '{}' reads '{}', which is not among this run's "
+                "inputs",
+                suite, named));
+      }
+    }
 
     // A case's own check replaces the suite's; the program it names is an
     // input of this run.
@@ -490,12 +584,7 @@ auto DescribedSuiteCases(
         command.push_back(word.as<std::string>());
       }
       const std::string program = command.empty() ? "" : command.front();
-      const std::size_t slash = program.find('/');
-      const auto located = slash == std::string::npos
-                               ? std::nullopt
-                               : Locate(
-                                     runfiles, program.substr(0, slash),
-                                     program.substr(slash + 1));
+      const auto located = LocateInput(runfiles, program);
       if (!located) {
         problems.push_back(
             std::format(
@@ -504,7 +593,7 @@ auto DescribedSuiteCases(
                 suite, program));
         continue;
       }
-      command.front() = located->path.string();
+      command.front() = located->string();
       check = std::move(command);
     }
 
@@ -526,42 +615,16 @@ auto DescribedSuiteCases(
       cases.push_back(
           DesignCase{
               .name = std::format("{}:{}:{}", suite, dir_name, run),
-              .design_name = suite,
               .declaration = declaration,
-              .files = {},
+              .files = reads,
               .arguments = std::move(arguments),
               .check = check,
-              .cycles = std::nullopt});
+              .cycles = std::nullopt,
+              .options = {},
+              .build_options = {}});
     }
   }
   return cases;
-}
-
-// The options the file at `path` lists for each design, a list for a design no
-// case of `corpus` builds being one of its problems.
-auto OptionsListed(
-    const bazel::tools::cpp::runfiles::Runfiles& runfiles,
-    const std::string& path, DesignCorpus& corpus)
-    -> std::map<std::string, std::vector<std::string>> {
-  std::map<std::string, std::vector<std::string>> listed;
-  for (const auto& entry : YAML::LoadFile(runfiles.Rlocation(path))) {
-    const auto design = entry.first.as<std::string>();
-    const auto is_of = [&](const DesignCase& one) {
-      return one.design_name == design;
-    };
-    if (std::ranges::none_of(corpus.cases, is_of)) {
-      corpus.problems.push_back(
-          std::format(
-              "options are listed for '{}', which no case builds", design));
-      continue;
-    }
-    std::vector<std::string> options;
-    for (const YAML::Node& option : entry.second) {
-      options.push_back(option.as<std::string>());
-    }
-    listed.emplace(design, std::move(options));
-  }
-  return listed;
 }
 
 }  // namespace
@@ -615,11 +678,6 @@ auto LoadDesignCorpus(const bazel::tools::cpp::runfiles::Runfiles& runfiles)
         DesignStop{
             .at = *at, .said = LastOf({entry.second}, "says").value_or("")});
   }
-
-  corpus.options = OptionsListed(
-      runfiles, "_main/tests/external_design_options.yaml", corpus);
-  corpus.build_options = OptionsListed(
-      runfiles, "_main/tests/external_design_build_options.yaml", corpus);
   return corpus;
 }
 

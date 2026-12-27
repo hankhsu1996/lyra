@@ -1,18 +1,15 @@
 #pragma once
 
-// The code other simulators are measured on, as Lyra is told of it. Two kinds
-// of suite supply it: Verilator's benchmark suite, which describes each of its
-// designs itself, once, for any simulator; and the suites
-// `tests/external_design_suites.yaml` describes, which ship sources and no
-// description of their own. Either way a case states its sources, what reading
-// them needs, its runs and how a run is checked, and what is built from that
-// here is a declaration in Lyra's own form, so a case is reproduced by building
-// in the directory that declaration is written to.
-//
-// A case is one `tests/external_design_cases.yaml` lists of a design of the
-// benchmark suite, or one run of a described suite, and what it is recorded as
-// stopping on, and the front end's options and Lyra's build options it is built
-// with, are read beside it.
+// Designs written elsewhere, each as its authors give it to a simulator that
+// follows the standard, and as Lyra is told of it. Two kinds of suite supply
+// them: Verilator's benchmark suite, whose descriptor of each design is written
+// for that one simulator, with what `tests/external_designs.yaml` says beyond
+// it; and the suites `tests/external_design_suites.yaml` describes, which ship
+// sources and no description of their own. Either way a case states its
+// sources, what reading them needs, its runs and how a run is checked, and what
+// is built from that here is a declaration in Lyra's own form, so a case is
+// reproduced by building in the directory that declaration is written to. What
+// a case is recorded as stopping on is read beside it.
 
 #include <cstdint>
 #include <filesystem>
@@ -52,7 +49,6 @@ struct DesignCase {
   // Unique across every suite: the design or suite, its configuration or case
   // directory, and its test or run.
   std::string name;
-  std::string design_name;
   // The design as Lyra is told of it.
   std::string declaration;
   // What the test reads from the directory it runs in.
@@ -64,6 +60,11 @@ struct DesignCase {
   // The cycles of its main clock a finished run may simulate, where the suite
   // states how many it takes.
   std::optional<CycleRange> cycles;
+  // The front end's options the design is built with, each one it is refused
+  // without.
+  std::vector<std::string> options;
+  // Lyra's own, each selecting a dialect of execution the design is written in.
+  std::vector<std::string> build_options;
 };
 
 // The file in which a run of the benchmark suite writes how many cycles of its
@@ -76,13 +77,10 @@ auto CycleCountOutside(
     const std::filesystem::path& run, const CycleRange& allowed)
     -> std::optional<std::string>;
 
-// The cases, their record, and the front end's options and Lyra's own build
-// options each design is built with, found where the build put them.
+// The cases and their record, found where the build put them.
 struct DesignCorpus {
   std::vector<DesignCase> cases;
   std::map<std::string, DesignStop> recorded;
-  std::map<std::string, std::vector<std::string>> options;
-  std::map<std::string, std::vector<std::string>> build_options;
   std::vector<std::string> problems;
 };
 

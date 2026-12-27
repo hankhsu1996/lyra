@@ -1163,26 +1163,43 @@ cc_test(
     ],
 )
 
-# What reads the external design suite reads: the descriptions, the cases chosen
-# of each design, the record, the front end's options and Lyra's build options,
-# and every suite's inputs.
+# What a run of a design written elsewhere is held to, asked of designs a few
+# lines long, each one small build.
+parallel_cc_test(
+    name = "design_run_test",
+    size = "medium",
+    srcs = ["design_run_test.cpp"],
+    compiles_at_once = _COMPILES_AT_ONCE,
+    copts = LYRA_COPTS,
+    data = ["//:lyra"],
+    deps = [
+        ":framework",
+        "//conformance/framework:process",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# What reads the external design suite reads: what is said of each design and
+# of each suite, the record, and every suite's inputs.
 filegroup(
     name = "external_design_inputs",
     srcs = [
-        "external_design_build_options.yaml",
-        "external_design_cases.yaml",
-        "external_design_options.yaml",
         "external_design_suites.yaml",
+        "external_designs.yaml",
         "paths/llvm.external_designs.yaml",
+        "@ibex//:sources",
         "@rtlmeter//:suite",
         "@uvm_1_2//:suite",
-    ] + glob(["uvm/**"]),
+    ] + glob([
+        "ibex/**",
+        "uvm/**",
+    ]),
 )
 
-# Designs written elsewhere, for other simulators, and kept outside this
-# repository: those of Verilator's benchmark suite, each built and run through
-# the cases `external_design_cases.yaml` chooses of it, and the cases of the
-# suites `external_design_suites.yaml` describes. A design is tens of thousands
+# Designs written elsewhere, each as its authors give it to a simulator that
+# follows the standard, and kept outside this repository: those of Verilator's
+# benchmark suite, with what `external_designs.yaml` says of each, and the cases
+# of the suites `external_design_suites.yaml` describes. A design is tens of thousands
 # to hundreds of thousands of lines, so one case is minutes and gigabytes, and
 # the suite is half a gigabyte to fetch. Its declared time is each case's whole
 # limit, the same in every run of it, and well past the slowest case measured,

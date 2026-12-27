@@ -1,7 +1,7 @@
 name: External Designs (Nightly)
 
-# How far Lyra gets with code written elsewhere for other simulators -- the
-# designs of RTLMeter, Verilator's benchmark suite, and the suites
+# Whether designs that work for their authors work on Lyra -- the designs of
+# RTLMeter, Verilator's benchmark suite, and the suites
 # `tests/external_design_suites.yaml` describes. A design is minutes and
 # gigabytes where a corpus case is neither, so no per-PR budget holds it and it
 # runs on its own schedule.
@@ -11,7 +11,7 @@ name: External Designs (Nightly)
 # stopped somewhere new -- further along, which is an entry to update, or
 # sooner, which is a regression -- had a step still going when its time was
 # up, which no entry holds, or no longer needs an option
-# `tests/external_design_options.yaml` lists for it.
+# `tests/external_designs.yaml` lists for it.
 on:
   schedule:
     - cron: '0 9 * * *'
@@ -19,7 +19,7 @@ on:
 
 jobs:
   # The cases are whatever the test reads -- those
-  # `tests/external_design_cases.yaml` lists of the benchmark suite, and those
+  # `tests/external_designs.yaml` lists of the benchmark suite, and those
   # of the described suites -- so the test is asked for them rather than a list
   # being kept here in step with it.
   cases:
