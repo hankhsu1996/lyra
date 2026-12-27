@@ -291,12 +291,15 @@ enum class LibraryDecl : std::uint8_t {
   // 9.4.2); a net's shows what its drivers' contributions resolve to position
   // by position (LRM 6.6) or, of a nettype with no resolution function, what
   // its one driver gives whole (LRM 6.6.7); and the driver of each gives its
-  // own contribution and never the net's value (LRM 6.5), a three-state
-  // driver's saying with it where it drives (LRM 28.6).
+  // own contribution and never the net's value (LRM 6.5): one of a net
+  // resolving positions gives some of them, the whole net as a value of its
+  // type, or some of them saying with each whether it drives it, as a
+  // three-state driver does (LRM 28.6).
   kCell,
   kResolvedNet,
   kUnresolvedNet,
-  kResolvedNetDriver,
+  kPartNetDriver,
+  kWholeNetDriver,
   kThreeStateNetDriver,
   kUnresolvedNetDriver,
   // A reference to storage of the design, read and written through the
@@ -469,19 +472,22 @@ enum class LifetimeCategory : std::uint8_t {
   kNotAPointer,
 };
 
-// What a drive of a net acquires (LRM 6.5): a driver of some of its positions,
-// at the strengths its source drives a 0 and a 1 at, for a net resolving them
-// (LRM 6.6, 28.11), or a three-state driver of them for a gate that gives one
-// (LRM 28.6); or the one driver of the whole of a net of a nettype with no
-// resolution function, which has no strength levels (LRM 6.6.7, 28.12).
-struct DrivenByPositions {
-  LibraryDecl driver;
+// What a drive of a net acquires (LRM 6.5). A net resolving positions (LRM
+// 6.6) is driven, at the strengths its source drives a 0 and a 1 at (LRM
+// 28.11), by a driver of some of them, by one of the whole net, which gives a
+// value of the net's type, or by a three-state driver of some of them, for a
+// gate that gives one (LRM 28.6). A net of a nettype with no resolution
+// function has one driver, of the whole net, and no strength levels (LRM
+// 6.6.7, 28.12).
+struct ResolvedNetDriving {
+  LibraryDecl part_driver;
+  LibraryDecl whole_driver;
   LibraryDecl three_state_driver;
 };
-struct DrivenWhole {
+struct UnresolvedNetDriving {
   LibraryDecl driver;
 };
-using NetDriving = std::variant<DrivenByPositions, DrivenWhole>;
+using NetDriving = std::variant<ResolvedNetDriving, UnresolvedNetDriving>;
 
 // What a call made on one of a declaration's own does with it: reads the
 // storage it is or reaches, writes that storage too, or rebinds it -- as a
@@ -794,7 +800,8 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
                         kWrites(BuiltinFn::kNetInitializeWiredAnd),
                         kWrites(BuiltinFn::kNetInitializeWiredOr),
                         kWrites(BuiltinFn::kNetInitializeRetaining),
-                        kWrites(BuiltinFn::kAttachDriver),
+                        kWrites(BuiltinFn::kAttachPartDriver),
+                        kWrites(BuiltinFn::kAttachWholeDriver),
                         kWrites(BuiltinFn::kAttachThreeStateDriver),
                         kWrites(BuiltinFn::kNetJoin),
                         kWrites(BuiltinFn::kNetJoinWhole),
@@ -802,12 +809,15 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
   static constexpr auto kUnresolvedNetAccesses = JoinedAccesses(
       kNetAccesses, std::to_array<LibraryAccess>({
                         kWrites(BuiltinFn::kUnresolvedNetInitialize),
-                        kWrites(BuiltinFn::kAttachWholeDriver),
+                        kWrites(BuiltinFn::kUnresolvedNetAttachDriver),
                     }));
-  // A driver of some positions gives them whole each time (LRM 10.3.2), a
-  // three-state one with where it drives them; the one driver of a whole net
-  // keeps its value, which a write may change in part.
-  static constexpr auto kResolvedNetDriverAccesses =
+  // A driver of a net resolving positions gives all it drives each time (LRM
+  // 10.3.2), a three-state one with where it drives it; the one driver of a net
+  // with no resolution function keeps its value, which a write may change in
+  // part.
+  static constexpr auto kPartNetDriverAccesses =
+      std::to_array<LibraryAccess>({kWrites(BuiltinFn::kSet)});
+  static constexpr auto kWholeNetDriverAccesses =
       std::to_array<LibraryAccess>({kWrites(BuiltinFn::kSet)});
   static constexpr auto kThreeStateNetDriverAccesses =
       std::to_array<LibraryAccess>({kWrites(BuiltinFn::kSetWithEnable)});
@@ -1989,9 +1999,9 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     }
 
     // A variable's storage and a net's are kept by the scope declaring them;
-    // a net resolving positions is driven by a driver of some of them, at a
-    // drive strength (LRM 6.6, 28.11), and one of a nettype with no resolution
-    // function by its one driver of the whole (LRM 6.6.7).
+    // a net resolving positions is driven by drivers of some of them or of the
+    // whole net, at a drive strength (LRM 6.6, 28.11), and one of a nettype
+    // with no resolution function by its one driver (LRM 6.6.7).
     case LibraryDecl::kCell: {
       static constexpr LibraryDeclData kCell = kStorageOfTheDesign(
           "observable cell", "cell", "lyra::runtime::Var", kCellAccesses);
@@ -2002,8 +2012,9 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         LibraryDeclData declaration = kStorageOfTheDesign(
             "resolved net", "resolved_net", "lyra::runtime::ResolvedNet",
             kResolvedNetAccesses);
-        declaration.driving = DrivenByPositions{
-            .driver = LibraryDecl::kResolvedNetDriver,
+        declaration.driving = ResolvedNetDriving{
+            .part_driver = LibraryDecl::kPartNetDriver,
+            .whole_driver = LibraryDecl::kWholeNetDriver,
             .three_state_driver = LibraryDecl::kThreeStateNetDriver};
         return declaration;
       }();
@@ -2015,7 +2026,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
             "unresolved net", "unresolved_net", "lyra::runtime::UnresolvedNet",
             kUnresolvedNetAccesses);
         declaration.driving =
-            DrivenWhole{.driver = LibraryDecl::kUnresolvedNetDriver};
+            UnresolvedNetDriving{.driver = LibraryDecl::kUnresolvedNetDriver};
         return declaration;
       }();
       return &kUnresolvedNet;
@@ -2025,17 +2036,27 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     // lowest of the value it gives fall below the net (LRM 6.5, 10.3.2). It is
     // a handle copied as its bytes, and was told its value's type where it was
     // attached.
-    case LibraryDecl::kResolvedNetDriver: {
-      static constexpr LibraryDeclData kResolvedNetDriver = [] {
+    case LibraryDecl::kPartNetDriver: {
+      static constexpr LibraryDeclData kPartNetDriver = [] {
         LibraryDeclData declaration = kHandle(
-            "resolved net driver", "resolved_net_driver",
-            kWordsNeedingNoEnd(16), "lyra::runtime::ResolvedNetDriver",
-            kOneValue, kResolvedNetDriverAccesses,
+            "part net driver", "part_net_driver", kWordsNeedingNoEnd(16),
+            "lyra::runtime::PartNetDriver", kOneValue, kPartNetDriverAccesses,
             LifetimeCategory::kNotAPointer, OwnObjectMember{});
         declaration.value_type_told_where_built = true;
         return declaration;
       }();
-      return &kResolvedNetDriver;
+      return &kPartNetDriver;
+    }
+    case LibraryDecl::kWholeNetDriver: {
+      static constexpr LibraryDeclData kWholeNetDriver = [] {
+        LibraryDeclData declaration = kHandle(
+            "whole net driver", "whole_net_driver", kWordsNeedingNoEnd(16),
+            "lyra::runtime::WholeNetDriver", kOneValue, kWholeNetDriverAccesses,
+            LifetimeCategory::kNotAPointer, OwnObjectMember{});
+        declaration.value_type_told_where_built = true;
+        return declaration;
+      }();
+      return &kWholeNetDriver;
     }
     case LibraryDecl::kThreeStateNetDriver: {
       static constexpr LibraryDeclData kThreeStateNetDriver = [] {

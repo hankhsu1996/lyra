@@ -34,6 +34,7 @@
 #include "lyra/mir/type_interface.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/mir/verify.hpp"
+#include "lyra/mir/whole_select.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/part_step.hpp"
@@ -1513,6 +1514,32 @@ auto PositionsWithinStorage(
   return PositionsAlong(
       unit, frame, PathValueType(unit, frame.Builder().Body(), StorageOf(path)),
       InOrder(path.descent.WithinValue()));
+}
+
+auto NamesTheWhole(
+    const mir::CompilationUnit& unit, const mir::Block& block,
+    const AccessPath& path) -> bool {
+  mir::TypeId within = OwnerValueType(unit, block, path.owner);
+  for (const DescentStep& step : path.descent.Steps()) {
+    const bool takes_all = VisitKind(
+        step, Overloaded{
+                  [&](const StepToBits& bits) {
+                    return mir::IsFirstPosition(unit, block, bits.start) &&
+                           mir::BitsSpanTheWhole(unit, step.part_type, within);
+                  },
+                  [](const StepToElement&) { return false; },
+                  [](const StepToAssocElement&) { return false; },
+                  [](const StepToComponent&) { return false; },
+                  [](const StepToTaggedMember&) { return false; },
+                  [](const StepToSlice&) { return false; },
+                  [](const StepToQueueSlice&) { return false; },
+                  [](const StepToArrayRange&) { return false; },
+                  [](const StepToCharacter&) { return false; },
+                  [](const StepToUnionMember&) { return false; }});
+    if (!takes_all) return false;
+    within = step.part_type;
+  }
+  return true;
 }
 
 auto WatchedStepOf(

@@ -462,10 +462,11 @@ enum class BuiltinFn : std::uint16_t {
   // The positions a net resolves of a value whose every part is an integral
   // value (LRM 6.7.1, 6.6.7), numbered as a procedural continuous assignment
   // numbers them: all of them as one integral value of as many bits, the first
-  // position least significant, which a driver of such a value gives; and the
-  // value with the positions a view of resolved ones reaches replaced in place,
-  // the view's first position standing at a position of the value, answering
-  // whether any changed (LRM 9.4.2) and reaching only the parts they lie in.
+  // position least significant, which a driver of such a part of a net gives;
+  // and the value with the positions a view of resolved ones reaches replaced
+  // in place, the view's first position standing at a position of the value,
+  // answering whether any changed (LRM 9.4.2) and reaching only the parts they
+  // lie in.
   // The positions of every type with a fixed sequence of bits are numbered
   // so, a real's being its IEEE 754 bits, which is how a member of an untagged
   // union is a view of the union's storage (LRM 7.3); the value of the type
@@ -685,14 +686,17 @@ enum class BuiltinFn : std::uint16_t {
   // where it is integral, and its positions otherwise. So is the run of them
   // the net has, which a select's position may leave short of the part (LRM
   // 7.4.5, 11.5.1), and the driver drives only that.
-  kAttachDriver,
-  // The same for a three-state driver (LRM 28.6), whose handle gives with its
-  // value whether it drives each position.
+  kAttachPartDriver,
+  // The same for a driver of the whole net, whose handle gives a value of the
+  // net's own type, so the attach names no positions and takes no type.
+  kAttachWholeDriver,
+  // The same as a driver of positions for a three-state driver (LRM 28.6),
+  // whose handle gives with its value whether it drives each position.
   kAttachThreeStateDriver,
   // Attaching the one driver of a net of a nettype with no resolution function
-  // (LRM 6.6.7): an `UnresolvedNet` method returning the driver handle. Such a
-  // net has no strength levels (LRM 28.12), so the attach names none.
-  kAttachWholeDriver,
+  // (LRM 6.6.7): a net's method returning the driver handle. Such a net has no
+  // strength levels (LRM 28.12), so the attach names none.
+  kUnresolvedNetAttachDriver,
   // Attaching, as the design is built, a driver of the whole of a net that
   // gives it the whole of a variable, another net, or a variable read through
   // the member standing for it, of the net's own type, unchanged, with no delay

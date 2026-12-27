@@ -66,7 +66,9 @@ template class ResolvedNet<value::WideLogicVector>;
 template class ResolvedNet<value::LaidOutValue>;
 template class UnresolvedNet<value::LaidOutValue>;
 
-template class ResolvedNetDriver<value::WideLogicVector>;
+template class PartNetDriver<value::WideLogicVector>;
+template class WholeNetDriver<value::WideLogicVector>;
+template class WholeNetDriver<value::LaidOutValue>;
 template class UnresolvedNetDriver<value::LaidOutValue>;
 
 template class CompletionSlot<value::LaidOutValue>;
@@ -159,9 +161,14 @@ template class ResolvedNet<value::LogicVector<16>>;
 template class ResolvedNet<value::LogicVector<32>>;
 template class ResolvedNet<value::LogicVector<64>>;
 
-template class ResolvedNetDriver<value::LogicVector<8>>;
-template class ResolvedNetDriver<value::LogicVector<16>>;
-template class ResolvedNetDriver<value::LogicVector<32>>;
-template class ResolvedNetDriver<value::LogicVector<64>>;
+template class PartNetDriver<value::LogicVector<8>>;
+template class PartNetDriver<value::LogicVector<16>>;
+template class PartNetDriver<value::LogicVector<32>>;
+template class PartNetDriver<value::LogicVector<64>>;
+
+template class WholeNetDriver<value::LogicVector<8>>;
+template class WholeNetDriver<value::LogicVector<16>>;
+template class WholeNetDriver<value::LogicVector<32>>;
+template class WholeNetDriver<value::LogicVector<64>>;
 
 }  // namespace lyra::runtime

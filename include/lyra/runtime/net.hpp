@@ -208,6 +208,10 @@ class ConnectableNet;
 // A second driver reached a net with no resolution function (LRM 6.6.7).
 [[noreturn]] void NetHasNoResolution();
 
+// A driver gave a value before its net attached it, which generated code never
+// has one do.
+[[noreturn]] void DriverIsNotAttached();
+
 // What a net of an unpacked type asks of the type: how many positions a value
 // has, and its positions read out whole and written in part, which is how what
 // the net's positions resolve to reaches the value it shows (LRM 6.6.7).
@@ -282,7 +286,10 @@ concept NetValue = value::LaidOutByType<T> ||
 
 template <NetValue U>
   requires BitAddressed<U>
-class ResolvedNetDriver;
+class PartNetDriver;
+
+template <NetValue T>
+class WholeNetDriver;
 
 template <NetValue U>
   requires BitAddressed<U>
@@ -302,10 +309,11 @@ struct ContributionId {
 };
 
 // A net resolving positions as what does not know the type it shows reaches
-// it: its drivers, which give it positions, and the net itself, which makes the
-// name its positions resolve under only once one is needed. A driver drives
-// some of the net's positions and gives them whole each time (LRM 10.3.2), so
-// what it hands over is those positions, whatever type it names them by.
+// it: its drivers, and the net itself, which makes the name its positions
+// resolve under only once one is needed. A driver gives all it drives each time
+// (LRM 10.3.2): one of some positions hands over those positions, whatever type
+// it names them by, and one of the whole net a value of the net's own type,
+// where it lies, which the net alone needs to know the type of.
 class DrivenNet : public ConnectedObject {
  public:
   DrivenNet(const DrivenNet&) = delete;
@@ -318,6 +326,10 @@ class DrivenNet : public ConnectedObject {
   virtual void Give(
       ContributionId contribution, const value::ConstIntegralView& given,
       std::uint32_t skip) = 0;
+
+  // The driver of `contribution`, which drives the whole net, now gives the
+  // value lying at `bytes`, of the net's own type.
+  virtual void GiveWhole(ContributionId contribution, const void* bytes) = 0;
 
   // The three-state driver of `contribution` now gives `given` where `enable`
   // says it drives (LRM 28.6), the positions of each from `skip` being its own.
@@ -355,10 +367,19 @@ class DrivenNet : public ConnectedObject {
 // value that land in the net. The driver is its source's, so this is what the
 // source keeps, and the net keeps nothing of it but the contribution. A driver
 // no net has attached yet keeps it all zero, which names no net.
-struct AttachedDriver {
+struct AttachedPositionsDriver {
   DrivenNet* net;
   ContributionId contribution;
   std::uint32_t skip;
+};
+
+// What a net attached for a driver of the whole of it, kept by its source as
+// an `AttachedPositionsDriver` is: the net it gives through and the
+// contribution it gives. A value of the net's own type covers the net exactly,
+// so nothing says where it lands.
+struct AttachedWholeDriver {
+  DrivenNet* net;
+  ContributionId contribution;
 };
 
 // A net (LRM 6.5, 6.6): readable and observable like a `Var<T>` (it extends
@@ -1134,14 +1155,20 @@ class ConnectableNet : public Observable {
   auto AttachDriverOfPositions(
       std::int64_t strength0, std::int64_t strength1, std::int64_t first,
       std::int64_t reached_first, std::int64_t reached_count,
-      base::SourceLocation at) -> AttachedDriver;
+      base::SourceLocation at) -> AttachedPositionsDriver;
 
-  // The same for a three-state driver (LRM 28.6), which says each time it
-  // gives where it drives.
+  // The same for a driver of the whole net, which gives a value of the net's
+  // own type.
+  auto AttachDriverOfWhole(
+      std::int64_t strength0, std::int64_t strength1, base::SourceLocation at)
+      -> AttachedWholeDriver;
+
+  // The same as a driver of positions for a three-state driver (LRM 28.6),
+  // which says each time it gives where it drives.
   auto AttachThreeStateDriverOfPositions(
       std::int64_t strength0, std::int64_t strength1, std::int64_t first,
       std::int64_t reached_first, std::int64_t reached_count,
-      base::SourceLocation at) -> AttachedDriver;
+      base::SourceLocation at) -> AttachedPositionsDriver;
 
   // States that `count` positions of this net from `here`, and the same many of
   // `other` from `there`, are one physical net (LRM 23.3.3.7, 10.11). Every
@@ -1213,7 +1240,7 @@ class ConnectableNet : public Observable {
   // landing on the net from `first`.
   [[nodiscard]] auto Issued(
       std::uint32_t index, PositionRun driven, std::int64_t first) const
-      -> AttachedDriver;
+      -> AttachedPositionsDriver;
 
   // Whether a driver of `driven` of the net, giving at `strength`, leaves it
   // with no name: no name has been made, the driver gives every position and
@@ -1375,15 +1402,23 @@ class PositionalNet : public ConnectableNet {
   // from `reached_first`, and answers a handle to it giving them as such a
   // value.
   template <NetValue U>
-  auto AttachDriver(
+  auto AttachPartDriver(
       std::int64_t strength0, std::int64_t strength1, std::int64_t first,
       std::int64_t reached_first, std::int64_t reached_count,
-      base::SourceLocation at) -> ResolvedNetDriver<U> {
-    return ResolvedNetDriver<U>(AttachDriverOfPositions(
+      base::SourceLocation at) -> PartNetDriver<U> {
+    return PartNetDriver<U>(AttachDriverOfPositions(
         strength0, strength1, first, reached_first, reached_count, at));
   }
 
-  // The same for a three-state driver (LRM 28.6).
+  // Attaches a new driver of the whole net and answers a handle to it, which
+  // gives a value of the net's own type.
+  auto AttachWholeDriver(
+      std::int64_t strength0, std::int64_t strength1, base::SourceLocation at)
+      -> WholeNetDriver<T> {
+    return WholeNetDriver<T>(AttachDriverOfWhole(strength0, strength1, at));
+  }
+
+  // The same as `AttachPartDriver` for a three-state driver (LRM 28.6).
   template <NetValue U>
   auto AttachThreeStateDriver(
       std::int64_t strength0, std::int64_t strength1, std::int64_t first,
@@ -1401,14 +1436,12 @@ class PositionalNet : public ConnectableNet {
   void DriveFrom(
       Source* source, std::int64_t strength0, std::int64_t strength1,
       base::SourceLocation at) {
-    const std::uint32_t index =
-        AttachDriverOfPositions(
-            strength0, strength1, 0, 0, std::int64_t{this->Count()}, at)
-            .contribution.value;
+    const ContributionId contribution =
+        AttachDriverOfWhole(strength0, strength1, at).contribution;
     current_runtime().Carried().Add(
         driven_, showing_.Member(),
-        [this, index](RuntimeEffects& runtime, const void* bytes) {
-          GiveWhole(runtime, index, bytes);
+        [this, contribution](RuntimeEffects& runtime, const void* bytes) {
+          GiveWhole(runtime, contribution.value, bytes);
         },
         CarriedObjectOf(source));
   }
@@ -1491,6 +1524,9 @@ class PositionalNet : public ConnectableNet {
         ContributionId contribution, const value::ConstIntegralView& given,
         std::uint32_t skip) override {
       net_->Give(contribution.value, given, skip);
+    }
+    void GiveWhole(ContributionId contribution, const void* bytes) override {
+      net_->GiveWhole(current_runtime(), contribution.value, bytes);
     }
     void GiveThreeState(
         ContributionId contribution, const value::ConstIntegralView& given,
@@ -2076,7 +2112,7 @@ class UnresolvedNet : public Observable {
   // value starts at the type's default, so attaching is not itself an act of
   // driving. A second driver is the design's error (LRM 6.6.7), reported where
   // it is written.
-  auto AttachWholeDriver(base::SourceLocation at) -> UnresolvedNetDriver<T>;
+  auto AttachDriver(base::SourceLocation at) -> UnresolvedNetDriver<T>;
 
   // Attaches the net's one driver as one that gives it the whole of the object
   // `source` names, of the net's own type, unchanged (LRM 23.3.3, 10.3). The
@@ -2394,21 +2430,21 @@ template <NetValue T>
   requires(!BitAddressed<T> && ResolvedNetValue<T>)
 ResolvedNet<T>::~ResolvedNet() = default;
 
-// The drive capability for a net resolving positions: a handle to one driver,
-// which gives the positions it drives as one integral value of type `U` --
-// the part of an integral net they are, or an aggregate part's positions laid
-// out as one value (LRM 10.3.2). The source keeps the handle, which names the
-// contribution the net keeps for it; a source's handle starts unbound and is
-// bound by attaching, during Resolve. A driver's value is given only through
-// this handle, and where it lies is the net's to say (LRM 6.5).
+// The drive capability of a driver of part of a net resolving positions: a
+// handle to it, which gives the positions it drives as one integral value of
+// type `U` -- the part of an integral net they are, or an aggregate part's
+// positions laid out as one value (LRM 10.3.2). The source keeps the handle,
+// which names the contribution the net keeps for it; a source's handle starts
+// unbound and is bound by attaching, during Resolve. A driver's value is given
+// only through this handle, and where it lies is the net's to say (LRM 6.5).
 template <NetValue U>
   requires BitAddressed<U>
-class ResolvedNetDriver {
+class PartNetDriver {
  public:
   using ValueType = U;
 
-  ResolvedNetDriver() = default;
-  explicit ResolvedNetDriver(const AttachedDriver& attached)
+  PartNetDriver() = default;
+  explicit PartNetDriver(const AttachedPositionsDriver& attached)
       : attached_(attached) {
   }
 
@@ -2434,16 +2470,53 @@ class ResolvedNetDriver {
  private:
   [[nodiscard]] auto Driven() const -> DrivenNet& {
     if (attached_.net == nullptr) {
-      throw InternalError("ResolvedNetDriver: driver is not attached");
+      DriverIsNotAttached();
     }
     return *attached_.net;
   }
 
-  AttachedDriver attached_;
+  AttachedPositionsDriver attached_;
+};
+
+// The drive capability of a driver of the whole of a net resolving positions: a
+// handle to one driver, kept and bound as a `PartNetDriver` is, which gives
+// a value of the net's own type `T`. The value reaches the net as it lies, so
+// giving one costs what taking a value of the type does, and only a net whose
+// positions resolve under a name reads it as positions.
+template <NetValue T>
+class WholeNetDriver {
+ public:
+  using ValueType = T;
+
+  WholeNetDriver() = default;
+  explicit WholeNetDriver(const AttachedWholeDriver& attached)
+      : attached_(attached) {
+  }
+
+  // Gives this driver's whole value, which every name of the net publishes on a
+  // real change.
+  void Set(const T& value) const {
+    SetBytes(HandleTo(value));
+  }
+
+  // The same of a value handed as its bytes, laid out as the net's value is.
+  void SetBytes(const void* bytes) const {
+    Driven().GiveWhole(attached_.contribution, bytes);
+  }
+
+ private:
+  [[nodiscard]] auto Driven() const -> DrivenNet& {
+    if (attached_.net == nullptr) {
+      DriverIsNotAttached();
+    }
+    return *attached_.net;
+  }
+
+  AttachedWholeDriver attached_;
 };
 
 // The drive capability of a three-state driver (LRM 28.6): a handle to one
-// driver of a net resolving positions, kept and bound as a `ResolvedNetDriver`
+// driver of a net resolving positions, kept and bound as a `PartNetDriver`
 // is, which gives with its value of type `U` whether it drives each position.
 template <NetValue U>
   requires BitAddressed<U>
@@ -2452,7 +2525,7 @@ class ThreeStateNetDriver {
   using ValueType = U;
 
   ThreeStateNetDriver() = default;
-  explicit ThreeStateNetDriver(const AttachedDriver& attached)
+  explicit ThreeStateNetDriver(const AttachedPositionsDriver& attached)
       : attached_(attached) {
   }
 
@@ -2478,12 +2551,12 @@ class ThreeStateNetDriver {
  private:
   [[nodiscard]] auto Driven() const -> DrivenNet& {
     if (attached_.net == nullptr) {
-      throw InternalError("ThreeStateNetDriver: driver is not attached");
+      DriverIsNotAttached();
     }
     return *attached_.net;
   }
 
-  AttachedDriver attached_;
+  AttachedPositionsDriver attached_;
 };
 
 // The drive capability for a net of a nettype with no resolution function: a
@@ -2577,7 +2650,7 @@ class UnresolvedNetDriver {
 
   [[nodiscard]] auto Driven() const -> UnresolvedNet<T>& {
     if (net_ == nullptr) {
-      throw InternalError("UnresolvedNetDriver: driver is not attached");
+      DriverIsNotAttached();
     }
     return *net_;
   }
@@ -2586,7 +2659,7 @@ class UnresolvedNetDriver {
 };
 
 template <NetValue T>
-auto UnresolvedNet<T>::AttachWholeDriver(base::SourceLocation at)
+auto UnresolvedNet<T>::AttachDriver(base::SourceLocation at)
     -> UnresolvedNetDriver<T> {
   const base::SourceLocationScope bound(at);
   AttachOneDriver();

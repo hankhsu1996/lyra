@@ -36,15 +36,17 @@ module Top;
 
   wire [3:0] beside_weaker;
   assign beside_weaker = u;
-  assign (weak0, weak1) beside_weaker = 4'b1111;
+  buf (weak0, weak1) weaker[3:0] (beside_weaker, 4'b1111);
 
   wire [3:0] beside_stronger;
   assign beside_stronger = u;
-  assign (supply0, supply1) beside_stronger = 4'bz1z0;
+  buf (supply0, supply1) stronger_one (beside_stronger[2], 1'b1);
+  buf (supply0, supply1) stronger_zero (beside_stronger[0], 1'b0);
 
-  wire [3:0] weak_object;
-  assign (weak0, weak1) weak_object = u;
-  assign weak_object = 4'bzz10;
+  logic weak_given = 1'b1, strong_given = 1'b0;
+  wire weak_object;
+  assign (weak0, weak1) weak_object = weak_given;
+  assign weak_object = strong_given;
 
   wire [3:0] bus;
   Drive first (.o(bus));
@@ -59,7 +61,7 @@ module Top;
   assign shown = u;
   wire [3:0] beside_shown;
   assign beside_shown = shown;
-  assign (weak0, weak1) beside_shown = 4'b0000;
+  buf (weak0, weak1) weaker_than_shown[3:0] (beside_shown, 4'b0000);
 
   wire [3:0] ring_a, ring_b;
   assign ring_a = u;
@@ -73,9 +75,10 @@ module Top;
   logic [3:0] beside_shown_first, beside_shown_moved, beside_shown_floating;
   logic [7:0] ring_first, ring_moved, ring_floating;
   logic [7:0] alone_first, alone_forced, alone_released;
-  logic [3:0] two_first, weaker_first, stronger_first, weak_first, bus_first;
+  logic weak_first, weak_moved;
+  logic [3:0] two_first, weaker_first, stronger_first, bus_first;
   logic [3:0] kept_first, leaf0_first, leaf1_first;
-  logic [3:0] two_agreed, weaker_moved, stronger_moved, weak_moved;
+  logic [3:0] two_agreed, weaker_moved, stronger_moved;
   logic [3:0] kept_moved, leaf0_moved, leaf1_moved;
   logic [3:0] two_unmoved, kept_partly_floating;
   logic [3:0] two_other_moved, two_one_floating, kept_floating, bus_one_left;
@@ -104,8 +107,9 @@ module Top;
     #1;
     alone_released = {alone_a, alone_b};
 
-    // Both objects now agree.
+    // Both objects now agree, and the stronger of the other two lets go.
     u = 4'b0101;
+    strong_given = 1'bz;
     #1;
     two_agreed = two_objects;
     changes_agreed = two_objects_changes;
@@ -149,8 +153,8 @@ module Top;
       $fatal(1, "weaker_first was %b, expected 0011", weaker_first);
     if (stronger_first !== 4'b0110)
       $fatal(1, "stronger_first was %b, expected 0110", stronger_first);
-    if (weak_first !== 4'b0010)
-      $fatal(1, "weak_first was %b, expected 0010", weak_first);
+    if (weak_first !== 1'b0)
+      $fatal(1, "weak_first was %b, expected 0", weak_first);
     if (bus_first !== 4'b0110)
       $fatal(1, "bus_first was %b, expected 0110", bus_first);
     if (kept_first !== 4'b0011)
@@ -168,8 +172,8 @@ module Top;
       $fatal(1, "weaker_moved was %b, expected 0101", weaker_moved);
     if (stronger_moved !== 4'b0100)
       $fatal(1, "stronger_moved was %b, expected 0100", stronger_moved);
-    if (weak_moved !== 4'b0110)
-      $fatal(1, "weak_moved was %b, expected 0110", weak_moved);
+    if (weak_moved !== 1'b1)
+      $fatal(1, "weak_moved was %b, expected 1", weak_moved);
     if (kept_moved !== 4'b0101)
       $fatal(1, "kept_moved was %b, expected 0101", kept_moved);
     if (leaf0_moved !== 4'b0101 || leaf1_moved !== 4'b0101)

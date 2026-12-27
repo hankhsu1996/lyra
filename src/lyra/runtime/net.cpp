@@ -232,7 +232,7 @@ auto ConnectableNet::DrivenFromProgram() const -> bool {
 auto ConnectableNet::AttachDriverOfPositions(
     std::int64_t strength0, std::int64_t strength1, std::int64_t first,
     std::int64_t reached_first, std::int64_t reached_count,
-    base::SourceLocation at) -> AttachedDriver {
+    base::SourceLocation at) -> AttachedPositionsDriver {
   const base::SourceLocationScope bound(at);
   driven_from_program_ |= current_runtime().ResolvingProgramScope();
   const PositionRun driven = DrivenRun(reached_first, reached_count);
@@ -255,10 +255,19 @@ auto ConnectableNet::AttachDriverOfPositions(
       driven, first);
 }
 
+auto ConnectableNet::AttachDriverOfWhole(
+    std::int64_t strength0, std::int64_t strength1, base::SourceLocation at)
+    -> AttachedWholeDriver {
+  const AttachedPositionsDriver attached = AttachDriverOfPositions(
+      strength0, strength1, 0, 0, std::int64_t{count_}, at);
+  return AttachedWholeDriver{
+      .net = attached.net, .contribution = attached.contribution};
+}
+
 auto ConnectableNet::AttachThreeStateDriverOfPositions(
     std::int64_t strength0, std::int64_t strength1, std::int64_t first,
     std::int64_t reached_first, std::int64_t reached_count,
-    base::SourceLocation at) -> AttachedDriver {
+    base::SourceLocation at) -> AttachedPositionsDriver {
   const base::SourceLocationScope bound(at);
   driven_from_program_ |= current_runtime().ResolvingProgramScope();
   const PositionRun driven = DrivenRun(reached_first, reached_count);
@@ -297,8 +306,8 @@ auto ConnectableNet::DrivenRun(
 
 auto ConnectableNet::Issued(
     std::uint32_t index, PositionRun driven, std::int64_t first) const
-    -> AttachedDriver {
-  return AttachedDriver{
+    -> AttachedPositionsDriver {
+  return AttachedPositionsDriver{
       .net = driven_,
       .contribution = ContributionId{.value = index},
       .skip = static_cast<std::uint32_t>(
@@ -483,6 +492,11 @@ void NetHasNoResolution() {
       "a net whose data type no net type resolves -- a real, a string, a "
       "class handle, or an aggregate holding one -- has more than one "
       "driver");
+}
+
+void DriverIsNotAttached() {
+  throw InternalError(
+      "a net's driver gives a value before its net attached it");
 }
 
 void NetName::SettleReaches() {

@@ -1642,10 +1642,12 @@ auto CoupleSides(
 // Whether `coupling` joins two whole nets of one type: each operand names its
 // whole net, and the coupling covers every position of the two.
 auto JoinsWholeNetsOfOneType(
-    const mir::Builder& block, const Coupling& coupling) -> bool {
+    const mir::CompilationUnit& unit, const mir::Builder& block,
+    const Coupling& coupling) -> bool {
   const AccessPath& here = coupling.here->part;
   const AccessPath& there = coupling.there->part;
-  return here.descent.empty() && there.descent.empty() &&
+  return NamesTheWhole(unit, block.Body(), here) &&
+         NamesTheWhole(unit, block.Body(), there) &&
          block.Get(OwnerPlace(here)).type ==
              block.Get(OwnerPlace(there)).type &&
          coupling.width == coupling.here->width;
@@ -1667,7 +1669,7 @@ auto BuildNetJoinStmt(
   const mir::ExprId here = OwnerPlace(coupling.here->part);
   const mir::ExprId there =
       block.Add(mir::MakeAddressOfExpr(other, net_ptr_type));
-  if (JoinsWholeNetsOfOneType(block, coupling)) {
+  if (JoinsWholeNetsOfOneType(unit, block, coupling)) {
     return mir::Stmt{
         .data = mir::ExprStmt{
             .expr = block.Add(
@@ -1988,7 +1990,7 @@ void InstallClockingBlocks(
                                   std::as_const(lowerer),
                                   hir_scope.exprs.Get(clockvar.signal), frame);
                             },
-                        .source = &hir_scope.exprs.Get(nets.driving),
+                        .source = nets.driving,
                         .strength = support::kStrongDrive,
                         .transition = TransitionOf::kGivenValue,
                         .delay = std::nullopt,
@@ -4179,10 +4181,10 @@ void StructuralScopeLowerer::PopulateBodies() {
       // nothing drives it, its type's default (LRM 6.6.7).
       const NetData data = std::visit(
           Overloaded{
-              [](const support::DrivenByPositions&) -> NetData {
+              [](const support::ResolvedNetDriving&) -> NetData {
                 return ResolvedNetData{};
               },
-              [&](const support::DrivenWhole&) -> NetData {
+              [&](const support::UnresolvedNetDriving&) -> NetData {
                 return UnresolvedNetData{
                     .prototype = ctor_block.Add(BuildDefaultValueFromHir(
                         unit_lowerer, ctor_block, d.type))};

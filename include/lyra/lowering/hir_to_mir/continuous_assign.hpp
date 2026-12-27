@@ -9,7 +9,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/continuous_assign.hpp"
 #include "lyra/hir/delay3.hpp"
-#include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/lowering/hir_to_mir/process_code.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
@@ -67,7 +67,7 @@ struct BuiltDrive {
 
 // What a drive gives each time it runs: an expression the scope wrote, or a
 // value built where it is given.
-using DriveSource = std::variant<const hir::Expr*, BuiltDrive>;
+using DriveSource = std::variant<hir::ExprId, BuiltDrive>;
 
 // A continuous drive as its caller states it: where it writes, what it gives,
 // the strengths it gives a 0 and a 1 at (LRM 28.11), what its transitions are

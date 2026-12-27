@@ -1117,7 +1117,7 @@ struct CompilationUnit;
 // net has of the part. `entry` says which driver attaches: one giving its
 // value, or a three-state driver (LRM 28.6), whose handle gives with its value
 // where it drives.
-[[nodiscard]] inline auto MakeNetAttachDriverCallExpr(
+[[nodiscard]] inline auto MakeNetAttachPositionsDriverCallExpr(
     ExprId net, ExprId strength0, ExprId strength1, ExprId first,
     ExprId reached_first, ExprId reached_count, TypeId part,
     support::BuiltinFn entry, TypeId driver_type) -> Expr {
@@ -1134,17 +1134,34 @@ struct CompilationUnit;
       .type = driver_type};
 }
 
-// Attaches the one driver of a net of a nettype with no resolution function,
-// which has no strength levels (LRM 6.6.7, 28.12), and yields the driver
-// handle.
+// Attaches a driver of the whole of a net resolving positions, contributing its
+// 0s at `strength0` and its 1s at `strength1`, and yields the driver handle.
+// The driver gives a value of the net's own type.
 [[nodiscard]] inline auto MakeNetAttachWholeDriverCallExpr(
-    ExprId net, TypeId driver_type) -> Expr {
+    ExprId net, ExprId strength0, ExprId strength1, TypeId driver_type)
+    -> Expr {
   return Expr{
       .data =
           CallExpr{
               .callee =
                   Direct{
                       .target = support::BuiltinFn::kAttachWholeDriver,
+                      .receiver = net},
+              .arguments = {strength0, strength1}},
+      .type = driver_type};
+}
+
+// Attaches the one driver of a net of a nettype with no resolution function,
+// which has no strength levels (LRM 6.6.7, 28.12), and yields the driver
+// handle.
+[[nodiscard]] inline auto MakeUnresolvedNetAttachDriverCallExpr(
+    ExprId net, TypeId driver_type) -> Expr {
+  return Expr{
+      .data =
+          CallExpr{
+              .callee =
+                  Direct{
+                      .target = support::BuiltinFn::kUnresolvedNetAttachDriver,
                       .receiver = net},
               .arguments = {}},
       .type = driver_type};
