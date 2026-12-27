@@ -44,17 +44,17 @@ using LoweredUnits = std::vector<lyra::hir::Lowering>;
 // refuses comes to and is not this test's subject.
 auto Lower(Compilation& compilation, std::size_t width)
     -> std::optional<LoweredUnits> {
-  if (!compilation.front.elaborated.has_value()) {
+  if (!compilation.elaborated.has_value()) {
     return std::nullopt;
   }
 
   lyra::diag::DiagnosticSink sink;
   auto design = lyra::compiler::DeclareUnits(
-      std::move(compilation.front.elaborated->compilation),
+      std::move(compilation.elaborated->compilation),
       lyra::support::LoweringPolicy{
           .assertions = lyra::support::AssertionPolicy::kCheck,
-          .force_targets = compilation.front.elaborated->force_targets},
-      sink, compilation.front.elaborated->sources);
+          .force_targets = compilation.elaborated->force_targets},
+      sink, compilation.elaborated->sources);
   if (!design.has_value()) {
     return std::nullopt;
   }

@@ -1,7 +1,6 @@
 #include "lyra/cli/commands.hpp"
 
 #include <algorithm>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
@@ -26,6 +25,7 @@
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
 #include <slang/ast/symbols/SubroutineSymbols.h>
+#include <slang/diagnostics/Diagnostics.h>
 #include <slang/driver/Driver.h>
 #include <slang/text/Json.h>
 #include <slang/text/SourceManager.h>
@@ -59,6 +59,7 @@
 #include "lyra/driver/scratch_directory.hpp"
 #include "lyra/driver/subprocess.hpp"
 #include "lyra/frontend/load.hpp"
+#include "lyra/frontend/reporter.hpp"
 #include "lyra/hir/dump.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/dump.hpp"
@@ -1054,12 +1055,7 @@ struct DesignRead {
   std::vector<std::string> tops;
   // What a link that made no program tells of the UVM Lyra ships.
   std::vector<std::string> uvm_names;
-  // The front end's account of the design, then each message of Lyra's own,
-  // and how many of those were warnings, which the count closing the run
-  // includes.
-  std::string front_end_messages;
-  std::vector<std::string> messages;
-  std::uint32_t warnings = 0;
+  frontend::ShownMessages shown;
 };
 
 // The design's program ready to be linked: what reading the design made of it,
@@ -1202,6 +1198,9 @@ struct Request {
   std::filesystem::path root_dir;
   // Absent for a design the command line names, which takes no port.
   std::optional<ProjectLock> lock;
+  // What the front end is to warn of in the declarations as it reads the
+  // design.
+  slang::Diagnostics declaration_warnings;
 };
 
 // The directory what the build makes names its sources from: the one holding
@@ -1238,8 +1237,18 @@ void SetMacroPrefixMap(
 // is read yet, so what a command can refuse from the request alone it refuses
 // after this and before the front end runs.
 auto ResolveRequest(const Invocation& invocation) -> std::optional<Request> {
-  const Reporter& report = *invocation.report;
+  frontend::Reporter& report = *invocation.report;
   slang::driver::Driver& driver = *invocation.driver;
+
+  // The front end's driver writes that file as it closes its own account,
+  // which is Lyra's to close, so none would ever be written.
+  if (driver.options.diagJson) {
+    report(
+        diag::Make(
+            diag::DiagCode::kHostInvalidCliArgs,
+            "'--diag-json' is not yet supported"));
+    return std::nullopt;
+  }
 
   // Where each place the declarations name lies, for whatever refuses one.
   source::SpanTableBuilder numbering;
@@ -1262,12 +1271,14 @@ auto ResolveRequest(const Invocation& invocation) -> std::optional<Request> {
           [&](const Declarations& d) { declared = &d; },
           [&](const ManifestAbsent& a) { absent = a; }, [&](NoSearchNeeded) {}},
       *declaration_or);
+  slang::Diagnostics declaration_warnings;
   if (declared != nullptr) {
-    if (auto applied = ApplyDeclarations(*declared, driver, numbering);
-        !applied) {
+    auto applied = ApplyDeclarations(*declared, driver, numbering);
+    if (!applied) {
       report(numbering.Table(), std::move(applied.error()));
       return std::nullopt;
     }
+    declaration_warnings = *std::move(applied);
   }
   const std::filesystem::path root_dir = RootDir(declared);
   SetMacroPrefixMap(root_dir, driver.sourceManager);
@@ -1320,28 +1331,29 @@ auto ResolveRequest(const Invocation& invocation) -> std::optional<Request> {
       .args = *std::move(parsed),
       .dpi_inputs = *std::move(dpi_inputs),
       .root_dir = root_dir,
-      .lock = std::move(lock)};
+      .lock = std::move(lock),
+      .declaration_warnings = std::move(declaration_warnings)};
 }
 
-// Elaborates the design resolving the request handed the front end, printing
-// what the front end said of the source, and answers with that and the design
-// where it arrived at one. Arriving at a design is the whole of what `check`
-// asks. What the front end said is printed before any program is started, so
-// none of it lands among what a program prints.
-auto Elaborate(const Invocation& invocation) -> compiler::FrontEndResult {
-  auto front_end = [&] {
-    const profiling::StageScope stage("front end");
-    const status::Phase phase("Elaborating");
-    return compiler::RunFrontEnd(*invocation.driver);
-  }();
-  status::Print(front_end.diagnostics);
-  return front_end;
+// Elaborates the design resolving the request handed the front end, and
+// answers with it where the front end arrived at one, having shown what it
+// found. That is shown before any program is started, so none of it lands
+// among what a program prints.
+auto Elaborate(const Invocation& invocation, const Request& request)
+    -> std::optional<frontend::ParseResult> {
+  const profiling::StageScope stage("front end");
+  const status::Phase phase("Elaborating");
+  return compiler::RunFrontEnd(
+      *invocation.driver, request.declaration_warnings);
 }
 
 // The sink every message of a run past the request goes into, showing each as
 // it is kept.
 auto SinkFor(const Invocation& invocation) -> diag::DiagnosticSink {
-  return {frontend::ErrorLimit(*invocation.driver), *invocation.report};
+  return diag::DiagnosticSink(
+      [report = invocation.report](const diag::DiagnosticSink::Entry& entry) {
+        return report->Show(entry);
+      });
 }
 
 auto ContextFor(
@@ -1370,12 +1382,13 @@ auto Attempt(std::move_only_function<int()> work, diag::DiagnosticSink& sink)
   }
 }
 
-// Closes a run that showed `counts` and whose work answered `exit_code`: the
-// count, as clang closes a compile, before a run that did what it was asked
-// says how long it took, as Cargo says its build finished after the count. A
-// failure of the compiler's own anywhere in the run, contained by a unit or
-// not, is what the exit status says.
-auto CloseRun(const diag::MessageCounts& counts, int exit_code) -> int {
+// Closes a run whose work answered `exit_code`: the count of what it showed,
+// as clang closes a compile, before a run that did what it was asked says how
+// long it took, as Cargo says its build finished after the count. A failure of
+// the compiler's own anywhere in the run, contained by a unit or not, is what
+// the exit status says.
+auto CloseRun(const Invocation& invocation, int exit_code) -> int {
+  const diag::MessageCounts& counts = invocation.report->Shown().counts;
   status::Print(diag::RenderSummary(counts));
   const int outcome = counts.internal_errors ? kCompilerFailureExit : exit_code;
   if (outcome == 0) {
@@ -1392,20 +1405,27 @@ using DesignCommand =
 auto RunOnRequest(
     const Invocation& invocation, const Request& request, DesignCommand command)
     -> int {
-  auto front_end = Elaborate(invocation);
-  if (!front_end.elaborated) {
-    return 1;
-  }
   diag::DiagnosticSink sink = SinkFor(invocation);
   const CommandContext ctx = ContextFor(invocation, request, sink);
-  const int exit_code =
-      Attempt([&] { return command(ctx, *front_end.elaborated); }, sink);
-  return CloseRun(diag::CountsOf(sink), exit_code);
+  const int exit_code = Attempt(
+      [&] {
+        auto elaborated = Elaborate(invocation, request);
+        if (!elaborated) {
+          return 1;
+        }
+        const int answered = command(ctx, *elaborated);
+        if (answered == 0) {
+          invocation.report->ListUnusedWaivers();
+        }
+        return answered;
+      },
+      sink);
+  return CloseRun(invocation, exit_code);
 }
 
 // A directory of this invocation's own, which a program is built in and which
 // goes when the command is done with it.
-auto ScratchDir(const Reporter& report)
+auto ScratchDir(frontend::Reporter& report)
     -> std::optional<driver::ScratchDirectory> {
   auto dir = driver::ScratchDirectory::Create();
   if (!dir) {
@@ -1516,35 +1536,31 @@ void KeepDesignRead(
 // Reads the design and makes its objects, with what the link reads of the
 // design and what reading it showed.
 auto ReadDesign(
-    const Invocation& invocation, const CommandContext& ctx,
-    const driver::HostBuild& host, const driver::RuntimeLocation& runtime,
+    const Invocation& invocation, const Request& request,
+    const CommandContext& ctx, const driver::HostBuild& host,
+    const driver::RuntimeLocation& runtime,
     const std::filesystem::path& scratch, driver::ActionCache& actions)
     -> std::optional<DesignRead> {
-  auto front_end = Elaborate(invocation);
-  if (!front_end.elaborated) {
+  auto elaborated = Elaborate(invocation, request);
+  if (!elaborated) {
     return std::nullopt;
   }
-  frontend::ParseResult& elaborated = *front_end.elaborated;
   // Read before the design is lowered, which takes the front end's account of
   // it.
-  std::vector<std::string> tops = TopNames(*elaborated.compilation);
-  std::vector<std::string> uvm_names = UvmForeignNames(*elaborated.compilation);
+  std::vector<std::string> tops = TopNames(*elaborated->compilation);
+  std::vector<std::string> uvm_names =
+      UvmForeignNames(*elaborated->compilation);
   auto design = ProgramObjectsFor(
-      ctx, elaborated, ctx.args->backend, host, runtime, scratch, actions);
+      ctx, *elaborated, ctx.args->backend, host, runtime, scratch, actions);
   if (!design) {
     return std::nullopt;
   }
-  std::vector<std::string> messages;
-  for (const diag::DiagnosticSink::Entry& entry : ctx.sink->Entries()) {
-    messages.push_back(invocation.report->Render(entry));
-  }
+  invocation.report->ListUnusedWaivers();
   return DesignRead{
       .design = *std::move(design),
       .tops = std::move(tops),
       .uvm_names = std::move(uvm_names),
-      .front_end_messages = std::move(front_end.diagnostics),
-      .messages = std::move(messages),
-      .warnings = ctx.sink->WarningCount()};
+      .shown = invocation.report->Shown()};
 }
 
 // What a command that builds the program does with it once it is ready to be
@@ -1596,7 +1612,6 @@ auto BuildProgram(
   const observed::Inputs& inputs = *invocation.inputs;
   diag::DiagnosticSink sink = SinkFor(invocation);
   const CommandContext ctx = ContextFor(invocation, request, sink);
-  std::uint32_t warnings_shown_again = 0;
   const int exit_code = Attempt(
       [&]() -> int {
         auto host = ResolveHostBuild(ctx, request.args.backend);
@@ -1617,13 +1632,10 @@ auto BuildProgram(
             std::vector<observed::ObservedInput>, statistics::InputModified>>
             observed_inputs;
         if (read) {
-          status::Print(read->front_end_messages);
-          for (const std::string& message : read->messages) {
-            status::Print(message);
-          }
-          warnings_shown_again = read->warnings;
+          invocation.report->ShowAgain(read->shown);
         } else {
-          read = ReadDesign(invocation, ctx, *host, *runtime, scratch, actions);
+          read = ReadDesign(
+              invocation, request, ctx, *host, *runtime, scratch, actions);
           if (!read) {
             return 1;
           }
@@ -1643,9 +1655,7 @@ auto BuildProgram(
         return placed;
       },
       sink);
-  diag::MessageCounts counts = diag::CountsOf(sink);
-  counts.warnings += warnings_shown_again;
-  return CloseRun(counts, exit_code);
+  return CloseRun(invocation, exit_code);
 }
 
 // The same for a command that asks nothing of the request before the design is
@@ -1656,16 +1666,6 @@ auto RunOnDesign(const Invocation& invocation, DesignCommand command) -> int {
     return 1;
   }
   return RunOnRequest(invocation, *request, std::move(command));
-}
-
-// `check` asks only whether the request arrives at a design.
-auto RunCheck(const Invocation& invocation) -> int {
-  const auto request = ResolveRequest(invocation);
-  if (!request || !Elaborate(invocation).elaborated) {
-    return 1;
-  }
-  status::Finished();
-  return 0;
 }
 
 // The opened store a command that builds keeps what it builds in, or nothing
@@ -1799,7 +1799,7 @@ auto RunEmitCommand(const Invocation& invocation) -> int {
 // declaration anywhere on the machine can be read by it or stop it.
 template <typename Act>
 auto RunOnStore(const Invocation& invocation, Act act) -> int {
-  const Reporter& report = *invocation.report;
+  frontend::Reporter& report = *invocation.report;
   auto parsed = ResolveCliOptions(
       *invocation.options, nullptr, std::string_view{}, invocation.command,
       invocation.simulation_args);
@@ -1868,7 +1868,7 @@ auto RunCacheLimit(
 // named take, or every release where none is named, as `cargo update` does, and
 // prints each port that moved. It builds nothing.
 auto RunUpdate(const Invocation& invocation) -> int {
-  const Reporter& report = *invocation.report;
+  frontend::Reporter& report = *invocation.report;
   const std::vector<std::string>& named = invocation.options->libraries;
   const LibrariesToUpdate to_update =
       named.empty() ? LibrariesToUpdate{EveryLibrary{}}
@@ -1926,7 +1926,10 @@ auto RunUpdate(const Invocation& invocation) -> int {
 auto RunCommand(const Invocation& invocation) -> int {
   switch (invocation.command) {
     case CommandKind::kCheck:
-      return RunCheck(invocation);
+      // Arriving at a design is the whole of what `check` asks.
+      return RunOnDesign(
+          invocation,
+          [](const CommandContext&, frontend::ParseResult&) { return 0; });
     case CommandKind::kDumpAst:
       return RunOnDesign(
           invocation,

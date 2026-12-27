@@ -18,6 +18,7 @@
 #include "lyra/driver/claimed_file.hpp"
 #include "lyra/observed/inputs.hpp"
 #include "lyra/ports/port.hpp"
+#include "lyra/toml_file/parse.hpp"
 
 namespace lyra::cli {
 
@@ -71,13 +72,13 @@ auto ReadLockFile(const fs::path& path) -> diag::Result<LockFile> {
     return diag::Fail(
         diag::DiagCode::kHostInvalidManifest, std::move(text.error()));
   }
-  const toml::parse_result parsed = toml::parse(*text, path.string());
+  const auto parsed = toml_file::Parse(*text, path);
   if (!parsed) {
     return diag::Fail(
         diag::DiagCode::kHostInvalidManifest, "'{}' cannot be read ({})",
         path.string(), parsed.error().description());
   }
-  const toml::table& table = parsed.table();
+  const toml::table& table = *parsed;
   if (table["format"].value<std::int64_t>() != kLockFormat) {
     return std::unexpected(NotALock(path));
   }

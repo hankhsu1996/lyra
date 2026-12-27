@@ -32,6 +32,7 @@
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/symbols/SubroutineSymbols.h>
 #include <slang/ast/symbols/VariableSymbols.h>
+#include <slang/diagnostics/Diagnostics.h>
 #include <slang/driver/Driver.h>
 #include <slang/text/SourceManager.h>
 
@@ -227,10 +228,10 @@ auto ReadsOfStaticInitializers(const Case& test_case)
   if (!driver.parseCommandLine(static_cast<int>(argv.size()), argv.data())) {
     return std::nullopt;
   }
-  const compiler::FrontEndResult front = compiler::RunFrontEnd(driver);
-  if (!front.elaborated) return std::nullopt;
+  const auto elaborated = compiler::RunFrontEnd(driver, slang::Diagnostics{});
+  if (!elaborated.has_value()) return std::nullopt;
   EveryInitializer every;
-  front.elaborated->compilation->getRoot().visit(every);
+  elaborated->compilation->getRoot().visit(every);
   return OrderDependentReads(every.found, driver.sourceManager);
 }
 

@@ -156,6 +156,22 @@ its units is lowered in ([scheduling.md](scheduling.md)); where the command line
 answer is every library's. `assertions` is the root's, since it turns checking off for the whole
 run, as `$assertoff` naming no scope does (LRM 20.11).
 
+**A warning is set by its name, whichever part of the build finds it.** Some of what the standard
+asks a tool to warn of is known only once a design is lowered, and its reader cannot tell that
+warning from one found as the text was read, nor should they have to. So each warning Lyra finds has
+a name beside the front end's, and everything that sets a level reaches both alike: `-W<name>`,
+`-Wno-<name>`, `-Werror`, `[compile.warnings]`, a diagnostic pragma in the text, a waiver file, and
+the rule that no warning is told of a published release. The front end decides for both, because it
+alone holds the options, the pragmas and the waivers, so there is one answer and no second reading
+of an option that could differ, as clang's one diagnostic engine answers for its parser and its code
+generator. A warning made an error fails the build like any error and counts against
+`--error-limit`. A waiver matching no message is listed where `--print-unused-waivers` asks, once
+the command has looked at the whole design without an error, since a run that stopped early never
+came to what the waiver may match. `lyra check` lowers nothing, so a waiver of a warning only
+lowering finds is listed there as unused. The list is the front end's, about the waivers and not the
+design, so no level reaches it and the closing count leaves it out. `--diag-json` is refused, since
+the front end writes that file as it closes its own account, which Lyra closes in its place.
+
 A cell is named `cell` in the build's default library and `library.cell` in any other, so a
 library's cell has one name where the library is built and another where it is depended on, and the
 two builds are not expected to share a kept unit. Two libraries declaring a package of one name
@@ -197,18 +213,18 @@ A warning is for whoever can change the text, and a project takes a release as i
 the build reads every file of a port's tree, its declaration included, as a C++ compiler reads a
 system header and Cargo reads a package taken from a registry. A file is the port's by being in its
 tree, wherever a link there leads, so a store whose files are links to files elsewhere, as the one
-Lyra ships is, publishes the same text. Of what the front end says about that text, the build shows
-only what the front end classes as an error. No warning there is shown, whatever the command line
-turns on or makes an error, `-Weverything -Werror` included, and neither is one the front end's
-reading of the standard makes an error, as clang hides a warning that defaults to an error in a
-system header and Cargo caps a lint that denies by default. The release is fixed by its digest while
-the front end moves, and a later front end warning of a published text must break no build of it. A
-warning in the body of a macro the release defines is the release's too, wherever the user expands
-the macro, while one about an argument the user hands the macro is the user's, since that text is
-theirs. A library taken by its path is the project's own text, as a path dependency is in Cargo, and
-is told of in full. The text Lyra supplies itself -- its definitions of `std`'s classes and its
-coverage library -- is published in the same sense, as a C++ compiler's own headers are system
-headers.
+Lyra ships is, publishes the same text. Of what is found in that text, the build shows only what is
+an error by its own nature. No warning there is shown, the front end's or Lyra's, whatever the
+command line turns on or makes an error, `-Weverything -Werror` included, and neither is one the
+front end's reading of the standard makes an error, as clang hides a warning that defaults to an
+error in a system header and Cargo caps a lint that denies by default. The release is fixed by its
+digest while the front end moves, and a later front end warning of a published text must break no
+build of it. A warning in the body of a macro the release defines is the release's too, wherever the
+user expands the macro, while one about an argument the user hands the macro is the user's, since
+that text is theirs. A library taken by its path is the project's own text, as a path dependency is
+in Cargo, and is told of in full. The text Lyra supplies itself -- its definitions of `std`'s
+classes and its coverage library -- is published in the same sense, as a C++ compiler's own headers
+are system headers.
 
 **A published port version is never changed.** Its content's digest is committed beside its recipe
 and stated in the metadata the shipped tree carries, and a test of the merge gate reads every

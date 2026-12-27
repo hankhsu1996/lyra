@@ -8401,7 +8401,8 @@ TEST(LyraRun, ARunReportsEveryRefusalOfEveryUnit) {
   // one text, refused once. The clock a sampled value function keeps its
   // history by is lowered only for that history, which is a process of its
   // own: each is reached where the scope around it refused a body, and where
-  // another history of the same procedure was refused.
+  // another history of the same procedure was refused. The two forces, legal
+  // only as the vendors read them, are each warned of twice besides.
   constexpr std::array kRefusedLines = {
       6,  10, 16, 20, 27, 28, 33, 35, 36, 37,  42,  47,  52,  57,
       63, 67, 79, 82, 83, 92, 93, 94, 95, 102, 105, 112, 115, 116};
@@ -8429,7 +8430,9 @@ TEST(LyraRun, ARunReportsEveryRefusalOfEveryUnit) {
         << run.stderr_text;
     EXPECT_NE(
         run.stderr_text.find(
-            std::format("\n{} errors generated.\n", kRefusedLines.size())),
+            std::format(
+                "\n4 warnings and {} errors generated.\n",
+                kRefusedLines.size())),
         std::string::npos)
         << backend << " -j " << width << "\n"
         << run.stderr_text;
@@ -8470,8 +8473,7 @@ TEST(LyraRun, ARunShowsAsManyRefusalsAsTheErrorLimitAsks) {
     out << "endmodule\n";
   }
   constexpr std::string_view kStopped =
-      "error: too many errors emitted, stopping now\n"
-      "note: give '--error-limit 0' to show every error\n";
+      "fatal error: too many errors emitted, stopping now [--error-limit=]\n";
   for (const auto& [limit, shown] :
        {std::pair<std::optional<std::string_view>, std::size_t>{
             std::nullopt, 20},
@@ -10008,6 +10010,7 @@ TEST(LyraBuild, ABuildHittingTheCacheShowsWhatItsReadingShowed) {
       "module Test;\n"
       "  wire w = 1'b1;\n"
       "  Leaf leaf(w);\n"
+      "  initial while (0);\n"
       "endmodule\n");
   WriteFile(
       *tmp_or / "fails.sv",
@@ -10040,7 +10043,12 @@ TEST(LyraBuild, ABuildHittingTheCacheShowsWhatItsReadingShowed) {
         std::string::npos)
         << backend << " " << attempt << ": " << warned.stderr_text;
     EXPECT_NE(
-        warned.stderr_text.find("1 warning generated.\n"), std::string::npos)
+        warned.stderr_text.find(
+            "warns.sv:6:20: warning: while loop has empty body"),
+        std::string::npos)
+        << backend << " " << attempt << ": " << warned.stderr_text;
+    EXPECT_NE(
+        warned.stderr_text.find("2 warnings generated.\n"), std::string::npos)
         << backend << " " << attempt << ": " << warned.stderr_text;
     EXPECT_EQ(hit(), attempt == "again") << backend << " " << attempt;
   }

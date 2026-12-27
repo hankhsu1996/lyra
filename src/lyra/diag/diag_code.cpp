@@ -1,158 +1,67 @@
 #include "lyra/diag/diag_code.hpp"
 
 #include <array>
-#include <optional>
-#include <string_view>
+#include <ranges>
 #include <utility>
+#include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/diag/kind.hpp"
 
 namespace lyra::diag {
 namespace {
 
+constexpr auto Unsupported(DiagCode code) -> std::pair<DiagCode, DiagCodeInfo> {
+  return {code, {.kind = DiagKind::kUnsupported, .option = {}}};
+}
+
+constexpr auto Error(DiagCode code) -> std::pair<DiagCode, DiagCodeInfo> {
+  return {code, {.kind = DiagKind::kError, .option = {}}};
+}
+
+constexpr auto HostError(DiagCode code) -> std::pair<DiagCode, DiagCodeInfo> {
+  return {code, {.kind = DiagKind::kHostError, .option = {}}};
+}
+
 constexpr std::array kEntries{
-    std::pair{
-        DiagCode::kUnsupportedTypeKind,
-        DiagCodeInfo{
-            .kind = DiagKind::kUnsupported, .name = "unsupported_type_kind"}},
+    Unsupported(DiagCode::kUnsupportedTypeKind),
+    Unsupported(DiagCode::kUnsupportedNonStaticVariableLifetime),
+    Unsupported(DiagCode::kUnsupportedStructuralMember),
+    Unsupported(DiagCode::kUnsupportedStatementForm),
+    Unsupported(DiagCode::kUnsupportedExpressionForm),
+    Unsupported(DiagCode::kUnsupportedStructuralExpressionForm),
+    Unsupported(DiagCode::kUnsupportedNonVariableNamedReference),
+    Unsupported(DiagCode::kUnsupportedTimingControlKind),
+    Unsupported(DiagCode::kUnsupportedEventTriggerForm),
+    Unsupported(DiagCode::kUnsupportedContinuousAssignForm),
+    Unsupported(DiagCode::kUnsupportedPortConnectionForm),
+    Unsupported(DiagCode::kUnsupportedAssignmentPatternKind),
+    Unsupported(DiagCode::kUnsupportedSubroutineArgument),
+    Unsupported(DiagCode::kUnsupportedClassFeature),
+    Unsupported(DiagCode::kUnsupportedConversionForm),
+    Unsupported(DiagCode::kUnsupportedAssignmentPatternText),
 
-    std::pair{
-        DiagCode::kUnsupportedNonStaticVariableLifetime,
-        DiagCodeInfo{
-            .kind = DiagKind::kUnsupported,
-            .name = "unsupported_non_static_variable_lifetime"}},
-    std::pair{
-        DiagCode::kUnsupportedStructuralMember,
-        DiagCodeInfo{
-            .kind = DiagKind::kUnsupported,
-            .name = "unsupported_structural_member"}},
-    std::pair{
-        DiagCode::kUnsupportedStatementForm,
-        DiagCodeInfo{
-            .kind = DiagKind::kUnsupported,
-            .name = "unsupported_statement_form"}},
-    std::pair{
-        DiagCode::kUnsupportedExpressionForm,
-        DiagCodeInfo{
-            .kind = DiagKind::kUnsupported,
-            .name = "unsupported_expression_form"}},
-    std::pair{
-        DiagCode::kUnsupportedStructuralExpressionForm,
-        DiagCodeInfo{
-            .kind = DiagKind::kUnsupported,
-            .name = "unsupported_structural_expression_form"}},
-    std::pair{
-        DiagCode::kUnsupportedNonVariableNamedReference,
-        DiagCodeInfo{
-            .kind = DiagKind::kUnsupported,
-            .name = "unsupported_non_variable_named_reference"}},
-    std::pair{
-        DiagCode::kUnsupportedTimingControlKind,
-        DiagCodeInfo{
-            .kind = DiagKind::kUnsupported,
-            .name = "unsupported_timing_control_kind"}},
-    std::pair{
-        DiagCode::kUnsupportedEventTriggerForm,
-        DiagCodeInfo{
-            .kind = DiagKind::kUnsupported,
-            .name = "unsupported_event_trigger_form"}},
-    std::pair{
-        DiagCode::kUnsupportedContinuousAssignForm,
-        DiagCodeInfo{
-            .kind = DiagKind::kUnsupported,
-            .name = "unsupported_continuous_assign_form"}},
-    std::pair{
-        DiagCode::kUnsupportedPortConnectionForm,
-        DiagCodeInfo{
-            .kind = DiagKind::kUnsupported,
-            .name = "unsupported_port_connection_form"}},
-    std::pair{
-        DiagCode::kUnsupportedAssignmentPatternKind,
-        DiagCodeInfo{
-            .kind = DiagKind::kUnsupported,
-            .name = "unsupported_assignment_pattern_kind"}},
-    std::pair{
-        DiagCode::kUnsupportedSubroutineArgument,
-        DiagCodeInfo{
-            .kind = DiagKind::kUnsupported,
-            .name = "unsupported_subroutine_argument"}},
-    std::pair{
-        DiagCode::kUnsupportedClassFeature,
-        DiagCodeInfo{
-            .kind = DiagKind::kUnsupported,
-            .name = "unsupported_class_feature"}},
-    std::pair{
-        DiagCode::kUnsupportedConversionForm,
-        DiagCodeInfo{
-            .kind = DiagKind::kUnsupported,
-            .name = "unsupported_conversion_form"}},
-    std::pair{
-        DiagCode::kUnsupportedAssignmentPatternText,
-        DiagCodeInfo{
-            .kind = DiagKind::kUnsupported,
-            .name = "unsupported_assignment_pattern_text"}},
+    Error(DiagCode::kErrorTopLevelPortMustBeConnected),
+    Error(DiagCode::kErrorInvalidFrontendSemantics),
+    Error(DiagCode::kErrorBinsofOutsideItsCross),
+    Error(DiagCode::kErrorAliasAcrossTypes),
+    Error(DiagCode::kErrorPullOfAValueWithoutBits),
+    Error(DiagCode::kErrorSampledValueOfARefStaticArgument),
 
-    std::pair{
-        DiagCode::kErrorTopLevelPortMustBeConnected,
-        DiagCodeInfo{
-            .kind = DiagKind::kError,
-            .name = "top_level_port_must_be_connected"}},
-    std::pair{
-        DiagCode::kErrorInvalidFrontendSemantics,
-        DiagCodeInfo{
-            .kind = DiagKind::kError, .name = "invalid_frontend_semantics"}},
-    std::pair{
-        DiagCode::kErrorBinsofOutsideItsCross,
-        DiagCodeInfo{
-            .kind = DiagKind::kError, .name = "binsof_outside_its_cross"}},
-    std::pair{
-        DiagCode::kErrorAliasAcrossTypes,
-        DiagCodeInfo{.kind = DiagKind::kError, .name = "alias_across_types"}},
-    std::pair{
-        DiagCode::kErrorPullOfAValueWithoutBits,
-        DiagCodeInfo{
-            .kind = DiagKind::kError, .name = "pull_of_a_value_without_bits"}},
-    std::pair{
-        DiagCode::kErrorSampledValueOfARefStaticArgument,
-        DiagCodeInfo{
-            .kind = DiagKind::kError,
-            .name = "sampled_value_of_a_ref_static_argument"}},
-    std::pair{
-        DiagCode::kErrorTooManyErrors,
-        DiagCodeInfo{.kind = DiagKind::kError, .name = "too_many_errors"}},
-
-    std::pair{
-        DiagCode::kHostInvalidCliArgs,
-        DiagCodeInfo{
-            .kind = DiagKind::kHostError, .name = "host_invalid_cli_args"}},
-    std::pair{
-        DiagCode::kHostInvalidManifest,
-        DiagCodeInfo{
-            .kind = DiagKind::kHostError, .name = "host_invalid_manifest"}},
-    std::pair{
-        DiagCode::kHostNoInputFiles,
-        DiagCodeInfo{
-            .kind = DiagKind::kHostError, .name = "host_no_input_files"}},
-    std::pair{
-        DiagCode::kHostIoError,
-        DiagCodeInfo{.kind = DiagKind::kHostError, .name = "host_io_error"}},
-    std::pair{
-        DiagCode::kHostBuildFailed,
-        DiagCodeInfo{
-            .kind = DiagKind::kHostError, .name = "host_build_failed"}},
+    HostError(DiagCode::kHostInvalidCliArgs),
+    HostError(DiagCode::kHostInvalidManifest),
+    HostError(DiagCode::kHostNoInputFiles),
+    HostError(DiagCode::kHostIoError),
+    HostError(DiagCode::kHostBuildFailed),
 
     std::pair{
         DiagCode::kInternalFailure,
-        DiagCodeInfo{
-            .kind = DiagKind::kInternalError, .name = "internal_failure"}},
+        DiagCodeInfo{.kind = DiagKind::kInternalError, .option = {}}},
 
-    std::pair{
-        DiagCode::kWarningPedantic,
-        DiagCodeInfo{.kind = DiagKind::kWarning, .name = "warning_pedantic"}},
     std::pair{
         DiagCode::kWarningUwirePortNotMerged,
         DiagCodeInfo{
-            .kind = DiagKind::kWarning, .name = "uwire_port_not_merged"}},
+            .kind = DiagKind::kWarning, .option = "uwire-port-not-merged"}},
 };
 
 }  // namespace
@@ -164,19 +73,13 @@ auto Info(DiagCode code) -> const DiagCodeInfo& {
   throw InternalError("diag::Info: unknown DiagCode value");
 }
 
-auto DiagCodeName(DiagCode code) -> std::string_view {
-  return Info(code).name;
-}
-
 auto DiagCodeKind(DiagCode code) -> DiagKind {
   return Info(code).kind;
 }
 
-auto ParseDiagCode(std::string_view text) -> std::optional<DiagCode> {
-  for (const auto& [c, info] : kEntries) {
-    if (info.name == text) return c;
-  }
-  return std::nullopt;
+auto EveryDiagCode() -> std::vector<DiagCode> {
+  const auto codes = kEntries | std::views::keys;
+  return {codes.begin(), codes.end()};
 }
 
 }  // namespace lyra::diag

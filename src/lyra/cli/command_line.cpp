@@ -1233,19 +1233,17 @@ auto PathsOf(std::span<const DeclaredPath> declared)
 
 // An include directory naming no directory stops nothing: the front end warns
 // of one on its command line and reads on. This warns where the declaration
-// writes it, under the front end's name for that warning, which the front end
-// shows itself.
+// writes it, under the front end's name for that warning, and `warnings` holds
+// it until the front end has the options that say its level.
 void WarnOfIncludeDirectory(
     const DeclaredPath& dir, std::error_code ec, const source::SpanTable& spans,
-    slang::driver::Driver& driver) {
-  slang::Diagnostic warning(
+    slang::Diagnostics& warnings) {
+  warnings.add(
       slang::diag::CommandLineWarning,
-      frontend::ShownLocation(spans.SpanOf(dir.declared_at)));
-  warning << base::DiagMessage(
-                 "cannot read include directory '{}' ({})", dir.path,
-                 ec.message())
-                 .TakeText();
-  driver.diagEngine.issue(warning);
+      frontend::ShownLocation(spans.SpanOf(dir.declared_at)))
+      << base::DiagMessage(
+             "cannot read include directory '{}' ({})", dir.path, ec.message())
+             .TakeText();
 }
 
 // The error the front end's reading of `path` on its command line meets, where
@@ -1266,11 +1264,11 @@ auto GlobError(const std::string& path, slang::GlobMode wanted)
 // search directory or a source file naming nothing stops the build.
 auto CheckWhatEachPathNames(
     const SourceSet& set, const source::SpanTable& spans,
-    slang::driver::Driver& driver) -> diag::Result<void> {
+    slang::Diagnostics& warnings) -> diag::Result<void> {
   for (const DeclaredPath& dir : set.incdir) {
     if (const std::error_code ec =
             GlobError(dir.path, slang::GlobMode::Directories)) {
-      WarnOfIncludeDirectory(dir, ec, spans, driver);
+      WarnOfIncludeDirectory(dir, ec, spans, warnings);
     }
   }
   for (const DeclaredPath& dir : set.searchdir) {
@@ -1300,11 +1298,11 @@ auto CheckWhatEachPathNames(
 // wins.
 void AddIncludeDirectories(
     std::span<const DeclaredPath> dirs, const source::SpanTable& spans,
-    slang::driver::Driver& driver) {
+    slang::driver::Driver& driver, slang::Diagnostics& warnings) {
   for (const DeclaredPath& dir : dirs) {
     if (const std::error_code ec =
             driver.sourceManager.addUserDirectories(dir.path)) {
-      WarnOfIncludeDirectory(dir, ec, spans, driver);
+      WarnOfIncludeDirectory(dir, ec, spans, warnings);
     }
   }
 }
@@ -1398,8 +1396,8 @@ struct LibraryInBuild {
 // taken from the first directory holding it.
 auto AddLibrary(
     const LibraryInBuild& library, std::span<const std::string> command_incdir,
-    slang::driver::Driver& driver, source::SpanTableBuilder& numbering)
-    -> diag::Result<void> {
+    slang::driver::Driver& driver, source::SpanTableBuilder& numbering,
+    slang::Diagnostics& warnings) -> diag::Result<void> {
   const Manifest& manifest = *library.declaration;
   slang::driver::SeparateUnitOptions how{
       .includePaths = {command_incdir.begin(), command_incdir.end()},
@@ -1415,7 +1413,7 @@ auto AddLibrary(
   const std::shared_ptr<const source::SpanTable> spans = numbering.Table();
   for (const ExpandedSet* expanded : library.sets) {
     for (const SourceSet* set : expanded->InReadingOrder()) {
-      if (auto checked = CheckWhatEachPathNames(*set, *spans, driver);
+      if (auto checked = CheckWhatEachPathNames(*set, *spans, warnings);
           !checked) {
         return checked;
       }
@@ -1437,7 +1435,8 @@ auto AddLibrary(
     driver.sourceLoader.addSeparateUnit(
         all_files.subspan(at, files_per_unit), how);
   }
-  AddIncludeDirectories(manifest.library.export_incdir, *spans, driver);
+  AddIncludeDirectories(
+      manifest.library.export_incdir, *spans, driver, warnings);
   return {};
 }
 
@@ -1445,11 +1444,9 @@ auto AddLibrary(
 
 auto ApplyDeclarations(
     const Declarations& declared, slang::driver::Driver& driver,
-    source::SpanTableBuilder& numbering) -> diag::Result<void> {
-  // Ahead of every library, since adding one already warns at what its
-  // declaration names, and a port's declaration is the port's text. The front
-  // end names a file it reads by the path it resolves to, so a port's files
-  // are named so too, wherever the links of a store lead.
+    source::SpanTableBuilder& numbering) -> diag::Result<slang::Diagnostics> {
+  // The front end names a file it reads by the path it resolves to, so a port's
+  // files are named so too, wherever the links of a store lead.
   for (const std::filesystem::path& file : declared.published_files) {
     if (const std::error_code ec =
             frontend::TreatAsPublished(driver, file.string())) {
@@ -1497,13 +1494,14 @@ auto ApplyDeclarations(
   }
   driver.options.libraryLiblists[*driver.options.defaultLibName] =
       LibraryListOf(root, *driver.options.defaultLibName);
+  slang::Diagnostics warnings;
   if (auto ok = AddLibrary(
           {.declaration = &root,
            .sets = {&*root_library, &*design},
            .macros = build.Then(root_library->StatedMacros()),
            .front_end_library = "",
            .single_unit = single_unit(root)},
-          command_incdir, driver, numbering);
+          command_incdir, driver, numbering, warnings);
       !ok) {
     return std::unexpected(std::move(ok.error()));
   }
@@ -1521,7 +1519,7 @@ auto ApplyDeclarations(
              .macros = build.Then(library->StatedMacros()),
              .front_end_library = name,
              .single_unit = single_unit(reached)},
-            command_incdir, driver, numbering);
+            command_incdir, driver, numbering, warnings);
         !ok) {
       return std::unexpected(std::move(ok.error()));
     }
@@ -1535,7 +1533,7 @@ auto ApplyDeclarations(
   if (driver.options.topModules.empty()) {
     driver.options.topModules = root.design.top;
   }
-  return {};
+  return warnings;
 }
 
 namespace {

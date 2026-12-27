@@ -4,6 +4,7 @@
 
 namespace lyra::diag {
 
+// What a message is by its code. A note has no code, so it is none of these.
 enum class DiagKind : std::uint8_t {
   kError,
   kUnsupported,
@@ -12,7 +13,6 @@ enum class DiagKind : std::uint8_t {
   // is wrong, and the reader's next step is to report it.
   kInternalError,
   kWarning,
-  kNote,
 };
 
 }  // namespace lyra::diag

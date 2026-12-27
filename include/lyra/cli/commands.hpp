@@ -1,66 +1,23 @@
 #pragma once
 
 #include <filesystem>
-#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include <slang/driver/Driver.h>
 
 #include "lyra/cli/command_line.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/diag/diagnostic_renderer.hpp"
-#include "lyra/diag/render.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/driver/claimed_file.hpp"
 #include "lyra/driver/dpi_boundary.hpp"
+#include "lyra/frontend/reporter.hpp"
 #include "lyra/observed/inputs.hpp"
-#include "lyra/source/span_table.hpp"
-#include "lyra/status/status.hpp"
 
 namespace lyra::cli {
-
-// Turns a diagnostic into terminal output through the run's one renderer,
-// and is handed to every command so none of them re-decides how a message is
-// shown.
-class Reporter {
- public:
-  // `renderer` shows every message and has to outlive this.
-  explicit Reporter(const diag::DiagnosticRenderer& renderer)
-      : renderer_(&renderer) {
-  }
-
-  // A message standing at no piece of source.
-  void operator()(diag::Diagnostic raised) const {
-    (*this)(nullptr, std::move(raised));
-  }
-
-  // A message standing in the numbering `spans` holds.
-  void operator()(
-      std::shared_ptr<const source::SpanTable> spans,
-      diag::Diagnostic raised) const {
-    (*this)(diag::DiagnosticSink::Entry{
-        .spans = std::move(spans), .diagnostic = std::move(raised)});
-  }
-
-  // A message as a sink keeps it, shown the moment it is kept.
-  void operator()(const diag::DiagnosticSink::Entry& entry) const {
-    status::Print(Render(entry));
-  }
-
-  // The text a message is shown as.
-  [[nodiscard]] auto Render(const diag::DiagnosticSink::Entry& entry) const
-      -> std::string {
-    return diag::RenderDiagnostic(entry, *renderer_);
-  }
-
- private:
-  const diag::DiagnosticRenderer* renderer_;
-};
 
 // A command line whose command is known and whose options are the ones that
 // command acts on, which is everything read before deciding what the command
@@ -76,7 +33,9 @@ struct Invocation {
   std::vector<std::string> command_line;
   std::vector<std::string> simulation_args;
   std::string_view program_path;
-  const Reporter* report;
+  // What every command shows its messages through, so none of them re-decides
+  // how one is shown.
+  frontend::Reporter* report;
   // Every question the invocation has asked of what lies outside it, from
   // before its command line was read.
   const observed::Inputs* inputs;

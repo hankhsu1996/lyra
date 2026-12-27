@@ -487,14 +487,28 @@ cc_test(
 )
 
 cc_test(
-    name = "diag_render_tests",
-    srcs = ["diag/render_test.cpp"],
+    name = "diag_sink_tests",
+    srcs = ["diag/sink_test.cpp"],
     copts = LYRA_COPTS,
     deps = [
         "//:base",
         "//:diag",
         "//:source",
         "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "frontend_reporter_tests",
+    srcs = ["frontend/reporter_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        "//:base",
+        "//:diag",
+        "//:frontend",
+        "//:source",
+        "@googletest//:gtest_main",
+        "@slang",
     ],
 )
 
@@ -1051,9 +1065,9 @@ parallel_cc_test(
         ":framework",
         "//:driver",
         "//:ports",
-        "//:toml",
         "@googletest//:gtest_main",
         "@nlohmann_json//:json",
+        "@tomlplusplus",
     ],
 )
 

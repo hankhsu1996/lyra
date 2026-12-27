@@ -5,7 +5,7 @@
 #include <utility>
 
 #include <slang/ast/Compilation.h>
-#include <slang/diagnostics/TextDiagnosticClient.h>
+#include <slang/diagnostics/Diagnostics.h>
 #include <slang/driver/Driver.h>
 
 #include "lyra/base/internal_error.hpp"
@@ -16,25 +16,19 @@
 
 namespace lyra::compiler {
 
-auto RunFrontEnd(slang::driver::Driver& driver) -> FrontEndResult {
-  FrontEndResult result;
-
-  auto parse = frontend::Elaborate(driver);
-  if (!parse) {
-    result.diagnostics = driver.textDiagClient->getString();
-    return result;
-  }
-
+auto RunFrontEnd(
+    slang::driver::Driver& driver,
+    const slang::Diagnostics& declaration_warnings)
+    -> std::optional<frontend::ParseResult> {
+  auto parse = frontend::Elaborate(driver, declaration_warnings);
   // Running AST->HIR over an AST slang rejected would bury the front end's own
   // account under follow-on errors, so an error here answers with no
   // elaboration at all.
-  if (!frontend::ReportSlangDiagnostics(
-          driver, *parse->compilation, result.diagnostics)) {
-    return result;
+  if (!parse ||
+      !frontend::ReportSlangDiagnostics(driver, *parse->compilation)) {
+    return std::nullopt;
   }
-
-  result.elaborated = std::move(*parse);
-  return result;
+  return parse;
 }
 
 auto DeclareUnits(

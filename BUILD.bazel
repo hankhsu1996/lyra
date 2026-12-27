@@ -140,15 +140,16 @@ cc_library(
     ],
 )
 
-# The TOML parser as everything here reads it. A malformed file is a failure
-# the caller reports, so a parse hands its error back rather than throwing one.
-# The parser takes that setting when it is included, and every file including
-# it in one program has to take the same one, since the two settings define the
-# same inline functions differently; so it is stated once, here, and reaches
-# whatever depends on this.
+# How everything here reads a TOML file. The parser defines its inline functions
+# by the settings it is included under, and every file including it in one
+# program has to take the same ones. The front end includes it as it comes, so
+# it is taken so here too, and none of its settings is changed.
 cc_library(
-    name = "toml",
-    defines = ["TOML_EXCEPTIONS=0"],
+    name = "toml_file",
+    srcs = glob(["src/lyra/toml_file/*.cpp"]),
+    hdrs = glob(["include/lyra/toml_file/*.hpp"]),
+    copts = LYRA_COPTS,
+    includes = ["include"],
     visibility = ["//visibility:public"],
     deps = ["@tomlplusplus"],
 )
@@ -164,7 +165,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":observed",
-        ":toml",
+        ":toml_file",
         "@llvm-project//llvm:Support",
     ],
 )
@@ -539,9 +540,10 @@ cc_library(
         ":coverage_library_text",
         ":diag",
         ":slang_source",
+        ":source",
+        ":status",
         ":std_definitions_text",
         ":support",
-        "@fmt",
         "@slang",
     ],
 )
@@ -789,7 +791,7 @@ cc_library(
         ":statistics",
         ":status",
         ":support",
-        ":toml",
+        ":toml_file",
         "@fmt",
         "@slang",
     ],
@@ -822,8 +824,8 @@ cc_binary(
         ":compiler",
         ":diag",
         ":driver",
+        ":frontend",
         ":status",
-        "@fmt",
         "@llvm-project//llvm:Support",
         "@slang",
     ],

@@ -18,7 +18,10 @@ note: in 'Test' at time 0
 
 - `error:`, `warning:` or `note:`. A failure of Lyra's own, compiling or running a design, opens
   with `internal error:` after the first word. Nothing else is printed before the message: no tool
-  name, no bracketed label, no `fatal:` for a report of Lyra's own.
+  name, no bracketed label, no `fatal:` for a report of Lyra's own. `fatal error:` opens only the
+  front end's lines, the one saying the error limit was reached among them.
+- A warning of the design at compile time ends with the option that sets its level, `[-W<name>]`, as
+  clang's do, so its reader can turn it off or make it an error without looking the name up.
 - A report made while a design runs is placed at the statement that failed, and one raised inside
   the tool's own text -- the library classes of LRM 15, the coverage library -- at the design's call
   that reached it. A report the run makes for no operation of the design says so where it is made,
@@ -56,7 +59,13 @@ note: in 'Test' at time 0
   of the command line or the machine, a failure of the compiler's own, a warning -- and nothing else
   states a code's kind, so a site never chooses the opening word itself. A code's spelling begins
   with its kind, so the site that raises it reads which kind of line it makes, and the table's row
-  agrees with that spelling.
+  agrees with that spelling. A warning's row also gives the name its level is set by, and no other
+  row has one.
+- **What a compile-time warning is told as is its reader's to say.** The code gives the default, and
+  whatever sets the level of a warning the front end finds sets that of Lyra's too
+  ([project_model.md](architecture/project_model.md)): hidden, a warning, or an error that fails the
+  build and counts as one. So nothing decides from a code alone whether a build may go on or how
+  many warnings it gave; both are read off what each report was told as.
 - **Building a report cannot fail.** Its text is a format checked when Lyra is built and its kind is
   the table's, so code that is reporting one failure never fails again while doing it, and every
   code has its row, since a code without one would be a lookup failing in front of the user.
@@ -67,9 +76,8 @@ note: in 'Test' at time 0
 - **A report the compiler makes is told once, however many times the work finds it.** One text is
   lowered once for each of several parameter values and finds the same thing each time, so the one
   place the compiler's stages report to passes over a report equal to one it already holds, an error
-  as much as a warning, and counts only what it holds, as rustc's diagnostic context does. What
-  found a report still records it, since a result kept and used again tells what it told when it was
-  made.
+  as much as a warning, as rustc's diagnostic context does. What found a report still records it,
+  since a result kept and used again tells what it told when it was made.
 - **A report made while a design runs is told every time the run makes it.** The standard asks for
   one each time an operation meets its condition -- a read of an associative array with no such
   entry, a write past a bounded queue's end, a `unique` violation -- and each time a severity task

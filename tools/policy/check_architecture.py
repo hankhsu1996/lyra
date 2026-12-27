@@ -90,10 +90,10 @@ Rules:
         Scope: the ExprData and StmtData alternative lists.
 
   A014  Every `DiagCode` enumerator has an entry in the diagnostic registry.
-        The registry is a table rather than a switch because it is read in
-        both directions -- a code to its name and kind, and a name back to a
-        code -- so no `-Werror=switch` holds it complete. A code with no entry
-        compiles, and the lookup then throws while reporting some other
+        The registry is a table rather than a switch because it is read whole,
+        to define every message of Lyra's in the front end's engine, as well
+        as by code, so no `-Werror=switch` holds it complete. A code with no
+        entry compiles, and the lookup then throws while reporting some other
         diagnostic, in front of a user.
         Scope: include/lyra/diag/diag_code.hpp, src/lyra/diag/diag_code.cpp.
 
@@ -883,7 +883,7 @@ def check_a013(repo_root: Path) -> list[str]:
 DIAG_CODE_HEADER = "include/lyra/diag/diag_code.hpp"
 DIAG_CODE_SOURCE = "src/lyra/diag/diag_code.cpp"
 DIAG_CODE_ENUM_PATTERN = re.compile(r"enum class DiagCode[^{]*\{(.*?)\n\};", re.S)
-DIAG_CODE_ENTRY_PATTERN = re.compile(r"DiagCode::(\w+)\s*,")
+DIAG_CODE_ENTRY_PATTERN = re.compile(r"DiagCode::(\w+)\s*[,)]")
 
 
 def check_a014(repo_root: Path) -> list[str]:
@@ -2542,9 +2542,11 @@ def run_self_tests() -> bool:
         "A014 parser reads the declared codes")
     ok &= expect(
         DIAG_CODE_ENTRY_PATTERN.findall(
-            "        DiagCode::kHostIoError,\n"
-            "        DiagCodeInfo{.name = \"host_io_error\"}},\n")
-        == ["kHostIoError"],
+            "    HostError(DiagCode::kHostIoError),\n"
+            "    std::pair{\n"
+            "        DiagCode::kInternalFailure,\n"
+            "        DiagCodeInfo{.kind = DiagKind::kInternalError}},\n")
+        == ["kHostIoError", "kInternalFailure"],
         "A014 parser reads a registry entry")
 
     # A015

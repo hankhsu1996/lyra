@@ -116,31 +116,32 @@ declarations and would only report the want of one. A lowering abandons a body a
 since the statements after it have no defined relation to one that was never built. The C++ backend
 goes on through the body instead, because it is a rendering fold
 ([`lowering_organization.md`](lowering_organization.md)) and no node's text reads another's, so what
-it writes after a refusal stands on its own; a unit that reported anything writes no file. A unit
-whose own lowering broke one of the compiler's invariants is that unit's report: its pipeline reads
-nothing another unit's writes, so the other units are still attempted, and a broken invariant ends
-the unit rather than the body because it says the lowering's own state may be wrong. The checks that
-hold a unit to what its consumers require do not run on a run that reported anything, which would
-answer a stated gap with a bug report. None of this is a mode: no flag changes which gaps a stage
-reaches, because the run fails either way and the work of going on is work the next run would
-repeat.
+it writes after a refusal stands on its own; a unit with a refusal writes no file. A warning the
+reader made an error fails the run and leaves its unit whole, so that unit goes on. A unit whose own
+lowering broke one of the compiler's invariants is that unit's report: its pipeline reads nothing
+another unit's writes, so the other units are still attempted, and a broken invariant ends the unit
+rather than the body because it says the lowering's own state may be wrong. The checks that hold a
+unit to what its consumers require do not run on a run that reported anything, which would answer a
+stated gap with a bug report. None of this is a mode: no flag changes which gaps a stage reaches,
+because the run fails either way and the work of going on is work the next run would repeat.
 
 **How many errors are shown is the reader's to say.** A run can reach more gaps than anyone reads,
 and work past what is read is done for nothing. The front end already takes that number,
-`--error-limit`, and Lyra's own reports answer to the same one: the front end's own default where
-none is given, and 0 for no limit. Lyra reads the option and never writes its default into it,
-because the front end also derives from a value given there how far elaboration goes. A unit's
-diagnostics are kept apart from the others' while it is lowered, and join the run's report in the
-order the design lists the units, so what is shown is the same whichever unit finished first. One
-text lowered several times, such as a block a generate loop builds once per index, reports the same
-gap each time, and the report keeps it once, as the front end keeps one of a diagnostic every
-instance raises alike. A report names its piece of source by the id its lowering gave it, and the id
-becomes a span only when the report is shown, so it is one report wherever it says the same thing at
-the same span, whatever id each lowering gave that piece. Once an error arrives past that many, the
-report keeps no error or warning more, says that it stopped, and no unit not yet started is lowered.
-A failure of the compiler's own is kept whatever the limit, since it is no gap of the design and the
-run's exit status says it happened. The limit decides only what is shown and when the run stops
-starting work; every unit that is started runs the same stages.
+`--error-limit`, and Lyra's own reports are counted against the same one, by the same count: what a
+report is told as is decided by the front end's options, and only what is told as an error uses up
+the limit, so the level, the count and the limit are one decision made in one place, as clang makes
+all three as it processes a diagnostic. A unit's diagnostics are kept apart from the others' while
+it is lowered, and join the run's report in the order the design lists the units, so what is shown
+is the same whichever unit finished first. One text lowered several times, such as a block a
+generate loop builds once per index, reports the same gap each time, and the report keeps it once,
+as the front end keeps one of a diagnostic every instance raises alike. A report names its piece of
+source by the id its lowering gave it, and the id becomes a span only when the report is shown, so
+it is one report wherever it says the same thing at the same span, whatever id each lowering gave
+that piece. Once an error arrives past that many, the run shows no error or warning more, says that
+it stopped, and no unit not yet started is lowered. A failure of the compiler's own is shown
+whatever the limit, since it is no gap of the design and the run's exit status says it happened. The
+limit decides only what is shown and when the run stops starting work; every unit that is started
+runs the same stages.
 
 **A request names the products it is answered with.** Asking the compiler for something is calling
 the entry for what is wanted -- the elaborated source, the design's HIR, every unit modelled

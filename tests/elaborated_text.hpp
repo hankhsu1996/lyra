@@ -4,13 +4,17 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include <slang/diagnostics/Diagnostics.h>
+#include <slang/diagnostics/TextDiagnosticClient.h>
 #include <slang/driver/Driver.h>
 
 #include "lyra/compiler/compile.hpp"
+#include "lyra/frontend/load.hpp"
 
 namespace lyra::test {
 
@@ -19,7 +23,7 @@ namespace lyra::test {
 // the two are held together.
 struct ElaboratedText {
   std::unique_ptr<slang::driver::Driver> driver;
-  compiler::FrontEndResult front;
+  std::optional<frontend::ParseResult> elaborated;
 };
 
 // Elaborates `source`, written to a file named after the running test so that
@@ -42,10 +46,11 @@ inline auto ElaborateText(std::string_view source) -> ElaboratedText {
   const std::vector<const char*> args{"lyra", path_text.c_str()};
   EXPECT_TRUE(
       out.driver->parseCommandLine(static_cast<int>(args.size()), args.data()));
-  out.front = compiler::RunFrontEnd(*out.driver);
+  out.elaborated = compiler::RunFrontEnd(*out.driver, slang::Diagnostics{});
   std::filesystem::remove(path);
-  EXPECT_TRUE(out.front.elaborated.has_value())
-      << "the front end rejected the design: " << out.front.diagnostics;
+  EXPECT_TRUE(out.elaborated.has_value())
+      << "the front end rejected the design: "
+      << out.driver->textDiagClient->getString();
   return out;
 }
 

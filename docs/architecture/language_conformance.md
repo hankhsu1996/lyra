@@ -79,10 +79,10 @@ it could be settled.
    where the front end sets it: a packed type may be limited to no fewer than 65,536 bits (6.9.1,
    7.4.1), the front end's limit is 2^24 - 1 bits, and Lyra sets none of its own below it, since no
    cost in Lyra follows a declared width. In the text of a release a project takes as published, and
-   in the text Lyra supplies itself, nothing the front end classes as a warning is shown or stops
-   the build, even where its reading of the standard makes it an error, since nobody building the
-   project can change that text ([project_model.md](project_model.md)). No other default is
-   overridden, in either direction.
+   in the text Lyra supplies itself, nothing the front end or Lyra classes as a warning is shown or
+   stops the build, even where the front end's reading of the standard makes it an error, since
+   nobody building the project can change that text ([project_model.md](project_model.md)). No other
+   default is overridden, in either direction.
 2. **One class of forbidden text the front end refuses is run when a caller asks for it, as a
    compatibility extension.** Its boundary is stated in advance and drawn by the standard rather
    than by any tool's answer: the text is in common use, the meaning Lyra gives it is stated here
