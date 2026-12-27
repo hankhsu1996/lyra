@@ -3,12 +3,14 @@
 // `edge` is either (LRM 9.4.2). It is the same event however the bit comes to
 // change -- a write of the whole variable or of a part holding the bit, a
 // slice of an array holding it, a nonblocking assignment, a net's driver, a
-// force -- and wherever the bit lies: a variable, a member, an element, a
-// select, a port, the last operand of a concatenation, a reference into a
-// queue. Every procedure here counts the events of its control, so one woken
-// by a change that was no event shows as a count too high, and each write is a
-// step of its own (LRM 9.4.2 counts events, and two writes in one time step
-// could be one change).
+// force -- and wherever the bit lies: a variable, a member, an element of an
+// array of one dimension or of many, a select, a port, the last operand of a
+// concatenation, a reference into a queue. A write beside the bit is no event,
+// and an `iff` lets through only the edges it holds at (LRM 9.4.2.3). Every
+// procedure here counts the events of its control, so one woken by a change
+// that was no event shows as a count too high, and each write is a step of its
+// own (LRM 9.4.2 counts events, and two writes in one time step could be one
+// change).
 module Edges (
     input logic clk,
     output int rises
@@ -59,6 +61,12 @@ module Top;
   int element_pos = 0;
   always @(posedge clks[2]) element_pos++;
 
+  logic nested[2][2][2][2][2][2][2][2] = '{default: 1'b0};
+  int nested_pos = 0;
+  int nested_change = 0;
+  always @(posedge nested[1][1][1][1][1][1][1][1]) nested_pos++;
+  always @(nested[1][1][1][1][1][1][1][1]) nested_change++;
+
   logic sliced[4] = '{1'b0, 1'b0, 1'b0, 1'b0};
   int sliced_pos = 0;
   always @(posedge sliced[1]) sliced_pos++;
@@ -102,13 +110,33 @@ module Top;
 
   logic qs[$] = '{1'b0, 1'b0};
   int queued_pos = 0;
-  task automatic count_rises(ref logic r, input int n);
-    repeat (n) begin
+  int queued_gated_pos = 0;
+  int queued_change = 0;
+  task automatic count_rises(ref logic r);
+    forever begin
       @(posedge r);
       queued_pos++;
     end
   endtask
-  initial count_rises(qs[1], 2);
+  task automatic count_gated_rises(ref logic r);
+    forever begin
+      @(posedge r iff qs[0]);
+      queued_gated_pos++;
+    end
+  endtask
+  task automatic count_changes(ref logic r);
+    forever begin
+      @(r);
+      queued_change++;
+    end
+  endtask
+  initial begin
+    fork
+      count_rises(qs[1]);
+      count_gated_rises(qs[1]);
+      count_changes(qs[1]);
+    join
+  end
 
   initial begin
     #1 v = 1'b1;
@@ -153,6 +181,11 @@ module Top;
     #1 clks = '{1'b1, 1'b1, 1'b0, 1'b1};
     #1 clks[1] = 1'b0;
     #1 clks = '{1'b0, 1'b0, 1'b1, 1'b0};
+
+    #1 nested[1][1][1][1][1][1][1][0] = 1'b1;
+    #1 nested[1][1][1][1][1][1][1][1] = 1'b1;
+    #1 nested[1][1][1][1][1][1][1][0] = 1'b0;
+    #1 nested[1][1][1][1][1][1][1][1] = 1'b0;
 
     #1 sliced[1] = 1'b1;
     #1 sliced[1] = 1'b0;
@@ -200,6 +233,8 @@ module Top;
     #1 qs[0] = 1'b1;
     #1 qs[1] = 1'b0;
     #1 qs[1] = 1'b1;
+    #1 qs[0] = 1'b0;
+    #1 qs[0] = 1'b1;
   end
 
   final begin
@@ -218,6 +253,10 @@ module Top;
       $fatal(1, "member_pos was %0d, expected 2", member_pos);
     if (element_pos !== 2)
       $fatal(1, "element_pos was %0d, expected 2", element_pos);
+    if (nested_pos !== 1)
+      $fatal(1, "nested_pos was %0d, expected 1", nested_pos);
+    if (nested_change !== 2)
+      $fatal(1, "nested_change was %0d, expected 2", nested_change);
     if (sliced_pos !== 3)
       $fatal(1, "sliced_pos was %0d, expected 3", sliced_pos);
     if (nb_pos !== 2) $fatal(1, "nb_pos was %0d, expected 2", nb_pos);
@@ -231,6 +270,10 @@ module Top;
     if (cat_pos !== 2) $fatal(1, "cat_pos was %0d, expected 2", cat_pos);
     if (queued_pos !== 2)
       $fatal(1, "queued_pos was %0d, expected 2", queued_pos);
+    if (queued_gated_pos !== 1)
+      $fatal(1, "queued_gated_pos was %0d, expected 1", queued_gated_pos);
+    if (queued_change !== 3)
+      $fatal(1, "queued_change was %0d, expected 3", queued_change);
     $display("All checks passed");
   end
 endmodule

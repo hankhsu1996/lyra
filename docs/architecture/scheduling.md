@@ -59,26 +59,32 @@ innermost loop around its stop for a wait on storage that stays the same every t
 the stop, so each pass stops at the one wait, and in a block of its own around the stop where no
 loop repeats it. One only the stop can name -- a delay's amount, a fork's branches -- is built at
 the stop, and so is one that reads a variable the body declares, which exists only from its
-declaration on (LRM 6.21) and is reached in the frame that declared it. A wait on what an evaluation
-reached -- a `wait (cond)`, an event control whose expression the process decides -- is built empty
-where the same storage rule places it, and each stop hands it what that evaluation reached before
-parking, so a loop of such stops builds nothing per pass; what it watches then stands from one stop
-to the next rather than for its whole life. A stop only marks the activation as parked on it; an
-occurrence while one is parked wakes it, and any other occurrence wakes nothing. A reaction's wait
-stands for its whole life and tells the reaction itself, which holds whether it is blocked there, so
-the same rule is one test of its own state. A process that waits with others for a clock is reached
-through them instead (below). That is the C++ and Rust shape of the same thing -- an awaitable is a
-local of the coroutine, declared where its inputs are known, and a stop only awaits it. A wait is
-its construct's own awaiter, a class of the library's at a type of its own, held by value where the
-body holds it, as a C++ awaiter is a temporary of the frame at its own type and a Rust future a
-field of its task at its own; building one allocates nothing, and a frame keeps only as much as the
-constructs it stops at take. The places an awaiter enrols on point at it, so a wait is formed where
-it is held and never moves: a reaction's setup names what its stop waits on, and the reaction enrols
-itself there, holds the memberships for its whole life, though the one on a clock is off its list
-while the process waits with others, and ends them with itself. A wait on a standing state is
-reached by each change on the way there and asked whether the state holds now: a `join` watches each
-branch's termination, which a killed branch reaches as surely as one that ran out (LRM 9.3.2),
-`wait fork` the process's children (LRM 9.6.1), an `await` its target's termination (LRM 9.7).
+declaration on (LRM 6.21) and is reached in the frame that declared it. A `wait (cond)` whose
+condition does nothing but read storage, or fail, watches the places its text names and is placed by
+the same rule; only its loop's test, which the process runs, evaluates the condition. A wait on what
+an evaluation reached -- any other `wait (cond)`, an event control whose expression the process
+decides (below) -- is built empty where that rule places it, and each stop hands it what that
+evaluation reached before parking, so a loop of such stops builds nothing per pass; what it watches
+then stands from one stop to the next rather than for its whole life. A stop only marks the
+activation as parked on it; an occurrence while one is parked wakes it, and any other occurrence
+wakes nothing. A reaction's wait stands for its whole life and tells the reaction itself, which
+holds whether it is blocked there, so the same rule is one test of its own state. A process that
+waits with others for a clock is reached through them instead (below). That is the C++ and Rust
+shape of the same thing -- an awaitable is a local of the coroutine, declared where its inputs are
+known, and a stop only awaits it. A wait is its construct's own awaiter, a class of the library's at
+a type of its own, held by value where the body holds it, as a C++ awaiter is a temporary of the
+frame at its own type and a Rust future a field of its task at its own; a frame keeps only as much
+as the constructs it stops at take. A wait keeps its memberships in one block. One whose places are
+known where it is built allocates the block there, exactly as many as the places, and stopping at it
+again allocates nothing; one handed what an evaluation reached replaces the block only at a stop
+that watches more places than it holds. The places an awaiter enrols on point at it, so a wait is
+formed where it is held and never moves: a reaction's setup names what its stop waits on, and the
+reaction enrols itself there, holds the memberships for its whole life, though the one on a clock is
+off its list while the process waits with others, and ends them with itself. A wait on a standing
+state is reached by each change on the way there and asked whether the state holds now: a `join`
+watches each branch's termination, which a killed branch reaches as surely as one that ran out (LRM
+9.3.2), `wait fork` the process's children (LRM 9.6.1), an `await` its target's termination (LRM
+9.7).
 
 A procedure's timing control asks afresh at its next stop, since it waits only for what happens once
 it is reached (LRM 9.4.2); a continuous assignment or a procedural continuous assignment is
@@ -139,7 +145,7 @@ event list is a list of leaves, each with its own expression, its own last value
 than operands (LRM 9.4.2.1), so `@(a or b)` fires on a change of `a` whether or not `a | b` moved;
 `iff` binds to one leaf and is read only once that leaf's expression has moved, never watched (LRM
 9.4.2.3). A leaf that keeps a last value advances it on every candidacy, fired or held back by its
-gate, so it is never compared against a value the design has left behind; a leaf whose edge the
+gate, so it is never compared against a value the design has left behind; a leaf whose event the
 write decides keeps none (below). A named event is a leaf over the object the event names where the
 wait begins, compared by how many times it has been triggered (LRM 15.5.2), which is why an event
 and a value change stand in one list and `wait (e.triggered)` needs nothing of its own. An event
@@ -265,17 +271,18 @@ nothing but storage elaboration bound, the change decides instead, evaluating th
 LRM 4.7 permits that schedule, and such an evaluation does nothing, fails in no way and depends on
 no process, so nothing can tell it from the process evaluating. It saves resuming a process to learn
 a change was no event -- every falling edge of `@(posedge clk)`. Where the expression is itself one
-part of such storage and the leaf waits for an edge, the write that changed the part decides the
-edge from what its least significant bit held before and after (Table 9-2), as it decides any
-change, so the leaf compares nothing, a write that made no such edge does not visit it, and only its
-qualifier is read once the edge occurred. A leaf over any other value compares its last value by
-Table 9-2 in the code compiled for the wait, as it compares any other change there. A leaf that
-compared for itself would go stale the moment a write skipped it: after `0 -> 1` and a skipped
-`1 -> 0`, it would read `0 -> x` as `1 -> x`, a negedge, and miss the posedge. So every write
-reaching such a bit says what it held, which is why a run written over an array a wait watches
-inside keeps the array ([`storage.md`](storage.md) invariant 13). Which side a wait is on is a
-question about the expression, answered as clang's `Expr::HasSideEffects` walks: a call, a write, a
-read through a handle or a virtual interface, a property read, or what may fail as it is evaluated
+part of such storage, reading it cannot fail, and a write that changed the part can say so (below),
+that write decides the event: any change, or an edge, which it reads from what the part's least
+significant bit held before and after (Table 9-2). The leaf then compares nothing and holds at most
+its qualifier, read once the event occurred, and a write that made no such edge does not visit it. A
+leaf over any other value -- an expression over parts, or a part no write can say changed -- is a
+candidate at any change there and compares its last value by Table 9-2 in the code compiled for the
+wait. A leaf that compared for itself would go stale the moment a write skipped it: after `0 -> 1`
+and a skipped `1 -> 0`, it would read `0 -> x` as `1 -> x`, a negedge, and miss the posedge. So
+every write reaching such a bit says what it held, which is why a run written over an array a wait
+watches inside keeps the array ([`storage.md`](storage.md) invariant 13). Which side a wait is on is
+a question about the expression, answered as clang's `Expr::HasSideEffects` walks: a call, a write,
+a read through a handle or a virtual interface, a property read, or what may fail as it is evaluated
 -- a member of a tagged union, whose tag may name another, a conversion of a stream of bits, and one
 of an array whose size the run decides to a fixed size -- makes the process decide. Evaluating any
 other expression at the change fails LRM 4.5, which makes evaluation an event of the waiting
@@ -422,19 +429,20 @@ What the write compares, and where it can say only that a part may have changed,
 its bits moved. An observer that answers for a value compares for itself, and so does an implicit
 sensitivity on a part whose change no write can tell: one inside a value whose type states no parts
 -- an element of a queue, a dynamic or an associative array, a character of a string, a member of a
-union -- and whatever a `ref` formal names, whose actual may lie in one (LRM 13.5.2). The leaf
-watches such a part as an event control watches an expression, reading its select afresh at each
-candidacy as a read of the tool's own, which reports nothing a read by the design would -- an entry
-an associative array does not hold raises no warning (LRM 7.8.6) -- so the process runs where the
-part's value changed and nowhere else (LRM 9.4.2, 11.5.3). An `always_comb` or `always_latch` keeps
-its list for as long as it runs, so it watches that way only a part of a cell of the design; a part
-of a variable a body declares, which ends with an activation the list outlasts, wakes it by being
-reached.
+union -- one further in than a path's bound (above), and whatever a `ref` formal names, whose actual
+may lie in one (LRM 13.5.2). The leaf watches such a part as an event control watches an expression,
+reading its select afresh at each candidacy as a read of the tool's own, which reports nothing a
+read by the design would -- an entry an associative array does not hold raises no warning (LRM
+7.8.6) -- so the process runs where the part's value changed and nowhere else (LRM 9.4.2, 11.5.3).
+An `always_comb` or `always_latch` keeps its list for as long as it runs, so it watches that way
+only a part of a cell of the design; a part of a variable a body declares, which ends with an
+activation the list outlasts, wakes it by being reached.
 
 So what a change is measured from has one holder per kind of observation: an observation of storage
-asks the write, which holds what it replaced, and so does an edge of a bit of storage; an
-observation of an expression's value keeps that value itself; a per-interval observer is told from
-the originals its interval keeps (below). The engine keeps no earlier value of anything.
+asks the write, which holds what it replaced, and so does an event control whose expression is one
+part a write can say changed; an observation of any other expression's value keeps that value
+itself; a per-interval observer is told from the originals its interval keeps (below). The engine
+keeps no earlier value of anything.
 
 Where a wait on a place watches is asked of the type that stands for the place's storage, and every
 place a wait or an access report names is handed to that one question however it was reached: a

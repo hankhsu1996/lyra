@@ -92,6 +92,17 @@ void StandingAwaiter::ReachedWhileNotWaiting() {
   reached_while_not_waiting_ = true;
 }
 
+StandingConditionAwaiter::StandingConditionAwaiter(
+    std::span<const Trigger> triggers)
+    : StandingAwaiter(triggers) {
+}
+
+StandingConditionAwaiter::~StandingConditionAwaiter() = default;
+
+void StandingConditionAwaiter::StopAgain(Stopping& stopping) {
+  stopping.CarriesOn();
+}
+
 PerIntervalAwaiter::PerIntervalAwaiter(std::span<const Trigger> triggers)
     : StandingAwaiter(triggers, WritesTold::kNetChangePerInterval) {
 }
@@ -167,15 +178,16 @@ void ReachedPlacesAwaiter::WatchReached(
   }
 }
 
-LevelConditionAwaiter::LevelConditionAwaiter() = default;
+RecollectingConditionAwaiter::RecollectingConditionAwaiter() = default;
 
-LevelConditionAwaiter::~LevelConditionAwaiter() = default;
+RecollectingConditionAwaiter::~RecollectingConditionAwaiter() = default;
 
-void LevelConditionAwaiter::Watch(std::span<AccessReport* const> reports) {
+void RecollectingConditionAwaiter::Watch(
+    std::span<AccessReport* const> reports) {
   WatchReached(reports);
 }
 
-void LevelConditionAwaiter::StopAgain(Stopping& stopping) {
+void RecollectingConditionAwaiter::StopAgain(Stopping& stopping) {
   stopping.CarriesOn();
 }
 
@@ -204,6 +216,10 @@ auto WaitOn(std::span<const Trigger> triggers) -> StandingAwaiter {
   return StandingAwaiter{triggers};
 }
 
+auto WaitUntil(std::span<const Trigger> triggers) -> StandingConditionAwaiter {
+  return StandingConditionAwaiter{triggers};
+}
+
 // Each wait is made where the procedure begins, before it first runs, by the
 // thread the procedure runs as, which from then on runs combinational logic
 // in the dialect the wait states.
@@ -226,12 +242,12 @@ auto WaitContinuouslyOn(std::span<const Trigger> triggers)
   return ContinuousAwaiter{current_runtime().RunningThread(), triggers};
 }
 
-auto WaitRecollecting() -> RecollectingEventAwaiter {
+auto WaitRecollectingEvent() -> RecollectingEventAwaiter {
   return RecollectingEventAwaiter{};
 }
 
-auto WaitUntil() -> LevelConditionAwaiter {
-  return LevelConditionAwaiter{};
+auto WaitRecollectingCondition() -> RecollectingConditionAwaiter {
+  return RecollectingConditionAwaiter{};
 }
 
 }  // namespace lyra::runtime

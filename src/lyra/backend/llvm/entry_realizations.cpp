@@ -1343,6 +1343,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kObservationOnReaching:
     case support::BuiltinFn::kObservationOfWatch:
     case support::BuiltinFn::kObservationOfWatchQualified:
+    case support::BuiltinFn::kObservationOfQualifier:
     case support::BuiltinFn::kObservationOfPart:
     case support::BuiltinFn::kObservationFires:
     case support::BuiltinFn::kWaitOn:
@@ -1359,10 +1360,11 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kPropertyEvaluationStepAtNextSlot:
     case support::BuiltinFn::kPropertyEvaluationAnswer:
     case support::BuiltinFn::kPropertyEvaluationAbandon:
-    case support::BuiltinFn::kWaitRecollecting:
-    case support::BuiltinFn::kWaitRecollectingWatch:
     case support::BuiltinFn::kWaitUntil:
-    case support::BuiltinFn::kWaitUntilWatch:
+    case support::BuiltinFn::kWaitRecollectingEvent:
+    case support::BuiltinFn::kWaitRecollectingEventWatch:
+    case support::BuiltinFn::kWaitRecollectingCondition:
+    case support::BuiltinFn::kWaitRecollectingConditionWatch:
     case support::BuiltinFn::kAccessReportForWaitedEvaluation:
     case support::BuiltinFn::kAccessReportForImplicitList:
     case support::BuiltinFn::kAccessReportForConstantEvaluation:

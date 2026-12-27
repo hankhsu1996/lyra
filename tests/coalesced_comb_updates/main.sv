@@ -470,11 +470,14 @@ module Top;
 
   // A part nested deeper than a path follows is named only as the part the
   // path reaches, which holds its neighbours too, so what it held is not kept
-  // and each write of it triggers as the standard reads.
+  // and each write changing it triggers its reader as the standard reads. The
+  // neighbour's reader is triggered by none of them, its own value unchanged.
   int deep_level = 0;
   int deep[2][2][2][2][2][2][2];
   int deep_seen;
   int deep_runs = 0;
+  int deep_glitched_seen;
+  int deep_glitched_runs = 0;
   always_comb begin
     deep[0][0][0][0][0][0][0] = poke + 1;
     deep[0][0][0][0][0][0][0] = deep_level;
@@ -483,6 +486,10 @@ module Top;
   always_comb begin
     deep_seen = deep[0][0][0][0][0][0][1];
     deep_runs = deep_runs + 1;
+  end
+  always_comb begin
+    deep_glitched_seen = deep[0][0][0][0][0][0][0];
+    deep_glitched_runs = deep_glitched_runs + 1;
   end
 
   // A reference into an array whose size changes names no position in it,
@@ -943,9 +950,12 @@ module Top;
              packed_fixed_seen);
 
     base = deep_runs;
+    base2 = deep_glitched_runs;
     poke = poke + 1;
     #1 expect_runs("a deep element beside the one read written back",
-                   deep_runs - base, 1);
+                   deep_runs - base, 0);
+    expect_runs("a deep element read written back",
+                deep_glitched_runs - base2, 1);
 
     expect_settled("written back once each level moved");
 

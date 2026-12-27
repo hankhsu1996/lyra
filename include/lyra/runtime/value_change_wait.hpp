@@ -93,6 +93,31 @@ class StandingAwaiter : public WatchingAwaiter {
   bool reached_while_not_waiting_ = true;
 };
 
+// Waiting for a condition the body itself tests (LRM 9.4.3), where everything
+// the condition reads stays the same storage for as long as the body holding
+// the wait runs. A change to what the condition reads is the only thing that
+// can make it true, but what it waits for is a state rather than an
+// occurrence, and the only thing able to read that state is the body. So
+// starting again after the process was stopped answers that it carries on and
+// lets the body's own loop decide, which is exactly the evaluation LRM 9.7
+// calls for: "resensitize the process ... to wait for the wait condition to
+// become true. If the wait condition is now true ... the process is scheduled
+// into the Active or Reactive region to continue its execution in the current
+// time step."
+class StandingConditionAwaiter final : public StandingAwaiter {
+ public:
+  explicit StandingConditionAwaiter(std::span<const Trigger> triggers);
+  StandingConditionAwaiter(const StandingConditionAwaiter&) = delete;
+  auto operator=(const StandingConditionAwaiter&)
+      -> StandingConditionAwaiter& = delete;
+  StandingConditionAwaiter(StandingConditionAwaiter&&) = delete;
+  auto operator=(StandingConditionAwaiter&&)
+      -> StandingConditionAwaiter& = delete;
+  ~StandingConditionAwaiter() override;
+
+  void StopAgain(Stopping& stopping) override;
+};
+
 // The per-interval observer, in a design built to coalesce combinational
 // updates. A procedure writing a default and then a value changes what it
 // writes twice in one execution, and each change is an event (LRM 4.3, 4.5),
@@ -191,25 +216,20 @@ class ReachedPlacesAwaiter : public WatchingAwaiter {
   void WatchReached(std::span<AccessReport* const> reports);
 };
 
-// Waiting for a condition the body itself tests (LRM 9.4.3). It watches the
-// leaves the test reached, because a change to what the condition reads is the
-// only thing that can make it true -- but what it waits for is a state rather
-// than an occurrence, and the only thing able to read that state is the body.
-// So starting again after the process was stopped answers that it carries on
-// and lets the body's own loop decide, which is exactly the evaluation LRM 9.7
-// calls for: "resensitize the process ... to wait for the wait condition to
-// become true. If the wait condition is now true ... the process is scheduled
-// into the Active or Reactive region to continue its execution in the current
-// time step."
-class LevelConditionAwaiter final : public ReachedPlacesAwaiter {
+// Waiting for a condition the body itself tests (LRM 9.4.3), where what the
+// condition reads is known only once it is evaluated. It watches what the last
+// test reached, and starting again after the process was stopped is the body's
+// loop testing once more, as for any condition (LRM 9.7).
+class RecollectingConditionAwaiter final : public ReachedPlacesAwaiter {
  public:
-  LevelConditionAwaiter();
-  LevelConditionAwaiter(const LevelConditionAwaiter&) = delete;
-  auto operator=(const LevelConditionAwaiter&)
-      -> LevelConditionAwaiter& = delete;
-  LevelConditionAwaiter(LevelConditionAwaiter&&) = delete;
-  auto operator=(LevelConditionAwaiter&&) -> LevelConditionAwaiter& = delete;
-  ~LevelConditionAwaiter() override;
+  RecollectingConditionAwaiter();
+  RecollectingConditionAwaiter(const RecollectingConditionAwaiter&) = delete;
+  auto operator=(const RecollectingConditionAwaiter&)
+      -> RecollectingConditionAwaiter& = delete;
+  RecollectingConditionAwaiter(RecollectingConditionAwaiter&&) = delete;
+  auto operator=(RecollectingConditionAwaiter&&)
+      -> RecollectingConditionAwaiter& = delete;
+  ~RecollectingConditionAwaiter() override;
 
   // Watches what the test just made reached, as `reports` hold it.
   void Watch(std::span<AccessReport* const> reports);
@@ -254,6 +274,11 @@ class RecollectingEventAwaiter final : public ReachedPlacesAwaiter {
 // and not kept.
 [[nodiscard]] auto WaitOn(std::span<const Trigger> triggers) -> StandingAwaiter;
 
+// The same for a `wait (cond)`, on one trigger per place the condition reads:
+// any change of one of them is an occurrence, after which the body tests again.
+[[nodiscard]] auto WaitUntil(std::span<const Trigger> triggers)
+    -> StandingConditionAwaiter;
+
 // The wait of an `always_comb` or `always_latch` on the implicit list `report`
 // settled, for each dialect: a per-change observer, and a per-interval one.
 // Each states the dialect of the process making it, whose executions are then
@@ -273,9 +298,10 @@ class RecollectingEventAwaiter final : public ReachedPlacesAwaiter {
 [[nodiscard]] auto WaitContinuouslyOn(std::span<const Trigger> triggers)
     -> ContinuousAwaiter;
 
-// The wait of an event control its process decides, and of a `wait (cond)`,
-// watching nothing until a stop has it watch what an evaluation reached.
-[[nodiscard]] auto WaitRecollecting() -> RecollectingEventAwaiter;
-[[nodiscard]] auto WaitUntil() -> LevelConditionAwaiter;
+// The wait of an event control its process decides, and of a `wait (cond)`
+// whose places its evaluation learns, watching nothing until a stop has it
+// watch what an evaluation reached.
+[[nodiscard]] auto WaitRecollectingEvent() -> RecollectingEventAwaiter;
+[[nodiscard]] auto WaitRecollectingCondition() -> RecollectingConditionAwaiter;
 
 }  // namespace lyra::runtime

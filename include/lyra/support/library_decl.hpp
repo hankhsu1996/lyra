@@ -100,20 +100,23 @@ enum class LibraryDecl : std::uint8_t {
   // The wait each construct a body stops at builds, which the body holds and
   // stops at: a delay (LRM 9.4.1), a region a construct names itself, a fork's
   // join (LRM 9.3.2), `wait fork` (LRM 9.6.1), the waits woken by what happens
-  // on storage -- one a change decides, the per-interval observer of an
-  // implicit list, a continuous process's sensitivity, a `wait` condition, and
-  // an event control its process decides (LRM 9.4.2, 9.4.3, 9.2.2.2.1, 4.9) --
-  // awaiting another process (LRM 9.7), a DPI import task's foreign call (LRM
-  // 35.5.2), and an expect statement's property evaluation (LRM 16.17).
+  // on storage (LRM 9.4.2, 9.4.3, 9.2.2.2.1, 4.9) -- an event control a change
+  // decides, a `wait` whose condition's text fixes its places, the
+  // per-interval observer of an implicit list, a continuous process's
+  // sensitivity, an event control its process decides, and a `wait` whose
+  // places each evaluation learns -- awaiting another process (LRM 9.7), a DPI
+  // import task's foreign call (LRM 35.5.2), and an expect statement's
+  // property evaluation (LRM 16.17).
   kDelayWait,
   kNamedRegionWait,
   kJoinWait,
   kWaitForkWait,
   kStandingWait,
+  kStandingConditionWait,
   kPerIntervalWait,
   kContinuousWait,
-  kLevelConditionWait,
   kRecollectingEventWait,
+  kRecollectingConditionWait,
   kProcessTerminationWait,
   kForeignTaskCallWait,
   kPropertyEvaluationWait,
@@ -1437,6 +1440,12 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           "lyra::runtime::StandingAwaiter");
       return &kStandingWait;
     }
+    case LibraryDecl::kStandingConditionWait: {
+      static constexpr LibraryDeclData kStandingConditionWait = kWait(
+          "standing condition wait", "standing_condition_wait", 64,
+          "lyra::runtime::StandingConditionAwaiter");
+      return &kStandingConditionWait;
+    }
     case LibraryDecl::kPerIntervalWait: {
       static constexpr LibraryDeclData kPerIntervalWait = kWait(
           "per-interval wait", "per_interval_wait", 64,
@@ -1449,17 +1458,17 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           "lyra::runtime::ContinuousAwaiter");
       return &kContinuousWait;
     }
-    case LibraryDecl::kLevelConditionWait: {
-      static constexpr LibraryDeclData kLevelConditionWait = kWait(
-          "level condition wait", "level_condition_wait", 56,
-          "lyra::runtime::LevelConditionAwaiter");
-      return &kLevelConditionWait;
-    }
     case LibraryDecl::kRecollectingEventWait: {
       static constexpr LibraryDeclData kRecollectingEventWait = kWait(
           "recollecting event wait", "recollecting_event_wait", 80,
           "lyra::runtime::RecollectingEventAwaiter");
       return &kRecollectingEventWait;
+    }
+    case LibraryDecl::kRecollectingConditionWait: {
+      static constexpr LibraryDeclData kRecollectingConditionWait = kWait(
+          "recollecting condition wait", "recollecting_condition_wait", 56,
+          "lyra::runtime::RecollectingConditionAwaiter");
+      return &kRecollectingConditionWait;
     }
     case LibraryDecl::kProcessTerminationWait: {
       static constexpr LibraryDeclData kProcessTerminationWait = kWait(

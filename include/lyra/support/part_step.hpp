@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 
@@ -40,6 +41,13 @@ struct StepFollowing {
   bool watched;
   bool written;
 };
+
+// How many steps a path names a part by. A part further in is named by the
+// larger one those steps reach, so a write there does not say which part inside
+// it changed, and a wait on the part has to compare its value. Every wait and
+// every write holds a path of this size by value, so the bound trades what each
+// of them costs against how deep a part is told exactly.
+inline constexpr std::size_t kMaxPathSteps = 6;
 
 // A part is handed to the library as the steps that reach it and a run of
 // positions within the value they reach: its first position and how many there

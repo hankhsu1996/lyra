@@ -239,9 +239,9 @@ class DecidingAndThrough {
   // What decides whether reaching it is an event; none where being reached
   // decides -- an implicit sensitivity on a part a write tells of, or for a
   // per-interval observer the net change an interval left and being reached
-  // by any other write; a join; an edge with no qualifier, which the write
-  // decides. A share of it is held, so it lives as long as anything watching
-  // for that wait does.
+  // by any other write; a join; an event with no qualifier on a part a write
+  // tells of, which the write decides. A share of it is held, so it lives as
+  // long as anything watching for that wait does.
   [[nodiscard]] auto Deciding() const noexcept -> ArmedObservation*;
 
   // The member it was reached through, none where it was reached directly.
@@ -314,8 +314,7 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
   // the wait is for (LRM 9.4.2), or any change of the part. A part keeps its
   // waits apart by it, so a change visits only those it can be an event for.
   // The write decides an edge from what the bit held before and after it, so a
-  // wait on one is visited only where the bit made it, and its observation
-  // compares nothing.
+  // wait on one is visited only where the bit made it.
   support::EventEdge edge = support::EventEdge::kAnyChange;
 
   WritesTold told = WritesTold::kEach;
@@ -371,24 +370,17 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
 static_assert(sizeof(WaitMembership) == 40);
 
 // Whether the occurrence that reached `membership` is an event for its wait
-// (LRM 9.4.2): of a wait on an edge, the write found the edge already and only
-// the qualifier is still to read (LRM 9.4.2.3); of any other, its observation
-// decides. Being reached decides where nothing else does.
+// (LRM 9.4.2), which what decides it says, or being reached where nothing does.
 [[nodiscard]] inline auto ReachingIsAnEvent(const WaitMembership& membership)
     -> bool {
   ArmedObservation* const deciding = membership.deciding_and_through.Deciding();
-  if (deciding == nullptr) {
-    return true;
-  }
-  return support::IsAnEdge(membership.edge) ? deciding->QualifierHolds()
-                                            : deciding->Fires();
+  return deciding == nullptr || deciding->Fires();
 }
 
-// Arms what decides `membership` where the wait begins, where it compares
-// anything: a wait on an edge compares nothing of its own.
+// Arms what decides `membership` where the wait begins.
 inline void ArmItsObservation(const WaitMembership& membership) {
   ArmedObservation* const deciding = membership.deciding_and_through.Deciding();
-  if (deciding != nullptr && !support::IsAnEdge(membership.edge)) {
+  if (deciding != nullptr) {
     deciding->Arm();
   }
 }

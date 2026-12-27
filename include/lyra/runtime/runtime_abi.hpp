@@ -1012,10 +1012,11 @@ auto lyra_rt_trigger_make(
 // event names (LRM 15.5.2) -- which arms itself on what it is worth and answers
 // whether it moved the way the control asks for. A qualifying half is an `iff`
 // condition, answering whether it holds by LRM 12.4 truth (LRM 9.4.2.3), and
-// stands only beside a watched one. Each is handed over as a closure of no
-// known type, which the observation takes. Watching nothing is what an
-// implicit sensitivity carries (LRM 9.2.2.2.1), except on a part no write can
-// say has changed, whose value its leaf watches as a read of the tool's own.
+// stands beside a watched one, or alone where a write tells the event. Each is
+// handed over as a closure of no known type, which the observation takes. An
+// event a write tells with no `iff` on it has neither half, and so has an
+// implicit sensitivity (LRM 9.2.2.2.1), except on a part no write can say has
+// changed, whose value its leaf watches as a read of the tool's own.
 // Like a trigger these are transient, and the waits built from them hold them
 // for as long as they last.
 //
@@ -1028,6 +1029,7 @@ auto lyra_rt_observation_on_reaching(void* out) -> void*;
 auto lyra_rt_observation_of_watch(void* watch, void* out) -> void*;
 auto lyra_rt_observation_of_watch_qualified(
     void* watch, void* condition, void* out) -> void*;
+auto lyra_rt_observation_of_qualifier(void* condition, void* out) -> void*;
 auto lyra_rt_observation_of_part(void* watch, void* out) -> void*;
 auto lyra_rt_observation_fires(const void* observation) -> std::int64_t;
 
@@ -1041,17 +1043,22 @@ auto lyra_rt_observation_fires(const void* observation) -> std::int64_t;
 // the evaluation just made reached, which leaves the reports empty for the
 // next evaluation; a stop never takes storage once the most places it watches
 // have been watched.
-auto lyra_rt_wait_recollecting(void* out) -> void*;
-void lyra_rt_wait_recollecting_watch(
+auto lyra_rt_wait_recollecting_event(void* out) -> void*;
+void lyra_rt_wait_recollecting_event_watch(
     void* wait, void* reports, std::uint64_t reports_count, void* observations,
     std::uint64_t observations_count);
-auto lyra_rt_wait_until(void* out) -> void*;
-void lyra_rt_wait_until_watch(
+auto lyra_rt_wait_recollecting_condition(void* out) -> void*;
+void lyra_rt_wait_recollecting_condition_watch(
     void* wait, void* reports, std::uint64_t reports_count);
 
 // A wait for what happens at one of `triggers` to be an event for it (LRM
 // 9.4.2 / 9.4.2.2 / 15.5.2). An empty span means "never wake up".
 auto lyra_rt_wait_on(void* triggers, std::uint64_t triggers_count, void* out)
+    -> void*;
+// The same for a `wait (cond)` whose condition reads what `triggers` watch and
+// nothing else: the loop stopping at it tests the condition once woken, and
+// once started again after being stopped (LRM 9.4.3, 9.7).
+auto lyra_rt_wait_until(void* triggers, std::uint64_t triggers_count, void* out)
     -> void*;
 // The wait of an `always_comb` or `always_latch` on the implicit list a report
 // settled (LRM 9.2.2.2.1), woken by each change of a leaf; and the same wait in
@@ -3184,10 +3191,11 @@ void lyra_rt_named_region_wait_destroy(void* object);
 void lyra_rt_join_wait_destroy(void* object);
 void lyra_rt_wait_fork_wait_destroy(void* object);
 void lyra_rt_standing_wait_destroy(void* object);
+void lyra_rt_standing_condition_wait_destroy(void* object);
 void lyra_rt_per_interval_wait_destroy(void* object);
 void lyra_rt_continuous_wait_destroy(void* object);
-void lyra_rt_level_condition_wait_destroy(void* object);
 void lyra_rt_recollecting_event_wait_destroy(void* object);
+void lyra_rt_recollecting_condition_wait_destroy(void* object);
 void lyra_rt_process_termination_wait_destroy(void* object);
 void lyra_rt_foreign_task_call_wait_destroy(void* object);
 void lyra_rt_property_evaluation_wait_destroy(void* object);

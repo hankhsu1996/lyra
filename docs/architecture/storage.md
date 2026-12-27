@@ -230,11 +230,12 @@ actual; an unpacked array element is both. Every rule below follows from taking 
     reads itself: an event control its expression (LRM 9.4.2), a wait on a size or on which object a
     class variable names what it last read, a foreign value-change callback what it last read (LRM
     38.36.1), and an implicit sensitivity the value of a part a write could say only may have
-    changed. An event control on an edge of a bit of storage is the exception and compares nothing,
-    since the write decides the edge from the bit it kept. How the telling reaches each wait is
-    [`scheduling.md`](scheduling.md)'s. _Serves LRM 4.3, which an implicit sensitivity depends on
-    exactly wherever a write says whether its part changed (LRM 9.2.2.2.1), and the bound that a
-    write costs the part it reaches, not the variable._
+    changed. An event control whose expression is itself one part a write can say changed is the
+    exception and compares nothing, since the write decides the event, a change or an edge, from
+    what it kept. How the telling reaches each wait is [`scheduling.md`](scheduling.md)'s. _Serves
+    LRM 4.3, which an implicit sensitivity depends on exactly wherever a write says whether its part
+    changed (LRM 9.2.2.2.1), and the bound that a write costs the part it reaches, not the
+    variable._
 
 14. **Which storage a process may wait on is decided by its declaration, and lending it changes
     nothing.** Every variable of a body that can wait, and every variable of static lifetime -- a

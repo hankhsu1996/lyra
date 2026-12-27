@@ -1,7 +1,6 @@
 #pragma once
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -32,8 +31,6 @@ namespace lyra::runtime {
 // to define anywhere.
 class PartPath {
  public:
-  static constexpr std::size_t kMaxSteps = 6;
-
   // The path of `steps`, in order.
   [[nodiscard]] static auto FromSteps(std::span<const std::int64_t> steps)
       -> PartPath;
@@ -79,7 +76,7 @@ class PartPath {
  private:
   void Append(std::uint64_t step);
 
-  std::array<std::uint32_t, kMaxSteps> steps_;
+  std::array<std::uint32_t, support::kMaxPathSteps> steps_;
   std::uint8_t depth_;
   bool inexact_;
 };

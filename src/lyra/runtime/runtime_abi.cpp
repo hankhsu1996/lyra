@@ -2010,7 +2010,6 @@ using lyra::runtime::LeasedReference;
 using lyra::runtime::LeaseObject;
 using lyra::runtime::LeaveActivation;
 using lyra::runtime::LeaveCancellationTarget;
-using lyra::runtime::LevelConditionAwaiter;
 using lyra::runtime::Logic16;
 using lyra::runtime::Logic32;
 using lyra::runtime::Logic64;
@@ -2051,6 +2050,7 @@ using lyra::runtime::QueueTypeAt;
 using lyra::runtime::RaiseDeclinedDeparture;
 using lyra::runtime::Read;
 using lyra::runtime::RealTimeInUnit;
+using lyra::runtime::RecollectingConditionAwaiter;
 using lyra::runtime::RecollectingEventAwaiter;
 using lyra::runtime::RefArmSampling;
 using lyra::runtime::RefBeginTakeover;
@@ -2092,6 +2092,7 @@ using lyra::runtime::SpanAt;
 using lyra::runtime::SpawnAll;
 using lyra::runtime::Stacktrace;
 using lyra::runtime::StandingAwaiter;
+using lyra::runtime::StandingConditionAwaiter;
 using lyra::runtime::STimeInUnit;
 using lyra::runtime::StoreObservation;
 using lyra::runtime::SuppliedPositions;
@@ -2119,7 +2120,8 @@ using lyra::runtime::WaitOn;
 using lyra::runtime::WaitOnPropertyEvaluation;
 using lyra::runtime::WaitPerChangeOnImplicitList;
 using lyra::runtime::WaitPerIntervalOnImplicitList;
-using lyra::runtime::WaitRecollecting;
+using lyra::runtime::WaitRecollectingCondition;
+using lyra::runtime::WaitRecollectingEvent;
 using lyra::runtime::WaitUntil;
 using lyra::runtime::WatchedPlace;
 using lyra::runtime::WeakObjectRef;
@@ -3594,6 +3596,12 @@ auto lyra_rt_observation_of_watch_qualified(
                AdoptClosure<lyra::support::ConditionSignature>(condition)));
 }
 
+auto lyra_rt_observation_of_qualifier(void* condition, void* out) -> void* {
+  return Emplace(
+      out, Observation::OfQualifier(
+               AdoptClosure<lyra::support::ConditionSignature>(condition)));
+}
+
 auto lyra_rt_observation_of_part(void* watch, void* out) -> void* {
   return Emplace(
       out,
@@ -3604,12 +3612,13 @@ auto lyra_rt_observation_fires(const void* observation) -> std::int64_t {
   return static_cast<const Observation*>(observation)->Fires() ? 1 : 0;
 }
 
-auto lyra_rt_wait_recollecting(void* out) -> void* {
-  BuildWait<RecollectingEventAwaiter>(out, [] { return WaitRecollecting(); });
+auto lyra_rt_wait_recollecting_event(void* out) -> void* {
+  BuildWait<RecollectingEventAwaiter>(
+      out, [] { return WaitRecollectingEvent(); });
   return out;
 }
 
-void lyra_rt_wait_recollecting_watch(
+void lyra_rt_wait_recollecting_event_watch(
     void* wait, void* reports, std::uint64_t reports_count, void* observations,
     std::uint64_t observations_count) {
   static_cast<RecollectingEventAwaiter*>(wait)->Watch(
@@ -3617,14 +3626,15 @@ void lyra_rt_wait_recollecting_watch(
       SpanAt<const Observation* const>(observations, observations_count));
 }
 
-auto lyra_rt_wait_until(void* out) -> void* {
-  BuildWait<LevelConditionAwaiter>(out, [] { return WaitUntil(); });
+auto lyra_rt_wait_recollecting_condition(void* out) -> void* {
+  BuildWait<RecollectingConditionAwaiter>(
+      out, [] { return WaitRecollectingCondition(); });
   return out;
 }
 
-void lyra_rt_wait_until_watch(
+void lyra_rt_wait_recollecting_condition_watch(
     void* wait, void* reports, std::uint64_t reports_count) {
-  static_cast<LevelConditionAwaiter*>(wait)->Watch(
+  static_cast<RecollectingConditionAwaiter*>(wait)->Watch(
       SpanAt<AccessReport* const>(reports, reports_count));
 }
 
@@ -3632,6 +3642,14 @@ auto lyra_rt_wait_on(void* triggers, std::uint64_t triggers_count, void* out)
     -> void* {
   BuildWait<StandingAwaiter>(out, [&] {
     return WaitOn(SpanAt<const Trigger>(triggers, triggers_count));
+  });
+  return out;
+}
+
+auto lyra_rt_wait_until(void* triggers, std::uint64_t triggers_count, void* out)
+    -> void* {
+  BuildWait<StandingConditionAwaiter>(out, [&] {
+    return WaitUntil(SpanAt<const Trigger>(triggers, triggers_count));
   });
   return out;
 }
@@ -8405,17 +8423,20 @@ void lyra_rt_wait_fork_wait_destroy(void* object) {
 void lyra_rt_standing_wait_destroy(void* object) {
   std::destroy_at(static_cast<StandingAwaiter*>(object));
 }
+void lyra_rt_standing_condition_wait_destroy(void* object) {
+  std::destroy_at(static_cast<StandingConditionAwaiter*>(object));
+}
 void lyra_rt_per_interval_wait_destroy(void* object) {
   std::destroy_at(static_cast<PerIntervalAwaiter*>(object));
 }
 void lyra_rt_continuous_wait_destroy(void* object) {
   std::destroy_at(static_cast<ContinuousAwaiter*>(object));
 }
-void lyra_rt_level_condition_wait_destroy(void* object) {
-  std::destroy_at(static_cast<LevelConditionAwaiter*>(object));
-}
 void lyra_rt_recollecting_event_wait_destroy(void* object) {
   std::destroy_at(static_cast<RecollectingEventAwaiter*>(object));
+}
+void lyra_rt_recollecting_condition_wait_destroy(void* object) {
+  std::destroy_at(static_cast<RecollectingConditionAwaiter*>(object));
 }
 void lyra_rt_process_termination_wait_destroy(void* object) {
   std::destroy_at(static_cast<ProcessTerminationAwaiter*>(object));

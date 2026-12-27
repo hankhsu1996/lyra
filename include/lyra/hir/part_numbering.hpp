@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -454,8 +455,15 @@ auto ComputePartPositions(
     positions.first = run.has_value() ? run->first : constant(0);
     positions.lowest = run.has_value() ? run->lowest : constant(0);
     positions.inexact = inexact;
-    positions.change_told =
-        !inexact && TypeStatesEachPart<Number>(unit, root, numbered);
+    // A slice is several parts, and a write of one of them takes a step more
+    // than the slice to name it.
+    const bool ends_in_slice =
+        !numbered.empty() && IsSliceOfFixedCount(numbered.back().kind);
+    const std::size_t steps_to_a_part =
+        positions.steps.size() + (ends_in_slice ? 1 : 0);
+    positions.change_told = !inexact &&
+                            steps_to_a_part <= support::kMaxPathSteps &&
+                            TypeStatesEachPart<Number>(unit, root, numbered);
     return positions;
   };
   // Each step by its number where a wait's path names it, and whether it

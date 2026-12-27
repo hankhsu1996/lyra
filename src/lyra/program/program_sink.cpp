@@ -251,13 +251,18 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_observation_of_watch", &lyra_rt_observation_of_watch);
   add("lyra_rt_observation_of_watch_qualified",
       &lyra_rt_observation_of_watch_qualified);
+  add("lyra_rt_observation_of_qualifier", &lyra_rt_observation_of_qualifier);
   add("lyra_rt_observation_of_part", &lyra_rt_observation_of_part);
   add("lyra_rt_observation_fires", &lyra_rt_observation_fires);
-  add("lyra_rt_wait_recollecting", &lyra_rt_wait_recollecting);
-  add("lyra_rt_wait_recollecting_watch", &lyra_rt_wait_recollecting_watch);
-  add("lyra_rt_wait_until", &lyra_rt_wait_until);
-  add("lyra_rt_wait_until_watch", &lyra_rt_wait_until_watch);
+  add("lyra_rt_wait_recollecting_event", &lyra_rt_wait_recollecting_event);
+  add("lyra_rt_wait_recollecting_event_watch",
+      &lyra_rt_wait_recollecting_event_watch);
+  add("lyra_rt_wait_recollecting_condition",
+      &lyra_rt_wait_recollecting_condition);
+  add("lyra_rt_wait_recollecting_condition_watch",
+      &lyra_rt_wait_recollecting_condition_watch);
   add("lyra_rt_wait_on", &lyra_rt_wait_on);
+  add("lyra_rt_wait_until", &lyra_rt_wait_until);
   add("lyra_rt_wait_per_change_on_implicit_list",
       &lyra_rt_wait_per_change_on_implicit_list);
   add("lyra_rt_wait_per_interval_on_implicit_list",
@@ -1031,12 +1036,14 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_join_wait_destroy", &lyra_rt_join_wait_destroy);
   add("lyra_rt_wait_fork_wait_destroy", &lyra_rt_wait_fork_wait_destroy);
   add("lyra_rt_standing_wait_destroy", &lyra_rt_standing_wait_destroy);
+  add("lyra_rt_standing_condition_wait_destroy",
+      &lyra_rt_standing_condition_wait_destroy);
   add("lyra_rt_per_interval_wait_destroy", &lyra_rt_per_interval_wait_destroy);
   add("lyra_rt_continuous_wait_destroy", &lyra_rt_continuous_wait_destroy);
-  add("lyra_rt_level_condition_wait_destroy",
-      &lyra_rt_level_condition_wait_destroy);
   add("lyra_rt_recollecting_event_wait_destroy",
       &lyra_rt_recollecting_event_wait_destroy);
+  add("lyra_rt_recollecting_condition_wait_destroy",
+      &lyra_rt_recollecting_condition_wait_destroy);
   add("lyra_rt_process_termination_wait_destroy",
       &lyra_rt_process_termination_wait_destroy);
   add("lyra_rt_foreign_task_call_wait_destroy",

@@ -15,6 +15,8 @@ namespace lyra::runtime {
 // times the object an event names has been triggered (LRM 15.5.2) -- and the
 // `iff` qualifier where the source wrote one, which is read when what is
 // watched moves and not when the qualifier itself does (LRM 9.4.2, 9.4.2.3).
+// Where the write that reaches the wait tells the change by itself, nothing is
+// watched and the qualifier is all there is to read.
 //
 // Both live no longer than the wait. A change while the procedure is not parked
 // at the event control is not one it reports, and the control measures from
@@ -44,13 +46,19 @@ class ArmedObservation {
   // longer holds is no event of the design's to report (LRM 7.8.6).
   enum class Reader : std::uint8_t { kTheDesign, kTheTool };
 
-  // Built unarmed: it has nothing to compare against until the expression is
-  // first evaluated. The qualifier answers whether it holds, its value already
-  // reduced to LRM 12.4 truth where the expression is compiled.
+  // An expression that is watched: its watch, whose read that is, and whether
+  // it has a value to compare against, which it has once first evaluated.
+  struct Watched {
+    OwnedClosure<support::WatchSignature> watch;
+    Reader reader;
+    bool armed = false;
+  };
+
+  // The qualifier answers whether it holds, its value already reduced to LRM
+  // 12.4 truth where the expression is compiled.
   ArmedObservation(
-      OwnedClosure<support::WatchSignature> watch,
-      std::optional<OwnedClosure<support::ConditionSignature>> condition,
-      Reader reader);
+      std::optional<Watched> watched,
+      std::optional<OwnedClosure<support::ConditionSignature>> condition);
 
   ArmedObservation(const ArmedObservation&) = delete;
   auto operator=(const ArmedObservation&) -> ArmedObservation& = delete;
@@ -60,58 +68,63 @@ class ArmedObservation {
 
   // Takes what the expression is worth now as what later changes are measured
   // from: where the wait begins, and again where a stopped process starts
-  // waiting afresh (LRM 9.7).
+  // waiting afresh (LRM 9.7). With nothing watched there is nothing to take.
   void Arm() {
+    if (!watched_.has_value()) {
+      return;
+    }
     // Told it is arming, the watch only takes its baseline, so what it
     // answers then is no event.
-    Watch(true);
-    armed_ = true;
+    Ask(*watched_, true);
+    watched_->armed = true;
   }
 
   // Leaves the observation with nothing to compare against, for a wait whose
   // process re-arms it on its next evaluation rather than wherever the restart
   // is asked for.
   void Disarm() {
-    armed_ = false;
+    if (watched_.has_value()) {
+      watched_->armed = false;
+    }
   }
 
-  // Whether the candidacy being asked about is an event for this wait. An
-  // observation with nothing to compare against arms instead, which is no
-  // event: a change is measured from a value the wait has seen.
+  // Whether the candidacy being asked about is an event for this wait.
   //
   // The watched expression is read first and unconditionally, because the
   // qualifier gates the event and not the watching: a change it holds back is
   // still a change, and the baseline has to advance to it or the wait goes on
   // comparing against a value the design has left behind.
   [[nodiscard]] auto Fires() -> bool {
-    if (!armed_) {
-      Arm();
-      return false;
-    }
-    return Watch(false) && QualifierHolds();
-  }
-
-  // Whether the qualifier holds, read once what is watched has made the
-  // event (LRM 9.4.2.3); with none, it always does.
-  [[nodiscard]] auto QualifierHolds() -> bool {
-    return !condition_.has_value() || (*condition_)();
+    return Moved() && (!condition_.has_value() || (*condition_)());
   }
 
  private:
   friend class Observation;
 
-  // Runs the watch, arming it or asking it as `arming` says, as its reader
-  // reads.
-  auto Watch(bool arming) -> bool;
+  // Whether what is watched moved, which with nothing watched the candidacy
+  // says already. A watch with nothing to compare against arms instead, which
+  // is no event: a change is measured from a value the wait has seen.
+  [[nodiscard]] auto Moved() -> bool {
+    if (!watched_.has_value()) {
+      return true;
+    }
+    if (!watched_->armed) {
+      Arm();
+      return false;
+    }
+    return Ask(*watched_, false);
+  }
 
-  OwnedClosure<support::WatchSignature> watch_;
+  // Runs the watch of `watched`, to arm it or for its answer as `arming` says,
+  // as its reader reads.
+  static auto Ask(Watched& watched, bool arming) -> bool;
+
+  std::optional<Watched> watched_;
   std::optional<OwnedClosure<support::ConditionSignature>> condition_;
   // How many observations hold it, as Rust's `Rc` counts its holders in the
   // allocation it points at: a run is one thread, so a plain count serves,
   // and each holder is one pointer.
   std::uint32_t holders_ = 0;
-  Reader reader_;
-  bool armed_ = false;
 };
 
 // What a wait carries an observation as. One event expression has one
@@ -119,16 +132,17 @@ class ArmedObservation {
 // wait rather than as long as the statement that reached the control, so
 // whatever is watching holds it between them and none of them owns it.
 //
-// One factory per form the language distinguishes. Watching nothing is the
-// implicit sensitivity of an `always_comb` / `always_latch` body, an `@*`, a
-// `wait (cond)` or a continuous assignment -- the standard makes those
-// sensitive to the variables read rather than to the value of an expression
-// (LRM 9.2.2.2.1), so the observation decides nothing: being reached does, or
-// for a per-interval observer the net change an interval left of those
+// One factory per form the language distinguishes. Watching nothing is an event
+// control whose event a write tells by itself (LRM 9.4.2), or the implicit
+// sensitivity of an `always_comb` / `always_latch` body, an `@*`, a
+// `wait (cond)` or a continuous assignment -- the standard makes these
+// last sensitive to the variables read rather than to the value of an
+// expression (LRM 9.2.2.2.1), so the observation decides nothing: being reached
+// does, or for a per-interval observer the net change an interval left of those
 // variables, a write telling whether what it reached changed. Where it cannot
-// -- a part inside a value whose type states no parts, or one reached through
-// a reference -- the implicit sensitivity watches the part's value as an event
-// control watches an expression's.
+// -- a part inside a value whose type states no parts, one further in than a
+// path names, or one reached through a reference -- the implicit sensitivity
+// watches the part's value as an event control watches an expression's.
 //
 // Every member no expression shapes is defined in the library: a unit stating
 // a wait constructs, copies and destroys these, and a definition written here
@@ -153,6 +167,11 @@ class Observation {
       OwnedClosure<support::WatchSignature> watch,
       OwnedClosure<support::ConditionSignature> condition) -> Observation;
 
+  // The `iff` qualifier alone, where the write that reaches the wait tells the
+  // change the event is.
+  [[nodiscard]] static auto OfQualifier(
+      OwnedClosure<support::ConditionSignature> condition) -> Observation;
+
   // The watch of a part an implicit sensitivity reads, where no write can say
   // whether the part's value changed: the leaf compares it itself, since the
   // event is a change in that value (LRM 9.4.2), reading it as the tool does.
@@ -172,11 +191,6 @@ class Observation {
   // where the evaluation is its own (LRM 4.5). Being reached is the whole
   // condition where nothing is held.
   [[nodiscard]] auto Fires() const -> bool;
-
-  // Whether the qualifier lets through a candidacy the change has already found
-  // to be the event. The watch is not asked, since the change compared what it
-  // would have; only the qualifier is read (LRM 9.4.2.3).
-  [[nodiscard]] auto QualifierHolds() const -> bool;
 
   // Whether being reached is the whole condition, so a candidacy is an event
   // with nothing asked.

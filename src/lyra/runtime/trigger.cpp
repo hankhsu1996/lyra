@@ -120,13 +120,13 @@ Trigger::Trigger(
     std::span<const std::int64_t> steps, std::int64_t first, std::int64_t count,
     std::int64_t edge)
     : Trigger(place, std::move(observation), steps, first, count) {
-  const support::EventEdge named = EventEdgeOf(edge);
-  // Where the path cannot name the part, no write can say what its bit did,
-  // so the leaf's observation decides.
-  if (part.path.IsInexact()) {
-    return;
+  this->edge = EventEdgeOf(edge);
+  // Where the path cannot name the part, no write can say what its bit did.
+  if (support::IsAnEdge(this->edge) && part.path.IsInexact()) {
+    throw InternalError(
+        "Trigger: a wait leaves an edge for the write to tell on a part no "
+        "write names -- please report this as a bug");
   }
-  this->edge = named;
 }
 
 auto Trigger::OfWhole(WatchedPlace place) -> Trigger {
