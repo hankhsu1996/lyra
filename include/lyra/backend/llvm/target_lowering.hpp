@@ -118,6 +118,19 @@ struct AddressStore {};
 using StoreForm =
     std::variant<WrapperStore, CellEntryStore, CellStore, AddressStore>;
 
+// How a write in progress with something to consult writes bits of the value it
+// designates. Either entry keeps what the bits held and tells the variable
+// which of them moved (LRM 4.3): one stores the value with the bits written
+// into it, which the body works out as it does where nothing is consulted, and
+// the other writes them into a value too wide to be copied for them.
+struct StoreOfValue {
+  EntryCall entry;
+};
+struct InsertionOfBits {
+  EntryCall entry;
+};
+using DesignatedBitsStore = std::variant<StoreOfValue, InsertionOfBits>;
+
 // How a step into one element is taken: arithmetic within a fixed-size
 // unpacked array, of the count its type states, with what a position naming no
 // element is answered by (LRM 7.4.5), or the entry its container is asked
@@ -218,13 +231,12 @@ class TargetLowering {
   [[nodiscard]] auto BitsStoreCallOf(
       lir::TypeId whole, lir::TypeId start, lir::TypeId bits) const
       -> EntryCall;
-  // The entry writing bits of type `bits` within the value of type `value` a
+  // How bits of type `bits` are written within the value of type `value` a
   // write in progress designates, reached through `designation`, the last part
-  // starting at a value of `start`; it keeps what the bits held and tells the
-  // variable which of them moved (LRM 4.3).
-  [[nodiscard]] auto DesignatedBitsCallOf(
+  // starting at a value of `start`.
+  [[nodiscard]] auto DesignatedBitsStoreOf(
       lir::TypeId designation, lir::TypeId value, lir::TypeId start,
-      lir::TypeId bits) const -> diag::Result<EntryCall>;
+      lir::TypeId bits) const -> diag::Result<DesignatedBitsStore>;
   // How a step at `coordinates` into the value of `container` is taken for
   // `access`.
   [[nodiscard]] auto ElementStepOf(

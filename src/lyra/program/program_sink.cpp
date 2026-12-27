@@ -1756,8 +1756,7 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit8_sampled_history_push", &lyra_rt_bit8_sampled_history_push);
   add("lyra_rt_bit8_sampled_history_at", &lyra_rt_bit8_sampled_history_at);
   add("lyra_rt_bit8_land", &lyra_rt_bit8_land);
-  add("lyra_rt_bit8_insert_designated_bits",
-      &lyra_rt_bit8_insert_designated_bits);
+  add("lyra_rt_bit8_store_designated", &lyra_rt_bit8_store_designated);
   add("lyra_rt_bit8_resolved_net_construct",
       &lyra_rt_bit8_resolved_net_construct);
   add("lyra_rt_bit8_resolved_net_destroy", &lyra_rt_bit8_resolved_net_destroy);
@@ -1813,8 +1812,7 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_bit16_sampled_history_push);
   add("lyra_rt_bit16_sampled_history_at", &lyra_rt_bit16_sampled_history_at);
   add("lyra_rt_bit16_land", &lyra_rt_bit16_land);
-  add("lyra_rt_bit16_insert_designated_bits",
-      &lyra_rt_bit16_insert_designated_bits);
+  add("lyra_rt_bit16_store_designated", &lyra_rt_bit16_store_designated);
   add("lyra_rt_bit16_resolved_net_construct",
       &lyra_rt_bit16_resolved_net_construct);
   add("lyra_rt_bit16_resolved_net_destroy",
@@ -1871,8 +1869,7 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_bit32_sampled_history_push);
   add("lyra_rt_bit32_sampled_history_at", &lyra_rt_bit32_sampled_history_at);
   add("lyra_rt_bit32_land", &lyra_rt_bit32_land);
-  add("lyra_rt_bit32_insert_designated_bits",
-      &lyra_rt_bit32_insert_designated_bits);
+  add("lyra_rt_bit32_store_designated", &lyra_rt_bit32_store_designated);
   add("lyra_rt_bit32_resolved_net_construct",
       &lyra_rt_bit32_resolved_net_construct);
   add("lyra_rt_bit32_resolved_net_destroy",
@@ -1929,8 +1926,7 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_bit64_sampled_history_push);
   add("lyra_rt_bit64_sampled_history_at", &lyra_rt_bit64_sampled_history_at);
   add("lyra_rt_bit64_land", &lyra_rt_bit64_land);
-  add("lyra_rt_bit64_insert_designated_bits",
-      &lyra_rt_bit64_insert_designated_bits);
+  add("lyra_rt_bit64_store_designated", &lyra_rt_bit64_store_designated);
   add("lyra_rt_bit64_resolved_net_construct",
       &lyra_rt_bit64_resolved_net_construct);
   add("lyra_rt_bit64_resolved_net_destroy",
@@ -1990,8 +1986,7 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_logic8_sampled_history_push);
   add("lyra_rt_logic8_sampled_history_at", &lyra_rt_logic8_sampled_history_at);
   add("lyra_rt_logic8_land", &lyra_rt_logic8_land);
-  add("lyra_rt_logic8_insert_designated_bits",
-      &lyra_rt_logic8_insert_designated_bits);
+  add("lyra_rt_logic8_store_designated", &lyra_rt_logic8_store_designated);
   add("lyra_rt_logic8_resolved_net_construct",
       &lyra_rt_logic8_resolved_net_construct);
   add("lyra_rt_logic8_resolved_net_destroy",
@@ -2057,8 +2052,7 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic16_sampled_history_at",
       &lyra_rt_logic16_sampled_history_at);
   add("lyra_rt_logic16_land", &lyra_rt_logic16_land);
-  add("lyra_rt_logic16_insert_designated_bits",
-      &lyra_rt_logic16_insert_designated_bits);
+  add("lyra_rt_logic16_store_designated", &lyra_rt_logic16_store_designated);
   add("lyra_rt_logic16_resolved_net_construct",
       &lyra_rt_logic16_resolved_net_construct);
   add("lyra_rt_logic16_resolved_net_destroy",
@@ -2124,8 +2118,7 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic32_sampled_history_at",
       &lyra_rt_logic32_sampled_history_at);
   add("lyra_rt_logic32_land", &lyra_rt_logic32_land);
-  add("lyra_rt_logic32_insert_designated_bits",
-      &lyra_rt_logic32_insert_designated_bits);
+  add("lyra_rt_logic32_store_designated", &lyra_rt_logic32_store_designated);
   add("lyra_rt_logic32_resolved_net_construct",
       &lyra_rt_logic32_resolved_net_construct);
   add("lyra_rt_logic32_resolved_net_destroy",
@@ -2191,8 +2184,7 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic64_sampled_history_at",
       &lyra_rt_logic64_sampled_history_at);
   add("lyra_rt_logic64_land", &lyra_rt_logic64_land);
-  add("lyra_rt_logic64_insert_designated_bits",
-      &lyra_rt_logic64_insert_designated_bits);
+  add("lyra_rt_logic64_store_designated", &lyra_rt_logic64_store_designated);
   add("lyra_rt_logic64_resolved_net_construct",
       &lyra_rt_logic64_resolved_net_construct);
   add("lyra_rt_logic64_resolved_net_destroy",

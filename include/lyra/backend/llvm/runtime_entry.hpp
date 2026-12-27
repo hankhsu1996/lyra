@@ -93,11 +93,14 @@ enum class RuntimeOp : std::uint8_t {
   // written into the view the net hands it.
   kPositionsWrite,
   // Bits read out of an integral value where they lie (LRM 11.5.1), and bits
-  // written into one: into the words of a value held at a place, and into the
-  // value a write in progress designates, which hears which of them moved and
-  // is named by the domain that value is held in.
+  // written into the words of one held at a place.
   kExtractBits,
   kInsertBits,
+  // A write in progress landing on the integral value it designates and hearing
+  // which bits moved, named by the domain that value is held in: a value no
+  // wider than a word stored whole, and bits written into a wider one, which
+  // costs the words they lie in and not the value.
+  kStoreDesignated,
   kInsertDesignatedBits,
   // What a position of a fixed-size unpacked array naming no element reaches
   // (LRM 7.4.5), which the element type answers since no array is asked: the

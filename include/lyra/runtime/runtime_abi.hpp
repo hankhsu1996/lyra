@@ -3393,10 +3393,7 @@ void lyra_rt_bit8_sampled_history_push(void* history, const void* value);
 auto lyra_rt_bit8_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_bit8_land(const void* designation) noexcept -> void*;
-void lyra_rt_bit8_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_runs,
-    std::uint64_t outer_runs_count, const void* start, const void* bits,
-    std::int64_t bits_width, bool bits_are_four_state);
+void lyra_rt_bit8_store_designated(const void* designation, const void* value);
 void lyra_rt_bit8_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_bit8_resolved_net_destroy(void* storage);
 void lyra_rt_bit8_net_initialize_tri_state(
@@ -3464,10 +3461,7 @@ void lyra_rt_bit16_sampled_history_push(void* history, const void* value);
 auto lyra_rt_bit16_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_bit16_land(const void* designation) noexcept -> void*;
-void lyra_rt_bit16_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_runs,
-    std::uint64_t outer_runs_count, const void* start, const void* bits,
-    std::int64_t bits_width, bool bits_are_four_state);
+void lyra_rt_bit16_store_designated(const void* designation, const void* value);
 void lyra_rt_bit16_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_bit16_resolved_net_destroy(void* storage);
 void lyra_rt_bit16_net_initialize_tri_state(
@@ -3535,10 +3529,7 @@ void lyra_rt_bit32_sampled_history_push(void* history, const void* value);
 auto lyra_rt_bit32_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_bit32_land(const void* designation) noexcept -> void*;
-void lyra_rt_bit32_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_runs,
-    std::uint64_t outer_runs_count, const void* start, const void* bits,
-    std::int64_t bits_width, bool bits_are_four_state);
+void lyra_rt_bit32_store_designated(const void* designation, const void* value);
 void lyra_rt_bit32_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_bit32_resolved_net_destroy(void* storage);
 void lyra_rt_bit32_net_initialize_tri_state(
@@ -3606,10 +3597,7 @@ void lyra_rt_bit64_sampled_history_push(void* history, const void* value);
 auto lyra_rt_bit64_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_bit64_land(const void* designation) noexcept -> void*;
-void lyra_rt_bit64_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_runs,
-    std::uint64_t outer_runs_count, const void* start, const void* bits,
-    std::int64_t bits_width, bool bits_are_four_state);
+void lyra_rt_bit64_store_designated(const void* designation, const void* value);
 void lyra_rt_bit64_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_bit64_resolved_net_destroy(void* storage);
 void lyra_rt_bit64_net_initialize_tri_state(
@@ -3677,10 +3665,8 @@ void lyra_rt_logic8_sampled_history_push(void* history, const void* value);
 auto lyra_rt_logic8_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_logic8_land(const void* designation) noexcept -> void*;
-void lyra_rt_logic8_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_runs,
-    std::uint64_t outer_runs_count, const void* start, const void* bits,
-    std::int64_t bits_width, bool bits_are_four_state);
+void lyra_rt_logic8_store_designated(
+    const void* designation, const void* value);
 void lyra_rt_logic8_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_logic8_resolved_net_destroy(void* storage);
 void lyra_rt_logic8_net_initialize_tri_state(
@@ -3751,10 +3737,8 @@ void lyra_rt_logic16_sampled_history_push(void* history, const void* value);
 auto lyra_rt_logic16_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_logic16_land(const void* designation) noexcept -> void*;
-void lyra_rt_logic16_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_runs,
-    std::uint64_t outer_runs_count, const void* start, const void* bits,
-    std::int64_t bits_width, bool bits_are_four_state);
+void lyra_rt_logic16_store_designated(
+    const void* designation, const void* value);
 void lyra_rt_logic16_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_logic16_resolved_net_destroy(void* storage);
 void lyra_rt_logic16_net_initialize_tri_state(
@@ -3825,10 +3809,8 @@ void lyra_rt_logic32_sampled_history_push(void* history, const void* value);
 auto lyra_rt_logic32_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_logic32_land(const void* designation) noexcept -> void*;
-void lyra_rt_logic32_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_runs,
-    std::uint64_t outer_runs_count, const void* start, const void* bits,
-    std::int64_t bits_width, bool bits_are_four_state);
+void lyra_rt_logic32_store_designated(
+    const void* designation, const void* value);
 void lyra_rt_logic32_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_logic32_resolved_net_destroy(void* storage);
 void lyra_rt_logic32_net_initialize_tri_state(
@@ -3899,10 +3881,8 @@ void lyra_rt_logic64_sampled_history_push(void* history, const void* value);
 auto lyra_rt_logic64_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_logic64_land(const void* designation) noexcept -> void*;
-void lyra_rt_logic64_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_runs,
-    std::uint64_t outer_runs_count, const void* start, const void* bits,
-    std::int64_t bits_width, bool bits_are_four_state);
+void lyra_rt_logic64_store_designated(
+    const void* designation, const void* value);
 void lyra_rt_logic64_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_logic64_resolved_net_destroy(void* storage);
 void lyra_rt_logic64_net_initialize_tri_state(

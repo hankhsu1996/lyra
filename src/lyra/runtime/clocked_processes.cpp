@@ -471,7 +471,7 @@ void ClockedProcesses::WaitTogether(
     std::span<Observable* const> places) {
   ClockedEdge& edge =
       EdgeOf(runtime, *clock.Place(), clock.Part(), process.clock_wait->edge);
-  process.clock_wait->Unlink();
+  clock.Place()->Withdraw(clock.Part(), *process.clock_wait);
   edge.Join(process, places);
 }
 

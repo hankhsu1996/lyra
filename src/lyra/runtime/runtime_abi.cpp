@@ -1440,40 +1440,27 @@ void InsertBitsInto(
       });
 }
 
-// Bits of a designated value of one layout written where they lie (LRM
-// 11.5.1), in a value whose declared type has `width` positions, telling the
-// write which bits moved where anything reads what it did. Such a value is no
-// more than a word of each plane, so the place keeps the whole of it.
+// A designated value of one layout given the value at `value`, some of its bits
+// written into what it holds (LRM 11.5.1), telling the write which bits moved.
+// Such a value is no more than a word of each plane, so the place keeps the
+// whole of it.
 template <value::IntegralValue T>
-void InsertDesignatedBits(
-    const void* designation, std::int64_t width, void* outer_runs,
-    std::uint64_t outer_runs_count, const void* start, const void* bits,
-    std::int64_t count, bool bits_are_four_state) {
-  const std::optional<ResolvedBitRange> range =
-      ResolveBitRange(width, outer_runs, outer_runs_count, start, count);
-  if (!range.has_value()) {
-    return;
-  }
+void StoreDesignated(const void* designation, const void* value) {
   const ErasedDesignation& within = DesignationAt(designation);
   T& whole = *static_cast<T*>(within.at);
-  within.write->BeforeModify(OriginalOf(whole));
-  const auto insert = [&] {
-    InsertBitsInto(
-        whole.MutableView().Truncated(static_cast<std::uint64_t>(width)), bits,
-        count, bits_are_four_state, *range);
-  };
-  if (!within.write->Tells()) {
-    insert();
+  const T& written = Read<T>(value);
+  const std::optional<Change> change = ChangeBetween(whole, written);
+  if (!change.has_value()) {
     return;
   }
-  WriteBits(
-      std::as_const(whole).View(), range->clamped, insert,
-      [&](const Change& change) { within.write->Landed(change); });
+  within.write->BeforeModify(OriginalOf(whole));
+  whole = written;
+  within.write->Landed(*change);
 }
 
-// The same over a designated value wider than a word, which is `width` bits of
-// the bytes the designation names, and of which the place keeps the bits the
-// write reaches.
+// Bits written into a designated value wider than a word where they lie, which
+// is `width` bits of the bytes the designation names, and of which the place
+// keeps the bits the write reaches.
 template <value::HeldAsWords T>
 void InsertDesignatedWideBits(
     const void* designation, std::int64_t width, void* outer_runs,
@@ -1670,7 +1657,6 @@ using lyra::runtime::GcObject;
 using lyra::runtime::HandleTo;
 using lyra::runtime::HierarchySegment;
 using lyra::runtime::HistoryAt;
-using lyra::runtime::InsertDesignatedBits;
 using lyra::runtime::InstantiationEntry;
 using lyra::runtime::InstantiationTable;
 using lyra::runtime::IntegralTypeAt;
@@ -1765,6 +1751,7 @@ using lyra::runtime::Stacktrace;
 using lyra::runtime::StandingAwaiter;
 using lyra::runtime::StandingConditionAwaiter;
 using lyra::runtime::STimeInUnit;
+using lyra::runtime::StoreDesignated;
 using lyra::runtime::StoreObservation;
 using lyra::runtime::SuppliedPositions;
 using lyra::runtime::TakeBranches;
@@ -8585,13 +8572,8 @@ auto lyra_rt_bit8_sampled_history_at(
 auto lyra_rt_bit8_land(const void* designation) noexcept -> void* {
   return LandDesignation<Bit8>(designation);
 }
-void lyra_rt_bit8_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_runs,
-    std::uint64_t outer_runs_count, const void* start, const void* bits,
-    std::int64_t bits_width, bool bits_are_four_state) {
-  InsertDesignatedBits<Bit8>(
-      designation, width, outer_runs, outer_runs_count, start, bits, bits_width,
-      bits_are_four_state);
+void lyra_rt_bit8_store_designated(const void* designation, const void* value) {
+  StoreDesignated<Bit8>(designation, value);
 }
 void lyra_rt_bit8_resolved_net_construct(std::int64_t width, void* storage) {
   BuildAt<ResolvedNet<Bit8>>(storage, static_cast<std::uint64_t>(width));
@@ -8747,13 +8729,9 @@ auto lyra_rt_bit16_sampled_history_at(
 auto lyra_rt_bit16_land(const void* designation) noexcept -> void* {
   return LandDesignation<Bit16>(designation);
 }
-void lyra_rt_bit16_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_runs,
-    std::uint64_t outer_runs_count, const void* start, const void* bits,
-    std::int64_t bits_width, bool bits_are_four_state) {
-  InsertDesignatedBits<Bit16>(
-      designation, width, outer_runs, outer_runs_count, start, bits, bits_width,
-      bits_are_four_state);
+void lyra_rt_bit16_store_designated(
+    const void* designation, const void* value) {
+  StoreDesignated<Bit16>(designation, value);
 }
 void lyra_rt_bit16_resolved_net_construct(std::int64_t width, void* storage) {
   BuildAt<ResolvedNet<Bit16>>(storage, static_cast<std::uint64_t>(width));
@@ -8910,13 +8888,9 @@ auto lyra_rt_bit32_sampled_history_at(
 auto lyra_rt_bit32_land(const void* designation) noexcept -> void* {
   return LandDesignation<Bit32>(designation);
 }
-void lyra_rt_bit32_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_runs,
-    std::uint64_t outer_runs_count, const void* start, const void* bits,
-    std::int64_t bits_width, bool bits_are_four_state) {
-  InsertDesignatedBits<Bit32>(
-      designation, width, outer_runs, outer_runs_count, start, bits, bits_width,
-      bits_are_four_state);
+void lyra_rt_bit32_store_designated(
+    const void* designation, const void* value) {
+  StoreDesignated<Bit32>(designation, value);
 }
 void lyra_rt_bit32_resolved_net_construct(std::int64_t width, void* storage) {
   BuildAt<ResolvedNet<Bit32>>(storage, static_cast<std::uint64_t>(width));
@@ -9073,13 +9047,9 @@ auto lyra_rt_bit64_sampled_history_at(
 auto lyra_rt_bit64_land(const void* designation) noexcept -> void* {
   return LandDesignation<Bit64>(designation);
 }
-void lyra_rt_bit64_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_runs,
-    std::uint64_t outer_runs_count, const void* start, const void* bits,
-    std::int64_t bits_width, bool bits_are_four_state) {
-  InsertDesignatedBits<Bit64>(
-      designation, width, outer_runs, outer_runs_count, start, bits, bits_width,
-      bits_are_four_state);
+void lyra_rt_bit64_store_designated(
+    const void* designation, const void* value) {
+  StoreDesignated<Bit64>(designation, value);
 }
 void lyra_rt_bit64_resolved_net_construct(std::int64_t width, void* storage) {
   BuildAt<ResolvedNet<Bit64>>(storage, static_cast<std::uint64_t>(width));
@@ -9238,13 +9208,9 @@ auto lyra_rt_logic8_sampled_history_at(
 auto lyra_rt_logic8_land(const void* designation) noexcept -> void* {
   return LandDesignation<Logic8>(designation);
 }
-void lyra_rt_logic8_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_runs,
-    std::uint64_t outer_runs_count, const void* start, const void* bits,
-    std::int64_t bits_width, bool bits_are_four_state) {
-  InsertDesignatedBits<Logic8>(
-      designation, width, outer_runs, outer_runs_count, start, bits, bits_width,
-      bits_are_four_state);
+void lyra_rt_logic8_store_designated(
+    const void* designation, const void* value) {
+  StoreDesignated<Logic8>(designation, value);
 }
 void lyra_rt_logic8_resolved_net_construct(std::int64_t width, void* storage) {
   BuildAt<ResolvedNet<Logic8>>(storage, static_cast<std::uint64_t>(width));
@@ -9408,13 +9374,9 @@ auto lyra_rt_logic16_sampled_history_at(
 auto lyra_rt_logic16_land(const void* designation) noexcept -> void* {
   return LandDesignation<Logic16>(designation);
 }
-void lyra_rt_logic16_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_runs,
-    std::uint64_t outer_runs_count, const void* start, const void* bits,
-    std::int64_t bits_width, bool bits_are_four_state) {
-  InsertDesignatedBits<Logic16>(
-      designation, width, outer_runs, outer_runs_count, start, bits, bits_width,
-      bits_are_four_state);
+void lyra_rt_logic16_store_designated(
+    const void* designation, const void* value) {
+  StoreDesignated<Logic16>(designation, value);
 }
 void lyra_rt_logic16_resolved_net_construct(std::int64_t width, void* storage) {
   BuildAt<ResolvedNet<Logic16>>(storage, static_cast<std::uint64_t>(width));
@@ -9578,13 +9540,9 @@ auto lyra_rt_logic32_sampled_history_at(
 auto lyra_rt_logic32_land(const void* designation) noexcept -> void* {
   return LandDesignation<Logic32>(designation);
 }
-void lyra_rt_logic32_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_runs,
-    std::uint64_t outer_runs_count, const void* start, const void* bits,
-    std::int64_t bits_width, bool bits_are_four_state) {
-  InsertDesignatedBits<Logic32>(
-      designation, width, outer_runs, outer_runs_count, start, bits, bits_width,
-      bits_are_four_state);
+void lyra_rt_logic32_store_designated(
+    const void* designation, const void* value) {
+  StoreDesignated<Logic32>(designation, value);
 }
 void lyra_rt_logic32_resolved_net_construct(std::int64_t width, void* storage) {
   BuildAt<ResolvedNet<Logic32>>(storage, static_cast<std::uint64_t>(width));
@@ -9748,13 +9706,9 @@ auto lyra_rt_logic64_sampled_history_at(
 auto lyra_rt_logic64_land(const void* designation) noexcept -> void* {
   return LandDesignation<Logic64>(designation);
 }
-void lyra_rt_logic64_insert_designated_bits(
-    const void* designation, std::int64_t width, void* outer_runs,
-    std::uint64_t outer_runs_count, const void* start, const void* bits,
-    std::int64_t bits_width, bool bits_are_four_state) {
-  InsertDesignatedBits<Logic64>(
-      designation, width, outer_runs, outer_runs_count, start, bits, bits_width,
-      bits_are_four_state);
+void lyra_rt_logic64_store_designated(
+    const void* designation, const void* value) {
+  StoreDesignated<Logic64>(designation, value);
 }
 void lyra_rt_logic64_resolved_net_construct(std::int64_t width, void* storage) {
   BuildAt<ResolvedNet<Logic64>>(storage, static_cast<std::uint64_t>(width));

@@ -2195,45 +2195,81 @@ auto CodeGenFunction::StoreBits(const lir::StoreInstr& store)
     return std::unexpected(std::move(written.error()));
   }
   const lir::TypeId written_type = OperandType(store.value);
-  // Bits of the value a write in progress designates are written where the
-  // value lies too, where the write has nothing to consult. Any other hears
-  // which bits moved, so they are written by one call on the designation:
-  // every part but the one written crosses in the span, and the one written as
-  // where the bits start.
+  // Bits of the value a write in progress designates are stored where the value
+  // lies too, where the write has nothing to consult. Any other hears which
+  // bits moved, so they land by one call on the designation: handed the value
+  // with the bits written into it, or handed the bits, every part but the one
+  // written crossing in the span and the one written as where the bits start.
   const lir::TypeId base_type = OperandType(place.base);
   if (const lir::Type& designated = module_->Unit().types.Get(base_type);
       designated.DereferencesToLanding()) {
+    const lir::TypeId value_type = *designated.FindValueType();
     auto designation = LowerOperand(place.base);
     if (!designation) {
       return std::unexpected(std::move(designation.error()));
     }
-    auto entry = lowering_.DesignatedBitsCallOf(
-        base_type, *designated.FindValueType(), parts->back().start.type,
-        written_type);
-    if (!entry) {
-      return std::unexpected(std::move(entry.error()));
+    auto form = lowering_.DesignatedBitsStoreOf(
+        base_type, value_type, parts->back().start.type, written_type);
+    if (!form) {
+      return std::unexpected(std::move(form.error()));
     }
-    const LlvmFnAbi abi = AtMachineTypes(
-        *module_, entry->abi, ReturnDirect{.type = module_->Types().Void()});
-    const auto by_library = [&]() -> diag::Result<void> {
-      const std::array<llvm::Value*, 4> operands{
-          *designation,
-          OuterBitRuns(std::span(*parts).first(parts->size() - 1)),
-          parts->back().start.value, *written};
-      auto args = module_->BuildCallArgs(builder_, abi, operands);
-      if (!args) {
-        return std::unexpected(std::move(args.error()));
-      }
-      builder_.CreateCall(module_->RuntimeFunction(entry->symbol, abi), *args);
-      return {};
-    };
     const Designated within = LoadDesignated(*designation);
-    const auto in_place = [&] {
+    const auto written_at = [&](llvm::Value* at) {
       return StoreBitsAt(
-          within.at, *designated.FindValueType(), *parts,
+          at, value_type, *parts,
           OperandRef{.value = *written, .type = written_type});
     };
-    return EmitWriteStep(within.consulted, in_place, by_library)
+    const auto call =
+        [&](const EntryCall& entry,
+            std::span<llvm::Value* const> operands) -> diag::Result<void> {
+      const LlvmFnAbi abi = AtMachineTypes(
+          *module_, entry.abi, ReturnDirect{.type = module_->Types().Void()});
+      return module_->BuildCallArgs(builder_, abi, operands)
+          .transform([&](const auto& args) {
+            builder_.CreateCall(
+                module_->RuntimeFunction(entry.symbol, abi), args);
+          });
+    };
+    // The value is worked out once, ahead of the test, and either arm stores
+    // it. What crosses to the entry is a copy of its own, so that nothing but
+    // this body sees the one worked out and it needs no memory.
+    const auto store_value = [&](const StoreOfValue& store) {
+      const support::Layout layout =
+          module_->Types().LayoutOf(value_type).layout;
+      const llvm::Align align(layout.align);
+      const auto copy = [&](llvm::Value* to, llvm::Value* from) {
+        builder_.CreateMemCpy(to, align, from, align, layout.size);
+      };
+      llvm::Value* const value = LifetimeEndsAfterInstr(LaidOutStorage(layout));
+      copy(value, within.at);
+      return written_at(value).and_then([&] {
+        return EmitWriteStep(
+            within.consulted,
+            [&]() -> diag::Result<void> {
+              copy(within.at, value);
+              return {};
+            },
+            [&] {
+              llvm::Value* const crossing =
+                  LifetimeEndsAfterInstr(LaidOutStorage(layout));
+              copy(crossing, value);
+              return call(store.entry, std::array{*designation, crossing});
+            });
+      });
+    };
+    const auto insert_bits = [&](const InsertionOfBits& insertion) {
+      return EmitWriteStep(
+          within.consulted, [&] { return written_at(within.at); },
+          [&] {
+            return call(
+                insertion.entry,
+                std::array{
+                    *designation,
+                    OuterBitRuns(std::span(*parts).first(parts->size() - 1)),
+                    parts->back().start.value, *written});
+          });
+    };
+    return std::visit(Overloaded{store_value, insert_bits}, *form)
         .transform([]() -> llvm::Value* { return nullptr; });
   }
   // Anywhere else the bits are written where the value lies.
