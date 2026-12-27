@@ -581,6 +581,12 @@ enum class BuiltinFn : std::uint16_t {
   // with the write in progress, which ends with the full-expression and names
   // no place itself.
   kOpenForWrite,
+  // Where the value of a variable, or of what a reference names, lies, to be
+  // written as any storage is, or null where a write there has more to do than
+  // store: a wait or a sample may ask what it changed, or an override holds it
+  // aside. Rust's `Rc::get_mut` answers an `Option` the same way, with none
+  // where the storage is not the caller's alone.
+  kUnwatchedContents,
   // The whole of what a write in progress was opened on, designated within
   // it: where the steps into parts start, and, dereferenced, where a write of
   // the whole lands.

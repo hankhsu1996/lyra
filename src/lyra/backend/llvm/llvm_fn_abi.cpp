@@ -51,6 +51,9 @@ auto AtMachineTypes(CodeGenModule& module, FnAbi abi, ReturnInfo ret)
   for (const ArgAbi& arg : abi.args) {
     LlvmArgAbi value = DirectOperand(module.Types(), arg.operand);
     value.mode = arg.mode;
+    if (const auto* immediate = std::get_if<PassImmediate>(&arg.mode)) {
+      value.type = module.Types().ImmediateType(immediate->type);
+    }
     args.push_back(value);
   }
   return LlvmFnAbi{
@@ -78,10 +81,14 @@ auto CallArranger::DirectValue(CodeGenTypes& types, lir::TypeId type)
       .mode = PassDirect{}};
 }
 
-auto CallArranger::ReturnOfValue(CodeGenModule& module, lir::TypeId type)
+auto CallArranger::ReturnOfBody(CodeGenModule& module, lir::TypeId type)
     -> ReturnInfo {
   CodeGenTypes& types = module.Types();
-  if (module.Unit().types.Get(type).HasAggregateEvaluationKind()) {
+  const lir::Type& answered = module.Unit().types.Get(type);
+  if (IsImmediate(answered)) {
+    return ReturnImmediate{.type = type};
+  }
+  if (answered.HasAggregateEvaluationKind()) {
     return ReturnIndirect{.returned = types.Ptr()};
   }
   return ReturnDirect{
@@ -100,6 +107,9 @@ auto CallArranger::Arrange(std::vector<LlvmArgAbi> args, ReturnInfo ret)
 
 auto CallArranger::ReturnOf(
     const lir::CallInstr& call, lir::TypeId result_type) const -> ReturnInfo {
+  if (EntersABody(call.target)) {
+    return ReturnOfBody(*module_, result_type);
+  }
   // What builds its answer where its caller says answers with where that is.
   if (lowering_->AnswersInStorage(call, result_type)) {
     return ReturnIndirect{.returned = module_->Types().Ptr()};

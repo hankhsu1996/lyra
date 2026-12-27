@@ -192,15 +192,24 @@ auto LinkageOf(support::Linkage linkage) -> llvm::GlobalValue::LinkageTypes {
 
 auto CodeGenModule::ArrangeFunction(
     std::span<const lir::TypeId> params, lir::TypeId result) -> LlvmFnAbi {
-  std::vector<LlvmArgAbi> arranged;
-  arranged.reserve(params.size());
+  std::vector<StatedOperand> taken;
+  taken.reserve(params.size());
   for (const lir::TypeId param : params) {
-    arranged.push_back(CallArranger::DirectValue(types_, param));
+    taken.emplace_back(ValueOperand{.type = param});
   }
-  // A body answers as every call of it is arranged to, the shape every
-  // runtime entry making a value has.
-  return CallArranger::Arrange(
-      std::move(arranged), CallArranger::ReturnOfValue(*this, result));
+  return AtMachineTypes(
+      *this, ArrangeBodyCall(unit_->types, taken),
+      CallArranger::ReturnOfBody(*this, result));
+}
+
+auto CodeGenModule::ArrangeUnitFunction(lir::FunctionId id) -> LlvmFnAbi {
+  const lir::Function& fn = unit_->functions.Get(id);
+  std::vector<lir::TypeId> params;
+  params.reserve(fn.arg_count);
+  for (const lir::LocalId arg : fn.Args()) {
+    params.push_back(fn.locals.Get(arg).type);
+  }
+  return ArrangeFunction(params, fn.result_type);
 }
 
 auto CodeGenModule::ExternalFunction(
@@ -245,19 +254,16 @@ auto CodeGenModule::GetOrCreateLLVMFunction(
 
 auto CodeGenModule::DeclareCallable(lir::FunctionId id) -> llvm::Function* {
   const lir::FunctionDecl& decl = unit_->functions.Declaration(id);
-  const lir::Function& fn = unit_->functions.Get(id);
-  std::vector<lir::TypeId> params;
-  params.reserve(fn.arg_count);
-  for (const lir::LocalId arg : fn.Args()) {
-    params.push_back(fn.locals.Get(arg).type);
-  }
   llvm::Function* const declared =
-      DeclareFunction(decl.name, ArrangeFunction(params, fn.result_type));
+      DeclareFunction(decl.name, ArrangeUnitFunction(id));
   declared->setLinkage(LinkageOf(decl.linkage));
   // A function no call can be unwound out of is `nounwind`, as clang marks a
   // `noexcept` one.
   if (!decl.can_unwind) {
     declared->addFnAttr(llvm::Attribute::NoUnwind);
+  }
+  if (decl.never_inline) {
+    declared->addFnAttr(llvm::Attribute::NoInline);
   }
   return declared;
 }
@@ -271,6 +277,95 @@ auto CodeGenModule::UnitFunction(lir::FunctionId function) -> llvm::Function* {
     declared = DeclareCallable(function);
   }
   return declared;
+}
+
+namespace {
+
+// The arguments `value` is handed over as, appended to `args`: a structure's
+// fields one after another, each expanded in turn and read off it where
+// `builder` stands, and any other value as itself. A structure is expanded, as
+// clang's `ABIArgInfo::Expand` expands one, nested records included, so every
+// argument a call hands over is a scalar or an address, which lands where its
+// own kind says on every target; one handed whole lands where that target's
+// rules for structures put it. The type a callee is declared at is expanded
+// the same way.
+void AppendExpandedArgs(
+    llvm::IRBuilderBase& builder, llvm::Value* value,
+    std::vector<llvm::Value*>& args) {
+  auto* structure = llvm::dyn_cast<llvm::StructType>(value->getType());
+  if (structure == nullptr) {
+    args.push_back(value);
+    return;
+  }
+  for (unsigned field = 0; field < structure->getNumElements(); ++field) {
+    AppendExpandedArgs(
+        builder, builder.CreateExtractValue(value, {field}), args);
+  }
+}
+
+}  // namespace
+
+auto CodeGenModule::UnitFunctionByAddress(lir::FunctionId function)
+    -> llvm::Function* {
+  if (const auto found = by_address_.find(function);
+      found != by_address_.end()) {
+    return found->second;
+  }
+  llvm::Function* const body = UnitFunction(function);
+  const LlvmFnAbi entered = ArrangeUnitFunction(function);
+  const auto* const answered = std::get_if<ReturnImmediate>(&entered.ret);
+  const auto is_immediate = [](const LlvmArgAbi& arg) {
+    return std::holds_alternative<PassImmediate>(arg.mode);
+  };
+  if (answered == nullptr && std::ranges::none_of(entered.args, is_immediate)) {
+    by_address_.emplace(function, body);
+    return body;
+  }
+  LlvmFnAbi by_address = entered;
+  for (LlvmArgAbi& arg : by_address.args) {
+    if (is_immediate(arg)) {
+      arg = CallArranger::Direct(types_.Ptr());
+    }
+  }
+  if (answered != nullptr) {
+    by_address.ret = ReturnIndirect{.returned = types_.Ptr()};
+  }
+  auto* const entry = llvm::Function::Create(
+      types_.GetFunctionType(by_address), llvm::Function::InternalLinkage,
+      std::format("{}.by_address", body->getName().str()), module_.get());
+  AddAttributes(entry, types_.AttributesOf(by_address));
+  if (body->doesNotThrow()) {
+    entry->setDoesNotThrow();
+  }
+  llvm::IRBuilder<> builder(llvm::BasicBlock::Create(*context_, "", entry));
+  std::vector<llvm::Value*> args;
+  unsigned next = 0;
+  for (const LlvmArgAbi& arg : entered.args) {
+    llvm::Value* const handed = entry->getArg(next++);
+    const auto* const immediate = std::get_if<PassImmediate>(&arg.mode);
+    if (immediate == nullptr) {
+      args.push_back(handed);
+      continue;
+    }
+    AppendExpandedArgs(
+        builder, types_.LoadImmediate(builder, immediate->type, handed), args);
+  }
+  if (std::holds_alternative<ReturnIndirect>(entered.ret)) {
+    args.push_back(entry->getArg(next));
+  }
+  llvm::CallInst* const call = builder.CreateCall(body, args);
+  call->setAttributes(types_.AttributesOf(entered));
+  if (answered != nullptr) {
+    llvm::Value* const out = entry->getArg(next);
+    types_.StoreImmediate(builder, answered->type, call, out);
+    builder.CreateRet(out);
+  } else if (call->getType()->isVoidTy()) {
+    builder.CreateRetVoid();
+  } else {
+    builder.CreateRet(call);
+  }
+  by_address_.emplace(function, entry);
+  return entry;
 }
 
 void CodeGenModule::EmitFunction(
@@ -444,32 +539,6 @@ auto CodeGenModule::AppendTypeArg(
       told);
 }
 
-namespace {
-
-// The arguments `value` is handed over as, appended to `args`: a structure's
-// fields one after another, each expanded in turn and read off it where
-// `builder` stands, and any other value as itself. A structure is expanded, as
-// clang's `ABIArgInfo::Expand` expands one, nested records included, so every
-// argument a call hands over is a scalar or an address, which lands where its
-// own kind says on every target; one handed whole lands where that target's
-// rules for structures put it. The type a callee is declared at is expanded
-// the same way.
-void AppendExpandedArgs(
-    llvm::IRBuilderBase& builder, llvm::Value* value,
-    std::vector<llvm::Value*>& args) {
-  auto* structure = llvm::dyn_cast<llvm::StructType>(value->getType());
-  if (structure == nullptr) {
-    args.push_back(value);
-    return;
-  }
-  for (unsigned field = 0; field < structure->getNumElements(); ++field) {
-    AppendExpandedArgs(
-        builder, builder.CreateExtractValue(value, {field}), args);
-  }
-}
-
-}  // namespace
-
 auto CodeGenModule::BuildCallArg(
     llvm::IRBuilderBase& builder, const PassMode& mode, llvm::Value* value,
     std::vector<llvm::Value*>& args) -> diag::Result<void> {
@@ -477,6 +546,12 @@ auto CodeGenModule::BuildCallArg(
       Overloaded{
           [&](const PassDirect&) -> diag::Result<void> {
             AppendExpandedArgs(builder, value, args);
+            return {};
+          },
+          [&](const PassImmediate& immediate) -> diag::Result<void> {
+            AppendExpandedArgs(
+                builder, types_.LoadImmediate(builder, immediate.type, value),
+                args);
             return {};
           },
           [&](const PassWithExtent& with) -> diag::Result<void> {

@@ -24,6 +24,7 @@
 #include "lyra/mir_transform/expand_wide_integrals.hpp"
 #include "lyra/mir_transform/inst_simplify.hpp"
 #include "lyra/mir_transform/loop_idiom_recognize.hpp"
+#include "lyra/mir_transform/outline_writes.hpp"
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/mir_transform/reaction.hpp"
 #include "lyra/mir_transform/state_caller_locations.hpp"
@@ -67,9 +68,14 @@ using Step = std::variant<Conversion, Pass>;
 // of the value, which boxing then holds wherever a frame could not. So does
 // LoopIdiomRecognize, while a loop's move of a bit is still its one write of
 // what it reads, before the order an evaluation needs is made explicit.
-constexpr std::array<Step, 4> kPipeline{
+// OutlineWrites follows both, since each reads a write whole, and precedes the
+// conversion, which then settles in the functions it adds what it settles in
+// every other: where a failure is reported, the order of an evaluation and
+// where a large value lies.
+constexpr std::array<Step, 5> kPipeline{
     Pass{.name = "InstSimplify", .run_on_body = InstSimplifyOnBody},
     Pass{.name = "LoopIdiomRecognize", .run_on_body = LoopIdiomRecognizeOnBody},
+    Pass{.name = "OutlineWrites", .run_on_unit = OutlineWrites},
     Conversion{.into = mir::Phase::kLegalized, .passes = kBuiltToLegalized},
     Pass{.name = "SplitReactions", .run_on_unit = SplitReactions},
 };

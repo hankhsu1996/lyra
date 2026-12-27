@@ -596,6 +596,20 @@ struct NamedClockingEvents {
   std::unordered_multimap<std::size_t, hir::ClockingEventId> by_hash;
 };
 
+// The distinct selects of a loop's block the routes a scope holds take, each
+// lowered once beside them, so two names written alike take one route: those a
+// name wrote, by the hash of what each is written with, and the index of a
+// block no name wrote a select for, by its value.
+struct LoopBlockSelects {
+  struct Written {
+    const slang::ast::Expression* select = nullptr;
+    std::vector<ExpansionInstance> within;
+    hir::ExprId lowered;
+  };
+  std::unordered_multimap<std::size_t, Written> written;
+  std::unordered_map<std::int64_t, hir::ExprId> indices;
+};
+
 // A step of the path a name takes, and how many of the sequence and property
 // instances around the reader, outermost first, are around where the step was
 // written: its select is read there (LRM 16.8).
@@ -1620,14 +1634,20 @@ class UnitLowerer {
       -> diag::Result<std::optional<ScopeRoute>>;
 
   // The select a route takes for each loop's block it passes: the one
-  // `written`, a path a name read where `frame` stands, wrote for it, lowered
-  // once; and for a block it wrote none for, the value the loop's index stood
-  // at there -- a block the front end resolved a name to, spending the select
-  // doing so, or one a type was declared in, which fixes the block (LRM 23.6,
-  // 27.4). Each is stored beside the routes it belongs to.
+  // `written`, a path a name read where `frame` stands, wrote for it; and for a
+  // block it wrote none for, the value the loop's index stood at there -- a
+  // block the front end resolved a name to, spending the select doing so, or
+  // one a type was declared in, which fixes the block (LRM 23.6, 27.4). Each is
+  // stored beside the routes it belongs to, once however many names write it.
   [[nodiscard]] auto LoopSelects(
-      const WalkFrame& frame, std::span<const WrittenStep> written) const
+      const WalkFrame& frame, std::span<const WrittenStep> written)
       -> diag::Result<LoopSelectOf>;
+
+  // `select`, written for a loop's block by a name read where `frame` stands,
+  // as the scope holding the name's route states it.
+  [[nodiscard]] auto LoopSelect(
+      const WalkFrame& frame, const slang::ast::Expression& select)
+      -> diag::Result<hir::ExprId>;
 
   // The scope holding the routes of what is read where `frame` stands: the
   // structural scope a body -- a process, a subroutine, a class's method -- is
@@ -2466,6 +2486,7 @@ class UnitLowerer {
   // The classes some lowered scope holds the code of.
   std::set<hir::ClassId> classes_with_code_;
   std::map<ScopeFrameId, hir::ScopeRoutes> routes_by_frame_;
+  std::map<ScopeFrameId, LoopBlockSelects> loop_selects_by_frame_;
   std::map<ScopeFrameId, NamedClockingEvents> clocking_events_by_frame_;
   std::map<ScopeFrameId, ScopeUnderConstruction> scopes_under_construction_;
   std::uint32_t next_scope_frame_ = 0;

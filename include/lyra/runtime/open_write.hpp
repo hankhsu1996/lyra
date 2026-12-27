@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -175,16 +174,6 @@ class OpenWrite {
     if (consulting_ != nullptr) [[unlikely]] {
       End();
     }
-  }
-
-  // How far into a write lie the address its contents are reached at and the
-  // address of what it consults, for a compiler making a step of the write
-  // where it stands.
-  static constexpr auto StorageOffset() -> std::size_t {
-    return offsetof(OpenWrite, storage_);
-  }
-  static constexpr auto ConsultingOffset() -> std::size_t {
-    return offsetof(OpenWrite, consulting_);
   }
 
   // Where the storage the write was opened on lies, or, for an overridden

@@ -317,51 +317,36 @@ auto BitsTakenOn(const mir::CompilationUnit& unit, mir::TypeId receiver)
 auto CheckedMemberOf(
     const mir::CompilationUnit& unit, const mir::Block& block,
     const mir::Expr& node) -> std::optional<CheckedMember> {
+  const std::optional<mir::TagRequirement> tag = mir::RequiredTagOf(node);
+  if (!tag.has_value()) {
+    return std::nullopt;
+  }
   if (const auto* field = std::get_if<mir::FieldAccessExpr>(&node.data)) {
-    const auto* member =
-        std::get_if<mir::TagCheckedMemberTarget>(&field->field);
-    if (member == nullptr) {
-      return std::nullopt;
-    }
     return CheckedMember{
         .union_operand = field->receiver,
         .reached = UnionReached::kAsTheOperand,
-        .tag = mir::TagInDiscriminant{.member = member->position}};
+        .tag = *tag};
   }
   if (const auto* bits = std::get_if<mir::SliceExpr>(&node.data)) {
-    if (!bits->required_tag.has_value()) {
-      return std::nullopt;
-    }
     return CheckedMember{
         .union_operand = bits->receiver,
         .reached = BitsTakenOn(unit, block.exprs.Get(bits->receiver).type),
-        .tag = *bits->required_tag};
-  }
-  const auto* call = std::get_if<mir::CallExpr>(&node.data);
-  const auto* direct =
-      call != nullptr ? std::get_if<mir::Direct>(&call->callee) : nullptr;
-  const auto* member =
-      direct != nullptr && direct->part.has_value()
-          ? std::get_if<mir::TagCheckedMemberTarget>(&*direct->part)
-          : nullptr;
-  if (member == nullptr) {
-    return std::nullopt;
+        .tag = *tag};
   }
   // Only a write in progress designates a member of a tagged union; a
   // reference into storage reaches none (LRM 13.5.2).
   return CheckedMember{
-      .union_operand = *direct->receiver,
+      .union_operand = mir::ReceiverOf(std::get<mir::CallExpr>(node.data)),
       .reached = UnionReached::kThroughADesignation,
-      .tag = mir::TagInDiscriminant{.member = member->position}};
+      .tag = *tag};
 }
 
 // Whether any node of `block`, or of a block nested in it, reaches a member of
 // a tagged union.
-auto ReachesACheckedMember(
-    const mir::CompilationUnit& unit, const mir::Block& block) -> bool {
+auto ReachesACheckedMember(const mir::Block& block) -> bool {
   return mir::AnyExpr(
-      block, [&](const mir::Block& in, mir::ExprId, const mir::Expr& expr) {
-        return CheckedMemberOf(unit, in, expr).has_value();
+      block, [](const mir::Block&, mir::ExprId, const mir::Expr& expr) {
+        return mir::RequiredTagOf(expr).has_value();
       });
 }
 
@@ -1233,7 +1218,7 @@ auto OrderEvaluationOnBody(
   mir::EvaluationOrder order(unit.types, *code.body);
   const ForEvaluationOrder ordering{.order = &order, .at = context.at};
   if (!HasOrderToMakeExplicit(unit, *code.body, ordering) &&
-      !ReachesACheckedMember(unit, *code.body)) {
+      !ReachesACheckedMember(*code.body)) {
     return std::nullopt;
   }
   BodyTemporaries temporaries(unit, code, ordering);

@@ -18,6 +18,11 @@
 #include "lyra/value/integral.hpp"
 #include "lyra/value/layout.hpp"
 
+namespace llvm {
+class IRBuilderBase;
+class Value;
+}  // namespace llvm
+
 namespace lyra::lir {
 struct CompilationUnit;
 }  // namespace lyra::lir
@@ -84,6 +89,19 @@ class CodeGenTypes {
   explicit CodeGenTypes(CodeGenModule& module);
 
   auto Map(lir::TypeId id) -> llvm::Type*;
+
+  // The machine type an immediate of `type` crosses a call at, as rustc's
+  // `immediate_llvm_type` answers one: a register's, or a structure of two for
+  // a value whose bits may be x or z, its value plane and its unknown plane.
+  // Its bytes are the value's where the value lies.
+  [[nodiscard]] auto ImmediateType(lir::TypeId type) const -> llvm::Type*;
+  // The immediate of `type` lying at `at`, and one put there.
+  auto LoadImmediate(
+      llvm::IRBuilderBase& builder, lir::TypeId type, llvm::Value* at)
+      -> llvm::Value*;
+  void StoreImmediate(
+      llvm::IRBuilderBase& builder, lir::TypeId type, llvm::Value* immediate,
+      llvm::Value* at);
 
   // The machine type a callee a call crosses to as `abi` arranges is declared
   // at, as clang's `CodeGenTypes::GetFunctionType` answers one from a

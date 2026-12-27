@@ -22,11 +22,16 @@
 namespace lyra::backend::llvm_backend {
 
 // How one argument of a call crosses to its callee, the role rustc gives
-// `PassMode`: the value as it is; the value and what its type states to a
-// callee reading its bits, or reading it as a number; the value and the
-// constant of a type the callee keeps and acts on; the value and how wide an
-// integral type is; or where an array lies and how many elements it has.
+// `PassMode`: the value as it is held, which for one held in storage is where
+// it lies; the immediate lying there, read by the caller and handed over in
+// registers; the value and what its type states to a callee reading its bits,
+// or reading it as a number; the value and the constant of a type the callee
+// keeps and acts on; the value and how wide an integral type is; or where an
+// array lies and how many elements it has.
 struct PassDirect {};
+struct PassImmediate {
+  lir::TypeId type;
+};
 struct PassWithExtent {
   lir::TypeId type;
 };
@@ -43,8 +48,8 @@ struct PassWithCount {
   lir::TypeId type;
 };
 using PassMode = std::variant<
-    PassDirect, PassWithExtent, PassWithShape, PassWithType, PassWithWidth,
-    PassWithCount>;
+    PassDirect, PassImmediate, PassWithExtent, PassWithShape, PassWithType,
+    PassWithWidth, PassWithCount>;
 
 // What a callee is told of a type no argument is a value of: the constant of a
 // type it keeps and acts on, how wide an integral type is and whether it
@@ -140,6 +145,20 @@ struct Realization {
   Told told;
   lir::TypeId of;
 };
+
+// Whether a value of `type` is an immediate: a scalar the machine target holds
+// in one register or, where its bits may be x or z, in two, as rustc's `Scalar`
+// and `ScalarPair` are. A wider integral value is reached where it lies.
+[[nodiscard]] auto IsImmediate(const lir::Type& type) -> bool;
+
+// What crosses a call to a body of the program, handed `operands` as they are
+// stated: an immediate in registers, so a caller owes it no storage the callee
+// could reach, and any other as it is held. The program's bodies are called so
+// wherever they are called from, and a body the library enters is entered
+// through one taking every value where it lies.
+auto ArrangeBodyCall(
+    const lir::TypePool& types, std::span<const StatedOperand> operands)
+    -> FnAbi;
 
 // What `operand` is held to by being read as `reading`: an ordinal is stated as
 // a position, a run of elements is an array or a view of one, and an operand

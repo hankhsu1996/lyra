@@ -9743,6 +9743,7 @@ TEST(LyraCommandLine, NamesWhichOptionalWorkABuildDoes) {
   const std::set<std::string> skipped = spans_of("-InstSimplify");
   EXPECT_FALSE(skipped.contains("InstSimplify"));
   EXPECT_TRUE(skipped.contains("LoopIdiomRecognize"));
+  EXPECT_TRUE(skipped.contains("OutlineWrites"));
   EXPECT_TRUE(skipped.contains("OrderEvaluation"));
   EXPECT_TRUE(skipped.contains("BoundFrames"));
   EXPECT_TRUE(skipped.contains("SplitReactions"));
@@ -9752,6 +9753,7 @@ TEST(LyraCommandLine, NamesWhichOptionalWorkABuildDoes) {
   const std::set<std::string> required_only = spans_of("none");
   EXPECT_FALSE(required_only.contains("InstSimplify"));
   EXPECT_FALSE(required_only.contains("LoopIdiomRecognize"));
+  EXPECT_FALSE(required_only.contains("OutlineWrites"));
   EXPECT_FALSE(required_only.contains("SplitReactions"));
   EXPECT_TRUE(required_only.contains("OrderEvaluation"));
   EXPECT_TRUE(required_only.contains("BoundFrames"));

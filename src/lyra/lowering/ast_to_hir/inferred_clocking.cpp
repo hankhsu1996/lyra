@@ -261,12 +261,6 @@ class PathsOfNames : public slang::ast::ASTVisitor<
   WrittenPaths paths_;
 };
 
-auto IsSameExpression(
-    const slang::ast::Expression* first,
-    std::span<const ExpansionInstance> first_within,
-    const slang::ast::Expression* second,
-    std::span<const ExpansionInstance> second_within) -> bool;
-
 // Whether two paths lead to one instance: the same steps to the scope holding
 // what each names last, a block of a loop picked by the same expression, whose
 // value may differ from one block to the next (LRM 27.4).
@@ -285,23 +279,6 @@ auto ReachOneInstance(const WrittenPath& first, const WrittenPath& second)
     }
   }
   return true;
-}
-
-// Whether two expressions, each written within its own sequence and property
-// instances, read the same in every instance of the code holding both.
-auto IsSameExpression(
-    const slang::ast::Expression* first,
-    std::span<const ExpansionInstance> first_within,
-    const slang::ast::Expression* second,
-    std::span<const ExpansionInstance> second_within) -> bool {
-  if (first == nullptr || second == nullptr) return first == second;
-  if (!first->isEquivalentTo(*second)) return false;
-  PathsOfNames first_names(first_within);
-  first->visit(first_names);
-  PathsOfNames second_names(second_within);
-  second->visit(second_names);
-  return std::ranges::equal(
-      first_names.Paths(), second_names.Paths(), ReachOneInstance);
 }
 
 auto IsSameEvent(const ClockEntry& first, const ClockEntry& second) -> bool {
@@ -377,6 +354,27 @@ class HashOfWritten : public slang::ast::ASTVisitor<
 };
 
 }  // namespace
+
+auto IsSameExpression(
+    const slang::ast::Expression* first,
+    std::span<const ExpansionInstance> first_within,
+    const slang::ast::Expression* second,
+    std::span<const ExpansionInstance> second_within) -> bool {
+  if (first == nullptr || second == nullptr) return first == second;
+  if (!first->isEquivalentTo(*second)) return false;
+  PathsOfNames first_names(first_within);
+  first->visit(first_names);
+  PathsOfNames second_names(second_within);
+  second->visit(second_names);
+  return std::ranges::equal(
+      first_names.Paths(), second_names.Paths(), ReachOneInstance);
+}
+
+auto HashOfExpression(const slang::ast::Expression& expr) -> std::size_t {
+  HashOfWritten hash;
+  expr.visit(hash);
+  return hash.Value();
+}
 
 auto IsSameClock(const ClockingEvent& first, const ClockingEvent& second)
     -> bool {

@@ -1454,14 +1454,17 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kLeasedReference:
     // Binding a reference -- a port's, as a member or as another name, or one
     // an object holds -- readying what one names for a write from foreign code
-    // or for a reference held past its statement, and telling one it is driven
-    // continuously, act on the reference alone.
+    // or for a reference held past its statement, telling one it is driven
+    // continuously, and asking one whether a write through it only stores, act
+    // on the reference alone. No entry asks a variable the last of these: this
+    // target tests one word of it.
     case support::BuiltinFn::kBindOwnValue:
     case support::BuiltinFn::kUnshare:
     case support::BuiltinFn::kPin:
     case support::BuiltinFn::kBindAlias:
     case support::BuiltinFn::kBindReference:
     case support::BuiltinFn::kDrivesContinuously:
+    case support::BuiltinFn::kUnwatchedContents:
     // What an enumeration's member list answers about a value. One routine
     // serves every enumeration, because the list is the receiver and every
     // member is an integral value.

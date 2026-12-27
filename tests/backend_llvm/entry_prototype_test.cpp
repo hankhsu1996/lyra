@@ -288,6 +288,8 @@ auto Disagreement(
     const bool taken = std::visit(
         Overloaded{
             [&](const PassDirect&) { return take(Hands::kValue); },
+            // An entry takes every value where it lies, so it is handed none.
+            [](const PassImmediate&) { return false; },
             [&](const PassWithExtent&) {
               return take(Hands::kValue) && take(Hands::kWidth) &&
                      take(Hands::kFourState);

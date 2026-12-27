@@ -114,6 +114,18 @@ auto ClockInForce(Lowerer& lowerer, const WalkFrame& frame, source::Span span)
   return *std::move(clock);
 }
 
+// Whether two expressions, each written within its own sequence and property
+// instances, read the same in every instance of the code holding both.
+auto IsSameExpression(
+    const slang::ast::Expression* first,
+    std::span<const ExpansionInstance> first_within,
+    const slang::ast::Expression* second,
+    std::span<const ExpansionInstance> second_within) -> bool;
+
+// A hash of what `expr` is written with, equal for expressions that read the
+// same, so one is looked up among many without comparing it with each.
+auto HashOfExpression(const slang::ast::Expression& expr) -> std::size_t;
+
 // Whether two clocking events are one clock (LRM 16.13.3) in every instance the
 // code being lowered serves: the same entries, with the same qualifiers, each
 // of whose names is written along the same path. Two paths that lead to one

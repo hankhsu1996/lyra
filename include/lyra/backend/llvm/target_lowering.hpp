@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -118,11 +117,11 @@ struct AddressStore {};
 using StoreForm =
     std::variant<WrapperStore, CellEntryStore, CellStore, AddressStore>;
 
-// How a write in progress with something to consult writes bits of the value it
-// designates. Either entry keeps what the bits held and tells the variable
-// which of them moved (LRM 4.3): one stores the value with the bits written
-// into it, which the body works out as it does where nothing is consulted, and
-// the other writes them into a value too wide to be copied for them.
+// How a write in progress writes bits of the value it designates. Either entry
+// keeps what the bits held and tells the variable which of them moved (LRM
+// 4.3): one stores the value with the bits written into it, which the body
+// works out, and the other writes them into a value too wide to be copied for
+// them.
 struct StoreOfValue {
   EntryCall entry;
 };
@@ -145,46 +144,28 @@ struct StepByEntry {
 };
 using ElementStep = std::variant<StepWithinArray, StepByEntry>;
 
-// Where a write in progress of part of a variable (LRM 11.5.1) goes on to: an
-// element of a fixed-size array, a component of the value designated, or a
-// member of a tagged union, which lies where the union does.
-struct WriteOfElement {
-  lir::TypeId array;
-  StepWithinArray step;
-};
-struct WriteOfComponent {
-  lir::TypeId aggregate;
-  std::size_t index;
-};
-struct WriteOfTaggedMember {};
-
-// The steps of such a write this target makes itself where the write has
-// nothing to consult, as a C++ compiler makes them of the library's inline
-// ones, the library's own step being made otherwise: opening it on a variable
-// whose value of `domain` lies where the library states, going on to a part,
-// and landing on the part reached. Designating the whole of what a write was
-// opened on is the same whatever the write consults.
-struct WriteOpened {
+// Where the value of `domain` a variable holds lies, or null where a write of
+// the variable has more to do than store: a test of one word of the variable.
+struct ContentsWhereUnwatched {
   support::ValueDomain domain;
 };
-struct WriteOfWhole {};
-struct WriteOfPart {
-  std::variant<WriteOfElement, WriteOfComponent, WriteOfTaggedMember> part;
-};
-struct WriteLanded {};
 
 // How a call of the layer above is carried out, the role of clang's `CGCallee`:
 // on the entry or the body it names; as the operand it was handed, where a
 // unique pointer is the address of the storage it takes over, as a Rust `Box`
 // is; where a dynamic array's new storage places an element; where a position
 // naming no element reaches; where a type's record lies; how large or how
-// aligned a type is; or as a step of a write in progress.
+// aligned a type is; or where the contents of a variable nothing watches lie.
 struct OrdinaryCall {};
 struct ForwardedOperand {};
 using CallForm = std::variant<
     OrdinaryCall, ForwardedOperand, GenerationElementAddress, NoElementAnswer,
-    TypeRecordAddress, TypeSize, TypeAlignment, WriteOpened, WriteOfWhole,
-    WriteOfPart, WriteLanded>;
+    TypeRecordAddress, TypeSize, TypeAlignment, ContentsWhereUnwatched>;
+
+// Whether a call to `target` enters a body of the program, which is called as
+// this target declares one, rather than an entry something else declares or
+// steps this target makes itself.
+[[nodiscard]] auto EntersABody(const lir::CallTarget& target) -> bool;
 
 // How each node of one function is carried out on this target, the role of
 // LLVM's `TargetLowering`, which says whether an operation is an instruction or
@@ -199,10 +180,11 @@ class TargetLowering {
   [[nodiscard]] auto CallFormOf(
       const lir::CallInstr& call, lir::TypeId result_type) const -> CallForm;
   // What crosses `call`, an ordinary call answering a value of `result_type`. A
-  // library entry's arguments cross as its declaration reads them; every other
-  // callee is code whose parameters are already typed, so what the call states
-  // is what crosses, and a cell's being built is what crosses to the entry
-  // building it.
+  // library entry's arguments cross as its declaration reads them, and those of
+  // a body of the program as every body is called; every other callee is code
+  // whose parameters are already typed, so what the call states is what
+  // crosses, and a cell's being built is what crosses to the entry building
+  // it.
   [[nodiscard]] auto FnAbiOf(
       const lir::CallInstr& call, lir::TypeId result_type) const
       -> diag::Result<FnAbi>;
@@ -263,12 +245,6 @@ class TargetLowering {
       const lir::CallInstr& call, lir::TypeId result_type) const -> bool;
 
  private:
-  // The step of a write in progress `call`, on `builtin`, is made as; none
-  // where the library makes it whatever the write consults.
-  [[nodiscard]] auto WriteStepOf(
-      const lir::BuiltinTarget& builtin, const lir::CallInstr& call) const
-      -> std::optional<CallForm>;
-
   // How each of `coordinates` crosses to `entry`, which reads the one after
   // its receiver first.
   [[nodiscard]] auto CoordinatesCrossing(

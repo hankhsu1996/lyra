@@ -11,7 +11,7 @@
 // @each-adds: mir.closures 1, lir.closures 1, mir.captures 2, lir.captures 2,
 // @each-adds: mir.constants 7, lir.constants 7, mir.static data 1,
 // @each-adds: mir.types 3, lir.types 3
-// @each-adds: mir.statements 18
+// @each-adds: mir.statements 17
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
 // @each-adds: held.bytes after ranking at most 168 along llvm,

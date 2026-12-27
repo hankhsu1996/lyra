@@ -219,7 +219,7 @@ auto CodeGenValueTypes::ScalarAnswerBody(
   llvm::IRBuilder<> b(&thunk.function->getEntryBlock());
   std::vector<llvm::Value*> args = thunk.args;
   args.push_back(thunk.storage);
-  b.CreateCall(owner_->UnitFunction(method), args);
+  b.CreateCall(owner_->UnitFunctionByAddress(method), args);
   llvm::Value* const scalar =
       LoadComparisonAnswer(b, thunk.storage, thunk.shape);
   switch (answered) {
@@ -251,8 +251,9 @@ auto CodeGenValueTypes::StreamWriteBody(
   llvm::Type* const answers = b.getInt64Ty();
   b.CreateRet(ForwardToEntry(
       b, RuntimeOp::kStreamWrite, answers,
-      {owner_->UnitFunction(method), body->getArg(1), b.getInt64(stream.width),
-       b.getInt1(stream.IsFourState()), body->getArg(2), body->getArg(3)}));
+      {owner_->UnitFunctionByAddress(method), body->getArg(1),
+       b.getInt64(stream.width), b.getInt1(stream.IsFourState()),
+       body->getArg(2), body->getArg(3)}));
   return body;
 }
 
@@ -271,7 +272,7 @@ auto CodeGenValueTypes::PositionsWriteBody(
       types_->RequiredIntegralShapeOf(unit_->functions.Get(method).result_type);
   ForwardToEntry(
       b, RuntimeOp::kPositionsWrite, b.getVoidTy(),
-      {owner_->UnitFunction(method), body->getArg(1),
+      {owner_->UnitFunctionByAddress(method), body->getArg(1),
        b.getInt64(positions.width), b.getInt1(positions.IsFourState()),
        body->getArg(2)});
   b.CreateRetVoid();
@@ -290,7 +291,7 @@ auto CodeGenValueTypes::StreamReadBody(
   llvm::Type* const answers = b.getInt64Ty();
   b.CreateRet(ForwardToEntry(
       b, RuntimeOp::kStreamBuild, answers,
-      {owner_->UnitFunction(method), body->getArg(1), body->getArg(2),
+      {owner_->UnitFunctionByAddress(method), body->getArg(1), body->getArg(2),
        b.getInt64(stream.width), b.getInt1(stream.IsFourState()),
        body->getArg(4)}));
   return body;
@@ -306,7 +307,7 @@ auto CodeGenValueTypes::RunWriteBody(
   llvm::Type* const answers = b.getInt64Ty();
   b.CreateRet(ForwardToEntry(
       b, RuntimeOp::kRunWrite, answers,
-      {owner_->UnitFunction(method), body->getArg(1), body->getArg(2),
+      {owner_->UnitFunctionByAddress(method), body->getArg(1), body->getArg(2),
        body->getArg(3)}));
   return body;
 }
@@ -321,7 +322,7 @@ auto CodeGenValueTypes::RunBuildBody(
   llvm::Type* const answers = b.getInt64Ty();
   b.CreateRet(ForwardToEntry(
       b, RuntimeOp::kRunBuild, answers,
-      {owner_->UnitFunction(method), body->getArg(1), body->getArg(2),
+      {owner_->UnitFunctionByAddress(method), body->getArg(1), body->getArg(2),
        body->getArg(3), body->getArg(4)}));
   return body;
 }
@@ -357,7 +358,7 @@ auto CodeGenValueTypes::NoLocationBody(
   }
   args.push_back(llvm::ConstantPointerNull::get(types_->Ptr()));
   args.push_back(body->getArg(static_cast<unsigned>(body->arg_size() - 1)));
-  b.CreateCall(owner_->UnitFunction(method), args);
+  b.CreateCall(owner_->UnitFunctionByAddress(method), args);
   b.CreateRetVoid();
   return body;
 }
@@ -408,7 +409,8 @@ auto CodeGenValueTypes::WitnessFromOperation(
               return NoLocationBody(type, witness.name, signature, *method);
             }
             return Body(
-                type, witness.name, signature, owner_->UnitFunction(*method));
+                type, witness.name, signature,
+                owner_->UnitFunctionByAddress(*method));
           },
           [&](AnswerScalar) -> llvm::Constant* {
             return ScalarAnswerBody(
@@ -455,7 +457,7 @@ auto CodeGenValueTypes::OwnBodyWitness(
   if (support::TakesCallerLocation(answers)) {
     return NoLocationBody(type, witness, signature, *method);
   }
-  return Body(type, witness, signature, owner_->UnitFunction(*method));
+  return Body(type, witness, signature, owner_->UnitFunctionByAddress(*method));
 }
 
 auto CodeGenValueTypes::FillWitness(lir::TypeId type, const Witness& witness)
@@ -465,7 +467,8 @@ auto CodeGenValueTypes::FillWitness(lir::TypeId type, const Witness& witness)
           [&](support::ValueStep step) -> llvm::Constant* {
             return Body(
                 type, witness.name, witness.stands_in_for,
-                owner_->UnitFunction(lir::StepFunctionOf(*unit_, type, step)));
+                owner_->UnitFunctionByAddress(
+                    lir::StepFunctionOf(*unit_, type, step)));
           },
           [&](const OwnOperationWitness& own) -> llvm::Constant* {
             return WitnessFromOperation(type, witness, own);
@@ -846,7 +849,8 @@ auto CodeGenValueTypes::GetAddrOfTakePositions(lir::TypeId type)
         "to take some of its positions -- please report this as a bug");
   }
   llvm::Constant* const body = Body(
-      type, "take_positions", stands_in_for, owner_->UnitFunction(*method));
+      type, "take_positions", stands_in_for,
+      owner_->UnitFunctionByAddress(*method));
   llvm::cast<llvm::Function>(body)->setLinkage(*linkage);
   take_positions_of_.emplace(key, body);
   return body;
@@ -1067,7 +1071,7 @@ auto CodeGenValueTypes::GetAddrOfValueType(lir::TypeId type)
 
 auto CodeGenValueTypes::UnboundedDefaultBody(
     std::string_view element_type, lir::FunctionId method) -> llvm::Constant* {
-  llvm::Function* const filling = owner_->UnitFunction(method);
+  llvm::Function* const filling = owner_->UnitFunctionByAddress(method);
   llvm::Function* const body = llvm::Function::Create(
       llvm::FunctionType::get(types_->Ptr(), {types_->Ptr()}, false),
       llvm::GlobalValue::InternalLinkage,
@@ -1134,7 +1138,7 @@ auto CodeGenValueTypes::GetAddrOfElementType(lir::TypeId element)
   out.Place(
       ElementType::BuildDefaultStatedAt(),
       unit_->functions.Get(*builder).arg_count == 0
-          ? owner_->UnitFunction(*builder)
+          ? owner_->UnitFunctionByAddress(*builder)
           : UnboundedDefaultBody(name, *builder));
   out.Place(ElementType::ScratchStatedAt(), scratch);
   llvm::GlobalVariable* defined = owner_->DefineConstant(

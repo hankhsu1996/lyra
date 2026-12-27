@@ -65,12 +65,18 @@ class CodeGenFunction {
     llvm::FunctionCallee callee;
     std::vector<llvm::Value*> args;
     llvm::AttributeList attributes;
-    // The storage the callee builds its return value in, handed to it last,
-    // or nothing where its convention returns the value directly.
+    // The storage the answer lies in: handed to the callee last, which builds
+    // it there, or filled with the immediate the callee answers; nothing where
+    // its convention returns the value directly.
     llvm::Value* return_slot;
+    // The type of the immediate the callee answers, none where it answers
+    // none.
+    std::optional<lir::TypeId> returned_immediate = std::nullopt;
   };
 
-  // The LLVM argument each of the body's parameters reads, one for one.
+  // What each of the body's parameters reads: the argument it is handed, or,
+  // for one handed an immediate, frame storage holding it, as clang gives a
+  // scalar parameter a slot of its own.
   auto BindParameters() -> void;
   // Makes what is emitted next stand at `span` for a debugger, where the
   // module states lines, as clang's `ApplyDebugLocation` does.
@@ -257,6 +263,11 @@ class CodeGenFunction {
   auto StoreBitsInPlace(
       llvm::Value* at, lir::TypeId whole, std::span<const BitsPartRef> parts,
       OperandRef bits) -> bool;
+  // The same however many the bits are, by a call where they are more than
+  // that.
+  auto StoreBitsAt(
+      llvm::Value* at, lir::TypeId whole, std::span<const BitsPartRef> parts,
+      const OperandRef& bits) -> diag::Result<void>;
   // The bits `parts` name, outermost first, of the value of type `whole` lying
   // at `at`, written into `out` as a value of `answer_type`, as instructions:
   // on planes within one word, and from the words the bits span past it.
@@ -300,42 +311,6 @@ class CodeGenFunction {
   auto LowerOrdinaryCall(
       const lir::CallInstr& call, const DestinationRef& destination)
       -> diag::Result<llvm::Value*>;
-  // Makes a step of a write in progress: `in_place` where the write has
-  // nothing to consult, which `consulted`, the address of what it does, is
-  // null for, and `by_library` otherwise. Both arms end where the write goes
-  // on, or, for a call that may depart, at what follows it.
-  auto EmitWriteStep(
-      llvm::Value* consulted, llvm::function_ref<diag::Result<void>()> in_place,
-      llvm::function_ref<diag::Result<void>()> by_library)
-      -> diag::Result<void>;
-  // The write a designation lies within, where the part it designates lies,
-  // and what that write consults, null where it has nothing to.
-  struct Designated {
-    llvm::Value* write;
-    llvm::Value* at;
-    llvm::Value* consulted;
-  };
-  auto LoadDesignated(llvm::Value* designation) -> Designated;
-  void StoreDesignation(
-      llvm::Value* write, llvm::Value* at, llvm::Value* designation);
-  auto LoadConsulted(llvm::Value* write) -> llvm::Value*;
-  // The pointer `offset` bytes into `object`.
-  auto PointerAt(llvm::Value* object, std::uint64_t offset) -> llvm::Value*;
-  // Opening a write on a variable, going on to a part, and landing.
-  auto LowerWriteOpened(
-      const lir::CallInstr& call, const WriteOpened& opened,
-      const DestinationRef& destination) -> diag::Result<llvm::Value*>;
-  auto LowerWriteOfPart(
-      const lir::CallInstr& call, const WriteOfPart& written,
-      const DestinationRef& destination) -> diag::Result<llvm::Value*>;
-  auto LowerWriteLanded(
-      const lir::CallInstr& call, const DestinationRef& destination)
-      -> diag::Result<llvm::Value*>;
-  // Writes `bits` into the integral value of type `whole` lying at `at`, where
-  // `parts` say, telling nobody.
-  auto StoreBitsAt(
-      llvm::Value* at, lir::TypeId whole, std::span<const BitsPartRef> parts,
-      const OperandRef& bits) -> diag::Result<void>;
   // The call taking the thread back from a completed execution, which answers
   // where the value it completed with lies in its promise.
   auto LowerAwaitResume(const lir::CallInstr& call, lir::TypeId result_type)

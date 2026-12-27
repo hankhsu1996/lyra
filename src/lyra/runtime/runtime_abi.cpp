@@ -4471,6 +4471,10 @@ void lyra_rt_drives_continuously(const void* reference) {
   ErasedAt(reference).DriveContinuously();
 }
 
+auto lyra_rt_unwatched_contents(const void* reference) noexcept -> void* {
+  return ErasedAt(reference).UnwatchedContents();
+}
+
 auto lyra_rt_string_cell_refer(void* cell, void* out) -> void* {
   return ReferToCell<String>(cell, out);
 }

@@ -79,7 +79,7 @@ auto UncheckedElement(
       mir::Type{
           mir::ReferenceType{.referent = element, .mutability = mutability}});
   std::optional<mir::Expr> typed =
-      ContainerOperationCall(unit, block, item, array, {index}, reference);
+      mir::ContainerOperationCall(unit, block, item, array, {index}, reference);
   const mir::ExprId reached = block.Add(
       typed.has_value() ? *std::move(typed)
                         : mir::MakeCallExpr(
@@ -166,7 +166,7 @@ auto MadeInQueueStorage(
           value,
           mir::PlacementAllocation{
               .allocate = support::BuiltinFn::kDefaultPlacementNew,
-              .arguments = {block.Add(*ContainerOperationCall(
+              .arguments = {block.Add(*mir::ContainerOperationCall(
                   unit, block, support::BuiltinFn::kQueueAllocate, queue, {},
                   element_pointer))}},
           element_pointer));
@@ -3859,7 +3859,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
             const mir::TypeId pointer = ElementPointer();
             const mir::LocalId found = Declared(
                 code, block, found_type,
-                block.Add(*ContainerOperationCall(
+                block.Add(*mir::ContainerOperationCall(
                     Unit(), block, support::ElementAccessItem::kElementPlace,
                     Written(block, p[0]),
                     {block.AsValue(
@@ -4801,30 +4801,6 @@ auto BuildContainerFromList(
           },
           dynamic_array, queue},
       KindOf(unit, type));
-}
-
-auto ContainerOperationCall(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    support::ValueOperation method, mir::ExprId receiver,
-    const std::vector<mir::ExprId>& operands, mir::TypeId result_type,
-    const std::vector<mir::TypeId>& type_arguments)
-    -> std::optional<mir::Expr> {
-  const mir::TypeId type = block.Get(receiver).type;
-  const std::optional<mir::CallableCode> declared = mir::OperationDeclarationOf(
-      unit, mir::TypeOperationTarget{
-                .type = type, .answers = method, .arguments = type_arguments});
-  if (!declared.has_value() || !declared->receiver.has_value()) {
-    return std::nullopt;
-  }
-  mir::PassedOperands passed =
-      mir::PassedAsDeclared(unit, block, *declared, receiver, operands);
-  return mir::MakeCallExpr(
-      mir::Direct{
-          .target =
-              mir::TypeOperationTarget{
-                  .type = type, .answers = method, .arguments = type_arguments},
-          .receiver = passed.receiver},
-      std::move(passed.arguments), result_type);
 }
 
 auto BuildArrayOperationBody(

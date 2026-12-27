@@ -33,6 +33,8 @@ TEST(FunctionTypeTest, TheTypeIsWhatTheArrangementHandsOver) {
   llvm::Type* const i64 = llvm::Type::getInt64Ty(ctx);
   llvm::Type* const i1 = llvm::Type::getInt1Ty(ctx);
   llvm::Type* const f64 = llvm::Type::getDoubleTy(ctx);
+  llvm::Type* const i8 = llvm::Type::getInt8Ty(ctx);
+  llvm::Type* const planes = llvm::StructType::get(ctx, {i8, i8});
   const lir::TypeId any{};
 
   const LlvmFnAbi abi{
@@ -44,14 +46,15 @@ TEST(FunctionTypeTest, TheTypeIsWhatTheArrangementHandsOver) {
            LlvmArgAbi{.type = ptr, .mode = PassWithShape{.type = any}},
            LlvmArgAbi{.type = ptr, .mode = PassWithType{.type = any}},
            LlvmArgAbi{.type = ptr, .mode = PassWithWidth{.type = any}},
-           LlvmArgAbi{.type = f64, .mode = PassDirect{}}},
+           LlvmArgAbi{.type = f64, .mode = PassDirect{}},
+           LlvmArgAbi{.type = planes, .mode = PassImmediate{.type = any}}},
       .type_args =
           {TypeConstantArg{.type = any}, TypeExtentArg{.type = any},
            ElementTypeArg{.type = any}},
       .ret = ReturnIndirect{.returned = i64}};
-  const std::vector<llvm::Type*> expected{i64, ptr, i64, ptr, i64, i1,  ptr,
-                                          i64, i1,  i1,  ptr, ptr, ptr, i64,
-                                          f64, ptr, i64, i1,  ptr, ptr};
+  const std::vector<llvm::Type*> expected{
+      i64, ptr, i64, ptr, i64, i1, ptr, i64, i1, i1,  ptr,
+      ptr, ptr, i64, f64, i8,  i8, ptr, i64, i1, ptr, ptr};
   const llvm::FunctionType* const type = module.Types().GetFunctionType(abi);
   EXPECT_EQ(type->getReturnType(), i64);
   EXPECT_EQ(std::vector<llvm::Type*>(type->params()), expected);

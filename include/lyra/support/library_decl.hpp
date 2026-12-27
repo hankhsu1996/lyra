@@ -786,6 +786,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
                             kWrites(BuiltinFn::kInitialize),
                             kWrites(BuiltinFn::kSet),
                             kWrites(BuiltinFn::kOpenForWrite),
+                            kWrites(BuiltinFn::kUnwatchedContents),
                         }));
   // A net is never written: it is installed with what its net type states,
   // driven, given the whole of an object by a drive the run carries, and joined
@@ -835,6 +836,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       kStorageAccesses, std::to_array<LibraryAccess>({
                             kWrites(BuiltinFn::kSet),
                             kWrites(BuiltinFn::kOpenForWrite),
+                            kWrites(BuiltinFn::kUnwatchedContents),
                             kWrites(BuiltinFn::kDrivesContinuously),
                             kReads(BuiltinFn::kReferElement),
                             kReads(BuiltinFn::kDynamicArrayReferElement),

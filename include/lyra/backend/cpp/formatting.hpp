@@ -10,6 +10,7 @@
 #include "lyra/backend/cpp/target_text.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/mir/callable_code.hpp"
 #include "lyra/support/linkage.hpp"
 
 namespace lyra::backend::cpp {
@@ -113,12 +114,20 @@ inline void WriteFreeFunctionDeclarationSpecifiers(
   throw InternalError("backend::cpp: unknown language linkage");
 }
 
-// What its definition is written with: its language linkage, then how it is
-// linked where its text is written.
+// The attribute a function's definition opens with where every call of it stays
+// a call, which C++ has no word for and the host compilers spell alike.
+[[nodiscard]] inline auto InlineAttributeOf(const mir::CallableCode& code)
+    -> std::string_view {
+  return code.never_inline ? "[[gnu::noinline]] " : "";
+}
+
+// What its definition is written with: its language linkage, then whether it
+// is inlined, then how it is linked where its text is written.
 inline void WriteFreeFunctionDefinitionSpecifiers(
-    TargetText& out, LanguageLinkage language, DefinedAs defined) {
+    TargetText& out, LanguageLinkage language, const mir::CallableCode& code,
+    DefinedAs defined) {
   WriteFreeFunctionDeclarationSpecifiers(out, language);
-  out += SpecifiersOf(defined);
+  Write(out, InlineAttributeOf(code), SpecifiersOf(defined));
 }
 
 // A non-static data member, `T name{};`: a scalar starts at zero rather than at

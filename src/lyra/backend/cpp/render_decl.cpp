@@ -157,7 +157,9 @@ void RenderMemberFunctionDef(
   const diag::ApplySpanId declared_at(report.span, code.span);
   const TargetText::ApplyDefinitionLine defined_at(
       out, SourceLineAt(report, code.span));
-  Write(out, SpecifiersOf(defined), "auto ", qualified...);
+  Write(
+      out, InlineAttributeOf(code), SpecifiersOf(defined), "auto ",
+      qualified...);
   WriteMemberSignatureTail(
       unit, code, receiver, code.ParamsAfterReceiver(), out);
   out += " ";
@@ -669,7 +671,7 @@ void RenderFreeCallable(
   const support::Linkage linkage =
       mir::LinkageOf(unit, mir::CallableTarget{.callable = id});
   WriteFreeFunctionDefinitionSpecifiers(
-      out, LanguageLinkageOf(mir::NamespaceReachOf(unit, id)),
+      out, LanguageLinkageOf(mir::NamespaceReachOf(unit, id)), callable.code,
       DefinedAs{.linkage = linkage, .in = WrittenIn::kCodeFile});
   RenderFreeSignature(
       unit, CppNamespaceCallableName(unit, id), callable.code, out);
@@ -878,7 +880,7 @@ auto RenderUnitClosures(
     const TargetText::ApplyDefinitionLine defined_at(
         out, SourceLineAt(report, code.span));
     Write(
-        out,
+        out, InlineAttributeOf(code),
         SpecifiersOf(DefinedAs{.linkage = linkage, .in = WrittenIn::kCodeFile}),
         "auto ", name, "::");
     write_function(out);
@@ -1018,10 +1020,11 @@ auto RenderUnitStaticVariables(const mir::CompilationUnit& unit) -> UnitText {
 auto RenderUnitDescriptions(
     const mir::CompilationUnit& unit, UnitRenderReport& report) -> TargetText {
   TargetText text;
-  for (const auto& [id, value] : unit.static_data_definitions) {
-    const mir::StaticDataKey& key = unit.static_data.Get(id);
+  for (const auto& definition : unit.static_data_definitions) {
+    const mir::StaticDataKey& key = unit.static_data.Get(definition.first);
     const auto define = [&] {
-      RenderVarDefinition(unit, report, key, value, WrittenIn::kCodeFile, text);
+      RenderVarDefinition(
+          unit, report, key, definition.second, WrittenIn::kCodeFile, text);
     };
     std::visit(
         Overloaded{
@@ -1073,7 +1076,7 @@ void RenderForeignScopeSymbols(
         out, SourceLineAt(report, entry.definition.span));
     const support::Linkage linkage = mir::ForeignScopeEntryLinkage();
     WriteFreeFunctionDefinitionSpecifiers(
-        out, LanguageLinkage::kC,
+        out, LanguageLinkage::kC, entry.definition,
         DefinedAs{.linkage = linkage, .in = WrittenIn::kCodeFile});
     RenderFreeSignature(
         unit, CppForeignSymbolName(entry.linkage.foreign_name),
@@ -1130,7 +1133,8 @@ void RenderFreeFunctionDefinition(
   const diag::ApplySpanId declared_at(report.span, code.span);
   const TargetText::ApplyDefinitionLine defined_at(
       out, SourceLineAt(report, code.span));
-  WriteFreeFunctionDefinitionSpecifiers(out, LanguageLinkage::kCpp, defined);
+  WriteFreeFunctionDefinitionSpecifiers(
+      out, LanguageLinkage::kCpp, code, defined);
   RenderFreeSignature(unit, VerbatimName{.text = name}, code, out);
   out += " ";
   WriteBody(out, [&] {

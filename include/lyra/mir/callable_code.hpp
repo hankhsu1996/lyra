@@ -79,6 +79,11 @@ struct CallableCode {
   // that cannot promises that no unwind leaves it, which the unit's
   // verification holds its body to and a C++ target spells `noexcept`.
   bool can_unwind = true;
+  // Whether every call of the callable stays a call, as rustc's
+  // `inline(never)`, clang's `noinline` and LLVM's `noinline` say it. One
+  // that seldom runs is stated so, since repeating it at each call would grow
+  // every caller by steps it does not take.
+  bool never_inline = false;
 
   // A code skeleton for a callable this program defines, lowered from
   // `lowered_from`: the body starts present and empty, ready for a builder to
