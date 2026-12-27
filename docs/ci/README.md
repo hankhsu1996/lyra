@@ -408,12 +408,15 @@ on both sides, so it is asked elsewhere and never of these runs.
 Anything applied on top of that commit is a patch `MODULE.bazel` names, which opens with what it
 changes and why, as LLVM's test suite keeps the changes it makes to the programs it carries. One
 kind puts back a file of the design the suite left out because Verilator does not read it, from the
-revision the suite took the design from. The other is a correction. The suite's testbenches were run
-on one simulator, which keeps no unknown value and runs the processes one event wakes in one order,
-so one can ask for what the standard does not grant, and a design stopped there is measured on
-nothing. Such a correction is right for any simulator that follows the standard: a fix the design's
-own authors made later, or one argued from the clause with a case of the corpus holding it. It may
-be offered to the suite as well, and is dropped once the named commit contains it.
+revision the suite took the design from. Where what was left out cannot be put back, a program of
+the authors' that a testbench runs being the case met so far, another kind leaves out the step that
+needs it, provided no test the suite holds reads what the step makes. The last is a correction. The
+suite's testbenches were run on one simulator, which keeps no unknown value and runs the processes
+one event wakes in one order, so one can ask for what the standard does not grant, and a design
+stopped there is measured on nothing. Such a correction is right for any simulator that follows the
+standard: a fix the design's own authors made later, or one argued from the clause with a case of
+the corpus holding it. It may be offered to the suite as well, and is dropped once the named commit
+contains it.
 
 A text the standard does not settle is not corrected, since its author is not wrong either, and
 neither is a forbidden text Lyra runs as an extension when asked

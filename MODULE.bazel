@@ -170,6 +170,9 @@ filegroup(
     commit = "3a736040ef076dba9ce3371a36f3d6b82eff36e6",
     patch_strip = 1,
     patches = [
+        "//third_party/rtlmeter:connect_opentitan_clock_bypass.patch",
+        "//third_party/rtlmeter:correct_caliptra_testbench.patch",
+        "//third_party/rtlmeter:correct_vortex_assertions.patch",
         "//third_party/rtlmeter:reset_xiangshan_prefetch_addresses.patch",
         "//third_party/rtlmeter:restore_caliptra_assertions.patch",
         "//third_party/rtlmeter:restore_nvdla_assertions.patch",

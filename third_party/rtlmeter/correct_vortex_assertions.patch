@@ -1,0 +1,52 @@
+Vortex's assertions are written for the way its authors run them, and the suite
+changes one half of that and Verilator hides the other.
+
+Its registers are x until a clock edge finds reset high (IEEE 1800-2023 6.8,
+Table 6-7), and reset passes through registers of its own, so for the first
+clocks an assertion reads x and fails. The authors' driver turns assertions off
+while it holds reset and on again after it, with `Verilated::assertOn` in
+sim/rtlsim/processor.cpp of https://github.com/vortexgpgpu/vortex at
+e80ee2c81909ecf118fa1b8842613af4b26ab4a1. The testbench the suite puts in that
+driver's place left this out. Have it do the same with $assertoff and $asserton
+(20.11).
+
+The memory's check for a read after a write compares what is read with what is
+stored by `==`, which is x where any bit of either is x (11.4.5), and a cache
+line is read whole while some of its ways were never filled. Both sides are then
+the same bits and the check still fails. Compare them by `===`. A simulator of
+two states gives both operators one answer.
+
+diff --git a/designs/Vortex/src/VX_dp_ram.sv b/designs/Vortex/src/VX_dp_ram.sv
+--- a/designs/Vortex/src/VX_dp_ram.sv
++++ b/designs/Vortex/src/VX_dp_ram.sv
+@@ -223,7 +223,7 @@
+     end else begin
+         assign rdata_w = (prev_write && (prev_waddr == raddr)) ? prev_data : ram[raddr];
+         if (RW_ASSERT) begin
+-            `RUNTIME_ASSERT(~read || (rdata_w == ram[raddr]), ("read after write hazard"));
++            `RUNTIME_ASSERT(~read || (rdata_w === ram[raddr]), ("read after write hazard"));
+         end
+     end
+ `endif
+diff --git a/designs/Vortex/src/tb.sv b/designs/Vortex/src/tb.sv
+--- a/designs/Vortex/src/tb.sv
++++ b/designs/Vortex/src/tb.sv
+@@ -64,7 +64,9 @@
+     end
+
+     for (int unsigned i = 0; i < iterations; ++i) begin
+-      // Assert reset
++      // Assert reset, with assertions off until it is over, as the authors'
++      // own simulation driver has them
++      $assertoff;
+       reset = 1;
+       #100;
+
+@@ -110,6 +112,7 @@
+       // Deassert reset
+       #10;
+       reset = 0;
++      $asserton;
+
+       // Wait for busy to go low
+       while (!busy) #10;

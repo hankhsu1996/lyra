@@ -1,0 +1,25 @@
+OpenTitan's chip for Verilator connects the clock bypass request and answer of
+its analog block to `ast_clk_byp_req` and `ast_clk_byp_ack`, which nothing
+declares. Each is then an implicit net of one bit (IEEE 1800-2023 6.10) that
+reaches no other port, so the analog block reads a request nothing drives and
+the clock manager reads an answer nothing drives, and the checks that both are
+known fail for the whole run. The clock manager is connected to
+`all_clk_byp_req` and `all_clk_byp_ack`, which the chip declares for this.
+Connect the analog block to them, as OpenTitan does since
+https://github.com/lowRISC/opentitan/commit/c632d919cc88f9ca17b4571c502e5b90feb817d7.
+A simulator of two states reads both nets as 0.
+
+diff --git a/designs/OpenTitan/src/chip_earlgrey_verilator.sv b/designs/OpenTitan/src/chip_earlgrey_verilator.sv
+--- a/designs/OpenTitan/src/chip_earlgrey_verilator.sv
++++ b/designs/OpenTitan/src/chip_earlgrey_verilator.sv
+@@ -456,8 +456,8 @@
+     .padmux2ast_i          ( pad2ast    ),
+     .ast2padmux_o          ( ast2pinmux ),
+     .ext_freq_is_96m_i     ( hi_speed_sel ),
+-    .all_clk_byp_req_i     ( ast_clk_byp_req ),
+-    .all_clk_byp_ack_o     ( ast_clk_byp_ack ),
++    .all_clk_byp_req_i     ( all_clk_byp_req  ),
++    .all_clk_byp_ack_o     ( all_clk_byp_ack  ),
+     .io_clk_byp_req_i      ( io_clk_byp_req   ),
+     .io_clk_byp_ack_o      ( io_clk_byp_ack   ),
+     .flash_bist_en_o       ( flash_bist_enable ),

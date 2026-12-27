@@ -1,0 +1,63 @@
+Caliptra's testbench has two steps that Verilator is not given and that keep
+every other simulator from reaching the test.
+
+It ends the run where the count of cycles equals MAX_CYCLES, a variable an
+initial procedure sets, and it compares the two at each falling edge of the
+clock. The clock's first value is such an edge of the port the testbench reads
+it through, from x to 0 at time zero, and whether the comparison or the initial
+procedure comes first is left open (IEEE 1800-2023 4.7). Where the comparison
+does, both are 0 and the run ends before it begins. Give the variable its value
+in its declaration, which is set before any procedure starts (6.8). Verilator is
+given a parameter there.
+
+It then writes test vectors for the crypto blocks with programs of the authors',
+among them ecc_secp384r1.exe, doe_test_gen.py and test_dilithium5, which the
+suite does not hold. Each one missing is an error it reports, and it then reads
+the lines of a file that never opened until their end is detected, which is
+never (21.3.8). Leave the step out, as the testbench does for Verilator. A test
+reads the vectors only where its program or an argument asks for them, and the
+tests the suite holds take the keys the testbench states.
+
+diff --git a/designs/Caliptra/src/caliptra-rtl/caliptra_top_tb_services.sv b/designs/Caliptra/src/caliptra-rtl/caliptra_top_tb_services.sv
+--- a/designs/Caliptra/src/caliptra-rtl/caliptra_top_tb_services.sv
++++ b/designs/Caliptra/src/caliptra-rtl/caliptra_top_tb_services.sv
+@@ -109,7 +109,7 @@
+
+
+     `ifndef VERILATOR
+-    int MAX_CYCLES;
++    int MAX_CYCLES = 20_000_000;
+     initial begin
+         // To use this from the command line, add "+CLP_MAX_CYCLES=<value>"
+         // to override the sim timeout
+@@ -2649,30 +2649,6 @@
+         assert_ss_tran = 0;
+         en_jtag_access = 0;
+
+-        `ifndef VERILATOR
+-        if (!UVM_TB) begin
+-            ecc_testvector_generator();
+-            doe_testvector_generator();
+-            sha256_wntz_testvector_generator();
+-            mldsa_input_hex_gen();
+-            mlkem_testvector_generator();
+-
+-            //Note: Both obf_key_uds and obf_key_fe are the same
+-            //for(int dword = 0; dword < `CLP_OBF_KEY_DWORDS; dword++) begin
+-            //    cptra_obf_key_tb[dword] = doe_test_vector.obf_key_uds[(`CLP_OBF_KEY_DWORDS-1)-dword];
+-            //end
+-            cptra_obf_key_tb = doe_test_vector.obf_key_uds;
+-            for(int dword = 0; dword < `CLP_OBF_UDS_DWORDS; dword++) begin
+-                cptra_uds_tb[dword] = doe_test_vector.uds_ciphertext[dword];
+-            end
+-            for(int dword = 0; dword < `CLP_OBF_FE_DWORDS; dword++) begin
+-                cptra_fe_tb[dword]  = doe_test_vector.fe_ciphertext[dword];
+-            end
+-            for(int dword = 0; dword < OCP_LOCK_HEK_NUM_DWORDS; dword++) begin
+-                cptra_hek_tb[dword] = doe_test_vector.hek_ciphertext[dword];
+-            end
+-        end
+-        `endif
+     end
+
+    //=========================================================================-
