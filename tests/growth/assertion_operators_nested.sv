@@ -14,7 +14,8 @@
 // @each-adds: mir.statements 133,
 // @each-adds: mir.nesting depth 2, deepest nesting along cpp,
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
-// @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
+// @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked,
+// @each-adds: llvm.backward branches 2 along llvm
 module Top #(parameter int N = 4);
   logic clk;
   logic s;

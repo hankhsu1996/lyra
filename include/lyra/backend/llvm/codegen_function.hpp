@@ -75,6 +75,9 @@ class CodeGenFunction {
   // Makes what is emitted next stand at `span` for a debugger, where the
   // module states lines, as clang's `ApplyDebugLocation` does.
   void ApplyDebugLocation(source::SpanId span);
+  // The LLVM block the block `id` is emitted into, made the first time it is
+  // named, as rustc's `llbb`, so a branch can name one not yet emitted.
+  auto BlockFor(lir::BlockId id) -> llvm::BasicBlock*;
   auto LowerInstrInto(const lir::Instr& instr) -> diag::Result<void>;
   // An assignment: its value computed and put where its destination says.
   auto LowerAssignInto(const lir::AssignInstr& assign) -> diag::Result<void>;
@@ -464,10 +467,15 @@ class CodeGenFunction {
   [[nodiscard]] auto IsCoroutine() const -> bool;
 
   // Emits the coroutine ramp (promise, identity, frame allocation, begin, the
-  // promise built) into the entry block and builds the shared final-suspend,
-  // cleanup, and end blocks a coroutine body returns through. Runs before the
-  // body's blocks are filled.
+  // promise built) into the entry block, and makes the shared final-suspend,
+  // cleanup, and end blocks a coroutine body returns through, to be branched to
+  // from anywhere in the body.
   void OpenCoroutine();
+  // Emits those shared blocks, which the whole body runs before.
+  void CloseCoroutine();
+  // The size of the coroutine's frame, which is known once the coroutine passes
+  // have laid it out.
+  auto CoroutineFrameSize() -> llvm::Value*;
 
   // Emits a suspension: save, `llvm.coro.suspend`, and the switch that resumes
   // at `resume`, returns to the caller, or -- where the execution is ended

@@ -13,7 +13,8 @@
 // @each-adds: mir.constants 1, lir.constants 1, mir.static data 14,
 // @each-adds: mir.statements 355,
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
-// @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
+// @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked,
+// @each-adds: llvm.backward branches 17 along llvm
 module Top #(parameter int N = 4);
   logic clk;
   logic s;

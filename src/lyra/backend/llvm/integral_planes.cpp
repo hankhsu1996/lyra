@@ -25,6 +25,7 @@
 #include <llvm/IR/Value.h>
 #include <llvm/Support/Casting.h>
 
+#include "lyra/backend/llvm/emit_block.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/support/integral_operation.hpp"
 #include "lyra/value/integral.hpp"
@@ -1418,7 +1419,7 @@ void WritePartOfWords(
       llvm::BasicBlock::Create(context, "", function);
   builder.CreateCondBr(inside, held, clipped);
   const auto last = static_cast<std::int64_t>(spanned) - 1;
-  builder.SetInsertPoint(held);
+  EmitBlock(builder, held);
   for (std::int64_t offset = 0; offset < last; ++offset) {
     replace(
         offset, reach[static_cast<std::size_t>(offset)],
@@ -1427,7 +1428,7 @@ void WritePartOfWords(
   replace(
       last, reach[static_cast<std::size_t>(last)], &MutableValueWords::Replace);
   builder.CreateBr(written);
-  builder.SetInsertPoint(clipped);
+  EmitBlock(builder, clipped);
   for (std::int64_t offset = 0; offset <= last; ++offset) {
     replace(
         offset,
@@ -1440,7 +1441,7 @@ void WritePartOfWords(
         &MutableValueWords::Replace);
   }
   builder.CreateBr(written);
-  builder.SetInsertPoint(written);
+  EmitBlock(builder, written);
 }
 
 auto LoadPlanes(

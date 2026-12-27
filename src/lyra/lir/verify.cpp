@@ -1099,9 +1099,9 @@ class StorageCheck {
 
   void Run() {
     Reach(
-        BlockId{0}, Open{
-                        .in_use = std::vector<bool>(begins_.size()),
-                        .begun = std::vector<bool>(begins_.size())});
+        kStartBlock, Open{
+                         .in_use = std::vector<bool>(begins_.size()),
+                         .begun = std::vector<bool>(begins_.size())});
     while (!pending_.empty()) {
       const BlockId at = pending_.back();
       pending_.pop_back();

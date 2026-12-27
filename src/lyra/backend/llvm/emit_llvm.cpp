@@ -1,10 +1,14 @@
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include <llvm/ADT/SmallPtrSet.h>
 #include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/CFG.h>
 #include <llvm/IR/Constant.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
@@ -29,6 +33,27 @@ namespace {
 
 // How many modules a build made.
 const base::WorkCounter kModules{"modules"};
+
+// How many branches of the code handed to the optimizer go back, to the block
+// they leave or one standing before it. A pass going over a function in the
+// order its blocks stand meets what such a branch leads to before it has
+// settled the branch, so it goes over the function again: a loop has one, and
+// code that has many without looping costs the optimizer more than its length.
+const base::WorkCounter kBackwardBranches{"backward branches"};
+
+auto CountBackwardBranches(const llvm::Module& module) -> std::uint64_t {
+  std::uint64_t backward = 0;
+  for (const llvm::Function& function : module) {
+    llvm::SmallPtrSet<const llvm::BasicBlock*, 32> standing_so_far;
+    for (const llvm::BasicBlock& block : function) {
+      standing_so_far.insert(&block);
+      for (const llvm::BasicBlock* const next : llvm::successors(&block)) {
+        backward += standing_so_far.contains(next) ? 1 : 0;
+      }
+    }
+  }
+  return backward;
+}
 
 }  // namespace
 
@@ -63,7 +88,12 @@ auto EmitModule(
     const lir::CompilationUnit& unit,
     const std::optional<source::LineTables>& lines, diag::DiagnosticSink& sink)
     -> std::optional<EmittedModule> {
-  return CodeGenModule(unit, lines).Run(sink);
+  std::optional<EmittedModule> emitted = CodeGenModule(unit, lines).Run(sink);
+  if (emitted.has_value() &&
+      base::CountingWork().load(std::memory_order_relaxed)) {
+    kBackwardBranches.Add(CountBackwardBranches(emitted->Module()));
+  }
+  return emitted;
 }
 
 auto EmitProgramEntry(

@@ -7,7 +7,8 @@
 // @each-adds: bytes, mir.statements 57, mir.static data 1,
 // @each-adds: mir.nesting depth 7, deepest nesting along cpp
 // @each-adds: hir.entries walked, mir.entries walked, lir.entries walked,
-// @each-adds: llvm.entries walked, cpp.entries walked
+// @each-adds: llvm.entries walked, cpp.entries walked,
+// @each-adds: llvm.backward branches 2 along llvm
 module Top #(parameter int N = 4);
   class Item;
     rand bit [1:0] k;

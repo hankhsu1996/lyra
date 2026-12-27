@@ -182,9 +182,11 @@ stage whose time grows faster than its size is still a defect, and it is found t
 counts instead: every walk of an arena or a pool of Lyra's own is counted where it steps, and so is
 each read of a scope's members out of the front end, each under the stage doing it, named
 `stage.kind` -- `hir.entries walked`, `mir.entries walked` -- so a square in one stage is not buried
-under the others' linear work. A search through a container of the standard library is counted by
-nothing, so such a scan is found by reading the code, never by this test, and a lowering asks for
-one of many things by its key, through a map or a keyed pool.
+under the others' linear work. LLVM counts nothing of its own work here, so what sends its passes
+over a body again is counted in the code handed to it: `llvm.backward branches`, which only a loop
+adds to. A search through a container of the standard library is counted by nothing, so such a scan
+is found by reading the code, never by this test, and a lowering asks for one of many things by its
+key, through a map or a keyed pool.
 
 A kind of work a design names without a count is held to its later steps doing no more than its
 earlier ones: what each step from 1.5N to 2N added is no more than what each step from N to 1.5N

@@ -22,6 +22,7 @@
 #include "lyra/backend/llvm/codegen_module.hpp"
 #include "lyra/backend/llvm/codegen_types.hpp"
 #include "lyra/backend/llvm/codegen_value_type.hpp"
+#include "lyra/backend/llvm/emit_block.hpp"
 #include "lyra/backend/llvm/runtime_entry.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -85,14 +86,7 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
   }
   ApplyDebugLocation(fn_->span);
 
-  // Every block exists before any is filled, so a branch resolves its successor
-  // regardless of the order the blocks are emitted in.
-  blocks_.reserve(fn_->blocks.size());
-  for (const lir::BlockId id : fn_->blocks.Ids()) {
-    blocks_.push_back(
-        llvm::BasicBlock::Create(
-            module_->Context(), std::format("bb{}", id.value), value_));
-  }
+  blocks_.assign(fn_->blocks.size(), nullptr);
   landing_pads_.assign(fn_->blocks.size(), nullptr);
   ends_in_taking_ = BlocksEndingInTaking();
 
@@ -100,11 +94,12 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
   // ahead of the body, and the slots that must survive a suspension are
   // allocated there, since only a slot allocated once the frame exists is moved
   // into it.
-  llvm::BasicBlock* entry = blocks_.front();
+  llvm::BasicBlock* const entry =
+      IsCoroutine()
+          ? llvm::BasicBlock::Create(module_->Context(), "coro.ramp", value_)
+          : BlockFor(lir::kStartBlock);
+  builder_.SetInsertPoint(entry);
   if (IsCoroutine()) {
-    entry = llvm::BasicBlock::Create(
-        module_->Context(), "coro.ramp", value_, blocks_.front());
-    builder_.SetInsertPoint(entry);
     OpenCoroutine();
   }
 
@@ -113,7 +108,6 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
   // place of an answer lying in storage is the storage the caller gave, as
   // clang's return value is the address an indirect result arrives in, and a
   // coroutine's lies in its promise.
-  builder_.SetInsertPoint(entry);
   frame_storage_point_ =
       builder_.CreateAlloca(builder_.getInt8Ty(), nullptr, "frame.storage");
   for (const lir::LocalId id : fn_->locals.Ids()) {
@@ -144,11 +138,17 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
     // The ramp only places the arguments in the frame. Where the body stops
     // before its first statement, and what ending it there owes, is the body's
     // own to state.
-    builder_.CreateBr(blocks_.front());
+    builder_.CreateBr(BlockFor(lir::kStartBlock));
   }
 
-  for (const lir::BlockId id : fn_->blocks.Ids()) {
-    builder_.SetInsertPoint(blocks_[id.value]);
+  for (const lir::BlockId id : lir::ReversePostorder(*fn_)) {
+    // Every call landing at this block is emitted by now, so its landing pad
+    // stands after all of them here.
+    if (llvm::BasicBlock* const landing = landing_pads_[id.value];
+        landing != nullptr) {
+      EmitBlock(builder_, landing);
+    }
+    EmitBlock(builder_, BlockFor(id));
     const lir::BasicBlock& block = fn_->blocks.Get(id);
     // Each instruction and terminator is generated for the piece of source it
     // was lowered from, so a failure or a refusal while generating it stands
@@ -169,9 +169,22 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
       return std::unexpected(std::move(terminated.error()));
     }
   }
+  if (IsCoroutine()) {
+    ApplyDebugLocation(fn_->span);
+    CloseCoroutine();
+  }
   frame_storage_point_->eraseFromParent();
   frame_storage_point_ = nullptr;
   return {};
+}
+
+auto CodeGenFunction::BlockFor(lir::BlockId id) -> llvm::BasicBlock* {
+  llvm::BasicBlock*& block = blocks_[id.value];
+  if (block == nullptr) {
+    block = llvm::BasicBlock::Create(
+        module_->Context(), std::format("bb{}", id.value), value_);
+  }
+  return block;
 }
 
 auto CodeGenFunction::FrameStorage(llvm::Type* type) -> llvm::Value* {
@@ -475,7 +488,6 @@ void CodeGenFunction::OpenCoroutine() {
   llvm::Module& mod = module_->Module();
   llvm::LLVMContext& ctx = module_->Context();
   llvm::PointerType* ptr_ty = builder_.getPtrTy();
-  llvm::Type* size_ty = builder_.getInt64Ty();
 
   // The coroutine passes split only a body that declares itself one.
   value_->setPresplitCoroutine();
@@ -486,8 +498,6 @@ void CodeGenFunction::OpenCoroutine() {
   // the body completes with is its return place, which lies in the promise
   // after the activation, as `promise.return_value` puts it there in a C++
   // coroutine, so it lasts until the execution ends.
-  const support::RuntimeObject library_promise =
-      support::LibraryObject::kPromise;
   const std::optional<lir::TypeId> answer = fn_->return_place.transform(
       [&](lir::LocalId place) { return fn_->locals.Get(place).type; });
   const support::Layout promise_layout =
@@ -505,55 +515,64 @@ void CodeGenFunction::OpenCoroutine() {
   // A frame is storage like any other the program asks for, so it comes from
   // the allocation function the rest comes from, and a request the host
   // refuses ends the program where every other refused request does.
-  const auto frame_size = [&] {
-    return builder_.CreateCall(
-        llvm::Intrinsic::getOrInsertDeclaration(
-            &mod, llvm::Intrinsic::coro_size, {size_ty}),
-        {});
-  };
   const llvm::FunctionCallee allocate = module_->OperatorNew();
-  llvm::Value* const allocated_size = frame_size();
+  llvm::Value* const allocated_size = CoroutineFrameSize();
   llvm::Value* memory = builder_.CreateCall(allocate, {allocated_size});
   coro_handle_ = builder_.CreateCall(
       llvm::Intrinsic::getOrInsertDeclaration(
           &mod, llvm::Intrinsic::coro_begin),
       {coro_id_, memory});
-  llvm::Type* const nothing = builder_.getVoidTy();
   const std::array<llvm::Value*, 2> built{coro_promise_, coro_handle_};
   CallEntry(
-      RuntimeSymbol(library_promise, RuntimeOp::kConstruct), nothing,
-      Addresses(2), built);
+      RuntimeSymbol(
+          support::RuntimeObject{support::LibraryObject::kPromise},
+          RuntimeOp::kConstruct),
+      builder_.getVoidTy(), Addresses(2), built);
 
   coro_final_ = llvm::BasicBlock::Create(ctx, "coro.final", value_);
   coro_cleanup_ = llvm::BasicBlock::Create(ctx, "coro.cleanup", value_);
   coro_end_ = llvm::BasicBlock::Create(ctx, "coro.end", value_);
+}
 
-  builder_.SetInsertPoint(coro_cleanup_);
-  const std::array<llvm::Value*, 1> ended{coro_promise_};
-  CallEntry(
-      RuntimeSymbol(library_promise, RuntimeOp::kDestroy), nothing,
-      Addresses(1), ended);
-  llvm::Value* frame = builder_.CreateCall(
-      llvm::Intrinsic::getOrInsertDeclaration(&mod, llvm::Intrinsic::coro_free),
-      {coro_id_, coro_handle_});
-  const llvm::FunctionCallee release = module_->SizedOperatorDelete();
-  llvm::Value* const released_size = frame_size();
-  builder_.CreateCall(release, {frame, released_size});
-  builder_.CreateBr(coro_end_);
-
-  builder_.SetInsertPoint(coro_end_);
-  builder_.CreateCall(
-      llvm::Intrinsic::getOrInsertDeclaration(&mod, llvm::Intrinsic::coro_end),
-      {coro_handle_, builder_.getInt1(false),
-       llvm::ConstantTokenNone::get(module_->Context())});
-  builder_.CreateRet(coro_handle_);
+void CodeGenFunction::CloseCoroutine() {
+  llvm::Module& mod = module_->Module();
 
   // A body that completes, by returning or by departing, suspends one final
   // time, so its owner still reads the handle as done before destroying it.
   // Every scope it opened has already ended, so there is nothing left to run on
   // the way out.
-  builder_.SetInsertPoint(coro_final_);
+  EmitBlock(builder_, coro_final_);
   EmitCoroutineSuspend(nullptr, coro_cleanup_, true);
+
+  EmitBlock(builder_, coro_cleanup_);
+  const std::array<llvm::Value*, 1> ended{coro_promise_};
+  CallEntry(
+      RuntimeSymbol(
+          support::RuntimeObject{support::LibraryObject::kPromise},
+          RuntimeOp::kDestroy),
+      builder_.getVoidTy(), Addresses(1), ended);
+  llvm::Value* frame = builder_.CreateCall(
+      llvm::Intrinsic::getOrInsertDeclaration(&mod, llvm::Intrinsic::coro_free),
+      {coro_id_, coro_handle_});
+  const llvm::FunctionCallee release = module_->SizedOperatorDelete();
+  llvm::Value* const released_size = CoroutineFrameSize();
+  builder_.CreateCall(release, {frame, released_size});
+  builder_.CreateBr(coro_end_);
+
+  EmitBlock(builder_, coro_end_);
+  builder_.CreateCall(
+      llvm::Intrinsic::getOrInsertDeclaration(&mod, llvm::Intrinsic::coro_end),
+      {coro_handle_, builder_.getInt1(false),
+       llvm::ConstantTokenNone::get(module_->Context())});
+  builder_.CreateRet(coro_handle_);
+}
+
+auto CodeGenFunction::CoroutineFrameSize() -> llvm::Value* {
+  return builder_.CreateCall(
+      llvm::Intrinsic::getOrInsertDeclaration(
+          &module_->Module(), llvm::Intrinsic::coro_size,
+          {builder_.getInt64Ty()}),
+      {});
 }
 
 void CodeGenFunction::EmitCoroutineSuspend(
@@ -628,7 +647,7 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
             return {};
           },
           [&](const lir::BranchTerm& br) -> diag::Result<void> {
-            builder_.CreateBr(blocks_[br.target.value]);
+            builder_.CreateBr(BlockFor(br.target));
             return {};
           },
           [&](const lir::CondBranchTerm& br) -> diag::Result<void> {
@@ -637,8 +656,7 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
               return std::unexpected(std::move(condition.error()));
             }
             builder_.CreateCondBr(
-                *condition, blocks_[br.if_true.value],
-                blocks_[br.if_false.value]);
+                *condition, BlockFor(br.if_true), BlockFor(br.if_false));
             return {};
           },
           [&](const lir::SwitchTerm& s) -> diag::Result<void> {
@@ -649,12 +667,12 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
             auto* const type =
                 llvm::cast<llvm::IntegerType>((*discriminant)->getType());
             llvm::SwitchInst* const dispatch = builder_.CreateSwitch(
-                *discriminant, blocks_[s.otherwise.value],
+                *discriminant, BlockFor(s.otherwise),
                 static_cast<unsigned>(s.targets.size()));
             for (const lir::SwitchTarget& target : s.targets) {
               dispatch->addCase(
                   llvm::ConstantInt::getSigned(type, target.value),
-                  blocks_[target.target.value]);
+                  BlockFor(target.target));
             }
             return {};
           },
@@ -663,7 +681,7 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
             // terminator; the suspension only hands control back and names the
             // two blocks control can reach from here.
             EmitCoroutineSuspend(
-                blocks_[s.resume.value], blocks_[s.abandoned.value], false);
+                BlockFor(s.resume), BlockFor(s.abandoned), false);
             return {};
           },
           [&](const lir::AbandonTerm&) -> diag::Result<void> {
@@ -702,15 +720,15 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
             if (!destination) {
               return std::unexpected(std::move(destination.error()));
             }
+            llvm::BasicBlock* const returned = BlockFor(call.returned);
             auto answered = LowerInvoke(
-                call.call, *destination, blocks_[call.returned.value],
-                LandingPadFor(call.unwind));
+                call.call, *destination, returned, LandingPadFor(call.unwind));
             if (!answered) {
               return std::unexpected(std::move(answered.error()));
             }
             // An answer exists only where the call returned to, so that is
             // where it is put.
-            llvm::IRBuilder<> at(blocks_[call.returned.value]);
+            llvm::IRBuilder<> at(returned);
             StoreInto(*destination, *answered, at);
             return {};
           }},
