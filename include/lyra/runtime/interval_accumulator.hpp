@@ -53,6 +53,12 @@ class PartOriginal {
   virtual void Exchange() = 0;
 };
 
+// The bytes of an original, handed out by `storage`. Defined in the library, as
+// every unit whose writes keep originals asks for them.
+[[nodiscard]] auto AllocateFromEffectStorage(
+    EffectStorage& storage, std::size_t size, std::size_t alignment)
+    -> EffectStorage::Allocation;
+
 // Ends an original and gives its bytes back to the effect storage they came
 // from. Originals are kept only for the parts modified and are all ended
 // together, when the interval ends, so the bytes are taken again next time
@@ -74,7 +80,7 @@ template <class Kind, class... Args>
 [[nodiscard]] auto NewOriginal(EffectStorage& storage, Args&&... args)
     -> OwnedOriginal {
   const EffectStorage::Allocation made =
-      storage.Allocate(sizeof(Kind), alignof(Kind));
+      AllocateFromEffectStorage(storage, sizeof(Kind), alignof(Kind));
   return {
       std::construct_at(
           static_cast<Kind*>(made.start), std::forward<Args>(args)...),
