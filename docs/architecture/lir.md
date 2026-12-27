@@ -463,8 +463,8 @@ that builds its wait; the wait is held in a local of the body, so a stop reached
 same wait. The optimizer sees the suspend point as an edge it can reason about (does it
 post-dominate any node, what values does it demand) rather than as a convention buried inside a
 node's semantics. A level wait lowers to a re-check loop around a wait built once before it --
-evaluate, continue if true, else hand the wait what the evaluation reached and stop at it, then
-evaluate again on resume.
+evaluate, continue if true, else stop at it, then evaluate again on resume -- the wait handed what
+the evaluation reached ahead of the stop where its text does not name every place it reads.
 
 A structured `if` with then and else blocks becomes a conditional branch to two basic blocks that
 rejoin at a merge block; a switch becomes one terminator naming the block for each value and the

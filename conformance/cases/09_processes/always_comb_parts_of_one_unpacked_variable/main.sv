@@ -86,6 +86,35 @@ module Top;
     grid_runs1 = grid_runs1 + 1;
   end
 
+  // One element of an array of many dimensions, beside one another procedure
+  // writes.
+  logic [3:0] nested [2][2][2][2][2][2][2][2];
+  logic [3:0] nested_out = 4'hf;
+  int nested_runs;
+  always_comb nested[1][1][1][1][1][1][1][0] = in1;
+  always_comb begin
+    nested_out = nested[1][1][1][1][1][1][1][1];
+    nested_runs = nested_runs + 1;
+  end
+
+  // A slice of the innermost dimension, beside an element another procedure
+  // writes, at two depths.
+  logic [3:0] six_deep [2][2][2][2][2][4];
+  logic [3:0] seven_deep [2][2][2][2][2][2][4];
+  logic [3:0] six_deep_out [2];
+  logic [3:0] seven_deep_out [2];
+  int six_deep_runs, seven_deep_runs;
+  always_comb six_deep[1][1][1][1][1][2] = in1;
+  always_comb seven_deep[1][1][1][1][1][1][2] = in1;
+  always_comb begin
+    six_deep_out = six_deep[1][1][1][1][1][0:1];
+    six_deep_runs = six_deep_runs + 1;
+  end
+  always_comb begin
+    seven_deep_out = seven_deep[1][1][1][1][1][1][0:1];
+    seven_deep_runs = seven_deep_runs + 1;
+  end
+
   logic [3:0] word [2];
   logic word_out0 = 1'b0, word_out1 = 1'b1;
   int word_runs0, word_runs1;
@@ -462,6 +491,9 @@ module Top;
   int kept_before, kept_after;
 
   int elem_before, pair_before, grid_before, word_before, pairs_before;
+  int nested_before, nested_after_sibling;
+  int six_deep_before, six_deep_after_sibling;
+  int seven_deep_before, seven_deep_after_sibling;
   int stage1_before, stage2_before, held_before;
   int stage1_after_in1, stage2_after_in1;
   int held_after_sibling, held_after_own;
@@ -486,6 +518,9 @@ module Top;
     elem_before = elem_runs0;
     pair_before = pair_runs0;
     grid_before = grid_runs0;
+    nested_before = nested_runs;
+    six_deep_before = six_deep_runs;
+    seven_deep_before = seven_deep_runs;
     word_before = word_runs0;
     pairs_before = pairs_runs0;
     stage1_before = stage_runs1;
@@ -501,6 +536,12 @@ module Top;
     stage1_after_in1 = stage_runs1;
     stage2_after_in1 = stage_runs2;
     held_after_sibling = held_runs;
+    nested_after_sibling = nested_runs;
+    six_deep_after_sibling = six_deep_runs;
+    seven_deep_after_sibling = seven_deep_runs;
+    nested[1][1][1][1][1][1][1][1] = 4'h6;
+    six_deep[1][1][1][1][1][1] = 4'h8;
+    seven_deep[1][1][1][1][1][1][1] = 4'h9;
     held[6] = 4'h7;
     #1;
     held_after_own = held_runs;
@@ -766,6 +807,19 @@ module Top;
     if (grid_out0 !== 4'h5 || grid_out1 !== 4'hc)
       $fatal(1, "inner elements were %h and %h, expected 5 and c", grid_out0,
              grid_out1);
+    if (nested_out !== 4'h6)
+      $fatal(1, "the nested element was %h, expected 6", nested_out);
+    if (nested_after_sibling !== nested_before)
+      $fatal(1, "a write beside the nested element ran its reader %0d times",
+             nested_after_sibling - nested_before);
+    if (six_deep_out[1] !== 4'h8 || seven_deep_out[1] !== 4'h9)
+      $fatal(1, "the innermost slices held %h and %h, expected 8 and 9",
+             six_deep_out[1], seven_deep_out[1]);
+    if (six_deep_after_sibling !== six_deep_before ||
+        seven_deep_after_sibling !== seven_deep_before)
+      $fatal(1, "a write beside a slice ran its reader %0d and %0d times",
+             six_deep_after_sibling - six_deep_before,
+             seven_deep_after_sibling - seven_deep_before);
     if (grid_runs0 !== grid_before)
       $fatal(1, "a write to a sibling inner element ran it %0d more times",
              grid_runs0 - grid_before);

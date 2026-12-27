@@ -1133,7 +1133,8 @@ auto CheckAttempts(
     const mir::CompilationUnit& unit = owner.Unit();
     mir::Builder block = pass.Builder();
     const HeldRecollectingWait held = HoldRecollectingWait(
-        unit, pass, before_loop, support::BuiltinFn::kWaitUntil, 1);
+        unit, pass, before_loop, support::BuiltinFn::kWaitRecollectingCondition,
+        1);
     const mir::LocalId report = held.reports.front();
     ReportCells(action, pass, report, named);
     block.AppendStmt(

@@ -1137,8 +1137,9 @@ enum class BuiltinFn : std::uint16_t {
   // a wait sensitive to what it reads; the watch the compiler builds for an
   // entry of an event control -- an expression's value, or the triggers of the
   // object an event names (LRM 15.5.2) -- with or without an `iff` qualifier
-  // (LRM 9.4.2.3); or the watch of a part such a wait reads where no write can
-  // say whether its value changed, a read of the tool's own. One entry per
+  // (LRM 9.4.2.3), or the qualifier alone where a write tells the entry's
+  // event; or the watch of a part such a wait reads where no write can say
+  // whether its value changed, a read of the tool's own. One entry per
   // form, because the language tells the forms apart and so does whose read a
   // watch is, and an absent half has no value to stand in for it, so which one
   // a wait carries is settled where the source is read rather than by counting
@@ -1146,6 +1147,7 @@ enum class BuiltinFn : std::uint16_t {
   kObservationOnReaching,
   kObservationOfWatch,
   kObservationOfWatchQualified,
+  kObservationOfQualifier,
   kObservationOfPart,
   // Building an observation evaluates nothing. Asking whether a candidacy was
   // an event evaluates it, by the waiting process for a wait that process
@@ -1159,6 +1161,11 @@ enum class BuiltinFn : std::uint16_t {
   // such procedure leaves on it and by each write no such execution
   // accumulated. Each answers the wait.
   kWaitOn,
+  // LRM 9.4.3 the same for a `wait (cond)` whose condition only reads storage:
+  // a change of any place the condition reads resumes the process, whose loop
+  // tests the condition, which is also what a restart does (LRM 9.7), since a
+  // condition is a state the body reads rather than an occurrence.
+  kWaitUntil,
   kWaitPerChangeOnImplicitList,
   kWaitPerIntervalOnImplicitList,
   // LRM 4.9.1 / 4.9.2 the wait of a continuous assignment or a procedural
@@ -1169,17 +1176,15 @@ enum class BuiltinFn : std::uint16_t {
   // LRM 9.4.2 / 9.4.3 the waits on what an evaluation the process made
   // reached. The process decides these by evaluating again, so an event
   // control resumes on every candidacy and asks its observations, which it
-  // also hands over for a restart (LRM 9.7); a `wait (cond)` resumes for its
-  // loop to test the condition, which is also what a restart does, since a
-  // condition is a state the body reads rather than an occurrence. Each is
-  // built watching nothing, once for the body holding it, and each stop at it
-  // first has it watch what one access report per expression evaluated reached
-  // -- with the observations, for an event control -- which empties the
-  // reports.
-  kWaitRecollecting,
-  kWaitRecollectingWatch,
-  kWaitUntil,
-  kWaitUntilWatch,
+  // also hands over for a restart (LRM 9.7), and a `wait (cond)` resumes for
+  // its loop to test the condition. Each is built watching nothing, once for
+  // the body holding it, and each stop at it first has it watch what one
+  // access report per expression evaluated reached -- with the observations,
+  // for an event control -- which empties the reports.
+  kWaitRecollectingEvent,
+  kWaitRecollectingEventWatch,
+  kWaitRecollectingCondition,
+  kWaitRecollectingConditionWatch,
   // What an evaluation states the places it reached in (LRM 9.4.2): the report
   // a waited evaluation hands on; one no evaluation makes, a procedure's
   // implicit list; one a constant function call hands on (LRM 13.4.3), which

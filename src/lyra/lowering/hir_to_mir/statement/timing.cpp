@@ -28,6 +28,7 @@
 #include "lyra/lowering/hir_to_mir/deferred_effect.hpp"
 #include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
@@ -593,7 +594,7 @@ auto BuildProcessDecidedEventWaitStmt(
   mir::Builder outer_builder = block.Into(outer);
   const HeldRecollectingWait held = HoldRecollectingWait(
       unit, frame.WithBlock(&outer), outer_builder,
-      support::BuiltinFn::kWaitRecollecting, ec.entries.size());
+      support::BuiltinFn::kWaitRecollectingEvent, ec.entries.size());
 
   // The observations are made where the control is reached, since each
   // evaluates what it watches there -- a held event among them -- and end
@@ -638,7 +639,7 @@ auto BuildProcessDecidedEventWaitStmt(
           .expr = waiting_builder.Add(
               mir::MakeCallExpr(
                   mir::Direct{
-                      .target = support::BuiltinFn::kWaitRecollectingWatch,
+                      .target = support::BuiltinFn::kWaitRecollectingEventWatch,
                       .receiver = waiting_builder.LocalPlace(
                           held.wait.local, held.wait.type)},
                   {reports_id, observations_id}, unit.builtins.void_type))});
@@ -685,18 +686,25 @@ auto BuildChangeDecidedEventWaitStmt(
       });
 }
 
-// The edge the leaf of an entry waiting for `change` waits for: where the
-// entry's operand is the one part the entry reads, the entry's own, which is
-// an edge of that part's least significant bit (LRM 9.4.2); otherwise any
-// change, the entry's observation deciding what an edge of its operand is.
-auto EdgeOfItsPart(
+// Whether a write tells by itself that `change` occurred: the operand is the
+// one part the entry reads, and a write of that part says what became of it --
+// that it changed, and which edge its least significant bit made (LRM 9.4.2).
+// Of any other operand a write says only that something it reads may have
+// changed, and the operand's value has to be compared. Nor does a write say
+// that reading the operand fails, so one that may fail is read.
+auto WriteTellsTheEvent(
+    const hir::CompilationUnit& unit,
     const base::Arena<hir::Expr, hir::ExprId>& exprs,
-    const hir::ValueChange& change) -> support::EventEdge {
-  if (change.cells.size() != 1) {
-    return support::EventEdge::kAnyChange;
+    const hir::ValueChange& change) -> bool {
+  if (change.cells.size() != 1 ||
+      !hir::ReadsStorageOnly(unit, exprs, change.signal)) {
+    return false;
   }
   const hir::StaticPrefix& cell = change.cells.front();
-  const bool operand_is_the_part = std::visit(
+  if (!hir::PositionsOf(cell.part).change_told) {
+    return false;
+  }
+  return std::visit(
       Overloaded{
           [&](const hir::WholeCell&) {
             return CellNamedWhole(exprs.Get(change.signal)) == cell.cell;
@@ -705,7 +713,25 @@ auto EdgeOfItsPart(
             return select.prefix == change.signal;
           }},
       cell.part);
-  return operand_is_the_part ? change.edge : support::EventEdge::kAnyChange;
+}
+
+// The observation of an entry whose event a write tells, which is left only
+// the `iff` qualifier to read, where the source wrote one (LRM 9.4.2.3).
+template <ExprLowerer Lowerer>
+auto DeclareQualifierObservation(
+    Lowerer& lowerer, const WalkFrame& frame,
+    std::optional<hir::ExprId> condition) -> diag::Result<mir::LocalId> {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  mir::Builder block = frame.Builder();
+  if (!condition.has_value()) {
+    return DeclareObservation(
+        unit, frame, block, support::BuiltinFn::kObservationOnReaching, {});
+  }
+  auto qualifier = BuildConditionClosure(lowerer, frame, block, *condition);
+  if (!qualifier) return std::unexpected(std::move(qualifier.error()));
+  return DeclareObservation(
+      unit, frame, block, support::BuiltinFn::kObservationOfQualifier,
+      {*qualifier});
 }
 
 }  // namespace
@@ -798,7 +824,8 @@ void AppendStopAtReached(
           .expr = block.Add(
               mir::MakeCallExpr(
                   mir::Direct{
-                      .target = support::BuiltinFn::kWaitUntilWatch,
+                      .target =
+                          support::BuiltinFn::kWaitRecollectingConditionWatch,
                       .receiver =
                           block.LocalPlace(held.wait.local, held.wait.type)},
                   {reports_id}, unit.builtins.void_type))});
@@ -857,34 +884,21 @@ auto BuildEventLeaves(
     -> diag::Result<std::vector<ObservedLeaf>> {
   std::vector<ObservedLeaf> leaves;
   for (const hir::EventEntry& entry : ec.entries) {
-    const support::EventEdge edge = std::visit(
-        Overloaded{
-            [&](const hir::ValueChange& change) {
-              return EdgeOfItsPart(lowerer.HirExprs(), change);
-            },
-            [](const hir::NamedEventTrigger&) {
-              return support::EventEdge::kAnyChange;
-            }},
-        entry.occurrence);
-    // A write finds an edge of the one part an entry reads from what its bit
-    // held before and after (LRM 9.4.2), so an entry on such an edge with no
-    // qualifier has nothing left to decide, and holds nothing to decide it.
-    auto armed = std::visit(
-        Overloaded{
-            [&](const hir::ValueChange& change) -> diag::Result<ArmedEntry> {
-              if (support::IsAnEdge(edge) && !entry.condition.has_value()) {
-                return ArmedEntry{
-                    .watches = std::span(change.cells),
-                    .observation = DeclareObservation(
-                        lowerer.Owner().Unit(), frame, frame.Builder(),
-                        support::BuiltinFn::kObservationOnReaching, {})};
-              }
-              return ArmEntry(lowerer, frame, entry, PotentiallyEvaluated{});
-            },
-            [&](const hir::NamedEventTrigger&) -> diag::Result<ArmedEntry> {
-              return ArmEntry(lowerer, frame, entry, PotentiallyEvaluated{});
-            }},
-        entry.occurrence);
+    const auto* change = std::get_if<hir::ValueChange>(&entry.occurrence);
+    if (change != nullptr &&
+        WriteTellsTheEvent(
+            lowerer.Owner().Hir(), lowerer.HirExprs(), *change)) {
+      auto observation =
+          DeclareQualifierObservation(lowerer, frame, entry.condition);
+      if (!observation) return std::unexpected(std::move(observation.error()));
+      leaves.push_back(
+          ObservedLeaf{
+              .watched = change->cells.front(),
+              .observation = *observation,
+              .edge = change->edge});
+      continue;
+    }
+    auto armed = ArmEntry(lowerer, frame, entry, PotentiallyEvaluated{});
     if (!armed) return std::unexpected(std::move(armed.error()));
     std::visit(
         Overloaded{
@@ -892,9 +906,7 @@ auto BuildEventLeaves(
               for (const hir::StaticPrefix& cell : cells) {
                 leaves.push_back(
                     ObservedLeaf{
-                        .watched = cell,
-                        .observation = armed->observation,
-                        .edge = edge});
+                        .watched = cell, .observation = armed->observation});
               }
             },
             [&](const HeldEvent& event) {
@@ -1130,76 +1142,123 @@ auto LowerEventTriggerStmt(
       .data = mir::ExprStmt{.expr = block.Add(*std::move(effect_or))}};
 }
 
-// LRM 9.4.3 `wait (cond) body`.
+namespace {
+
+// The loop of a `wait (cond)`, for `frame`'s block: `evaluate` builds the
+// condition's value in the frame it is handed, ahead of each run of `stop`,
+// which waits for a change that may make the condition true.
+//
+// The loop runs while the condition is not true, and "not true" is decided
+// after the condition has been reduced to a predicate, never before. A
+// four-state `!` answers unknown for an unknown operand, and reducing that
+// answer yields false -- so negating first would run no iteration at all for
+// exactly the condition LRM 9.4.3 says must block.
+auto BuildWaitLoop(
+    mir::CompilationUnit& unit, const WalkFrame& frame,
+    const std::function<diag::Result<mir::ExprId>(const WalkFrame&)>& evaluate,
+    mir::Block stop) -> diag::Result<mir::Stmt> {
+  BlockBuilder test(frame);
+  auto condition = evaluate(test.Frame());
+  if (!condition) return std::unexpected(std::move(condition.error()));
+  mir::Builder test_block = test.Body();
+  const mir::ExprId not_yet = BuildConditionNot(
+      unit, test_block, ReduceToCondition(unit, test_block, *condition));
+  mir::Builder block = frame.Builder();
+  const mir::ExprId waiting = block.Add(test.Build(not_yet));
+  return mir::Stmt{
+      .data = mir::WhileStmt{
+          .condition = waiting, .scope = block.AddScope(std::move(stop))}};
+}
+
+// Waits in `frame`'s block for a condition that does nothing but read storage,
+// or fail, which only a change of a place its text names can make true.
+auto BuildStandingConditionWait(
+    ProcessLowerer& process, const WalkFrame& frame, const hir::WaitStmt& w)
+    -> diag::Result<mir::Stmt> {
+  mir::CompilationUnit& unit = process.Owner().Unit();
+  return BuildStopAtWait(
+      frame, frame.Builder(), w.cells, process.Owner().Hir(),
+      process.HirBody().exprs, {}, false,
+      [&](mir::Builder storage, mir::Builder block) -> diag::Result<mir::Stmt> {
+        const std::vector<ObservedLeaf> leaves = BuildValueChangeLeaves(
+            unit, frame.WithBlock(&storage.Body()), storage, w.cells);
+        mir::Block stop;
+        mir::Builder stop_builder = block.Into(stop);
+        auto parked =
+            BuildWaitUntilStmt(storage, stop_builder, frame, process, leaves);
+        if (!parked) return std::unexpected(std::move(parked.error()));
+        stop_builder.AppendStmt(*std::move(parked));
+        return BuildWaitLoop(
+            unit, frame.WithBlock(&block.Body()),
+            [&](const WalkFrame& at) {
+              return LowerAndAddOperand(process, at, w.cond);
+            },
+            std::move(stop));
+      });
+}
+
+// Waits in `frame`'s block for any other condition: each test states what it
+// reached, and the loop has the wait watch that.
+auto BuildRecollectingConditionWait(
+    ProcessLowerer& process, const WalkFrame& frame, const hir::WaitStmt& w)
+    -> diag::Result<mir::Stmt> {
+  mir::CompilationUnit& unit = process.Owner().Unit();
+  mir::Builder block = frame.Builder();
+  mir::Block wrapper;
+  mir::Builder wrapper_builder = block.Into(wrapper);
+  const HeldRecollectingWait held = HoldRecollectingWait(
+      unit, frame.WithBlock(&wrapper), wrapper_builder,
+      support::BuiltinFn::kWaitRecollectingCondition, 1);
+  const mir::LocalId report = held.reports.front();
+  mir::Block loop;
+  mir::Builder loop_builder = wrapper_builder.Into(loop);
+  mir::Block stop;
+  AppendStopAtReached(process.Owner(), loop_builder.Into(stop), held);
+  auto waited = BuildWaitLoop(
+      unit, frame.WithBlock(&loop),
+      [&](const WalkFrame& test) {
+        const WalkFrame reporting =
+            test.WithEvaluationContext(ReportingEvaluation{.report = report});
+        ReportCells(process, reporting, report, w.cells);
+        return EvaluatedReporting(
+            process.Owner(), reporting, report, [&](const WalkFrame& at) {
+              return LowerAndAddOperand(process, at, w.cond);
+            });
+      },
+      std::move(stop));
+  if (!waited) return std::unexpected(std::move(waited.error()));
+  loop_builder.AppendStmt(*std::move(waited));
+  // Nothing the last test read is held while the body runs.
+  AppendLettingReportsGo(unit, wrapper_builder, held.reports, std::move(loop));
+  return mir::Stmt{
+      .data = mir::BlockStmt{.scope = block.AddScope(std::move(wrapper))}};
+}
+
+}  // namespace
+
+// LRM 9.4.3 `wait (cond) body`. A loop reads the condition, so what this waits
+// for is the loop getting to read it again -- which is also the rule LRM 9.7
+// gives a `wait` that is started after being stopped, and why it is not the
+// wait an event control makes over the same reads. The process runs that loop,
+// so a condition that fails is its own failure whichever way it waits.
 auto LowerWaitStmt(
     ProcessLowerer& process, WalkFrame frame, const hir::WaitStmt& w)
     -> diag::Result<mir::Stmt> {
   const hir::ProceduralBody& hir_proc = process.HirBody();
-  mir::CompilationUnit& unit = process.Owner().Unit();
-  mir::Block wrapper;
-  mir::Builder wrapper_builder = frame.Builder().Into(wrapper);
-  const WalkFrame wrapper_frame = frame.WithBlock(&wrapper);
-
-  // The loop is what reads the condition, so what this waits for is the loop
-  // getting to read it again -- which is also the rule LRM 9.7 gives a `wait`
-  // that is started after being stopped, and why it is not the wait an event
-  // control makes over the same reads. Each test states what it reached, and
-  // the loop has the wait watch that.
-  const HeldRecollectingWait held = HoldRecollectingWait(
-      unit, wrapper_frame, wrapper_builder, support::BuiltinFn::kWaitUntil, 1);
-  const mir::LocalId report = held.reports.front();
-  mir::Block loop;
-  mir::Builder loop_builder = wrapper_builder.Into(loop);
-  const WalkFrame loop_frame = frame.WithBlock(&loop);
-
-  // The loop runs while the condition is not true, and "not true" is decided
-  // after the condition has been reduced to a predicate, never before. A
-  // four-state `!` answers unknown for an unknown operand, and reducing that
-  // answer yields false -- so negating first would run no iteration at all for
-  // exactly the condition LRM 9.4.3 says must block.
-  BlockBuilder test(loop_frame);
-  const WalkFrame test_frame =
-      test.Frame().WithEvaluationContext(ReportingEvaluation{.report = report});
-  ReportCells(process, test_frame, report, w.cells);
-  auto cond_id = EvaluatedReporting(
-      process.Owner(), test_frame, report,
-      [&](const WalkFrame& at) -> diag::Result<mir::ExprId> {
-        auto cond_or = process.LowerExpr(hir_proc.exprs.Get(w.cond), at);
-        if (!cond_or) return std::unexpected(std::move(cond_or.error()));
-        return at.Builder().Add(*std::move(cond_or));
-      });
-  if (!cond_id) return std::unexpected(std::move(cond_id.error()));
-  mir::Builder test_block = test.Body();
-  const mir::ExprId not_yet = BuildConditionNot(
-      unit, test_block, ReduceToCondition(unit, test_block, *cond_id));
-  const mir::ExprId waiting_id = loop_builder.Add(test.Build(not_yet));
-
-  mir::Block inner_block;
-  AppendStopAtReached(process.Owner(), test_block.Into(inner_block), held);
-
-  const mir::BlockId inner_scope_id =
-      loop_builder.AddScope(std::move(inner_block));
-
-  loop_builder.AppendStmt(
-      mir::WhileStmt{.condition = waiting_id, .scope = inner_scope_id});
-
-  // Nothing the last test read is held while the body runs.
-  AppendLettingReportsGo(unit, wrapper_builder, held.reports, std::move(loop));
   mir::Block whole;
   mir::Builder whole_builder(whole, frame.span);
-  whole_builder.AppendStmt(
-      mir::BlockStmt{.scope = whole_builder.AddScope(std::move(wrapper))});
-  const hir::Stmt& body_hir = hir_proc.stmts.Get(w.body);
-  auto body_or = process.LowerStmt(body_hir, frame.WithBlock(&whole));
-  if (!body_or) {
-    return std::unexpected(std::move(body_or.error()));
-  }
-  whole_builder.AppendStmt(*std::move(body_or));
-
-  const mir::BlockId whole_scope_id =
-      frame.Builder().AddScope(std::move(whole));
-
-  return mir::Stmt{.data = mir::BlockStmt{.scope = whole_scope_id}};
+  const WalkFrame whole_frame = frame.WithBlock(&whole);
+  auto waited = hir::ReadsStorageOrFails(hir_proc.exprs, w.cond)
+                    ? BuildStandingConditionWait(process, whole_frame, w)
+                    : BuildRecollectingConditionWait(process, whole_frame, w);
+  if (!waited) return std::unexpected(std::move(waited.error()));
+  whole_builder.AppendStmt(*std::move(waited));
+  auto body = process.LowerStmt(hir_proc.stmts.Get(w.body), whole_frame);
+  if (!body) return std::unexpected(std::move(body.error()));
+  whole_builder.AppendStmt(*std::move(body));
+  return mir::Stmt{
+      .data =
+          mir::BlockStmt{.scope = frame.Builder().AddScope(std::move(whole))}};
 }
 
 }  // namespace lyra::lowering::hir_to_mir

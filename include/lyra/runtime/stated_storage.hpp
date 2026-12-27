@@ -110,11 +110,15 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
   visit(LibraryDecl::kJoinWait, BuiltIn<JoinAwaiter>{});
   visit(LibraryDecl::kWaitForkWait, BuiltIn<WaitForkAwaiter>{});
   visit(LibraryDecl::kStandingWait, BuiltIn<StandingAwaiter>{});
+  visit(
+      LibraryDecl::kStandingConditionWait, BuiltIn<StandingConditionAwaiter>{});
   visit(LibraryDecl::kPerIntervalWait, BuiltIn<PerIntervalAwaiter>{});
   visit(LibraryDecl::kContinuousWait, BuiltIn<ContinuousAwaiter>{});
-  visit(LibraryDecl::kLevelConditionWait, BuiltIn<LevelConditionAwaiter>{});
   visit(
       LibraryDecl::kRecollectingEventWait, BuiltIn<RecollectingEventAwaiter>{});
+  visit(
+      LibraryDecl::kRecollectingConditionWait,
+      BuiltIn<RecollectingConditionAwaiter>{});
   visit(
       LibraryDecl::kProcessTerminationWait,
       BuiltIn<ProcessTerminationAwaiter>{});

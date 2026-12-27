@@ -81,10 +81,8 @@ class WatchedPlace {
 // address has -- a named event among them, since the event itself carries no
 // bits. A leaf for an edge watches the part its control names and says which
 // edge of the part's least significant bit it waits for (LRM 9.4.2), so a
-// write that holds what that bit held before and after passes it by unless the
-// bit made that edge, and of an edge it is told only its observation's
-// qualifier is read (LRM 9.4.2.3); where the path cannot name the part, the
-// observation is the whole decision.
+// write, which holds what that bit held before and after, passes it by unless
+// the bit made that edge.
 //
 // Several leaves in one wait are an event list `@(a or posedge b[3])` or one
 // expression over several variables `@({clk_a, clk_b})`; the wait resumes when
@@ -122,8 +120,8 @@ struct Trigger {
       std::span<const std::int64_t> steps, std::int64_t first,
       std::int64_t count);
   // The same for `edge` of the part's least significant bit, as the compiler
-  // names the edge; where the path cannot name the part, for any change of
-  // what it reaches.
+  // names the edge, or for any change. A part waited on for an edge is one its
+  // path names, since only then does a write say what its bit did.
   Trigger(
       WatchedPlace place, Observation observation,
       std::span<const std::int64_t> steps, std::int64_t first,
@@ -215,8 +213,8 @@ class Change {
 
   // The first of the bits, or the elements, at `within` that this change may
   // have changed, none where it shows every one of them as it was. A wait on
-  // any change of a run of them is reached exactly where there is one, and its
-  // own observation then decides.
+  // any change of a run of them is reached exactly where there is one, and
+  // whatever its observation holds then decides.
   [[nodiscard]] auto FirstMovedIn(PositionRun within) const
       -> std::optional<std::int64_t>;
 

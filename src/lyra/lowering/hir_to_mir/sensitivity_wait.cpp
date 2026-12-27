@@ -295,9 +295,7 @@ auto ReportedCellOf(
 // One leaf of the wait: the place it watches, what decides whether what happens
 // there is an event, and which bits of that place's packed encoding it reads.
 // A change of its part is decided by being reached where a write says whether
-// the part changed, and otherwise by the watch of the part's value; so is an
-// edge of the part's least significant bit, which a write says only of a part
-// whose change it says.
+// the part changed, and otherwise by the watch of the part's value.
 template <typename Lowerer>
 auto BuildTriggerExpr(
     mir::Builder block, const WalkFrame& frame,
@@ -320,8 +318,7 @@ auto BuildTriggerExpr(
   if (!observation) return std::unexpected(std::move(observation.error()));
   return ConstructTrigger(
       unit, block, WatchedPlaceOf(unit, block, cell.storage), *observation,
-      OperandsOf(lowerer, block_frame, block, cell.part),
-      cell.compared.has_value() ? support::EventEdge::kAnyChange : edge);
+      OperandsOf(lowerer, block_frame, block, cell.part), edge);
 }
 
 // The leaf watching for the event `event` holds to be triggered: the place the
@@ -741,6 +738,16 @@ auto BuildWaitOnStmt(
       leaves);
 }
 
+template <typename Lowerer>
+auto BuildWaitUntilStmt(
+    mir::Builder storage_block, mir::Builder stop_block, const WalkFrame& frame,
+    Lowerer& lowerer, std::span<const ObservedLeaf> leaves)
+    -> diag::Result<mir::Stmt> {
+  return BuildLeafWaitStmt(
+      support::BuiltinFn::kWaitUntil, storage_block, stop_block, frame, lowerer,
+      leaves);
+}
+
 auto BuildValueChangeLeaves(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     mir::Builder block, std::span<const hir::StaticPrefix> sensitivity)
@@ -924,6 +931,9 @@ template auto BuildWaitOnStmt(
     std::span<const ObservedLeaf>) -> diag::Result<mir::Stmt>;
 template auto BuildWaitOnStmt(
     mir::Builder, mir::Builder, const WalkFrame&, const StructuralScopeLowerer&,
+    std::span<const ObservedLeaf>) -> diag::Result<mir::Stmt>;
+template auto BuildWaitUntilStmt(
+    mir::Builder, mir::Builder, const WalkFrame&, ProcessLowerer&,
     std::span<const ObservedLeaf>) -> diag::Result<mir::Stmt>;
 template void ReportCells(
     ProcessLowerer&, const WalkFrame&, mir::LocalId,

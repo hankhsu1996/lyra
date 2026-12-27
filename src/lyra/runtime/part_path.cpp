@@ -8,6 +8,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/saturating_add.hpp"
+#include "lyra/support/part_step.hpp"
 
 namespace lyra::runtime {
 
@@ -20,7 +21,7 @@ auto PartPath::FromSteps(std::span<const std::int64_t> steps) -> PartPath {
 }
 
 void PartPath::Append(std::uint64_t step) {
-  if (inexact_ || depth_ == kMaxSteps ||
+  if (inexact_ || depth_ == support::kMaxPathSteps ||
       step > std::numeric_limits<std::uint32_t>::max()) {
     inexact_ = true;
     return;

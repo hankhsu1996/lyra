@@ -2239,6 +2239,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = StaticFactory{"OfWatchQualified"},
           .takes_the_location = false,
           .callables = {kWatchFnMutTheAnswer, kConditionFnTheAnswer}};
+    case BuiltinFn::kObservationOfQualifier:
+      return {
+          .name = "observation_of_qualifier",
+          .declaration = StaticFactory{"OfQualifier"},
+          .takes_the_location = false,
+          .callables = {kConditionFnTheAnswer}};
     case BuiltinFn::kObservationOfPart:
       return {
           .name = "observation_of_part",
@@ -2250,27 +2256,27 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "observation_fires",
           .declaration = Method{"Fires"},
           .takes_the_location = false};
-    case BuiltinFn::kWaitRecollecting:
+    case BuiltinFn::kWaitRecollectingEvent:
       return {
-          .name = "wait_recollecting",
-          .declaration = RuntimeFunction("WaitRecollecting"),
+          .name = "wait_recollecting_event",
+          .declaration = RuntimeFunction("WaitRecollectingEvent"),
           .builds_wait = LibraryDecl::kRecollectingEventWait,
           .takes_the_location = false};
-    case BuiltinFn::kWaitRecollectingWatch:
+    case BuiltinFn::kWaitRecollectingEventWatch:
       return {
-          .name = "wait_recollecting_watch",
+          .name = "wait_recollecting_event_watch",
           .declaration = Method{"Watch"},
           .takes_the_location = false,
           .operands = {kMachine, kElements, kElements}};
-    case BuiltinFn::kWaitUntil:
+    case BuiltinFn::kWaitRecollectingCondition:
       return {
-          .name = "wait_until",
-          .declaration = RuntimeFunction("WaitUntil"),
-          .builds_wait = LibraryDecl::kLevelConditionWait,
+          .name = "wait_recollecting_condition",
+          .declaration = RuntimeFunction("WaitRecollectingCondition"),
+          .builds_wait = LibraryDecl::kRecollectingConditionWait,
           .takes_the_location = false};
-    case BuiltinFn::kWaitUntilWatch:
+    case BuiltinFn::kWaitRecollectingConditionWatch:
       return {
-          .name = "wait_until_watch",
+          .name = "wait_recollecting_condition_watch",
           .declaration = Method{"Watch"},
           .takes_the_location = false,
           .operands = {kMachine, kElements}};
@@ -2280,6 +2286,13 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = RuntimeFunction("WaitOn"),
           .builds_wait = LibraryDecl::kStandingWait,
           .as_a_reaction = BuiltinFn::kReactionWaitsOn,
+          .takes_the_location = false,
+          .operands = {kElements}};
+    case BuiltinFn::kWaitUntil:
+      return {
+          .name = "wait_until",
+          .declaration = RuntimeFunction("WaitUntil"),
+          .builds_wait = LibraryDecl::kStandingConditionWait,
           .takes_the_location = false,
           .operands = {kElements}};
     case BuiltinFn::kWaitPerChangeOnImplicitList:

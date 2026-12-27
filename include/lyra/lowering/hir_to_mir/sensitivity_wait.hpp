@@ -55,11 +55,10 @@ struct ChangeOfItsPart {
 // one event name one observation between them, since what is being watched
 // for is one thing.
 //
-// Where the entry's operand is the part a leaf watches, the edge of that
-// part's least significant bit the entry waits for (LRM 9.4.2) is the leaf's
-// too, so a write of the part that says what the bit did passes by the leaf
-// unless the bit made that edge; any other leaf waits for any change, and the
-// observation decides.
+// Where a write of the part a leaf watches tells the entry's event by itself,
+// the edge of that part's least significant bit the entry waits for (LRM
+// 9.4.2) is the leaf's too, so a write passes by the leaf unless the bit made
+// that edge; any other leaf waits for any change, and the observation decides.
 struct ObservedLeaf {
   std::variant<hir::StaticPrefix, HeldEvent> watched;
   std::variant<mir::LocalId, ChangeOfItsPart> observation;
@@ -182,8 +181,8 @@ void StateBodyAccesses(
 
 // Materialises an observation into a local of `block`, so every leaf watching
 // for one event names one value rather than one each. `entry` says which of the
-// four forms (LRM 9.4.2, 9.4.2.3, 15.5) it is, because an absent half has no
-// value that could stand in for it.
+// forms (LRM 9.4.2, 9.4.2.3, 15.5) it is, because an absent half has no value
+// that could stand in for it.
 [[nodiscard]] auto DeclareObservation(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     mir::Builder block, support::BuiltinFn entry,
@@ -263,6 +262,15 @@ auto BuildTriggerArray(
 // returned stop at it is for `stop_block`.
 template <typename Lowerer>
 auto BuildWaitOnStmt(
+    mir::Builder storage_block, mir::Builder stop_block, const WalkFrame& frame,
+    Lowerer& lowerer, std::span<const ObservedLeaf> leaves)
+    -> diag::Result<mir::Stmt>;
+
+// The same for a `wait (cond)` reading what `leaves` watch and nothing else
+// (LRM 9.4.3): the returned stop is for the loop in `stop_block` that tests the
+// condition ahead of each stop, and tests it again on a restart (LRM 9.7).
+template <typename Lowerer>
+auto BuildWaitUntilStmt(
     mir::Builder storage_block, mir::Builder stop_block, const WalkFrame& frame,
     Lowerer& lowerer, std::span<const ObservedLeaf> leaves)
     -> diag::Result<mir::Stmt>;

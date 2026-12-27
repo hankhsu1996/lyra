@@ -3136,10 +3136,11 @@ TEST(LyraRun, AnUpdateThatFailsLeavesTheOnesAroundItLanding) {
       << backend << ": " << run.stdout_text;
 }
 
-// The process waiting at an event control evaluates it (LRM 4.5, 9.4.2), so an
-// evaluation that fails is that process's error and none of the write that
-// made the evaluation due, which the statements and the updates after it follow
-// all the same.
+// The process waiting at an event control or for a condition evaluates it (LRM
+// 4.5, 9.4.2, 9.4.3), so an evaluation that fails is that process's error and
+// none of the write that made the evaluation due, which the statements and the
+// updates after it follow all the same. That holds of what is waited on as of
+// its qualifier.
 TEST(LyraRun, AWaitThatFailsLeavesTheWriteThatReachedItAlone) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
@@ -3161,13 +3162,14 @@ TEST(LyraRun, AWaitThatFailsLeavesTheWriteThatReachedItAlone) {
       *tmp_or / "waits.sv",
       "module Test;\n"
       "  typedef union tagged { void Invalid; int Valid; } u_t;\n"
-      "  typedef union tagged packed { void Invalid; bit [7:0] Valid; } p_t;\n"
+      "  typedef union tagged packed { bit [7:0] Other, Valid; } p_t;\n"
       "  typedef bit [31:0] word_t;\n"
       "  typedef byte two_t[2];\n"
       "  byte q[$] = '{1, 2, 3};\n"
       "  two_t pair;\n"
       "  u_t u = tagged Invalid;\n"
-      "  p_t p = tagged Invalid;\n"
+      "  p_t p = tagged Other 0, a10 = tagged Valid 0, a11 = tagged Valid 0,"
+      " a12 = tagged Valid 0;\n"
       "  int a0, a1, a2, a3, a4, a5, a6, a7, a8, a9;\n"
       "  int b, c, d, e, at;\n"
       "  initial @(a0 iff u.Valid == 1);\n"
@@ -3180,6 +3182,9 @@ TEST(LyraRun, AWaitThatFailsLeavesTheWriteThatReachedItAlone) {
       "  initial @(a7 iff word_t'(q) == 0);\n"
       "  initial @(a8 iff pair == two_t'(q));\n"
       "  initial expect (@(a9 iff u.Valid == 1) 1);\n"
+      "  initial expect (@(a10.Valid) 1);\n"
+      "  initial expect (@(posedge a11.Valid[0]) 1);\n"
+      "  initial wait (a12.Valid == 1);\n"
       "  initial begin\n"
       "    void'($value$plusargs(\"at=%d\", at));\n"
       "    #1;\n"
@@ -3194,23 +3199,30 @@ TEST(LyraRun, AWaitThatFailsLeavesTheWriteThatReachedItAlone) {
       "      7: begin a7 = 1; b = 2; end\n"
       "      8: begin a8 = 1; b = 2; end\n"
       "      9: begin a9 = 1; a9 = 2; b = 2; end\n"
-      "      10: begin a0 <= 1; b <= 2; end\n"
-      "      11: begin a1 <= 1; b <= 2; end\n"
-      "      12: begin a2 <= 1; b <= 2; end\n"
-      "      13: begin a3 <= 1; b <= 2; end\n"
-      "      14: begin a4 <= 1; b <= 2; end\n"
-      "      15: begin a5 <= 1; b <= 2; end\n"
-      "      16: begin a6 <= 1; b <= 2; end\n"
-      "      17: begin a7 <= 1; b <= 2; end\n"
-      "      18: begin a8 <= 1; b <= 2; end\n"
-      "      19: begin a9 <= 1; b <= 2; end\n"
+      "      10: begin a10 = tagged Other 1; b = 2; end\n"
+      "      11: begin a11 = tagged Other 1; b = 2; end\n"
+      "      12: begin a12 = tagged Other 1; b = 2; end\n"
+      "      13: begin a0 <= 1; b <= 2; end\n"
+      "      14: begin a1 <= 1; b <= 2; end\n"
+      "      15: begin a2 <= 1; b <= 2; end\n"
+      "      16: begin a3 <= 1; b <= 2; end\n"
+      "      17: begin a4 <= 1; b <= 2; end\n"
+      "      18: begin a5 <= 1; b <= 2; end\n"
+      "      19: begin a6 <= 1; b <= 2; end\n"
+      "      20: begin a7 <= 1; b <= 2; end\n"
+      "      21: begin a8 <= 1; b <= 2; end\n"
+      "      22: begin a9 <= 1; b <= 2; end\n"
+      "      23: begin a10 <= tagged Other 1; b <= 2; end\n"
+      "      24: begin a11 <= tagged Other 1; b <= 2; end\n"
+      "      25: begin a12 <= tagged Other 1; b <= 2; end\n"
       "    endcase\n"
       "  end\n"
       "  final $display(\"b=%0d\", b);\n"
       "endmodule\n");
   constexpr std::array kReported{kWrongTag,   kWrongTag, kWrongTag, kWrongTag,
                                  kWrongTag,   kWrongTag, kWrongTag, kWrongSize,
-                                 kWrongCount, kWrongTag};
+                                 kWrongCount, kWrongTag, kWrongTag, kWrongTag,
+                                 kWrongTag};
   const int waits = static_cast<int>(kReported.size());
   for (int at = 0; at < 2 * waits; ++at) {
     const int wait = at % waits;

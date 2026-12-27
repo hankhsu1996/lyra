@@ -10,26 +10,23 @@
 namespace lyra::runtime {
 
 ArmedObservation::ArmedObservation(
-    OwnedClosure<support::WatchSignature> watch,
-    std::optional<OwnedClosure<support::ConditionSignature>> condition,
-    Reader reader)
-    : watch_(std::move(watch)),
-      condition_(std::move(condition)),
-      reader_(reader) {
+    std::optional<Watched> watched,
+    std::optional<OwnedClosure<support::ConditionSignature>> condition)
+    : watched_(std::move(watched)), condition_(std::move(condition)) {
 }
 
 ArmedObservation::~ArmedObservation() = default;
 
-auto ArmedObservation::Watch(bool arming) -> bool {
-  switch (reader_) {
+auto ArmedObservation::Ask(Watched& watched, bool arming) -> bool {
+  switch (watched.reader) {
     case Reader::kTheDesign:
-      return watch_(arming);
+      return watched.watch(arming);
     case Reader::kTheTool: {
       const value::ArrayReportListener listening =
           value::ListenForArrayReports(nullptr);
       const ScopeExit listen_again(
           [&] { value::ListenForArrayReports(listening); });
-      return watch_(arming);
+      return watched.watch(arming);
     }
   }
   std::unreachable();
@@ -104,21 +101,35 @@ auto Observation::OnReaching() -> Observation {
 auto Observation::OfWatch(OwnedClosure<support::WatchSignature> watch)
     -> Observation {
   return Observation{std::make_unique<ArmedObservation>(
-      std::move(watch), std::nullopt, ArmedObservation::Reader::kTheDesign)};
+      ArmedObservation::Watched{
+          .watch = std::move(watch),
+          .reader = ArmedObservation::Reader::kTheDesign},
+      std::nullopt)};
 }
 
 auto Observation::OfWatchQualified(
     OwnedClosure<support::WatchSignature> watch,
     OwnedClosure<support::ConditionSignature> condition) -> Observation {
   return Observation{std::make_unique<ArmedObservation>(
-      std::move(watch), std::move(condition),
-      ArmedObservation::Reader::kTheDesign)};
+      ArmedObservation::Watched{
+          .watch = std::move(watch),
+          .reader = ArmedObservation::Reader::kTheDesign},
+      std::move(condition))};
+}
+
+auto Observation::OfQualifier(
+    OwnedClosure<support::ConditionSignature> condition) -> Observation {
+  return Observation{
+      std::make_unique<ArmedObservation>(std::nullopt, std::move(condition))};
 }
 
 auto Observation::OfPart(OwnedClosure<support::WatchSignature> watch)
     -> Observation {
   return Observation{std::make_unique<ArmedObservation>(
-      std::move(watch), std::nullopt, ArmedObservation::Reader::kTheTool)};
+      ArmedObservation::Watched{
+          .watch = std::move(watch),
+          .reader = ArmedObservation::Reader::kTheTool},
+      std::nullopt)};
 }
 
 void Observation::Arm() const {
@@ -135,10 +146,6 @@ void Observation::Disarm() const {
 
 auto Observation::Fires() const -> bool {
   return held_ == nullptr || held_->Fires();
-}
-
-auto Observation::QualifierHolds() const -> bool {
-  return held_ == nullptr || held_->QualifierHolds();
 }
 
 }  // namespace lyra::runtime
