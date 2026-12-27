@@ -775,8 +775,7 @@ void Observable::ArmSampling(const value::ValueType& type, const void* live) {
   if (record.preponed != nullptr) {
     return;
   }
-  record.preponed =
-      std::make_unique<PreponedSnapshot>(type, live, std::nullopt);
+  record.preponed = PreponedSnapshot::Make(type, live, std::nullopt);
   observers_.SetShowsPreponed(true);
 }
 
@@ -789,8 +788,7 @@ void Observable::ArmSampling(
   }
   const value::KeptCopy shown(type, live);
   show_default();
-  record.preponed =
-      std::make_unique<PreponedSnapshot>(type, live, current_runtime().Now());
+  record.preponed = PreponedSnapshot::Make(type, live, current_runtime().Now());
   type.Assign(live, shown.Bytes());
 }
 

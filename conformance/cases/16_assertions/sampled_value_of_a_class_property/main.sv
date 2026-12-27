@@ -5,11 +5,12 @@
 // An object made during a time slot did not exist in its Preponed region, and
 // what it holds then is taken to be what it held before its constructor wrote
 // anything: its type's default again. A property its class inherits is read the
-// same way, and so is a member reached through a virtual interface the object
-// holds. Each class of a lineage answers for what its own methods read, a class
-// of a package and one extending it elsewhere alike, and a class a module
-// declares answers as any other. Each read is made after the same time slot has
-// written what it reads, so a read seeing that write is wrong.
+// same way, and so are an element of an array property and a member reached
+// through a virtual interface the object holds. Each class of a lineage answers
+// for what its own methods read, a class of a package and one extending it
+// elsewhere alike, and a class a module declares answers as any other. Each
+// read is made after the same time slot has written what it reads, so a read
+// seeing that write is wrong.
 interface Bus;
   int x = 5;
 endinterface
@@ -40,6 +41,11 @@ class Counter extends Base;
   int p = 7;
   logic [3:0] l = 4'd2;
   virtual Bus vif;
+  int table_of[1000];
+
+  function int sampled_table(int i);
+    return $sampled(table_of[i]);
+  endfunction
 
   function int sampled_p();
     return $sampled(p);
@@ -84,7 +90,9 @@ module Top;
   initial begin
     first.vif = bus;
     first.p = 8;
+    first.table_of[999] = 30;
     expect_value(first.sampled_p(), 0, "time 0, own property");
+    expect_value(first.sampled_table(999), 0, "time 0, element of an array");
     expect_value(first.sampled_q(), 0, "time 0, inherited property");
     if (first.sampled_l() !== 4'bxxxx) wrong = wrong + 1;
 
@@ -93,6 +101,9 @@ module Top;
     first.q = 4;
     first.l = 4'd6;
     bus.x = 10;
+    first.table_of[999] = 31;
+    expect_value(first.sampled_table(999), 30, "time 1, element of an array");
+    expect_value(first.sampled_table(0), 0, "time 1, element left alone");
     expect_value(first.sampled_p(), 8, "time 1, own property");
     expect_value(first.sampled_q(), 3, "time 1, inherited property");
     if (first.sampled_l() !== 4'd2) wrong = wrong + 1;

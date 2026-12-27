@@ -1,9 +1,10 @@
 #pragma once
 
-#include <memory>
 #include <new>
 
 #include "lyra/runtime/tail.hpp"
+#include "lyra/support/allocate.hpp"
+#include "lyra/support/layout.hpp"
 #include "lyra/value/any_value.hpp"
 #include "lyra/value/element_type.hpp"
 #include "lyra/value/frame_bound.hpp"
@@ -39,7 +40,7 @@ class LaidOutStorage : public TailValue<LaidOutStorage> {
   ~LaidOutStorage() {
     Type().Destroy(this->Bytes());
     if (this->IsSpilled()) {
-      ::operator delete(this->Bytes(), std::align_val_t{Type().Align()});
+      support::Deallocate{std::align_val_t{Type().Align()}}(this->Bytes());
     }
   }
 
@@ -93,19 +94,13 @@ class LaidOutStorage : public TailValue<LaidOutStorage> {
 
  private:
   // Storage of its own holding the default of the type `held` states, where a
-  // value of it does not lie inline, and none where it does. The storage is
-  // given back if building the value in it fails, since no destructor runs for
-  // what was never built.
+  // value of it does not lie inline, and none where it does.
   static auto SpilledValueOf(const value::ElementType& held) -> void* {
-    if (value::LiesInline(ValueLayoutFor(held))) {
+    const support::Layout layout = ValueLayoutFor(held);
+    if (value::LiesInline(layout)) {
       return nullptr;
     }
-    const value::ValueType& type = held.Type();
-    const auto give_back = [&type](void* spilled) {
-      ::operator delete(spilled, std::align_val_t{type.Align()});
-    };
-    std::unique_ptr<void, decltype(give_back)> spilled(
-        ::operator new(type.Size(), std::align_val_t{type.Align()}), give_back);
+    auto spilled = support::Allocate(layout);
     held.BuildDefault(spilled.get());
     return spilled.release();
   }

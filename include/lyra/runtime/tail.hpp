@@ -3,9 +3,9 @@
 #include <bit>
 #include <cstdint>
 #include <memory>
-#include <new>
 #include <utility>
 
+#include "lyra/support/allocate.hpp"
 #include "lyra/support/layout.hpp"
 #include "lyra/value/frame_bound.hpp"
 
@@ -26,31 +26,25 @@ template <class Holder>
 template <class Holder, class... Args>
 auto MakeWithTail(support::Layout held, Args&&... args)
     -> std::shared_ptr<Holder> {
-  const support::Layout holder = HolderLayoutFor<Holder>(held);
-  const std::align_val_t align{holder.align};
-  // The storage is given back if building the holder in it fails.
-  const auto give_back = [align](void* storage) {
-    ::operator delete(storage, align);
-  };
-  std::unique_ptr<void, decltype(give_back)> storage(
-      ::operator new(holder.size, align), give_back);
+  auto storage = support::Allocate(HolderLayoutFor<Holder>(held));
   std::construct_at(
       static_cast<Holder*>(storage.get()), std::forward<Args>(args)...);
   // Built, the holder is its owners' to end and give back.
+  const support::Deallocate deallocate = storage.get_deleter();
   return std::shared_ptr<Holder>(
-      static_cast<Holder*>(storage.release()), [align](Holder* ended) {
+      static_cast<Holder*>(storage.release()), [deallocate](Holder* ended) {
         std::destroy_at(ended);
-        ::operator delete(ended, align);
+        deallocate(ended);
       });
 }
 
-// What every storage of a value at its holder's tail is, written once: the
-// address of the value, which is the holder's tail where the value lies inline
-// and storage of its own where it is spilled, kept either way so a reader goes
-// through one pointer whichever it is -- as LLVM's `SmallVector` keeps where
-// its elements begin while they are inline. `Storage` is that storage itself,
-// which is its holder's last part, and states how its value is held: its
-// `Owned` form, and whether the value at some bytes is the one it holds.
+// What every storage that keeps its value inline at its holder's tail or spills
+// it is, written once: the address of the value, which is that tail or storage
+// of its own, kept either way so a reader goes through one pointer whichever it
+// is -- as LLVM's `SmallVector` keeps where its elements begin while they are
+// inline. `Storage` is that storage itself, which is its holder's last part,
+// and states how its value is held: its `Owned` form, and whether the value at
+// some bytes is the one it holds.
 template <class Storage>
 class TailValue {
  public:

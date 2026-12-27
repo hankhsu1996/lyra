@@ -3,12 +3,15 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <new>
 #include <optional>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/part_path.hpp"
-#include "lyra/value/any_value.hpp"
+#include "lyra/support/allocate.hpp"
+#include "lyra/support/layout.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_value_type.hpp"
 #include "lyra/value/integral_words.hpp"
@@ -19,11 +22,37 @@ namespace lyra::runtime {
 PreponedSnapshot::PreponedSnapshot(
     const value::ValueType& type, const void* live,
     std::optional<SimTime> held_for)
-    : type_(&type),
-      size_(type.Size()),
-      live_(live),
-      image_(value::AnyValue::CopyOf(type, live)),
-      held_for_(held_for) {
+    : type_(&type), live_(live), held_for_(held_for) {
+  type.Copy(live, Image());
+}
+
+PreponedSnapshot::~PreponedSnapshot() {
+  type_->Destroy(Image());
+}
+
+auto PreponedSnapshot::LayoutFor(const value::ValueType& type)
+    -> support::Layout {
+  return {
+      .size = ImageOffset(type) + type.Size(),
+      .align = std::max(alignof(PreponedSnapshot), type.Align())};
+}
+
+auto PreponedSnapshot::Make(
+    const value::ValueType& type, const void* live,
+    std::optional<SimTime> held_for) -> std::unique_ptr<PreponedSnapshot> {
+  auto storage = support::Allocate(LayoutFor(type));
+  ::new (storage.get()) PreponedSnapshot(type, live, held_for);
+  return std::unique_ptr<PreponedSnapshot>(
+      static_cast<PreponedSnapshot*>(storage.release()));
+}
+
+void PreponedSnapshot::operator delete(
+    PreponedSnapshot* ended,
+    [[maybe_unused]] std::destroying_delete_t destroying) noexcept {
+  const support::Deallocate deallocate{
+      std::align_val_t{LayoutFor(*ended->type_).align}};
+  ended->~PreponedSnapshot();
+  deallocate(ended);
 }
 
 void PreponedSnapshot::BeforeModify(const PartPath& at, SimTime now) {
@@ -68,7 +97,7 @@ void PreponedSnapshot::BeforeModifyBits(
 }
 
 void PreponedSnapshot::Answer(const void* preponed, SimTime now) {
-  type_->Assign(image_.Bytes(), preponed);
+  type_->Assign(Image(), preponed);
   held_for_ = now;
   whole_ = true;
   modified_.clear();
@@ -146,7 +175,7 @@ void PreponedSnapshot::Refresh(SimTime now) {
   }
   held_for_ = now;
   if (whole_) {
-    type_->Assign(image_.Bytes(), live_);
+    type_->Assign(Image(), live_);
   } else {
     for (const VariablePart& part : modified_) {
       CopyIntoImage(part);
@@ -241,7 +270,7 @@ void CopyWordsHolding(
 // neither stepped to nor found in its words is copied whole.
 void PreponedSnapshot::CopyIntoImage(const VariablePart& part) {
   const std::optional<Reached> reached =
-      Reach(*type_, live_, image_.Bytes(), part.path);
+      Reach(*type_, live_, Image(), part.path);
   if (!reached.has_value()) {
     return;
   }

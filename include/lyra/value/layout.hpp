@@ -20,11 +20,11 @@ template <typename T>
   return static_cast<std::int64_t>(alignof(T));
 }
 
-// `size` rounded up to the next multiple of `align`, as LLVM's `alignTo` names
-// it.
+// `size` rounded up to the next multiple of `align`, a power of two as every
+// alignment is, as LLVM's `alignTo` names it.
 [[nodiscard]] constexpr auto AlignTo(std::size_t size, std::size_t align)
     -> std::size_t {
-  return (size + align - 1) / align * align;
+  return (size + align - 1) & ~(align - 1);
 }
 
 // Where each of a sequence's elements lies: how far apart two neighbours are,

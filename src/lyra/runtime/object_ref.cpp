@@ -72,7 +72,7 @@ void KeepWhatTheLineageSamples(GcObject* object) {
 struct GcObject::Watchers {
   Observable properties;
   IntrusiveHList<WaitMembership> expiry;
-  std::optional<std::vector<PreponedSnapshot>> sampled;
+  std::optional<std::vector<std::unique_ptr<PreponedSnapshot>>> sampled;
 };
 
 GcObject::GcObject() : creators_share_(this, EndHandedOver{}) {
@@ -158,8 +158,8 @@ void GcObject::BeforeWrite() {
     return;
   }
   const SimTime now = current_runtime().Now();
-  for (PreponedSnapshot& property : *watchers_->sampled) {
-    property.BeforeModify(PartPath{}, now);
+  for (const auto& property : *watchers_->sampled) {
+    property->BeforeModify(PartPath{}, now);
   }
 }
 
@@ -169,22 +169,23 @@ void GcObject::KeepSampled(const void* property, const value::ValueType& type) {
         "GcObject: an object keeps a sampled property while nothing samples "
         "its properties -- please report this as a bug");
   }
-  std::vector<PreponedSnapshot>& kept = *watchers_->sampled;
-  if (std::ranges::any_of(kept, [&](const PreponedSnapshot& snapshot) {
-        return snapshot.Contains(property);
+  auto& kept = *watchers_->sampled;
+  if (std::ranges::any_of(kept, [&](const auto& snapshot) {
+        return snapshot->Contains(property);
       })) {
     return;
   }
-  kept.emplace_back(type, property, current_runtime().Now());
+  kept.push_back(
+      PreponedSnapshot::Make(type, property, current_runtime().Now()));
 }
 
 auto GcObject::Preponed(const void* storage, SimTime now) const -> const void* {
   if (!Samples()) {
     return storage;
   }
-  for (const PreponedSnapshot& property : *watchers_->sampled) {
-    if (property.Contains(storage)) {
-      return property.Preponed(storage, now);
+  for (const auto& property : *watchers_->sampled) {
+    if (property->Contains(storage)) {
+      return property->Preponed(storage, now);
     }
   }
   throw InternalError(
