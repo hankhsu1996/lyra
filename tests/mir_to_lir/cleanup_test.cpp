@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -15,6 +16,7 @@
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/verify.hpp"
+#include "lyra/mir/block_id.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable.hpp"
 #include "lyra/mir/callable_code.hpp"
@@ -24,6 +26,7 @@
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
@@ -362,6 +365,144 @@ TEST(MirToLirCleanupTest, AVariableHasStorageOfItsOwnInItsScope) {
   }
   EXPECT_EQ(slots.size(), 2U);
   EXPECT_EQ(unwinding, ended);
+}
+
+// A namespace unit whose body `h` can depart and answers a string or an `int`,
+// and whose body `f`, a task or a function, drops what a block expression
+// yields: one call of `h` inside the block, dropped there, and another the
+// block's value is.
+auto UnitDroppingWhatABlockYields(bool of_a_string, bool in_a_task)
+    -> mir::CompilationUnit {
+  mir::CompilationUnit unit = NamespaceUnit();
+  const mir::TypeId type =
+      of_a_string ? unit.builtins.string : unit.builtins.int_type;
+
+  mir::CallableCode departing = mir::CallableCode::Defined(source::SpanId{});
+  departing.result_type = type;
+  const mir::LocalId answer =
+      departing.locals.Add(mir::LocalDecl{.type = type});
+  mir::Builder departing_body(departing.Body(), source::SpanId{});
+  departing_body.AppendStmt(
+      mir::LocalDeclStmt{.target = answer, .init = std::nullopt});
+  AppendCall(unit, departing_body, support::BuiltinFn::kDisable);
+  departing_body.AppendStmt(
+      mir::ReturnStmt{.value = departing_body.ReadLocal(answer, type)});
+  const mir::CallableId h = unit.AddNamespaceCallable(std::move(departing));
+  unit.named_callables.push_back(mir::NamedCallable{.name = "h", .body = h});
+
+  mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
+  code.result_type = in_a_task ? unit.types.Intern(
+                                     mir::Type{mir::CoroutineType{
+                                         .payload = unit.builtins.void_type}})
+                               : unit.builtins.void_type;
+  mir::Block scope;
+  mir::Builder within(scope, source::SpanId{});
+  const auto call_h = [&]() {
+    return within.Add(
+        mir::MakeCallExpr(
+            mir::Direct{.target = mir::CallableTarget{h}}, {}, type));
+  };
+  within.AppendStmt(mir::ExprStmt{.expr = call_h()});
+  const mir::ExprId yielded = call_h();
+  mir::Builder body(code.Body(), source::SpanId{});
+  const mir::BlockId added = body.AddScope(std::move(scope));
+  const mir::ExprId block = body.Add(
+      mir::Expr{
+          .data = mir::BlockExpr{.scope = added, .value = yielded},
+          .type = type});
+  body.AppendStmt(mir::ExprStmt{.expr = block});
+  body.AppendStmt(mir::ReturnStmt{});
+  AddNamedBody(unit, "f", std::move(code));
+  return unit;
+}
+
+// What the blocks of `function` reached by unwinding, or those reached
+// otherwise, state of the values it makes: each ended, and each one's bytes put
+// out of use, in order.
+auto EndsOfMadeValuesIn(const lir::Function& function, bool unwinding)
+    -> std::vector<std::string> {
+  std::vector<std::string> stated;
+  for (const lir::BasicBlock& block : function.blocks) {
+    if (block.is_cleanup != unwinding) {
+      continue;
+    }
+    for (const lir::Instr& instr : block.instrs) {
+      if (const auto* storage = std::get_if<lir::StorageInstr>(&instr.data)) {
+        if (!function.locals.Get(storage->of).NamesStorage()) {
+          stated.push_back(std::format("bytes %{}", storage->of.value));
+        }
+        continue;
+      }
+      const auto* assign = std::get_if<lir::AssignInstr>(&instr.data);
+      const auto* call = assign == nullptr
+                             ? nullptr
+                             : std::get_if<lir::CallInstr>(&assign->value);
+      if (call != nullptr &&
+          std::holds_alternative<lir::EndValueTarget>(call->target)) {
+        stated.push_back(
+            std::format(
+                "value %{}",
+                std::get<lir::Use>(call->args.front()).value.value));
+      }
+    }
+  }
+  return stated;
+}
+
+// The bytes of a value a statement makes go out of use where the statement
+// ends, whether ending the value does something, as a string's does, or
+// nothing, as an `int`'s, and whether a block expression yielded it or the
+// statement made it itself. A value is ended ahead of the bytes it lies in. A
+// task states the same where a call is unwound out of, which made no value but
+// had its bytes in use, since a region of the task takes what unwinds; a
+// function lets unwinding end its frame and names no block for it.
+TEST(MirToLirCleanupTest, AMadeValuesBytesEndWithTheStatementMakingIt) {
+  for (const bool in_a_task : {false, true}) {
+    for (const bool of_a_string : {false, true}) {
+      SCOPED_TRACE(std::format("task {}, string {}", in_a_task, of_a_string));
+      const std::optional<lir::CompilationUnit> lowered =
+          Lowered(UnitDroppingWhatABlockYields(of_a_string, in_a_task));
+      ASSERT_TRUE(lowered.has_value());
+      EXPECT_NO_THROW(lir::Verify(*lowered));
+      EXPECT_NO_THROW(lir::VerifyStorage(*lowered));
+      int making = 0;
+      for (const lir::Function& function : lowered->functions) {
+        const std::vector<std::string> ordinary =
+            EndsOfMadeValuesIn(function, false);
+        const std::vector<std::string> unwinding =
+            EndsOfMadeValuesIn(function, true);
+        if (ordinary.empty()) {
+          EXPECT_TRUE(unwinding.empty());
+          continue;
+        }
+        ++making;
+        std::vector<std::string> bytes;
+        std::vector<std::string> expected;
+        for (const std::string& stated : ordinary) {
+          if (stated.starts_with("bytes ")) {
+            bytes.push_back(stated);
+            if (of_a_string) {
+              expected.push_back("value " + stated.substr(6));
+            }
+            expected.push_back(stated);
+          }
+        }
+        // An `int` a block yields is copied out of it, whose bytes end too.
+        EXPECT_GE(bytes.size(), 2U);
+        EXPECT_EQ(ordinary, expected);
+        if (in_a_task) {
+          EXPECT_EQ(unwinding.size(), 2U);
+          for (const std::string& stated : unwinding) {
+            EXPECT_EQ(std::ranges::count(bytes, stated), 1) << stated;
+          }
+        } else {
+          EXPECT_EQ(InvokesIn(function), 0);
+          EXPECT_TRUE(unwinding.empty());
+        }
+      }
+      EXPECT_EQ(making, 1);
+    }
+  }
 }
 
 // The lowering of `unit` refuses it, saying a cleanup is what holds the way out

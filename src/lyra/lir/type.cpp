@@ -457,6 +457,10 @@ auto Type::IsHeldInStorage() const -> bool {
   return IsOwnedValue() && !IsOwnedStorageAddress();
 }
 
+auto Type::HasAggregateEvaluationKind() const -> bool {
+  return IsHeldInStorage() || Is<MachineStructType>();
+}
+
 auto Type::LibraryClassOf() const -> std::optional<support::LibraryDecl> {
   const auto* library = As<LibraryType>();
   if (library == nullptr ||

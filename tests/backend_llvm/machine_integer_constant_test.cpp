@@ -5,6 +5,7 @@
 
 #include <llvm/ADT/APInt.h>
 #include <llvm/IR/Constants.h>
+#include <llvm/Passes/OptimizationLevel.h>
 #include <llvm/Support/Casting.h>
 
 #include "lyra/backend/llvm/codegen_module.hpp"
@@ -12,6 +13,7 @@
 #include "lyra/lir/constant.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
+#include "lyra/support/sanitizer.hpp"
 
 namespace lyra::backend::llvm_backend {
 namespace {
@@ -22,7 +24,9 @@ namespace {
 // above them.
 TEST(MachineIntegerConstantTest, TheNumberIsTheOneItsTypeReads) {
   lir::CompilationUnit unit;
-  CodeGenModule module(unit, std::nullopt);
+  CodeGenModule module(
+      unit, std::nullopt, llvm::OptimizationLevel::O0,
+      support::Sanitizer::kNone);
   for (const lir::MachineIntWidth width :
        {lir::MachineIntWidth::k8, lir::MachineIntWidth::k16,
         lir::MachineIntWidth::k32, lir::MachineIntWidth::k64,

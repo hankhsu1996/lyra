@@ -112,13 +112,6 @@ class CodeGenTypes {
   // there.
   auto PromiseLayoutOf(std::optional<lir::TypeId> answer)
       -> value::ProductLayout;
-  // Whether a value of `type` lies in storage of its own, which an operand of
-  // it then names by address, as clang evaluates an aggregate into a slot
-  // rather than into a register. Every owned value does but a pointer owning
-  // what it points at, which is that address itself, as a Rust `Box` is, and
-  // so does a structure of machine data, as clang's
-  // `hasAggregateEvaluationKind` answers for any C structure.
-  [[nodiscard]] auto HasAggregateEvaluationKind(lir::TypeId type) const -> bool;
   // An integral type as the value layer states one, or nothing for a type that
   // is not integral.
   [[nodiscard]] auto IntegralShapeOf(lir::TypeId type) const

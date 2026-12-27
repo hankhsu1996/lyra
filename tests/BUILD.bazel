@@ -316,6 +316,8 @@ cc_test(
         "//:base",
         "//:diag",
         "//:lir",
+        "//:source",
+        "//:support",
         "@googletest//:gtest_main",
     ],
 )
@@ -683,7 +685,9 @@ cc_test(
         "//:backend_llvm",
         "//:diag",
         "//:lir",
+        "//:support",
         "@googletest//:gtest_main",
+        "@llvm-project//llvm:Passes",
     ],
 )
 
@@ -697,8 +701,10 @@ cc_test(
         "//:backend_llvm",
         "//:base",
         "//:lir",
+        "//:support",
         "@googletest//:gtest_main",
         "@llvm-project//llvm:Core",
+        "@llvm-project//llvm:Passes",
     ],
 )
 
@@ -710,8 +716,10 @@ cc_test(
     deps = [
         "//:backend_llvm",
         "//:lir",
+        "//:support",
         "@googletest//:gtest_main",
         "@llvm-project//llvm:Core",
+        "@llvm-project//llvm:Passes",
         "@llvm-project//llvm:Support",
     ],
 )

@@ -24,7 +24,8 @@ struct RunFinally {
   const mir::Block* owner = nullptr;
   mir::BlockId cleanup{};
 };
-// The end of an owned value the scope made.
+// The end of an owned value the scope made, owed where ending it does
+// something. The bytes it lies in are ended apart from it.
 struct EndValue {
   lir::LocalId value;
 };
@@ -35,14 +36,14 @@ struct EndValue {
 struct EndValueAt {
   lir::Place place;
 };
-// The bytes of a frame slot, owed from where the slot comes into use and so
-// standing below the end of any value it comes to hold, as rustc schedules a
-// local's storage and its value as two drops. A call that would have made a
-// value into such bytes owes this alone where it is unwound out of and the way
-// out stays in the body, since no value was made, as clang ends a call
-// temporary's lifetime.
+// The bytes the frame keeps for `of`, a slot or a value made where nothing said
+// it lies, going out of use. Owed from where they come into use and so standing
+// below the end of any value they come to hold, as rustc schedules a local's
+// storage and its value as two drops: a value handed on leaves them owed still,
+// and a call unwound out of made no value and owes them alone, as clang ends a
+// call temporary's lifetime.
 struct StorageDead {
-  lir::LocalId slot;
+  lir::LocalId of;
 };
 // The end of the storage begun at `place`: a local declared of a type that is
 // storage rather than a value, which ends with the scope declaring it.

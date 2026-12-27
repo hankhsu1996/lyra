@@ -7,12 +7,14 @@
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Type.h>
 #include <llvm/IR/Value.h>
+#include <llvm/Passes/OptimizationLevel.h>
 
 #include "lyra/backend/llvm/codegen_module.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/type_id.hpp"
+#include "lyra/support/sanitizer.hpp"
 
 namespace lyra::backend::llvm_backend {
 namespace {
@@ -23,7 +25,9 @@ namespace {
 // storage an answer is built in; and it returns what the arrangement says.
 TEST(FunctionTypeTest, TheTypeIsWhatTheArrangementHandsOver) {
   const lir::CompilationUnit unit;
-  CodeGenModule module(unit, std::nullopt);
+  CodeGenModule module(
+      unit, std::nullopt, llvm::OptimizationLevel::O0,
+      support::Sanitizer::kNone);
   llvm::LLVMContext& ctx = module.Context();
   llvm::Type* const ptr = module.Types().Ptr();
   llvm::Type* const i64 = llvm::Type::getInt64Ty(ctx);
@@ -65,7 +69,9 @@ TEST(FunctionTypeTest, TheTypeIsWhatTheArrangementHandsOver) {
 // already declared is refused, and the same one answers the same function.
 TEST(FunctionTypeTest, ANameDeclaredAtTwoTypesIsRefused) {
   const lir::CompilationUnit unit;
-  CodeGenModule module(unit, std::nullopt);
+  CodeGenModule module(
+      unit, std::nullopt, llvm::OptimizationLevel::O0,
+      support::Sanitizer::kNone);
   llvm::Type* const ptr = module.Types().Ptr();
   const LlvmFnAbi one = CallArranger::Arrange(
       {CallArranger::Direct(ptr)}, ReturnDirect{.type = ptr});

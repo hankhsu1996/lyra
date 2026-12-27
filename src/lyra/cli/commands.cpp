@@ -368,10 +368,13 @@ auto RunDumpLir(const CommandContext& ctx, frontend::ParseResult& elaborated)
 auto RunDumpLlvm(const CommandContext& ctx, frontend::ParseResult& elaborated)
     -> int {
   const auto text =
-      [](const lir::CompilationUnit& unit,
-         diag::DiagnosticSink& sink) -> std::optional<std::string> {
+      [&](const lir::CompilationUnit& unit,
+          diag::DiagnosticSink& sink) -> std::optional<std::string> {
     const base::WorkStage stage("llvm");
-    auto emitted = backend::llvm_backend::EmitModule(unit, std::nullopt, sink);
+    auto emitted = backend::llvm_backend::EmitModule(
+        unit, std::nullopt,
+        program::LlvmLevelOf(ctx.args->code_gen.optimization),
+        ctx.args->code_gen.sanitizer, sink);
     if (!emitted) {
       return std::nullopt;
     }

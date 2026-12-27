@@ -2438,6 +2438,92 @@ TEST(LyraRun, AParameterReadsWhatItsObjectWasHandedAtEveryLevel) {
   }
 }
 
+// The bytes a body keeps for a value are given to another once the value is no
+// longer read, which only an optimized program does and only the address
+// sanitizer reports, so a value a statement makes and one a variable holds are
+// read here after everything that could have taken their bytes early: a wait
+// the statement stands inside, a wait only some passes of a short loop reach, a
+// task that reads what it was handed, and a call that leaves the block making
+// them. The standard leaves open what a function disabling the task that called
+// it does (LRM 9.6.2); Lyra leaves that task there.
+TEST(LyraRun, ABodyKeepsAValueWhileItIsRead) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "kept.sv",
+      "module Test;\n"
+      "  int tick;\n"
+      "  real level;\n"
+      "  string word;\n"
+      "  int left;\n"
+      "  function automatic string spelled(int i);\n"
+      "    return $sformatf(\"a string long enough to own storage %0d\", i);\n"
+      "  endfunction\n"
+      "  function automatic real scaled(int i, real by, string named,\n"
+      "                                 logic [199:0] mask);\n"
+      "    if (named != {spelled(i), \"?\"} || mask !== (200'(3) << i))\n"
+      "      $fatal(1, \"handed %s and %h\", named, mask);\n"
+      "    if (i == 2) disable leaves;\n"
+      "    return by * i;\n"
+      "  endfunction\n"
+      "  task automatic leaves(int i);\n"
+      "    real answered;\n"
+      "    #1 answered = scaled(i, 2.5, {spelled(i), \"?\"}, 200'(3) << i);\n"
+      "    if (answered != 2.5 * i) $fatal(1, \"answered %f\", answered);\n"
+      "    left++;\n"
+      "  endtask\n"
+      "  task automatic takes(real by, shortreal half, logic [199:0] mask,\n"
+      "                       string named, output real answered);\n"
+      "    if (named != \"named\" || mask !== 200'(3) << 150)\n"
+      "      $fatal(1, \"handed %s and %h\", named, mask);\n"
+      "    #1 answered = by + half;\n"
+      "  endtask\n"
+      "  task automatic loops();\n"
+      "    for (int i = 0; i < 4; i++) begin\n"
+      "      string own = spelled(i);\n"
+      "      logic [199:0] one = 200'(1) << (i * 40);\n"
+      "      string joined;\n"
+      "      if (i[0]) #1;\n"
+      "      joined = #1 {own, \"!\"};\n"
+      "      if (joined != {spelled(i), \"!\"} || one !== 200'(1) << (i * "
+      "40))\n"
+      "        $fatal(1, \"pass %0d kept %s and %h\", i, joined, one);\n"
+      "    end\n"
+      "  endtask\n"
+      "  always #1 begin\n"
+      "    tick++;\n"
+      "    level = tick * 0.5;\n"
+      "    word = spelled(tick);\n"
+      "  end\n"
+      "  initial begin\n"
+      "    @(word == {spelled(3), \"\"});\n"
+      "    wait (level + 0.25 > 2.5 && word != {spelled(4), \"\"});\n"
+      "    if (tick !== 5) $fatal(1, \"went on at tick %0d\", tick);\n"
+      "    loops();\n"
+      "    takes(1.5, 0.25, 200'(3) << 150, \"named\", level);\n"
+      "    if (level != 1.75) $fatal(1, \"answered %f\", level);\n"
+      "    for (int i = 0; i < 4; i++) leaves(i);\n"
+      "    if (left !== 3) $fatal(1, \"%0d calls ended\", left);\n"
+      "    $display(\"All checks passed\");\n"
+      "    $finish;\n"
+      "  end\n"
+      "endmodule\n");
+  for (const std::string_view level :
+       {"-O2", "-O3", "--sanitize address", "-O2 --sanitize address"}) {
+    const auto run = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format("run --backend {} {} --top Test kept.sv", backend, level));
+    ASSERT_THAT(run, ExitedWithCode(0)) << backend << " " << level << ": "
+                                        << run.stdout_text << run.stderr_text;
+    EXPECT_NE(run.stdout_text.find("All checks passed"), std::string::npos)
+        << backend << " " << level << ": " << run.stdout_text;
+  }
+}
+
 // Data is declared before it is used (LRM 6.5), and the front end still takes a
 // package variable whose initializer names, through a subroutine declared
 // after it, that subroutine's static. A namespace's every variable is one cell

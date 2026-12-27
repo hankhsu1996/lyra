@@ -383,12 +383,11 @@ void VerifyInstr(
   std::visit(
       Overloaded{
           [&](const AssignInstr& assign) {
+            const TypeId type = DestinationType(unit, fn, assign.destination);
             RequireInitializes(
                 unit, fn, allocated, assign.destination,
-                MakesValue(assign.value));
-            VerifyRvalue(
-                unit, fn, assign.value,
-                DestinationType(unit, fn, assign.destination));
+                MakesValue(unit, fn, assign.value, type));
+            VerifyRvalue(unit, fn, assign.value, type);
           },
           // A store puts a value of the place's type into storage that can
           // hold one.
@@ -466,7 +465,7 @@ void VerifyInstr(
                   "lir verify: a value is ended and replaced in storage that "
                   "is only addressable");
             }
-            if (!MakesValue(replaced.value)) {
+            if (!MakesValue(unit, fn, replaced.value, place_type)) {
               throw InternalError(
                   "lir verify: a value is replaced by nothing made");
             }
@@ -1073,16 +1072,31 @@ auto LeavesTheBody(const TerminatorData& terminator) -> bool {
 // The blocks of a design nest, so what is begun where ways meet is what the
 // blocks open there declare, the same on each of them. What is in use is not:
 // unwinding leaves bytes in use that another way there has put out of use, so
-// only what is in use on every way counts.
+// what may be named is what is in use on every way, and what is left to end is
+// what is in use on some way. A value is made apart from its bytes coming into
+// use, since a call unwound out of leaves the bytes and no value in them, as
+// rustc's `MaybeUninitializedPlaces` holds a call's place initialized only
+// where the call returned.
 class StorageCheck {
  public:
   StorageCheck(const CompilationUnit& unit, const Function& fn)
       : unit_(&unit),
         fn_(&fn),
         followed_as_(fn.locals.size()),
+        held_in_(fn.locals.size()),
         reached_(fn.blocks.size()) {
     for (const BasicBlock& block : fn.blocks) {
+      if (const auto* call = std::get_if<InvokeTerm>(&block.terminator.data)) {
+        Hold(
+            call->destination,
+            LocalHolding(unit, fn, call->destination, call->call.target));
+      }
       for (const Instr& instr : block.instrs) {
+        if (const auto* assign = std::get_if<AssignInstr>(&instr.data)) {
+          Hold(
+              assign->destination,
+              LocalHolding(unit, fn, assign->destination, assign->value));
+        }
         if (const auto* storage = std::get_if<StorageInstr>(&instr.data)) {
           if (storage->op == StorageInstr::Op::kLive) {
             Follow(storage->of);
@@ -1101,6 +1115,8 @@ class StorageCheck {
     Reach(
         kStartBlock, Open{
                          .in_use = std::vector<bool>(begins_.size()),
+                         .to_end = std::vector<bool>(begins_.size()),
+                         .made = std::vector<bool>(begins_.size()),
                          .begun = std::vector<bool>(begins_.size())});
     while (!pending_.empty()) {
       const BlockId at = pending_.back();
@@ -1111,6 +1127,13 @@ class StorageCheck {
         Pass(instr.data, open);
       }
       const diag::FailureContext ended_at(block.terminator.span);
+      ComeIntoUse(MadeBy(block.terminator.data), open);
+      if (const auto* call = std::get_if<InvokeTerm>(&block.terminator.data)) {
+        Reach(call->unwind, open);
+        BeMade(MadeBy(block.terminator.data), open);
+        Reach(call->returned, open);
+        continue;
+      }
       for (const BlockId next : SuccessorsOf(block.terminator.data)) {
         Reach(next, open);
       }
@@ -1127,8 +1150,66 @@ class StorageCheck {
   // because one is kept for each block, as rustc's dataflow keeps its own.
   struct Open {
     std::vector<bool> in_use;
+    // Of the values made, whose bytes some way here has not put out of use.
+    std::vector<bool> to_end;
+    // Whether the bytes hold the value made in them.
+    std::vector<bool> made;
     std::vector<bool> begun;
   };
+
+  // Records that the transient `destination` defines lies in the bytes of
+  // `holding`, and follows it where they are its own.
+  void Hold(const Destination& destination, std::optional<LocalId> holding) {
+    const auto* defined = std::get_if<Transient>(&destination);
+    if (defined == nullptr || !holding.has_value()) {
+      return;
+    }
+    if (*holding == defined->value) {
+      Follow(defined->value);
+    } else {
+      held_in_[defined->value.value] = holding;
+    }
+  }
+
+  // The bit of the value `destination` is where a value of its own is made.
+  // Nothing brings a transient's bytes into use but making it.
+  [[nodiscard]] auto MadeAt(const Destination& destination) const
+      -> std::optional<std::size_t> {
+    const auto* defined = std::get_if<Transient>(&destination);
+    return defined == nullptr ? std::nullopt
+                              : followed_as_[defined->value.value];
+  }
+  [[nodiscard]] auto MadeBy(const InstrData& instr) const
+      -> std::optional<std::size_t> {
+    const auto* assign = std::get_if<AssignInstr>(&instr);
+    return assign == nullptr ? std::nullopt : MadeAt(assign->destination);
+  }
+  [[nodiscard]] auto MadeBy(const TerminatorData& terminator) const
+      -> std::optional<std::size_t> {
+    const auto* call = std::get_if<InvokeTerm>(&terminator);
+    return call == nullptr ? std::nullopt : MadeAt(call->destination);
+  }
+
+  static void ComeIntoUse(std::optional<std::size_t> made, Open& open) {
+    if (made.has_value()) {
+      open.in_use[*made] = true;
+      open.to_end[*made] = true;
+    }
+  }
+
+  static void BeMade(std::optional<std::size_t> made, Open& open) {
+    if (made.has_value()) {
+      open.made[*made] = true;
+    }
+  }
+
+  // The bytes of a value about to be made, which no way here may have left in
+  // use.
+  static void CheckMade(std::optional<std::size_t> made, const Open& open) {
+    if (made.has_value() && open.to_end[*made]) {
+      Refuse("a value is made again while its bytes are in use");
+    }
+  }
 
   // The bit `local` is followed as, given one where it has none yet.
   auto Follow(LocalId local) -> std::size_t {
@@ -1167,7 +1248,12 @@ class StorageCheck {
     if (const auto* storage = std::get_if<StorageInstr>(&instr)) {
       if (const auto bit = followed_as_[storage->of.value]) {
         open.in_use[*bit] = storage->op == StorageInstr::Op::kLive;
+        open.to_end[*bit] = false;
+        open.made[*bit] = false;
       }
+    } else if (const auto made = MadeBy(instr)) {
+      ComeIntoUse(made, open);
+      BeMade(made, open);
     } else if (const auto* begun = std::get_if<BeginStorageInstr>(&instr)) {
       if (const auto bit = BitOf(begun->place)) {
         open.begun[*bit] = true;
@@ -1190,14 +1276,22 @@ class StorageCheck {
     if (known->begun != open.begun) {
       Refuse("a variable is there on one way to a block and not on another");
     }
-    bool dropped = false;
+    bool changed = false;
     for (std::size_t bit = 0; bit < known->in_use.size(); ++bit) {
       if (known->in_use[bit] && !open.in_use[bit]) {
         known->in_use[bit] = false;
-        dropped = true;
+        changed = true;
+      }
+      if (known->made[bit] && !open.made[bit]) {
+        known->made[bit] = false;
+        changed = true;
+      }
+      if (!known->to_end[bit] && open.to_end[bit]) {
+        known->to_end[bit] = true;
+        changed = true;
       }
     }
-    if (dropped) {
+    if (changed) {
       pending_.push_back(at);
     }
   }
@@ -1214,6 +1308,13 @@ class StorageCheck {
         Pass(instr.data, open);
         CheckNamed(instr.data, open);
       } else {
+        if (const auto* storage = std::get_if<StorageInstr>(&instr.data)) {
+          CheckMadeValueEnds(*storage, open);
+        }
+        CheckMade(MadeBy(instr.data), open);
+        // Made by this instruction, so in use for the check of what it names.
+        ComeIntoUse(MadeBy(instr.data), open);
+        BeMade(MadeBy(instr.data), open);
         CheckNamed(instr.data, open);
         Pass(instr.data, open);
       }
@@ -1222,9 +1323,29 @@ class StorageCheck {
       }
     }
     const diag::FailureContext ended_at(block.terminator.span);
+    CheckMade(MadeBy(block.terminator.data), open);
+    ComeIntoUse(MadeBy(block.terminator.data), open);
+    BeMade(MadeBy(block.terminator.data), open);
     CheckNamed(block.terminator.data, open);
     if (LeavesTheBody(block.terminator.data)) {
       CheckLeft(open);
+      // Unwinding out of the body ends every byte of its frame.
+      if (!std::holds_alternative<UnwindResumeTerm>(block.terminator.data) &&
+          std::ranges::contains(open.to_end, true)) {
+        Refuse("control leaves the body with a value's bytes left in use");
+      }
+    }
+  }
+
+  // A made value's bytes come into use once, so putting them out of use where
+  // some way has not brought them in, or has put them out, is one end too many.
+  void CheckMadeValueEnds(const StorageInstr& storage, const Open& open) const {
+    if (fn_->locals.Get(storage.of).NamesStorage()) {
+      return;
+    }
+    const std::optional<std::size_t> bit = followed_as_[storage.of.value];
+    if (!bit.has_value() || !open.in_use[*bit]) {
+      Refuse("a value's bytes go out of use where they are not in use");
     }
   }
 
@@ -1232,12 +1353,19 @@ class StorageCheck {
   void CheckNamed(const Statement& statement, const Open& open) const {
     const auto named = Overloaded{
         [&](LocalId local) {
+          // A value lying in another local's bytes is there while they are.
+          while (held_in_[local.value].has_value()) {
+            local = *held_in_[local.value];
+          }
           const std::optional<std::size_t> bit = followed_as_[local.value];
           if (!bit.has_value()) {
             return;
           }
           if (!open.in_use[*bit]) {
             Refuse("a local is named with no storage in use");
+          }
+          if (!fn_->locals.Get(local).NamesStorage() && !open.made[*bit]) {
+            Refuse("a value is named that was not made");
           }
           if (begins_[*bit] && !open.begun[*bit]) {
             Refuse("a variable is named that has not begun, or has ended");
@@ -1258,6 +1386,9 @@ class StorageCheck {
   // The bit of each local some statement brings into use or begins, by the
   // local's id. Any other is in use wherever the body can name it.
   std::vector<std::optional<std::size_t>> followed_as_;
+  // By the local's id, the one whose bytes a transient lies in where that is
+  // another.
+  std::vector<std::optional<LocalId>> held_in_;
   // For each bit, whether some statement begins the local it is for.
   std::vector<bool> begins_;
   // What is open on reaching each block, none for one no way reaches.

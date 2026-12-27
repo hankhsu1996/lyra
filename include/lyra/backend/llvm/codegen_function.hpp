@@ -86,28 +86,34 @@ class CodeGenFunction {
       -> diag::Result<void>;
   // What this target makes of a LIR destination, named as rustc's codegen
   // names what it makes of a MIR place, operand or local (`PlaceRef`,
-  // `OperandRef`, `LocalRef`): a transient whose value is not kept in storage,
-  // still to be defined, as rustc's `LocalRef::PendingOperand`; or storage
-  // lying at `address` that holds a value of `type`, as rustc's `PlaceRef`.
+  // `OperandRef`, `LocalRef`): a transient still to be defined, as rustc's
+  // `LocalRef::PendingOperand`, with the bytes of its own LIR says its value is
+  // made in, or none; or storage lying at `address` that holds a value of
+  // `type`, as rustc's `PlaceRef`.
   struct PendingOperand {
     lir::LocalId value;
+    llvm::Value* storage = nullptr;
   };
   struct PlaceRef {
     llvm::Value* address = nullptr;
     lir::TypeId type;
   };
   using DestinationRef = std::variant<PendingOperand, PlaceRef>;
-  auto ResolveDestination(const lir::Destination& destination)
+  // `holding` is the local whose bytes the value put there lies in, as LIR
+  // answers it. Where that is the transient itself its bytes come into use
+  // here, ahead of any branch the step expands to.
+  auto ResolveDestination(
+      const lir::Destination& destination, std::optional<lir::LocalId> holding)
       -> diag::Result<DestinationRef>;
   // The type of the value `destination` holds.
   [[nodiscard]] auto TypeOf(const DestinationRef& destination) const
       -> lir::TypeId;
   // The storage a value lying in storage is built in: the place `destination`
-  // names, or storage of its own for a transient, made only by the step that
-  // builds a value there, as clang's `EnsureDest` makes a temporary only when
-  // handed no slot -- a transient that reads or moves in a value already made
-  // is that value and takes none. Nothing for a value computed as itself.
-  auto EnsureDestination(const DestinationRef& destination) -> llvm::Value*;
+  // names, or the bytes of its own a transient was given. Nothing for a value
+  // computed as itself. Building one for a transient LIR gave no bytes is a
+  // fault of the compiler, since nothing would end them.
+  [[nodiscard]] auto StorageOf(const DestinationRef& destination) const
+      -> llvm::Value*;
   // What an rvalue computes, built in the storage its destination gives where
   // it is built in storage, as rustc's `codegen_rvalue` and
   // `codegen_rvalue_operand` do for a place and for an operand.
@@ -125,6 +131,18 @@ class CodeGenFunction {
   // nothing for any other value, which the instruction answers as itself. LIR
   // states where each is ended.
   auto StorageFor(lir::TypeId type) -> llvm::Value*;
+  // Where the bytes of frame storage come into use and go out of it, named as
+  // clang names the two. Nothing is emitted where the body states no
+  // lifetimes.
+  void EmitLifetimeStart(llvm::Value* storage);
+  void EmitLifetimeEnd(llvm::Value* storage, llvm::IRBuilderBase& at) const;
+  // `storage`, frame storage only the instruction being lowered names, in use
+  // from here to the end of that instruction, as rustc ends the copies of a
+  // call's arguments (`lifetime_ends_after_call`). Where the instruction is
+  // unwound out of, a coroutine ends it too, since it may wait again, and any
+  // other body does not.
+  auto LifetimeEndsAfterInstr(llvm::Value* storage) -> llvm::Value*;
+  void EndLifetimesOfInstr(llvm::IRBuilderBase& at) const;
   // Frame storage for a local of `type`: the bytes of a value of it, or, of a
   // type that is storage rather than a value, those a complete object of it
   // takes, as a C++ local of class type takes its class's size. Fails where the
@@ -197,10 +215,12 @@ class CodeGenFunction {
   };
   // The two destinations of a call that can be unwound out of, as LLVM names
   // those of an invoke (`InvokeInst::getNormalDest`, `getUnwindDest`): the
-  // block the call returns to, and the landing unwinding out of it reaches.
+  // block the call returns to, and the landing unwinding out of it reaches,
+  // asked for where the call is made, since that is where what it has to end is
+  // known.
   struct InvokeDest {
     llvm::BasicBlock* normal;
-    llvm::BasicBlock* unwind;
+    llvm::function_ref<llvm::BasicBlock*()> unwind;
   };
   // The call on `callee`, made the way the place it is emitted at asks: naming
   // where a departure lands where the call being lowered names one, and
@@ -320,19 +340,22 @@ class CodeGenFunction {
   // where the value it completed with lies in its promise.
   auto LowerAwaitResume(const lir::CallInstr& call, lir::TypeId result_type)
       -> diag::Result<llvm::Value*>;
-  // `call` made as an invoke returning to `normal` and unwinding to `unwind`,
-  // answering what the call answers. A call this body realizes as its own
-  // instructions cannot be unwound out of, so control goes on to `normal`.
+  // `call` made as an invoke returning to `normal` and unwinding to what
+  // `unwind` answers, answering what the call answers. A call this body
+  // realizes as its own instructions cannot be unwound out of, so control goes
+  // on to `normal`.
   auto LowerInvoke(
       const lir::CallInstr& call, const DestinationRef& destination,
-      llvm::BasicBlock* normal, llvm::BasicBlock* unwind)
+      llvm::BasicBlock* normal, llvm::function_ref<llvm::BasicBlock*()> unwind)
       -> diag::Result<llvm::Value*>;
   // The landing pad unwinding to the cleanup block `target` enters through,
   // one per target and shared by every call unwinding there, as clang shares
   // one per scope. It catches where the way out through `target` ends where
   // this body takes what is unwinding, so the platform's search for a taker
   // stops in this frame, and only lets it on its way otherwise. Either way what
-  // arrived is kept in the frame's slot for it.
+  // arrived is kept in the frame's slot for it. A call of a coroutine with
+  // storage only it names lands on a pad of its own, which ends that storage:
+  // what a coroutine takes and goes on from may wait again.
   auto LandingPadFor(lir::BlockId target) -> llvm::BasicBlock*;
   // A landing pad that catches where `catches` holds, keeps what arrived in
   // the slot, and goes on with what `continue_at` emits.
@@ -453,7 +476,7 @@ class CodeGenFunction {
       -> diag::Result<llvm::Value*>;
   auto LowerMachineUnary(const lir::UnaryInstr& unary)
       -> diag::Result<llvm::Value*>;
-  auto LowerCast(const lir::CastInstr& cast, lir::TypeId result_type)
+  auto LowerCast(const lir::CastInstr& cast, const DestinationRef& destination)
       -> diag::Result<llvm::Value*>;
   // The body a table of bodies holds at `slot`.
   auto BodyAt(llvm::Value* table, std::uint64_t slot) -> llvm::Value*;
@@ -506,6 +529,8 @@ class CodeGenFunction {
   auto ResolvePlaceAddress(const lir::Place& place, PlaceAccess access)
       -> diag::Result<llvm::Value*>;
   auto LowerConstOperand(const lir::ConstOperand& constant) -> llvm::Value*;
+  // The bytes of `constant`, of a type lying in storage, written at `out`.
+  void StoreConstant(const lir::ConstOperand& constant, llvm::Value* out);
   auto LowerTerminatorInto(const lir::Terminator& terminator)
       -> diag::Result<void>;
 
@@ -556,10 +581,19 @@ class CodeGenFunction {
   llvm::IRBuilder<> builder_;
   TargetLowering lowering_;
   CallArranger arranger_;
+  // Whether this body states where its frame storage is in use. A coroutine's
+  // always does, as clang's do, since splitting the body keeps across a
+  // suspension whatever storage may be in use there, at every level.
+  bool should_emit_lifetime_markers_;
   // Where the call being lowered goes on from, while that call is one that can
   // depart; nothing while what is lowered continues in place.
   std::optional<InvokeDest> invoke_dest_;
   std::unordered_map<lir::LocalId, llvm::Value*> values_;
+  // The storage each transient made in storage was given, which outlasts a call
+  // that is unwound out of before it makes the value.
+  std::unordered_map<lir::LocalId, llvm::Value*> transient_storage_;
+  // The frame storage only the instruction being lowered names.
+  std::vector<llvm::Value*> lifetime_ends_after_instr_;
   std::vector<llvm::BasicBlock*> blocks_;
   // The landing pad each cleanup block is entered through, by block, made the
   // first time a call unwinds there.

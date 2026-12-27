@@ -86,9 +86,11 @@ auto EmittedModule::Release() && -> Owned {
 
 auto EmitModule(
     const lir::CompilationUnit& unit,
-    const std::optional<source::LineTables>& lines, diag::DiagnosticSink& sink)
-    -> std::optional<EmittedModule> {
-  std::optional<EmittedModule> emitted = CodeGenModule(unit, lines).Run(sink);
+    const std::optional<source::LineTables>& lines,
+    llvm::OptimizationLevel level, support::Sanitizer sanitizer,
+    diag::DiagnosticSink& sink) -> std::optional<EmittedModule> {
+  std::optional<EmittedModule> emitted =
+      CodeGenModule(unit, lines, level, sanitizer).Run(sink);
   if (emitted.has_value() &&
       base::CountingWork().load(std::memory_order_relaxed)) {
     kBackwardBranches.Add(CountBackwardBranches(emitted->Module()));

@@ -25,6 +25,7 @@
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
+#include "lyra/support/float_width.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/linkage.hpp"
 #include "lyra/support/value_operation.hpp"
@@ -1074,6 +1075,235 @@ TEST(LirVerifyTest, AWayThatBreaksAVariablesPairingIsRefused) {
     UnwindingBody body(Unwinds::kMayUnwind);
     const LocalId v = OneVariable(body);
     std::vector<BasicBlock> built = refused.blocks(body, v);
+    ExpectRefusedUnwinding(
+        body, Unwinds::kMayUnwind, std::move(built), refused.because,
+        refused.where);
+  }
+}
+
+// A real, which lies in storage, that a body defines once.
+auto RealValue(UnwindingBody& body) -> LocalId {
+  return body.body.locals.Add(
+      LocalDecl{
+          .name = "r",
+          .type = body.unit.types.Intern(
+              Type{RealType{.width = support::FloatWidth::k64}}),
+          .kind = LocalKind::kValue});
+}
+
+// `value` made of a constant, so in bytes of its own.
+auto Made(const UnwindingBody& body, LocalId value) -> Instr {
+  return Instr{
+      .data = AssignInstr{
+          .destination = Transient{.value = value},
+          .value = UseInstr{
+              .operand = ConstOperand{
+                  .value = {ConstantFloating{.value = 1.5}},
+                  .type = body.body.locals.Get(value).type}}}};
+}
+
+// `value` defined by `computed`, which reads a value lying somewhere already.
+auto Defined(LocalId value, Rvalue computed) -> Instr {
+  return Instr{
+      .data = AssignInstr{
+          .destination = Transient{.value = value},
+          .value = std::move(computed)}};
+}
+
+// A block ending in a call that makes `value`, which returns to `returned` and
+// unwinds to `unwind`.
+auto InvokingFor(
+    UnwindingBody& body, LocalId value, BlockId returned, BlockId unwind)
+    -> BasicBlock {
+  const TypeId type = body.body.locals.Get(value).type;
+  Function makes;
+  makes.result_type = type;
+  makes.return_place = makes.locals.Add(
+      LocalDecl{.name = "made", .type = type, .kind = LocalKind::kPlace});
+  makes.blocks.Add(Returning({}));
+  const FunctionId callee = body.unit.functions.Add(
+      Declared("makes", Unwinds::kMayUnwind), std::move(makes));
+  BasicBlock calling = body.Invoking(returned, unwind);
+  calling.terminator.data = InvokeTerm{
+      .destination = Transient{.value = value},
+      .call =
+          CallInstr{.target = FunctionTarget{.function = callee}, .args = {}},
+      .returned = returned,
+      .unwind = unwind};
+  return calling;
+}
+
+// The end of `value`, apart from its bytes going out of use.
+auto EndOf(UnwindingBody& body, LocalId value) -> Instr {
+  return Instr{
+      .data = AssignInstr{
+          .destination = body.Transient(),
+          .value = CallInstr{
+              .target = EndValueTarget{}, .args = {Use{.value = value}}}}};
+}
+
+// The bytes of a value made go out of use once on every way out of the extent
+// that made it: round a loop making it each time, over one arm making it, while
+// another value names it, or never where unwinding ends the frame. A call that
+// makes it brings them into use whichever way it is left, and only where it
+// returned is there a value to end.
+TEST(LirVerifyTest, AMadeValueWhoseBytesEndOnceOnEveryWayPasses) {
+  const std::vector<std::pair<std::string_view, BlocksOver>> bodies{
+      {"a loop",
+       [](UnwindingBody& body, LocalId r) {
+         return std::vector<BasicBlock>{
+             GoingTo(BlockId{1}, {}),
+             Choosing(
+                 body, BlockId{1}, BlockId{2}, {Made(body, r), OutOfUse(r)}),
+             Returning({})};
+       }},
+      {"one arm",
+       [](UnwindingBody& body, LocalId r) {
+         return std::vector<BasicBlock>{
+             Choosing(body, BlockId{1}, BlockId{2}, {}),
+             GoingTo(BlockId{2}, {Made(body, r), OutOfUse(r)}), Returning({})};
+       }},
+      {"named by another value",
+       [](UnwindingBody& body, LocalId r) {
+         const LocalId moved = RealValue(body);
+         return std::vector<BasicBlock>{Returning(
+             {Made(body, r),
+              Defined(moved, UseInstr{.operand = Use{.value = r}}),
+              Defined(
+                  RealValue(body), UseInstr{.operand = Use{.value = moved}}),
+              OutOfUse(r)})};
+       }},
+      {"made by a call",
+       [](UnwindingBody& body, LocalId r) {
+         BasicBlock unwound = Resuming();
+         unwound.instrs = {OutOfUse(r)};
+         return std::vector<BasicBlock>{
+             InvokingFor(body, r, BlockId{1}, BlockId{2}),
+             Returning({EndOf(body, r), OutOfUse(r)}), std::move(unwound)};
+       }},
+      {"unwinding", [](UnwindingBody& body, LocalId r) {
+         BasicBlock calling = body.Invoking(BlockId{1}, BlockId{2});
+         calling.instrs = {Made(body, r)};
+         return std::vector<BasicBlock>{
+             std::move(calling), Returning({OutOfUse(r)}), Resuming()};
+       }}};
+  for (const auto& [what, blocks] : bodies) {
+    UnwindingBody body(Unwinds::kMayUnwind);
+    const LocalId r = RealValue(body);
+    std::vector<BasicBlock> built = blocks(body, r);
+    EXPECT_NO_THROW(body.Verify(Unwinds::kMayUnwind, std::move(built))) << what;
+  }
+}
+
+// A made value's bytes left in use on one way, ended twice or before they come
+// into use, or named after they ended, through whatever names them, are refused
+// where that happens.
+TEST(LirVerifyTest, AWayThatBreaksAMadeValuesBytesIsRefused) {
+  struct Refused {
+    BlocksOver blocks;
+    std::string_view because;
+    source::SpanId where;
+  };
+  const std::vector<Refused> bodies{
+      {.blocks =
+           [](UnwindingBody& body, LocalId r) {
+             return std::vector<BasicBlock>{
+                 Choosing(body, BlockId{1}, BlockId{2}, {Made(body, r)}),
+                 GoingTo(BlockId{2}, {OutOfUse(r)}), Returning({})};
+           },
+       .because = "bytes left in use",
+       .where = TerminatorOf(BlockId{2})},
+      {.blocks =
+           [](UnwindingBody& body, LocalId r) {
+             return std::vector<BasicBlock>{
+                 GoingTo(BlockId{1}, {}),
+                 Choosing(body, BlockId{1}, BlockId{2}, {Made(body, r)}),
+                 Returning({OutOfUse(r)})};
+           },
+       .because = "made again while its bytes are in use",
+       .where = InstructionsOf(BlockId{1})},
+      {.blocks =
+           [](UnwindingBody& body, LocalId r) {
+             return std::vector<BasicBlock>{
+                 Returning({Made(body, r), OutOfUse(r), OutOfUse(r)})};
+           },
+       .because = "where they are not in use",
+       .where = InstructionsOf(BlockId{0})},
+      {.blocks =
+           [](UnwindingBody& body, LocalId r) {
+             return std::vector<BasicBlock>{
+                 Choosing(body, BlockId{1}, BlockId{2}, {}),
+                 GoingTo(BlockId{2}, {Made(body, r)}),
+                 Returning({OutOfUse(r)})};
+           },
+       .because = "where they are not in use",
+       .where = InstructionsOf(BlockId{2})},
+      {.blocks =
+           [](UnwindingBody& body, LocalId r) {
+             return std::vector<BasicBlock>{Returning(
+                 {Made(body, r), OutOfUse(r),
+                  Defined(
+                      RealValue(body), UseInstr{.operand = Use{.value = r}})})};
+           },
+       .because = "no storage in use",
+       .where = InstructionsOf(BlockId{0})},
+      // The call that would have made it was unwound out of, here and on one of
+      // two ways to where it is named.
+      {.blocks =
+           [](UnwindingBody& body, LocalId r) {
+             BasicBlock unwound = Resuming();
+             unwound.instrs = {EndOf(body, r), OutOfUse(r)};
+             return std::vector<BasicBlock>{
+                 InvokingFor(body, r, BlockId{1}, BlockId{2}),
+                 Returning({EndOf(body, r), OutOfUse(r)}), std::move(unwound)};
+           },
+       .because = "that was not made",
+       .where = InstructionsOf(BlockId{2})},
+      {.blocks =
+           [](UnwindingBody& body, LocalId r) {
+             BasicBlock unwound = Resuming();
+             unwound.instrs = {EndOf(body, r), OutOfUse(r)};
+             BasicBlock calling = body.Invoking(BlockId{3}, BlockId{2});
+             return std::vector<BasicBlock>{
+                 InvokingFor(body, r, BlockId{1}, BlockId{2}),
+                 std::move(calling), std::move(unwound),
+                 Returning({EndOf(body, r), OutOfUse(r)})};
+           },
+       .because = "that was not made",
+       .where = InstructionsOf(BlockId{2})},
+      // Through a value moved out of it, and through one read out of a slot.
+      {.blocks =
+           [](UnwindingBody& body, LocalId r) {
+             const LocalId moved = RealValue(body);
+             return std::vector<BasicBlock>{Returning(
+                 {Made(body, r),
+                  Defined(moved, UseInstr{.operand = Use{.value = r}}),
+                  OutOfUse(r),
+                  Defined(
+                      RealValue(body),
+                      UseInstr{.operand = Use{.value = moved}})})};
+           },
+       .because = "no storage in use",
+       .where = InstructionsOf(BlockId{0})},
+      {.blocks =
+           [](UnwindingBody& body, LocalId r) {
+             const LocalId slot = body.body.locals.Add(
+                 LocalDecl{
+                     .name = "s",
+                     .type = body.body.locals.Get(r).type,
+                     .kind = LocalKind::kPlace});
+             return std::vector<BasicBlock>{Returning(
+                 {InUse(slot), Defined(r, LoadInstr{.place = PlaceOf(slot)}),
+                  OutOfUse(slot),
+                  Defined(
+                      RealValue(body), UseInstr{.operand = Use{.value = r}})})};
+           },
+       .because = "no storage in use",
+       .where = InstructionsOf(BlockId{0})}};
+  for (const Refused& refused : bodies) {
+    UnwindingBody body(Unwinds::kMayUnwind);
+    const LocalId r = RealValue(body);
+    std::vector<BasicBlock> built = refused.blocks(body, r);
     ExpectRefusedUnwinding(
         body, Unwinds::kMayUnwind, std::move(built), refused.because,
         refused.where);

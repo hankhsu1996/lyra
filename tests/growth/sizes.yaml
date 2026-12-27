@@ -88,4 +88,5 @@ tagged_union_members: 520
 task_outputs: 512
 union_members: 256
 unread_parameter_width: 16384
+writes_beside_a_wait: 40
 writes_under_conditions: 32

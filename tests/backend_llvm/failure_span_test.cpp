@@ -4,6 +4,8 @@
 #include <tuple>
 #include <utility>
 
+#include <llvm/Passes/OptimizationLevel.h>
+
 #include "lyra/backend/llvm/emit.hpp"
 #include "lyra/backend/llvm/type_operation_collector.hpp"
 #include "lyra/diag/diagnostic.hpp"
@@ -13,6 +15,7 @@
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/source/span_id.hpp"
+#include "lyra/support/sanitizer.hpp"
 
 namespace lyra::backend::llvm_backend {
 namespace {
@@ -61,7 +64,9 @@ TEST(LlvmFailureSpan, AFailureInAFunctionStandsWhereItsBodyWasDeclared) {
       UnitComputing(lir::UseInstr{.operand = kMissing}, source::SpanId{});
   diag::DiagnosticSink sink;
   try {
-    std::ignore = EmitModule(unit, std::nullopt, sink);
+    std::ignore = EmitModule(
+        unit, std::nullopt, llvm::OptimizationLevel::O0,
+        support::Sanitizer::kNone, sink);
     FAIL() << "a read of a value the function lacks was generated";
   } catch (const std::exception& failure) {
     const diag::Diagnostic report = diag::InternalFailure(failure);

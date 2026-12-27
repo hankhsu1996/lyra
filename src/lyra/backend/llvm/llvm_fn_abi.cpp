@@ -11,7 +11,9 @@
 #include "lyra/backend/llvm/target_lowering.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
+#include "lyra/lir/type.hpp"
 
 namespace lyra::backend::llvm_backend {
 
@@ -76,9 +78,10 @@ auto CallArranger::DirectValue(CodeGenTypes& types, lir::TypeId type)
       .mode = PassDirect{}};
 }
 
-auto CallArranger::ReturnOfValue(CodeGenTypes& types, lir::TypeId type)
+auto CallArranger::ReturnOfValue(CodeGenModule& module, lir::TypeId type)
     -> ReturnInfo {
-  if (types.HasAggregateEvaluationKind(type)) {
+  CodeGenTypes& types = module.Types();
+  if (module.Unit().types.Get(type).HasAggregateEvaluationKind()) {
     return ReturnIndirect{.returned = types.Ptr()};
   }
   return ReturnDirect{

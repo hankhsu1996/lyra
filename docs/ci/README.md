@@ -227,6 +227,10 @@ declaration the compiler describes by data and one it states code for both leave
 statements tell the two apart. A report of a departure gives the numbers behind it, and for bytes
 how much a step and in which files, so a record line is read before it goes.
 
+A design may also say how much more its program holds as it runs, and is then run and held to that.
+Where what it holds is what bodies keep on their frames, `// @built: optimized` in its file has the
+program optimized, since without that no two values share storage, whichever of them is in use.
+
 Where a design departs from its statement today is recorded per path, in
 `tests/paths/<path>.growth.yaml`, beside that path's refusal and defect records and by the same
 rule. A design is held to exactly what is listed for it: something new departing fails the run, and
