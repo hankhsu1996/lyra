@@ -17,6 +17,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/assertion.hpp"
+#include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/operands.hpp"
 #include "lyra/hir/procedural_body.hpp"
@@ -1537,7 +1538,8 @@ class AwaitedProperty {
 }  // namespace
 
 auto AttemptsLayoutOf(
-    const hir::ProceduralBody& body, const hir::ConcurrentAssertion& assertion,
+    const hir::CompilationUnit& unit, const hir::ProceduralBody& body,
+    const hir::ConcurrentAssertion& assertion,
     std::optional<std::vector<SavedOperand>> saved)
     -> std::optional<AttemptsLayout> {
   const AssertionDispositions dispositions = DispositionsOf(assertion);
@@ -1553,7 +1555,8 @@ auto AttemptsLayoutOf(
         .fail = statement_of(dispositions.fail_stmt)};
   }
   AttemptsLayout layout = LayOutAttempts(
-      body, *dispositions.spec, ActingOutcomes(body, dispositions), instances);
+      unit, body, *dispositions.spec, ActingOutcomes(body, dispositions),
+      instances);
   // What is attached to a match runs whatever the attempt comes to (LRM 16.11).
   if (layout.reports == 0 && !layout.calls) return std::nullopt;
   return layout;
@@ -1623,13 +1626,14 @@ auto LowerExpectStmt(
   // at their values as of the Observed region (LRM 16.5.1, 16.17), so it saves
   // nothing.
   const AttemptsLayout layout = LayOutAttempts(
-      process.HirBody(), expect.spec,
+      process.Owner().Hir(), process.HirBody(), expect.spec,
       support::kAssertionPasses | support::kAssertionFails, std::nullopt);
 
-  // The wait decides each tick of a clock where it happens, so a clock whose
-  // occurrence only the waiting process could decide has nothing to watch it.
+  // The wait decides each tick of a clock where it happens, and ends by a
+  // failure in deciding one, so a clock whose occurrence only the waiting
+  // process could decide has nothing to watch it.
   for (const hir::AssertionClockId clock : layout.clocks) {
-    if (!ChangeDecides(
+    if (!ReadsStorageOrFails(
             process.HirBody().exprs, expect.spec.clocks.Get(clock).control)) {
       return diag::Fail(
           span, diag::DiagCode::kUnsupportedStatementForm,

@@ -25,7 +25,8 @@ namespace lyra::lowering::hir_to_mir {
 // no outcome of it runs a statement (LRM 16.14.1), and no match of its
 // sequences calls a subroutine (LRM 16.11).
 [[nodiscard]] auto AttemptsLayoutOf(
-    const hir::ProceduralBody& body, const hir::ConcurrentAssertion& assertion,
+    const hir::CompilationUnit& unit, const hir::ProceduralBody& body,
+    const hir::ConcurrentAssertion& assertion,
     std::optional<std::vector<SavedOperand>> saved)
     -> std::optional<AttemptsLayout>;
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -68,18 +69,6 @@ struct TypeAlignment {
   lir::TypeId type;
 };
 
-// How a call of the layer above is carried out, the role of clang's `CGCallee`:
-// on the entry or the body it names; as the operand it was handed, where a
-// unique pointer is the address of the storage it takes over, as a Rust `Box`
-// is; where a dynamic array's new storage places an element; where a position
-// naming no element reaches; where a type's record lies; or how large or how
-// aligned a type is.
-struct OrdinaryCall {};
-struct ForwardedOperand {};
-using CallForm = std::variant<
-    OrdinaryCall, ForwardedOperand, GenerationElementAddress, NoElementAnswer,
-    TypeRecordAddress, TypeSize, TypeAlignment>;
-
 // How an operator is carried out on operands of a type: by the machine, on
 // addresses or machine integers; an address moved by a count of the values it
 // points at, as C's pointer arithmetic moves one, which reads what it moves
@@ -142,6 +131,47 @@ struct StepByEntry {
   std::vector<PassMode> coordinates;
 };
 using ElementStep = std::variant<StepWithinArray, StepByEntry>;
+
+// Where a write in progress of part of a variable (LRM 11.5.1) goes on to: an
+// element of a fixed-size array, a component of the value designated, or a
+// member of a tagged union, which lies where the union does.
+struct WriteOfElement {
+  lir::TypeId array;
+  StepWithinArray step;
+};
+struct WriteOfComponent {
+  lir::TypeId aggregate;
+  std::size_t index;
+};
+struct WriteOfTaggedMember {};
+
+// The steps of such a write this target makes itself where the write has
+// nothing to consult, as a C++ compiler makes them of the library's inline
+// ones, the library's own step being made otherwise: opening it on a variable
+// whose value of `domain` lies where the library states, going on to a part,
+// and landing on the part reached. Designating the whole of what a write was
+// opened on is the same whatever the write consults.
+struct WriteOpened {
+  support::ValueDomain domain;
+};
+struct WriteOfWhole {};
+struct WriteOfPart {
+  std::variant<WriteOfElement, WriteOfComponent, WriteOfTaggedMember> part;
+};
+struct WriteLanded {};
+
+// How a call of the layer above is carried out, the role of clang's `CGCallee`:
+// on the entry or the body it names; as the operand it was handed, where a
+// unique pointer is the address of the storage it takes over, as a Rust `Box`
+// is; where a dynamic array's new storage places an element; where a position
+// naming no element reaches; where a type's record lies; how large or how
+// aligned a type is; or as a step of a write in progress.
+struct OrdinaryCall {};
+struct ForwardedOperand {};
+using CallForm = std::variant<
+    OrdinaryCall, ForwardedOperand, GenerationElementAddress, NoElementAnswer,
+    TypeRecordAddress, TypeSize, TypeAlignment, WriteOpened, WriteOfWhole,
+    WriteOfPart, WriteLanded>;
 
 // How each node of one function is carried out on this target, the role of
 // LLVM's `TargetLowering`, which says whether an operation is an instruction or
@@ -221,6 +251,12 @@ class TargetLowering {
       const lir::CallInstr& call, lir::TypeId result_type) const -> bool;
 
  private:
+  // The step of a write in progress `call`, on `builtin`, is made as; none
+  // where the library makes it whatever the write consults.
+  [[nodiscard]] auto WriteStepOf(
+      const lir::BuiltinTarget& builtin, const lir::CallInstr& call) const
+      -> std::optional<CallForm>;
+
   // How each of `coordinates` crosses to `entry`, which reads the one after
   // its receiver first.
   [[nodiscard]] auto CoordinatesCrossing(

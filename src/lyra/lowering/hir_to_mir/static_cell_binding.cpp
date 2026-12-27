@@ -137,7 +137,7 @@ auto BindCells(
       saved = SavedOperandsOf(body, scopes, enclosing, assertion);
     }
     std::optional<AttemptsLayout> layout =
-        AttemptsLayoutOf(body, assertion, std::move(saved));
+        AttemptsLayoutOf(unit_lowerer.Hir(), body, assertion, std::move(saved));
     if (!layout.has_value()) return nullptr;
     return std::make_shared<const AttemptsLayout>(*std::move(layout));
   };

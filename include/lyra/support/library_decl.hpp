@@ -2125,7 +2125,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     case LibraryDecl::kOpenWrite: {
       static constexpr LibraryDeclData kOpenWrite = [] {
         LibraryDeclData declaration = kHandle(
-            "open write", "open_write", kWordsNeedingEnd(480),
+            "open write", "open_write", kWordsNeedingEnd(488),
             "lyra::runtime::ScopedMutation", kReportsToASink,
             kOpenWriteAccesses, LifetimeCategory::kPointer, NoMember{});
         declaration.movability = Movability::kImmovable;

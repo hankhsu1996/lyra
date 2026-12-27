@@ -20,6 +20,8 @@
 #include "lyra/runtime/loop_blocks.hpp"
 #include "lyra/runtime/net.hpp"
 #include "lyra/runtime/object_ref.hpp"
+#include "lyra/runtime/observable.hpp"
+#include "lyra/runtime/open_write.hpp"
 #include "lyra/runtime/randomize_call.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/sampled_history.hpp"
@@ -568,6 +570,30 @@ auto HeldContentsOf(support::DeclaredMemberStorage storage)
           [&](const support::LibraryDeclMember& m) { return none(m); },
           [&](const support::LibraryObjectMember& m) { return none(m); }},
       storage);
+}
+
+auto OpenWriteLayoutOf() -> OpenWriteLayout {
+  return OpenWriteLayout{
+      .storage = OpenWrite::StorageOffset(),
+      .consulting = OpenWrite::ConsultingOffset()};
+}
+
+auto DesignationLayoutOf() -> DesignationLayout {
+  return DesignationLayout{
+      .write = offsetof(ErasedDesignation, write),
+      .at = offsetof(ErasedDesignation, at)};
+}
+
+// Every variable's storage begins with one part, the same whatever the value,
+// so where the word lies is read off any of them.
+auto CellObserversOffset() -> std::uint64_t {
+  const Var<value::BitVector<8>> cell;
+  const VariableCell& part = cell;
+  const Observable& watched = part;
+  return std::uint64_t{
+             std::bit_cast<std::uintptr_t>(&watched) -
+             std::bit_cast<std::uintptr_t>(&cell)} +
+         Observable::ObserversOffset();
 }
 
 auto LibraryPartLayoutOf(support::LibraryDecl decl) -> ObjectLayout {

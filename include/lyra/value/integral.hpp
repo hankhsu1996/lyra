@@ -1009,8 +1009,10 @@ class BitsRef {
     return *this;
   }
 
-  // Writes `bits`, answering the positions of the value it reached.
-  constexpr auto Set(const Part& bits) -> std::optional<BitPositions> {
+  // Writes `bits`, answering the positions of the value it reached. It stands
+  // where the write is made, so a start known there is a mask and a store.
+  [[gnu::always_inline]] constexpr auto Set(const Part& bits)
+      -> std::optional<BitPositions> {
     if (!start_) {
       return std::nullopt;
     }

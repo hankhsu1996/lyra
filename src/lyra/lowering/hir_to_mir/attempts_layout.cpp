@@ -22,6 +22,7 @@
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/assertion.hpp"
 #include "lyra/hir/assertion_clock.hpp"
+#include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/operands.hpp"
 #include "lyra/hir/procedural_body.hpp"
@@ -122,9 +123,11 @@ struct SettingSite {
 class LayoutBuilder {
  public:
   LayoutBuilder(
-      const hir::ProceduralBody& body, std::set<SettingSite> apart,
-      bool waits_for_steps, const std::optional<ProceduralInstances>& instances)
-      : body_(&body),
+      const hir::CompilationUnit& unit, const hir::ProceduralBody& body,
+      std::set<SettingSite> apart, bool waits_for_steps,
+      const std::optional<ProceduralInstances>& instances)
+      : unit_(&unit),
+        body_(&body),
         apart_(std::move(apart)),
         uses_(
             body, locals_,
@@ -145,7 +148,7 @@ class LayoutBuilder {
     }
     layout_.evaluates_between_ticks =
         spec.disable.has_value() &&
-        !hir::ReadsStorageOnly(body_->exprs, spec.disable->condition);
+        !hir::ReadsStorageOnly(*unit_, body_->exprs, spec.disable->condition);
     AddPropertyTable();
     if (instances_->has_value()) LayInstances(**instances_, spec);
     const auto asking = [&](Question question) {
@@ -2502,7 +2505,8 @@ class LayoutBuilder {
               // A condition reading nothing is settled before any tick.
               if (!abort.synchronous &&
                   (!abort.sensitivity.empty() ||
-                   !hir::ReadsStorageOnly(body_->exprs, abort.condition))) {
+                   !hir::ReadsStorageOnly(
+                       *unit_, body_->exprs, abort.condition))) {
                 std::ranges::copy_if(
                     abort.sensitivity,
                     std::back_inserter(layout_.read_between_ticks),
@@ -3371,6 +3375,7 @@ class LayoutBuilder {
     }
   }
 
+  const hir::CompilationUnit* unit_;
   const hir::ProceduralBody* body_;
   std::set<SettingSite> apart_;
   AttemptsLayout layout_;
@@ -3426,15 +3431,15 @@ class LayoutBuilder {
 }  // namespace
 
 auto LayOutAttempts(
-    const hir::ProceduralBody& body, const hir::PropertySpec& spec,
-    std::uint64_t acting, const std::optional<ProceduralInstances>& instances)
-    -> AttemptsLayout {
+    const hir::CompilationUnit& unit, const hir::ProceduralBody& body,
+    const hir::PropertySpec& spec, std::uint64_t acting,
+    const std::optional<ProceduralInstances>& instances) -> AttemptsLayout {
   std::set<SettingSite> apart;
   // An instance can mature after its leading clock has ticked in the time step,
   // so it begins at a step that is not a tick (LRM 16.14.6).
   bool waits_for_steps = instances.has_value();
   while (true) {
-    LayoutBuilder builder(body, apart, waits_for_steps, instances);
+    LayoutBuilder builder(unit, body, apart, waits_for_steps, instances);
     builder.Lay(spec, acting);
     if (builder.WaitsForSteps() != waits_for_steps) {
       waits_for_steps = true;

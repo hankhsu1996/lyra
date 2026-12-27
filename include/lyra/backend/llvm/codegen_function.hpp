@@ -277,8 +277,44 @@ class CodeGenFunction {
   auto LowerOrdinaryCall(
       const lir::CallInstr& call, const DestinationRef& destination)
       -> diag::Result<llvm::Value*>;
-  // The same for taking the thread back from a completed execution, which
-  // answers where the value it completed with lies in its promise.
+  // Makes a step of a write in progress: `in_place` where the write has
+  // nothing to consult, which `consulted`, the address of what it does, is
+  // null for, and `by_library` otherwise. Both arms end where the write goes
+  // on, or, for a call that may depart, at what follows it.
+  auto EmitWriteStep(
+      llvm::Value* consulted, llvm::function_ref<diag::Result<void>()> in_place,
+      llvm::function_ref<diag::Result<void>()> by_library)
+      -> diag::Result<void>;
+  // The write a designation lies within, where the part it designates lies,
+  // and what that write consults, null where it has nothing to.
+  struct Designated {
+    llvm::Value* write;
+    llvm::Value* at;
+    llvm::Value* consulted;
+  };
+  auto LoadDesignated(llvm::Value* designation) -> Designated;
+  void StoreDesignation(
+      llvm::Value* write, llvm::Value* at, llvm::Value* designation);
+  auto LoadConsulted(llvm::Value* write) -> llvm::Value*;
+  // The pointer `offset` bytes into `object`.
+  auto PointerAt(llvm::Value* object, std::uint64_t offset) -> llvm::Value*;
+  // Opening a write on a variable, going on to a part, and landing.
+  auto LowerWriteOpened(
+      const lir::CallInstr& call, const WriteOpened& opened,
+      const DestinationRef& destination) -> diag::Result<llvm::Value*>;
+  auto LowerWriteOfPart(
+      const lir::CallInstr& call, const WriteOfPart& written,
+      const DestinationRef& destination) -> diag::Result<llvm::Value*>;
+  auto LowerWriteLanded(
+      const lir::CallInstr& call, const DestinationRef& destination)
+      -> diag::Result<llvm::Value*>;
+  // Writes `bits` into the integral value of type `whole` lying at `at`, where
+  // `parts` say, telling nobody.
+  auto StoreBitsAt(
+      llvm::Value* at, lir::TypeId whole, std::span<const BitsPartRef> parts,
+      const OperandRef& bits) -> diag::Result<void>;
+  // The call taking the thread back from a completed execution, which answers
+  // where the value it completed with lies in its promise.
   auto LowerAwaitResume(const lir::CallInstr& call, lir::TypeId result_type)
       -> diag::Result<llvm::Value*>;
   // `call` made as an invoke returning to `normal` and unwinding to `unwind`,
@@ -367,8 +403,8 @@ class CodeGenFunction {
   // A store into a place ending in steps selecting bits: written where the
   // value lies, as instructions where they are stated on planes or reached by
   // words and by the library's insertion otherwise, or, into the value a write
-  // in progress designates, by that value's own entry, which hears which of
-  // them moved.
+  // in progress designates, by that value's own entry where the write has
+  // something to consult, which hears which of them moved.
   auto StoreBits(const lir::StoreInstr& store) -> diag::Result<llvm::Value*>;
   // The steps of a place selecting bits, outermost first, each with where it
   // starts lowered.

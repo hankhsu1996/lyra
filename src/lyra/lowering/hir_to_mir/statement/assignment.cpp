@@ -213,7 +213,8 @@ auto LowerExprStmt(
       steps.Body().AppendStmt(*std::move(stmt));
       return {};
     };
-    if (!hir::ReadsStorageOnly(hir_proc.exprs, access->base_value)) {
+    if (!hir::ReadsStorageOnly(
+            process.Owner().Hir(), hir_proc.exprs, access->base_value)) {
       if (auto base = append(access->base_value); !base) {
         return std::unexpected(std::move(base.error()));
       }

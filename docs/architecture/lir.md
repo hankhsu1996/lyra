@@ -589,16 +589,19 @@ a place but a value: the write itself, which the writer owns and ends and which 
 each place designated within it -- the whole of what it was opened on, and each part reached from
 there -- which borrows the write. Each step MIR takes within a write is one call on a designation
 answering with the next, and what the step does to the write -- an element step tells it what
-forming the element did -- is the library's, as it is in the C++ rendering of the same MIR. Where
-the write lands is a call on a designation, stated before anything is written there, that answers
-with the part's address; the part is then storage like any other. A run of elements written within a
-write is a call on the container's designation. Bits written within one are a store through the
-dereference of the designation of the value they lie in, naming the same parts and bits a store at a
-place names; the write keeps what those bits held and hears which of them moved. That is how the
-variable learns whether the write changed it (LRM 4.3). Which library entry realizes a step, and
-whether it is an instruction or a call at all, is a realization question answered below LIR; it
-never decides which node the step is expressed as. A mutating method on a receiver -- a container's
-`delete`, a queue's `push` -- changes the storage the receiver names in place.
+forming the element did -- is the library's, as it is in the C++ rendering of the same MIR. A write
+with nothing to consult -- nothing waits on the storage and nothing holds its writes aside -- has
+nothing to be told, so a step of it is where the part lies and nothing else, and a target makes it
+in place behind that one test, as a C++ compiler inlines the library's own. Where the write lands is
+a call on a designation, stated before anything is written there, that answers with the part's
+address; the part is then storage like any other. A run of elements written within a write is a call
+on the container's designation. Bits written within one are a store through the dereference of the
+designation of the value they lie in, naming the same parts and bits a store at a place names; the
+write keeps what those bits held and hears which of them moved. That is how the variable learns
+whether the write changed it (LRM 4.3). Which library entry realizes a step, and whether it is an
+instruction or a call at all, is a realization question answered below LIR; it never decides which
+node the step is expressed as. A mutating method on a receiver -- a container's `delete`, a queue's
+`push` -- changes the storage the receiver names in place.
 
 ### How a value lies below LIR
 

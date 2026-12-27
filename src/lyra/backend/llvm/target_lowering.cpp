@@ -24,6 +24,7 @@
 #include "lyra/lir/type.hpp"
 #include "lyra/runtime/object_layout.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/declared_member_storage.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/value_domain.hpp"
 
@@ -157,8 +158,58 @@ auto TargetLowering::CallFormOf(
                   ? PlaceAccess::kRead
                   : PlaceAccess::kWrite)};
     }
+    if (std::optional<CallForm> step = WriteStepOf(*builtin, call)) {
+      return *std::move(step);
+    }
+  }
+  if (const auto* write = std::get_if<lir::OpenWriteTarget>(&call.target);
+      write != nullptr && write->op == lir::OpenWriteTarget::Op::kLand) {
+    return WriteLanded{};
   }
   return OrdinaryCall{};
+}
+
+auto TargetLowering::WriteStepOf(
+    const lir::BuiltinTarget& builtin, const lir::CallInstr& call) const
+    -> std::optional<CallForm> {
+  if (builtin.fn == support::BuiltinFn::kOpenForWrite) {
+    // A reference or a driver names storage somebody else keeps, so what a
+    // write of it consults is found through it.
+    const auto wrapper = WrapperOf(StorageReached(OperandType(call.args[0])));
+    if (!wrapper.has_value() || wrapper->first != support::LibraryDecl::kCell) {
+      return std::nullopt;
+    }
+    const auto domain = RealizedDomainOf(*unit_, wrapper->second);
+    if (!domain || !runtime::HeldContentsOf(
+                        support::LibraryStorageMember{
+                            .decl = wrapper->first, .domain = *domain})
+                        .has_value()) {
+      return std::nullopt;
+    }
+    return WriteOpened{.domain = *domain};
+  }
+  if (builtin.fn == support::BuiltinFn::kDesignateWhole) {
+    return WriteOfWhole{};
+  }
+  if (builtin.fn == support::BuiltinFn::kDesignateElement) {
+    const lir::TypeId array = ValuesBehind(OperandType(call.args[0]));
+    return WriteOfPart{WriteOfElement{
+        .array = array,
+        .step = StepWithinArray{
+            .no_element = NoElementCall(
+                unit_->types,
+                unit_->types.Get(array).Get<lir::ArrayType>().element,
+                PlaceAccess::kWrite)}}};
+  }
+  if (builtin.fn == support::BuiltinFn::kDesignateComponent) {
+    return WriteOfPart{WriteOfComponent{
+        .aggregate = ValuesBehind(OperandType(call.args[0])),
+        .index = builtin.position->value}};
+  }
+  if (builtin.fn == support::BuiltinFn::kDesignateMember) {
+    return WriteOfPart{WriteOfTaggedMember{}};
+  }
+  return std::nullopt;
 }
 
 auto TargetLowering::OperatorFormOf(const lir::BinaryInstr& binary) const

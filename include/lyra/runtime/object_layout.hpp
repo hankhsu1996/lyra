@@ -51,6 +51,27 @@ using HeldContents = std::variant<ContentsAt, ContentsIndirectAt>;
 auto HeldContentsOf(support::DeclaredMemberStorage storage)
     -> std::optional<HeldContents>;
 
+// Where, in a write in progress (LRM 11.5.1) and in a place designated within
+// one, a target making a step of the write itself reads and writes what the
+// library's own step does. The write keeps the address its contents lie at and
+// the address of what it consults, null where nothing waits on the storage and
+// nothing holds its writes aside: a step of such a write is where the part
+// lies and nothing else, and any other step is the library's.
+struct OpenWriteLayout {
+  std::uint64_t storage;
+  std::uint64_t consulting;
+};
+auto OpenWriteLayoutOf() -> OpenWriteLayout;
+struct DesignationLayout {
+  std::uint64_t write;
+  std::uint64_t at;
+};
+auto DesignationLayoutOf() -> DesignationLayout;
+
+// How far into a variable's storage the word lies that is zero where a write of
+// the variable has nothing to consult.
+auto CellObserversOffset() -> std::uint64_t;
+
 // The same for the part of a value this library builds where a class of the
 // source extends the library class `decl` states: what that part
 // occupies, which is where the class's own storage begins.
