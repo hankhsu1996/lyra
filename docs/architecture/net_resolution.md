@@ -141,8 +141,14 @@ topology assembled as the design is built, never a list the net's unit gathers.
    contributions and nothing else: what a net costs for its drivers follows how many it has, and one
    nothing drives keeps nothing for them. A driver whose source is the whole of an object of the
    net's type, given unchanged, has no code of its source's to run, so the run keeps it, with the
-   object it gives, and what it costs is still one entry per such driver. A driver's type fixes how
-   wide its value is, so no driver keeps that width.
+   object it gives, and what it costs is still one entry per such driver. A driver's type fixes what
+   it gives, so no driver keeps a width. A driver of the whole net, a three-state one aside, gives a
+   value of the net's own type, computed or carried, so giving one costs what taking a value of that
+   type does, whatever the type; a driver of part of a net gives the positions of that part, and a
+   three-state driver gives with its positions whether it drives each. Which part a target, a source
+   or a side of a connection names is what it reaches and not how it is written, so a constant
+   select taking every bit of a packed value names the whole of it (LRM 11.5.1), and one whose
+   position each object computes names a part.
 3. What a net shows follows every contribution change, but a change is published only when the value
    shown changes (LRM 4.3: an update event is a change in state). A contribution that moves without
    changing the value shown wakes no observer.
@@ -193,40 +199,42 @@ topology assembled as the design is built, never a list the net's unit gathers.
    disagree the standard states no order to take the connections in, and the program is reported
    rather than answered. The check reads what the nets state, where the join is made.
 10. Positions one driver decides show that driver's contribution, and nothing resolves them: the
-    driver's update is the net's change there, published as invariant 3 requires. One driver decides
-    the positions it drives where it is the only driver reaching them, gives neither value at the
-    high-impedance strength and is no three-state driver, which leaves to the net type every
-    position it does not drive (LRM 28.6), and the net type contributes there at that strength and
-    keeps nothing. Which names a connection placed the positions under does not enter it: the
-    contribution is laid into every name reaching them, over the positions each holds, as a
-    resolution's result would be. Whatever lays positions -- a driver's change, a resolution, a
-    force or a release -- lays them into every name it reaches before anything waiting on any of
-    them is told, and what those waits wake to run at the occurrence runs once all are told, so no
-    name is read with its old value while another holds the new (LRM 10.11, 23.3.3.7, 9.4.2). A
-    write that telling sets off -- one made by an execution run at the occurrence -- is an update of
-    its own and is made once the telling is done. Each laying keeps what it moved in each name apart
-    until it has told it, since one laying can reach a physical net twice, through two parts of one
-    name that a connection made one net; so every change is told once, against what the name showed
-    before it. Where the connection made the names one simulated net (LRM 23.3.3.7), every name of a
-    physical net being exactly its positions and holding them laid out alike, one name holds the
-    value and every other shows it where it lies, whatever drives it, so positions are laid into
-    that one name alone, what covers any name covers it, and nothing runs for the others. That name
-    is the one whose driver is the only one, where one is, so a driver deciding the positions alone
-    writes where every name reads; it is chosen once, as the positions settle. Whether one driver
-    decides a physical net's positions is settled over the elaborated design, once every driver has
-    attached and every connection has joined, and never where a unit is compiled. Under a procedural
-    continuous assignment the driver's writes land in its contribution, which the net resolves under
-    the assignment as any net does, so the positions it does not hold show the driver's value and
-    the rest show it once released (LRM 10.6.2). It is in force from the moment it begins and not
-    from its first evaluated value, so a net that shows its one driver's value without resolving
-    keeps that value apart from what it shows from then on. A driver that gives the whole of an
-    object of the net's own type, unchanged -- a variable, or another net -- is carried by the run:
-    its unit compiles nothing for it beyond stating the drive, since what it gives is never
-    computed, and it gives the object's value at its turn and after each change of the object (LRM
-    23.3.3, 4.9.1). The net it is of is an object with a value of its own as any net is, and names
-    where that value is kept the way a variable so driven does, so which nets and variables are kept
-    in one place is one rule for both ([`scheduling.md`](scheduling.md)). A net several drivers
-    reach is never kept with another, since what it shows is what they resolve to.
+    driver's update is the net's change there, published as invariant 3 requires, and where it gives
+    the whole of a net whose positions need no name to resolve under, that update is one store of
+    the value it gives. One driver decides the positions it drives where it is the only driver
+    reaching them, gives neither value at the high-impedance strength and is no three-state driver,
+    which leaves to the net type every position it does not drive (LRM 28.6), and the net type
+    contributes there at that strength and keeps nothing. Which names a connection placed the
+    positions under does not enter it: the contribution is laid into every name reaching them, over
+    the positions each holds, as a resolution's result would be. Whatever lays positions -- a
+    driver's change, a resolution, a force or a release -- lays them into every name it reaches
+    before anything waiting on any of them is told, and what those waits wake to run at the
+    occurrence runs once all are told, so no name is read with its old value while another holds the
+    new (LRM 10.11, 23.3.3.7, 9.4.2). A write that telling sets off -- one made by an execution run
+    at the occurrence -- is an update of its own and is made once the telling is done. Each laying
+    keeps what it moved in each name apart until it has told it, since one laying can reach a
+    physical net twice, through two parts of one name that a connection made one net; so every
+    change is told once, against what the name showed before it. Where the connection made the names
+    one simulated net (LRM 23.3.3.7), every name of a physical net being exactly its positions and
+    holding them laid out alike, one name holds the value and every other shows it where it lies,
+    whatever drives it, so positions are laid into that one name alone, what covers any name covers
+    it, and nothing runs for the others. That name is the one whose driver is the only one, where
+    one is, so a driver deciding the positions alone writes where every name reads; it is chosen
+    once, as the positions settle. Whether one driver decides a physical net's positions is settled
+    over the elaborated design, once every driver has attached and every connection has joined, and
+    never where a unit is compiled. Under a procedural continuous assignment the driver's writes
+    land in its contribution, which the net resolves under the assignment as any net does, so the
+    positions it does not hold show the driver's value and the rest show it once released (LRM
+    10.6.2). It is in force from the moment it begins and not from its first evaluated value, so a
+    net that shows its one driver's value without resolving keeps that value apart from what it
+    shows from then on. A driver that gives the whole of an object of the net's own type, unchanged
+    -- a variable, or another net -- is carried by the run: its unit compiles nothing for it beyond
+    stating the drive, since what it gives is never computed, and it gives the object's value at its
+    turn and after each change of the object (LRM 23.3.3, 4.9.1). The net it is of is an object with
+    a value of its own as any net is, and names where that value is kept the way a variable so
+    driven does, so which nets and variables are kept in one place is one rule for both
+    ([`scheduling.md`](scheduling.md)). A net several drivers reach is never kept with another,
+    since what it shows is what they resolve to.
 11. A driver's contribution starts at high impedance and the driver gives its first value at time
     zero, in its turn after every procedure that starts by waiting for a change is waiting
     (`elaboration_lifecycle.md`), so the net's first value is a change a waiting procedure sees (LRM

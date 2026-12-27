@@ -96,7 +96,7 @@ module PortDrivesNet (
 );
   wire [3:0] w;
   assign w = in;
-  assign (weak0, weak1) w = 4'b0000;
+  buf (weak0, weak1) weaker[3:0] (w, 4'b0000);
 endmodule
 
 module Top;

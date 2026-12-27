@@ -646,14 +646,22 @@ auto UnresolvedNetOf(void* net) -> UnresolvedNet<T>& {
 // of it depends on one; a handle giving them as `U` is made over it. The one
 // driver of a net no net type resolves lies there as itself.
 template <typename U>
-auto ResolvedNetDriverAt(const void* driver) -> ResolvedNetDriver<U> {
-  return ResolvedNetDriver<U>(*static_cast<const AttachedDriver*>(driver));
+auto PartNetDriverAt(const void* driver) -> PartNetDriver<U> {
+  return PartNetDriver<U>(*static_cast<const AttachedPositionsDriver*>(driver));
 }
 
-// A three-state driver lies there the same way.
+// A driver of a whole net lies there the same way, and gives values of `T`, the
+// net's own type.
+template <typename T>
+auto WholeNetDriverAt(const void* driver) -> WholeNetDriver<T> {
+  return WholeNetDriver<T>(*static_cast<const AttachedWholeDriver*>(driver));
+}
+
+// So does a three-state driver.
 template <typename U>
 auto ThreeStateNetDriverAt(const void* driver) -> ThreeStateNetDriver<U> {
-  return ThreeStateNetDriver<U>(*static_cast<const AttachedDriver*>(driver));
+  return ThreeStateNetDriver<U>(
+      *static_cast<const AttachedPositionsDriver*>(driver));
 }
 
 template <typename T>
@@ -1591,7 +1599,8 @@ using lyra::runtime::ArrayAt;
 using lyra::runtime::ArrayTypeAt;
 using lyra::runtime::AssertionControl;
 using lyra::runtime::AssociativeCoreAt;
-using lyra::runtime::AttachedDriver;
+using lyra::runtime::AttachedPositionsDriver;
+using lyra::runtime::AttachedWholeDriver;
 using lyra::runtime::AwaiterAt;
 using lyra::runtime::Bit16;
 using lyra::runtime::Bit32;
@@ -1705,6 +1714,7 @@ using lyra::runtime::OpenRefWrite;
 using lyra::runtime::OpenWrite;
 using lyra::runtime::OwnedLaidOutCopy;
 using lyra::runtime::ParkAt;
+using lyra::runtime::PartNetDriverAt;
 using lyra::runtime::PerIntervalAwaiter;
 using lyra::runtime::PositionNamedAt;
 using lyra::runtime::ProcessAwait;
@@ -1744,7 +1754,6 @@ using lyra::runtime::RefSampledBytes;
 using lyra::runtime::RefSampledGet;
 using lyra::runtime::RefSet;
 using lyra::runtime::ResolvedNet;
-using lyra::runtime::ResolvedNetDriverAt;
 using lyra::runtime::ResumeInRegionAfter;
 using lyra::runtime::ResumeInRegionAfterReal;
 using lyra::runtime::RunDesignRoot;
@@ -1796,6 +1805,7 @@ using lyra::runtime::WaitRecollectingEvent;
 using lyra::runtime::WaitUntil;
 using lyra::runtime::WatchedPlace;
 using lyra::runtime::WeakObjectRef;
+using lyra::runtime::WholeNetDriverAt;
 using lyra::value::BitVec;
 using lyra::value::ByteString;
 using lyra::value::DpiOpenArray;
@@ -6528,7 +6538,7 @@ void lyra_rt_net_join_whole(void* net, void* other, const void* location) {
       SourceLocationAt(location));
 }
 
-auto lyra_rt_attach_driver(
+auto lyra_rt_attach_part_driver(
     void* net, std::int64_t strength0, std::int64_t strength1,
     std::int64_t first, std::int64_t reached_first, std::int64_t reached_count,
     const void* location, void* out) -> void* {
@@ -6537,6 +6547,15 @@ auto lyra_rt_attach_driver(
       static_cast<lyra::runtime::ConnectableNet*>(net)->AttachDriverOfPositions(
           strength0, strength1, first, reached_first, reached_count,
           SourceLocationAt(location)));
+}
+
+auto lyra_rt_attach_whole_driver(
+    void* net, std::int64_t strength0, std::int64_t strength1,
+    const void* location, void* out) -> void* {
+  return Emplace(
+      out,
+      static_cast<lyra::runtime::ConnectableNet*>(net)->AttachDriverOfWhole(
+          strength0, strength1, SourceLocationAt(location)));
 }
 
 auto lyra_rt_attach_three_state_driver(
@@ -6550,10 +6569,14 @@ auto lyra_rt_attach_three_state_driver(
                    SourceLocationAt(location)));
 }
 
-auto lyra_rt_laidout_attach_whole_driver(
+void lyra_rt_laidout_whole_net_driver_set(void* driver, const void* value) {
+  WholeNetDriverAt<LaidOutValue>(driver).SetBytes(value);
+}
+
+auto lyra_rt_laidout_unresolved_net_attach_driver(
     void* net, const void* location, void* out) -> void* {
   return Emplace(
-      out, UnresolvedNetOf<LaidOutValue>(net).AttachWholeDriver(
+      out, UnresolvedNetOf<LaidOutValue>(net).AttachDriver(
                SourceLocationAt(location)));
 }
 
@@ -6595,11 +6618,11 @@ auto lyra_rt_string_unresolved_net_sampled_get(void* net, const void* location)
     -> const void* {
   return &UnresolvedNetOf<String>(net).SampledGet(SourceLocationAt(location));
 }
-auto lyra_rt_string_attach_whole_driver(
+auto lyra_rt_string_unresolved_net_attach_driver(
     void* net, const void* location, void* out) -> void* {
   return Emplace(
-      out, UnresolvedNetOf<String>(net).AttachWholeDriver(
-               SourceLocationAt(location)));
+      out,
+      UnresolvedNetOf<String>(net).AttachDriver(SourceLocationAt(location)));
 }
 auto lyra_rt_string_unresolved_net_driver_get(void* driver) -> const void* {
   return &UnresolvedNetDriverAt<String>(driver).Get();
@@ -6635,11 +6658,10 @@ auto lyra_rt_real_unresolved_net_sampled_get(void* net, const void* location)
     -> const void* {
   return &UnresolvedNetOf<Real>(net).SampledGet(SourceLocationAt(location));
 }
-auto lyra_rt_real_attach_whole_driver(
+auto lyra_rt_real_unresolved_net_attach_driver(
     void* net, const void* location, void* out) -> void* {
   return Emplace(
-      out,
-      UnresolvedNetOf<Real>(net).AttachWholeDriver(SourceLocationAt(location)));
+      out, UnresolvedNetOf<Real>(net).AttachDriver(SourceLocationAt(location)));
 }
 auto lyra_rt_real_unresolved_net_driver_get(void* driver) -> const void* {
   return &UnresolvedNetDriverAt<Real>(driver).Get();
@@ -6678,11 +6700,11 @@ auto lyra_rt_shortreal_unresolved_net_sampled_get(
   return &UnresolvedNetOf<ShortReal>(net).SampledGet(
       SourceLocationAt(location));
 }
-auto lyra_rt_shortreal_attach_whole_driver(
+auto lyra_rt_shortreal_unresolved_net_attach_driver(
     void* net, const void* location, void* out) -> void* {
   return Emplace(
-      out, UnresolvedNetOf<ShortReal>(net).AttachWholeDriver(
-               SourceLocationAt(location)));
+      out,
+      UnresolvedNetOf<ShortReal>(net).AttachDriver(SourceLocationAt(location)));
 }
 auto lyra_rt_shortreal_unresolved_net_driver_get(void* driver) -> const void* {
   return &UnresolvedNetDriverAt<ShortReal>(driver).Get();
@@ -6722,11 +6744,11 @@ auto lyra_rt_managedref_unresolved_net_sampled_get(
   return &UnresolvedNetOf<ObjectRef>(net).SampledGet(
       SourceLocationAt(location));
 }
-auto lyra_rt_managedref_attach_whole_driver(
+auto lyra_rt_managedref_unresolved_net_attach_driver(
     void* net, const void* location, void* out) -> void* {
   return Emplace(
-      out, UnresolvedNetOf<ObjectRef>(net).AttachWholeDriver(
-               SourceLocationAt(location)));
+      out,
+      UnresolvedNetOf<ObjectRef>(net).AttachDriver(SourceLocationAt(location)));
 }
 auto lyra_rt_managedref_unresolved_net_driver_get(void* driver) -> const void* {
   return &UnresolvedNetDriverAt<ObjectRef>(driver).Get();
@@ -8250,15 +8272,19 @@ void lyra_rt_ref_construct(void* storage) {
 void lyra_rt_any_reference_construct(void* storage) {
   BuildAt<AnyReference>(storage);
 }
-// A driver starts unattached. One of some positions is what its net attaches
-// for it, which names no type it gives them as, whether or not it is a
-// three-state one; the one driver of a net no net type resolves is the address
-// of its net, whatever type that holds, so it starts as no address.
-void lyra_rt_resolved_net_driver_construct(void* storage) {
-  BuildAt<AttachedDriver>(storage);
+// A driver starts unattached. One of a net resolving positions is what its net
+// attaches for it, which names no type it gives a value of, whether it is a
+// driver of part of the net, of the whole net, or a three-state one; the one
+// driver of a net no net type resolves is the address of its net, whatever type
+// that holds, so it starts as no address.
+void lyra_rt_part_net_driver_construct(void* storage) {
+  BuildAt<AttachedPositionsDriver>(storage);
+}
+void lyra_rt_whole_net_driver_construct(void* storage) {
+  BuildAt<AttachedWholeDriver>(storage);
 }
 void lyra_rt_three_state_net_driver_construct(void* storage) {
-  BuildAt<AttachedDriver>(storage);
+  BuildAt<AttachedPositionsDriver>(storage);
 }
 void lyra_rt_unresolved_net_driver_construct(void* storage) {
   BuildAt<void*>(storage);
@@ -8639,8 +8665,11 @@ auto lyra_rt_bit8_resolved_net_sampled_get(void* net, const void* location)
     -> const void* {
   return HandleTo(NetOf<Bit8>(net).SampledGet(SourceLocationAt(location)));
 }
-void lyra_rt_bit8_resolved_net_driver_set(void* driver, const void* value) {
-  ResolvedNetDriverAt<Bit8>(driver).Set(Read<Bit8>(value));
+void lyra_rt_bit8_part_net_driver_set(void* driver, const void* value) {
+  PartNetDriverAt<Bit8>(driver).Set(Read<Bit8>(value));
+}
+void lyra_rt_bit8_whole_net_driver_set(void* driver, const void* value) {
+  WholeNetDriverAt<Bit8>(driver).Set(Read<Bit8>(value));
 }
 
 void lyra_rt_bit16_cell_construct(void* storage) {
@@ -8802,8 +8831,11 @@ auto lyra_rt_bit16_resolved_net_sampled_get(void* net, const void* location)
     -> const void* {
   return HandleTo(NetOf<Bit16>(net).SampledGet(SourceLocationAt(location)));
 }
-void lyra_rt_bit16_resolved_net_driver_set(void* driver, const void* value) {
-  ResolvedNetDriverAt<Bit16>(driver).Set(Read<Bit16>(value));
+void lyra_rt_bit16_part_net_driver_set(void* driver, const void* value) {
+  PartNetDriverAt<Bit16>(driver).Set(Read<Bit16>(value));
+}
+void lyra_rt_bit16_whole_net_driver_set(void* driver, const void* value) {
+  WholeNetDriverAt<Bit16>(driver).Set(Read<Bit16>(value));
 }
 
 void lyra_rt_bit32_cell_construct(void* storage) {
@@ -8965,8 +8997,11 @@ auto lyra_rt_bit32_resolved_net_sampled_get(void* net, const void* location)
     -> const void* {
   return HandleTo(NetOf<Bit32>(net).SampledGet(SourceLocationAt(location)));
 }
-void lyra_rt_bit32_resolved_net_driver_set(void* driver, const void* value) {
-  ResolvedNetDriverAt<Bit32>(driver).Set(Read<Bit32>(value));
+void lyra_rt_bit32_part_net_driver_set(void* driver, const void* value) {
+  PartNetDriverAt<Bit32>(driver).Set(Read<Bit32>(value));
+}
+void lyra_rt_bit32_whole_net_driver_set(void* driver, const void* value) {
+  WholeNetDriverAt<Bit32>(driver).Set(Read<Bit32>(value));
 }
 
 void lyra_rt_bit64_cell_construct(void* storage) {
@@ -9128,8 +9163,11 @@ auto lyra_rt_bit64_resolved_net_sampled_get(void* net, const void* location)
     -> const void* {
   return HandleTo(NetOf<Bit64>(net).SampledGet(SourceLocationAt(location)));
 }
-void lyra_rt_bit64_resolved_net_driver_set(void* driver, const void* value) {
-  ResolvedNetDriverAt<Bit64>(driver).Set(Read<Bit64>(value));
+void lyra_rt_bit64_part_net_driver_set(void* driver, const void* value) {
+  PartNetDriverAt<Bit64>(driver).Set(Read<Bit64>(value));
+}
+void lyra_rt_bit64_whole_net_driver_set(void* driver, const void* value) {
+  WholeNetDriverAt<Bit64>(driver).Set(Read<Bit64>(value));
 }
 
 void lyra_rt_logic8_cell_construct(void* storage) {
@@ -9293,8 +9331,11 @@ auto lyra_rt_logic8_resolved_net_sampled_get(void* net, const void* location)
     -> const void* {
   return HandleTo(NetOf<Logic8>(net).SampledGet(SourceLocationAt(location)));
 }
-void lyra_rt_logic8_resolved_net_driver_set(void* driver, const void* value) {
-  ResolvedNetDriverAt<Logic8>(driver).Set(Read<Logic8>(value));
+void lyra_rt_logic8_part_net_driver_set(void* driver, const void* value) {
+  PartNetDriverAt<Logic8>(driver).Set(Read<Logic8>(value));
+}
+void lyra_rt_logic8_whole_net_driver_set(void* driver, const void* value) {
+  WholeNetDriverAt<Logic8>(driver).Set(Read<Logic8>(value));
 }
 void lyra_rt_logic8_three_state_net_driver_set_with_enable(
     void* driver, const void* value, const void* enable) {
@@ -9463,8 +9504,11 @@ auto lyra_rt_logic16_resolved_net_sampled_get(void* net, const void* location)
     -> const void* {
   return HandleTo(NetOf<Logic16>(net).SampledGet(SourceLocationAt(location)));
 }
-void lyra_rt_logic16_resolved_net_driver_set(void* driver, const void* value) {
-  ResolvedNetDriverAt<Logic16>(driver).Set(Read<Logic16>(value));
+void lyra_rt_logic16_part_net_driver_set(void* driver, const void* value) {
+  PartNetDriverAt<Logic16>(driver).Set(Read<Logic16>(value));
+}
+void lyra_rt_logic16_whole_net_driver_set(void* driver, const void* value) {
+  WholeNetDriverAt<Logic16>(driver).Set(Read<Logic16>(value));
 }
 void lyra_rt_logic16_three_state_net_driver_set_with_enable(
     void* driver, const void* value, const void* enable) {
@@ -9633,8 +9677,11 @@ auto lyra_rt_logic32_resolved_net_sampled_get(void* net, const void* location)
     -> const void* {
   return HandleTo(NetOf<Logic32>(net).SampledGet(SourceLocationAt(location)));
 }
-void lyra_rt_logic32_resolved_net_driver_set(void* driver, const void* value) {
-  ResolvedNetDriverAt<Logic32>(driver).Set(Read<Logic32>(value));
+void lyra_rt_logic32_part_net_driver_set(void* driver, const void* value) {
+  PartNetDriverAt<Logic32>(driver).Set(Read<Logic32>(value));
+}
+void lyra_rt_logic32_whole_net_driver_set(void* driver, const void* value) {
+  WholeNetDriverAt<Logic32>(driver).Set(Read<Logic32>(value));
 }
 void lyra_rt_logic32_three_state_net_driver_set_with_enable(
     void* driver, const void* value, const void* enable) {
@@ -9803,8 +9850,11 @@ auto lyra_rt_logic64_resolved_net_sampled_get(void* net, const void* location)
     -> const void* {
   return HandleTo(NetOf<Logic64>(net).SampledGet(SourceLocationAt(location)));
 }
-void lyra_rt_logic64_resolved_net_driver_set(void* driver, const void* value) {
-  ResolvedNetDriverAt<Logic64>(driver).Set(Read<Logic64>(value));
+void lyra_rt_logic64_part_net_driver_set(void* driver, const void* value) {
+  PartNetDriverAt<Logic64>(driver).Set(Read<Logic64>(value));
+}
+void lyra_rt_logic64_whole_net_driver_set(void* driver, const void* value) {
+  WholeNetDriverAt<Logic64>(driver).Set(Read<Logic64>(value));
 }
 void lyra_rt_logic64_three_state_net_driver_set_with_enable(
     void* driver, const void* value, const void* enable) {
@@ -9985,10 +10035,13 @@ auto lyra_rt_bit_wide_resolved_net_sampled_get(void* net, const void* location)
     -> const void* {
   return NetOf<BitWide>(net).SampledBytes(SourceLocationAt(location));
 }
-void lyra_rt_bit_wide_resolved_net_driver_set(
+void lyra_rt_bit_wide_part_net_driver_set(
     void* driver, std::int64_t width, const void* value) {
-  ResolvedNetDriverAt<BitWide>(driver).SetBytes(
+  PartNetDriverAt<BitWide>(driver).SetBytes(
       value, static_cast<std::uint64_t>(width));
+}
+void lyra_rt_bit_wide_whole_net_driver_set(void* driver, const void* value) {
+  WholeNetDriverAt<BitWide>(driver).SetBytes(value);
 }
 
 void lyra_rt_logic_wide_cell_construct(std::int64_t width, void* storage) {
@@ -10166,10 +10219,13 @@ auto lyra_rt_logic_wide_resolved_net_sampled_get(
     void* net, const void* location) -> const void* {
   return NetOf<LogicWide>(net).SampledBytes(SourceLocationAt(location));
 }
-void lyra_rt_logic_wide_resolved_net_driver_set(
+void lyra_rt_logic_wide_part_net_driver_set(
     void* driver, std::int64_t width, const void* value) {
-  ResolvedNetDriverAt<LogicWide>(driver).SetBytes(
+  PartNetDriverAt<LogicWide>(driver).SetBytes(
       value, static_cast<std::uint64_t>(width));
+}
+void lyra_rt_logic_wide_whole_net_driver_set(void* driver, const void* value) {
+  WholeNetDriverAt<LogicWide>(driver).SetBytes(value);
 }
 void lyra_rt_logic_wide_three_state_net_driver_set_with_enable(
     void* driver, std::int64_t width, const void* value, const void* enable) {

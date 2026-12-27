@@ -19,6 +19,9 @@
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/continuous_assign.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/place.hpp"
+#include "lyra/hir/range_bounds.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
@@ -50,6 +53,7 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/unary_op.hpp"
 #include "lyra/mir/value_parts.hpp"
+#include "lyra/mir/whole_select.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/library_decl.hpp"
@@ -70,13 +74,14 @@ struct ClassField {
 };
 
 // How one place of a drive's target is written. A variable's is stored where
-// it lies. A place of a net that resolves its positions is written through a
-// driver of the positions it names, which the net resolves with its other
-// drivers (LRM 6.6.7), given the whole of that part each time as a value of
-// the type it stands for: the part itself where it is integral, and its
+// it lies. A place that is part of a net resolving its positions is written
+// through a driver of the positions it names, which the net resolves with its
+// other drivers (LRM 6.6.7), given the whole of that part each time as a value
+// of the type it stands for: the part itself where it is integral, and its
 // positions otherwise; a three-state driver is given with it whether it drives
-// them (LRM 28.6). The one driver of a net no net type resolves is written
-// where the place lies within the net's value.
+// them (LRM 28.6). A driver of a whole net is written with a value of the
+// net's type, and the one driver of a net no net type resolves may be written
+// in part, where the place lies within that value.
 struct PlaceStore {};
 struct PositionsDrive {
   ClassField driver;
@@ -304,14 +309,35 @@ void AppendDrivesContinuously(
                   {whole}, unit.builtins.void_type))});
 }
 
-// Whether `source` names the whole of an object a drive can give unchanged: a
-// variable, however it is held or named, or a net, of the type the drive
-// writes. Any other source is evaluated and given.
-auto NamesTheWholeOfAnObject(
+// Whether `source` names an object a drive can give unchanged -- a variable,
+// however it is held or named, or a net -- or bits of one, fixed as its scope
+// is built and as many as it has. Naming any other source may run code, and
+// what it gives is evaluated.
+auto NamesCarriableObject(
     const UnitLowerer& owner, const hir::StructuralScope& scope,
-    const hir::Expr& source, hir::TypeId written_type) -> bool {
-  const auto named = WholeRoutedTarget(owner, scope, source);
-  if (!named.has_value() || source.type != written_type) return false;
+    hir::ExprId source) -> bool {
+  const hir::Place place = hir::PlaceOf(scope.exprs, source);
+  const bool fixed = std::ranges::all_of(
+      place.projections, [](const hir::Projection& projection) {
+        return std::visit(
+            Overloaded{
+                [](const hir::SubsliceProjection& range) {
+                  return std::holds_alternative<hir::RangeConstantBounds>(
+                      range.bounds);
+                },
+                [](const hir::FieldProjection&) { return true; },
+                [](const hir::IndexProjection&) { return false; },
+                [](const hir::PropertyProjection&) { return false; }},
+            projection.kind);
+      });
+  const hir::Expr& base = scope.exprs.Get(place.base);
+  const bool as_many =
+      place.projections.empty() ||
+      mir::BitsSpanTheWhole(
+          owner.Unit(), owner.TranslateType(scope.exprs.Get(source).type),
+          owner.TranslateType(base.type));
+  const auto named = WholeRoutedTarget(owner, scope, base);
+  if (!named.has_value() || !fixed || !as_many) return false;
   return std::visit(
       Overloaded{
           [](const hir::VariableStorage&) { return true; },
@@ -361,7 +387,7 @@ auto GivesItsSourceAsItIs(const ContinuousDrive& drive) -> bool {
       drive.transition == TransitionOf::kOutput &&
       (drive.strength.strength0 == support::StrengthLevel::kHighImpedance ||
        drive.strength.strength1 == support::StrengthLevel::kHighImpedance);
-  return std::holds_alternative<const hir::Expr*>(drive.source) &&
+  return std::holds_alternative<hir::ExprId>(drive.source) &&
          !drive.delay.has_value() &&
          RunsInActiveRegionSet(drive.evaluated_in) && !output_at_high_impedance;
 }
@@ -381,22 +407,31 @@ auto GivesItsSourceAsItIs(const ContinuousDrive& drive) -> bool {
 auto TryAttachCarriedDrive(
     const StructuralScopeLowerer& lowerer, const WalkFrame& resolve_frame,
     const ContinuousDrive& drive, const Lvalue& named) -> diag::Result<bool> {
-  const auto* whole = std::get_if<AccessPath>(&named.form);
-  if (whole == nullptr || !whole->descent.empty()) return false;
-  const auto* root = std::get_if<mir::ExprId>(&whole->owner);
+  const auto* target = std::get_if<AccessPath>(&named.form);
+  if (target == nullptr) return false;
+  const auto* root = std::get_if<mir::ExprId>(&target->owner);
   if (root == nullptr || !GivesItsSourceAsItIs(drive)) return false;
-  const hir::Expr& source = *std::get<const hir::Expr*>(drive.source);
+  const auto source_id = std::get<hir::ExprId>(drive.source);
+  const hir::Expr& source = lowerer.HirScope().exprs.Get(source_id);
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = resolve_frame.Builder();
   const mir::Type& destination = unit.types.Get(block.Get(*root).type);
   if (!destination.Defines(support::BuiltinFn::kDriveFrom) ||
-      !NamesTheWholeOfAnObject(
-          lowerer.Owner(), lowerer.HirScope(), source, named.source_type)) {
+      !NamesTheWhole(unit, block.Body(), *target) ||
+      source.type != named.source_type ||
+      !NamesCarriableObject(lowerer.Owner(), lowerer.HirScope(), source_id)) {
     return false;
   }
   const std::optional<support::NetDriving> driving = destination.Driving();
   auto object = lowerer.LowerAccessPath(source, resolve_frame);
   if (!object) return std::unexpected(std::move(object.error()));
+  // A select is unsigned whatever it is taken on (LRM 11.8.1), so two of one
+  // type may name objects of two.
+  if (!NamesTheWhole(unit, block.Body(), *object) ||
+      OwnerValueType(unit, block.Body(), object->owner) !=
+          OwnerValueType(unit, block.Body(), target->owner)) {
+    return false;
+  }
   const mir::ExprId place = OwnerPlace(*object);
   const mir::TypeId pointer_type = unit.types.Intern(
       mir::Type{mir::PointerType{
@@ -407,13 +442,13 @@ auto TryAttachCarriedDrive(
   if (driving.has_value()) {
     std::visit(
         Overloaded{
-            [&](const support::DrivenByPositions&) {
+            [&](const support::ResolvedNetDriving&) {
               arguments.push_back(
                   BuildStrengthOperand(unit, block, drive.strength.strength0));
               arguments.push_back(
                   BuildStrengthOperand(unit, block, drive.strength.strength1));
             },
-            [](const support::DrivenWhole&) {}},
+            [](const support::UnresolvedNetDriving&) {}},
         *driving);
   }
   block.AppendStmt(
@@ -708,14 +743,21 @@ class ContinuousDriveLowerer {
   // is a three-state one.
   [[nodiscard]] auto AttachPositionsDriver(
       const WalkFrame& resolve_frame, const AccessPath& place,
-      const support::DrivenByPositions& positions) const -> PlaceWrite;
+      const support::ResolvedNetDriving& driving) const -> PlaceWrite;
+
+  // A driver of the whole of the net `root` holds, which resolves positions:
+  // it gives a value of the net's own type, so nothing is stated of which
+  // positions it drives.
+  [[nodiscard]] auto AttachWholeDriver(
+      const WalkFrame& resolve_frame, mir::ExprId root, const mir::Type& holder,
+      const support::ResolvedNetDriving& driving) const -> PlaceWrite;
 
   // The one driver of the net `root` holds, which no net type resolves: it
   // drives the whole of the net, and may write part of it; such a net has no
   // strength levels (LRM 6.6.7, 28.12).
-  [[nodiscard]] auto AttachWholeDriver(
+  [[nodiscard]] auto AttachOneDriver(
       const WalkFrame& resolve_frame, mir::ExprId root, const mir::Type& holder,
-      const support::DrivenWhole& whole) const -> PlaceWrite;
+      const support::UnresolvedNetDriving& driving) const -> PlaceWrite;
 
   // What the drive gives, read where `frame` stands: for an output, what it
   // drives at its strengths, and otherwise the value it is given. That is what
@@ -812,18 +854,25 @@ auto ContinuousDriveLowerer::AttachPlace(
   if (!driving.has_value()) return PlaceStore{};
   return std::visit(
       Overloaded{
-          [&](const support::DrivenByPositions& positions) {
-            return AttachPositionsDriver(resolve_frame, place, positions);
+          [&](const support::ResolvedNetDriving& resolved) {
+            // A three-state driver says of each position whether it drives it
+            // (LRM 28.6), which a value of the net's type has no room for.
+            return !ThreeState() &&
+                           NamesTheWhole(
+                               Unit(), resolve_frame.Builder().Body(), place)
+                       ? AttachWholeDriver(
+                             resolve_frame, *root, holder, resolved)
+                       : AttachPositionsDriver(resolve_frame, place, resolved);
           },
-          [&](const support::DrivenWhole& whole) {
-            return AttachWholeDriver(resolve_frame, *root, holder, whole);
+          [&](const support::UnresolvedNetDriving& unresolved) {
+            return AttachOneDriver(resolve_frame, *root, holder, unresolved);
           }},
       *driving);
 }
 
 auto ContinuousDriveLowerer::AttachPositionsDriver(
     const WalkFrame& resolve_frame, const AccessPath& place,
-    const support::DrivenByPositions& positions) const -> PlaceWrite {
+    const support::ResolvedNetDriving& driving) const -> PlaceWrite {
   mir::CompilationUnit& unit = Unit();
   mir::Builder block = resolve_frame.Builder();
   const AccessPath settled = Settled(unit, resolve_frame, place);
@@ -838,31 +887,51 @@ auto ContinuousDriveLowerer::AttachPositionsDriver(
                                      : mir::PositionsTypeOf(unit, part);
   const bool three_state = ThreeState();
   const mir::TypeId driver_type = mir::LibraryTypeOf(
-      unit.types, three_state ? positions.three_state_driver : positions.driver,
+      unit.types,
+      three_state ? driving.three_state_driver : driving.part_driver,
       given_type);
   return PositionsDrive{
       .driver = KeepDriver(
           unit, resolve_frame, driver_type,
           block.Add(
-              mir::MakeNetAttachDriverCallExpr(
+              mir::MakeNetAttachPositionsDriverCallExpr(
                   OwnerPlace(settled), strength0, strength1, at.first,
                   at.reached_first, at.reached_count, given_type,
                   three_state ? support::BuiltinFn::kAttachThreeStateDriver
-                              : support::BuiltinFn::kAttachDriver,
+                              : support::BuiltinFn::kAttachPartDriver,
                   driver_type)))};
 }
 
 auto ContinuousDriveLowerer::AttachWholeDriver(
     const WalkFrame& resolve_frame, mir::ExprId root, const mir::Type& holder,
-    const support::DrivenWhole& whole) const -> PlaceWrite {
+    const support::ResolvedNetDriving& driving) const -> PlaceWrite {
+  mir::CompilationUnit& unit = Unit();
+  mir::Builder block = resolve_frame.Builder();
+  const mir::TypeId driver_type =
+      mir::LibraryTypeOf(unit.types, driving.whole_driver, holder.ValueType());
+  const mir::ExprId strength0 =
+      BuildStrengthOperand(unit, block, drive_->strength.strength0);
+  const mir::ExprId strength1 =
+      BuildStrengthOperand(unit, block, drive_->strength.strength1);
+  return WholeDrive{
+      .driver = KeepDriver(
+          unit, resolve_frame, driver_type,
+          block.Add(
+              mir::MakeNetAttachWholeDriverCallExpr(
+                  root, strength0, strength1, driver_type)))};
+}
+
+auto ContinuousDriveLowerer::AttachOneDriver(
+    const WalkFrame& resolve_frame, mir::ExprId root, const mir::Type& holder,
+    const support::UnresolvedNetDriving& driving) const -> PlaceWrite {
   mir::CompilationUnit& unit = Unit();
   const mir::TypeId driver_type =
-      mir::LibraryTypeOf(unit.types, whole.driver, holder.ValueType());
+      mir::LibraryTypeOf(unit.types, driving.driver, holder.ValueType());
   return WholeDrive{
       .driver = KeepDriver(
           unit, resolve_frame, driver_type,
           resolve_frame.Builder().Add(
-              mir::MakeNetAttachWholeDriverCallExpr(root, driver_type)))};
+              mir::MakeUnresolvedNetAttachDriverCallExpr(root, driver_type)))};
 }
 
 auto ContinuousDriveLowerer::TellVariablesDriven(
@@ -893,8 +962,9 @@ auto ContinuousDriveLowerer::Evaluate(const WalkFrame& frame) const
   const mir::CompilationUnit& unit = Unit();
   auto given = std::visit(
       Overloaded{
-          [&](const hir::Expr* expr) -> diag::Result<ValueAndEnable> {
-            auto value = lowerer_->LowerExpr(*expr, frame);
+          [&](hir::ExprId expr) -> diag::Result<ValueAndEnable> {
+            auto value = lowerer_->LowerExpr(
+                lowerer_->HirScope().exprs.Get(expr), frame);
             if (!value) return std::unexpected(std::move(value.error()));
             mir::Builder block = frame.Builder();
             return ValueAndEnable{
@@ -933,7 +1003,7 @@ auto ContinuousDriveLowerer::AtTarget(
   const mir::CompilationUnit& unit = Unit();
   return std::visit(
       Overloaded{
-          [&](const hir::Expr*) { return given; },
+          [&](hir::ExprId) { return given; },
           [&](const BuiltDrive&) {
             return ValueAndEnable{
                 .value = ConvertToType(unit, block, given.value, named.type),
@@ -1037,12 +1107,22 @@ void ContinuousDriveLowerer::AppendWrite(
                             unit.builtins.void_type))});
           },
           [&](const WholeDrive& to) {
+            const mir::ExprId driver =
+                FieldOfSelf(unit, frame, block, to.driver);
+            if (!NamesTheWhole(unit, block.Body(), share.place)) {
+              AppendStore(
+                  unit, block,
+                  AccessPath{.owner = driver, .descent = share.place.descent},
+                  share.taken.value);
+              return;
+            }
+            // A select of the whole is unsigned whatever the net is (LRM
+            // 11.8.1), and the driver takes a value of the net's type.
             AppendStore(
-                unit, block,
-                AccessPath{
-                    .owner = FieldOfSelf(unit, frame, block, to.driver),
-                    .descent = share.place.descent},
-                share.taken.value);
+                unit, block, AccessPath{.owner = driver, .descent = {}},
+                ConvertToType(
+                    unit, block, share.taken.value,
+                    unit.types.Get(to.driver.type).ValueType()));
           }},
       write);
 }
@@ -1283,7 +1363,7 @@ auto LowerContinuousAssign(
               [&](const WalkFrame& frame) {
                 return LowerLvalue(lowerer, hir_lhs, frame);
               },
-          .source = &hir_scope.exprs.Get(src.rhs),
+          .source = src.rhs,
           .strength = src.strength,
           .transition = IsScalarNet(lowerer.Owner(), hir_scope, hir_lhs)
                             ? TransitionOf::kOutput

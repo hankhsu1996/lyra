@@ -168,11 +168,16 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
   visit(LibraryDecl::kAssertionControl, BuiltIn<AssertionControl>{});
   visit(LibraryDecl::kLoopBlocks, BuiltIn<LoopBlocks>{});
   visit(
-      LibraryDecl::kResolvedNetDriver,
-      BuiltIn<AttachedDriver, ResolvedNetDriver<value::LogicVector<8>>>{});
+      LibraryDecl::kPartNetDriver,
+      BuiltIn<AttachedPositionsDriver, PartNetDriver<value::LogicVector<8>>>{});
+  visit(
+      LibraryDecl::kWholeNetDriver,
+      BuiltIn<AttachedWholeDriver, WholeNetDriver<value::LogicVector<8>>>{});
   visit(
       LibraryDecl::kThreeStateNetDriver,
-      BuiltIn<AttachedDriver, ThreeStateNetDriver<value::LogicVector<8>>>{});
+      BuiltIn<
+          AttachedPositionsDriver,
+          ThreeStateNetDriver<value::LogicVector<8>>>{});
   visit(
       LibraryDecl::kUnresolvedNetDriver,
       BuiltIn<UnresolvedNetDriver<value::String>>{});

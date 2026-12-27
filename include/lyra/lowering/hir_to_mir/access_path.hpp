@@ -635,6 +635,16 @@ struct StepPosition {
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     const AccessPath& path) -> PositionsOfPart;
 
+// Whether `path` names the whole of what its owner holds: it takes no step, or
+// every step takes all the bits of the packed value it is taken on, as the
+// select `x[31:0]` of a 32-bit `x` does (LRM 11.5.1). Such a select differs
+// from the value it names in signedness alone (LRM 11.8.1). One whose position
+// is not a constant of the unit names a part, since each object may name
+// another.
+[[nodiscard]] auto NamesTheWhole(
+    const mir::CompilationUnit& unit, const mir::Block& block,
+    const AccessPath& path) -> bool;
+
 // The number one step of a path is named by in the path a wait watches, none
 // where the step selects a part no such path names -- an entry of an
 // associative array, a member of an untagged union, bits of a packed value --

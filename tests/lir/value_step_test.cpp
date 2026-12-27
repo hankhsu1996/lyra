@@ -91,7 +91,8 @@ TEST(ValueStepTest, ALibraryObjectWithNothingToEndIsTrivial) {
   for (const TypeId type :
        {library(support::LibraryDecl::kStringView, {}),
         library(support::LibraryDecl::kFormatArg, {}),
-        library(support::LibraryDecl::kResolvedNetDriver, {t.integral}),
+        library(support::LibraryDecl::kPartNetDriver, {t.integral}),
+        library(support::LibraryDecl::kWholeNetDriver, {t.integral}),
         library(support::LibraryDecl::kVariableReference, {t.integral}),
         library(
             support::LibraryDecl::kDesignation, {t.integral, t.integral})}) {

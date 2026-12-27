@@ -29,11 +29,11 @@
 // results span (LRM 28.12.2, 28.12.4). A net groups positions however it likes
 // to compute that; this test holds every grouping to the definition, written
 // here position by position, over drivers of random parts of either of two
-// joined nets, at random strengths, writing random values, under each net
-// type, with part of one net forced. Half the seeds give some drivers their 0
-// and their 1 at different strengths, high impedance among them. Some drivers
-// are three-state ones (LRM 28.6), each giving with its value whether it drives
-// it.
+// joined nets, or of the whole of one, at random strengths, writing random
+// values, under each net type, with part of one net forced. Half the seeds give
+// some drivers their 0 and their 1 at different strengths, high impedance among
+// them. Some drivers are three-state ones (LRM 28.6), each giving with its
+// value whether it drives it.
 namespace {
 
 using lyra::runtime::ResolvedNet;
@@ -319,15 +319,18 @@ class Harness {
             kJoinedCount, kJoinedThere, kJoinedCount, lyra::test::kWrittenAt);
       }
       const bool on_other = random_() % 3U == 0;
-      switch (random_() % 3U) {
+      switch (random_() % 4U) {
         case 0:
           AttachTo<1>(on_other);
           break;
         case 1:
           AttachTo<4>(on_other);
           break;
-        default:
+        case 2:
           AttachTo<8>(on_other);
+          break;
+        default:
+          AttachWholeTo(on_other);
           break;
       }
     }
@@ -356,12 +359,35 @@ class Harness {
     }
   }
 
-  template <std::size_t W, std::size_t N>
-  void Attach(
+  void AttachWholeTo(bool on_other) {
+    if (on_other) {
+      AttachWhole(other_, PhysicalOfOther);
+    } else {
+      AttachWhole(net_, PhysicalOfBus);
+    }
+  }
+
+  // A driver of the whole of `net`, giving a value of its own type.
+  template <std::size_t N>
+  void AttachWhole(
       ResolvedNet<lyra::value::LogicVector<N>>& net,
       std::uint32_t (*physical_of)(std::uint32_t)) {
-    const auto first = static_cast<std::uint32_t>(random_() % (N - W + 1));
     const DriveStrength strength = RandomStrength();
+    const std::size_t index = ModelDriverOf<N>(physical_of, 0, strength);
+    WriteThrough<N>(
+        net.AttachWholeDriver(
+            static_cast<std::int64_t>(strength.strength0),
+            static_cast<std::int64_t>(strength.strength1),
+            lyra::test::kWrittenAt),
+        index);
+  }
+
+  // States to the definition a driver of `W` positions of a net from `first`,
+  // and answers which of the model's drivers it is.
+  template <std::size_t W>
+  auto ModelDriverOf(
+      std::uint32_t (*physical_of)(std::uint32_t), std::uint32_t first,
+      DriveStrength strength) -> std::size_t {
     std::vector<std::uint32_t> physical;
     for (std::uint32_t p = first; p < first + W; ++p) {
       physical.push_back(physical_of(p));
@@ -372,7 +398,28 @@ class Harness {
             .strength = strength,
             .given = std::vector<FourStateBit>(W, FourStateBit::kHighImpedance),
             .enabled = std::vector<FourStateBit>(W, FourStateBit::kOne)});
-    const std::size_t index = model_.size() - 1;
+    return model_.size() - 1;
+  }
+
+  // A writer giving random values of `W` positions through `driver`, which the
+  // definition knows as the model's driver `index`.
+  template <std::size_t W, typename Driver>
+  void WriteThrough(Driver driver, std::size_t index) {
+    writers_.push_back([this, driver, index] {
+      std::array<FourStateBit, W> bits{};
+      for (FourStateBit& bit : bits) bit = RandomBit(random_);
+      model_[index].given.assign(bits.begin(), bits.end());
+      driver.Set(ValueOf(bits));
+    });
+  }
+
+  template <std::size_t W, std::size_t N>
+  void Attach(
+      ResolvedNet<lyra::value::LogicVector<N>>& net,
+      std::uint32_t (*physical_of)(std::uint32_t)) {
+    const auto first = static_cast<std::uint32_t>(random_() % (N - W + 1));
+    const DriveStrength strength = RandomStrength();
+    const std::size_t index = ModelDriverOf<W>(physical_of, first, strength);
     if (random_() % 3U == 0) {
       auto driver =
           net.template AttachThreeStateDriver<lyra::value::LogicVector<W>>(
@@ -390,16 +437,12 @@ class Harness {
       });
       return;
     }
-    auto driver = net.template AttachDriver<lyra::value::LogicVector<W>>(
-        static_cast<std::int64_t>(strength.strength0),
-        static_cast<std::int64_t>(strength.strength1), first, first, W,
-        lyra::test::kWrittenAt);
-    writers_.push_back([this, driver, index] {
-      std::array<FourStateBit, W> bits{};
-      for (FourStateBit& bit : bits) bit = RandomBit(random_);
-      model_[index].given.assign(bits.begin(), bits.end());
-      driver.Set(ValueOf(bits));
-    });
+    WriteThrough<W>(
+        net.template AttachPartDriver<lyra::value::LogicVector<W>>(
+            static_cast<std::int64_t>(strength.strength0),
+            static_cast<std::int64_t>(strength.strength1), first, first, W,
+            lyra::test::kWrittenAt),
+        index);
   }
 
   // One level for both values, or where strengths differ, each value's own,
@@ -513,18 +556,26 @@ INSTANTIATE_TEST_SUITE_P(
         ::testing::ValuesIn(kNetKinds),
         ::testing::Range<std::uint32_t>(0, 12)));
 
-// One driver, over positions of the bus from two before where the join begins
-// to two past where it ends, alone on them under each net type, at each pair
-// of strengths it may give a 0 and a 1 at, and with an enable or with none.
-// Each value it can give takes each position in turn, and for a three-state
-// driver each value of the enable does too (LRM 28.6). After each, every
-// position of both names shows what the definition makes of the lone driver
-// and what the net type contributes. A position one driver decides may be
-// shown without resolving it, which is what this holds to the definition
-// wherever that is done.
-TEST(LoneDriver, EveryPositionIsWhatTheLoneDriverResolvesTo) {
-  constexpr std::uint32_t kFirst = kJoinedHere - 2;
-  constexpr std::size_t kDriven = kJoinedCount + 4;
+// Which kind of driver a net attaches: of part of it, of the whole of it, or a
+// three-state one of part of it (LRM 28.6).
+enum class DriverKind : std::uint8_t { kPart, kWhole, kThreeState };
+
+// One driver, of the whole bus or over positions of it from two before where
+// the join begins to two past where it ends, alone on them under each net type
+// and at each pair of strengths it may give a 0 and a 1 at. Each value it can
+// give takes each position in turn, and for a three-state driver each value of
+// the enable does too (LRM 28.6). After each, every position of the bus, and of
+// the other net where the two are joined, shows what the definition makes of
+// the lone driver and what the net type contributes. A position one driver
+// decides may be shown without resolving it, which is what this holds to the
+// definition wherever that is done.
+template <DriverKind Kind>
+void HoldALoneDriverToTheDefinition() {
+  constexpr bool kThreeState = Kind == DriverKind::kThreeState;
+  constexpr std::uint32_t kFirst =
+      Kind == DriverKind::kWhole ? 0 : kJoinedHere - 2;
+  constexpr std::size_t kDriven =
+      Kind == DriverKind::kWhole ? kWidth : kJoinedCount + 4;
   constexpr std::array<FourStateBit, 4> kValues{
       FourStateBit::kZero, FourStateBit::kOne, FourStateBit::kUnknown,
       FourStateBit::kHighImpedance};
@@ -537,20 +588,23 @@ TEST(LoneDriver, EveryPositionIsWhatTheLoneDriverResolvesTo) {
             one == StrengthLevel::kHighImpedance) {
           continue;
         }
-        for (const bool three_state : {false, true}) {
+        for (const bool joined : {false, true}) {
           SCOPED_TRACE(
               std::format(
                   "net kind {}, strengths {} {}, {}", static_cast<int>(kind),
                   static_cast<int>(zero), static_cast<int>(one),
-                  three_state ? "three-state" : "plain"));
+                  joined ? "joined" : "apart"));
           lyra::runtime::Runtime run;
           ResolvedNet<Bus> net;
           ResolvedNet<OtherBus> other;
           InitializeAs(kind, net);
           InitializeAs(kind, other);
-          net.Join(
-              &other, kJoinedHere, kJoinedThere, kJoinedCount, kJoinedHere,
-              kJoinedCount, kJoinedThere, kJoinedCount, lyra::test::kWrittenAt);
+          if (joined) {
+            net.Join(
+                &other, kJoinedHere, kJoinedThere, kJoinedCount, kJoinedHere,
+                kJoinedCount, kJoinedThere, kJoinedCount,
+                lyra::test::kWrittenAt);
+          }
           using Driven = lyra::value::LogicVector<kDriven>;
           const auto strength0 = static_cast<std::int64_t>(zero);
           const auto strength1 = static_cast<std::int64_t>(one);
@@ -558,7 +612,13 @@ TEST(LoneDriver, EveryPositionIsWhatTheLoneDriverResolvesTo) {
               const std::array<FourStateBit, kDriven>&,
               const std::array<FourStateBit, kDriven>&)>
               give;
-          if (three_state) {
+          if constexpr (Kind == DriverKind::kWhole) {
+            auto driver = net.AttachWholeDriver(
+                strength0, strength1, lyra::test::kWrittenAt);
+            give = [driver](const auto& bits, const auto&) {
+              driver.Set(ValueOf(bits));
+            };
+          } else if constexpr (Kind == DriverKind::kThreeState) {
             auto driver = net.AttachThreeStateDriver<Driven>(
                 strength0, strength1, kFirst, kFirst, kDriven,
                 lyra::test::kWrittenAt);
@@ -566,7 +626,7 @@ TEST(LoneDriver, EveryPositionIsWhatTheLoneDriverResolvesTo) {
               driver.Set(ValueOf(bits), ValueOf(enable));
             };
           } else {
-            auto driver = net.AttachDriver<Driven>(
+            auto driver = net.AttachPartDriver<Driven>(
                 strength0, strength1, kFirst, kFirst, kDriven,
                 lyra::test::kWrittenAt);
             give = [driver](const auto& bits, const auto&) {
@@ -577,16 +637,16 @@ TEST(LoneDriver, EveryPositionIsWhatTheLoneDriverResolvesTo) {
           std::array<Contribution, kPhysicalCount> own{};
           own.fill(OwnContributionOf(kind));
           const std::size_t values =
-              three_state ? kGateValues.size() : kValues.size();
-          const std::size_t enables = three_state ? kValues.size() : 1;
+              kThreeState ? kGateValues.size() : kValues.size();
+          const std::size_t enables = kThreeState ? kValues.size() : 1;
           for (std::size_t r = 0; r < values; ++r) {
             for (std::size_t e = 0; e < enables; ++e) {
               std::array<FourStateBit, kDriven> bits{};
               std::array<FourStateBit, kDriven> enable{};
               for (std::size_t i = 0; i < kDriven; ++i) {
-                bits.at(i) = three_state ? kGateValues.at((i + r) % values)
+                bits.at(i) = kThreeState ? kGateValues.at((i + r) % values)
                                          : kValues.at((i + r) % values);
-                enable.at(i) = three_state ? kValues.at((i + e) % enables)
+                enable.at(i) = kThreeState ? kValues.at((i + e) % enables)
                                            : FourStateBit::kOne;
               }
               give(bits, enable);
@@ -615,6 +675,7 @@ TEST(LoneDriver, EveryPositionIsWhatTheLoneDriverResolvesTo) {
                     << "position " << p << " of the bus, values turned " << r
                     << ", enable turned " << e;
               }
+              if (!joined) continue;
               for (std::uint32_t p = 0; p < kOtherWidth; ++p) {
                 ASSERT_EQ(
                     BitOf(other.Get(), p), expected.at(PhysicalOfOther(p)))
@@ -629,6 +690,18 @@ TEST(LoneDriver, EveryPositionIsWhatTheLoneDriverResolvesTo) {
   }
 }
 
+TEST(LoneDriver, EveryPositionIsWhatADriverOfPartResolvesTo) {
+  HoldALoneDriverToTheDefinition<DriverKind::kPart>();
+}
+
+TEST(LoneDriver, EveryPositionIsWhatADriverOfTheWholeResolvesTo) {
+  HoldALoneDriverToTheDefinition<DriverKind::kWhole>();
+}
+
+TEST(LoneDriver, EveryPositionIsWhatAThreeStateDriverResolvesTo) {
+  HoldALoneDriverToTheDefinition<DriverKind::kThreeState>();
+}
+
 // A value a driver gives at high impedance is a z (LRM 28.11), so a net's one
 // driver giving its 0s there shows a z for each, and an x from high impedance
 // to its 1 strength shows an x, an H (LRM 28.12.2).
@@ -637,7 +710,7 @@ TEST(NetStrength, AValueGivenAtHighImpedanceIsAZEvenFromTheOneDriver) {
   ResolvedNet<lyra::value::LogicVector<4>> net;
   net.InitializeTriState(
       static_cast<std::int64_t>(FourStateBit::kHighImpedance), 0);
-  auto driver = net.AttachDriver<lyra::value::LogicVector<4>>(
+  auto driver = net.AttachPartDriver<lyra::value::LogicVector<4>>(
       static_cast<std::int64_t>(StrengthLevel::kHighImpedance),
       static_cast<std::int64_t>(StrengthLevel::kStrong), 0, 0, 4,
       lyra::test::kWrittenAt);

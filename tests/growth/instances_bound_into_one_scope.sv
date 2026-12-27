@@ -9,7 +9,7 @@
 // @each-adds: mir.entries walked, lir.entries walked, llvm.entries walked,
 // @each-adds: cpp.entries walked
 // @each-adds: mir.fields 3, lir.members 3, mir.callables 2, lir.functions 2,
-// @each-adds: mir.statements 15, mir.constants 7, lir.constants 7,
+// @each-adds: mir.statements 14, mir.constants 7, lir.constants 7,
 // @each-adds: mir.static data 5, mir.supplied positions 6
 module Checker #(parameter int K = 2) (input int x);
   initial #1 if (x != K) $error("bad");

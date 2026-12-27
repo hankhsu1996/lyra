@@ -1,7 +1,5 @@
 #include "lyra/mir_transform/inst_simplify.hpp"
 
-#include <algorithm>
-#include <cstdint>
 #include <optional>
 #include <unordered_map>
 #include <variant>
@@ -9,14 +7,13 @@
 
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/compilation_unit.hpp"
-#include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
-#include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/operand_use.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/visit.hpp"
+#include "lyra/mir/whole_select.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
@@ -61,34 +58,6 @@ auto RunTypeOf(const mir::CallExpr& call) -> mir::TypeId {
       .arguments.front();
 }
 
-// Whether the position `id` names is the first, which every select's numbering
-// starts from: the constant 0, with no unknown bit, as LLVM's `m_Zero()`
-// matches an operand.
-auto IsFirstPosition(
-    const mir::CompilationUnit& unit, const mir::Block& block, mir::ExprId id)
-    -> bool {
-  const mir::IntegralConstant* position =
-      mir::IntegralPlanesNamedBy(unit.constants, block.exprs.Get(id).data);
-  if (position == nullptr) {
-    return false;
-  }
-  const auto is_zero = [](std::uint64_t word) { return word == 0; };
-  return std::ranges::all_of(position->value_words, is_zero) &&
-         std::ranges::all_of(position->state_words, is_zero);
-}
-
-// Whether bits read at type `part` from the first bit of a value of type
-// `whole` are every bit of it, held the same way: as many, of the same kind.
-auto BitsSpanTheWhole(
-    const mir::CompilationUnit& unit, mir::TypeId part, mir::TypeId whole)
-    -> bool {
-  const mir::Type& part_ty = unit.types.Get(part);
-  const mir::Type& whole_ty = unit.types.Get(whole);
-  return part_ty.IsIntegral() && whole_ty.IsIntegral() &&
-         part_ty.Integral().bit_width == whole_ty.Integral().bit_width &&
-         part_ty.Integral().state_kind == whole_ty.Integral().state_kind;
-}
-
 // The node `id` of `block` as a slice naming every bit of what it is taken
 // on, from its first, where it is one.
 auto WholeSliceAt(
@@ -96,7 +65,7 @@ auto WholeSliceAt(
     -> const mir::SliceExpr* {
   const mir::Expr& expr = block.exprs.Get(id);
   const auto* slice = std::get_if<mir::SliceExpr>(&expr.data);
-  if (slice == nullptr || !IsFirstPosition(unit, block, slice->start)) {
+  if (slice == nullptr || !mir::IsFirstPosition(unit, block, slice->start)) {
     return nullptr;
   }
   mir::TypeId taken_on = block.exprs.Get(slice->receiver).type;
@@ -104,7 +73,7 @@ auto WholeSliceAt(
       receiver.DereferencesToLanding()) {
     taken_on = receiver.ValueType();
   }
-  return BitsSpanTheWhole(unit, expr.type, taken_on) ? slice : nullptr;
+  return mir::BitsSpanTheWhole(unit, expr.type, taken_on) ? slice : nullptr;
 }
 
 // The wrapper a write in progress was opened on, where `designation` is the
@@ -160,7 +129,7 @@ class Simplifier {
     }
     if (const mir::CallExpr* read =
             RunCallOf(expr, support::BuiltinFn::kElementSlice)) {
-      return IsFirstPosition(
+      return mir::IsFirstPosition(
                  *unit_, block, Handed(block, read->arguments[0])) &&
              RunTypeOf(*read) ==
                  block.exprs.Get(Handed(block, mir::ReceiverOf(*read))).type;

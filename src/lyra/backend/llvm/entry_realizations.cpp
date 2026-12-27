@@ -343,22 +343,26 @@ constexpr ThroughWrapper kThroughAReferenceToWords{
     .realized = {
         .domains = kWideIntegral, .told = ToldWidthMetadata{.after = 0}}};
 // A value is stored whole into a variable's cell, through a reference, and
-// through a driver: one of a net resolving positions gives the positions it
-// drives as one integral value, and the one driver of an unresolved net its
-// whole value. A driver of positions names where they go and nothing of the
+// through a driver: one of part of a net resolving positions gives the
+// positions it drives as one integral value, and one of a whole net a value of
+// the net's type. A driver of positions names where they go and nothing of the
 // value, so one giving words wider than a word is told how wide they are, as a
-// reference to such words is.
+// reference to such words is; a net knows the type it shows, so a driver of a
+// whole one is told nothing.
 constexpr std::array kStores{
     ThroughWrapper{
         .wrapper = support::LibraryDecl::kCell,
         .realized = {.domains = kBodyValues}},
     ThroughWrapper{
-        .wrapper = support::LibraryDecl::kResolvedNetDriver,
+        .wrapper = support::LibraryDecl::kPartNetDriver,
         .realized = {.domains = kOneWordIntegral}},
     ThroughWrapper{
-        .wrapper = support::LibraryDecl::kResolvedNetDriver,
+        .wrapper = support::LibraryDecl::kPartNetDriver,
         .realized =
             {.domains = kWideIntegral, .told = ToldWidthMetadata{.after = 0}}},
+    ThroughWrapper{
+        .wrapper = support::LibraryDecl::kWholeNetDriver,
+        .realized = {.domains = kResolvedNetValues, .told = ToldNothing{}}},
     ThroughWrapper{
         .wrapper = support::LibraryDecl::kUnresolvedNetDriver,
         .realized = {.domains = kUnresolvedNetValues}},
@@ -1085,20 +1089,21 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kReportsTo:
       return NamedByWrapper{.realized = kStorageStoodFor};
 
-    // A driver of a net resolving positions is attached over positions, and a
-    // join relates positions of two nets, which carry no type, so one
-    // realization of each serves any such net. The one driver of an
-    // unresolved net is attached by that net, and a fold is installed on the
-    // net that applies it, so in each case what names the entry is the
-    // representation that net holds. A history's three operations
+    // A driver of a net resolving positions is attached over positions, all of
+    // them for one of the whole net, and a join relates positions of two nets,
+    // which carry no type, so one realization of each serves any such net. The
+    // one driver of an unresolved net is attached by that net, and a fold is
+    // installed on the net that applies it, so in each case what names the
+    // entry is the representation that net holds. A history's three operations
     // likewise take the storage they act on and are named by the one domain
     // every value in it is realized in (LRM 16.9.3).
-    case support::BuiltinFn::kAttachDriver:
+    case support::BuiltinFn::kAttachPartDriver:
+    case support::BuiltinFn::kAttachWholeDriver:
     case support::BuiltinFn::kAttachThreeStateDriver:
     case support::BuiltinFn::kNetJoin:
     case support::BuiltinFn::kNetJoinWhole:
       return NamedAlone{};
-    case support::BuiltinFn::kAttachWholeDriver:
+    case support::BuiltinFn::kUnresolvedNetAttachDriver:
       return NamedByStorageDomain{.realized = kForUnresolvedNets};
     case support::BuiltinFn::kNetInitializeTriState:
     case support::BuiltinFn::kNetInitializeWiredAnd:
