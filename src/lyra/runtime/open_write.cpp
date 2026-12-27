@@ -87,7 +87,7 @@ void OpenWrite::AnnounceBits(
       place.object, place.path, live, bits));
 }
 
-void OpenWrite::LandConsulting(CopyOriginal copy) {
+void OpenWrite::KeepWhereItLands(CopyOriginal copy) {
   if (Announces()) {
     Announce(PartPath{}, copy);
   }

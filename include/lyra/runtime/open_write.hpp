@@ -222,8 +222,8 @@ class OpenWrite {
   template <class StepOf>
   [[gnu::always_inline]] void SteppedToElement(
       value::Formation formed, StepOf step_of) {
-    if (FollowsSteps()) {
-      SteppedToFormed(formed, step_of());
+    if (consulting_ != nullptr) [[unlikely]] {
+      SteppedToElementConsulting(formed, step_of);
     }
   }
 
@@ -257,8 +257,8 @@ class OpenWrite {
   // the part held is announced, and kept where the answer is still wanted.
   template <class Copy>
   [[gnu::always_inline]] void Land(Copy copy) {
-    if (FollowsSteps()) {
-      LandConsulting(CopyOriginal(copy));
+    if (consulting_ != nullptr) [[unlikely]] {
+      LandConsulting(copy);
     }
   }
   // A run of the elements of a fixed-size array, the part the steps reached,
@@ -305,10 +305,27 @@ class OpenWrite {
     OwnedOriginal original;
   };
 
+  // What a write with something to consult does at a step and where it lands.
+  // Each is a call, since a step is made part of the code around it only while
+  // it is small, and most writes have nothing to consult.
+  template <class StepOf>
+  [[gnu::noinline]] void SteppedToElementConsulting(
+      value::Formation formed, StepOf step_of) {
+    if (FollowsSteps()) {
+      SteppedToFormed(formed, step_of());
+    }
+  }
+  template <class Copy>
+  [[gnu::noinline]] void LandConsulting(Copy copy) {
+    if (FollowsSteps()) {
+      KeepWhereItLands(CopyOriginal(copy));
+    }
+  }
+
   void SteppedToFormed(value::Formation formed, const PartPath& step);
   void Announce(const PartPath& further, CopyOriginal copy);
   void AnnounceBits(value::IntegralView live, value::BitPositions bits);
-  void LandConsulting(CopyOriginal copy);
+  void KeepWhereItLands(CopyOriginal copy);
   void KeepWhereWatchedInside(CopyOriginal copy);
   void End();
 
