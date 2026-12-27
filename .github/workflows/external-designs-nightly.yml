@@ -17,6 +17,13 @@ on:
     - cron: '0 9 * * *'
   workflow_dispatch:
 
+# One run at a time, the next one waiting its turn, and a run takes a part of
+# the runners the account has, so that a pull request's checks find one free
+# however many branches ask for this.
+concurrency:
+  group: external-designs
+  queue: max
+
 jobs:
   # The cases are whatever the test reads -- those
   # `tests/external_designs.yaml` lists of the benchmark suite, and those
@@ -61,6 +68,7 @@ jobs:
       # Every case reports: what this run produces is where each design stops,
       # and a list that ends at its first entry is not one.
       fail-fast: false
+      max-parallel: 12
       matrix:
         case: ${{ fromJson(needs.cases.outputs.cases) }}
     steps:
