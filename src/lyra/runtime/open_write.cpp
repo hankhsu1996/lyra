@@ -4,10 +4,8 @@
 #include <memory>
 #include <optional>
 #include <utility>
-#include <variant>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
@@ -17,6 +15,13 @@
 
 namespace lyra::runtime {
 
+auto ElementMade::By(const PartPath& step) -> ElementMade {
+  if (step.IsInexact()) {
+    return {};
+  }
+  return {.element = PositionRun{.first = step.Steps().front(), .count = 1}};
+}
+
 auto StepFormedAt(value::Formation formed, const PartPath& step) -> StepFormed {
   switch (formed) {
     case value::Formation::kExisting:
@@ -24,11 +29,7 @@ auto StepFormedAt(value::Formation formed, const PartPath& step) -> StepFormed {
     case value::Formation::kNowhere:
       return ElementNowhere{};
     case value::Formation::kMade:
-      return ElementMade{
-          .element = step.IsInexact()
-                         ? std::nullopt
-                         : std::optional<PositionRun>(PositionRun{
-                               .first = step.Steps().front(), .count = 1})};
+      return ElementMade::By(step);
   }
   throw InternalError("StepFormedAt: unknown formation");
 }
@@ -55,23 +56,31 @@ OpenWrite::OpenWrite(WriteDestination destination)
   consulting_ = &room_.emplace(std::move(destination));
 }
 
+auto OpenWrite::WatchedInside() const -> bool {
+  const DestinationPlace& place = consulting_->destination.place;
+  return place.operations->watched_inside(place.object, place.path);
+}
+
 void OpenWrite::Stepped(const PartPath& step) {
-  PartPath& reached = consulting_->destination.place.path;
-  reached = reached.Join(step);
+  consulting_->destination.place.path.Extend(step);
 }
 
 void OpenWrite::SteppedToFormed(value::Formation formed, const PartPath& step) {
-  std::visit(
-      Overloaded{
-          [&](const ElementThere&) { Stepped(step); },
-          [&](const ElementNowhere&) { Settle(); },
-          [&](const ElementMade& made) {
-            if (Tells()) {
-              consulting_->made = made;
-            }
-            Settle();
-          }},
-      StepFormedAt(formed, step));
+  switch (formed) {
+    case value::Formation::kExisting:
+      Stepped(step);
+      return;
+    case value::Formation::kNowhere:
+      Settle();
+      return;
+    case value::Formation::kMade:
+      if (Tells()) {
+        consulting_->made = ElementMade::By(step);
+      }
+      Settle();
+      return;
+  }
+  throw InternalError("OpenWrite: unknown formation of an element");
 }
 
 void OpenWrite::Announce(const PartPath& further, CopyOriginal copy) {
@@ -97,8 +106,7 @@ void OpenWrite::KeepWhereItLands(CopyOriginal copy) {
 }
 
 void OpenWrite::KeepWhereWatchedInside(CopyOriginal copy) {
-  const DestinationPlace& place = consulting_->destination.place;
-  if (place.operations->watched_inside(place.object, place.path)) {
+  if (WatchedInside()) {
     consulting_->original = copy(current_runtime().StorageForEffects());
   }
 }

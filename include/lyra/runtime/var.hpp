@@ -80,6 +80,11 @@ concept ResizableArray = detail::ChangesSizeByKind<T>;
 template <class T>
 concept BitAddressed = value::IntegralValue<T> || value::HeldAsWords<T>;
 
+// An integral value that is one word in each plane it carries, so comparing two
+// says at once which of the bits differ.
+template <class T>
+concept HeldInOneWord = value::IntegralValue<T> && T::kWords == 1;
+
 // A value whose own bytes, kept inline by whatever holds it, are all there is
 // of it, so comparing two reads nothing beyond where each lies. A string, an
 // aggregate laid out by its type and an integral value held as words can lie
@@ -758,10 +763,10 @@ class Var final : public Cell<ValueStorageCore<T>> {
 
   // Opens a write into the cell for the full-expression that writes. The cell's
   // own storage is designated within it, the steps into parts are taken from
-  // there, and the write lands where they are dereferenced, so a part is
-  // written in the cell as it lies and the cell is told once whether it
-  // changed. The write is non-copyable and non-movable, so keeping it past the
-  // statement is rejected at compile time.
+  // there, and the part they designate is given a value or changed where it
+  // lies in the cell, which is told once whether it changed. The write is
+  // non-copyable and non-movable, so keeping it past the statement is rejected
+  // at compile time.
   auto Mutate() -> ScopedMutation<VariableRef<T>>;
 
   // Where the value lies, for a write that then has nothing to do but store,
@@ -1276,26 +1281,19 @@ template <
     overridden();
     return;
   }
-  if constexpr (kComparedInPlace) {
-    if (identical()) {
-      return;
-    }
-  }
-  lent.BeforeActedOn();
-  const bool watched = lent.Watched();
-  if constexpr (!kComparedInPlace) {
-    if (watched && identical()) {
-      return;
-    }
-  }
-  const bool accumulated = announce();
-  if (!watched) {
-    assign();
-    return;
-  }
-  replace([&](const Change& change) {
-    lent.AfterModify(PartPath{}, change, accumulated);
-  });
+  bool accumulated = false;
+  SetIfChanged<kComparedInPlace>(
+      identical,
+      [&] {
+        lent.BeforeActedOn();
+        return lent.Watched();
+      },
+      [&] { accumulated = announce(); }, assign,
+      [&] {
+        replace([&](const Change& change) {
+          lent.AfterModify(PartPath{}, change, accumulated);
+        });
+      });
 }
 
 // A write of a whole value through `lent` (LRM 4.3, 10.6): one with nothing to
@@ -1846,8 +1844,9 @@ class DesignatedBits;
 // as it is formed, a component, and a union's member (LRM 7.2, 7.3, 7.4) --
 // each answering with the part designated within the same write; bits are
 // reached by a reference to them and a run of elements is written in one call,
-// each telling the write what moved. Dereferencing it is where the write lands,
-// which is when the value from before the write is kept.
+// each telling the write what moved, as giving the part a value does. What
+// changes the part any other way reaches it by dereferencing, which is when the
+// value from before the write is kept.
 template <class Sink, class Part>
 class Designation {
  public:
@@ -1966,6 +1965,17 @@ class Designation {
     return Tell(kAssign(*part_, lo, hi, run, at));
   }
 
+  // The part given a value, as `*p = v` gives one to what `p` points at. A
+  // write that has nothing to announce and nothing to tell is its store, which
+  // is all that stands where the write is made.
+  [[gnu::always_inline]] void Set(const Part& value) {
+    if (write_->FollowsSteps()) [[unlikely]] {
+      SetFollowed(value);
+      return;
+    }
+    StoreInto(*part_, value);
+  }
+
   auto operator*() -> Part& {
     write_->Land(OriginalOf(*part_));
     return *part_;
@@ -1978,6 +1988,28 @@ class Designation {
   }
 
  private:
+  // Finds whether the value differs from what the part holds, and only then
+  // announces the part, writes it, and tells the write what became of it.
+  [[gnu::noinline]] void SetFollowed(const Part& value) {
+    if constexpr (HeldInOneWord<Part>) {
+      const std::optional<Change> change = ChangeBetween(*part_, value);
+      if (!change.has_value()) {
+        return;
+      }
+      write_->BeforeModify(OriginalOf(*part_));
+      *part_ = value;
+      write_->Landed(*change);
+    } else {
+      const auto assign = [this, &value] { StoreInto(*part_, value); };
+      write_->Set<ComparedInPlace<Part>>(
+          [this, &value] { return part_->IsBitIdentical(value); },
+          OriginalOf(*part_), assign,
+          [this, &assign](const auto& tell) {
+            ReplaceWhole(*part_, write_->WatchedInside(), assign, tell);
+          });
+    }
+  }
+
   // What a run write of `count` elements from `first` may change, announced
   // before it writes: the whole of a part whose size changes, since such a
   // write may move its elements and an announced element would lie in storage

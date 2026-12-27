@@ -342,13 +342,13 @@ constexpr ThroughWrapper kThroughAReferenceToWords{
     .wrapper = support::LibraryDecl::kVariableReference,
     .realized = {
         .domains = kWideIntegral, .told = ToldWidthMetadata{.after = 0}}};
-// A value is stored whole into a variable's cell, through a reference, and
-// through a driver: one of part of a net resolving positions gives the
-// positions it drives as one integral value, and one of a whole net a value of
-// the net's type. A driver of positions names where they go and nothing of the
-// value, so one giving words wider than a word is told how wide they are, as a
-// reference to such words is; a net knows the type it shows, so a driver of a
-// whole one is told nothing.
+// A value is stored whole into a variable's cell, through a reference, into the
+// part a write designates, and through a driver: one of part of a net resolving
+// positions gives the positions it drives as one integral value, and one of a
+// whole net a value of the net's type. A driver of positions and a designation
+// name where the value goes and nothing of it, so one giving words wider than a
+// word is told how wide they are, as a reference to such words is; a net knows
+// the type it shows, so a driver of a whole one is told nothing.
 constexpr std::array kStores{
     ThroughWrapper{
         .wrapper = support::LibraryDecl::kCell,
@@ -368,7 +368,15 @@ constexpr std::array kStores{
         .realized = {.domains = kUnresolvedNetValues}},
     kThroughAReferenceToBytesOrAnObject,
     kThroughAReferenceToWords,
-    kThroughAReferenceToALaidOutValue};
+    kThroughAReferenceToALaidOutValue,
+    ThroughWrapper{
+        .wrapper = support::LibraryDecl::kDesignation,
+        .realized =
+            {.domains = kOneWordIntegral | kBodyObjects | kLaidOutByType}},
+    ThroughWrapper{
+        .wrapper = support::LibraryDecl::kDesignation,
+        .realized = {
+            .domains = kWideIntegral, .told = ToldWidthMetadata{.after = 0}}}};
 // What a variable, a net or a reference held in the Preponed region (LRM
 // 16.5.1), which what holds the storage keeps as a value of its own type from
 // the moment it is armed, so none is told anything of the value: a reference
@@ -460,9 +468,15 @@ constexpr std::array kLibraryStorageBuilt{
 constexpr std::array kForCellsReached{
     RealizedFor{.domains = kHeldThroughEntries}};
 
-// A designation of words is told how wide they are where the write lands.
+// A write lands on a designated part that is changed, or read before it is
+// changed, other than by being given a value: a string's character, an array or
+// a union through its own operations, and the integral value a packed tagged
+// union is, whose tag is read before a member of it is written (LRM 11.9). One
+// of words is told how wide it is.
 constexpr std::array kForLandings{
-    RealizedFor{.domains = kOneWordIntegral | kBodyObjects | kLaidOutByType},
+    RealizedFor{
+        .domains =
+            kOneWordIntegral | DomainSet{Domain::kString} | kLaidOutByType},
     RealizedFor{
         .domains = kWideIntegral, .told = ToldWidthMetadata{.after = 0}}};
 // What a write designates is told the value's type, by which what a run of its
@@ -472,10 +486,8 @@ constexpr std::array kForDesignatedParts{
     RealizedFor{.domains = kLaidOutByType}};
 constexpr std::array kForDesignatedRuns{
     RealizedFor{.domains = kLaidOutByType, .told = ToldNothing{}}};
-// A write of some bits of an integral value (LRM 11.5.1) stores one no wider
-// than a word whole, and is told how wide a wider one is, which holds the bits
-// written to the value's width.
-constexpr std::array kForWordsStored{RealizedFor{.domains = kOneWordIntegral}};
+// A write of some bits of an integral value (LRM 11.5.1) wider than a word is
+// told how wide it is, which holds the bits written to the value's width.
 constexpr std::array kForBitsWritten{RealizedFor{
     .domains = kWideIntegral, .told = ToldWidthMetadata{.after = 0}}};
 
@@ -740,8 +752,6 @@ auto RealizationsOf(RuntimeOp op) -> std::span<const RealizedFor> {
       return kForWhatAnEntryCopies;
     case RuntimeOp::kDestroy:
       return kForWhatEndsWithWork;
-    case RuntimeOp::kStoreDesignated:
-      return kForWordsStored;
     case RuntimeOp::kInsertDesignatedBits:
       return kForBitsWritten;
     case RuntimeOp::kValueCellLoad:

@@ -414,7 +414,8 @@ void BindEngineEntries(const auto& add) {
 }
 
 // What a write in progress publishes: opening one on each wrapper that takes
-// one, the steps taken within it, and where it lands (LRM 11.5.1, 4.3).
+// one, the steps taken within it, and what is done to the part they reach (LRM
+// 11.5.1, 4.3).
 void BindWriteEntries(const auto& add) {
   add("lyra_rt_string_cell_open_for_write",
       &lyra_rt_string_cell_open_for_write);
@@ -733,14 +734,18 @@ void BindWriteEntries(const auto& add) {
       &lyra_rt_laidout_designate_component);
   add("lyra_rt_laidout_designate_member", &lyra_rt_laidout_designate_member);
   add("lyra_rt_string_land", &lyra_rt_string_land);
-  add("lyra_rt_bitvec_land", &lyra_rt_bitvec_land);
-  add("lyra_rt_real_land", &lyra_rt_real_land);
-  add("lyra_rt_shortreal_land", &lyra_rt_shortreal_land);
-  add("lyra_rt_unmanagedref_land", &lyra_rt_unmanagedref_land);
   add("lyra_rt_laidout_land", &lyra_rt_laidout_land);
   add("lyra_rt_laidout_designated", &lyra_rt_laidout_designated);
   add("lyra_rt_laidout_moved", &lyra_rt_laidout_moved);
-  add("lyra_rt_managedref_land", &lyra_rt_managedref_land);
+  add("lyra_rt_string_designation_set", &lyra_rt_string_designation_set);
+  add("lyra_rt_bitvec_designation_set", &lyra_rt_bitvec_designation_set);
+  add("lyra_rt_real_designation_set", &lyra_rt_real_designation_set);
+  add("lyra_rt_shortreal_designation_set", &lyra_rt_shortreal_designation_set);
+  add("lyra_rt_unmanagedref_designation_set",
+      &lyra_rt_unmanagedref_designation_set);
+  add("lyra_rt_laidout_designation_set", &lyra_rt_laidout_designation_set);
+  add("lyra_rt_managedref_designation_set",
+      &lyra_rt_managedref_designation_set);
 }
 
 // What a value publishes: entries named for a value domain, which are the
@@ -1577,7 +1582,7 @@ void BindMemberOperationEntries(const auto& add) {
   add("lyra_rt_any_value_cell_construct", &lyra_rt_any_value_cell_construct);
   add("lyra_rt_any_value_cell_destroy", &lyra_rt_any_value_cell_destroy);
   add("lyra_rt_any_shared_cell_make", &lyra_rt_any_shared_cell_make);
-  add("lyra_rt_any_land", &lyra_rt_any_land);
+  add("lyra_rt_any_designation_set", &lyra_rt_any_designation_set);
   add("lyra_rt_any_sampled_history_construct",
       &lyra_rt_any_sampled_history_construct);
   add("lyra_rt_string_bit_identical", &lyra_rt_string_bit_identical);
@@ -1762,7 +1767,7 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit8_sampled_history_push", &lyra_rt_bit8_sampled_history_push);
   add("lyra_rt_bit8_sampled_history_at", &lyra_rt_bit8_sampled_history_at);
   add("lyra_rt_bit8_land", &lyra_rt_bit8_land);
-  add("lyra_rt_bit8_store_designated", &lyra_rt_bit8_store_designated);
+  add("lyra_rt_bit8_designation_set", &lyra_rt_bit8_designation_set);
   add("lyra_rt_bit8_resolved_net_construct",
       &lyra_rt_bit8_resolved_net_construct);
   add("lyra_rt_bit8_resolved_net_destroy", &lyra_rt_bit8_resolved_net_destroy);
@@ -1818,7 +1823,7 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_bit16_sampled_history_push);
   add("lyra_rt_bit16_sampled_history_at", &lyra_rt_bit16_sampled_history_at);
   add("lyra_rt_bit16_land", &lyra_rt_bit16_land);
-  add("lyra_rt_bit16_store_designated", &lyra_rt_bit16_store_designated);
+  add("lyra_rt_bit16_designation_set", &lyra_rt_bit16_designation_set);
   add("lyra_rt_bit16_resolved_net_construct",
       &lyra_rt_bit16_resolved_net_construct);
   add("lyra_rt_bit16_resolved_net_destroy",
@@ -1876,7 +1881,7 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_bit32_sampled_history_push);
   add("lyra_rt_bit32_sampled_history_at", &lyra_rt_bit32_sampled_history_at);
   add("lyra_rt_bit32_land", &lyra_rt_bit32_land);
-  add("lyra_rt_bit32_store_designated", &lyra_rt_bit32_store_designated);
+  add("lyra_rt_bit32_designation_set", &lyra_rt_bit32_designation_set);
   add("lyra_rt_bit32_resolved_net_construct",
       &lyra_rt_bit32_resolved_net_construct);
   add("lyra_rt_bit32_resolved_net_destroy",
@@ -1934,7 +1939,7 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_bit64_sampled_history_push);
   add("lyra_rt_bit64_sampled_history_at", &lyra_rt_bit64_sampled_history_at);
   add("lyra_rt_bit64_land", &lyra_rt_bit64_land);
-  add("lyra_rt_bit64_store_designated", &lyra_rt_bit64_store_designated);
+  add("lyra_rt_bit64_designation_set", &lyra_rt_bit64_designation_set);
   add("lyra_rt_bit64_resolved_net_construct",
       &lyra_rt_bit64_resolved_net_construct);
   add("lyra_rt_bit64_resolved_net_destroy",
@@ -1995,7 +2000,7 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_logic8_sampled_history_push);
   add("lyra_rt_logic8_sampled_history_at", &lyra_rt_logic8_sampled_history_at);
   add("lyra_rt_logic8_land", &lyra_rt_logic8_land);
-  add("lyra_rt_logic8_store_designated", &lyra_rt_logic8_store_designated);
+  add("lyra_rt_logic8_designation_set", &lyra_rt_logic8_designation_set);
   add("lyra_rt_logic8_resolved_net_construct",
       &lyra_rt_logic8_resolved_net_construct);
   add("lyra_rt_logic8_resolved_net_destroy",
@@ -2063,7 +2068,7 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic16_sampled_history_at",
       &lyra_rt_logic16_sampled_history_at);
   add("lyra_rt_logic16_land", &lyra_rt_logic16_land);
-  add("lyra_rt_logic16_store_designated", &lyra_rt_logic16_store_designated);
+  add("lyra_rt_logic16_designation_set", &lyra_rt_logic16_designation_set);
   add("lyra_rt_logic16_resolved_net_construct",
       &lyra_rt_logic16_resolved_net_construct);
   add("lyra_rt_logic16_resolved_net_destroy",
@@ -2131,7 +2136,7 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic32_sampled_history_at",
       &lyra_rt_logic32_sampled_history_at);
   add("lyra_rt_logic32_land", &lyra_rt_logic32_land);
-  add("lyra_rt_logic32_store_designated", &lyra_rt_logic32_store_designated);
+  add("lyra_rt_logic32_designation_set", &lyra_rt_logic32_designation_set);
   add("lyra_rt_logic32_resolved_net_construct",
       &lyra_rt_logic32_resolved_net_construct);
   add("lyra_rt_logic32_resolved_net_destroy",
@@ -2199,7 +2204,7 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic64_sampled_history_at",
       &lyra_rt_logic64_sampled_history_at);
   add("lyra_rt_logic64_land", &lyra_rt_logic64_land);
-  add("lyra_rt_logic64_store_designated", &lyra_rt_logic64_store_designated);
+  add("lyra_rt_logic64_designation_set", &lyra_rt_logic64_designation_set);
   add("lyra_rt_logic64_resolved_net_construct",
       &lyra_rt_logic64_resolved_net_construct);
   add("lyra_rt_logic64_resolved_net_destroy",
@@ -2272,6 +2277,7 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit_wide_sampled_history_at",
       &lyra_rt_bit_wide_sampled_history_at);
   add("lyra_rt_bit_wide_land", &lyra_rt_bit_wide_land);
+  add("lyra_rt_bit_wide_designation_set", &lyra_rt_bit_wide_designation_set);
   add("lyra_rt_bit_wide_insert_designated_bits",
       &lyra_rt_bit_wide_insert_designated_bits);
   add("lyra_rt_bit_wide_resolved_net_construct",
@@ -2350,6 +2356,8 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic_wide_sampled_history_at",
       &lyra_rt_logic_wide_sampled_history_at);
   add("lyra_rt_logic_wide_land", &lyra_rt_logic_wide_land);
+  add("lyra_rt_logic_wide_designation_set",
+      &lyra_rt_logic_wide_designation_set);
   add("lyra_rt_logic_wide_insert_designated_bits",
       &lyra_rt_logic_wide_insert_designated_bits);
   add("lyra_rt_logic_wide_resolved_net_construct",

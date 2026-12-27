@@ -2623,7 +2623,7 @@ auto lyra_rt_any_value_cell_load(void* cell) noexcept -> void*;
 void lyra_rt_any_value_cell_construct(void* storage);
 void lyra_rt_any_value_cell_destroy(void* storage);
 auto lyra_rt_any_shared_cell_make(void* out) -> void*;
-auto lyra_rt_any_land(const void* designation) noexcept -> void*;
+void lyra_rt_any_designation_set(const void* designation, const void* value);
 void lyra_rt_any_sampled_history_construct(void* storage);
 auto lyra_rt_string_bit_identical(const void* lhs, const void* rhs) -> bool;
 auto lyra_rt_real_bit_identical(const void* lhs, const void* rhs) -> bool;
@@ -3147,16 +3147,15 @@ auto lyra_rt_laidout_designate_component(
 // union, which is the part an interval keeps the original of.
 auto lyra_rt_laidout_designate_member(
     const void* designation, const void* union_type, void* out) -> void*;
-// Where a write in progress lands: the part a designation names, whose value
-// from before the write the write keeps where anything will ask whether the
-// write changed what it was opened on (LRM 4.3). Answers with where the part
-// lies, which is what is then written. A fixed-size unpacked array is kept by
-// its type, which the landing is told.
+// Where a write in progress lands to change the part a designation names, or to
+// read it before that, other than by giving it a value: the write keeps the
+// part's value from before where anything will ask whether the write changed
+// what it was opened on (LRM 4.3). Answers with where the part lies, which is
+// what is then read or written. A value laid out by its type is kept by that
+// type, which the landing is told.
 auto lyra_rt_string_land(const void* designation) noexcept -> void*;
-auto lyra_rt_bitvec_land(const void* designation) noexcept -> void*;
-auto lyra_rt_real_land(const void* designation) noexcept -> void*;
-auto lyra_rt_shortreal_land(const void* designation) noexcept -> void*;
-auto lyra_rt_unmanagedref_land(const void* designation) noexcept -> void*;
+auto lyra_rt_laidout_land(
+    const void* designation, const void* value_type) noexcept -> void*;
 // Where the part a write designates lies, of `value_type`, a run of whose
 // `count` elements from the position at `first` is then written. What that
 // write may change is kept first: the whole of a value whose size changes,
@@ -3169,9 +3168,20 @@ auto lyra_rt_laidout_designated(
     const void* value_type) noexcept -> void*;
 void lyra_rt_laidout_moved(
     const void* designation, const void* begin, const void* end) noexcept;
-auto lyra_rt_laidout_land(
-    const void* designation, const void* value_type) noexcept -> void*;
-auto lyra_rt_managedref_land(const void* designation) noexcept -> void*;
+// The part a write in progress designates given a value, which whoever waits on
+// what the write was opened on is told of where the part did not hold it
+// already (LRM 4.3).
+void lyra_rt_string_designation_set(const void* designation, const void* value);
+void lyra_rt_bitvec_designation_set(const void* designation, const void* value);
+void lyra_rt_real_designation_set(const void* designation, const void* value);
+void lyra_rt_shortreal_designation_set(
+    const void* designation, const void* value);
+void lyra_rt_unmanagedref_designation_set(
+    const void* designation, const void* value);
+void lyra_rt_laidout_designation_set(
+    const void* designation, const void* value, const void* value_type);
+void lyra_rt_managedref_designation_set(
+    const void* designation, const void* value);
 
 // A value written into storage that already holds one of its domain -- an
 // element, a member, the contents a write opened -- which takes it where it
@@ -3404,7 +3414,7 @@ void lyra_rt_bit8_sampled_history_push(void* history, const void* value);
 auto lyra_rt_bit8_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_bit8_land(const void* designation) noexcept -> void*;
-void lyra_rt_bit8_store_designated(const void* designation, const void* value);
+void lyra_rt_bit8_designation_set(const void* designation, const void* value);
 void lyra_rt_bit8_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_bit8_resolved_net_destroy(void* storage);
 void lyra_rt_bit8_net_initialize_tri_state(
@@ -3473,7 +3483,7 @@ void lyra_rt_bit16_sampled_history_push(void* history, const void* value);
 auto lyra_rt_bit16_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_bit16_land(const void* designation) noexcept -> void*;
-void lyra_rt_bit16_store_designated(const void* designation, const void* value);
+void lyra_rt_bit16_designation_set(const void* designation, const void* value);
 void lyra_rt_bit16_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_bit16_resolved_net_destroy(void* storage);
 void lyra_rt_bit16_net_initialize_tri_state(
@@ -3542,7 +3552,7 @@ void lyra_rt_bit32_sampled_history_push(void* history, const void* value);
 auto lyra_rt_bit32_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_bit32_land(const void* designation) noexcept -> void*;
-void lyra_rt_bit32_store_designated(const void* designation, const void* value);
+void lyra_rt_bit32_designation_set(const void* designation, const void* value);
 void lyra_rt_bit32_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_bit32_resolved_net_destroy(void* storage);
 void lyra_rt_bit32_net_initialize_tri_state(
@@ -3611,7 +3621,7 @@ void lyra_rt_bit64_sampled_history_push(void* history, const void* value);
 auto lyra_rt_bit64_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_bit64_land(const void* designation) noexcept -> void*;
-void lyra_rt_bit64_store_designated(const void* designation, const void* value);
+void lyra_rt_bit64_designation_set(const void* designation, const void* value);
 void lyra_rt_bit64_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_bit64_resolved_net_destroy(void* storage);
 void lyra_rt_bit64_net_initialize_tri_state(
@@ -3680,8 +3690,7 @@ void lyra_rt_logic8_sampled_history_push(void* history, const void* value);
 auto lyra_rt_logic8_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_logic8_land(const void* designation) noexcept -> void*;
-void lyra_rt_logic8_store_designated(
-    const void* designation, const void* value);
+void lyra_rt_logic8_designation_set(const void* designation, const void* value);
 void lyra_rt_logic8_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_logic8_resolved_net_destroy(void* storage);
 void lyra_rt_logic8_net_initialize_tri_state(
@@ -3753,7 +3762,7 @@ void lyra_rt_logic16_sampled_history_push(void* history, const void* value);
 auto lyra_rt_logic16_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_logic16_land(const void* designation) noexcept -> void*;
-void lyra_rt_logic16_store_designated(
+void lyra_rt_logic16_designation_set(
     const void* designation, const void* value);
 void lyra_rt_logic16_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_logic16_resolved_net_destroy(void* storage);
@@ -3826,7 +3835,7 @@ void lyra_rt_logic32_sampled_history_push(void* history, const void* value);
 auto lyra_rt_logic32_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_logic32_land(const void* designation) noexcept -> void*;
-void lyra_rt_logic32_store_designated(
+void lyra_rt_logic32_designation_set(
     const void* designation, const void* value);
 void lyra_rt_logic32_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_logic32_resolved_net_destroy(void* storage);
@@ -3899,7 +3908,7 @@ void lyra_rt_logic64_sampled_history_push(void* history, const void* value);
 auto lyra_rt_logic64_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_logic64_land(const void* designation) noexcept -> void*;
-void lyra_rt_logic64_store_designated(
+void lyra_rt_logic64_designation_set(
     const void* designation, const void* value);
 void lyra_rt_logic64_resolved_net_construct(std::int64_t width, void* storage);
 void lyra_rt_logic64_resolved_net_destroy(void* storage);
@@ -4002,6 +4011,8 @@ auto lyra_rt_bit_wide_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_bit_wide_land(const void* designation, std::int64_t width) noexcept
     -> void*;
+void lyra_rt_bit_wide_designation_set(
+    const void* designation, std::int64_t width, const void* value);
 void lyra_rt_bit_wide_insert_designated_bits(
     const void* designation, std::int64_t width, void* outer_runs,
     std::uint64_t outer_runs_count, const void* start, const void* bits,
@@ -4082,6 +4093,8 @@ auto lyra_rt_logic_wide_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 auto lyra_rt_logic_wide_land(
     const void* designation, std::int64_t width) noexcept -> void*;
+void lyra_rt_logic_wide_designation_set(
+    const void* designation, std::int64_t width, const void* value);
 void lyra_rt_logic_wide_insert_designated_bits(
     const void* designation, std::int64_t width, void* outer_runs,
     std::uint64_t outer_runs_count, const void* start, const void* bits,

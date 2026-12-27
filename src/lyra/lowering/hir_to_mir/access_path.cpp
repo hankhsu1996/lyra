@@ -640,7 +640,8 @@ namespace {
 
 // Where a write in progress that took every step to storage within itself ends:
 // landed on the part those steps designate, which is then a place, or still
-// the designation, which an operation of the value's own then writes through.
+// the designation, which is then given a value, or written through by an
+// operation of the value's own.
 enum class WriteEnd : std::uint8_t { kLanded, kDesignated };
 
 // What a write reaches along `steps`, taken from `owner`, `end` saying how a
@@ -1904,26 +1905,33 @@ auto BuildStoreExpr(
   // representation (LRM 10.7, 10.8).
   rhs_id = ConvertToType(
       unit, block, rhs_id, PathValueType(unit, block.Body(), path));
-  // Replacing the whole of what a capability wrapper holds acts on the wrapper
-  // -- the value lands in its storage and it reports the change to whatever is
-  // watching -- so it is a call taking the wrapper as its destination. A store
-  // that descends writes a part, which reaches storage the way a read does and
-  // assigns through what it reaches.
+  // Replacing the whole of what a capability wrapper holds, or of the part a
+  // write in progress designates, acts on that -- the value lands in the
+  // storage and whatever is watching hears of the change -- so it is a call
+  // taking it as its destination. Any other storage a store reaches is assigned
+  // to.
+  //
+  // The operands are the destination and the value, and nothing else: the
+  // engine a change is reported through is the ambient one, which has the
+  // standing of a stack pointer rather than of program data.
+  const auto set_on = [&](mir::ExprId destination) {
+    return mir::MakeCallExpr(
+        mir::Direct{
+            .target = support::BuiltinFn::kSet, .receiver = destination},
+        {rhs_id}, unit.builtins.void_type);
+  };
   const std::optional<mir::ExprId> wrapper =
       StoredWrapper(unit, block.Body(), path.owner);
   if (path.descent.empty() && wrapper.has_value()) {
-    // The operands are the destination and the value, and nothing else: the
-    // engine the wrapper reports through is the ambient one, which has the
-    // standing of a stack pointer rather than of program data.
-    return mir::MakeCallExpr(
-        mir::Direct{.target = support::BuiltinFn::kSet, .receiver = wrapper},
-        {rhs_id}, unit.builtins.void_type);
+    return set_on(*wrapper);
   }
   const std::optional<StepsWithinValue>& within = path.descent.WithinValue();
   if (!within.has_value()) {
-    return mir::MakeAssignExpr(
-        unit.builtins, StorageForWrite(unit, block, path, WriteEnd::kLanded),
-        rhs_id);
+    const mir::ExprId reached =
+        StorageForWrite(unit, block, path, WriteEnd::kDesignated);
+    return unit.types.Get(block.Get(reached).type).DereferencesToLanding()
+               ? set_on(reached)
+               : mir::MakeAssignExpr(unit.builtins, reached, rhs_id);
   }
   const auto run = [&](support::BuiltinFn answers,
                        std::vector<mir::TypeId> type_arguments,

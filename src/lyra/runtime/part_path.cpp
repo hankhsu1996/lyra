@@ -67,11 +67,15 @@ auto PartPath::Parent() const -> PartPath {
 
 auto PartPath::Join(const PartPath& further) const -> PartPath {
   PartPath joined = *this;
-  for (const std::uint32_t step : further.Steps()) {
-    joined.Append(std::uint64_t{step});
-  }
-  joined.inexact_ = joined.inexact_ || further.inexact_;
+  joined.Extend(further);
   return joined;
+}
+
+void PartPath::Extend(const PartPath& further) {
+  for (const std::uint32_t step : further.Steps()) {
+    Append(std::uint64_t{step});
+  }
+  inexact_ = inexact_ || further.inexact_;
 }
 
 auto PartPath::Steps() const -> std::span<const std::uint32_t> {

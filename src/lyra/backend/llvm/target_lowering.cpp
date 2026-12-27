@@ -319,10 +319,12 @@ auto TargetLowering::BitsStoreCallOf(
   return BitsCallOf(unit_->types, RuntimeOp::kInsertBits, whole, start, bits);
 }
 
-// Storing takes the designation and the value. Inserting takes the designation,
-// the parts the bits lie in as one span, where the bits start, and the bits,
-// whatever number of parts the write reaches them through; it is told how wide
-// the value designated is, which no operand is.
+// A value the library inserts no bits into is no wider than a word, so the bits
+// are written into it here and the value whole is what the designation is
+// given. Inserting takes the designation, the parts the bits lie in as one
+// span, where the bits start, and the bits, whatever number of parts the write
+// reaches them through; it is told how wide the value designated is, which no
+// operand is.
 auto TargetLowering::DesignatedBitsStoreOf(
     lir::TypeId designation, lir::TypeId value, lir::TypeId start,
     lir::TypeId bits) const -> diag::Result<DesignatedBitsStore> {
@@ -330,27 +332,38 @@ auto TargetLowering::DesignatedBitsStoreOf(
   if (!domain) {
     return std::unexpected(std::move(domain.error()));
   }
-  const auto entry = [&](RuntimeOp op, std::span<const StatedOperand> stated) {
-    return EntryCall{
-        .symbol = RuntimeSymbol(*domain, op),
-        .abi = ArrangeCall(
-            unit_->types, OperandReadingsOf(op), stated,
-            Realization{.told = ToldOf(*domain, op), .of = value}, std::nullopt,
-            {})};
-  };
-  if (std::ranges::any_of(
-          RealizationsOf(RuntimeOp::kStoreDesignated),
+  const auto call =
+      [&](std::string symbol, const support::OperandReadings& readings,
+          std::span<const StatedOperand> stated, const Told& told) {
+        return EntryCall{
+            .symbol = std::move(symbol),
+            .abi = ArrangeCall(
+                unit_->types, readings, stated,
+                Realization{.told = told, .of = value}, std::nullopt, {})};
+      };
+  constexpr RuntimeOp kInsert = RuntimeOp::kInsertDesignatedBits;
+  if (std::ranges::none_of(
+          RealizationsOf(kInsert),
           [&](const RealizedFor& one) { return one.domains.Holds(*domain); })) {
+    constexpr support::LibraryDecl kDesignation =
+        support::LibraryDecl::kDesignation;
+    constexpr support::BuiltinFn kSet = support::BuiltinFn::kSet;
     const std::array<StatedOperand, 2> stated{
         ValueOperand{.type = designation}, ValueOperand{.type = value}};
-    return StoreOfValue{.entry = entry(RuntimeOp::kStoreDesignated, stated)};
+    return StoreOfValue{
+        .entry = call(
+            RuntimeSymbol(*domain, kDesignation, kSet),
+            support::RuntimeEntryOf(kSet).operands, stated,
+            ToldOf(*domain, kDesignation, kSet))};
   }
   const std::array<StatedOperand, 4> stated{
       ValueOperand{.type = designation},
       MachineOperand{.kind = MachineOperandKind::kSpan},
       ValueOperand{.type = start}, ValueOperand{.type = bits}};
   return InsertionOfBits{
-      .entry = entry(RuntimeOp::kInsertDesignatedBits, stated)};
+      .entry = call(
+          RuntimeSymbol(*domain, kInsert), OperandReadingsOf(kInsert), stated,
+          ToldOf(*domain, kInsert))};
 }
 
 auto TargetLowering::ElementStepOf(

@@ -26,8 +26,10 @@
 // whose argument makes the union hold it, a method changing or reading an
 // element of one, whose argument runs before the index naming the element, a
 // join one of whose targets passes a member of one, whose index and value both
-// call, and values too wide for a frame; and that a choice and a loop evaluate
-// each operand as often as they run it.
+// call, a write making an entry of an associative array or appending to a queue
+// (LRM 7.8.7, 7.10.1) whose value reads how many the array holds, and values
+// too wide for a frame; and that a choice and a loop evaluate each operand as
+// often as they run it.
 module Top;
   interface class Taker;
     pure virtual function int take(int a, int b);
@@ -119,6 +121,8 @@ module Top;
 
   int queued [$];
   int length_seen;
+  int counts [int];
+  int lengths [$];
 
   typedef int numbers_t[$];
   typedef union tagged {
@@ -322,6 +326,10 @@ module Top;
 
     bind_then_count(queued[queued.size()], queued.size());
 
+    counts[5] = counts.num();
+    counts[6] = counts.num();
+    for (int i = 0; i < 20; i++) lengths[$ + 1] = lengths.size();
+
     tagged_union = tagged s "x";
     popped_after_retag = to_numbers() + tagged_union.qq.pop_back();
 
@@ -428,6 +436,15 @@ module Top;
     if (length_seen != 1)
       $fatal(1, "a length read after binding past a queue's end gave %0d, expected 1",
              length_seen);
+    if (counts[5] != 0 || counts[6] != 1)
+      $fatal(1, "counts read by writes making their entries were %0d and %0d, expected 0 and 1",
+             counts[5], counts[6]);
+    if (lengths.size() != 20)
+      $fatal(1, "a queue appended to held %0d, expected 20", lengths.size());
+    foreach (lengths[i])
+      if (lengths[i] != i)
+        $fatal(1, "a length read by the write appending %0d was %0d",
+               i, lengths[i]);
     if (popped_after_retag != 2)
       $fatal(1, "a method on a tagged member after an operand retagging it gave %0d, expected 2",
              popped_after_retag);

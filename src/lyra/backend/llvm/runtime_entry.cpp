@@ -85,8 +85,6 @@ auto RuntimeOpName(RuntimeOp op) -> std::string_view {
       return "extract_bits";
     case RuntimeOp::kInsertBits:
       return "insert_bits";
-    case RuntimeOp::kStoreDesignated:
-      return "store_designated";
     case RuntimeOp::kInsertDesignatedBits:
       return "insert_designated_bits";
     case RuntimeOp::kElementDefault:
@@ -299,8 +297,7 @@ auto OperandReadingsOf(RuntimeOp op) -> support::OperandReadings {
     // the bits.
     case RuntimeOp::kInsertDesignatedBits:
       return {kMachine, kElements, kPosition, kBits};
-    // The designation, or the cell, then the value it is to hold.
-    case RuntimeOp::kStoreDesignated:
+    // The cell, then the value it is to hold.
     case RuntimeOp::kValueCellStore:
       return {kMachine, kHeld};
     // The unit laid down until the array is full.
@@ -370,7 +367,6 @@ auto AnswerToldOf(RuntimeOp op) -> support::AnswerTold {
     case RuntimeOp::kPositionsWrite:
     case RuntimeOp::kExtractBits:
     case RuntimeOp::kInsertBits:
-    case RuntimeOp::kStoreDesignated:
     case RuntimeOp::kInsertDesignatedBits:
     case RuntimeOp::kRepeat:
     case RuntimeOp::kValueCellLoad:
