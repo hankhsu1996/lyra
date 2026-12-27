@@ -19,7 +19,9 @@
 #include "lyra/runtime/bound_members.hpp"
 #include "lyra/runtime/carried_drives.hpp"
 #include "lyra/runtime/fanout.hpp"
+#include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/observable.hpp"
+#include "lyra/runtime/open_write.hpp"
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/storage_for.hpp"
@@ -1777,9 +1779,13 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
       const value::ConstIntegralView& positions, std::int64_t start,
       value::BitPositions within, UntoldChange& untold) {
     auto&& own = Own();
-    WriteOriginal<std::remove_cvref_t<decltype(own)>> kept(own, within);
-    value::InsertWithin(own.MutableView(), positions, start, within);
-    untold.change = kept.ChangeTo(own);
+    untold.change = std::nullopt;
+    WriteBits(
+        own.View(), within,
+        [&] {
+          value::InsertWithin(own.MutableView(), positions, start, within);
+        },
+        [&](const Change& change) { untold.change = change; });
   }
 
   // Sets `into`, as many positions as the net has, to the positions of the
@@ -2251,6 +2257,34 @@ class UnresolvedNet : public Observable {
         Landing());
   }
 
+  // Whether a write into part of the driver's value is told what became of
+  // each part inside that one: a net showing the value tells its waits so, and
+  // one resolving it keeps what it showed and compares that itself.
+  [[nodiscard]] auto DriverWatchedInside(const PartPath& reached) -> bool {
+    return std::visit(
+        Overloaded{
+            [](const Contributing<T>&) { return false; },
+            [&](const Showing<T>&) { return this->WatchedInside(reached); }},
+        Landing());
+  }
+
+  // What a write into part of the driver's value asks of the net. It announces
+  // nothing before it modifies, so no interval accumulates one.
+  static constexpr WriteDestinationOperations kDriverDestination{
+      .tell =
+          [](void* net, const PartPath& part, const Change& change, bool) {
+            static_cast<UnresolvedNet*>(net)->DriverWrote(
+                current_runtime(), part, change);
+          },
+      .watched_inside =
+          [](void* net, const PartPath& part) {
+            return static_cast<UnresolvedNet*>(net)->DriverWatchedInside(part);
+          },
+      .before_modify = [](void*, const PartPath&,
+                          CopyOriginal) { return false; },
+      .before_modify_bits = [](void*, const PartPath&, value::IntegralView,
+                               value::BitPositions) { return false; }};
+
   // What the net's one driver last gave, where its writes land while it does
   // not show them itself.
   [[nodiscard]] auto DriverValue() -> T& {
@@ -2456,10 +2490,10 @@ class ThreeStateNetDriver {
 // handle to the one driver of an `UnresolvedNet`, issued by the net and kept
 // by its source as a driver of a net resolving positions is.
 //
-// A source that drives only part of the net opens the same partial-write
-// bracket an observable cell offers: the write lands in this driver's own value
-// and reaches only the part it names, so the rest holds the type's default,
-// since no other driver may drive it (LRM 6.6.7).
+// A source that drives only part of the net opens a write as one into part of a
+// variable is opened: it lands in this driver's own value and reaches only the
+// part it names, so the rest holds the type's default, since no other driver
+// may drive it (LRM 6.6.7).
 template <NetValue T>
   requires(!BitAddressed<T>)
 class UnresolvedNetDriver {
@@ -2497,13 +2531,6 @@ class UnresolvedNetDriver {
   [[nodiscard]] auto Bytes() const -> void* {
     return DriverBytesAt(Landing());
   }
-  // How the net holds a value it keeps after itself, which says how wide it
-  // is or its type.
-  [[nodiscard]] auto HeldStorage() const -> const typename StorageFor<T>::Type&
-    requires DynamicallySized<T>
-  {
-    return Driven().held_;
-  }
 
   [[nodiscard]] auto Mutate() const -> ScopedMutation<UnresolvedNetDriver>
     requires(!DynamicallySized<T>)
@@ -2511,51 +2538,36 @@ class UnresolvedNetDriver {
     return ScopedMutation<UnresolvedNetDriver>{*this};
   }
 
-  // The `MutationSink` surface, each answer read off where this driver's
-  // writes land. A driver's write is never overridden: under an override it
-  // lands in its contribution.
-  [[nodiscard]] auto MutationStorage() const -> T&
+  // What opening a write of part of the driver's value asks: the storage, of a
+  // type the net holds as the value itself; whether the write only stores
+  // there; and, where it does not, where it goes, each read off where this
+  // driver's writes land.
+  [[nodiscard]] auto Storage() const -> T&
     requires(!DynamicallySized<T>)
   {
     return DriverValueAt(Landing());
-  }
-  [[nodiscard]] auto Watched() const -> bool {
-    return std::visit(
-        Overloaded{
-            [](const Contributing<T>&) { return true; },
-            [](const Showing<T>& to) { return to.watched; }},
-        Landing());
   }
   // The write is about to change what the net shows, at once or once the net is
   // resolved, so each process using the net is told. The write has something to
   // do beyond the store exactly where anything reads what it did.
   [[nodiscard, gnu::always_inline]] auto BeginPartialWrite() const -> bool {
     Driven().BeforeActedOn();
-    return !Watched();
-  }
-  // A driver's write announces nowhere, so no interval accumulated it.
-  void AfterModify(
-      const PartPath& reached, const Change& change, bool accumulated) const {
-    if (accumulated) {
-      throw InternalError(
-          "UnresolvedNetDriver: an interval accumulated a driver's write -- "
-          "please report this as a bug");
-    }
-    Driven().DriverWrote(current_runtime(), reached, change);
-  }
-  // A net showing the driver's value tells its waits what the write did to
-  // each part; one resolving it keeps what it showed and compares that itself.
-  [[nodiscard]] auto WatchedInside(const PartPath& reached) const -> bool {
-    return std::visit(
+    return !std::visit(
         Overloaded{
-            [](const Contributing<T>&) { return false; },
-            [&](const Showing<T>&) { return Driven().WatchedInside(reached); }},
+            [](const Contributing<T>&) { return true; },
+            [](const Showing<T>& to) { return to.watched; }},
         Landing());
   }
-  // A net keeps no original of what it shows: it is resolved by the
-  // scheduler, never modified by an interval.
-  static auto WrittenPart() -> runtime::WrittenPart {
-    return {};
+  // A driver's write is never overridden, since under an override it lands in
+  // its contribution. A net keeps no original of what it shows: the scheduler
+  // resolves it, and no interval modifies it (LRM 10.3, 10.4).
+  [[nodiscard]] auto Destination() const -> WriteDestination {
+    return WriteDestination(
+        Bytes(), {.object = &Driven(),
+                  .operations = &UnresolvedNet<T>::kDriverDestination,
+                  .path = PartPath{},
+                  .watched = true,
+                  .keeps_originals = false});
   }
 
  private:

@@ -407,7 +407,10 @@ driver is one too, held by its source: the net, which of its contributions the d
 many of the lowest positions of its value fall below the net. A write in progress is a library
 object the writer opens on what it writes into -- a variable's cell, a reference, a net's driver --
 ends with its full-expression or the evaluation whose local holds it, and asks for the address each
-step designates, which LLVM code works out in place where the write has nothing to consult. A queue
-element's storage comes from the run's recycler for storage of its size and alignment, an
-associative array's entries are each allocated on their own, and a dynamic array's generation is one
-block; each keeps the count of the leases on it.
+step designates, which LLVM code works out in place where the write has nothing to consult. What it
+is opened on answers once, as it opens, with where the write goes: the storage it lands in, the path
+of the part reached so far, and the operations of the kind of place that is told of it. The write is
+one type whatever it writes into, and it keeps no more of a packed value than the words its bits lie
+in, those of one word in itself. A queue element's storage comes from the run's recycler for storage
+of its size and alignment, an associative array's entries are each allocated on their own, and a
+dynamic array's generation is one block; each keeps the count of the leases on it.

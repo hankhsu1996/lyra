@@ -22,7 +22,9 @@
 #include "lyra/runtime/object_change.hpp"
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/observable.hpp"
+#include "lyra/runtime/open_write.hpp"
 #include "lyra/runtime/owned_call.hpp"
+#include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/storage_for.hpp"
 #include "lyra/runtime/tail.hpp"
@@ -39,6 +41,7 @@
 #include "lyra/value/formation.hpp"
 #include "lyra/value/frame_bound.hpp"
 #include "lyra/value/integral.hpp"
+#include "lyra/value/integral_words.hpp"
 #include "lyra/value/kept_copy.hpp"
 #include "lyra/value/small_box.hpp"
 #include "lyra/value/value_type.hpp"
@@ -77,10 +80,6 @@ concept ResizableArray = detail::ChangesSizeByKind<T>;
 template <class T>
 concept BitAddressed = value::IntegralValue<T> || value::HeldAsWords<T>;
 
-// A bit-addressed value that is one word in each plane it carries.
-template <class T>
-concept HeldInOneWord = value::IntegralValue<T> && T::kWords == 1;
-
 // A value whose own bytes, kept inline by whatever holds it, are all there is
 // of it, so comparing two reads nothing beyond where each lies. A string, an
 // aggregate laid out by its type and an integral value held as words can lie
@@ -90,133 +89,59 @@ concept ComparedInPlace =
     std::is_trivially_copyable_v<T> &&
     value::LiesInline(support::Layout{.size = sizeof(T), .align = alignof(T)});
 
-// The bits of `storage` at `reached` kept as they stand before a write that
-// reaches them, every bit of it where none are named.
-template <BitAddressed T>
-auto KeptBefore(
-    const T& storage, std::optional<value::BitPositions> reached = std::nullopt)
-    -> Change {
-  if constexpr (HeldInOneWord<T>) {
-    const auto read = storage.View();
-    return Change::ReachingInWord(
-        read.value[0], value::WordOrZero(read.unknown, 0),
-        reached.value_or(value::BitPositions{.lsb = 0, .width = T::kWidth}));
-  } else {
-    const value::ConstIntegralView read = storage.View().AsDynamic();
-    return Change::Reaching(
-        read,
-        reached.value_or(value::BitPositions{.lsb = 0, .width = read.width}));
+// What became of the bits `reached` of an integral value between `before` and
+// `now`, none where none of them moved. A bit outside them holds the same in
+// both.
+template <value::AnyConstIntegralView View>
+[[nodiscard, gnu::always_inline]] inline auto BitsBetween(
+    const View& before, const View& now, value::BitPositions reached)
+    -> std::optional<Change> {
+  const value::WordRun words = value::WordsHolding(reached);
+  if (words.end - words.first == 1) {
+    const PlaneWords was = PlaneWordsAt(before, words.first);
+    const PlaneWords is = PlaneWordsAt(now, words.first);
+    if (was == is) {
+      return std::nullopt;
+    }
+    return Change::InWord(words.first, was, is, reached);
   }
+  if constexpr (requires { before.AsDynamic(); }) {
+    Change change = Change::Reaching(before.AsDynamic(), reached);
+    change.SetAfter(now.AsDynamic());
+    if (!change.Unmoved()) {
+      return change;
+    }
+  }
+  return std::nullopt;
 }
 
-// The same bits of `storage` once the write has landed.
-template <BitAddressed T>
-void KeepAfter(Change& change, const T& storage) {
-  if constexpr (HeldInOneWord<T>) {
-    const auto read = storage.View();
-    change.SetAfterInWord(read.value[0], value::WordOrZero(read.unknown, 0));
-  } else {
-    change.SetAfter(storage.View().AsDynamic());
+// Writes the bits `reached`, at least one, of the integral value `live` names
+// by `write`, which touches no other, and has `tell` told what became of them
+// where any moved. What is kept of them is the words they lie in, so a write
+// costs those whatever the value's width, and bits in one word are kept in no
+// storage at all.
+template <value::AnyConstIntegralView View, class Write, class Tell>
+void WriteBits(
+    const View& live, value::BitPositions reached, Write write, Tell tell) {
+  const value::WordRun words = value::WordsHolding(reached);
+  if (words.end - words.first == 1) {
+    const PlaneWords was = PlaneWordsAt(live, words.first);
+    write();
+    const PlaneWords is = PlaneWordsAt(live, words.first);
+    if (was != is) {
+      tell(Change::InWord(words.first, was, is, reached));
+    }
+    return;
+  }
+  if constexpr (requires { live.AsDynamic(); }) {
+    Change change = Change::Reaching(live.AsDynamic(), reached);
+    write();
+    change.SetAfter(live.AsDynamic());
+    if (!change.Unmoved()) {
+      tell(change);
+    }
   }
 }
-
-// What a write into part of an owner's storage writes through (LRM 11.5.1).
-// The write reaches the owner's storage and lands its part there directly; the
-// owner is told once, when the write is over, whether it changed. Five things
-// that takes, named for the role rather than for either owner's vocabulary.
-//
-// `MutationStorage` is the storage itself, so a write reaches the part it
-// names and disturbs nothing else. Two things follow: a write cannot lose one
-// performed through another while it was open, and what writing one element
-// costs does not scale with the size of the whole value.
-//
-// `Watched` is whether anything reads the answer. An observable cell no wait is
-// enrolled on has no one to tell (LRM 4.3), so the write finds out nothing of
-// what it changed; whether the owner keeps what it held is another question,
-// which `WrittenPart` answers. A driver of a net that resolves always has its
-// net, which resolves again only where the driver's own contribution moved (LRM
-// 6.5); the one driver deciding a net has the waits enrolled on that net, as a
-// variable has its own.
-//
-// `AfterModify` tells the owner the write changed it: which part of the
-// owner's storage the write reached, what can be said about which bits of that
-// part moved, and whether the open interval accumulated the write.
-//
-// `WatchedInside` is whether a wait on the owner watches a part inside the
-// part of its storage the write reached. A write landing on several parts of
-// that part at once -- a run of an array's elements -- then keeps the whole of
-// it from before, so each such wait is told whether its own part changed.
-//
-// `WrittenPart` is where each modification the write makes is announced,
-// immediately before it: the variable `MutationStorage` is a part of, at the
-// path of that part, which keeps what the part held, for the open interval or
-// for a sampled read, and answers whether the interval accumulated the
-// modification. A net's driver announces nowhere: a net is resolved by the
-// scheduler, never modified by an interval (LRM 10.3, 10.4).
-//
-// Each sink claims the contract with a `static_assert(MutationSink<...>)`
-// beside its own definition, the way a value type claims its `lyra::value`
-// concepts; the bracket's class takes the sink unconstrained, because a sink
-// names the handle in its own partial-write entry's return type and checking
-// the constraint there would depend on the sink being complete. What opening
-// a write asks of a sink is asked where the write is opened, by which point
-// the sink is complete.
-struct WrittenPart;
-
-template <class S>
-concept MutationSink = requires(
-    S sink, const PartPath& reached, const Change& change, bool accumulated) {
-  typename S::ValueType;
-  { sink.MutationStorage() } -> std::same_as<typename S::ValueType&>;
-  { sink.Watched() } -> std::same_as<bool>;
-  sink.AfterModify(reached, change, accumulated);
-  { sink.WatchedInside(reached) } -> std::same_as<bool>;
-  { sink.WrittenPart() } -> std::same_as<WrittenPart>;
-};
-
-// A sink a write is opened on by itself, which names storage it does not
-// hold, so a write with nothing to consult keeps where the storage lies and
-// no sink at all. One more thing that takes.
-//
-// `BeginPartialWrite` has whoever uses the owner told that it is about to
-// change, and answers whether the write then has nothing to do but store:
-// nothing reads what it did, the owner keeps nothing of what it held, and
-// nothing holds its writes aside. It is the one thing every such write asks, so
-// for an owner nobody was ever told of it is answered from what the owner holds
-// without a call; a write it answers yes to keeps nothing, tells nothing and
-// asks nothing else, and costs the steps to its part and the store.
-//
-// A sink that holds the storage it names -- a view of the contents a wrapper
-// of a type the library is handed lends -- is made only once its opener has
-// found the write has something to consult.
-template <class S>
-concept SinkNamingStorageElsewhere = requires(const S& sink) {
-  { sink.MutationStorage() } -> std::same_as<typename S::ValueType&>;
-  { sink.BeginPartialWrite() } -> std::same_as<bool>;
-};
-
-// A sink whose writes a procedural continuous assignment can override (LRM
-// 10.6), which only a variable is. Three more things that takes.
-//
-// `OverridesWrites` is whether a write is overridden rather than going into
-// the owner as it is: one is while an assignment shows at any of a variable's
-// positions, or while what a release reestablished is still to be reevaluated.
-//
-// `OverriddenWriteStorage` is where an overridden write lands so that it is
-// kept: what a variable driven continuously holds beneath the assignment
-// covering it (LRM 10.6.2). Where there is none the write lands in a copy of
-// the storage it keeps itself.
-//
-// `ApplyOverriddenWrite` is handed what such a write left when it is over, the
-// whole value it landed in, for the owner to show at every position no
-// assignment shows at.
-template <class S>
-concept OverridableSink =
-    MutationSink<S> && requires(S sink, const typename S::ValueType& left) {
-      { sink.OverridesWrites() } -> std::same_as<bool>;
-      { sink.OverriddenWriteStorage() } -> std::same_as<typename S::ValueType*>;
-      sink.ApplyOverriddenWrite(left);
-    };
 
 // The ordinal a position names an element at (LRM 7.4.5), whether it arrives
 // as the position or as the ordinal read out of one.
@@ -279,31 +204,6 @@ template <typename Container, typename Key>
     return detail::NamedByIndexByKind<Container>;
   }
 }
-
-// What a step did to an array whose size changes where forming the element it
-// names made it (LRM 7.8.7, 7.10.1): the new element is the only one that
-// changed -- the one at `element`, or none in particular where it has no
-// position.
-struct ElementMade {
-  std::optional<PositionRun> element;
-
-  [[nodiscard]] auto ChangeMade() const -> Change {
-    return Change::Elements(element);
-  }
-};
-
-// What a step into an element did, which a write through it tells: the element
-// was there already; the step names none, so what it reaches belongs to
-// nothing (LRM 7.4.5); or forming the element made it.
-struct ElementThere {};
-struct ElementNowhere {};
-using StepFormed = std::variant<ElementThere, ElementNowhere, ElementMade>;
-
-// What the step `step` into an element did, which `formed` is the array's own
-// account of: an element it made is the one `step` names, or none in
-// particular where the step names no position (LRM 7.8.7).
-[[nodiscard]] auto StepFormedAt(value::Formation formed, const PartPath& step)
-    -> StepFormed;
 
 template <class Sink>
 class ScopedMutation;
@@ -495,10 +395,10 @@ void ReplaceWhole(
       tell(Change::Whole());
       return;
     }
-    Change change = KeptBefore(storage);
-    overwrite();
-    KeepAfter(change, storage);
-    tell(change);
+    const auto live = storage.View();
+    WriteBits(
+        live, value::BitPositions{.lsb = 0, .width = live.width}, overwrite,
+        tell);
   } else {
     ReplaceLaidOut(
         value::TypeOfPart<T>(), &storage, inside_watched, overwrite, tell);
@@ -640,6 +540,14 @@ class Cell : public VariableCell {
     return storage_;
   }
 
+  // Where the value lies as a reference names it: the bytes a tuple, a union,
+  // an integral value wider than a word and a fixed-size unpacked array lay
+  // out, since no object of the runtime's stands for such a value where it lies
+  // in another, and the object for every other.
+  [[nodiscard]] auto Bytes() -> void* {
+    return storage_.Bytes();
+  }
+
   // Has the cell answer for what it held in the Preponed region of each time
   // slot from now on (LRM 16.5.1).
   void ArmSampling() {
@@ -775,7 +683,7 @@ class Cell : public VariableCell {
   [[gnu::noinline]] void StoreToldWhatChanged(Overwrite overwrite) {
     const bool accumulated = this->BeforeModify(
         PartPath{},
-        [&](EffectStorage& into) { return NewOriginalOf(into, storage_); });
+        [&](EffectStorage& into) { return OriginalOf(storage_)(into); });
     ReplaceHeld(
         storage_, this->WatchedInside(PartPath{}), overwrite,
         [&](const Change& change) {
@@ -879,10 +787,6 @@ class TailCell final : public Cell<HeldAs> {
     this->Held().EmplaceBytes(bytes);
   }
 
-  [[nodiscard]] auto Bytes() const -> void* {
-    return this->HeldStorage().Bytes();
-  }
-
   // What the cell held in the Preponed region of the current time slot (LRM
   // 4.4.2.1, 16.5.1), where it lies.
   [[nodiscard]] auto SampledBytes(base::SourceLocation at) -> const void* {
@@ -933,74 +837,14 @@ template <class Part>
 [[nodiscard]] auto ChangeBetween(const Part& before, const Part& now)
     -> std::optional<Change> {
   if constexpr (BitAddressed<Part>) {
-    Change change = KeptBefore(before);
-    KeepAfter(change, now);
-    if (change.Unmoved()) {
-      return std::nullopt;
-    }
-    return change;
+    const auto live = now.View();
+    return BitsBetween(
+        before.View(), live,
+        value::BitPositions{.lsb = 0, .width = live.width});
   } else {
     return Change::Between(value::TypeOfPart<Part>(), &before, &now);
   }
 }
-
-// What a write keeps of the part it lands on, to tell afterwards what it did
-// to it: a copy, compared with what the part holds once the write lands. The
-// write lies in the frame of whatever writes, so the copy is kept as a frame
-// keeps a value aside.
-template <class Part>
-class WriteOriginal {
- public:
-  explicit WriteOriginal(const Part& part);
-  WriteOriginal(const WriteOriginal&) = delete;
-  auto operator=(const WriteOriginal&) -> WriteOriginal& = delete;
-  WriteOriginal(WriteOriginal&&) = delete;
-  auto operator=(WriteOriginal&&) -> WriteOriginal& = delete;
-  ~WriteOriginal();
-
-  // What the write did to `part`, none where it left it as it was.
-  [[nodiscard]] auto ChangeTo(const Part& part) -> std::optional<Change>;
-
- private:
-  value::SmallBox<Part> before_;
-};
-
-template <class Part>
-WriteOriginal<Part>::WriteOriginal(const Part& part) : before_(part) {
-}
-
-template <class Part>
-WriteOriginal<Part>::~WriteOriginal() = default;
-
-template <class Part>
-auto WriteOriginal<Part>::ChangeTo(const Part& part) -> std::optional<Change> {
-  return ChangeBetween(*before_, part);
-}
-
-// A bit-addressed part keeps only the words it lies in, as a change reaching
-// its bits, so a wait is compared on them by position. Some of a bit-addressed
-// value's bits are a part a write lands on as well, kept as the words of the
-// value they lie in.
-template <BitAddressed Part>
-class WriteOriginal<Part> {
- public:
-  explicit WriteOriginal(const Part& part) : reached_(KeptBefore(part)) {
-  }
-  WriteOriginal(const Part& storage, value::BitPositions reached)
-      : reached_(KeptBefore(storage, reached)) {
-  }
-
-  [[nodiscard]] auto ChangeTo(const Part& part) -> std::optional<Change> {
-    KeepAfter(reached_, part);
-    if (reached_.Unmoved()) {
-      return std::nullopt;
-    }
-    return reached_;
-  }
-
- private:
-  Change reached_;
-};
 
 // Puts the value laid out by `type` at `kept` into `live`, and keeps what
 // `live` held instead.
@@ -1081,22 +925,39 @@ class LaidOutOriginal final : public PartOriginal {
   value::KeptCopy before_;
 };
 
-// The original each kind of storage keeps of the whole value it holds, in
-// bytes `into` hands out.
+// How a write copies the part it is about to modify, whichever keeps the copy:
+// the place the part lies in, or the write itself. A part is a value of a type
+// known where this is compiled, an integral value wider than a word named by
+// where its words lie, or a value laid out by `type` where it lies.
+template <value::LyraValue Part>
+[[nodiscard]] auto OriginalOf(Part& part) {
+  return [&part](EffectStorage& into) {
+    return NewOriginal<ValueOriginal<Part>>(into, part);
+  };
+}
+template <value::HeldAsWords Wide>
+[[nodiscard]] auto OriginalOf(Wide part) {
+  return [part](EffectStorage& into) {
+    return NewOriginal<WordsOriginal<Wide>>(into, part);
+  };
+}
+[[nodiscard]] inline auto OriginalOf(const value::ValueType& type, void* part) {
+  return [&type, part](EffectStorage& into) {
+    return NewOriginal<LaidOutOriginal>(into, type, part);
+  };
+}
+
+// The same of the whole value each kind of storage holds.
 template <value::LyraValue T>
-auto NewOriginalOf(EffectStorage& into, ValueStorageCore<T>& storage)
-    -> OwnedOriginal {
-  return NewOriginal<ValueOriginal<T>>(into, storage.Storage());
+[[nodiscard]] auto OriginalOf(ValueStorageCore<T>& storage) {
+  return OriginalOf(storage.Storage());
 }
 template <value::StateDomain kDomain>
-auto NewOriginalOf(EffectStorage& into, WordsStorage<kDomain>& storage)
-    -> OwnedOriginal {
-  return NewOriginal<WordsOriginal<value::WideAt<kDomain>>>(
-      into, storage.Get());
+[[nodiscard]] auto OriginalOf(WordsStorage<kDomain>& storage) {
+  return OriginalOf(storage.Get());
 }
-inline auto NewOriginalOf(EffectStorage& into, LaidOutStorage& storage)
-    -> OwnedOriginal {
-  return NewOriginal<LaidOutOriginal>(into, storage.Type(), storage.Bytes());
+[[nodiscard]] inline auto OriginalOf(LaidOutStorage& storage) {
+  return OriginalOf(storage.Type(), storage.Bytes());
 }
 
 // Where each kind of storage holds the whole value, which a sampled read of
@@ -1196,14 +1057,6 @@ struct ErasedReference {
   // formed can say so: a part can lie at the address its whole does.
   bool whole = false;
 
-  // Whether the reference says which part of what holds it it names: the
-  // whole, or a part by the path it was formed by. One formed by no path,
-  // naming storage an object holds or storage nothing is told about, says
-  // neither, so a write through it keeps nothing.
-  [[nodiscard]] auto NamesItsPart() const -> bool {
-    return whole || !path.IsWhole();
-  }
-
   // Whether a write through the reference has nothing to do but store, as what
   // holds the storage answers it: storage nothing holds always has. Every
   // write through a reference asks it first, so it is written here and forced
@@ -1250,6 +1103,11 @@ struct ErasedReference {
   // Whether a write through the reference has anyone to tell what it did.
   [[nodiscard]] auto Watched() const -> bool;
 
+  // The part the reference names, as the place of a write nothing overrides:
+  // of what holds the storage, or of no place where nothing is told about it.
+  // Every question below about a write through the reference is that place's.
+  [[nodiscard]] auto Place() const -> DestinationPlace;
+
   // Tells whoever waits on what holds the storage that a write through the
   // reference changed the part at `within` of what the reference names (LRM
   // 4.3), `change` saying what it did to that part and `accumulated` whether
@@ -1264,6 +1122,22 @@ struct ErasedReference {
   // part keeps what it replaced for. Only a variable's waits are told which
   // part a write changed.
   [[nodiscard]] auto WatchedInside(const PartPath& within) const -> bool;
+
+  // What the reference names, which `copy` copies, is about to be modified
+  // whole, so what holds the storage keeps what it held where a per-interval
+  // observer watches it (LRM 9.2.2.2) or something samples it (LRM 16.5.1);
+  // answers whether the open interval accumulated the modification, which only
+  // a variable's can.
+  [[nodiscard]] auto BeforeModify(CopyOriginal copy) const -> bool;
+
+  // Where a write through the reference goes, asked of one with something to
+  // consult. Where the variable overrides the write, it lands in the part
+  // named, which `copy` copies, and the part holds what it held again before
+  // the variable takes what the write left there. A variable that keeps what
+  // the write is of beneath a takeover is asked by its own type instead, which
+  // only a reference to the whole of it knows.
+  [[nodiscard]] auto PartDestination(CopyOriginal copy) const
+      -> WriteDestination;
 
   // A step can form what it reaches, which is a write into the variable, so
   // the variable admits it first.
@@ -1323,46 +1197,6 @@ struct ErasedReference {
       void* storage, const StepFormed& formed, const PartPath& within,
       bool accumulated) const -> ErasedReference;
 };
-
-// Where a write announces each modification it makes, immediately before it
-// (LRM 9.2.2.2, 16.5.1): the place that is told of the write, and the path of
-// what the write names within that place, or the object whose property the
-// write names, which keeps what it keeps of its properties as a whole. Neither
-// where the write modifies nothing anyone keeps an original of.
-struct WrittenPart {
-  Observable* place = nullptr;
-  PartPath path{};
-  GcObject* object = nullptr;
-
-  // Whether a modification keeps an original of what it modifies. Asked by
-  // every write with something to consult as it opens.
-  [[nodiscard]] auto KeepsOriginals() const -> bool {
-    return (place != nullptr && place->KeepsOriginals()) || object != nullptr;
-  }
-
-  // Announces that the part `within` of what the write names, which `copy`
-  // copies, is about to be modified, and answers whether the open interval
-  // accumulated the modification, which only a variable's can.
-  template <class Copy>
-  [[nodiscard]] auto BeforeModify(const PartPath& within, Copy copy) const
-      -> bool {
-    if (object != nullptr) {
-      object->BeforeWrite();
-    }
-    return place != nullptr && place->BeforeModify(path.Join(within), copy);
-  }
-
-  // The same of the bits `bits` of the integral value the part `within` is,
-  // whose words `live` names.
-  [[nodiscard]] auto BeforeModifyBits(
-      const PartPath& within, value::IntegralView live,
-      value::BitPositions bits) const -> bool;
-};
-
-// Where a write through `lent` announces its modifications: the variable it
-// names a part of, where it says which part.
-[[nodiscard]] auto WrittenPartThrough(const ErasedReference& lent)
-    -> WrittenPart;
 
 // What keeps storage a call binds by reference in existence until the call
 // returns, whatever the program does meanwhile (LRM 13.5.2, 8.29): a share of
@@ -1497,22 +1331,69 @@ auto HolderOf(Cell<HeldAs>& variable) -> HeldByVariable {
           }};
 }
 
-// A reference to the whole of a variable, which names its value where every
-// reference to a value of its type names one: the bytes a tuple, a union, an
-// integral value wider than a word and a fixed-size unpacked array lay out,
-// since no object of the runtime's stands for such a value where it lies in
-// another, and the object for every other.
-template <value::LyraValue T>
-auto WholeReference(Var<T>& variable) -> ErasedReference {
-  return {
-      .holder = HolderOf(variable),
-      .storage = HandleTo(variable.Storage()),
-      .whole = true};
-}
+// A reference to the whole of a variable.
 template <class HeldAs>
-auto WholeReference(TailCell<HeldAs>& variable) -> ErasedReference {
+auto WholeReference(Cell<HeldAs>& variable) -> ErasedReference {
   return {
       .holder = HolderOf(variable), .storage = variable.Bytes(), .whole = true};
+}
+
+// The part of `variable` at `path`, as the place of a write nothing overrides.
+[[nodiscard]] auto PlaceIn(VariableCell& variable, const PartPath& path)
+    -> DestinationPlace;
+
+// A write of part of a variable its takeovers override (LRM 10.6), opened on
+// the whole of it: it lands where the variable keeps what its continuous driver
+// gave it, beneath the takeovers (LRM 10.6.2), or in a copy of what the
+// variable holds where it keeps none.
+template <class HeldAs>
+class OverriddenVariableWrite final : public OverriddenWrite {
+ public:
+  using Owned = typename HeldAs::Owned;
+
+  explicit OverriddenVariableWrite(Cell<HeldAs>& variable)
+      : variable_(&variable), beneath_(variable.OverriddenWriteStorage()) {
+    if (beneath_ == nullptr) {
+      copy_ = std::make_unique<Owned>(variable.HeldStorage().AsOwned());
+    }
+  }
+
+  [[nodiscard]] auto LandsIn() -> void* override {
+    return HandleTo(Written());
+  }
+  void Apply() override {
+    variable_->ApplyOverriddenWrite(Written());
+  }
+
+ private:
+  [[nodiscard]] auto Written() -> Owned& {
+    return beneath_ != nullptr ? *beneath_ : *copy_;
+  }
+
+  Cell<HeldAs>* variable_;
+  Owned* beneath_;
+  std::unique_ptr<Owned> copy_;
+};
+
+// Where a write of part of `variable` goes.
+template <class HeldAs>
+[[nodiscard]] auto DestinationOf(Cell<HeldAs>& variable) -> WriteDestination {
+  if (variable.OverridesWrites()) {
+    return WriteDestination(
+        std::make_unique<OverriddenVariableWrite<HeldAs>>(variable));
+  }
+  return WriteDestination(variable.Bytes(), PlaceIn(variable, PartPath{}));
+}
+
+// Where a write of part of what `lent` names goes, a value of `T` which `copy`
+// copies.
+template <class T, class Copy>
+[[nodiscard]] auto DestinationThrough(const ErasedReference& lent, Copy copy)
+    -> WriteDestination {
+  if (lent.whole && lent.OverridesWrites()) {
+    return DestinationOf(WholeVariable<typename VariableOf<T>::Type>(lent));
+  }
+  return lent.PartDestination(CopyOriginal(copy));
 }
 
 // Storage that shows its value through a member it keeps, as a net does (LRM
@@ -1584,8 +1465,17 @@ class VariableRef {
   // p`.
   void Set(const T& new_val) const {
     const auto assign = [&] { StoreInto(Storage(), new_val); };
+    // A write through a reference to part of a variable lands in the part where
+    // it lies, which the variable then takes as any overridden write.
+    const auto overridden = [&] {
+      if (erased_.whole) {
+        WholeVariable<Var<T>>(erased_).ApplyOverriddenWrite(new_val);
+        return;
+      }
+      erased_.WritePart([&] { Storage() = new_val; });
+    };
     SetThrough<ComparedInPlace<T>>(
-        erased_, [&] { ApplyOverriddenWrite(new_val); }, assign,
+        erased_, overridden, assign,
         [&] { return Storage().IsBitIdentical(new_val); },
         [&] { return BeforeModifyWhole(); },
         [&](const auto& tell) {
@@ -1662,35 +1552,16 @@ class VariableRef {
             accumulated)};
   }
 
-  // The `MutationSink` surface. Storage that belongs to no variable has no
-  // observation at all, so nothing reads what a write did to it; that is the
-  // same answer a variable gives while nothing waits on it, reached by a
-  // shorter route.
-  [[nodiscard]] auto OverridesWrites() const -> bool {
-    return erased_.OverridesWrites();
-  }
-  // Only a reference to the whole of a variable knows the variable's type,
-  // which is what a value kept beneath an assignment is of.
-  [[nodiscard]] auto OverriddenWriteStorage() const -> T* {
-    return Whole() ? Cell().OverriddenWriteStorage() : nullptr;
-  }
-  // A write through a reference to part of a variable lands in the part where
-  // it lies, which the variable then takes as any overridden write.
-  void ApplyOverriddenWrite(const T& written) const {
-    if (Whole()) {
-      Cell().ApplyOverriddenWrite(written);
-      return;
-    }
-    erased_.WritePart([&] { Storage() = written; });
-  }
-  [[nodiscard]] auto MutationStorage() const -> T& {
-    return Storage();
+  // What opening a write of part of what this names asks: the storage, whether
+  // the write only stores there, and, where it does not, where it goes.
+  [[nodiscard]] auto Storage() const -> T& {
+    return *static_cast<T*>(erased_.storage);
   }
   [[nodiscard, gnu::always_inline]] auto BeginPartialWrite() const -> bool {
     return erased_.BeginPartialWrite();
   }
-  [[nodiscard]] auto Watched() const -> bool {
-    return erased_.Watched();
+  [[nodiscard]] auto Destination() const -> WriteDestination {
+    return DestinationThrough<T>(erased_, OriginalOf(Storage()));
   }
 
   // A reference denotes the storage it binds (LRM 23.3.3.2), so its sampled
@@ -1704,40 +1575,13 @@ class VariableRef {
     return *static_cast<const T*>(erased_.Preponed());
   }
 
-  // A write through the reference changed the part at `within` of what it
-  // names, which lies where the reference's own steps led.
-  void AfterModify(
-      const PartPath& within, const Change& change, bool accumulated) const {
-    erased_.AfterModify(within, change, accumulated);
-  }
-  [[nodiscard]] auto WatchedInside(const PartPath& within) const -> bool {
-    return erased_.WatchedInside(within);
-  }
-
-  [[nodiscard]] auto WrittenPart() const -> runtime::WrittenPart {
-    return WrittenPartThrough(erased_);
-  }
-
  private:
   // Announces that what this names is about to be modified whole, by a write
   // through it or by a step that can make an element, and answers whether the
   // open interval accumulated that.
   [[nodiscard]] auto BeforeModifyWhole() const -> bool {
-    return WrittenPart().BeforeModify(PartPath{}, [&](EffectStorage& into) {
-      return NewOriginal<ValueOriginal<T>>(into, Storage());
-    });
-  }
-
-  [[nodiscard]] auto Storage() const -> T& {
-    return *static_cast<T*>(erased_.storage);
-  }
-
-  [[nodiscard]] auto Whole() const -> bool {
-    return erased_.whole;
-  }
-
-  [[nodiscard]] auto Cell() const -> Var<T>& {
-    return WholeVariable<Var<T>>(erased_);
+    auto copy = OriginalOf(Storage());
+    return erased_.BeforeModify(CopyOriginal(copy));
   }
 
   ErasedReference erased_;
@@ -1974,345 +1818,6 @@ void Cell<HeldAs>::Reevaluate() {
   }
 }
 
-// A write learned an outcome other than the three it can have, which only a
-// bracket that broke its own record can. Defined in the library's own source,
-// so a test of what a write learned stands alone wherever a write makes it.
-[[noreturn]] void UnknownWriteOutcome();
-
-// One write in progress into what a sink stands for, and what it has learned
-// so far about whether the write changed it (LRM 4.3). The write reaches the
-// sink's storage and lands where its steps lead; what it did there is learned
-// in three ways, whichever comes first settling the answer:
-//
-//   - a step that forms the part it reaches can change the owner by forming it
-//     -- an element made by being written (LRM 7.8.7, 7.10.1) -- or reach no
-//     part of it at all, where an invalid index makes the write ignored
-//     (LRM 7.4.5), and either answers the question whatever is written;
-//   - a slice write compares each element before writing it, so it says
-//     which of them it changed, except that where a wait watches inside a
-//     fixed-size array the array is kept and compared whole, as below;
-//   - otherwise the part landed on is compared with its value from before the
-//     write, kept only while something reads the answer.
-//
-// The answer reaches the sink once. It is the owner's own storage the write
-// lands in, so a write is visible to everything reading the owner from the
-// moment it lands (LRM 13.5.2), and a second write open over the same owner
-// cannot be overwritten by this one ending.
-//
-// A write with nothing to consult has nothing to tell whatever it does, so it
-// is where the storage lies and nothing else: it is settled from the start,
-// each step reaches its part as a read would, and the store is all it does.
-// What every other write learns and keeps, the sink included, is made only
-// for it.
-template <class Sink>
-class WriteBracket {
- public:
-  using ValueType = typename Sink::ValueType;
-
-  // The sink of a write its opener already found has something to consult.
-  struct SinkToConsult {
-    Sink sink;
-  };
-
-  // Opens a write through a sink that names storage it does not hold. Only
-  // the test of whether the write has anything to consult stands where the
-  // write is opened.
-  [[gnu::always_inline]] explicit WriteBracket(Sink sink)
-    requires SinkNamingStorageElsewhere<Sink>
-  {
-    if (sink.BeginPartialWrite()) [[likely]] {
-      storage_ = &sink.MutationStorage();
-      return;
-    }
-    OpenConsulting(std::move(sink));
-  }
-  // Opens a write its opener already found has something to consult, through
-  // a sink that may hold the storage it names.
-  explicit WriteBracket(SinkToConsult opened) {
-    OpenConsulting(std::move(opened.sink));
-  }
-
-  [[nodiscard]] auto Storage() const -> ValueType& {
-    return *storage_;
-  }
-
-  // Announces that the part `further` leads to from the part the steps so far
-  // reached, which `copy` copies, is about to be modified, so the place
-  // keeps what it held there where a per-interval observer watches it (LRM
-  // 9.2.2.2) or something samples it (LRM 16.5.1). Only a write whose steps are
-  // still followed announces anything: one a step settled has modified only
-  // what that step announced, or lands where no read reaches (LRM 7.4.5); and
-  // an overridden write modifies the place only once it is over, where the
-  // place announces what it takes as a whole.
-  template <class Copy>
-  [[gnu::always_inline]] void BeforeModify(const PartPath& further, Copy copy) {
-    if (!Announces()) {
-      return;
-    }
-    Announce(further, copy);
-  }
-  // The same of a part of a type known here: the part the steps so far
-  // reached, whose path from there is made only where the write announces, or
-  // the one `further` leads to from it.
-  template <value::LyraValue Part>
-  [[gnu::always_inline]] void BeforeModifyPart(Part& part) {
-    if (Announces()) [[unlikely]] {
-      BeforeModifyPart(part, PartPath{});
-    }
-  }
-  template <value::LyraValue Part>
-  [[gnu::always_inline]] void BeforeModifyPart(
-      Part& part, const PartPath& further) {
-    BeforeModify(further, [&](EffectStorage& into) {
-      return NewOriginal<ValueOriginal<Part>>(into, part);
-    });
-  }
-  // The same of the bits `bits` of the integral value the steps so far
-  // reached, whose words `live` names.
-  void BeforeModifyBits(value::IntegralView live, value::BitPositions bits) {
-    if (!Announces()) {
-      return;
-    }
-    NoteAccumulated(consulting_->sink.WrittenPart().BeforeModifyBits(
-        consulting_->reached, live, bits));
-  }
-
-  // Whether what the write does to the part it lands on is still to be told:
-  // something reads the answer, and no step has given it already.
-  [[nodiscard, gnu::always_inline]] auto Tells() const -> bool {
-    return Open() && consulting_->watched;
-  }
-
-  // Whether, where the write is still to tell what it did, a wait watches a
-  // part inside the part the steps so far reached: a write landing on several
-  // of that part's parts at once then keeps the whole of it from before.
-  [[nodiscard]] auto WatchedInside() const -> bool {
-    return Tells() && consulting_->sink.WatchedInside(consulting_->reached);
-  }
-
-  // Whether a modification this write is still to make has to be announced:
-  // the place keeps originals of what is modified, which is settled where the
-  // write opens, and no step has settled the write.
-  [[nodiscard, gnu::always_inline]] auto Announces() const -> bool {
-    return Open() && consulting_->keeps_originals;
-  }
-
-  // Whether the steps the write takes are followed: where it lands is what it
-  // tells of, and what it announces.
-  [[nodiscard, gnu::always_inline]] auto FollowsSteps() const -> bool {
-    return Tells() || Announces();
-  }
-
-  // A step formed the part it reaches as `formed` says. Where forming made the
-  // part, what that did to the part the step was taken from is what the write
-  // tells, whatever it goes on to write there.
-  void Formed(const StepFormed& formed) {
-    if (!Open()) {
-      return;
-    }
-    std::visit(
-        Overloaded{
-            [](const ElementThere&) {},
-            [&](const ElementNowhere&) {
-              consulting_->outcome = Outcome::kSettled;
-            },
-            [&](const ElementMade& made) {
-              consulting_->outcome = Outcome::kChanged;
-              consulting_->moved = made.element;
-            }},
-        formed);
-  }
-
-  // The write went on to an element of the part it had reached, which forming
-  // did `formed` to, by the step `step_of` makes. A settled write asks
-  // neither, so one with nothing to consult reaches the element as a read
-  // does.
-  template <class StepOf>
-  [[gnu::always_inline]] void SteppedToElement(
-      value::Formation formed, StepOf step_of) {
-    if (!Open()) {
-      return;
-    }
-    const PartPath step = step_of();
-    Formed(StepFormedAt(formed, step));
-    if (FollowsSteps()) {
-      Stepped(step);
-    }
-  }
-
-  // A write of a run of elements of the part reached (LRM 7.6) changed those
-  // from `begin` to one before `end`, which is all it does to the part; where
-  // the two are the same it changed none, which settles the write unchanged.
-  void Moved(std::int64_t begin, std::int64_t end) {
-    if (!Open()) {
-      return;
-    }
-    if (begin == end) {
-      consulting_->outcome = Outcome::kSettled;
-      return;
-    }
-    consulting_->outcome = Outcome::kChanged;
-    consulting_->moved = PositionRun{.first = begin, .count = end - begin};
-  }
-
-  // The write went on to a part of the one it had reached, by `step`, which
-  // only a write whose steps are followed asks.
-  void Stepped(const PartPath& step) {
-    consulting_->reached = consulting_->reached.Join(step);
-  }
-
-  // The part landed on is not what it was, and `change` says which of its bits
-  // moved where it is a value with bits to speak of.
-  void Landed(const Change& change) {
-    if (!Open()) {
-      return;
-    }
-    consulting_->outcome = Outcome::kSettled;
-    consulting_->sink.AfterModify(consulting_->reached, change, Accumulated());
-  }
-
-  // The end of the write, with the full-expression that opened it. A write
-  // with nothing to consult has nothing to do there.
-  [[gnu::always_inline]] void End() {
-    if (!consulting_.has_value()) [[likely]] {
-      return;
-    }
-    EndConsulting();
-  }
-
- private:
-  enum class Outcome : std::uint8_t { kUndecided, kChanged, kSettled };
-
-  // What a write with something to consult learns and keeps.
-  struct Consulting {
-    explicit Consulting(Sink written) : sink(std::move(written)) {
-    }
-
-    Sink sink;
-    bool watched = false;
-    bool overridden = false;
-    // What the write knows of the originals its modifications keep, read on
-    // every write and held in the room of one flag: whether the place keeps
-    // any, settled where the write opens; whether the write has announced a
-    // modification; and whether the open interval accumulated what it
-    // announced.
-    bool keeps_originals : 1 = false;
-    bool announced : 1 = false;
-    bool accumulated : 1 = false;
-    Outcome outcome = Outcome::kUndecided;
-    // The part of the storage the steps taken so far reached.
-    PartPath reached{};
-    // The elements of that part a step or a slice's write changed before the
-    // write landed anything -- the one a step made, or those the slice moved
-    // -- none where no element in particular was.
-    std::optional<PositionRun> moved;
-    // A copy of the storage for an overridden write to land in, where the
-    // sink keeps none, held as a frame keeps a value aside, since the write
-    // lies in the frame of whatever writes.
-    std::optional<value::SmallBox<ValueType>> discarded;
-  };
-
-  // What an overridden write hands the sink as it ends, and what any other
-  // tells, where no landing told it already.
-  [[gnu::noinline]] void EndConsulting() {
-    if constexpr (OverridableSink<Sink>) {
-      if (consulting_->overridden) {
-        consulting_->sink.ApplyOverriddenWrite(*storage_);
-        return;
-      }
-    }
-    switch (consulting_->outcome) {
-      case Outcome::kUndecided:
-      case Outcome::kSettled:
-        return;
-      case Outcome::kChanged:
-        if (consulting_->watched) {
-          consulting_->sink.AfterModify(
-              consulting_->reached, Change::Elements(consulting_->moved),
-              Accumulated());
-        }
-        return;
-    }
-    UnknownWriteOutcome();
-  }
-
-  // The announcement a modification owes, made once the write found it
-  // announces at all.
-  template <class Copy>
-  [[gnu::noinline]] void Announce(const PartPath& further, Copy copy) {
-    NoteAccumulated(consulting_->sink.WrittenPart().BeforeModify(
-        consulting_->reached.Join(further), copy));
-  }
-
-  // What a write with something to consult settles as it opens, keeping
-  // `sink`. An overridden write (LRM 10.6) still has to reach a part to land
-  // on: it lands where the sink keeps such a write, or in a copy of the
-  // sink's storage that this write keeps, and the sink is handed what it left
-  // when it is over. Any other lands in the sink's storage, and learns whether
-  // anything reads what it did and whether the place keeps originals of what
-  // it modifies.
-  [[gnu::noinline]] void OpenConsulting(Sink sink) {
-    Consulting& consulting = consulting_.emplace(std::move(sink));
-    if constexpr (OverridableSink<Sink>) {
-      if (consulting.sink.OverridesWrites()) {
-        consulting.overridden = true;
-        if (ValueType* kept = consulting.sink.OverriddenWriteStorage()) {
-          storage_ = kept;
-        } else {
-          storage_ =
-              &*consulting.discarded.emplace(consulting.sink.MutationStorage());
-        }
-        return;
-      }
-    }
-    storage_ = &consulting.sink.MutationStorage();
-    consulting.watched = consulting.sink.Watched();
-    consulting.keeps_originals = consulting.sink.WrittenPart().KeepsOriginals();
-  }
-
-  // Notes whether the open interval accumulated a modification this
-  // write announced. Covered belongs to each modification, and every one a
-  // write announces is the part it tells of or a part holding it, announced
-  // in the interval open at that moment, so the answers cannot differ within
-  // one write: either the interval holds an original holding the part told of,
-  // or no original was kept at all.
-  void NoteAccumulated(bool accumulated) {
-    if (consulting_->announced && consulting_->accumulated != accumulated) {
-      throw InternalError(
-          "WriteBracket: modifications of one write answer differently "
-          "whether an interval accumulated them -- please report this as "
-          "a bug");
-    }
-    consulting_->announced = true;
-    consulting_->accumulated = accumulated;
-  }
-  [[nodiscard]] auto Accumulated() const -> bool {
-    return consulting_->accumulated;
-  }
-
-  // Whether nothing has yet settled what the write did. A write with nothing
-  // to consult is settled from the start.
-  [[nodiscard, gnu::always_inline]] auto Open() const -> bool {
-    if (!consulting_.has_value()) {
-      return false;
-    }
-    switch (consulting_->outcome) {
-      case Outcome::kUndecided:
-        return true;
-      case Outcome::kChanged:
-      case Outcome::kSettled:
-        return false;
-    }
-    UnknownWriteOutcome();
-  }
-
-  // Where the write lands: the sink's storage, or, for an overridden write,
-  // where the sink keeps such a write or the copy the write keeps.
-  ValueType* storage_ = nullptr;
-  // None for a write with nothing to consult.
-  std::optional<Consulting> consulting_;
-};
-
 template <class Sink, class Bits>
 class DesignatedBits;
 
@@ -2327,22 +1832,14 @@ class DesignatedBits;
 template <class Sink, class Part>
 class Designation {
  public:
-  Designation(WriteBracket<Sink>& write, Part& part)
-      : write_(&write), part_(&part) {
+  Designation(OpenWrite& write, Part& part) : write_(&write), part_(&part) {
   }
 
   Designation(const Designation&) = delete;
   auto operator=(const Designation&) -> Designation& = delete;
   Designation(Designation&&) = delete;
   auto operator=(Designation&&) -> Designation& = delete;
-
-  // Only a designation the write kept the part of from before has anything to
-  // tell as it ends.
-  [[gnu::always_inline]] ~Designation() {
-    if (kept_.has_value()) [[unlikely]] {
-      TellWhatLanded();
-    }
-  }
+  ~Designation() = default;
 
   // An array whose size changes moves and ends its elements as it grows and
   // shrinks (LRM 7.5, 7.8, 7.10), so it is kept whole before a step into it
@@ -2352,7 +1849,7 @@ class Designation {
   auto DesignateElement(const Key& key) {
     if constexpr (ResizableArray<Part>) {
       if (StepCanReshape(*part_, key)) {
-        write_->BeforeModifyPart(*part_);
+        write_->BeforeModify(OriginalOf(*part_));
       }
     }
     value::Formation formed{};
@@ -2388,7 +1885,7 @@ class Designation {
   auto DesignateMember() {
     auto& member = part_->template Component<I>();
     if (write_->FollowsSteps()) {
-      write_->BeforeModifyPart(*part_);
+      write_->BeforeModify(OriginalOf(*part_));
       write_->Stepped(
           PartPath::Written(
               support::PartStep::kTaggedMember, static_cast<std::int64_t>(I)));
@@ -2410,7 +1907,7 @@ class Designation {
       return DesignatedBits<Sink, decltype(bits)>{
           *write_, std::move(bits), words.AsDynamic()};
     } else {
-      write_->BeforeModifyPart(*part_);
+      write_->BeforeModify(OriginalOf(*part_));
       return DesignatedBits<Sink, decltype(bits)>{
           *write_, std::move(bits), std::nullopt};
     }
@@ -2451,10 +1948,7 @@ class Designation {
   }
 
   auto operator*() -> Part& {
-    write_->BeforeModifyPart(*part_);
-    if (write_->Tells()) {
-      kept_.emplace(*part_);
-    }
+    write_->Land(OriginalOf(*part_));
     return *part_;
   }
 
@@ -2474,13 +1968,13 @@ class Designation {
   void BeforeModifySlice(
       std::optional<std::int64_t> first, std::int64_t count) {
     if constexpr (detail::ChangesSizeByKind<Part>) {
-      write_->BeforeModifyPart(*part_);
+      write_->BeforeModify(OriginalOf(*part_));
     } else if (write_->Announces()) {
       for (const std::int64_t ordinal : PositionsASliceWrites(
                first, count, static_cast<std::int64_t>(part_->Count()))) {
-        write_->BeforeModifyPart(
-            part_->GetUnchecked(static_cast<std::size_t>(ordinal)),
-            PartPath::Element(ordinal));
+        write_->BeforeModify(
+            PartPath::Element(ordinal),
+            OriginalOf(part_->GetUnchecked(static_cast<std::size_t>(ordinal))));
       }
     }
   }
@@ -2492,35 +1986,21 @@ class Designation {
   // of them by its position.
   void KeepWhereWatchedInside() {
     if constexpr (!detail::ChangesSizeByKind<Part>) {
-      if (write_->WatchedInside()) {
-        kept_.emplace(*part_);
-      }
+      write_->KeepForARun(OriginalOf(*part_));
     }
   }
 
-  // The positions a run write answers it changed, told to the write, unless
-  // the write kept the array and tells what it finds comparing.
+  // The positions a run write answers it changed, told to the write.
   template <typename Changed>
   auto Tell(const Changed& changed) -> Changed {
-    if (!kept_.has_value()) {
-      write_->Moved(
-          *value::ReadPosition(changed.template Component<0>()),
-          *value::ReadPosition(changed.template Component<1>()));
-    }
+    write_->Moved(
+        *value::ReadPosition(changed.template Component<0>()),
+        *value::ReadPosition(changed.template Component<1>()));
     return changed;
   }
 
-  // Tells the write what the part it landed on now holds against what was
-  // kept of it.
-  [[gnu::noinline]] void TellWhatLanded() {
-    if (const std::optional<Change> change = kept_->ChangeTo(*part_)) {
-      write_->Landed(*change);
-    }
-  }
-
-  WriteBracket<Sink>* write_;
+  OpenWrite* write_;
   Part* part_;
-  std::optional<WriteOriginal<Part>> kept_;
 };
 
 // A reference to bits of a bit-addressed value within a write (LRM 11.5.1),
@@ -2534,8 +2014,7 @@ template <class Sink, class Bits>
 class DesignatedBits {
  public:
   DesignatedBits(
-      WriteBracket<Sink>& write, Bits bits,
-      std::optional<value::IntegralView> whole)
+      OpenWrite& write, Bits bits, std::optional<value::IntegralView> whole)
       : write_(&write), bits_(std::move(bits)), whole_(whole) {
   }
 
@@ -2582,30 +2061,28 @@ class DesignatedBits {
     if (!reached.has_value()) {
       return;
     }
-    if (whole_.has_value() && write_->Announces()) {
+    if (whole_.has_value()) {
       write_->BeforeModifyBits(*whole_, *reached);
     }
     if (!write_->Tells()) {
       bits_.Set(value);
       return;
     }
-    WriteOriginal<std::remove_cvref_t<decltype(bits_.Root())>> kept(
-        bits_.Root(), *reached);
-    bits_.Set(value);
-    if (const std::optional<Change> change = kept.ChangeTo(bits_.Root())) {
-      write_->Landed(*change);
-    }
+    WriteBits(
+        bits_.Root().View(), *reached, [&] { bits_.Set(value); },
+        [&](const Change& change) { write_->Landed(change); });
   }
 
-  WriteBracket<Sink>* write_;
+  OpenWrite* write_;
   Bits bits_;
   std::optional<value::IntegralView> whole_;
 };
 
-// A write opened in the full-expression that writes, and ended with it, which
-// is when the sink is told once whether the write changed it. It names no
-// place itself: the whole of what the sink stands for is designated within it,
-// and the steps into parts start there. Non-copyable and non-movable:
+// A write opened through `Sink` -- a variable reference, or the one driver of
+// a net -- in the full-expression that writes, and ended with it, which is
+// when whoever waits is told once whether the write changed anything. It names
+// no place itself: the whole of what it was opened on is designated within
+// it, and the steps into parts start there. Non-copyable and non-movable:
 // returning it by value from the entry that opens one relies on C++17
 // mandatory copy elision.
 template <class Sink>
@@ -2615,25 +2092,30 @@ class ScopedMutation {
 
   // Opening and ending the write are where a write with nothing to consult
   // tests and does nothing more, so both stand where the write is made.
-  [[gnu::always_inline]] explicit ScopedMutation(Sink sink)
-      : write_(std::move(sink)) {
+  [[gnu::always_inline]] explicit ScopedMutation(const Sink& sink)
+      : write_(Open(sink)) {
   }
 
   ScopedMutation(const ScopedMutation&) = delete;
   auto operator=(const ScopedMutation&) -> ScopedMutation& = delete;
   ScopedMutation(ScopedMutation&&) = delete;
   auto operator=(ScopedMutation&&) -> ScopedMutation& = delete;
-
-  [[gnu::always_inline]] ~ScopedMutation() {
-    write_.End();
-  }
+  [[gnu::always_inline]] ~ScopedMutation() = default;
 
   auto WholeRef() -> Designation<Sink, ValueType> {
-    return Designation<Sink, ValueType>{write_, write_.Storage()};
+    return Designation<Sink, ValueType>{
+        write_, *static_cast<ValueType*>(write_.Storage())};
   }
 
  private:
-  WriteBracket<Sink> write_;
+  [[gnu::always_inline]] static auto Open(const Sink& sink) -> OpenWrite {
+    if (sink.BeginPartialWrite()) [[likely]] {
+      return OpenWrite(&sink.Storage());
+    }
+    return OpenWrite(sink.Destination());
+  }
+
+  OpenWrite write_;
 };
 
 template <value::LyraValue T>
@@ -2645,8 +2127,6 @@ template <value::LyraValue T>
 auto VariableRef<T>::Mutate() const -> ScopedMutation<VariableRef<T>> {
   return ScopedMutation<VariableRef<T>>{*this};
 }
-
-static_assert(OverridableSink<VariableRef<value::Logic>>);
 
 }  // namespace lyra::runtime
 

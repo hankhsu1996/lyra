@@ -613,6 +613,7 @@ TEST(LyraRun, AForceOnAnUnpackedVariableHoldsWhatItNames) {
       "  endfunction\n"
       "  task automatic poke(ref logic [7:0] n);\n"
       "    n = 8'h77;\n"
+      "    n[3:0] = 4'h6;\n"
       "  endtask\n"
       "\n"
       "  initial begin\n"
@@ -716,7 +717,7 @@ TEST(LyraRun, AForceOnAnUnpackedVariableHoldsWhatItNames) {
       "      $fatal(1, \"a forced whole driven variable read %p %p\", "
       "driven_whole,\n"
       "             driven_arr);\n"
-      "    if (s.we !== 1'b1 || s.next !== 8'h77 || s.name != \"z\")\n"
+      "    if (s.we !== 1'b1 || s.next !== 8'h76 || s.name != \"z\")\n"
       "      $fatal(1, \"a member read %p\", s);\n"
       "    if (a[0] !== 9 || a[1] !== 40 || a[2] !== 42 || a[3] !== 9)\n"
       "      $fatal(1, \"a slice read %p\", a);\n"
@@ -5353,9 +5354,9 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   // first. A change of `a` reaches it at once and two reactions later, so it
   // runs after every process writing what it reads, and a change of `a` runs
   // it once, after `c` has settled; it is the one process ranked, and each
-  // change sets it aside once. The first evaluations, at time zero, are what
-  // build each reaction's wait, so they run in the order written, and every
-  // run again the run counts is one of theirs.
+  // change runs it by its rank once. The first evaluations, at time zero, are
+  // what build each reaction's wait, so they run in the order written, and
+  // every run again the run counts is one of theirs.
   WriteFile(
       dir / "ordered.sv",
       "module Test;\n"
@@ -5373,7 +5374,7 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   // its write of `x`, a reaction writes again. The procedure is no reaction,
   // and still states what it writes, so `y` is known to change at the start
   // of the pass and again one reaction later: `d` is ranked after the
-  // reaction, set aside once, and runs once for the change. With nothing
+  // reaction, waits for it, and runs once for the change. With nothing
   // stated it runs as soon as `y` changes, and again once the reaction writes
   // it.
   WriteFile(
@@ -5389,10 +5390,10 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       "  end\n"
       "endmodule\n");
   // `d` reads what the initial procedure writes at the start of a pass and
-  // what two reactions write one reaction into it, so the change of `go` sets
-  // it aside once. Both reactions are then killed, and once they have ended
-  // only the initial procedure writes what `d` reads, so it is no longer ranked
-  // and the procedure's later write sets nothing aside.
+  // what two reactions write one reaction into it, so the change of `go` runs
+  // it by its rank once. Both reactions are then killed, and once they have
+  // ended only the initial procedure writes what `d` reads, so it is no longer
+  // ranked and the procedure's later write runs nothing by rank.
   WriteFile(
       dir / "ended.sv",
       "module Test;\n"
@@ -5675,14 +5676,14 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       << ordered_work.dump(2);
   EXPECT_EQ(ordered_work.value("reactions ranked", -1), 1)
       << ordered_work.dump(2);
-  EXPECT_EQ(ordered_work.value("Active executions set aside", -1), 2)
+  EXPECT_EQ(ordered_work.value("Active executions run by rank", -1), 2)
       << ordered_work.dump(2);
 
   // The same program run taking each woken reaction in the order it was
-  // queued, or built with no process stating what it writes, ranks nothing and
-  // sets nothing aside, so `d` runs before `c` has settled and runs again for
-  // each change. Built with no reaction split from its process, every process
-  // is an activation, which the run never ranks.
+  // queued, or built with no process stating what it writes, ranks nothing, so
+  // `d` runs before `c` has settled and runs again for each change. Built with
+  // no reaction split from its process, every process is an activation, which
+  // the run never ranks.
   for (const auto& [name, build, plusargs] :
        {std::tuple{
             "queued", "--runtime-statistics", "+lyra+optimize=-OrderWakeups"},
@@ -5701,7 +5702,7 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
     const nlohmann::json& unordered_work = unordered_stats["work"];
     EXPECT_EQ(unordered_work.value("reactions ranked", -1), 0)
         << unordered_work.dump(2);
-    EXPECT_EQ(unordered_work.value("Active executions set aside", -1), 0)
+    EXPECT_EQ(unordered_work.value("Active executions run by rank", -1), 0)
         << unordered_work.dump(2);
     EXPECT_GT(
         unordered_work.value("Active executions run again", -1),
@@ -5721,7 +5722,7 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   };
   const nlohmann::json hinted = activations("hinted", "--runtime-statistics");
   EXPECT_EQ(hinted.value("reactions ranked", -1), 1) << hinted.dump(2);
-  EXPECT_EQ(hinted.value("Active executions set aside", -1), 1)
+  EXPECT_EQ(hinted.value("Active executions run by rank", -1), 1)
       << hinted.dump(2);
   const nlohmann::json unhinted =
       activations("unhinted", "--runtime-statistics --process-hints=-Writes");
@@ -5738,7 +5739,7 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   const nlohmann::json ended_stats = ReadJson(ended_file);
   const nlohmann::json& ended_work = ended_stats["work"];
   EXPECT_EQ(ended_work.value("reactions ranked", -1), 0) << ended_work.dump(2);
-  EXPECT_EQ(ended_work.value("Active executions set aside", -1), 1)
+  EXPECT_EQ(ended_work.value("Active executions run by rank", -1), 1)
       << ended_work.dump(2);
 
   const auto count_of = [&](std::string_view source, const char* count) {
@@ -6931,8 +6932,8 @@ TEST(LyraRun, AConcurrentAssertionAllocatesNothingMoreOnceItsAttemptsEnded) {
 
 // A reaction is ranked only where one pass can run it twice: one change
 // reaches what it waits on along two ways arriving at different times, or
-// through a loop. A ranked reaction is set aside each time a pass takes it,
-// which no other reaction pays.
+// through a loop. A ranked reaction waits in the list of its rank each time it
+// is woken, which no other reaction pays.
 TEST(LyraRun, OnlyAReactionOnePassCanRunTwiceIsRanked) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
@@ -6971,8 +6972,8 @@ TEST(LyraRun, OnlyAReactionOnePassCanRunTwiceIsRanked) {
       "  initial repeat (10) #1 y = y + 2;\n"
       "endmodule\n");
   // `out` reads `in` and the end of a chain computed from it, so a change of
-  // `in` reaches it at once and three reactions later: it is ranked, and set
-  // aside once each change. `tail` reads `out` alone, whose writes arrive
+  // `in` reaches it at once and three reactions later: it is ranked, and runs
+  // by its rank once each change. `tail` reads `out` alone, whose writes arrive
   // once, so it is not. `n` waits on a rise of `clk` and of a value an
   // assignment computes from it, so each rise reaches it twice, one reaction
   // apart.
@@ -7027,14 +7028,136 @@ TEST(LyraRun, OnlyAReactionOnePassCanRunTwiceIsRanked) {
     SCOPED_TRACE(source);
     const nlohmann::json work = work_of(source);
     EXPECT_EQ(work.value("reactions ranked", -1), 0) << work.dump(2);
-    EXPECT_EQ(work.value("Active executions set aside", -1), 0) << work.dump(2);
+    EXPECT_EQ(work.value("Active executions run by rank", -1), 0)
+        << work.dump(2);
   }
   const nlohmann::json uneven = work_of("uneven.sv");
   EXPECT_EQ(uneven.value("reactions ranked", -1), 2) << uneven.dump(2);
-  EXPECT_EQ(uneven.value("Active executions set aside", -1), 20)
+  EXPECT_EQ(uneven.value("Active executions run by rank", -1), 20)
       << uneven.dump(2);
   const nlohmann::json peers = work_of("peers.sv");
   EXPECT_EQ(peers.value("reactions ranked", -1), 3) << peers.dump(2);
+}
+
+// Each reaction here reads `in` and the reaction before it, so each is ranked
+// one above the last, through more ranks than a machine word has bits. A change
+// of `in` wakes every one of them at once, and each runs once, in the order of
+// the chain.
+TEST(LyraRun, AChainOfManyRanksRunsEachReactionOnceForAChange) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+  WriteFile(
+      dir / "chain.sv",
+      "module Test;\n"
+      "  int in = 0;\n"
+      "  int s [150];\n"
+      "  int runs [150] = '{default: 0};\n"
+      "  always_comb s[0] = in;\n"
+      "  for (genvar i = 1; i < 150; i++) begin : link\n"
+      "    always @(in or s[i-1]) begin\n"
+      "      s[i] = s[i-1] + in;\n"
+      "      runs[i]++;\n"
+      "    end\n"
+      "  end\n"
+      "  initial begin\n"
+      "    #1 in = 1;\n"
+      "    #1 runs = '{default: 0};\n"
+      "    in = 3;\n"
+      "    #1 in = 2;\n"
+      "    #1 foreach (runs[i]) begin\n"
+      "      if (s[i] != 2 * (i + 1)) $fatal(1, \"s[%0d] = %0d\", i, s[i]);\n"
+      "      if (i > 0 && runs[i] != 2)\n"
+      "        $fatal(1, \"runs[%0d] = %0d\", i, runs[i]);\n"
+      "    end\n"
+      "    $display(\"done\");\n"
+      "  end\n"
+      "endmodule\n");
+  const auto ran = RunLyraFrom(
+      lyra, dir,
+      std::format("run --backend {} --top Test chain.sv", ThePathName()));
+  EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+  EXPECT_THAT(ran.stdout_text, HasSubstr("done"));
+}
+
+// A process waits on each element of an array, each bit of a vector and each
+// bit of a net, over more positions than are looked at together. A write of one
+// position runs the process waiting on it and no other, and a write of a run of
+// them runs each waiting on one that moved, once.
+TEST(LyraRun, AWriteRunsTheProcessesWaitingOnEachPositionItMoved) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+  WriteFile(
+      dir / "positions.sv",
+      "module Test;\n"
+      "  int elems [130] = '{default: 0};\n"
+      "  logic [129:0] bits = '0, drive = '0;\n"
+      "  wire [129:0] net;\n"
+      "  int elem_runs [130], bit_runs [130], net_runs [130];\n"
+      "  int pair_runs [129];\n"
+      "  for (genvar i = 0; i < 130; i++) begin : at\n"
+      "    assign net[i] = drive[i];\n"
+      "    always @(elems[i]) elem_runs[i]++;\n"
+      "    always @(bits[i]) bit_runs[i]++;\n"
+      "    always @(net[i]) net_runs[i]++;\n"
+      "  end\n"
+      "  for (genvar i = 0; i < 129; i++) begin : over\n"
+      "    always @(bits[i+1:i]) pair_runs[i]++;\n"
+      "  end\n"
+      "  function automatic void clear();\n"
+      "    elem_runs = '{default: 0};\n"
+      "    bit_runs = '{default: 0};\n"
+      "    net_runs = '{default: 0};\n"
+      "    pair_runs = '{default: 0};\n"
+      "  endfunction\n"
+      "  // Every process on a position from `lo` through `hi` ran once, and "
+      "no\n"
+      "  // other did.\n"
+      "  function automatic void check(int lo, int hi);\n"
+      "    foreach (elem_runs[i]) begin\n"
+      "      int want = int'(i >= lo && i <= hi);\n"
+      "      if (elem_runs[i] != want || bit_runs[i] != want ||\n"
+      "          net_runs[i] != want)\n"
+      "        $fatal(1, \"%0d of %0d:%0d ran %0d, %0d and %0d times\", i, "
+      "lo,\n"
+      "               hi, elem_runs[i], bit_runs[i], net_runs[i]);\n"
+      "    end\n"
+      "    foreach (pair_runs[i])\n"
+      "      if (pair_runs[i] != int'(i + 1 >= lo && i <= hi))\n"
+      "        $fatal(1, \"the pair at %0d of %0d:%0d ran %0d times\", i, lo,\n"
+      "               hi, pair_runs[i]);\n"
+      "  endfunction\n"
+      "  initial begin\n"
+      "    for (int i = 0; i < 130; i++) begin\n"
+      "      #1 clear();\n"
+      "      elems[i] = 1;\n"
+      "      bits[i] = 1;\n"
+      "      drive[i] = 1;\n"
+      "      #1 check(i, i);\n"
+      "    end\n"
+      "    #1 clear();\n"
+      "    elems[29:99] = '{71{2}};\n"
+      "    bits[99:29] = '0;\n"
+      "    drive[99:29] = '0;\n"
+      "    #1 check(29, 99);\n"
+      "    #1 clear();\n"
+      "    elems[31:32] = '{3, 3};\n"
+      "    bits[32:31] = '1;\n"
+      "    drive[32:31] = '1;\n"
+      "    #1 check(31, 32);\n"
+      "    $display(\"done\");\n"
+      "  end\n"
+      "endmodule\n");
+  const auto ran = RunLyraFrom(
+      lyra, dir,
+      std::format("run --backend {} --top Test positions.sv", ThePathName()));
+  EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+  EXPECT_THAT(ran.stdout_text, HasSubstr("done"));
 }
 
 // Each reader here waits on storage an initial procedure writes at the start

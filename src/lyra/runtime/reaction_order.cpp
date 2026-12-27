@@ -4,7 +4,6 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -29,7 +28,6 @@
 #include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_process.hpp"
-#include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/runtime/waits_reached.hpp"
@@ -795,8 +793,9 @@ void ReactionOrder::RankAfresh(ReactionTable& reactions) {
       arrival = Join(arrival, arrivals[node]);
       under = std::max(under, below[node]);
       const Reaction* const reaction = ReactionAt(graph.nodes.At(node));
-      holds_a_reaction = holds_a_reaction ||
-                         (reaction != nullptr && reaction->WokenIntoAQueue());
+      holds_a_reaction =
+          holds_a_reaction ||
+          (reaction != nullptr && reaction->RegionWokenIn().has_value());
     }
     const std::span<const std::uint32_t> members = remaining.last(size);
     remaining = remaining.first(remaining.size() - size);
@@ -846,10 +845,6 @@ void ReactionOrder::RankAfresh(ReactionTable& reactions) {
     ranked_[at]->SetRank(rank_at[ranked_heights[at]]);
   }
 
-  const std::uint32_t ranks = rank_at.back();
-  by_rank_ = std::deque<IntrusiveList<Schedulable>>(ranks + 1);
-  nonempty_ranks_.assign((ranks / kRanksPerWord) + 1, 0);
-  lowest_word_ = kNothingSetAside;
   if constexpr (kKeepsStatistics) {
     RunWork& counts = TheKeptWork().counts;
     counts.reactions_ranked = ranked_.size();
@@ -894,26 +889,6 @@ auto ReactionOrder::WakesAmong(
     }
   }
   return finder.Take();
-}
-
-auto ReactionOrder::HoldsSetAside() const noexcept -> bool {
-  for (std::size_t word = lowest_word_; word < nonempty_ranks_.size(); ++word) {
-    for (std::uint64_t ranks = nonempty_ranks_[word]; ranks != 0;
-         ranks &= ranks - 1) {
-      if (!by_rank_[(word * kRanksPerWord) + std::countr_zero(ranks)].Empty()) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-void ReactionOrder::PutBack(IntrusiveList<Schedulable>& queue) noexcept {
-  for (IntrusiveList<Schedulable>& list : by_rank_) {
-    queue.Append(list);
-  }
-  std::ranges::fill(nonempty_ranks_, 0);
-  lowest_word_ = kNothingSetAside;
 }
 
 }  // namespace lyra::runtime

@@ -11,6 +11,7 @@
 #include "lyra/runtime/deferred_effects.hpp"
 #include "lyra/runtime/effect_storage.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
+#include "lyra/runtime/run_queue.hpp"
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/timer.hpp"
 #include "lyra/support/region.hpp"
@@ -21,10 +22,10 @@ namespace lyra::runtime {
 // can be. Processes of one region may run in any order (LRM 4.7), and
 // nonblocking updates run in the order they were placed (LRM 4.6), so each
 // kind is kept in the container that suits it: an execution -- an activation
-// or a reaction -- and a timer are each a node of the queue it sits in, which
-// is what keeps taking a queued one off a constant-time unlink, and a deferred
-// effect is made in the run's effect storage and held in order until the
-// region runs.
+// or a reaction -- waits in a queue that takes it by its rank, and it and a
+// timer are each a node of the queue it sits in, which is what keeps taking a
+// queued one off a constant-time unlink; a deferred effect is made in the
+// run's effect storage and held in order until the region runs.
 //
 // Whatever is placed here marks the region in its slot as holding work, which
 // is how the slot finds the regions with work without looking at the rest.
@@ -57,8 +58,9 @@ class RegionQueue {
     timers_.PushBack(timer);
     Occupy();
   }
-  // Places `execution`, in no queue, here right after `at`, which lies here, or
-  // ahead of every other where `at` is null.
+  // Places `execution`, of rank zero and in no queue, here right after `at`,
+  // another of rank zero that lies here, or ahead of every other where `at` is
+  // null.
   void PlaceAfter(Schedulable* at, Schedulable& execution) noexcept {
     executions_.InsertAfter(at, execution);
     Occupy();
@@ -66,17 +68,17 @@ class RegionQueue {
   // What places executions here one after another, each in no queue, as long
   // as it stands. The region is marked as it is handed out, which holds until
   // the executions are placed because only the engine forgets a mark.
-  [[nodiscard]] auto PlaceInOrder() noexcept
-      -> IntrusiveList<Schedulable>::BackInserter {
+  [[nodiscard]] auto PlaceInOrder() noexcept -> RunQueue::BackInserter {
     Occupy();
-    return IntrusiveList<Schedulable>::BackInserter(executions_);
+    return RunQueue::BackInserter(executions_);
   }
   // Places every execution, or every timer, `others` holds here, in order,
   // leaving `others` empty. Placing none marks nothing.
   void PlaceAll(IntrusiveList<Schedulable>& others) noexcept {
-    if (others.Empty()) return;
-    executions_.Append(others);
-    Occupy();
+    while (Schedulable* const execution = others.PopFront()) {
+      executions_.PushBack(*execution);
+      Occupy();
+    }
   }
   void PlaceAll(IntrusiveList<Timer>& others) noexcept {
     if (others.Empty()) return;
@@ -93,13 +95,13 @@ class RegionQueue {
     return effects_;
   }
 
-  // The executions placed here, in the order they run: what a pass of a region
-  // run until it is empty runs from, and what a pass of any other takes whole
-  // as it begins.
-  auto Executions() noexcept -> IntrusiveList<Schedulable>& {
+  // The executions placed here, taken in the order they run: what a pass of a
+  // region run until it is empty runs from, and what a pass of any other takes
+  // whole as it begins.
+  auto Executions() noexcept -> RunQueue& {
     return executions_;
   }
-  // Moves everything `other` holds onto the back of this queue, each kind in
+  // Moves everything `other` holds behind what this queue holds, each kind in
   // the order it was placed (LRM 4.6), leaving `other` empty.
   void Append(RegionQueue& other) noexcept {
     executions_.Append(other.executions_);
@@ -125,7 +127,7 @@ class RegionQueue {
     *occupied_ |= bit_;
   }
 
-  IntrusiveList<Schedulable> executions_;
+  RunQueue executions_;
   IntrusiveList<Timer> timers_;
   DeferredEffects effects_;
   std::uint32_t* occupied_;
@@ -171,9 +173,7 @@ inline constexpr RegionRange kReactiveIteration{
 // What the region pass running now holds of its slot, held apart from the
 // region it came out of, which meanwhile collects what the pass places there
 // and does not run itself. It is still the slot's (LRM 4.5), so whoever asks
-// what the slot holds while a pass runs asks this too, and asks it whole,
-// with the reactions the pass set aside to run by rank, which the order of the
-// reactions holds.
+// what the slot holds while a pass runs asks this too, and asks it whole.
 struct PassHoldings {
   explicit PassHoldings(EffectStorage& storage)
       : effects(storage), at_end(storage) {
@@ -185,10 +185,10 @@ struct PassHoldings {
   }
 
   // The region's executions, where LRM 4.5 moves its events as a whole.
-  IntrusiveList<Schedulable> executions;
+  RunQueue executions;
   // The executions the pass runs: those moved here, or, for a region LRM 4.5
   // runs where it stands, the region's own, which it runs until it is empty.
-  const IntrusiveList<Schedulable>* runs_from = &executions;
+  const RunQueue* runs_from = &executions;
   // The region's timers and deferred effects, taken as the pass begins.
   IntrusiveList<Timer> timers;
   DeferredEffects effects;
@@ -226,8 +226,9 @@ class TimeSlot {
   }
 
   // The earliest region of `range` holding work, for whoever only asks.
-  [[nodiscard]] auto FirstHolding(RegionRange range) const noexcept
-      -> std::optional<support::Region> {
+  // Inlined, as `FirstPending` is, because the engine asks after every pass.
+  [[nodiscard, gnu::always_inline]] auto FirstHolding(
+      RegionRange range) const noexcept -> std::optional<support::Region> {
     std::uint32_t candidates = occupied_ & range.bits_;
     while (candidates != 0) {
       const auto index = static_cast<std::size_t>(std::countr_zero(candidates));
@@ -243,7 +244,7 @@ class TimeSlot {
   // every region it passed over: each had what it held run or taken off, and
   // the engine asks between two passes, where nothing is part way through
   // being placed.
-  auto FirstPending(RegionRange range) noexcept
+  [[gnu::always_inline]] auto FirstPending(RegionRange range) noexcept
       -> std::optional<support::Region> {
     const std::optional<support::Region> found = FirstHolding(range);
     const std::uint32_t passed =

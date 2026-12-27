@@ -13,6 +13,7 @@
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/support/combinational_updates.hpp"
+#include "lyra/support/region.hpp"
 
 namespace lyra::abi {
 struct ProcedureDescription;
@@ -40,6 +41,22 @@ enum class WakePlacement : std::uint8_t {
   kAtTheOccurrence,
   kObservedRegion,
 };
+
+// The region of the current slot a wake placing an execution of `regions` as
+// `placement` says queues it in; none where it runs at the occurrence instead.
+[[nodiscard]] constexpr auto RegionWokenIn(
+    WakePlacement placement, RegionSet regions) noexcept
+    -> std::optional<support::Region> {
+  switch (placement) {
+    case WakePlacement::kActiveRegion:
+      return regions.active;
+    case WakePlacement::kObservedRegion:
+      return support::Region::kObserved;
+    case WakePlacement::kAtTheOccurrence:
+      return std::nullopt;
+  }
+  std::unreachable();
+}
 
 // What created a thread, which is what the standard asks before it lets process
 // control act on the thread (LRM 9.7) and before it lets a function the thread

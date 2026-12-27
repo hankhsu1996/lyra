@@ -131,11 +131,4 @@ extern template auto Coroutine<value::Tuple<>>::promise_type::await_transform(
     const Coroutine<value::Tuple<>>&)
     -> Coroutine<value::Tuple<>>::EnableAwaiter;
 
-// What a write keeps of the part it lands on.
-extern template class WriteOriginal<value::String>;
-extern template class WriteOriginal<value::Real>;
-extern template class WriteOriginal<value::ShortReal>;
-extern template class WriteOriginal<value::UnmanagedRef>;
-extern template class WriteOriginal<value::ObjectRef>;
-
 }  // namespace lyra::runtime

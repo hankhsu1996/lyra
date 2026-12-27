@@ -947,24 +947,25 @@ ranks, and until then what it stated costs at most a rank that need not be. A wa
 afresh on what each evaluation reaches (LRM 9.4.2) is ranked by what it watched when the reactions
 were last ranked, so a place it reaches only later costs a run more.
 
-The order is applied where an execution is taken, never where one is placed: taking a ranked
-reaction off the queue sets it aside under its rank, and once the queue is empty the pass takes the
-one set aside under the lowest rank. Linux's O(1) scheduler (`enqueue_task`) and Jane Street's
-Incremental (`Recompute_heap.add`), which also takes the lowest height first, read a priority as a
-task is queued instead, because each has one way into its queue. A region's queue has several: a
-wake, a wait placing its own reaction again, a pass handing on what it met twice, and the move of a
-region's events as a whole (LRM 4.5), which splices a list rather than placing each event. Taking is
-the one point every execution passes. The rank is held on the execution itself, so the take reads it
-off what it just took, and where nothing is ranked the order costs a pass one test of each execution
-taken. Which ranks hold a reaction is kept as one bit per rank, as a priority run queue keeps it,
-and a reaction taken off from outside leaves its rank's list as it leaves any queue. What a pass set
-aside is still the slot's, so a foreign question of which times hold work counts it (LRM 37.81), and
-a pass left before it has run what it set aside puts those back on the queue, lowest rank first.
+The order is read as an execution is placed: a region's queue holds one list for what has no rank
+and one for each rank, a placed execution goes to the back of its own, and the pass takes from the
+first list while it holds anything and then from that of the lowest rank holding any. Linux's O(1)
+scheduler (`enqueue_task`) and Jane Street's Incremental (`Recompute_heap.add`), which also takes
+the lowest height first, read a priority as a task is queued in the same way. So a ranked reaction
+is queued once and taken once, as any other is, and each way into a queue is one operation of the
+queue: a wake, a wait placing its own reaction again, and the move of a region's events as a whole
+(LRM 4.5), which joins the two regions' lists rank by rank and places no event again. The rank is
+held on the execution itself, and the run ranks only between two slots, so no rank changes while
+what holds it waits in a pass. Where nothing is ranked the order costs one test of each execution
+placed. Which ranks hold a reaction is kept as one bit per rank, as a priority run queue keeps it,
+and a reaction taken off from outside leaves its rank's list as it leaves any queue. What waits
+under a rank is in the queue like everything else there, so a foreign question of which times hold
+work counts it (LRM 37.81), and a pass left early leaves it where the next one finds it.
 
 The order is no meaning of any construct: a write nothing stated costs a reaction a run again, and
 an edge that need not be one costs a rank, never a value (`north_star.md` invariant 3). The order is
 three separate steps: the compiled program states what each process writes, the run ranks from those
-hints, afresh between two slots where they changed, and the engine takes a ranked reaction last. The
+hints, afresh between two slots where they changed, and a region's queue keeps each rank apart. The
 build can leave out the first, and the run the other two together. A program built with
 `--process-hints=none` states nothing, so the run ranks nothing; a run given
 `+lyra+optimize=-OrderWakeups` keeps no hint, ranks nothing and takes every execution in the order
@@ -1295,13 +1296,13 @@ program's start: time slots; for each region, its passes, the executions it ran 
 resumed and reactions evaluated -- those run again in the same execution of a region (LRM 4.5's
 `execute_region`: one begins with a pass of a region other than the one last executed, or with a
 move of another region's events into it, and the region's own passes after that continue it), those
-it set aside to run by rank, the deferred effects it ran and the timers it fired; the executions run
-at an occurrence; the changes told, the memberships they reached, and the executions woken; how many
-times a process that waits with others for a clock ran, the turn that runs them being one execution
-of its region; how many reactions the last ranking ranked, and how many waits and lists of waits
-every ranking visited; how many procedures beside its reactions the run keeps a record of; and how
-many names' contributions the resolutions of physical nets folded, so connecting the design's nets
-before time zero is counted too (LRM 23.3.3.7).
+it ran by rank, the deferred effects it ran and the timers it fired; the executions run at an
+occurrence; the changes told, the memberships they reached, and the executions woken; how many times
+a process that waits with others for a clock ran, the turn that runs them being one execution of its
+region; how many reactions the last ranking ranked, and how many waits and lists of waits every
+ranking visited; how many procedures beside its reactions the run keeps a record of; and how many
+names' contributions the resolutions of physical nets folded, so connecting the design's nets before
+time zero is counted too (LRM 23.3.3.7).
 
 It also charges the run's time and memory to whoever the work is for, so a person can see which part
 of a design the run went to without a sampler, which cannot charge the wakes a write starts to the

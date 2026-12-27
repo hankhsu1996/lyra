@@ -47,7 +47,6 @@ class VariableCell;
 class CoroutineThread;
 class ConnectableNet;
 class Observable;
-class PartWaits;
 class RuntimeProcess;
 class Scope;
 class Timer;
@@ -118,10 +117,9 @@ class RuntimeEffects {
   // where one storage holds them all.
   void PlaceUpdate(Schedulable& update);
 
-  // The queue a wake places an execution running in `regions` in, where a wake
-  // places it in one: the current slot's, which lasts the whole run, so it is
-  // the same queue whenever it is asked.
-  [[nodiscard]] auto WokenQueueIn(RegionSet regions) -> RegionQueue&;
+  // The queue of what a wake queues in `region`: the current slot's, which
+  // lasts the whole run, so it is the same queue whenever it is asked.
+  [[nodiscard]] auto WokenQueueIn(support::Region region) -> RegionQueue&;
 
   // `callbacks` holds callbacks of foreign code an occurrence made due, which
   // run at the occurrence as an execution woken there does (LRM 38.36.1).
@@ -167,26 +165,20 @@ class RuntimeEffects {
   // changing at once are one change of it (LRM 10.11, 23.3.3.7).
   void TellOneOccurrence(base::FunctionRef<void()> tell);
 
-  // Asks each wait on `enrolled`, the waits on one part of a place `change`
-  // may have changed, whether the change was an event for it, and runs nothing
-  // woken: each wait for any change of the part, and each wait for an edge
-  // that the part's least significant bit, at `lowest`, made (LRM 9.4.2); a
-  // wait for an edge it did not make is not visited. `accumulated` says
-  // whether the open interval accumulated the write, which a per-interval
-  // observer is then told of only by the interval's net change when it ends.
-  // Asked only inside the extent of telling an occurrence, which the caller
-  // holds for every part it tells.
-  void TellChange(
-      const PartWaits& enrolled, std::int64_t lowest, const Change& change,
-      bool accumulated);
+  // Asks each wait on `enrolled`, waits on one part of a place that a write
+  // changed as they wait for, whether that was an event for it, and runs
+  // nothing woken. `accumulated` says whether the open interval accumulated the
+  // write, which a per-interval observer is then told of only by the interval's
+  // net change when it ends. Asked only inside the extent of telling an
+  // occurrence, which the caller holds for every part it tells.
+  void TellChange(IntrusiveHList<WaitMembership>& enrolled, bool accumulated);
 
   // Tells the waits on `enrolled` the net change an interval left
   // there. Each write of it told every other wait as it landed, so only a
   // per-interval observer is told. The procedure making the execution is not
   // parked on its own wait while the interval is open, since it is running,
   // and a change it makes while running is no event for it (LRM 9.4.2).
-  void TellIntervalChange(
-      const PartWaits& enrolled, std::int64_t lowest, const Change& change);
+  void TellIntervalChange(IntrusiveHList<WaitMembership>& enrolled);
 
   // `accumulator` keeps the originals of the parts of its place the open
   // interval modified, and their net change is told when the interval ends.
@@ -522,10 +514,9 @@ class RuntimeEffects {
       Schedulable& woken);
   // Tells `first`, a wait on `enrolled`, and every wait after it that an
   // occurrence reached it, whatever the occurrence was: from the first wait
-  // that is no blocked reaction being reached alone wakes into a queue -- an
-  // awaiter, an edge, a qualifier, a process not blocked or woken at the
-  // occurrence. Kept out of the walk that wakes the rest, which then calls
-  // nothing.
+  // being reached alone does not settle by placing something in a queue -- an
+  // awaiter, a qualifier, a process woken at the occurrence. Kept out of the
+  // walk that settles the rest, which then calls nothing.
   [[gnu::noinline]] void TellFrom(
       IntrusiveHList<WaitMembership>& enrolled, WaitMembership& first);
 };

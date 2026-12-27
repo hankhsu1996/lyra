@@ -419,6 +419,10 @@ auto LayoutOf(
 
 namespace {
 
+// An integral value that is one word in each plane it carries.
+template <class T>
+concept HeldInOneWord = value::IntegralValue<T> && T::kWords == 1;
+
 // How far into a `Holder` the address `through` answers with lies, read off one
 // built as the library builds it, with a tail for a value of layout `held`.
 template <class Holder, class Through, class... Args>

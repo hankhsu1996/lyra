@@ -77,10 +77,4 @@ template auto Coroutine<value::Tuple<>>::promise_type::await_transform(
     const Coroutine<value::Tuple<>>&)
     -> Coroutine<value::Tuple<>>::EnableAwaiter;
 
-template class WriteOriginal<value::String>;
-template class WriteOriginal<value::Real>;
-template class WriteOriginal<value::ShortReal>;
-template class WriteOriginal<value::UnmanagedRef>;
-template class WriteOriginal<value::ObjectRef>;
-
 }  // namespace lyra::runtime

@@ -35,16 +35,6 @@ namespace {
 // others.
 auto WhenReachedOf(Observer observer, const DecidingAndThrough& how)
     -> WhenReached {
-  const auto woken_at = [](WakePlacement wake) {
-    switch (wake) {
-      case WakePlacement::kActiveRegion:
-      case WakePlacement::kObservedRegion:
-        return WhenReached::kTold;
-      case WakePlacement::kAtTheOccurrence:
-        return WhenReached::kRunAtTheOccurrence;
-    }
-    std::unreachable();
-  };
   return std::visit(
       Overloaded{
           [&](const WatchingAwaiter*) {
@@ -52,11 +42,16 @@ auto WhenReachedOf(Observer observer, const DecidingAndThrough& how)
               return WhenReached::kTold;
             }
             const Runner* const running = current_runtime().RunningExecution();
-            return running != nullptr ? woken_at(running->Context().wake)
-                                      : WhenReached::kTold;
+            if (running == nullptr) {
+              return WhenReached::kTold;
+            }
+            const ExecutionContext context = running->Context();
+            return RegionWokenIn(context.wake, context.regions).has_value()
+                       ? WhenReached::kTold
+                       : WhenReached::kRunAtTheOccurrence;
           },
           [&](const Reaction* reaction) {
-            if (!reaction->WokenIntoAQueue()) {
+            if (!reaction->RegionWokenIn().has_value()) {
               return WhenReached::kRunAtTheOccurrence;
             }
             return how.Deciding() != nullptr ? WhenReached::kTold
