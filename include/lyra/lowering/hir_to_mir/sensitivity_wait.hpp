@@ -9,6 +9,7 @@
 
 #include "lyra/base/arena.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/timing.hpp"
@@ -208,15 +209,15 @@ void StateBodyAccesses(
     -> std::optional<mir::Builder>;
 
 // The same for a wait where `cells` are what it watches, `evaluated` the
-// expressions of `exprs` its observations evaluate where a change happens,
-// and `evaluates_where_reached` whether it evaluates anything once, where it
-// is reached. None, besides, where anything it watches or evaluates at a
-// change names something the body declares, which exists only from its
-// declaration on (LRM 6.21); and where it evaluates anything where it is
-// reached, which it does each time it is.
+// expressions of `exprs`, of a body of `unit`, its observations evaluate where
+// a change happens, and `evaluates_where_reached` whether it evaluates anything
+// once, where it is reached. None, besides, where anything it watches or
+// evaluates at a change names something the body declares, which exists only
+// from its declaration on (LRM 6.21); and where it evaluates anything where it
+// is reached, which it does each time it is.
 [[nodiscard]] auto WaitReuseBlock(
     const WalkFrame& frame, mir::Builder stop_block,
-    std::span<const hir::StaticPrefix> cells,
+    std::span<const hir::StaticPrefix> cells, const hir::CompilationUnit& unit,
     const base::Arena<hir::Expr, hir::ExprId>& exprs,
     std::span<const hir::ExprId> evaluated, bool evaluates_where_reached)
     -> std::optional<mir::Builder>;
@@ -227,12 +228,12 @@ void StateBodyAccesses(
 template <typename BuildStop>
 auto BuildStopAtWait(
     const WalkFrame& frame, mir::Builder stop_block,
-    std::span<const hir::StaticPrefix> cells,
+    std::span<const hir::StaticPrefix> cells, const hir::CompilationUnit& unit,
     const base::Arena<hir::Expr, hir::ExprId>& exprs,
     std::span<const hir::ExprId> evaluated, bool evaluates_where_reached,
     BuildStop build) -> diag::Result<mir::Stmt> {
   if (const std::optional<mir::Builder> reuse = WaitReuseBlock(
-          frame, stop_block, cells, exprs, evaluated,
+          frame, stop_block, cells, unit, exprs, evaluated,
           evaluates_where_reached)) {
     return build(*reuse, stop_block);
   }

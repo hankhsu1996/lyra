@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <span>
 #include <utility>
@@ -10,6 +11,7 @@
 
 #include "lyra/base/function_ref.hpp"
 #include "lyra/runtime/access_report.hpp"
+#include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/evaluation_table.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/runtime.hpp"
@@ -70,7 +72,19 @@ auto PropertyEvaluationAwaiter::TakeTick(std::uint64_t clock) -> bool {
 }
 
 void PropertyEvaluationAwaiter::Reached(const WaitMembership& membership) {
-  if (!ReachingIsAnEvent(membership)) return;
+  if (failed_) return;
+  bool is_event = false;
+  auto decide = [&] { is_event = ReachingIsAnEvent(membership); };
+  const std::expected<void, Unwound> decided =
+      CatchUnwind(base::FunctionRef<void()>(decide));
+  if (!decided.has_value()) {
+    if (decided.error().control_effect) ResumeUnwind(decided.error());
+    failed_ = true;
+    StopStepping();
+    ReportRaisedError(*effects_, decided.error().raised);
+    return;
+  }
+  if (!is_event) return;
   if (const std::optional<std::uint64_t> clock = ClockHeardBy(membership)) {
     ticked_[*clock] = true;
     StepInThisSlot();
@@ -125,6 +139,10 @@ void PropertyEvaluationAwaiter::StepAtNextSlot() {
 void PropertyEvaluationAwaiter::Finish() {
   memberships_.clear();
   reached_by_test_.clear();
+  StopStepping();
+}
+
+void PropertyEvaluationAwaiter::StopStepping() {
   stepping_.Unlink();
   testing_.Unlink();
   next_slot_.Unlink();

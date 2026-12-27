@@ -77,7 +77,9 @@ class PropertyEvaluationAwaiter final : public Awaiter {
   // woken (LRM 16.12, 16.17).
   void Abandon();
 
-  // An occurrence reached one of the places this watches.
+  // An occurrence reached one of the places this watches. Whether it is an
+  // event is the waiting process's to evaluate (LRM 4.5), so a failure in
+  // evaluating it is settled here and leaves what made the change alone.
   void Reached(const WaitMembership& membership);
 
   // The process carries on where the evaluation has answered, and otherwise
@@ -92,6 +94,9 @@ class PropertyEvaluationAwaiter final : public Awaiter {
 
   // Nothing is watched or stepped any more.
   void Finish();
+
+  // No step or test already due runs, while the places go on being watched.
+  void StopStepping();
 
   RuntimeEffects* effects_;
   EvaluationTable table_;
@@ -109,6 +114,9 @@ class PropertyEvaluationAwaiter final : public Awaiter {
   Timer next_slot_;
   bool next_slot_pending_ = false;
   bool answered_ = false;
+  // A failure ended the evaluation. The places go on being watched, since they
+  // are being walked where it is met, and what reaches them does nothing.
+  bool failed_ = false;
 };
 
 // The wait of an expect statement, watching as its constructor says. The leaves

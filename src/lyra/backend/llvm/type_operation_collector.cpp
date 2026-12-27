@@ -255,7 +255,22 @@ void TypeOperationCollector::VisitCall(
           [&](const OrdinaryCall&) {
             VisitAbi(lowering.FnAbiOf(call, result_type));
           },
-          [](const ForwardedOperand&) {},
+          // A step of a write is made by the library where the write has
+          // something to consult.
+          [&](const WriteOpened&) {
+            VisitAbi(lowering.FnAbiOf(call, result_type));
+          },
+          [&](const WriteOfPart& written) {
+            VisitAbi(lowering.FnAbiOf(call, result_type));
+            if (const auto* element =
+                    std::get_if<WriteOfElement>(&written.part)) {
+              VisitAbi(element->step.no_element.abi);
+            }
+          },
+          [&](const WriteLanded&) {
+            VisitAbi(lowering.FnAbiOf(call, result_type));
+          },
+          [](const WriteOfWhole&) {}, [](const ForwardedOperand&) {},
           [](const GenerationElementAddress&) {}, [](const NoElementAnswer&) {},
           // The record a core is told is of its element type, which states
           // what an element of that type is made with.
@@ -307,8 +322,9 @@ void TypeOperationCollector::VisitStore(
     const TargetLowering& lowering, const lir::Function& fn,
     const lir::StoreInstr& store) {
   VisitPlace(lowering, fn, store.place);
-  // Bits are written by an entry taking the value they lie in, or the write
-  // designating it, where the machine does not write them itself.
+  // Bits are written by an entry taking the value they lie in, where the
+  // machine does not write them itself, and by one taking the write
+  // designating it, where that write has something to consult.
   const auto bits =
       std::ranges::find_if(store.place.chain, [](const auto& step) {
         return std::holds_alternative<lir::SliceProjection>(step);
@@ -325,7 +341,6 @@ void TypeOperationCollector::VisitStore(
       if (entry) {
         VisitAbi(entry->abi);
       }
-      return;
     }
     VisitAbi(lowering
                  .BitsStoreCallOf(

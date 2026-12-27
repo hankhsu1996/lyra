@@ -159,7 +159,8 @@ auto LowerIgnoredBase(
     Lowerer& lowerer, const WalkFrame& frame,
     const hir::StaticMemberAccessExpr& e)
     -> diag::Result<std::optional<mir::Expr>> {
-  if (hir::ReadsStorageOnly(lowerer.HirExprs(), e.base_value)) {
+  if (hir::ReadsStorageOnly(
+          lowerer.Owner().Hir(), lowerer.HirExprs(), e.base_value)) {
     return std::nullopt;
   }
   auto base =

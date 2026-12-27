@@ -204,6 +204,13 @@ class Observable {
     return observers_.None();
   }
 
+  // How far into the place that word lies, zero in a place `Quiet` holds of,
+  // for a compiler asking it where the write stands.
+  static constexpr auto ObserversOffset() -> std::size_t {
+    static_assert(sizeof(Observers) == sizeof(void*));
+    return offsetof(Observable, observers_);
+  }
+
   // Whether a wait has been enrolled at a part inside the part at `at`, at a
   // run of its positions, or on an edge of it, which a write replacing that
   // part keeps what it replaced for, so each such wait is told whether what it

@@ -14,6 +14,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/reads_storage_only.hpp"
@@ -509,10 +510,11 @@ auto EvaluatedBy(const hir::EventControl& ec) -> std::vector<hir::ExprId> {
 // such an evaluation does can tell from the process evaluating them, and which
 // spares resuming the process to learn that a change was no event.
 auto ChangeDecides(
+    const hir::CompilationUnit& unit,
     const base::Arena<hir::Expr, hir::ExprId>& exprs,
     std::span<const hir::ExprId> evaluated) -> bool {
   return std::ranges::all_of(evaluated, [&](hir::ExprId expr) {
-    return hir::ReadsStorageOnly(exprs, expr);
+    return hir::ReadsStorageOnly(unit, exprs, expr);
   });
 }
 
@@ -673,7 +675,7 @@ auto BuildChangeDecidedEventWaitStmt(
         entry.occurrence);
   }
   return BuildStopAtWait(
-      frame, block, cells, lowerer.HirExprs(), evaluated,
+      frame, block, cells, lowerer.Owner().Hir(), lowerer.HirExprs(), evaluated,
       evaluates_where_reached,
       [&](mir::Builder storage, mir::Builder stop) -> diag::Result<mir::Stmt> {
         auto leaves =
@@ -841,10 +843,12 @@ template auto BuildEventObjectWaitStmt(
     const StructuralScopeLowerer&, WalkFrame, mir::Builder, mir::ExprId)
     -> diag::Result<mir::Stmt>;
 
-auto ChangeDecides(
+auto ReadsStorageOrFails(
     const base::Arena<hir::Expr, hir::ExprId>& exprs,
     const hir::EventControl& ec) -> bool {
-  return ChangeDecides(exprs, EvaluatedBy(ec));
+  return std::ranges::all_of(EvaluatedBy(ec), [&](hir::ExprId expr) {
+    return hir::ReadsStorageOrFails(exprs, expr);
+  });
 }
 
 template <ExprLowerer Lowerer>
@@ -941,7 +945,7 @@ auto BuildEventWaitStmt(
     Lowerer& lowerer, WalkFrame frame, mir::Builder block,
     const hir::EventControl& ec) -> diag::Result<mir::Stmt> {
   const std::vector<hir::ExprId> evaluated = EvaluatedBy(ec);
-  if (ChangeDecides(lowerer.HirExprs(), evaluated)) {
+  if (ChangeDecides(lowerer.Owner().Hir(), lowerer.HirExprs(), evaluated)) {
     return BuildChangeDecidedEventWaitStmt(
         lowerer, frame, block, ec, evaluated);
   }

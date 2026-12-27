@@ -3100,6 +3100,177 @@ TEST(LyraRun, DeferredWorkReportsAtTheStatementThatDeferredIt) {
   }
 }
 
+// Each nonblocking assignment schedules an update of its own (LRM 4.6), so one
+// whose update is an error of the design (LRM 11.9) is reported at its own
+// statement, and those scheduled before and after it in the same procedure
+// land all the same.
+TEST(LyraRun, AnUpdateThatFailsLeavesTheOnesAroundItLanding) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "around.sv",
+      "module Test;\n"
+      "  typedef union tagged { int i; string s; } choice_t;\n"
+      "  choice_t u = tagged s \"x\";\n"
+      "  int first = 0, last = 0;\n"
+      "  initial begin\n"
+      "    first <= 1;\n"
+      "    u.i <= 2;\n"
+      "    last <= 3;\n"
+      "  end\n"
+      "  final $display(\"first=%0d last=%0d\", first, last);\n"
+      "endmodule\n");
+  const auto run = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format("run --backend {} --top Test around.sv", backend));
+  EXPECT_THAT(run, ExitedWithCode(1)) << backend << ": " << run.stderr_text;
+  EXPECT_TRUE(run.stderr_text.starts_with(
+      "around.sv:7:5: error: write to a tagged union member inconsistent "
+      "with the current tag"))
+      << backend << ": " << run.stderr_text;
+  EXPECT_NE(run.stdout_text.find("first=1 last=3"), std::string::npos)
+      << backend << ": " << run.stdout_text;
+}
+
+// The process waiting at an event control evaluates it (LRM 4.5, 9.4.2), so an
+// evaluation that fails is that process's error and none of the write that
+// made the evaluation due, which the statements and the updates after it follow
+// all the same.
+TEST(LyraRun, AWaitThatFailsLeavesTheWriteThatReachedItAlone) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  constexpr std::string_view kWrongTag =
+      "read of a tagged union member inconsistent with the current tag";
+  constexpr std::string_view kWrongSize =
+      "a bit-stream cast's operand does not hold as many bits as its type";
+  constexpr std::string_view kWrongCount =
+      "a fixed-size array is assigned an array holding another number of "
+      "elements";
+  // Each process waits on a variable of its own, so a run writing one of them
+  // reaches one wait. The waits stand on lines of their own, from this one on.
+  constexpr int kFirstWaitLine = 12;
+  WriteFile(
+      *tmp_or / "waits.sv",
+      "module Test;\n"
+      "  typedef union tagged { void Invalid; int Valid; } u_t;\n"
+      "  typedef union tagged packed { void Invalid; bit [7:0] Valid; } p_t;\n"
+      "  typedef bit [31:0] word_t;\n"
+      "  typedef byte two_t[2];\n"
+      "  byte q[$] = '{1, 2, 3};\n"
+      "  two_t pair;\n"
+      "  u_t u = tagged Invalid;\n"
+      "  p_t p = tagged Invalid;\n"
+      "  int a0, a1, a2, a3, a4, a5, a6, a7, a8, a9;\n"
+      "  int b, c, d, e, at;\n"
+      "  initial @(a0 iff u.Valid == 1);\n"
+      "  initial @(a1 iff p.Valid == 1);\n"
+      "  initial @(posedge a2[0] iff u.Valid == 1);\n"
+      "  always @(a3 iff u.Valid == 1) c = 1;\n"
+      "  always_ff @(posedge a4[0] iff u.Valid == 1) d <= 1;\n"
+      "  initial e <= @(a5 iff u.Valid == 1) 1;\n"
+      "  assert property (@(posedge a6[0] iff u.Valid == 1) 1);\n"
+      "  initial @(a7 iff word_t'(q) == 0);\n"
+      "  initial @(a8 iff pair == two_t'(q));\n"
+      "  initial expect (@(a9 iff u.Valid == 1) 1);\n"
+      "  initial begin\n"
+      "    void'($value$plusargs(\"at=%d\", at));\n"
+      "    #1;\n"
+      "    case (at)\n"
+      "      0: begin a0 = 1; b = 2; end\n"
+      "      1: begin a1 = 1; b = 2; end\n"
+      "      2: begin a2 = 1; b = 2; end\n"
+      "      3: begin a3 = 1; b = 2; end\n"
+      "      4: begin a4 = 1; b = 2; end\n"
+      "      5: begin a5 = 1; b = 2; end\n"
+      "      6: begin a6 = 1; b = 2; end\n"
+      "      7: begin a7 = 1; b = 2; end\n"
+      "      8: begin a8 = 1; b = 2; end\n"
+      "      9: begin a9 = 1; a9 = 2; b = 2; end\n"
+      "      10: begin a0 <= 1; b <= 2; end\n"
+      "      11: begin a1 <= 1; b <= 2; end\n"
+      "      12: begin a2 <= 1; b <= 2; end\n"
+      "      13: begin a3 <= 1; b <= 2; end\n"
+      "      14: begin a4 <= 1; b <= 2; end\n"
+      "      15: begin a5 <= 1; b <= 2; end\n"
+      "      16: begin a6 <= 1; b <= 2; end\n"
+      "      17: begin a7 <= 1; b <= 2; end\n"
+      "      18: begin a8 <= 1; b <= 2; end\n"
+      "      19: begin a9 <= 1; b <= 2; end\n"
+      "    endcase\n"
+      "  end\n"
+      "  final $display(\"b=%0d\", b);\n"
+      "endmodule\n");
+  constexpr std::array kReported{kWrongTag,   kWrongTag, kWrongTag, kWrongTag,
+                                 kWrongTag,   kWrongTag, kWrongTag, kWrongSize,
+                                 kWrongCount, kWrongTag};
+  const int waits = static_cast<int>(kReported.size());
+  for (int at = 0; at < 2 * waits; ++at) {
+    const int wait = at % waits;
+    SCOPED_TRACE(std::format("{} at {}", backend, at));
+    const auto run = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --top Test waits.sv -- +at={}", backend, at));
+    EXPECT_THAT(run, ExitedWithCode(1)) << run.stderr_text;
+    EXPECT_THAT(
+        run.stderr_text,
+        testing::StartsWith(
+            std::format("waits.sv:{}:", kFirstWaitLine + wait)));
+    EXPECT_THAT(
+        run.stderr_text,
+        HasSubstr(std::string(kReported.at(static_cast<std::size_t>(wait)))));
+    // Said once, however many writes reach the wait after it.
+    const std::string place =
+        std::format("waits.sv:{}:", kFirstWaitLine + wait);
+    EXPECT_EQ(run.stderr_text.rfind(place), 0U) << run.stderr_text;
+    EXPECT_THAT(run.stdout_text, HasSubstr("b=2"));
+  }
+}
+
+// An expect whose clock fails to evaluate evaluates its property no more, not
+// even for a tick heard earlier in the same time step.
+TEST(LyraRun, AnExpectWhoseClockFailsEvaluatesNoMore) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "ticked.sv",
+      "module Test;\n"
+      "  typedef union tagged { void Invalid; int Valid; } u_t;\n"
+      "  u_t u = tagged Invalid;\n"
+      "  bit a, b;\n"
+      "  function automatic bit f();\n"
+      "    $display(\"evaluated\");\n"
+      "    return 1;\n"
+      "  endfunction\n"
+      "  initial expect (@(posedge a or posedge b iff u.Valid == 1) f());\n"
+      "  initial begin\n"
+      "    #1;\n"
+      "    a = 1;\n"
+      "    b = 1;\n"
+      "    $display(\"wrote both\");\n"
+      "  end\n"
+      "endmodule\n");
+  const auto run = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format("run --backend {} --top Test ticked.sv", backend));
+  EXPECT_THAT(run, ExitedWithCode(1)) << run.stderr_text;
+  EXPECT_THAT(run.stderr_text, testing::StartsWith("ticked.sv:9:"));
+  EXPECT_THAT(run.stdout_text, HasSubstr("wrote both"));
+  EXPECT_THAT(run.stdout_text, testing::Not(HasSubstr("evaluated")));
+}
+
 // Every way a design writes to a bounded queue (LRM 7.10.5), each dropping
 // elements and each said once, at the statement that wrote: a conversion the
 // source never spells included, reached through a type's own operations or

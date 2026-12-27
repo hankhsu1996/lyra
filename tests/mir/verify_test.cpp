@@ -3691,6 +3691,47 @@ TEST(MirVerifyTest, AnAnswerDependsOnWhatItsEntryBoundsByIt) {
       "referring to storage that ends with that assignment");
 }
 
+// A place designated within a write in progress lasts no longer than the write,
+// so a local holding one is declared after a local holding the write, never
+// from a write the declaration makes and ends.
+TEST(MirVerifyTest, ADesignatedPlaceLastsNoLongerThanItsWrite) {
+  const auto designating = [](bool write_in_a_local) {
+    return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
+      const TypeId value = u.builtins.int_type;
+      const TypeId reference = VariableReferenceTo(
+          u.types, support::LibraryDecl::kVariableReference, value,
+          support::Mutability::kMutable);
+      Builder body(code.Body(), kWritten);
+      const LocalId variable = code.AddLocal(reference);
+      code.params.push_back(variable);
+      const TypeId sink = WriteSinkOf(u.types, reference);
+      const TypeId write = OpenWriteTo(u.types, sink);
+      ExprId opened = body.Add(MakeCallExpr(
+          Direct{
+              .target = support::BuiltinFn::kOpenForWrite,
+              .receiver = body.LocalPlace(variable, reference)},
+          {}, write));
+      if (write_in_a_local) {
+        const LocalId held = code.AddLocal(write);
+        body.AppendStmt(LocalDeclStmt{.target = held, .init = opened});
+        opened = body.LocalPlace(held, write);
+      }
+      const TypeId designation = DesignationWithin(u.types, sink, value);
+      const ExprId whole = body.Add(MakeCallExpr(
+          Direct{
+              .target = support::BuiltinFn::kDesignateWhole,
+              .receiver = opened},
+          {}, designation));
+      body.AppendStmt(
+          LocalDeclStmt{.target = code.AddLocal(designation), .init = whole});
+    });
+  };
+  EXPECT_NO_THROW(Verify(designating(true)));
+  ExpectRefused(
+      designating(false),
+      "referring to storage that ends with that declaration");
+}
+
 // An entry asking the closures it is handed to outlive the object it is
 // entered on keeps them in that object, so they refer to nothing that ends
 // before it: not a local declared in a block the object outlives, not a value

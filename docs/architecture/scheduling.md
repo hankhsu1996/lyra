@@ -275,10 +275,14 @@ compared for itself would go stale the moment a write skipped it: after `0 -> 1`
 reaching such a bit says what it held, which is why a run written over an array a wait watches
 inside keeps the array ([`storage.md`](storage.md) invariant 13). Which side a wait is on is a
 question about the expression, answered as clang's `Expr::HasSideEffects` walks: a call, a write, a
-read through a handle or a virtual interface, or a property read makes the process decide.
-Evaluating any other expression at the change fails LRM 4.5, which makes evaluation an event of the
-waiting process: the writer would run the waiter's calls, writes and failures on its own stack, and
-a call writing what it watches re-enters its own evaluation.
+read through a handle or a virtual interface, a property read, or what may fail as it is evaluated
+-- a member of a tagged union, whose tag may name another, a conversion of a stream of bits, and one
+of an array whose size the run decides to a fixed size -- makes the process decide. Evaluating any
+other expression at the change fails LRM 4.5, which makes evaluation an event of the waiting
+process: the writer would run the waiter's calls, writes and failures on its own stack, and a call
+writing what it watches re-enters its own evaluation. An `expect` has its property evaluated for its
+process while the process waits, so its wait evaluates the clock at the change even where that may
+fail, and a failure ends that evaluation and the run, never the writer.
 
 The one evaluation states what it reaches, because a second evaluation runs a function's effects
 twice. Every function and class constructor takes one more parameter, the report of the evaluation

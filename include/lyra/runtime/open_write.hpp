@@ -62,13 +62,13 @@ class OpenWrite {
   }
 
   template <MutationSink Sink>
-  explicit OpenWrite(Sink sink)
-      : consulting_(
-            Consulting{
-                .bracket = {},
-                .landing = {},
-                .bracket_of = &kBracketOf<Sink>,
-                .landing_of = nullptr}) {
+  explicit OpenWrite(Sink sink) {
+    consulting_ = &room_.emplace(
+        Consulting{
+            .bracket = {},
+            .landing = {},
+            .bracket_of = &kBracketOf<Sink>,
+            .landing_of = nullptr});
     std::construct_at(
         Bracket<Sink>(BracketRoom()),
         typename WriteBracket<Sink>::SinkToConsult{.sink = std::move(sink)});
@@ -81,9 +81,19 @@ class OpenWrite {
   auto operator=(OpenWrite&&) -> OpenWrite& = delete;
 
   [[gnu::always_inline]] ~OpenWrite() {
-    if (consulting_.has_value()) [[unlikely]] {
+    if (consulting_ != nullptr) [[unlikely]] {
       EndConsulting();
     }
+  }
+
+  // How far into a write lie the address its contents are reached at and the
+  // address of what it consults, for a compiler making a step of the write
+  // where it stands.
+  static constexpr auto StorageOffset() -> std::size_t {
+    return offsetof(OpenWrite, storage_);
+  }
+  static constexpr auto ConsultingOffset() -> std::size_t {
+    return offsetof(OpenWrite, consulting_);
   }
 
   // The whole of the wrapper's contents, designated within this write.
@@ -97,7 +107,7 @@ class OpenWrite {
   template <class StepOf>
   [[gnu::always_inline]] void SteppedToElement(
       value::Formation formed, StepOf step_of) {
-    if (!consulting_.has_value()) [[likely]] {
+    if (consulting_ == nullptr) [[likely]] {
       return;
     }
     TellSteppedToElement(formed, step_of);
@@ -112,7 +122,7 @@ class OpenWrite {
   // `end`, none where the two are the same. A write that kept the array the
   // run is written over tells what it finds comparing that instead.
   void Moved(std::int64_t begin, std::int64_t end) {
-    if (!consulting_.has_value() || consulting_->landing_of != nullptr) {
+    if (consulting_ == nullptr || consulting_->landing_of != nullptr) {
       return;
     }
     consulting_->bracket_of->moved(BracketRoom(), begin, end);
@@ -125,7 +135,7 @@ class OpenWrite {
   // it. It announces nothing itself; what the run modifies is announced
   // element by element.
   void KeepForARun(const value::ValueType& type, void* part) {
-    if (!consulting_.has_value() ||
+    if (consulting_ == nullptr ||
         !consulting_->bracket_of->watched_inside(BracketRoom())) {
       return;
     }
@@ -138,7 +148,7 @@ class OpenWrite {
   // keeps and compares those bits itself. The second, as a step the write went
   // on by, is told only to a write the first said tells.
   [[nodiscard, gnu::always_inline]] auto Tells() -> bool {
-    return consulting_.has_value() &&
+    return consulting_ != nullptr &&
            consulting_->bracket_of->undecided(BracketRoom());
   }
   void Landed(const Change& change) {
@@ -148,7 +158,7 @@ class OpenWrite {
   // Whether a modification the write is still to make has to be announced,
   // which only a write a per-interval observer watches has to do.
   [[nodiscard, gnu::always_inline]] auto Announces() -> bool {
-    return consulting_.has_value() &&
+    return consulting_ != nullptr &&
            consulting_->bracket_of->announces(BracketRoom());
   }
 
@@ -446,8 +456,11 @@ class OpenWrite {
   // Where the contents of the wrapper lie, or, for an overridden write, where
   // the write lands instead.
   void* storage_ = nullptr;
-  // None for a write with nothing to consult.
-  std::optional<Consulting> consulting_;
+  // What the write consults, null where that is nothing, which is what each
+  // step of it asks first.
+  Consulting* consulting_ = nullptr;
+  // Room for that, left as it lies by a write with nothing to consult.
+  std::optional<Consulting> room_;
 };
 
 }  // namespace lyra::runtime

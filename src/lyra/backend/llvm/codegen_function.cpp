@@ -31,8 +31,10 @@
 #include "lyra/lir/place_query.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/value_step.hpp"
+#include "lyra/support/library_decl.hpp"
 #include "lyra/support/runtime_object.hpp"
 #include "lyra/support/value_domain.hpp"
+#include "lyra/support/value_step.hpp"
 
 namespace lyra::backend::llvm_backend {
 
@@ -302,7 +304,16 @@ auto CodeGenFunction::BuildInto(
 auto CodeGenFunction::EndValue(lir::TypeId type, llvm::Value* value)
     -> diag::Result<void> {
   const std::array<llvm::Value*, 1> args{LocationOf(type, value)};
-  return module_->EmitStep(builder_, type, support::ValueStep::kEnd, args);
+  const auto end = [&] {
+    return module_->EmitStep(builder_, type, support::ValueStep::kEnd, args);
+  };
+  // A write with nothing to consult ends with nothing to do (LRM 4.3).
+  const auto* library = module_->Unit().types.Get(type).As<lir::LibraryType>();
+  if (library != nullptr && library->decl == support::LibraryDecl::kOpenWrite) {
+    return EmitWriteStep(
+        LoadConsulted(args[0]), [] { return diag::Result<void>{}; }, end);
+  }
+  return end();
 }
 
 auto CodeGenFunction::CopyValue(

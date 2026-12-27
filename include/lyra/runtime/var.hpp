@@ -1112,24 +1112,6 @@ inline auto WhereHeld(const LaidOutStorage& storage) -> const void* {
   return storage.Get();
 }
 
-// Writes `value` into the bits `bits` names (LRM 11.5.1) and answers what the
-// write did to the bits of its value it reached, kept only where `watched` says
-// something reads the answer: none where it moved none.
-template <class Bits, class Value>
-auto WriteBits(Bits& bits, const Value& value, bool watched)
-    -> std::optional<Change> {
-  const std::optional<value::BitPositions> reached =
-      watched ? bits.Reached() : std::nullopt;
-  if (!reached.has_value()) {
-    bits.Set(value);
-    return std::nullopt;
-  }
-  WriteOriginal<std::remove_cvref_t<decltype(bits.Root())>> kept(
-      bits.Root(), *reached);
-  bits.Set(value);
-  return kept.ChangeTo(bits.Root());
-}
-
 // Writes `value` into storage a reference names, at the representation the
 // storage already has; the first write into a value represented at run time
 // that nothing has written yet is the one that gives it one, as a local's
@@ -2558,22 +2540,20 @@ class DesignatedBits {
 
   // A write of `value` over these, as an assignment to a part-select is.
   template <class Value>
-  auto operator=(const Value& value) -> DesignatedBits& {
+  [[gnu::always_inline]] auto operator=(const Value& value) -> DesignatedBits& {
     Set(value);
     return *this;
   }
 
+  // A write that has nothing to tell is its store, which is all that stands
+  // where the write is made.
   template <class Value>
-  void Set(const Value& value) {
-    if (whole_.has_value() && write_->Announces()) {
-      if (const std::optional<value::BitPositions> reached = bits_.Reached()) {
-        write_->BeforeModifyBits(*whole_, *reached);
-      }
+  [[gnu::always_inline]] void Set(const Value& value) {
+    if (write_->Tells()) [[unlikely]] {
+      SetTelling(value);
+      return;
     }
-    if (const std::optional<Change> change =
-            WriteBits(bits_, value, write_->Tells())) {
-      write_->Landed(*change);
-    }
+    bits_.Set(value);
   }
 
   // A reference to the bits of a value of `Inner` within these, written
@@ -2586,6 +2566,26 @@ class DesignatedBits {
   }
 
  private:
+  // Announces the bits about to be modified, writes them, and tells the write
+  // which of them moved. Bits that reach no position of their value write and
+  // tell nothing.
+  template <class Value>
+  [[gnu::noinline]] void SetTelling(const Value& value) {
+    const std::optional<value::BitPositions> reached = bits_.Reached();
+    if (!reached.has_value()) {
+      return;
+    }
+    if (whole_.has_value() && write_->Announces()) {
+      write_->BeforeModifyBits(*whole_, *reached);
+    }
+    WriteOriginal<std::remove_cvref_t<decltype(bits_.Root())>> kept(
+        bits_.Root(), *reached);
+    bits_.Set(value);
+    if (const std::optional<Change> change = kept.ChangeTo(bits_.Root())) {
+      write_->Landed(*change);
+    }
+  }
+
   WriteBracket<Sink>* write_;
   Bits bits_;
   std::optional<value::IntegralView> whole_;

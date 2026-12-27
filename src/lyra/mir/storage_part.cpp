@@ -24,6 +24,7 @@
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/movability.hpp"
 
 namespace lyra::mir {
 
@@ -491,9 +492,12 @@ class RetainedWalk {
   // and then what a value referring without owning refers into, and what
   // keeps what any other value holds -- an owning pointer what it points to, a
   // managed reference its object while it is referenced, a value its own
-  // contents. An unmanaged reference keeps nothing, and a value naming storage
-  // kept elsewhere names what the run keeps, so nothing more is reached
-  // through either.
+  // contents. What refers without owning and has no copy, as a write in
+  // progress, is itself what keeps what is reached through it: a place
+  // designated within the write lasts no longer than the write, as Rust ties
+  // what a guard is dereferenced to to the borrow of the guard. An unmanaged
+  // reference keeps nothing, and a value naming storage kept elsewhere names
+  // what the run keeps, so nothing more is reached through either.
   void Reached(const Block& in, ExprId through, bool chosen) {
     const TypeId reference = in.exprs.Get(through).type;
     if (ReachesStaticObject(reference, chosen)) {
@@ -501,6 +505,10 @@ class RetainedWalk {
     }
     const Type& type = unit_->types.Get(reference);
     if (type.IsReferenceOrPointerLike()) {
+      if (ValueMovability(unit_->types, reference) !=
+          support::Movability::kCopyable) {
+        Keeper(in, through, chosen);
+      }
       Referent(in, through, chosen);
     } else if (!type.Is<UnmanagedRefType>() && !type.NamesStorageElsewhere()) {
       Keeper(in, through, chosen);

@@ -13,6 +13,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/reads_storage_only.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/hir/value_ref.hpp"
@@ -614,7 +615,7 @@ auto DeclareObservation(
 
 auto WaitReuseBlock(
     const WalkFrame& frame, mir::Builder stop_block,
-    std::span<const hir::StaticPrefix> cells,
+    std::span<const hir::StaticPrefix> cells, const hir::CompilationUnit& unit,
     const base::Arena<hir::Expr, hir::ExprId>& exprs,
     std::span<const hir::ExprId> evaluated, bool evaluates_where_reached)
     -> std::optional<mir::Builder> {
@@ -628,7 +629,7 @@ auto WaitReuseBlock(
       });
   const bool evaluates_a_body_variable =
       !std::ranges::all_of(evaluated, [&](hir::ExprId expr) {
-        return hir::ReadsElaboratedStorageOnly(exprs, expr);
+        return hir::ReadsElaboratedStorageOnly(unit, exprs, expr);
       });
   if (watches_a_body_variable || evaluates_a_body_variable ||
       evaluates_where_reached) {
@@ -789,7 +790,8 @@ auto BuildSensitivityWaitStmt(
     Lowerer& lowerer, std::span<const hir::StaticPrefix> sensitivity_list)
     -> diag::Result<mir::Stmt> {
   return BuildStopAtWait(
-      frame, stop_block, sensitivity_list, lowerer.HirExprs(), {}, false,
+      frame, stop_block, sensitivity_list, lowerer.Owner().Hir(),
+      lowerer.HirExprs(), {}, false,
       [&](mir::Builder storage, mir::Builder stop) {
         const std::vector<ObservedLeaf> leaves = BuildValueChangeLeaves(
             lowerer.Owner().Unit(), frame.WithBlock(&storage.Body()), storage,

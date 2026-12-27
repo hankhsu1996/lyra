@@ -806,6 +806,46 @@ TEST(IntegralTest, AWriteLandsAcrossWords) {
   }
 }
 
+// Bits no wider than a word land at every position of a value of three words,
+// partly below it and partly past it included, each plane alike.
+TEST(IntegralTest, AWriteOfAWordLandsAtEveryPosition) {
+  const auto lands = [](const auto& bits) {
+    constexpr auto kWidth =
+        static_cast<std::int64_t>(std::remove_cvref_t<decltype(bits)>::kWidth);
+    const auto from = bits.View();
+    const std::array<std::uint64_t, 1> value{from.value[0]};
+    const std::array<std::uint64_t, 1> unknown{from.unknown[0]};
+    for (std::int64_t start = -kWidth - 1; start <= 151; ++start) {
+      LogicVector<150> written = LogicVector<150>::FromInt(0);
+      const auto reached = InsertBits(written, start, bits);
+      const std::int64_t first = std::max(start, std::int64_t{0});
+      const std::int64_t past = std::min(start + kWidth, std::int64_t{150});
+      ASSERT_EQ(reached.has_value(), first < past) << start;
+      const auto after = written.View();
+      for (std::int64_t at = 0; at < 150; ++at) {
+        const bool inside = at >= first && at < past;
+        const auto position = static_cast<std::uint64_t>(at);
+        const auto offset = static_cast<std::uint64_t>(at - start);
+        ASSERT_EQ(BitOf(after.value, position), inside && BitOf(value, offset))
+            << start << " " << at;
+        ASSERT_EQ(
+            BitOf(after.unknown, position), inside && BitOf(unknown, offset))
+            << start << " " << at;
+      }
+      const std::array<std::uint64_t, 2> above{
+          after.value[2], after.unknown[2]};
+      ASSERT_EQ((above[0] | above[1]) >> 22U, 0U) << start;
+    }
+  };
+  const std::array<std::uint64_t, 1> value{0xD3C5'0F96'A1B2'7E4DULL};
+  const std::array<std::uint64_t, 1> unknown{0x9A3C'55F0'8167'2BE1ULL};
+  lands(LogicVector<64>::FromWords(value, unknown));
+  LogicVector<37> some;
+  InsertBits(some, 3, LogicVector<21>::FromInt(0x15A5A5));
+  lands(some);
+  lands(LogicVector<1>{});
+}
+
 // A part of a part is written only where both lie: the outer part's own
 // positions bound what the inner one reaches.
 TEST(IntegralTest, AWriteThroughAPartStaysInsideIt) {

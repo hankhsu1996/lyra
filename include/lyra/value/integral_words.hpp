@@ -771,11 +771,58 @@ struct SourceWord {
       .inside = LowBits(src.width - from)};
 }
 
+// Writes the positions `mask` names of word `i` of `dst`, each plane from the
+// word given for it, and answers whether any of them changed. A two-state
+// source landing in four-state storage settles the positions it lands on, and
+// an x or z landing in two-state storage lands as 0.
+template <
+    PlaneWord WrittenWord, std::size_t kWrittenValueWords,
+    std::size_t kWrittenUnknownWords>
+[[gnu::always_inline]] constexpr auto WriteWithinWord(
+    IntegralViewOf<WrittenWord, kWrittenValueWords, kWrittenUnknownWords> dst,
+    std::size_t i, std::uint64_t value, std::uint64_t unknown,
+    std::uint64_t mask) -> bool {
+  const std::uint64_t held_value = WordAt(dst.value, i);
+  if (dst.unknown.empty()) {
+    const std::uint64_t next = (held_value & ~mask) | (value & ~unknown & mask);
+    SetWord(dst.value, i, next);
+    return next != held_value;
+  }
+  const std::uint64_t held_unknown = WordAt(dst.unknown, i);
+  const std::uint64_t next_value = (held_value & ~mask) | (value & mask);
+  const std::uint64_t next_unknown = (held_unknown & ~mask) | (unknown & mask);
+  SetWord(dst.value, i, next_value);
+  SetWord(dst.unknown, i, next_unknown);
+  return next_value != held_value || next_unknown != held_unknown;
+}
+
+// Writes the positions `run` names of `dst` from a `src` of one word, whose
+// least significant bit lies at position `start` of `dst`. They lie in the one
+// or two words the run spans, so a run whose place is known where the write
+// stands is a mask and a store, as a write of a C++ bit-field is.
+template <
+    PlaneWord WrittenWord, std::size_t kWrittenValueWords,
+    std::size_t kWrittenUnknownWords>
+[[gnu::always_inline]] constexpr void WriteRunOfAWord(
+    IntegralViewOf<WrittenWord, kWrittenValueWords, kWrittenUnknownWords> dst,
+    AnyConstIntegralView auto src, std::int64_t start, BitPositions run) {
+  const auto skipped = run.lsb - static_cast<std::uint64_t>(start);
+  const std::uint64_t value = WordOrZero(src.value, 0) >> skipped;
+  const std::uint64_t unknown = WordOrZero(src.unknown, 0) >> skipped;
+  const std::uint64_t mask = LowBits(run.width);
+  const auto first = static_cast<std::size_t>(run.lsb / 64U);
+  const std::uint64_t at = run.lsb % 64U;
+  WriteWithinWord(dst, first, value << at, unknown << at, mask << at);
+  if (at + run.width > 64U) {
+    const std::uint64_t written = 64U - at;
+    WriteWithinWord(
+        dst, first + 1U, value >> written, unknown >> written, mask >> written);
+  }
+}
+
 // Writes the positions `run` names of `dst` from `src`, whose least
 // significant bit lies at position `start` of `dst`, and leaves every other
-// position as it stands; answers whether any position it wrote changed. A
-// two-state source landing in four-state storage settles the positions it
-// lands on, and an x or z landing in two-state storage lands as 0.
+// position as it stands; answers whether any position it wrote changed.
 template <
     PlaneWord WrittenWord, std::size_t kWrittenValueWords,
     std::size_t kWrittenUnknownWords>
@@ -797,21 +844,8 @@ constexpr auto WriteRun(
     const std::uint64_t mask = LowBits(to - from) << from;
     const SourceWord word =
         SourceWordAt(src, static_cast<std::int64_t>(low) - start);
-    const std::uint64_t value = WordAt(dst.value, i);
-    if (dst.unknown.empty()) {
-      const std::uint64_t next =
-          (value & ~mask) | (word.value & ~word.unknown & mask);
-      changed = changed || next != value;
-      SetWord(dst.value, i, next);
-    } else {
-      const std::uint64_t unknown = WordAt(dst.unknown, i);
-      const std::uint64_t next_value = (value & ~mask) | (word.value & mask);
-      const std::uint64_t next_unknown =
-          (unknown & ~mask) | (word.unknown & mask);
-      changed = changed || next_value != value || next_unknown != unknown;
-      SetWord(dst.value, i, next_value);
-      SetWord(dst.unknown, i, next_unknown);
-    }
+    changed =
+        WriteWithinWord(dst, i, word.value, word.unknown, mask) || changed;
   }
   return changed;
 }
@@ -1768,23 +1802,24 @@ constexpr void Extract(
 
 // LRM 11.5.1: writes `src` into `dst` at `start`, landing only on the
 // positions of `dst` that `within` names and leaving every other position as
-// it stands. Answers the positions written, none where it reaches none. The
-// value written into is left clear above its width: a write leaves the value
-// its type holds.
+// it stands. Answers the positions written, none where it reaches none. They
+// lie inside the value, which stays clear above its width.
 template <
     PlaneWord WrittenWord, std::size_t kWrittenValueWords,
     std::size_t kWrittenUnknownWords>
-constexpr auto InsertWithin(
+[[gnu::always_inline]] constexpr auto InsertWithin(
     IntegralViewOf<WrittenWord, kWrittenValueWords, kWrittenUnknownWords> dst,
     AnyConstIntegralView auto src, std::int64_t start, BitPositions within)
     -> std::optional<BitPositions> {
   const std::optional<BitPositions> written =
       ClampedBitRange(dst.width, src.width, start, within);
   if (written) {
-    detail::WriteRun(dst, src, start, *written);
+    if constexpr (decltype(src.value)::extent == 1U) {
+      detail::WriteRunOfAWord(dst, src, start, *written);
+    } else {
+      detail::WriteRun(dst, src, start, *written);
+    }
   }
-  ClearAboveWidth(dst.value, dst.width);
-  ClearAboveWidth(dst.unknown, dst.width);
   return written;
 }
 

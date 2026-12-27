@@ -77,6 +77,18 @@ module Top;
     over++;
   endtask
 
+  // A clocking event reads a member of a tagged union as any expression does
+  // (LRM 9.4.2, 11.9), and its ticks are those the member lets through.
+  typedef union tagged {void Invalid; int Valid;} from_e;
+  from_e from_tick = tagged Valid 3;
+  task automatic clocked_by_a_member();
+    answer_e answer = kNeither;
+    expect (@(posedge clk iff n >= from_tick.Valid) 1 ##1 n == 4)
+      answer = kPassed; else answer = kFailed;
+    check("a member qualifies its clock", answer, $time, kPassed, 45);
+    over++;
+  endtask
+
   property below(int limit);
     n < limit and (1 |=> below(limit));
   endproperty
@@ -150,13 +162,14 @@ module Top;
   initial calls(1);
   initial clocks(9);
   initial clocks(3);
+  initial clocked_by_a_member();
   initial recurs(4);
   initial recurs(90);
   initial aborted(1);
 
   initial #1100 $finish;
   final begin
-    if (over != 12) $fatal(1, "%0d of 12 went on", over);
+    if (over != 13) $fatal(1, "%0d of 13 went on", over);
     if (unfinished != 0) $fatal(1, "answered as the run ended");
     $display("All checks passed");
   end

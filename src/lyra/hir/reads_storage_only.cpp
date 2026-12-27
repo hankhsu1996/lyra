@@ -1,28 +1,81 @@
 #include "lyra/hir/reads_storage_only.hpp"
 
+#include <utility>
 #include <variant>
 
+#include "lyra/base/arena.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/hir/compilation_unit.hpp"
+#include "lyra/hir/conversion.hpp"
 #include "lyra/hir/evaluation_effect.hpp"
+#include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/operands.hpp"
+#include "lyra/hir/type.hpp"
+#include "lyra/hir/type_id.hpp"
 #include "lyra/hir/value_ref.hpp"
 
 namespace lyra::hir {
 
 namespace {
 
-// Whether evaluating `id` does nothing but read storage, every primary it
-// reaches accepted by `accepts`. A pattern it matches reads nothing, being
-// built of constants (LRM 12.6).
+// Whether `conversion` to `type` may meet a value the type cannot take. A
+// conversion of a stream of bits counts whatever its sizes: taking one that
+// always fits for one that may not only leaves the evaluation to the process.
+auto MayNotFit(
+    const CompilationUnit& unit, const base::Arena<Expr, ExprId>& exprs,
+    const ConversionExpr& conversion, TypeId type) -> bool {
+  switch (conversion.kind) {
+    case ConversionKind::kStreamingConcat:
+    case ConversionKind::kBitstreamCast:
+      return true;
+    // An array assigned to one of a fixed size holds as many elements as it
+    // (LRM 7.6), where text is cut or filled to the size (LRM 5.9).
+    case ConversionKind::kImplicit:
+    case ConversionKind::kPropagated:
+    case ConversionKind::kExplicit: {
+      const Type& from = unit.types.Get(exprs.Get(conversion.operand).type);
+      return unit.types.Get(type).Is<UnpackedArrayType>() &&
+             !from.Is<UnpackedArrayType>() &&
+             from.ContainerElementType().has_value();
+    }
+    case ConversionKind::kConstCast:
+    case ConversionKind::kCondition:
+      return false;
+  }
+  std::unreachable();
+}
+
+// Whether evaluating `expr`, its operands set aside, may fail as the design
+// runs.
+auto MayFail(
+    const CompilationUnit& unit, const base::Arena<Expr, ExprId>& exprs,
+    const Expr& expr) -> bool {
+  if (const auto* member = std::get_if<MemberAccessExpr>(&expr.data)) {
+    const Type& of = unit.types.Get(exprs.Get(member->base_value).type);
+    if (const auto* overlay = of.As<UnpackedUnionType>()) {
+      return unit.DefinitionOf(*overlay).tagged;
+    }
+    const auto* overlay = of.As<PackedUnionType>();
+    return overlay != nullptr && overlay->tagged;
+  }
+  const auto* conversion = std::get_if<ConversionExpr>(&expr.data);
+  return conversion != nullptr &&
+         MayNotFit(unit, exprs, *conversion, expr.type);
+}
+
+// Whether evaluating `id` does nothing but read storage or fail, every
+// expression it is made of accepted by `accepts`. A pattern it matches reads
+// nothing, being built of constants (LRM 12.6).
 auto ReadsOnly(
     const base::Arena<Expr, ExprId>& exprs, ExprId id, const auto& accepts)
     -> bool {
-  const ExprData& data = exprs.Get(id).data;
-  if (EffectOf(data) != EvaluationEffect::kNone) return false;
-  const auto* primary = std::get_if<PrimaryExpr>(&data);
-  if (primary != nullptr && !accepts(primary->data)) return false;
+  const Expr& expr = exprs.Get(id);
+  if (EffectOf(expr.data) != EvaluationEffect::kNone || !accepts(expr)) {
+    return false;
+  }
   bool only = true;
-  ForEachExprNamed(data, [&](ExprId named, OperandSlot) {
+  ForEachExprNamed(expr.data, [&](ExprId named, OperandSlot) {
     only = only && ReadsOnly(exprs, named, accepts);
   });
   return only;
@@ -60,15 +113,25 @@ auto IsDeclaredByABody(const Primary& primary) -> bool {
 
 }  // namespace
 
-auto ReadsStorageOnly(const base::Arena<Expr, ExprId>& exprs, ExprId id)
+auto ReadsStorageOnly(
+    const CompilationUnit& unit, const base::Arena<Expr, ExprId>& exprs,
+    ExprId id) -> bool {
+  return ReadsOnly(
+      exprs, id, [&](const Expr& expr) { return !MayFail(unit, exprs, expr); });
+}
+
+auto ReadsStorageOrFails(const base::Arena<Expr, ExprId>& exprs, ExprId id)
     -> bool {
-  return ReadsOnly(exprs, id, [](const Primary&) { return true; });
+  return ReadsOnly(exprs, id, [](const Expr&) { return true; });
 }
 
 auto ReadsElaboratedStorageOnly(
-    const base::Arena<Expr, ExprId>& exprs, ExprId id) -> bool {
-  return ReadsOnly(exprs, id, [](const Primary& primary) {
-    return !IsDeclaredByABody(primary);
+    const CompilationUnit& unit, const base::Arena<Expr, ExprId>& exprs,
+    ExprId id) -> bool {
+  return ReadsOnly(exprs, id, [&](const Expr& expr) {
+    const auto* primary = std::get_if<PrimaryExpr>(&expr.data);
+    return !MayFail(unit, exprs, expr) &&
+           (primary == nullptr || !IsDeclaredByABody(primary->data));
   });
 }
 

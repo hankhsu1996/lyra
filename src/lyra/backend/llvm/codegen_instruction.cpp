@@ -38,6 +38,7 @@
 #include "lyra/support/declared_member_storage.hpp"
 #include "lyra/support/float_width.hpp"
 #include "lyra/support/layout.hpp"
+#include "lyra/support/library_decl.hpp"
 #include "lyra/support/value_domain.hpp"
 #include "lyra/support/value_step.hpp"
 #include "lyra/value/integral.hpp"
@@ -1739,8 +1740,193 @@ auto CodeGenFunction::LowerCall(
           [&](const TypeAlignment& alignment) -> Lowered {
             return builder_.getInt64(
                 module_->Types().LayoutOf(alignment.type).layout.align);
+          },
+          [&](const WriteOpened& opened) {
+            return LowerWriteOpened(call, opened, destination);
+          },
+          [&](const WriteOfWhole&) -> Lowered {
+            auto write = LowerOperand(call.args.at(0));
+            if (!write) {
+              return std::unexpected(std::move(write.error()));
+            }
+            llvm::Value* const out = EnsureDestination(destination);
+            StoreDesignation(
+                *write,
+                builder_.CreateLoad(
+                    module_->Types().Ptr(),
+                    PointerAt(*write, runtime::OpenWriteLayoutOf().storage)),
+                out);
+            return out;
+          },
+          [&](const WriteOfPart& written) {
+            return LowerWriteOfPart(call, written, destination);
+          },
+          [&](const WriteLanded&) {
+            return LowerWriteLanded(call, destination);
           }},
       lowering_.CallFormOf(call, TypeOf(destination)));
+}
+
+auto CodeGenFunction::EmitWriteStep(
+    llvm::Value* consulted, llvm::function_ref<diag::Result<void>()> in_place,
+    llvm::function_ref<diag::Result<void>()> by_library) -> diag::Result<void> {
+  llvm::Function* const fn = builder_.GetInsertBlock()->getParent();
+  llvm::LLVMContext& context = builder_.getContext();
+  llvm::BasicBlock* const in_place_block =
+      llvm::BasicBlock::Create(context, "write_in_place", fn);
+  llvm::BasicBlock* const consulting =
+      llvm::BasicBlock::Create(context, "write_consulting", fn);
+  llvm::BasicBlock* const after =
+      invoke_dest_.has_value()
+          ? invoke_dest_->normal
+          : llvm::BasicBlock::Create(context, "write_goes_on", fn);
+  // Neither arm is stated likely: whether anything waits on a variable is the
+  // design's, and a call in an arm said to be rare is not inlined at a link
+  // that optimizes the library with the design.
+  builder_.CreateCondBr(
+      builder_.CreateIsNull(consulted), in_place_block, consulting);
+
+  builder_.SetInsertPoint(in_place_block);
+  if (auto made = in_place(); !made) {
+    return made;
+  }
+  builder_.CreateBr(after);
+
+  builder_.SetInsertPoint(consulting);
+  if (auto made = by_library(); !made) {
+    return made;
+  }
+  // A call that may depart went on from here itself.
+  if (invoke_dest_.has_value()) {
+    return {};
+  }
+  builder_.CreateBr(after);
+  builder_.SetInsertPoint(after);
+  return {};
+}
+
+auto CodeGenFunction::PointerAt(llvm::Value* object, std::uint64_t offset)
+    -> llvm::Value* {
+  return builder_.CreateConstInBoundsGEP1_64(
+      builder_.getInt8Ty(), object, offset);
+}
+
+auto CodeGenFunction::LoadConsulted(llvm::Value* write) -> llvm::Value* {
+  return builder_.CreateLoad(
+      module_->Types().Ptr(),
+      PointerAt(write, runtime::OpenWriteLayoutOf().consulting));
+}
+
+auto CodeGenFunction::LoadDesignated(llvm::Value* designation) -> Designated {
+  const runtime::DesignationLayout layout = runtime::DesignationLayoutOf();
+  llvm::Type* const ptr = module_->Types().Ptr();
+  llvm::Value* const write =
+      builder_.CreateLoad(ptr, PointerAt(designation, layout.write));
+  llvm::Value* const at =
+      builder_.CreateLoad(ptr, PointerAt(designation, layout.at));
+  return Designated{
+      .write = write, .at = at, .consulted = LoadConsulted(write)};
+}
+
+void CodeGenFunction::StoreDesignation(
+    llvm::Value* write, llvm::Value* at, llvm::Value* designation) {
+  const runtime::DesignationLayout layout = runtime::DesignationLayoutOf();
+  builder_.CreateStore(write, PointerAt(designation, layout.write));
+  builder_.CreateStore(at, PointerAt(designation, layout.at));
+}
+
+auto CodeGenFunction::LowerWriteOpened(
+    const lir::CallInstr& call, const WriteOpened& opened,
+    const DestinationRef& destination) -> diag::Result<llvm::Value*> {
+  auto variable = LowerOperand(call.args.at(0));
+  if (!variable) {
+    return std::unexpected(std::move(variable.error()));
+  }
+  llvm::PointerType* const ptr = module_->Types().Ptr();
+  llvm::Value* const out = EnsureDestination(destination);
+  const auto in_place = [&]() -> diag::Result<void> {
+    const runtime::OpenWriteLayout layout = runtime::OpenWriteLayoutOf();
+    builder_.CreateStore(
+        ContentsOf(opened.domain, support::LibraryDecl::kCell, *variable),
+        PointerAt(out, layout.storage));
+    builder_.CreateStore(
+        llvm::ConstantPointerNull::get(ptr), PointerAt(out, layout.consulting));
+    return {};
+  };
+  const auto by_library = [&]() -> diag::Result<void> {
+    return LowerOrdinaryCall(
+               call, PlaceRef{.address = out, .type = TypeOf(destination)})
+        .transform([](llvm::Value*) {});
+  };
+  llvm::Value* const observers = builder_.CreateLoad(
+      ptr, PointerAt(*variable, runtime::CellObserversOffset()));
+  return EmitWriteStep(observers, in_place, by_library).transform([&] {
+    return out;
+  });
+}
+
+auto CodeGenFunction::LowerWriteOfPart(
+    const lir::CallInstr& call, const WriteOfPart& written,
+    const DestinationRef& destination) -> diag::Result<llvm::Value*> {
+  auto designation = LowerOperand(call.args.at(0));
+  if (!designation) {
+    return std::unexpected(std::move(designation.error()));
+  }
+  llvm::Value* const out = EnsureDestination(destination);
+  const Designated within = LoadDesignated(*designation);
+  const auto lying_at = [&] {
+    return std::visit(
+        Overloaded{
+            [&](const WriteOfElement& element) -> diag::Result<llvm::Value*> {
+              const lir::Operand& position = call.args.at(1);
+              return LowerOperand(position).and_then([&](llvm::Value* value) {
+                return ArrayElementAddress(
+                    element.array, within.at,
+                    OperandRef{.value = value, .type = OperandType(position)},
+                    element.step);
+              });
+            },
+            [&](const WriteOfComponent& component)
+                -> diag::Result<llvm::Value*> {
+              return ComponentAddress(
+                  component.aggregate, within.at, component.index);
+            },
+            [&](const WriteOfTaggedMember&) -> diag::Result<llvm::Value*> {
+              return within.at;
+            }},
+        written.part);
+  };
+  const auto in_place = [&]() -> diag::Result<void> {
+    return lying_at().transform(
+        [&](llvm::Value* at) { StoreDesignation(within.write, at, out); });
+  };
+  const auto by_library = [&]() -> diag::Result<void> {
+    return LowerOrdinaryCall(
+               call, PlaceRef{.address = out, .type = TypeOf(destination)})
+        .transform([](llvm::Value*) {});
+  };
+  return EmitWriteStep(within.consulted, in_place, by_library).transform([&] {
+    return out;
+  });
+}
+
+auto CodeGenFunction::LowerWriteLanded(
+    const lir::CallInstr& call, const DestinationRef& destination)
+    -> diag::Result<llvm::Value*> {
+  auto designation = LowerOperand(call.args.at(0));
+  if (!designation) {
+    return std::unexpected(std::move(designation.error()));
+  }
+  // The library lands a write where its designation says, so only what it
+  // keeps from before the write is its own.
+  const Designated within = LoadDesignated(*designation);
+  auto landed = EmitWriteStep(
+      within.consulted, [] { return diag::Result<void>{}; },
+      [&] {
+        return LowerOrdinaryCall(call, destination).transform([](llvm::Value*) {
+        });
+      });
+  return landed.transform([&] { return within.at; });
 }
 
 auto CodeGenFunction::LowerOrdinaryCall(
@@ -1992,9 +2178,11 @@ auto CodeGenFunction::StoreBits(const lir::StoreInstr& store)
     return std::unexpected(std::move(written.error()));
   }
   const lir::TypeId written_type = OperandType(store.value);
-  // Bits of the value a write in progress designates are written by one call
-  // on the designation, which hears which bits moved: every part but the one
-  // written crosses in the span, and the one written as where the bits start.
+  // Bits of the value a write in progress designates are written where the
+  // value lies too, where the write has nothing to consult. Any other hears
+  // which bits moved, so they are written by one call on the designation:
+  // every part but the one written crosses in the span, and the one written as
+  // where the bits start.
   const lir::TypeId base_type = OperandType(place.base);
   if (const lir::Type& designated = module_->Unit().types.Get(base_type);
       designated.DereferencesToLanding()) {
@@ -2010,15 +2198,26 @@ auto CodeGenFunction::StoreBits(const lir::StoreInstr& store)
     }
     const LlvmFnAbi abi = AtMachineTypes(
         *module_, entry->abi, ReturnDirect{.type = module_->Types().Void()});
-    const std::array<llvm::Value*, 4> operands{
-        *designation, OuterBitRuns(std::span(*parts).first(parts->size() - 1)),
-        parts->back().start.value, *written};
-    auto args = module_->BuildCallArgs(builder_, abi, operands);
-    if (!args) {
-      return std::unexpected(std::move(args.error()));
-    }
-    return builder_.CreateCall(
-        module_->RuntimeFunction(entry->symbol, abi), *args);
+    const auto by_library = [&]() -> diag::Result<void> {
+      const std::array<llvm::Value*, 4> operands{
+          *designation,
+          OuterBitRuns(std::span(*parts).first(parts->size() - 1)),
+          parts->back().start.value, *written};
+      auto args = module_->BuildCallArgs(builder_, abi, operands);
+      if (!args) {
+        return std::unexpected(std::move(args.error()));
+      }
+      builder_.CreateCall(module_->RuntimeFunction(entry->symbol, abi), *args);
+      return {};
+    };
+    const Designated within = LoadDesignated(*designation);
+    const auto in_place = [&] {
+      return StoreBitsAt(
+          within.at, *designated.FindValueType(), *parts,
+          OperandRef{.value = *written, .type = written_type});
+    };
+    return EmitWriteStep(within.consulted, in_place, by_library)
+        .transform([]() -> llvm::Value* { return nullptr; });
   }
   // Anywhere else the bits are written where the value lies.
   auto address = ResolvePlaceAddress(holding, PlaceAccess::kWrite);
@@ -2030,24 +2229,31 @@ auto CodeGenFunction::StoreBits(const lir::StoreInstr& store)
           lowering_.PlaceValueCellDomain(holding, whole)) {
     at = ValueCellContents(*held, at);
   }
-  if (StoreBitsInPlace(
-          at, whole, *parts,
-          OperandRef{.value = *written, .type = written_type})) {
-    return nullptr;
+  return StoreBitsAt(
+             at, whole, *parts,
+             OperandRef{.value = *written, .type = written_type})
+      .transform([]() -> llvm::Value* { return nullptr; });
+}
+
+auto CodeGenFunction::StoreBitsAt(
+    llvm::Value* at, lir::TypeId whole, std::span<const BitsPartRef> parts,
+    const OperandRef& bits) -> diag::Result<void> {
+  if (StoreBitsInPlace(at, whole, parts, bits)) {
+    return {};
   }
   const EntryCall entry =
-      lowering_.BitsStoreCallOf(whole, parts->back().start.type, written_type);
+      lowering_.BitsStoreCallOf(whole, parts.back().start.type, bits.type);
   const LlvmFnAbi abi = AtMachineTypes(
       *module_, entry.abi, ReturnDirect{.type = module_->Types().Void()});
   const std::array<llvm::Value*, 4> operands{
-      at, OuterBitRuns(std::span(*parts).first(parts->size() - 1)),
-      parts->back().start.value, *written};
+      at, OuterBitRuns(parts.first(parts.size() - 1)), parts.back().start.value,
+      bits.value};
   auto args = module_->BuildCallArgs(builder_, abi, operands);
   if (!args) {
     return std::unexpected(std::move(args.error()));
   }
-  return builder_.CreateCall(
-      module_->RuntimeFunction(entry.symbol, abi), *args);
+  builder_.CreateCall(module_->RuntimeFunction(entry.symbol, abi), *args);
+  return {};
 }
 
 // Every call is a symbol invoked with arguments; the target kinds differ only

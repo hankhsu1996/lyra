@@ -43,10 +43,10 @@ auto BuildEventWaitStmt(
     Lowerer& lowerer, WalkFrame frame, mir::Builder block,
     const hir::EventControl& ec) -> diag::Result<mir::Stmt>;
 
-// Whether a change to what an event control watches can decide on its own that
-// it was an event, which it can where everything the control evaluates only
-// reads storage; otherwise the waiting process decides (LRM 4.5, 4.7).
-[[nodiscard]] auto ChangeDecides(
+// Whether a wait that settles its own failures may evaluate an event control
+// where what it watches changes, which it may where everything the control
+// evaluates only reads storage or fails (LRM 4.5, 4.7).
+[[nodiscard]] auto ReadsStorageOrFails(
     const base::Arena<hir::Expr, hir::ExprId>& exprs,
     const hir::EventControl& ec) -> bool;
 

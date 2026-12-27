@@ -12,6 +12,7 @@
 #include "lyra/base/id_range.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/hir/assertion.hpp"
+#include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/stmt.hpp"
@@ -771,9 +772,9 @@ struct ProceduralInstances {
 // The property `spec` of `body` laid out for an assertion running a statement
 // for the outcomes of `acting`, `instances` being absent of a static one.
 [[nodiscard]] auto LayOutAttempts(
-    const hir::ProceduralBody& body, const hir::PropertySpec& spec,
-    std::uint64_t acting, const std::optional<ProceduralInstances>& instances)
-    -> AttemptsLayout;
+    const hir::CompilationUnit& unit, const hir::ProceduralBody& body,
+    const hir::PropertySpec& spec, std::uint64_t acting,
+    const std::optional<ProceduralInstances>& instances) -> AttemptsLayout;
 
 // Whether nothing `sequence` is made of waits for a later tick, so that every
 // match of it ends at the tick it begins at.

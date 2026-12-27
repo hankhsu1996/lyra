@@ -53,8 +53,9 @@ using conformance::framework::RunChildProcess;
 // together and one discarding as many values of that size. So is a value built
 // from parts: a structure, an array of each length and of many small elements,
 // a tagged union, each held by a variable, a property, a parameter, a
-// container, an answer, a deferred update and a deferred assertion. And so is
-// a tagged union whose tag alone is read, by a pattern or by a constraint.
+// container, an answer, a deferred update of the whole and of each part, and a
+// deferred assertion. And so is a tagged union whose tag alone is read, by a
+// pattern or by a constraint.
 constexpr int kManyParts = 200;
 constexpr int kManyLocals = 600;
 constexpr int kLocalsAFrameKeeps = 16;
@@ -211,7 +212,7 @@ module Built;
     count = 3;
   endtask
 
-  pair_t given_back, now, later, reported;
+  pair_t given_back, now, later, reported, in_parts;
   int count, reports;
   function automatic void report(pair_t pair);
     if (pair.head == 4 && is_part(pair.body, 5)) reports++;
@@ -231,9 +232,13 @@ module Built;
     later <= #1 '{3, part(4)};
     reported = '{4, part(5)};
     assert final (0) else report(reported);
+    in_parts.head <= reported.head;
+    in_parts.body <= reported.body;
     #2;
     if (!is_part(now.body, 2) || !is_part(later.body, 4))
       $fatal(1, "the deferred updates built from parts");
+    if (in_parts.head != 4 || !is_part(in_parts.body, 5))
+      $fatal(1, "the deferred updates of each part");
     if (reports != 1) $fatal(1, "the deferred assertion's captures");
   end
 endmodule
