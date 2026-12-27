@@ -21,6 +21,7 @@
 #include "lyra/backend/llvm/codegen_function.hpp"
 #include "lyra/backend/llvm/codegen_module.hpp"
 #include "lyra/backend/llvm/codegen_types.hpp"
+#include "lyra/backend/llvm/emit_block.hpp"
 #include "lyra/backend/llvm/integral_planes.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
 #include "lyra/backend/llvm/runtime_entry.hpp"
@@ -711,19 +712,19 @@ auto CodeGenFunction::ArrayElementAddress(
       llvm::BasicBlock::Create(context, "element_reached", fn);
   builder_.CreateCondBr(names_one, there, nowhere);
 
-  builder_.SetInsertPoint(there);
+  EmitBlock(builder_, there);
   llvm::Value* const lying =
       lying_at(builder_.CreateZExtOrTrunc(named.value, word));
   builder_.CreateBr(joined);
 
-  builder_.SetInsertPoint(nowhere);
+  EmitBlock(builder_, nowhere);
   auto answered = CallNoElement(step.no_element);
   if (!answered) {
     return std::unexpected(std::move(answered.error()));
   }
   builder_.CreateBr(joined);
 
-  builder_.SetInsertPoint(joined);
+  EmitBlock(builder_, joined);
   llvm::PHINode* const reached = builder_.CreatePHI(ptr, 2);
   reached->addIncoming(lying, there);
   reached->addIncoming(*answered, nowhere);
@@ -1400,7 +1401,7 @@ auto CodeGenFunction::LandingPadFor(lir::BlockId target) -> llvm::BasicBlock* {
   llvm::BasicBlock*& pad = landing_pads_[target.value];
   if (pad == nullptr) {
     pad = MakeLandingPad(ends_in_taking_[target.value], [&] {
-      builder_.CreateBr(blocks_[target.value]);
+      builder_.CreateBr(BlockFor(target));
     });
   }
   return pad;
@@ -1481,7 +1482,7 @@ auto CodeGenFunction::ExceptionSlot() -> llvm::Value* {
   // states its start as every slot of one does, or the split asks of every
   // pair of the landings writing it whether a suspension lies between them.
   if (IsCoroutine()) {
-    llvm::BasicBlock* const body = blocks_.front();
+    llvm::BasicBlock* const body = BlockFor(lir::kStartBlock);
     llvm::IRBuilder<> at(body, body->getFirstInsertionPt());
     at.CreateLifetimeStart(exception_slot_);
   }
@@ -1515,17 +1516,17 @@ auto CodeGenFunction::LowerReceiveDepartureInto(
   llvm::BasicBlock* const declined =
       MakeLandingPad(ends_in_taking_[taken.otherwise.value], [&] {
         EndCatch();
-        builder_.CreateBr(blocks_[taken.otherwise.value]);
+        builder_.CreateBr(BlockFor(taken.otherwise));
       });
   auto answered = LowerInvoke(
       lir::ReceiveDepartureCall(), *destination, received, declined);
   if (!answered) {
     return std::unexpected(std::move(answered.error()));
   }
-  builder_.SetInsertPoint(received);
+  EmitBlock(builder_, received);
   EndCatch();
   StoreInto(*destination, *answered, builder_);
-  builder_.CreateBr(blocks_[taken.then.value]);
+  builder_.CreateBr(BlockFor(taken.then));
   return {};
 }
 
@@ -1786,13 +1787,13 @@ auto CodeGenFunction::EmitWriteStep(
   builder_.CreateCondBr(
       builder_.CreateIsNull(consulted), in_place_block, consulting);
 
-  builder_.SetInsertPoint(in_place_block);
+  EmitBlock(builder_, in_place_block);
   if (auto made = in_place(); !made) {
     return made;
   }
   builder_.CreateBr(after);
 
-  builder_.SetInsertPoint(consulting);
+  EmitBlock(builder_, consulting);
   if (auto made = by_library(); !made) {
     return made;
   }
@@ -1801,7 +1802,7 @@ auto CodeGenFunction::EmitWriteStep(
     return {};
   }
   builder_.CreateBr(after);
-  builder_.SetInsertPoint(after);
+  EmitBlock(builder_, after);
   return {};
 }
 

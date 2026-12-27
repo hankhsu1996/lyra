@@ -474,6 +474,16 @@ The structured nesting MIR carried is gone; the CFG is the only control structur
 flattening is the core of MIR-to-LIR -- a backend that targets a structured language (the C++
 backend) never performs it, so it is work LIR introduces from scratch.
 
+A block's id says which block it is and never where it runs: a merge block is made before what the
+arms hold, so its id comes before theirs. Whoever needs what runs first to come first walks a body
+in reverse postorder, as rustc's code generation walks its MIR, and meets no block nothing reaches.
+The code handed to LLVM stands in that order, and the blocks one instruction is emitted as stand
+where the instruction does, as clang places a block where emission reaches it, so a branch goes back
+only where the body loops. Some of LLVM's passes, jump threading among them, go over a function in
+the order its blocks stand and over it again while anything changed, so code standing against the
+order it runs in costs such a pass one more sweep per step control takes, and the time to compile a
+body would follow the square of its length.
+
 A callable's locals are its arguments, the receiver `self` leading them, then its return place where
 it answers something, the automatic variables its body declares, and the temporaries the lowering
 introduces. They are one pool, the arguments its first in signature order, as rustc's `Body` lays

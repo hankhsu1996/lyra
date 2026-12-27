@@ -11,7 +11,8 @@
 // @each-adds: mir.types 6, lir.types 5,
 // @each-adds: mir.statements 49
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
-// @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
+// @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked,
+// @each-adds: llvm.backward branches 1 along llvm
 module Top #(parameter int N = 4);
   logic clk;
   logic [[a{i}|, ]];

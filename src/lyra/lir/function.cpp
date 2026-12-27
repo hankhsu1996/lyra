@@ -1,5 +1,6 @@
 #include "lyra/lir/function.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -12,6 +13,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/base/work_counter.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
@@ -136,6 +138,47 @@ auto SuccessorsOf(const TerminatorData& terminator) -> std::vector<BlockId> {
             return {taken.then, taken.otherwise};
           }},
       terminator);
+}
+
+auto ReversePostorder(const Function& fn) -> std::vector<BlockId> {
+  // A block is finished once everything it goes on to is, so the order they
+  // finish in is the reverse of the one asked for. The visits under way are
+  // kept here rather than on the stack, which a body's length would outgrow.
+  struct Visit {
+    BlockId block;
+    std::vector<BlockId> yet_to_visit;
+  };
+  std::vector<bool> reached(fn.blocks.size(), false);
+  std::vector<Visit> visit_stack;
+  const auto visit = [&](BlockId block) {
+    if (reached[block.value]) {
+      return;
+    }
+    reached[block.value] = true;
+    base::kEntriesWalked.Add(1);
+    visit_stack.push_back(
+        Visit{
+            .block = block,
+            .yet_to_visit =
+                SuccessorsOf(fn.blocks.Get(block).terminator.data)});
+  };
+
+  std::vector<BlockId> finished;
+  finished.reserve(fn.blocks.size());
+  visit(kStartBlock);
+  while (!visit_stack.empty()) {
+    std::vector<BlockId>& yet_to_visit = visit_stack.back().yet_to_visit;
+    if (yet_to_visit.empty()) {
+      finished.push_back(visit_stack.back().block);
+      visit_stack.pop_back();
+      continue;
+    }
+    const BlockId next = yet_to_visit.back();
+    yet_to_visit.pop_back();
+    visit(next);
+  }
+  std::ranges::reverse(finished);
+  return finished;
 }
 
 auto CallReturns(const CallTarget& target) -> bool {

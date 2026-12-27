@@ -875,6 +875,17 @@ struct Function {
   }
 };
 
+// The block a body is entered at, as rustc's `START_BLOCK`.
+inline constexpr BlockId kStartBlock{0};
+
+// The blocks `fn` can reach, each after every block that goes on to it save
+// where a loop goes back, as rustc's `traversal::reverse_postorder`. A block's
+// id says only which block it is: one made later may run earlier, so whoever
+// needs what runs first to come first walks this. Where that leaves a choice, a
+// block's first successor is taken ahead of its later ones, so what only
+// unwinding reaches stands after what a call returns to.
+[[nodiscard]] auto ReversePostorder(const Function& fn) -> std::vector<BlockId>;
+
 // The type of an operand: the type of the value a use names, or the `type` a
 // constant or a reference states.
 auto OperandType(const Function& fn, const Operand& operand) -> TypeId;
