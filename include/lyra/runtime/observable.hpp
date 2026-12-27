@@ -144,7 +144,8 @@ class Observable {
   // and who is told -- the one that reads less comes first: a value
   // `kComparedInPlace` says lies in the place is compared before the record of
   // its observers is read, so an equal write reads the place alone; any other
-  // is compared only once someone would be told.
+  // is compared only once someone would be told, which something sampling the
+  // place is not.
   template <
       bool kComparedInPlace, class AlreadyHeld, class Overwrite, class Changes,
       class ReplaceAndTell>
@@ -152,7 +153,8 @@ class Observable {
       AlreadyHeld already_held, Overwrite overwrite, Changes changes,
       ReplaceAndTell replace_and_tell) {
     if constexpr (!kComparedInPlace) {
-      if (!HasEnrolled() && !Sampled() && !HasUsersToTell()) {
+      if (!HasEnrolled() && !HasUsersToTell()) {
+        BeforeModifyPreponed(PartPath{});
         overwrite();
         return;
       }
@@ -239,10 +241,10 @@ class Observable {
       bool accumulated);
 
   // Whether a change of the whole place reaches every wait it has whatever the
-  // change was -- none is enrolled at a part of it or on an edge -- and the
-  // place keeps no originals, so a write telling them keeps nothing. Asked only
-  // of a place with a record, so it is defined in this class's own source file
-  // rather than compiled again by every unit whose writes reach it.
+  // change was: none is enrolled at a part of it or on an edge, and none is
+  // told by an interval's net change instead. Asked only of a place with a
+  // record, so it is defined in this class's own source file rather than
+  // compiled again by every unit whose writes reach it.
   [[nodiscard]] auto EveryWaitReadsTheWhole() const noexcept -> bool;
   // Tells the waits of such a place that the whole of it changed.
   void WakeEveryWait(RuntimeEffects& effects);
@@ -255,8 +257,9 @@ class Observable {
 
   // Whether a modification of the place keeps the original of what it
   // modifies: a per-interval observer has enrolled on it, or something samples
-  // it, either of which it goes on answering for the place's life. Written here
-  // because every watched write asks it as it opens.
+  // it, either of which it goes on answering for the place's life. It says
+  // nothing of whether anyone waits for the place to change. Written here
+  // because every write with something to consult asks it as it opens.
   [[nodiscard]] auto KeepsOriginals() const noexcept -> bool {
     return observers_.InARecord() &&
            (observers_.Record().accumulator != nullptr ||
@@ -300,8 +303,9 @@ class Observable {
       -> bool;
 
   // The same of a modification no interval accumulates -- a net moving what
-  // it shows, which tells its waits as it lands -- which matters only where
-  // something samples the place or uses it.
+  // it shows, or a write of a place none of whose waits is told per interval,
+  // which tells its waits as it lands -- which matters only where something
+  // samples the place or uses it.
   void BeforeModifyPreponed(const PartPath& at) {
     BeforeActedOn();
     if (Sampled()) {
@@ -330,12 +334,11 @@ class Observable {
   void AnswerPreponed(const void* preponed, SimTime now);
 
   // Where the value the part lying at `live` held in the Preponed region of
-  // the time slot `now` lies (LRM 16.5.1, 4.4.2.1): `live` where nothing has
+  // the current time slot lies (LRM 16.5.1, 4.4.2.1): `live` where nothing has
   // modified the place in this slot, and the same part of what the place held
   // then otherwise, which every read of the part in the slot finds. Asked only
   // of a place something armed.
-  [[nodiscard]] auto Preponed(const void* live, SimTime now) const -> const
-      void*;
+  [[nodiscard]] auto Preponed(const void* live) -> const void*;
 
   // Visits every wait enrolled on this place and on any part of it, with the
   // part it is enrolled at. `visit` neither enrols a wait here nor takes one
@@ -427,6 +430,13 @@ class Observable {
   // asks before it compares, so a write giving a place the value it holds
   // reads the place alone. It is never cleared: whether one overrides a write
   // now is the takeovers' own to answer.
+  //
+  // The third says the place shows what it held in the Preponed region of the
+  // current time slot, so a sampled read (LRM 16.5.1) reads the place alone.
+  // Only a place something samples has it. It is cleared before a modification
+  // and set again by the first sampled read of a later slot, so nothing is done
+  // to a place as a slot ends, and a clear one says only that the read asks
+  // which slot the kept copy answers for.
   class Observers {
    public:
     using ReachedAloneList = IntrusiveHList<WaitMembership>;
@@ -449,6 +459,11 @@ class Observable {
         -> bool {
       return (std::bit_cast<std::uintptr_t>(word_) & kTakenOverMark) != 0;
     }
+    [[nodiscard]] auto ShowsPreponed() const noexcept -> bool {
+      return (std::bit_cast<std::uintptr_t>(word_) & kShowsPreponedMark) != 0;
+    }
+    // Asked only where they are in a record they stay in.
+    void SetShowsPreponed(bool shows);
 
     // Asked only where they are in a record.
     [[nodiscard, gnu::always_inline]] auto Record() const noexcept
@@ -482,7 +497,9 @@ class Observable {
    private:
     static constexpr std::uintptr_t kRecordMark = 1;
     static constexpr std::uintptr_t kTakenOverMark = 2;
-    static constexpr std::uintptr_t kMarks = kRecordMark | kTakenOverMark;
+    static constexpr std::uintptr_t kShowsPreponedMark = 4;
+    static constexpr std::uintptr_t kMarks =
+        kRecordMark | kTakenOverMark | kShowsPreponedMark;
 
     using Word = std::array<std::byte, sizeof(std::uintptr_t)>;
     static_assert(sizeof(ReachedAloneList) == sizeof(Word));
@@ -518,6 +535,10 @@ class Observable {
   [[nodiscard]] auto KeepOriginals(const PartPath& at, CopyOriginal copy)
       -> bool;
   void KeepPreponed(const PartPath& at);
+  // The place no longer shows its value of the Preponed region itself, a
+  // modification being about to be made or an answer handed to it. Answers with
+  // what keeps that value, none where nothing samples the place.
+  [[nodiscard]] auto StopShowingPreponed() -> PreponedSnapshot*;
 
   // The region set everything reached alone runs in, design code's (LRM
   // 24.3.1), whose Active region's queue a change places it all into.

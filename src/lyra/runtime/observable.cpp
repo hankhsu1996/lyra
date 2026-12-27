@@ -315,6 +315,12 @@ void Observable::Observers::KeepTakeovers(
       std::bit_cast<std::uintptr_t>(word_) | kTakenOverMark);
 }
 
+void Observable::Observers::SetShowsPreponed(bool shows) {
+  const auto word = std::bit_cast<std::uintptr_t>(word_);
+  word_ = std::bit_cast<Word>(
+      shows ? word | kShowsPreponedMark : word & ~kShowsPreponedMark);
+}
+
 void Observable::Observers::PutIn(RecordAside record) {
   record->reached_alone.Append(OnlyReachedAlone());
   std::destroy_at(&OnlyReachedAlone());
@@ -503,9 +509,10 @@ void Observable::TellChange(
 }
 
 auto Observable::EveryWaitReadsTheWhole() const noexcept -> bool {
-  const Node& root = observers_.Record().root;
+  const ObserverRecord& record = observers_.Record();
+  const Node& root = record.root;
   return root.children == nullptr && root.runs == nullptr &&
-         !root.whole.WaitsForAnEdge() && !KeepsOriginals();
+         !root.whole.WaitsForAnEdge() && record.accumulator == nullptr;
 }
 
 void Observable::WakeEveryWait(RuntimeEffects& effects) {
@@ -716,13 +723,21 @@ void Observable::TellUsers() {
   used.TellUsers();
 }
 
+auto Observable::StopShowingPreponed() -> PreponedSnapshot* {
+  PreponedSnapshot* const preponed = observers_.Record().preponed.get();
+  if (preponed != nullptr) {
+    observers_.SetShowsPreponed(false);
+  }
+  return preponed;
+}
+
 auto Observable::KeepOriginals(const PartPath& at, CopyOriginal copy) -> bool {
   RuntimeEffects& effects = current_runtime();
-  const ObserverRecord& record = observers_.Record();
-  if (PreponedSnapshot* const preponed = record.preponed.get()) {
+  if (PreponedSnapshot* const preponed = StopShowingPreponed()) {
     preponed->BeforeModify(at, effects.Now());
   }
-  IntervalAccumulator* const accumulator = record.accumulator.get();
+  IntervalAccumulator* const accumulator =
+      observers_.Record().accumulator.get();
   if (accumulator == nullptr) {
     return false;
   }
@@ -732,7 +747,7 @@ auto Observable::KeepOriginals(const PartPath& at, CopyOriginal copy) -> bool {
 }
 
 void Observable::KeepPreponed(const PartPath& at) {
-  observers_.Record().preponed->BeforeModify(at, current_runtime().Now());
+  StopShowingPreponed()->BeforeModify(at, current_runtime().Now());
 }
 
 auto Observable::BeforeModifyBits(
@@ -742,11 +757,11 @@ auto Observable::BeforeModifyBits(
     return false;
   }
   RuntimeEffects& effects = current_runtime();
-  const ObserverRecord& record = observers_.Record();
-  if (PreponedSnapshot* const preponed = record.preponed.get()) {
+  if (PreponedSnapshot* const preponed = StopShowingPreponed()) {
     preponed->BeforeModifyBits(at, bits, effects.Now());
   }
-  IntervalAccumulator* const accumulator = record.accumulator.get();
+  IntervalAccumulator* const accumulator =
+      observers_.Record().accumulator.get();
   if (accumulator == nullptr) {
     return false;
   }
@@ -762,6 +777,7 @@ void Observable::ArmSampling(const value::ValueType& type, const void* live) {
   }
   record.preponed =
       std::make_unique<PreponedSnapshot>(type, live, std::nullopt);
+  observers_.SetShowsPreponed(true);
 }
 
 void Observable::ArmSampling(
@@ -779,7 +795,7 @@ void Observable::ArmSampling(
 }
 
 void Observable::AnswerPreponed(const void* preponed, SimTime now) {
-  observers_.Record().preponed->Answer(preponed, now);
+  StopShowingPreponed()->Answer(preponed, now);
 }
 
 namespace {
@@ -804,11 +820,17 @@ namespace {
 
 }  // namespace
 
-auto Observable::Preponed(const void* live, SimTime now) const -> const void* {
-  if (Sampled()) [[likely]] {
-    return observers_.Record().preponed->Preponed(live, now);
+auto Observable::Preponed(const void* live) -> const void* {
+  if (observers_.ShowsPreponed()) [[likely]] {
+    return live;
   }
-  return PreponedBeforeArming(live);
+  if (!Sampled()) [[unlikely]] {
+    return PreponedBeforeArming(live);
+  }
+  const PreponedSnapshot& kept = *observers_.Record().preponed;
+  const SimTime now = current_runtime().Now();
+  observers_.SetShowsPreponed(!kept.AnswersFor(now));
+  return kept.Preponed(live, now);
 }
 
 void Observable::ForEachEnrolled(

@@ -381,18 +381,19 @@ store: it keeps nothing and tells nothing, as a borrow guard whose flag says no 
 test and a store (Rust's `RefCell::borrow_mut`), and as LLVM tests `HasValueHandle` before it tells
 any handle of a value. The low bits of the word say what the rest of it is, as Rust's `Once` and
 `RwLock` keep their state in the low bits of the pointer to their waiters: the head of the list
-above, or a record of everything attached, and whether a takeover was ever begun, which a write asks
-before it compares. That bit is set once and never cleared, since whether one overrides a write now
-is the takeovers' own to answer, in one place. Where something is attached, who exactly is told may
-lie elsewhere, and most writes of a large design give a variable the value it already holds, so what
-reads less comes first: a value that lies in the variable at a bounded size is compared, and an
-equal write ends having read the variable alone; a value held as words of a run-time width, or laid
-out by its type, whose compare costs its size, is compared only once someone is known to be told. A
-write of a part asks what observes the variable as it opens, since what a sampled read or a
-per-interval observer is answered from has to be kept before the part is modified. The test stands
-where the write is made, so each target has the library's answer to it written there rather than
-called: the C++ backend by the library's own templates, the execution backend by the library's
-entries, which an optimized build with the library's bodies in reach inlines.
+above, or a record of everything attached; whether a takeover was ever begun, which a write asks
+before it compares; and whether the place shows its own sampled value (`assertions.md`), which a
+sampled read asks. The takeover's bit is set once and never cleared, since whether one overrides a
+write now is the takeovers' own to answer, in one place. Where something is attached, who exactly is
+told may lie elsewhere, and most writes of a large design give a variable the value it already
+holds, so what reads less comes first: a value that lies in the variable at a bounded size is
+compared, and an equal write ends having read the variable alone; a value held as words of a
+run-time width, or laid out by its type, whose compare costs its size, is compared only once someone
+is known to be told. A write of a part asks what observes the variable as it opens, since what a
+sampled read or a per-interval observer is answered from has to be kept before the part is modified.
+The test stands where the write is made, so each target has the library's answer to it written there
+rather than called: the C++ backend by the library's own templates, the execution backend by the
+library's entries, which an optimized build with the library's bodies in reach inlines.
 
 The update stands first in the list, as it runs first, so the walk places it ahead in the queue,
 then links the reactions it wakes onto the back one after another and closes the queue once, at its

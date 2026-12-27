@@ -25,10 +25,15 @@ namespace lyra::runtime {
 // into the image before recording its own. A part no slot modified since then
 // holds the same in both, so copying more than was written changes nothing: a
 // path standing for more storage than it names, a part holding another, and a
-// part recorded twice each cost a copy and nothing else. The records of one
-// part are merged into one whenever the record fills, as a write barrier's
-// store buffer is, so it holds a bounded multiple of the parts a slot
-// modifies however many writes reach them.
+// part recorded twice each cost a copy and nothing else.
+//
+// What is recorded is runs of positions, the bits of a packed value or the
+// elements or members of any other: a modification of positions that meet the
+// run recorded last extends it, and the runs of one value that meet are joined
+// whenever the record fills. So a pass writing each element of an array records
+// one run, a pass writing part of each element records a run for each, and the
+// record holds a bounded multiple of the runs a slot modifies however many
+// writes reach them.
 class PreponedSnapshot {
  public:
   // The image of the value of `type` lying at `live`, copied from it now,
@@ -43,9 +48,9 @@ class PreponedSnapshot {
   // Asked by every modification of the part at `at`, immediately before it
   // changes the part, in the slot `now`.
   void BeforeModify(const PartPath& at, SimTime now);
-  // The same of the bits `bits` of the integral value at `at`, held as 64-bit
-  // words: only the words they lie in are copied, so a write of a few bits of
-  // a wide value costs those few.
+  // The same of the bits `bits` of the integral value at `at`: of one held as
+  // 64-bit words only the words they lie in are copied, so a write of a few
+  // bits of a wide value costs those few.
   void BeforeModifyBits(
       const PartPath& at, value::BitPositions bits, SimTime now);
 
@@ -58,11 +63,17 @@ class PreponedSnapshot {
     return value::OffsetWithin(live_, size_, live).has_value();
   }
 
+  // Whether the image is what the place held in the Preponed region of the slot
+  // `now`; where it is not, the place holds that itself.
+  [[nodiscard]] auto AnswersFor(SimTime now) const -> bool {
+    return held_for_ == now;
+  }
+
   // Where what the part lying at `live`, within the place, held in the
   // Preponed region of the slot `now` lies.
   [[nodiscard]] auto Preponed(const void* live, SimTime now) const -> const
       void* {
-    if (held_for_ != now) {
+    if (!AnswersFor(now)) {
       return live;
     }
     const std::optional<std::size_t> offset =
@@ -74,21 +85,12 @@ class PreponedSnapshot {
   }
 
  private:
-  // One part a modification recorded, and the words of it, where the part is
-  // an integral value and the modification wrote no more than those.
-  struct ModifiedPart {
-    PartPath at{};
-    std::optional<value::WordRun> words;
-
-    auto operator==(const ModifiedPart&) const -> bool = default;
-  };
-
   // Brings the image up to the slot `now`, where it answers for an earlier
   // one: copies into it what the modifications since its last copy changed.
   void Refresh(SimTime now);
-  void Record(const ModifiedPart& part);
-  void MergeRecordsOfEachPart();
-  void CopyIntoImage(const ModifiedPart& part);
+  void Record(const VariablePart& part);
+  void JoinRunsThatMeet();
+  void CopyIntoImage(const VariablePart& part);
   // A sampled read reaches only storage the place lays out itself, since an
   // element an array keeps elsewhere is named only where a sampled read
   // answers its current value (LRM 16.5.1).
@@ -102,7 +104,7 @@ class PreponedSnapshot {
   // Whether every part counts as modified since the image was last copied,
   // which then copies the whole.
   bool whole_ = true;
-  std::vector<ModifiedPart> modified_;
+  std::vector<VariablePart> modified_;
 };
 
 }  // namespace lyra::runtime

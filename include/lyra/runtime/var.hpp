@@ -131,11 +131,12 @@ void KeepAfter(Change& change, const T& storage) {
 // costs does not scale with the size of the whole value.
 //
 // `Watched` is whether anything reads the answer. An observable cell no wait is
-// enrolled on has no one to tell (LRM 4.3), so the write keeps nothing from
-// before it. A driver of a net that resolves always has its net, which
-// resolves again only where the driver's own contribution moved (LRM 6.5); the
-// one driver deciding a net has the waits enrolled on that net, as a variable
-// has its own.
+// enrolled on has no one to tell (LRM 4.3), so the write finds out nothing of
+// what it changed; whether the owner keeps what it held is another question,
+// which `WrittenPart` answers. A driver of a net that resolves always has its
+// net, which resolves again only where the driver's own contribution moved (LRM
+// 6.5); the one driver deciding a net has the waits enrolled on that net, as a
+// variable has its own.
 //
 // `AfterModify` tells the owner the write changed it: which part of the
 // owner's storage the write reached, what can be said about which bits of that
@@ -148,10 +149,10 @@ void KeepAfter(Change& change, const T& storage) {
 //
 // `WrittenPart` is where each modification the write makes is announced,
 // immediately before it: the variable `MutationStorage` is a part of, at the
-// path of that part, which keeps the part's original for the open interval and
-// answers whether the interval accumulated the modification. A net's driver
-// announces nowhere: a net is resolved by the scheduler, never modified by an
-// interval (LRM 10.3, 10.4).
+// path of that part, which keeps what the part held, for the open interval or
+// for a sampled read, and answers whether the interval accumulated the
+// modification. A net's driver announces nowhere: a net is resolved by the
+// scheduler, never modified by an interval (LRM 10.3, 10.4).
 //
 // Each sink claims the contract with a `static_assert(MutationSink<...>)`
 // beside its own definition, the way a value type claims its `lyra::value`
@@ -179,11 +180,11 @@ concept MutationSink = requires(
 //
 // `BeginPartialWrite` has whoever uses the owner told that it is about to
 // change, and answers whether the write then has nothing to do but store:
-// nothing reads what it did and nothing holds its writes aside. It is the one
-// thing every such write asks, so for an owner nobody was ever told of it is
-// answered from what the owner holds without a call; a write it answers yes to
-// keeps nothing, tells nothing and asks nothing else, and costs the steps to
-// its part and the store.
+// nothing reads what it did, the owner keeps nothing of what it held, and
+// nothing holds its writes aside. It is the one thing every such write asks, so
+// for an owner nobody was ever told of it is answered from what the owner holds
+// without a call; a write it answers yes to keeps nothing, tells nothing and
+// asks nothing else, and costs the steps to its part and the store.
 //
 // A sink that holds the storage it names -- a view of the contents a wrapper
 // of a type the library is handed lends -- is made only once its opener has
@@ -376,10 +377,9 @@ class VariableCell : public Observable {
   // A write of part of the variable, asked only where one overrides it.
   void WritePart(OwnedCall write);
   // Whether a write into the variable has anyone to tell what it did, a wait
-  // enrolled here (LRM 4.3), or a sampled value to keep (LRM 16.5.1). A write
-  // a procedural continuous assignment overrides lands aside, and the variable
-  // tells what changed once it is handed what the write left (LRM 10.6), so
-  // the write has nothing to tell.
+  // enrolled here (LRM 4.3). A write a procedural continuous assignment
+  // overrides lands aside, and the variable tells what changed once it is
+  // handed what the write left (LRM 10.6), so the write has nothing to tell.
   [[nodiscard]] auto Watched() const -> bool;
   // Where a wait on the variable enrols: here, where every write to it is
   // told (LRM 9.4.2).
@@ -652,9 +652,9 @@ class Cell : public VariableCell {
   // sampled value is the value its declaration assigns, which the declaration
   // writes without a modification keeping anything, so a cell armed before or
   // after it answers that value at time zero. Asked only of an armed cell.
-  [[nodiscard]] auto SampledAt(base::SourceLocation at) const -> const void* {
+  [[nodiscard]] auto SampledAt(base::SourceLocation at) -> const void* {
     const base::SourceLocationScope bound(at);
-    return this->Preponed(WhereHeld(storage_), current_runtime().Now());
+    return this->Preponed(WhereHeld(storage_));
   }
 
   // Tells whoever waits on the part of the cell at `reached`, on what that part
@@ -750,6 +750,7 @@ class Cell : public VariableCell {
       return;
     }
     if (this->EveryWaitReadsTheWhole()) {
+      this->BeforeModifyPreponed(PartPath{});
       if (OverwriteHeld(storage_, overwrite)) {
         this->WakeEveryWait(current_runtime());
       }
@@ -766,10 +767,10 @@ class Cell : public VariableCell {
     ReplaceAndTell(overwrite);
   }
 
-  // The same where a wait is told what changed -- one reads only some of the
-  // value, or watches a part inside it, or is told per interval -- or the
-  // value the store replaces is kept. Kept apart from the store every other
-  // wait hears, which then holds nothing of what working out a change needs.
+  // The same where a wait is told what changed: one reads only some of the
+  // value, or watches a part inside it, or is told per interval. Kept apart
+  // from the store every other wait hears, which then holds nothing of what
+  // working out a change needs.
   template <class Overwrite>
   [[gnu::noinline]] void StoreToldWhatChanged(Overwrite overwrite) {
     const bool accumulated = this->BeforeModify(
@@ -1334,7 +1335,7 @@ struct WrittenPart {
   GcObject* object = nullptr;
 
   // Whether a modification keeps an original of what it modifies. Asked by
-  // every watched write as it opens.
+  // every write with something to consult as it opens.
   [[nodiscard]] auto KeepsOriginals() const -> bool {
     return (place != nullptr && place->KeepsOriginals()) || object != nullptr;
   }
@@ -1408,11 +1409,11 @@ class LeasedReference {
 
 // What a write of a whole value through `lent` does where what holds the
 // storage has anything to consult: one the variable overrides is handed to it
-// as `overridden` hands it, one nobody waits on is written as `assign` writes
-// it, and one that leaves the bits as `identical` finds them is no change.
-// Otherwise `announce` announces the modification, answering whether the open
-// interval accumulated it, and `replace` writes it, handing the change to the
-// function it is given, which tells whoever waits through `lent`. A value
+// as `overridden` hands it, and one that leaves the bits as `identical` finds
+// them is no change. Otherwise `announce` announces the modification, answering
+// whether the open interval accumulated it. One nobody waits on is then written
+// as `assign` writes it, and `replace` writes any other, handing the change to
+// the function it is given, which tells whoever waits through `lent`. A value
 // `kComparedInPlace` says lies where it is held is compared before whoever
 // waits is looked up, as a write of the variable by name compares it. Whoever
 // uses the storage is told before it changes, and where the value is compared
@@ -1433,16 +1434,17 @@ template <
     }
   }
   lent.BeforeActedOn();
-  if (!lent.Watched()) {
-    assign();
-    return;
-  }
+  const bool watched = lent.Watched();
   if constexpr (!kComparedInPlace) {
-    if (identical()) {
+    if (watched && identical()) {
       return;
     }
   }
   const bool accumulated = announce();
+  if (!watched) {
+    assign();
+    return;
+  }
   replace([&](const Change& change) {
     lent.AfterModify(PartPath{}, change, accumulated);
   });
@@ -2035,13 +2037,13 @@ class WriteBracket {
   }
 
   // Announces that the part `further` leads to from the part the steps so far
-  // reached, which `copy` copies, is about to be modified, so the open
-  // interval keeps its original where a per-interval observer watches
-  // the place (LRM 9.2.2.2). Only a write whose steps are still followed
-  // announces anything: one a step settled has modified only what that step
-  // announced, or lands where no read reaches (LRM 7.4.5); and an overridden
-  // write modifies the place only once it is over, where the place announces
-  // what it takes as a whole.
+  // reached, which `copy` copies, is about to be modified, so the place
+  // keeps what it held there where a per-interval observer watches it (LRM
+  // 9.2.2.2) or something samples it (LRM 16.5.1). Only a write whose steps are
+  // still followed announces anything: one a step settled has modified only
+  // what that step announced, or lands where no read reaches (LRM 7.4.5); and
+  // an overridden write modifies the place only once it is over, where the
+  // place announces what it takes as a whole.
   template <class Copy>
   [[gnu::always_inline]] void BeforeModify(const PartPath& further, Copy copy) {
     if (!Announces()) {
@@ -2095,6 +2097,12 @@ class WriteBracket {
     return Open() && consulting_->keeps_originals;
   }
 
+  // Whether the steps the write takes are followed: where it lands is what it
+  // tells of, and what it announces.
+  [[nodiscard, gnu::always_inline]] auto FollowsSteps() const -> bool {
+    return Tells() || Announces();
+  }
+
   // A step formed the part it reaches as `formed` says. Where forming made the
   // part, what that did to the part the step was taken from is what the write
   // tells, whatever it goes on to write there.
@@ -2127,7 +2135,7 @@ class WriteBracket {
     }
     const PartPath step = step_of();
     Formed(StepFormedAt(formed, step));
-    if (Tells()) {
+    if (FollowsSteps()) {
       Stepped(step);
     }
   }
@@ -2148,7 +2156,7 @@ class WriteBracket {
   }
 
   // The write went on to a part of the one it had reached, by `step`, which
-  // only a write that tells asks.
+  // only a write whose steps are followed asks.
   void Stepped(const PartPath& step) {
     consulting_->reached = consulting_->reached.Join(step);
   }
@@ -2259,8 +2267,7 @@ class WriteBracket {
     }
     storage_ = &consulting.sink.MutationStorage();
     consulting.watched = consulting.sink.Watched();
-    consulting.keeps_originals =
-        consulting.watched && consulting.sink.WrittenPart().KeepsOriginals();
+    consulting.keeps_originals = consulting.sink.WrittenPart().KeepsOriginals();
   }
 
   // Notes whether the open interval accumulated a modification this
@@ -2364,7 +2371,7 @@ class Designation {
   template <std::size_t I>
   auto DesignateComponent() {
     auto& component = part_->template Component<I>();
-    if (write_->Tells()) {
+    if (write_->FollowsSteps()) {
       write_->Stepped(
           PartPath::Written(
               support::PartStep::kComponent, static_cast<std::int64_t>(I)));
@@ -2375,12 +2382,12 @@ class Designation {
 
   // A member of a tagged union lies where every other does (LRM 7.3.2), so the
   // path a write of it reports stops at the union, which every member reads,
-  // and the union is what an interval keeps the original of, while the write
-  // itself keeps only what it lands on below it.
+  // and the union is what the place keeps from before the write, while the
+  // write itself keeps only what it lands on below it.
   template <std::size_t I>
   auto DesignateMember() {
     auto& member = part_->template Component<I>();
-    if (write_->Tells()) {
+    if (write_->FollowsSteps()) {
       write_->BeforeModifyPart(*part_);
       write_->Stepped(
           PartPath::Written(
@@ -2392,9 +2399,9 @@ class Designation {
 
   // A reference to the bits of a value of `Bits` at `position` within the
   // part (LRM 11.5.1), written within this write. They lie in the part's own
-  // words, so a write through it lands on them where they are. An
-  // interval keeps the original of the words the bits written lie in; a part
-  // narrower than a word is that word, kept whole.
+  // words, so a write through it lands on them where they are. The place
+  // keeps the words the bits written lie in as they were; a part narrower than
+  // a word is that word, kept whole.
   template <typename Bits, typename Position>
   auto SliceMut(const Position& position) {
     auto bits = part_->template SliceMut<Bits>(position);
@@ -2521,8 +2528,8 @@ class Designation {
 // value's own words, so the write lands on them where they are, and each write
 // through them keeps what they held, writes them, and tells the write which
 // bits it reached. `whole` names the words of the value they lie in, of which
-// an interval keeps the original of those the bits written lie in;
-// none for a value narrower than a word, which was announced whole already.
+// the place keeps those the bits written lie in as they were; none for a value
+// narrower than a word, which was announced whole already.
 template <class Sink, class Bits>
 class DesignatedBits {
  public:
@@ -2545,12 +2552,12 @@ class DesignatedBits {
     return *this;
   }
 
-  // A write that has nothing to tell is its store, which is all that stands
-  // where the write is made.
+  // A write that has nothing to announce and nothing to tell is its store,
+  // which is all that stands where the write is made.
   template <class Value>
   [[gnu::always_inline]] void Set(const Value& value) {
-    if (write_->Tells()) [[unlikely]] {
-      SetTelling(value);
+    if (write_->FollowsSteps()) [[unlikely]] {
+      SetFollowed(value);
       return;
     }
     bits_.Set(value);
@@ -2567,16 +2574,20 @@ class DesignatedBits {
 
  private:
   // Announces the bits about to be modified, writes them, and tells the write
-  // which of them moved. Bits that reach no position of their value write and
-  // tell nothing.
+  // which of them moved, where it tells. Bits that reach no position of their
+  // value write and tell nothing.
   template <class Value>
-  [[gnu::noinline]] void SetTelling(const Value& value) {
+  [[gnu::noinline]] void SetFollowed(const Value& value) {
     const std::optional<value::BitPositions> reached = bits_.Reached();
     if (!reached.has_value()) {
       return;
     }
     if (whole_.has_value() && write_->Announces()) {
       write_->BeforeModifyBits(*whole_, *reached);
+    }
+    if (!write_->Tells()) {
+      bits_.Set(value);
+      return;
     }
     WriteOriginal<std::remove_cvref_t<decltype(bits_.Root())>> kept(
         bits_.Root(), *reached);

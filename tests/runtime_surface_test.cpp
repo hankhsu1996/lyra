@@ -248,18 +248,19 @@ constexpr std::array<std::string_view, 16> kFoldedByTheWritePath = {
     // given over every position it has.
     "lyra::runtime::ConnectableNet::MadeName() const",
     "lyra::runtime::ConnectableNet::Count() const",
-    // Asked by every watched store and every watched write as it opens,
-    // before it modifies anything, whether a net-change observer watches the
-    // place or something samples it, and so the modification keeps an
-    // original. For a place neither keeps anything of the answer is no, and
+    // Asked by every store and every write with something to consult as it
+    // opens, before it modifies anything, whether a net-change observer
+    // watches the place or something samples it, and so the modification keeps
+    // an original. For a place neither keeps anything of the answer is no, and
     // asking it here is all such a write pays.
     "lyra::runtime::Observable::KeepsOriginals() const",
     "lyra::runtime::WrittenPart::KeepsOriginals() const",
-    // Asked by every store of a cell that no wait is enrolled on, and by every
-    // change of what a net shows, whether something samples the place, so the
-    // store keeps the part's value before it; for a place nothing samples the
-    // answer is no, and asking it is all such a store pays. The second is that
-    // question asked by a net, which leaves the keeping to the library.
+    // Asked by every store of a cell whose waits all read the whole of it, and
+    // by every change of what a net shows, whether something samples the place,
+    // so the store keeps the part's value before it; for a place nothing
+    // samples the answer is no, and asking it is all such a store pays. The
+    // second is that question asked where no interval accumulates the change,
+    // which leaves the keeping to the library.
     "lyra::runtime::Observable::Sampled() const",
     "lyra::runtime::Observable::BeforeModifyPreponed(lyra::runtime::PartPath "
     "const&)"};

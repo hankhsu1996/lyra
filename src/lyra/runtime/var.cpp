@@ -32,7 +32,7 @@ void VariableCell::WritePart(OwnedCall write) {
 }
 
 auto VariableCell::Watched() const -> bool {
-  return (HasEnrolled() || Sampled()) && !OverridesWrites();
+  return HasEnrolled() && !OverridesWrites();
 }
 
 auto VariableCell::BeginPartialWriteTellingUsers() -> bool {
@@ -40,7 +40,7 @@ auto VariableCell::BeginPartialWriteTellingUsers() -> bool {
     return false;
   }
   BeforeActedOn();
-  return !Watched();
+  return !HasEnrolled() && !KeepsOriginals();
 }
 
 auto VariableCell::ReportsTo() const -> WatchedPlace {
@@ -264,15 +264,14 @@ void ErasedReference::ArmSampling() const {
 }
 
 auto ErasedReference::Preponed() const -> const void* {
-  const SimTime now = current_runtime().Now();
   return std::visit(
       Overloaded{
           [&](std::monostate) -> const void* { return storage; },
           [&](const HeldByVariable& variable) -> const void* {
-            return variable.cell->Preponed(storage, now);
+            return variable.cell->Preponed(storage);
           },
           [&](const GcObject* object) -> const void* {
-            return object->Preponed(storage, now);
+            return object->Preponed(storage, current_runtime().Now());
           },
           [&](HeldByNet net) -> const void* {
             // A net's default sampled value is its type's, which no
@@ -282,7 +281,7 @@ auto ErasedReference::Preponed() const -> const void* {
             if (!reports_to.Sampled()) {
               net.holding->arm_sampling(reports_to);
             }
-            return reports_to.Preponed(storage, now);
+            return reports_to.Preponed(storage);
           }},
       holder);
 }

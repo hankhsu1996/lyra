@@ -3,9 +3,10 @@
 // else a process has. What is held here is that a design of many waiting
 // processes runs inside an address limit set by that, and so that nothing a
 // process rarely uses is paid for by every one of them. And what it holds for
-// one that has ended: nothing, once nothing can reach it any more; and for the
+// one that has ended: nothing, once nothing can reach it any more; for the
 // later times whose every event was taken back: an amount that does not grow
-// with how many were.
+// with how many were; and for what a sampled variable held before a time slot
+// passed over it: a copy of the variable, however many writes the pass made.
 //
 // How much a program asks for belongs to the build of the runtime, so this is a
 // statement about the program as it is shipped.
@@ -122,6 +123,29 @@ endmodule
 // grow by about two hundred thousand kibibytes were every one kept.
 constexpr int kTakenBackAddressLimitKib = 48'000;
 
+// A million elements of four bytes, each written in one time slot, one after
+// another, of an array something samples (LRM 16.5.1).
+constexpr std::string_view kSampledArrayPass = R"(
+module Test;
+  int mem[1048576];
+  int at = 1048575;
+  initial begin
+    #1 mem[0] = 5;
+    #1;
+    for (int i = 0; i < 1048576; i++) mem[i] = i + 1;
+    if ($sampled(mem[at]) != 0 || mem[at] != 1048576)
+      $fatal(1, "%0d was %0d", mem[at], $sampled(mem[at]));
+    #1;
+    if ($sampled(mem[at]) != 1048576) $fatal(1, "now %0d", $sampled(mem[at]));
+  end
+endmodule
+)";
+
+// The array and the copy its sampled value is read from, and nothing that
+// follows how many elements the slot wrote: a record of each would ask
+// for more than fifty thousand kibibytes besides.
+constexpr int kSampledArrayAddressLimitKib = 48'000;
+
 // Builds `design` on the execution backend and runs it under `limit_kib`.
 void RunsInside(std::string_view design, int limit_kib) {
   const auto lyra = ResolveLyra();
@@ -163,6 +187,10 @@ TEST(RunMemory, AnEndedExecutionIsLetGo) {
 
 TEST(RunMemory, ATimeoutTakenBackIsLetGo) {
   RunsInside(kTakenBackTimeouts, kTakenBackAddressLimitKib);
+}
+
+TEST(RunMemory, APassOverASampledArrayIsOneRun) {
+  RunsInside(kSampledArrayPass, kSampledArrayAddressLimitKib);
 }
 
 }  // namespace

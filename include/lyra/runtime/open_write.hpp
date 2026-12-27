@@ -34,15 +34,15 @@ struct ErasedDesignation {
 // whatever it writes there, and ends it once the write is over -- which is
 // when the wrapper is told, once, whether the write changed it.
 //
-// A write with nothing to consult -- nothing waits on the wrapper and nothing
-// holds its writes aside -- is where the contents lie and nothing else: each
-// step reaches its part as a read does, landing is that part, and ending it
-// does nothing. Every other write holds the bracket its wrapper opened, and
-// which wrapper it is, and the value the write lands on as it was before, are
-// the bracket's own business and held inside it. So one object serves every
-// wrapper and every value, and what it costs is what the bracket costs: what is
-// kept of the part landed on, only where something reads the answer and no step
-// has given it already.
+// A write with nothing to consult -- nothing waits on the wrapper, it keeps
+// nothing of what it held, and nothing holds its writes aside -- is where the
+// contents lie and nothing else: each step reaches its part as a read does,
+// landing is that part, and ending it does nothing. Every other write holds the
+// bracket its wrapper opened, and which wrapper it is, and the value the write
+// lands on as it was before, are the bracket's own business and held inside it.
+// So one object serves every wrapper and every value, and what it costs is what
+// the bracket costs: what is kept of the part landed on, only where something
+// reads the answer and no step has given it already.
 class OpenWrite {
  public:
   // Opens a write in `out`: on `storage` alone where `quiet` says it has
@@ -143,10 +143,10 @@ class OpenWrite {
     consulting_->landing_of = &kLaidOutLandingOf;
   }
 
-  // Whether what a write lands on is worth keeping from before it; and the
-  // bits a write moved, told by a write into some bits of a packed value, which
-  // keeps and compares those bits itself. The second, as a step the write went
-  // on by, is told only to a write the first said tells.
+  // Whether the write tells what it did, so what it lands on is worth keeping
+  // from before it; and the bits a write moved, told by a write into some bits
+  // of a packed value, which keeps and compares those bits itself. The second
+  // is told only to a write the first said tells.
   [[nodiscard, gnu::always_inline]] auto Tells() -> bool {
     return consulting_ != nullptr &&
            consulting_->bracket_of->undecided(BracketRoom());
@@ -155,17 +155,24 @@ class OpenWrite {
     consulting_->bracket_of->landed(BracketRoom(), change);
   }
 
-  // Whether a modification the write is still to make has to be announced,
-  // which only a write a per-interval observer watches has to do.
+  // Whether a modification the write is still to make has to be announced: the
+  // place keeps what it held, for a per-interval observer or a sampled read.
   [[nodiscard, gnu::always_inline]] auto Announces() -> bool {
     return consulting_ != nullptr &&
            consulting_->bracket_of->announces(BracketRoom());
   }
 
+  // Whether the steps the write takes are followed, which one that tells or
+  // announces where it lands asks. A step is told only to such a write.
+  [[nodiscard, gnu::always_inline]] auto FollowsSteps() -> bool {
+    return consulting_ != nullptr &&
+           consulting_->bracket_of->follows_steps(BracketRoom());
+  }
+
   // Announces that the part `further` leads to from the part the steps so far
-  // reached, which `copy` copies, is about to be modified, so the open
-  // interval keeps its original where a per-interval observer
-  // watches the place (LRM 9.2.2.2). A write no such observer reads asks only
+  // reached, which `copy` copies, is about to be modified, so the place keeps
+  // what it held there where a per-interval observer watches it (LRM 9.2.2.2)
+  // or something samples it (LRM 16.5.1). A write of any other asks only
   // that.
   template <class Copy>
   [[gnu::always_inline]] void BeforeModify(const PartPath& further, Copy copy) {
@@ -217,13 +224,17 @@ class OpenWrite {
   }
 
   // The write lands on `part`, whose value from before the write is kept where
-  // the answer is still wanted.
+  // the answer is still wanted. A write with nothing to consult is asked that
+  // once and nothing more, here and in each landing below.
   template <typename Part>
   void Land(Part& part) {
-    if (!Tells()) {
+    if (consulting_ == nullptr) [[likely]] {
       return;
     }
     BeforeModifyPart(part);
+    if (!Tells()) {
+      return;
+    }
     std::construct_at(Landing<PartLanding<Part>>(LandingRoom()), part);
     consulting_->landing_of = &kLandingOf<Part>;
   }
@@ -232,10 +243,13 @@ class OpenWrite {
   // bytes and nothing that says what they are: `type` states it. Its value
   // from before the write is a value of its own.
   void LandLaidOut(const value::ValueType& type, void* part) {
-    if (!Tells()) {
+    if (consulting_ == nullptr) [[likely]] {
       return;
     }
     BeforeModifyLaidOut(type, part);
+    if (!Tells()) {
+      return;
+    }
     std::construct_at(Landing<LaidOutLanding>(LandingRoom()), type, part);
     consulting_->landing_of = &kLaidOutLandingOf;
   }
@@ -245,10 +259,13 @@ class OpenWrite {
   // of it is the bits it held, so the write tells which moved.
   template <value::HeldAsWords Wide>
   void LandWide(Wide part) {
-    if (!Tells()) {
+    if (consulting_ == nullptr) [[likely]] {
       return;
     }
     BeforeModifyWide(part);
+    if (!Tells()) {
+      return;
+    }
     std::construct_at(Landing<WideLanding<Wide>>(LandingRoom()), part);
     consulting_->landing_of = &kWideLandingOf<Wide>;
   }
@@ -268,6 +285,7 @@ class OpenWrite {
     bool (*undecided)(void* room);
     bool (*watched_inside)(void* room);
     bool (*announces)(void* room);
+    bool (*follows_steps)(void* room);
     void (*formed)(void* room, const StepFormed& formed);
     void (*stepped)(void* room, const PartPath& step);
     void (*moved)(void* room, std::int64_t begin, std::int64_t end);
@@ -308,13 +326,14 @@ class OpenWrite {
         BracketRoom(), further, CopyOriginal(copy));
   }
 
-  // Tells the bracket what forming did and, where it still tells, the step.
+  // Tells the bracket what forming did and, where it still follows them, the
+  // step.
   template <class StepOf>
   [[gnu::noinline]] void TellSteppedToElement(
       value::Formation formed, StepOf step_of) {
     const PartPath step = step_of();
     consulting_->bracket_of->formed(BracketRoom(), StepFormedAt(formed, step));
-    if (Tells()) {
+    if (FollowsSteps()) {
       Stepped(step);
     }
   }
@@ -353,6 +372,9 @@ class OpenWrite {
       },
       .announces = [](void* room) -> bool {
         return Bracket<Sink>(room)->Announces();
+      },
+      .follows_steps = [](void* room) -> bool {
+        return Bracket<Sink>(room)->FollowsSteps();
       },
       .formed =
           [](void* room, const StepFormed& formed) {

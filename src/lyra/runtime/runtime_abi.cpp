@@ -8273,7 +8273,7 @@ auto lyra_rt_laidout_designate_component(
     const void* designation, std::int64_t index, const void* tuple_type,
     void* out) -> void* {
   const ErasedDesignation& within = DesignationAt(designation);
-  if (within.write->Tells()) {
+  if (within.write->FollowsSteps()) {
     within.write->Stepped(
         lyra::runtime::PartPath::Written(
             lyra::support::PartStep::kComponent, index));
@@ -8289,7 +8289,7 @@ auto lyra_rt_laidout_designate_component(
 auto lyra_rt_laidout_designate_member(
     const void* designation, const void* union_type, void* out) -> void* {
   const ErasedDesignation& within = DesignationAt(designation);
-  if (within.write->Tells()) {
+  if (within.write->FollowsSteps()) {
     within.write->BeforeModifyLaidOut(
         lyra::runtime::TypeAt(union_type), within.at);
     within.write->Stepped(
