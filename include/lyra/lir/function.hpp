@@ -529,23 +529,22 @@ struct UseInstr {
 
 // Where the bytes a frame keeps for the value `of` come into use and go out of
 // it, which is apart from the value they hold being made or ended: a value
-// handed on leaves the bytes it was made in behind, and a slot's bytes hold
-// one value after another. A slot's bytes come into use where the lowering
-// says; a made value's, with the instruction that makes it, which needs no
-// statement. Either goes out of use where the lowering says, on every way out
-// of the extent it was introduced in but unwinding out of the body, which ends
-// every byte of the frame -- and where a call that would have made the value
-// is unwound out of instead, on that call's way out, ahead of what the scopes
-// around it owe. A value handed on takes its bytes out of use with it, which is
-// what a return does with the value it returns. How long a frame's bytes are
-// needed is all this states; none of them is a value too large for a frame,
-// which MIR keeps in a box.
+// handed on leaves the bytes it was made in behind, a value whose end does
+// nothing has bytes all the same, and a slot's bytes hold one value after
+// another. A slot's bytes come into use where the lowering says; those of a
+// value made where nothing said it lies, with the instruction that makes it,
+// which needs no statement. A call unwound out of has brought them into use
+// too, though it made no value. Either goes out of use where the lowering says,
+// on every way out of the extent it was introduced in but unwinding out of the
+// body, which ends every byte of the frame. How long a frame's bytes are needed
+// is all this states; none of them is a value too large for a frame, which MIR
+// keeps in a box.
 //
 // A LIR-only statement with no MIR twin: a target whose own language places
 // its values states none of this. It is the pair rustc's MIR states as
-// `StorageLive` and `StorageDead`, and is read as that pair is: storage that
-// comes into use while in use begins afresh, and storage that goes out of use
-// twice has gone out of use.
+// `StorageLive` and `StorageDead`: a slot that comes into use while in use
+// begins afresh, and one that goes out of use twice has gone out of use. A made
+// value's bytes come into use once and so go out of it once on every way.
 struct StorageInstr {
   enum class Op : std::uint8_t { kLive, kDead };
   Op op;

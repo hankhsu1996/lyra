@@ -60,9 +60,30 @@
 
 namespace lyra::backend::llvm_backend {
 
+namespace {
+
+// Whether anything after code generation reads when a frame's bytes are in use,
+// in a body that is no coroutine.
+auto LifetimeMarkersAreRead(
+    llvm::OptimizationLevel level, support::Sanitizer sanitizer) -> bool {
+  if (level != llvm::OptimizationLevel::O0) {
+    return true;
+  }
+  switch (sanitizer) {
+    case support::Sanitizer::kNone:
+      return false;
+    case support::Sanitizer::kAddress:
+      return true;
+  }
+  throw InternalError("llvm codegen: unknown sanitizer");
+}
+
+}  // namespace
+
 CodeGenModule::CodeGenModule(
     const lir::CompilationUnit& unit,
-    const std::optional<source::LineTables>& lines)
+    const std::optional<source::LineTables>& lines,
+    llvm::OptimizationLevel level, support::Sanitizer sanitizer)
     : context_(std::make_unique<llvm::LLVMContext>()),
       // A module carries the name of the body it holds, because the party
       // composing the program derives names of its own from it -- one that
@@ -72,6 +93,7 @@ CodeGenModule::CodeGenModule(
       // unit are two artifacts.
       module_(std::make_unique<llvm::Module>(unit.body_name, *context_)),
       unit_(&unit),
+      should_emit_lifetime_markers_(LifetimeMarkersAreRead(level, sanitizer)),
       debug_info_(
           lines.has_value() ? std::make_unique<CodeGenDebugInfo>(
                                   *module_, unit.body_name, *lines)
@@ -178,7 +200,7 @@ auto CodeGenModule::ArrangeFunction(
   // A body answers as every call of it is arranged to, the shape every
   // runtime entry making a value has.
   return CallArranger::Arrange(
-      std::move(arranged), CallArranger::ReturnOfValue(types_, result));
+      std::move(arranged), CallArranger::ReturnOfValue(*this, result));
 }
 
 auto CodeGenModule::ExternalFunction(
@@ -924,7 +946,7 @@ auto CodeGenModule::ValueData(lir::TypeId type, const lir::Constant& value)
           // A handle naming nothing is every byte of it zero, as an address
           // naming nothing is.
           [&](const lir::ConstantNull&) -> llvm::Constant* {
-            if (types_.HasAggregateEvaluationKind(type)) {
+            if (unit_->types.Get(type).HasAggregateEvaluationKind()) {
               return llvm::ConstantAggregateZero::get(
                   llvm::ArrayType::get(
                       llvm::Type::getInt8Ty(*context_),

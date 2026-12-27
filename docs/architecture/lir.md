@@ -74,7 +74,11 @@ below LIR, at LIR-to-LLVM.
   indirection is reached by a dereference step.
 - When the bytes a frame keeps for a value are in use: from where a slot or a value is made, to a
   point stated on every way out of the extent it belongs to but unwinding out of the body, which
-  ends every byte of the frame. The statement is a promise a target may act on -- the bytes may hold
+  ends every byte of the frame. So what a body keeps across a wait is what the wait stands inside,
+  and what a call has to take on the stack is what one evaluation needs at once, however many values
+  the body makes, where a target lets bytes out of use hold another value. The statement is owed for
+  every value lying in storage, whether or not its end does anything: a real or a constant's packed
+  value keeps bytes as a string does. It is a promise a target may act on -- the bytes may hold
   something else after their end -- so a value read after its storage's end is a miscompile, never a
   lost optimization.
 - Whether a write initializes or assigns: a value put into storage holding none -- a slot's first
@@ -313,11 +317,13 @@ identity is the suspect, not the analysis.
    value it completes with in its return place, as any body does, and an await keeps the execution
    until it has taken that value, so the value has one home and no call is handed a place for it. A
    coroutine body's entry is such a suspension, before its first statement, so whoever drives the
-   body runs every stretch of it, the first included, and ending it there ends what it was handed
-   and nothing else -- the initial suspend a C++ coroutine's promise states, here stated in the
-   graph rather than left to each backend. _Machine-execution consequence: the scheduler's boundary
-   is visible to the optimizer as edges, not as a side convention only the lowering knows, and a
-   backend reads which bodies are coroutines from their result type alone._
+   body runs every stretch of it, the first included -- the initial suspend a C++ coroutine's
+   promise states, here stated in the graph rather than left to each backend. Its parameters are its
+   own before that suspension, copied or taken over by the call itself, because what a caller lends
+   lasts only for the call and the body runs on after it. Ending the body there ends them and
+   nothing else. _Machine-execution consequence: the scheduler's boundary is visible to the
+   optimizer as edges, not as a side convention only the lowering knows, and a backend reads which
+   bodies are coroutines from their result type alone._
 7. LIR carries no source-language semantics. Every node is a generic machine-execution operation; no
    SV-specific shape -- an out-of-bounds guard, an index-validity predicate, an NBA region, an event
    control -- survives, because each was lowered to generic control flow or a runtime call at
@@ -513,19 +519,24 @@ takes its address. Recovering a register where the address is never truly needed
 derivation, not a property LIR must establish: LIR states the storage topology, it does not minimize
 it.
 
-On every way control takes through a body, a local's bytes are in use wherever it is named, and a
-variable that is begun is begun once, ended once, and there on no way out of the body. No one
-instruction says so of itself, so the unit's verification follows the control flow for it, where a
-run asks for every check rather than in every build, as rustc's MIR lint does for `StorageLive` and
-`StorageDead`. Blocks nest, so the variables there where ways meet are the same on each of them,
-which the check holds too.
+On every way control takes through a body, a local's bytes are in use wherever it is named, itself
+or through a value moved or read out of it, and a value made has its bytes put out of use once, on
+every way that does not unwind out of the body. A variable that is begun is begun once, ended once,
+and there on no way out of the body. No one instruction says so of itself, so the unit's
+verification follows the control flow for it, where a run asks for every check rather than in every
+build, as rustc's MIR lint does for `StorageLive` and `StorageDead`. Blocks nest, so the variables
+there where ways meet are the same on each of them, which the check holds too.
 
-The current execution backend realizes the statements of when a coroutine's slot is in use as
-`llvm.lifetime.start` and `llvm.lifetime.end` at every optimization level, as clang does for a
-coroutine. LLVM's coroutine split asks of every slot whether it is in use across a suspension, and
-without those statements answers from every pair of the slot's uses, which costs the square of a
-long body. Storage no way out ends -- the slot a landing keeps what is unwinding in -- has a start
-and no end.
+The current execution backend realizes the statements of when bytes are in use as
+`llvm.lifetime.start` and `llvm.lifetime.end`: in a coroutine at every optimization level, and in
+any other body where the module is optimized or the address sanitizer watches it, as clang does.
+LLVM's coroutine split asks of every slot whether it is in use across a suspension, and without
+those statements answers from every pair of the slot's uses, which costs the square of a long body.
+Storage only one instruction names -- a constant put where a call reads it, a run of bits handed to
+the library -- is the backend's own, in use to the end of that instruction, or to the end of the
+body where a body that is no coroutine is unwound into from it. Storage no way out ends -- the slot
+a landing keeps what is unwinding in -- has a start and no end. An unoptimized body that is no
+coroutine shares no bytes, so its frame does grow with the values it makes.
 
 A closure lowers to a value of its declaration, built from its captures by an instruction of its
 own; its one body is entered with a borrow of that value, or its box, as `self`, by its kind -- a

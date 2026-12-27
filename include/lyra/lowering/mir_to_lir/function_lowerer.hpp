@@ -131,8 +131,8 @@ class FunctionLowerer {
       const mir::Block& scope, mir::ExprId value,
       const lir::Destination& destination) -> diag::Result<void>;
   // Closes the extent above `depth` once a block expression's value `yielded`
-  // is made. Where that extent owes the value's end, the extent around it owes
-  // it from here.
+  // is made. Of the value's end and of the bytes it lies in going out of use,
+  // the extent around it owes from here what that extent owed.
   auto CloseExtentYielding(std::size_t depth, const lir::Operand& yielded)
       -> diag::Result<void>;
   auto LowerStmtInto(const mir::Block& block, const mir::Stmt& stmt)
@@ -169,14 +169,9 @@ class FunctionLowerer {
   // box's storage back, as rustc's drop of a `Box` whose contents were moved
   // out deallocates it and ends nothing.
   void OweOnlyStorageAt(std::size_t index);
-  // The value whose end the scope at `index` owes was moved out of the bytes it
-  // was made in, so from here on the scope owes only those bytes' end where
-  // they are the body's own, as rustc keeps a moved-from temporary's
-  // `StorageDead` where its scope ends and states none for an argument.
-  void OweOnlyBytesAt(std::size_t index);
   // `value` as a transient defined by it takes it: one this body was lent and
   // can copy is copied, so the transient is a value of its own, and any other
-  // is moved, its end and the bytes it lies in going with it.
+  // is moved, its end going with it, and lies in the bytes it lay in.
   auto ConsumeIntoTransient(lir::Operand value) -> lir::Rvalue;
   // `value` put where `destination` says. Storage holding nothing yet takes a
   // value this body was lent and can copy by a copy, and any other by
@@ -207,9 +202,9 @@ class FunctionLowerer {
   // States that the bytes the frame keeps for `of` come into use, or go out
   // of it.
   void MarkStorage(lir::StorageInstr::Op op, lir::LocalId of);
-  // Runs one kind of cleanup where the code stands: a value's end and its bytes
-  // going out of use, the end of what a place holds, a slot's bytes going out
-  // of use, the end of the storage at a place, or storage given back.
+  // Runs one kind of cleanup where the code stands: a value's end, the end of
+  // what a place holds, bytes the frame keeps going out of use, the end of the
+  // storage at a place, or storage given back.
   void EmitCleanup(const EndValue& end);
   void EmitCleanup(const EndValueAt& end);
   void EmitCleanup(const StorageDead& dead);
@@ -261,8 +256,8 @@ class FunctionLowerer {
       -> diag::Result<lir::BlockId>;
   // The node that runs `cleanup` and goes on to `next`, made with its block the
   // first time a way out needs it, or `next` itself where the cleanup runs
-  // nothing on that way out: its code is empty, or it ends a slot's bytes and
-  // the way out leaves the body, which ends every byte of its frame.
+  // nothing on that way out: its code is empty, or it puts bytes out of use and
+  // unwinding goes on out of the body, which ends every byte of its frame.
   auto NodeFor(CleanupId cleanup, CleanupNodeId next)
       -> diag::Result<CleanupNodeId>;
   // Ends the body being left where it stands, once what it owed has run.
@@ -311,11 +306,8 @@ class FunctionLowerer {
   // first block of what the open scopes owe, ending at the innermost region's
   // taking point or on out of the body, or none where nothing would run on
   // the way out. Every call owing the same shares one, as clang's calls of
-  // one scope share a landing pad. `unmade` is the value the call would have
-  // made, where it makes one whose bytes a frame keeps; their going out of use
-  // is that call's own, ahead of what the scopes owe.
-  auto UnwindDestinationHere(std::optional<lir::LocalId> unmade)
-      -> diag::Result<std::optional<lir::BlockId>>;
+  // one scope share a landing pad.
+  auto UnwindDestinationHere() -> diag::Result<std::optional<lir::BlockId>>;
   // The node unwinding from where `depth` scopes are open enters: what they
   // owe, ending at the innermost region's taking point, or past every scope
   // on out of the body.
@@ -634,13 +626,22 @@ class FunctionLowerer {
       std::span<const PartInit> parts) -> diag::Result<void>;
 
   // `value` computed and put where `destination` says, as rustc's
-  // `push_assign`; a transient holding an owned value owes its end here.
+  // `push_assign`; what a transient takes is owed from here, as the two below
+  // say.
   void Assign(lir::Destination destination, lir::Rvalue value);
-  // The transient an owned value made into `destination` owes its end in, or
-  // nothing where the value goes into storage, whose holder owns it.
-  [[nodiscard]] auto OwningTransient(
-      const lir::Destination& destination, bool makes_value) const
-      -> std::optional<lir::LocalId>;
+  // What a transient `destination` is about to hold lies in the bytes of
+  // `holding`. Where those are the transient's own they come into use with it,
+  // so their going out of use is owed from here, ahead of whatever makes the
+  // value; where they are another local's, that local's scope owes them.
+  void ScheduleStorageDead(
+      const lir::Destination& destination, std::optional<lir::LocalId> holding);
+  // A value was just put where `destination` says. One a transient owns, made
+  // or moved there, owes its end from here where ending it does something; one
+  // in storage is ended by whoever holds the storage.
+  void ScheduleEndValue(const lir::Destination& destination, bool makes_value);
+  // The local in whose bytes `value` lies: itself, unless what it holds was in
+  // another's before.
+  [[nodiscard]] auto LocalHolding(lir::LocalId value) const -> lir::LocalId;
   auto NewTransient(lir::TypeId type) -> lir::LocalId;
   // `value` computed into a new transient of `type`, as rustc's `as_temp`.
   auto Emit(lir::TypeId type, lir::Rvalue value) -> lir::Operand;
@@ -678,8 +679,8 @@ class FunctionLowerer {
   // Binds a taken parameter's local to its argument.
   void BindParam(mir::LocalId param, lir::LocalId argument);
   // A coroutine body stops before its first statement, so that whoever drives
-  // it runs every stretch of it, the first included. Ended there, it ends what
-  // it was handed and nothing else, since nothing else is open yet.
+  // it runs every stretch of it, the first included. Ended there, it ends its
+  // parameters and nothing else, since nothing else is open yet.
   auto EmitInitialSuspend() -> diag::Result<void>;
 
   UnitLowerer* unit_;
@@ -697,6 +698,8 @@ class FunctionLowerer {
   CleanupTree cleanups_;
   // Which scope owes the end of a value or of what a slot holds.
   std::unordered_map<lir::LocalId, std::size_t> owed_end_;
+  // The local in whose bytes each transient lies that lies in another's.
+  std::unordered_map<lir::LocalId, lir::LocalId> held_in_;
   std::optional<lir::BlockId> unwind_resume_block_;
   std::optional<lir::BlockId> abandon_block_;
   std::optional<lir::BlockId> return_block_;

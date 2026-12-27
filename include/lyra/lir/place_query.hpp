@@ -59,15 +59,34 @@ auto IsPlaceLocal(const Function& fn, const Operand& operand) -> bool;
 // Whether computing a value brings one into existence rather than naming one
 // that already exists. A load names the value its place holds, where it lies,
 // except a load of bits, which lie at no address of their own; a cast reads a
-// value as another type; and a library entry that answers with
-// storage it was handed names that storage. Every call, build, update and
-// operator makes a value of its own, and a value moved in is one too, as far as
-// where it goes is concerned. Where that value's type is an owned one, what
-// holds it owes its end.
-auto MakesValue(const Rvalue& value) -> bool;
+// value as another type, and makes one only where the result lies in storage
+// and what it reads lies nowhere yet, as a machine float put where a real lies;
+// and a library entry that answers with storage it was handed names that
+// storage. Every call, build, update and operator makes a value of its own, and
+// a value moved in is one too, as far as where it goes is concerned. Where that
+// value's type is an owned one, what holds it owes its end. `type` is the type
+// of what is computed.
+auto MakesValue(
+    const CompilationUnit& unit, const Function& fn, const Rvalue& value,
+    TypeId type) -> bool;
 
 // The same question of a call, which its target alone answers -- asked of a
 // call that may depart as much as of one that returns.
 auto CallMakesValue(const CallTarget& target) -> bool;
+
+// The local in whose bytes what `value` computes lies, where `destination` is a
+// transient and what it holds lies in storage of the body's: the transient
+// itself, whose bytes come into use there, where the value is made; the local
+// it was in already where it is moved, read as another type, or read out of a
+// part of that local. Nothing for a value held as itself, and for one lying
+// where an address points or among the unit's data.
+auto LocalHolding(
+    const CompilationUnit& unit, const Function& fn,
+    const Destination& destination, const Rvalue& value)
+    -> std::optional<LocalId>;
+auto LocalHolding(
+    const CompilationUnit& unit, const Function& fn,
+    const Destination& destination, const CallTarget& target)
+    -> std::optional<LocalId>;
 
 }  // namespace lyra::lir

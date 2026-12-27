@@ -343,8 +343,15 @@ auto FunctionLowerer::Lower() -> diag::Result<lir::Function> {
             .kind = lir::LocalKind::kPlace});
   }
 
+  // What the caller lends lasts for the call, and a coroutine runs on after it
+  // returns, so its parameters are its own before it first stops, as those of a
+  // C++ coroutine are.
+  for (const auto& [param, argument] : taken) {
+    BindParam(param, argument);
+  }
   // Everything from here runs as a stretch of the body, which belongs to
-  // whoever drives it, each parameter's binding included.
+  // whoever drives it.
+  const std::size_t bound = scopes_.size();
   std::optional<Region> top;
   if (is_coroutine) {
     auto suspended = EmitInitialSuspend();
@@ -353,37 +360,37 @@ auto FunctionLowerer::Lower() -> diag::Result<lir::Function> {
     }
     // The execution a coroutine's body is the top of takes whatever unwinds
     // out of the body and completes with it, so the whole body stands in a
-    // region of its own, as a C++ coroutine's body stands in a `try` whose
-    // handler hands what escaped to its promise.
+    // region of its own within the extent of its parameters, as a C++
+    // coroutine's body stands in a `try` whose handler hands what escaped to
+    // its promise.
     top = Region{
         .handler = cfg_.StartNewCleanupBlock(),
         .caught = NewPlaceLocal(unit_->ControlEffectType())};
     OpenScope(*top);
   }
-  for (const auto& [param, argument] : taken) {
-    BindParam(param, argument);
-  }
   auto lowered = LowerBlockInto(code_->Body());
   if (!lowered) {
     return std::unexpected(std::move(lowered.error()));
   }
-  // What the frame itself owes -- the parameters' own values -- ends where
-  // control falls off the body, as on every other way out.
-  auto frame_closed = CloseExtent(0);
-  if (!frame_closed) {
-    return std::unexpected(std::move(frame_closed.error()));
+  auto body_closed = CloseExtent(bound);
+  if (!body_closed) {
+    return std::unexpected(std::move(body_closed.error()));
+  }
+  // Falling off the end of a body that answers nothing, or of a coroutine's,
+  // returns, which ends the parameters as every return does. A body that
+  // answers a value states each of its returns.
+  if ((is_coroutine || answers_nothing) && !Terminated()) {
+    auto returned = ExitEntryAt(ReturnBlock(), 0);
+    if (!returned) {
+      return std::unexpected(std::move(returned.error()));
+    }
+    Terminate(lir::BranchTerm{.target = *returned});
   }
   if (top.has_value()) {
     auto completed = EmitCoroutineHandler(*top);
     if (!completed) {
       return std::unexpected(std::move(completed.error()));
     }
-  }
-
-  // Falling off the end of a body that answers nothing, or of a coroutine's,
-  // returns. A body that answers a value states each of its returns.
-  if ((is_coroutine || answers_nothing) && !Terminated()) {
-    Terminate(lir::ReturnTerm{});
   }
   fn_.blocks = std::move(cfg_).Finish();
   return std::move(fn_);
@@ -395,17 +402,11 @@ auto FunctionLowerer::ConstructorOf(mir::ClassId cls) -> EnteredConstructor {
       .callee = unit_->ConstructionCallTargetOf(cls)};
 }
 
-auto FunctionLowerer::UnwindDestinationHere(std::optional<lir::LocalId> unmade)
+auto FunctionLowerer::UnwindDestinationHere()
     -> diag::Result<std::optional<lir::BlockId>> {
   diag::Result<CleanupNodeId> owed = UnwindNodeAt(scopes_.size());
   if (!owed) {
     return std::unexpected(std::move(owed.error()));
-  }
-  if (unmade.has_value()) {
-    owed = NodeFor(cleanups_.Add(StorageDead{.slot = *unmade}), *owed);
-    if (!owed) {
-      return std::unexpected(std::move(owed.error()));
-    }
   }
   return UnwindDestinationOf(*owed);
 }
@@ -622,8 +623,6 @@ auto FunctionLowerer::EmitCoroutineHandler(const Region& top)
 
 void FunctionLowerer::EmitInvoke(
     lir::CallInstr call, lir::Destination destination, lir::BlockId unwind) {
-  const std::optional<lir::LocalId> owner =
-      OwningTransient(destination, lir::CallMakesValue(call.target));
   const lir::BlockId returned = NewBlock();
   Terminate(
       lir::InvokeTerm{
@@ -632,11 +631,6 @@ void FunctionLowerer::EmitInvoke(
           .returned = returned,
           .unwind = unwind});
   SetCurrent(returned);
-  // The value exists only where the call returned, so the way out by
-  // unwinding, settled before it, owes nothing for it.
-  if (owner.has_value()) {
-    OpenScope(EndValue{.value = *owner});
-  }
 }
 
 auto FunctionLowerer::NewBlock() -> lir::BlockId {
@@ -657,32 +651,42 @@ auto FunctionLowerer::Terminated() const -> bool {
   return cfg_.IsTerminated(current_);
 }
 
-auto FunctionLowerer::OwningTransient(
-    const lir::Destination& destination, bool makes_value) const
-    -> std::optional<lir::LocalId> {
-  return std::visit(
-      Overloaded{
-          [&](const lir::Transient& defined) -> std::optional<lir::LocalId> {
-            if (!makes_value || !NeedsEnd(fn_.locals.Get(defined.value).type)) {
-              return std::nullopt;
-            }
-            return defined.value;
-          },
-          [](const lir::Place&) -> std::optional<lir::LocalId> {
-            return std::nullopt;
-          }},
-      destination);
+void FunctionLowerer::ScheduleStorageDead(
+    const lir::Destination& destination, std::optional<lir::LocalId> holding) {
+  const auto* defined = std::get_if<lir::Transient>(&destination);
+  if (defined == nullptr || !holding.has_value()) {
+    return;
+  }
+  if (*holding == defined->value) {
+    OpenScope(StorageDead{.of = defined->value});
+    return;
+  }
+  held_in_.emplace(defined->value, LocalHolding(*holding));
+}
+
+void FunctionLowerer::ScheduleEndValue(
+    const lir::Destination& destination, bool makes_value) {
+  const auto* defined = std::get_if<lir::Transient>(&destination);
+  if (defined != nullptr && makes_value &&
+      NeedsEnd(fn_.locals.Get(defined->value).type)) {
+    OpenScope(EndValue{.value = defined->value});
+  }
+}
+
+auto FunctionLowerer::LocalHolding(lir::LocalId value) const -> lir::LocalId {
+  const auto held = held_in_.find(value);
+  return held == held_in_.end() ? value : held->second;
 }
 
 void FunctionLowerer::Assign(lir::Destination destination, lir::Rvalue value) {
-  const std::optional<lir::LocalId> owner =
-      OwningTransient(destination, lir::MakesValue(value));
+  const bool makes_value = lir::MakesValue(
+      unit_->Lir(), fn_, value,
+      lir::DestinationType(unit_->Lir(), fn_, destination));
+  ScheduleStorageDead(
+      destination, lir::LocalHolding(unit_->Lir(), fn_, destination, value));
   EmitStatement(
-      lir::AssignInstr{
-          .destination = std::move(destination), .value = std::move(value)});
-  if (owner.has_value()) {
-    OpenScope(EndValue{.value = *owner});
-  }
+      lir::AssignInstr{.destination = destination, .value = std::move(value)});
+  ScheduleEndValue(destination, makes_value);
 }
 
 auto FunctionLowerer::NewTransient(lir::TypeId type) -> lir::LocalId {
@@ -724,9 +728,6 @@ auto FunctionLowerer::NeedsEnd(lir::TypeId type) const -> bool {
 
 void FunctionLowerer::EmitCleanup(const EndValue& end) {
   EmitValueEnd(lir::Use{.value = end.value});
-  if (!fn_.IsArg(end.value)) {
-    MarkStorage(lir::StorageInstr::Op::kDead, end.value);
-  }
 }
 
 void FunctionLowerer::EmitCleanup(const EndValueAt& end) {
@@ -734,7 +735,7 @@ void FunctionLowerer::EmitCleanup(const EndValueAt& end) {
 }
 
 void FunctionLowerer::EmitCleanup(const StorageDead& dead) {
-  MarkStorage(lir::StorageInstr::Op::kDead, dead.slot);
+  MarkStorage(lir::StorageInstr::Op::kDead, dead.of);
 }
 
 void FunctionLowerer::EmitCleanup(const EndStorage& end) {
@@ -782,13 +783,9 @@ void FunctionLowerer::AssignFrom(
                                         .args = {std::move(value)}});
               return;
             }
-            if (const std::optional<std::size_t> owed = OwedEndAt(value)) {
-              OweOnlyBytesAt(*owed);
-            } else {
-              value = HandOn(std::move(value));
-            }
             Assign(
-                std::move(place), lir::UseInstr{.operand = std::move(value)});
+                std::move(place),
+                lir::UseInstr{.operand = HandOn(std::move(value))});
           }},
       destination);
 }
@@ -903,15 +900,6 @@ void FunctionLowerer::OweOnlyStorageAt(std::size_t index) {
       Owed{.cleanup = cleanups_.Add(ReleaseStorage{.storage = box})};
 }
 
-void FunctionLowerer::OweOnlyBytesAt(std::size_t index) {
-  const lir::LocalId bytes = std::get<EndValue>(*OwedAt(index)).value;
-  PassEndAt(index);
-  if (!fn_.IsArg(bytes)) {
-    scopes_[index].entry =
-        Owed{.cleanup = cleanups_.Add(StorageDead{.slot = bytes})};
-  }
-}
-
 auto FunctionLowerer::NewPlaceLocal(lir::TypeId type) -> lir::LocalId {
   return fn_.locals.Add(
       lir::LocalDecl{.name = {}, .type = type, .kind = lir::LocalKind::kPlace});
@@ -920,7 +908,7 @@ auto FunctionLowerer::NewPlaceLocal(lir::TypeId type) -> lir::LocalId {
 auto FunctionLowerer::NewLiveSlot(lir::TypeId type) -> lir::LocalId {
   const lir::LocalId slot = NewPlaceLocal(type);
   MarkStorage(lir::StorageInstr::Op::kLive, slot);
-  OpenScope(StorageDead{.slot = slot});
+  OpenScope(StorageDead{.of = slot});
   return slot;
 }
 
@@ -1071,17 +1059,33 @@ auto FunctionLowerer::LowerBlockExprInto(
 
 auto FunctionLowerer::CloseExtentYielding(
     std::size_t depth, const lir::Operand& yielded) -> diag::Result<void> {
-  const std::optional<std::size_t> owed = OwedEndAt(yielded);
-  const bool carried_out = owed.has_value() && *owed >= depth;
-  if (carried_out) {
-    PassEndAt(*owed);
+  std::vector<Cleanup> carried_out;
+  const auto carry_out = [&](std::size_t index) {
+    carried_out.push_back(*OwedAt(index));
+    PassEndAt(index);
+  };
+  if (const auto* use = std::get_if<lir::Use>(&yielded)) {
+    const lir::LocalId holding = LocalHolding(use->value);
+    for (std::size_t at = depth; at < scopes_.size(); ++at) {
+      const Cleanup* owed = OwedAt(at);
+      const auto* dead =
+          owed == nullptr ? nullptr : std::get_if<StorageDead>(owed);
+      if (dead != nullptr && dead->of == holding) {
+        carry_out(at);
+        break;
+      }
+    }
+  }
+  if (const std::optional<std::size_t> end = OwedEndAt(yielded);
+      end.has_value() && *end >= depth) {
+    carry_out(*end);
   }
   auto closed = CloseExtent(depth);
   if (!closed) {
     return closed;
   }
-  if (carried_out) {
-    OpenScope(EndValue{.value = std::get<lir::Use>(yielded).value});
+  for (Cleanup& owed : carried_out) {
+    OpenScope(std::move(owed));
   }
   return {};
 }
@@ -2845,14 +2849,16 @@ auto FunctionLowerer::CallInto(
     return {};
   }
   const bool returns = lir::CallReturns(target);
+  const bool makes_value = lir::CallMakesValue(target);
+  // The bytes the value goes in are in use from before the call, so unwinding
+  // out of it ends them too, and the value exists only once it returned.
+  ScheduleStorageDead(
+      destination, lir::LocalHolding(unit_->Lir(), fn_, destination, target));
   std::optional<lir::BlockId> unwind;
   if (lir::CallCanUnwind(
           unit_->Lir(), target,
           lir::DestinationType(unit_->Lir(), fn_, destination))) {
-    // A call unwound out of makes no value, so the bytes the value would have
-    // lain in go out of use on that way out.
-    auto here = UnwindDestinationHere(
-        OwningTransient(destination, lir::CallMakesValue(target)));
+    auto here = UnwindDestinationHere();
     if (!here) {
       return std::unexpected(std::move(here.error()));
     }
@@ -2860,10 +2866,12 @@ auto FunctionLowerer::CallInto(
   }
   lir::CallInstr call{.target = std::move(target), .args = std::move(args)};
   if (unwind.has_value()) {
-    EmitInvoke(std::move(call), std::move(destination), *unwind);
+    EmitInvoke(std::move(call), destination, *unwind);
   } else {
-    Assign(std::move(destination), std::move(call));
+    EmitStatement(
+        lir::AssignInstr{.destination = destination, .value = std::move(call)});
   }
+  ScheduleEndValue(destination, makes_value);
   // Nothing comes back to the point the call returns to, so whatever the
   // source wrote after the call is never reached and has no lowering.
   if (!returns) {
@@ -3634,7 +3642,7 @@ auto FunctionLowerer::LowerExprInto(
       return std::unexpected(std::move(value.error()));
     }
     if (std::holds_alternative<lir::Place>(destination) &&
-        !lir::MakesValue(value->value)) {
+        !lir::MakesValue(unit_->Lir(), fn_, value->value, value->type)) {
       AssignFrom(destination, Emit(value->type, std::move(value->value)));
       return {};
     }

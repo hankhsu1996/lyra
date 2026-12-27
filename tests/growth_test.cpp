@@ -134,11 +134,20 @@ enum class Counted : std::uint8_t {
   kBits,
 };
 
+// How a design's program is built. What a body keeps on its frame is what a
+// compiler that optimizes leaves there, since one that does not shares no
+// storage between values that are never in use at once.
+enum class Built : std::uint8_t {
+  kUnoptimized,
+  kOptimized,
+};
+
 struct GrowthCase {
   std::string name;
   std::filesystem::path design;
   std::uint64_t size = 0;
   Counted counted = Counted::kRepetitions;
+  Built built = Built::kUnoptimized;
   // What the design's own file says a step adds, along each path. A kind it
   // does not name is one a step adds none of.
   std::map<Path, Adds> each_adds;
@@ -169,11 +178,12 @@ constexpr std::string_view kDesignRoot = "design root";
 // body holds in one of its forms is named `form.kind`.
 using Reading = std::map<std::string, std::uint64_t>;
 
-// The command compiling `design` at `size` into `dir`, building a program that
-// counts its run where `runs`.
+// The command compiling `design` at `size` into `dir`, building a program as
+// `built` says and one that counts its run where `runs`.
 auto CommandFor(
-    Path path, const std::filesystem::path& design, std::uint64_t size,
-    const std::filesystem::path& dir, bool runs) -> std::vector<std::string> {
+    Path path, Built built, const std::filesystem::path& design,
+    std::uint64_t size, const std::filesystem::path& dir, bool runs)
+    -> std::vector<std::string> {
   std::vector<std::string> command;
   switch (path) {
     case Path::kCpp:
@@ -188,6 +198,13 @@ auto CommandFor(
           (dir / "program").string(),
           "--cache-dir",
           (dir / "cache").string()};
+      switch (built) {
+        case Built::kUnoptimized:
+          break;
+        case Built::kOptimized:
+          command.emplace_back("-O2");
+          break;
+      }
       if (runs) {
         command.emplace_back("--runtime-statistics");
       }
@@ -570,14 +587,17 @@ auto CheckGrowth(
         return FormOf(said.first) == kHeld;
       });
   const std::vector<std::string> small_command = CommandFor(
-      path, WrittenAt(growth.design, growth.size, *scratch / "small.sv"),
-      growth.size, *scratch / "small", runs);
+      path, growth.built,
+      WrittenAt(growth.design, growth.size, *scratch / "small.sv"), growth.size,
+      *scratch / "small", runs);
   const std::uint64_t middle_size = MiddleSizeOf(growth.size);
   const std::vector<std::string> middle_command = CommandFor(
-      path, WrittenAt(growth.design, middle_size, *scratch / "middle.sv"),
+      path, growth.built,
+      WrittenAt(growth.design, middle_size, *scratch / "middle.sv"),
       middle_size, *scratch / "middle", runs);
   const std::vector<std::string> large_command = CommandFor(
-      path, WrittenAt(growth.design, 2 * growth.size, *scratch / "large.sv"),
+      path, growth.built,
+      WrittenAt(growth.design, 2 * growth.size, *scratch / "large.sv"),
       2 * growth.size, *scratch / "large", runs);
 
   auto small = Compile(lyra, small_command, *scratch / "small", runs);
@@ -762,6 +782,30 @@ auto CountedOf(
   return counted;
 }
 
+// How a design's file says its program is built: optimized where a
+// `// @built: optimized` line says so, and not otherwise. A line saying
+// anything else is reported into `problems`, since it would read as neither.
+auto BuiltOf(
+    std::span<const std::string> lines, std::string_view design,
+    std::vector<std::string>& problems) -> Built {
+  constexpr std::string_view kKey = "// @built:";
+  Built built = Built::kUnoptimized;
+  for (const std::string& line : lines) {
+    if (!line.starts_with(kKey)) {
+      continue;
+    }
+    if (Trimmed(std::string_view(line).substr(kKey.size())) == "optimized") {
+      built = Built::kOptimized;
+    } else {
+      problems.push_back(
+          std::format(
+              "{} is built in a way other than optimized in '{}'", design,
+              line));
+    }
+  }
+  return built;
+}
+
 auto LinesOf(const std::filesystem::path& file) -> std::vector<std::string> {
   std::vector<std::string> lines;
   std::ifstream source(file);
@@ -790,6 +834,7 @@ auto LoadGrowthCases(
           .design = entry.path(),
           .size = 0,
           .counted = CountedOf(lines, file, problems),
+          .built = BuiltOf(lines, file, problems),
           .each_adds = EachAddsOf(lines, file, problems),
           .recorded = {{Path::kCpp, {}}, {Path::kLlvm, {}}}};
     }

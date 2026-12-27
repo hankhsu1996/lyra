@@ -11,6 +11,7 @@
 
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
+#include <llvm/Passes/OptimizationLevel.h>
 
 #include "lyra/backend/llvm/codegen_types.hpp"
 #include "lyra/backend/llvm/codegen_value_type.hpp"
@@ -31,6 +32,7 @@
 #include "lyra/support/layout.hpp"
 #include "lyra/support/linkage.hpp"
 #include "lyra/support/runtime_object.hpp"
+#include "lyra/support/sanitizer.hpp"
 #include "lyra/support/value_domain.hpp"
 #include "lyra/value/integral.hpp"
 
@@ -86,7 +88,8 @@ class CodeGenModule {
  public:
   CodeGenModule(
       const lir::CompilationUnit& unit,
-      const std::optional<source::LineTables>& lines);
+      const std::optional<source::LineTables>& lines,
+      llvm::OptimizationLevel level, support::Sanitizer sanitizer);
   CodeGenModule(const CodeGenModule&) = delete;
   CodeGenModule(CodeGenModule&&) = delete;
   auto operator=(const CodeGenModule&) -> CodeGenModule& = delete;
@@ -113,6 +116,14 @@ class CodeGenModule {
   }
   auto Unit() const -> const lir::CompilationUnit& {
     return *unit_;
+  }
+  // Whether a function states where its frame storage is in use. Only what
+  // reads that is worth stating it for, as clang decides
+  // (`shouldEmitLifetimeMarkers`): an optimizer, which lets storage never in
+  // use together share its bytes, and the address sanitizer, which reports a
+  // use of storage that has gone out of use.
+  auto ShouldEmitLifetimeMarkers() const -> bool {
+    return should_emit_lifetime_markers_;
   }
   // What the module states for a debugger; nothing where it states no lines,
   // as clang's `CodeGenModule::getModuleDebugInfo` answers.
@@ -424,6 +435,7 @@ class CodeGenModule {
   std::unique_ptr<llvm::LLVMContext> context_;
   std::unique_ptr<llvm::Module> module_;
   const lir::CompilationUnit* unit_;
+  bool should_emit_lifetime_markers_;
   std::unique_ptr<CodeGenDebugInfo> debug_info_;
   CodeGenTypes types_;
   CodeGenValueTypes value_types_;

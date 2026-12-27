@@ -1,5 +1,6 @@
 #include "lyra/lir/place_query.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <format>
 #include <optional>
@@ -38,6 +39,35 @@ auto StatedMemberType(
             declared->owner));
   }
   return declared->members[member.slot.value].type;
+}
+
+// Whether what `place` names is bits, which lie at no address of their own.
+auto EndsInBits(const Place& place) -> bool {
+  return !place.chain.empty() &&
+         std::holds_alternative<SliceProjection>(place.chain.back());
+}
+
+// The transient `destination` defines, where what it holds lies in storage.
+auto HeldInBytes(
+    const CompilationUnit& unit, const Function& fn,
+    const Destination& destination) -> std::optional<LocalId> {
+  const auto* defined = std::get_if<Transient>(&destination);
+  if (defined == nullptr || !unit.types.Get(fn.locals.Get(defined->value).type)
+                                 .HasAggregateEvaluationKind()) {
+    return std::nullopt;
+  }
+  return defined->value;
+}
+
+// Whether the value `operand` names lies in storage before whatever is handed
+// it: a local's bytes, or data of the unit. A constant stated where it is used
+// lies nowhere yet.
+auto LiesInStorage(
+    const CompilationUnit& unit, const Function& fn, const Operand& operand)
+    -> bool {
+  return unit.types.Get(OperandType(fn, operand))
+             .HasAggregateEvaluationKind() &&
+         !std::holds_alternative<ConstOperand>(operand);
 }
 
 }  // namespace
@@ -100,7 +130,9 @@ auto CallMakesValue(const CallTarget& target) -> bool {
   throw InternalError("lir: unknown entry answer");
 }
 
-auto MakesValue(const Rvalue& value) -> bool {
+auto MakesValue(
+    const CompilationUnit& unit, const Function& fn, const Rvalue& value,
+    TypeId type) -> bool {
   return std::visit(
       Overloaded{
           [](const CallInstr& call) { return CallMakesValue(call.target); },
@@ -108,12 +140,11 @@ auto MakesValue(const Rvalue& value) -> bool {
           // that storage owns; only a value the reader keeps is copied, and
           // keeping it is a step of its own. Bits lie at no address of their
           // own, so a read of them makes the value it answers.
-          [](const LoadInstr& load) {
-            return !load.place.chain.empty() &&
-                   std::holds_alternative<SliceProjection>(
-                       load.place.chain.back());
+          [](const LoadInstr& load) { return EndsInBits(load.place); },
+          [&](const CastInstr& cast) {
+            return unit.types.Get(type).HasAggregateEvaluationKind() &&
+                   !LiesInStorage(unit, fn, cast.operand);
           },
-          [](const CastInstr&) { return false; },
           [](const AggregateInstr&) { return true; },
           [](const DiscriminantInstr&) { return true; },
           [](const BinaryInstr&) { return true; },
@@ -123,6 +154,60 @@ auto MakesValue(const Rvalue& value) -> bool {
           // made there would be.
           [](const UseInstr&) { return true; }},
       value);
+}
+
+auto LocalHolding(
+    const CompilationUnit& unit, const Function& fn,
+    const Destination& destination, const Rvalue& value)
+    -> std::optional<LocalId> {
+  const std::optional<LocalId> defined = HeldInBytes(unit, fn, destination);
+  if (!defined.has_value()) {
+    return std::nullopt;
+  }
+  // A value lying somewhere already stays there, and any other is put in the
+  // transient's own bytes.
+  const auto taken_from =
+      [&](const Operand& operand) -> std::optional<LocalId> {
+    if (!LiesInStorage(unit, fn, operand)) {
+      return defined;
+    }
+    const auto* use = std::get_if<Use>(&operand);
+    return use == nullptr ? std::nullopt : std::optional{use->value};
+  };
+  return std::visit(
+      Overloaded{
+          [&](const UseInstr& use) { return taken_from(use.operand); },
+          [&](const CastInstr& cast) { return taken_from(cast.operand); },
+          [&](const LoadInstr& load) -> std::optional<LocalId> {
+            if (EndsInBits(load.place)) {
+              return defined;
+            }
+            const bool elsewhere = std::ranges::any_of(
+                load.place.chain, [](const Projection& step) {
+                  return std::holds_alternative<DerefProjection>(step);
+                });
+            if (elsewhere) {
+              return std::nullopt;
+            }
+            return std::get<Use>(load.place.base).value;
+          },
+          [&](const CallInstr& call) {
+            return LocalHolding(unit, fn, destination, call.target);
+          },
+          [&](const AggregateInstr&) { return defined; },
+          [&](const DiscriminantInstr&) { return defined; },
+          [&](const BinaryInstr&) { return defined; },
+          [&](const UnaryInstr&) { return defined; },
+          [&](const AddrOfInstr&) { return defined; }},
+      value);
+}
+
+auto LocalHolding(
+    const CompilationUnit& unit, const Function& fn,
+    const Destination& destination, const CallTarget& target)
+    -> std::optional<LocalId> {
+  return CallMakesValue(target) ? HeldInBytes(unit, fn, destination)
+                                : std::nullopt;
 }
 
 auto PlaceType(

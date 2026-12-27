@@ -231,7 +231,7 @@ auto CodeGenFunction::LowerRvalue(
                 unary, result_type, EnsureDestination(destination));
           },
           [&](const lir::CastInstr& cast) -> Lowered {
-            return LowerCast(cast, result_type);
+            return LowerCast(cast, destination);
           }},
       value);
 }
@@ -264,7 +264,7 @@ auto CodeGenFunction::LoadPlace(
           lowering_.PlaceValueCellDomain(place, result_type)) {
     return ValueCellContents(*cell, *address);
   }
-  if (module_->Types().HasAggregateEvaluationKind(result_type)) {
+  if (module_->Unit().types.Get(result_type).HasAggregateEvaluationKind()) {
     return *address;
   }
   return builder_.CreateLoad(result, *address);
@@ -413,7 +413,9 @@ auto CodeGenFunction::LowerStore(const lir::StoreInstr& store)
           [&](const AddressStore&) -> Lowered {
             return at_the_place(
                 [&](llvm::Value* value, llvm::Value* address) -> Lowered {
-                  if (!module_->Types().HasAggregateEvaluationKind(stored)) {
+                  if (!module_->Unit()
+                           .types.Get(stored)
+                           .HasAggregateEvaluationKind()) {
                     return builder_.CreateStore(value, address);
                   }
                   auto written = AssignValue(stored, value, address);
@@ -458,6 +460,14 @@ auto CodeGenFunction::LowerUse(
       FilledWithZeros(use.operand, place->type, place->address)) {
     return place->address;
   }
+  // A constant lying in storage lies nowhere until it is put there, so it is
+  // made where it goes.
+  if (const auto* constant = std::get_if<lir::ConstOperand>(&use.operand)) {
+    if (llvm::Value* const out = EnsureDestination(destination)) {
+      StoreConstant(*constant, out);
+      return out;
+    }
+  }
   auto value = LowerOperand(use.operand);
   if (!value) {
     return value;
@@ -466,7 +476,9 @@ auto CodeGenFunction::LowerUse(
       Overloaded{
           [&](const PendingOperand&) { return value; },
           [&](const PlaceRef& place) -> diag::Result<llvm::Value*> {
-            if (!module_->Types().HasAggregateEvaluationKind(place.type)) {
+            if (!module_->Unit()
+                     .types.Get(place.type)
+                     .HasAggregateEvaluationKind()) {
               return value;
             }
             auto relocated = RelocateValue(place.type, *value, place.address);
@@ -1294,13 +1306,11 @@ auto CodeGenFunction::LowerMachineUnary(const lir::UnaryInstr& unary)
 // later read rather than what the added high bits hold. MIR's verification
 // admits no other pair.
 auto CodeGenFunction::LowerCast(
-    const lir::CastInstr& cast, lir::TypeId result_type)
+    const lir::CastInstr& cast, const DestinationRef& destination)
     -> diag::Result<llvm::Value*> {
-  auto operand = LowerOperand(cast.operand);
-  if (!operand) {
-    return std::unexpected(std::move(operand.error()));
-  }
+  const lir::TypeId result_type = TypeOf(destination);
   const lir::TypeId operand_type = OperandType(cast.operand);
+  const lir::TypePool& types = module_->Unit().types;
   // Every part of an object starts where the object does, so a pointer to or
   // a handle of one class read as one of another, or as the part every object
   // starts with, is the same address and the same handle.
@@ -1318,10 +1328,23 @@ auto CodeGenFunction::LowerCast(
         "llvm codegen: a cast between integral types laid out differently -- "
         "please report this as a bug");
   }
+  // A constant lies nowhere until it is put where the value read as another
+  // type goes, and is the same bytes there.
+  if (const auto* constant = std::get_if<lir::ConstOperand>(&cast.operand);
+      constant != nullptr &&
+      types.Get(operand_type).HasAggregateEvaluationKind() &&
+      types.Get(result_type).HasAggregateEvaluationKind()) {
+    llvm::Value* const out = EnsureDestination(destination);
+    StoreConstant(*constant, out);
+    return out;
+  }
+  auto operand = LowerOperand(cast.operand);
+  if (!operand) {
+    return std::unexpected(std::move(operand.error()));
+  }
   // A reference owning nothing is held where the address it is lies, so it is
   // read as that address and made by putting one there; whether it is true is
   // whether the address is null (LRM 6.14).
-  const lir::TypePool& types = module_->Unit().types;
   if (types.Get(operand_type).Is<lir::UnmanagedRefType>() &&
       !types.Get(result_type).Is<lir::UnmanagedRefType>()) {
     llvm::Value* const held = HeldAddress(*operand);
@@ -1332,7 +1355,7 @@ auto CodeGenFunction::LowerCast(
   }
   if (types.Get(result_type).Is<lir::UnmanagedRefType>() &&
       !types.Get(operand_type).Is<lir::UnmanagedRefType>()) {
-    llvm::Value* const storage = StorageFor(result_type);
+    llvm::Value* const storage = EnsureDestination(destination);
     builder_.CreateStore(*operand, storage);
     return storage;
   }
@@ -1348,7 +1371,7 @@ auto CodeGenFunction::LowerCast(
     return held;
   }
   if (types.Get(result_type).Is<lir::RealType>()) {
-    llvm::Value* const storage = StorageFor(result_type);
+    llvm::Value* const storage = EnsureDestination(destination);
     builder_.CreateStore(*operand, storage);
     return storage;
   }
@@ -1398,6 +1421,12 @@ auto CodeGenFunction::BodyAt(llvm::Value* table, std::uint64_t slot)
 }
 
 auto CodeGenFunction::LandingPadFor(lir::BlockId target) -> llvm::BasicBlock* {
+  if (IsCoroutine() && !lifetime_ends_after_instr_.empty()) {
+    return MakeLandingPad(ends_in_taking_[target.value], [&] {
+      EndLifetimesOfInstr(builder_);
+      builder_.CreateBr(BlockFor(target));
+    });
+  }
   llvm::BasicBlock*& pad = landing_pads_[target.value];
   if (pad == nullptr) {
     pad = MakeLandingPad(ends_in_taking_[target.value], [&] {
@@ -1409,17 +1438,6 @@ auto CodeGenFunction::LandingPadFor(lir::BlockId target) -> llvm::BasicBlock* {
 
 auto CodeGenFunction::MakeLandingPad(
     bool catches, llvm::function_ref<void()> continue_at) -> llvm::BasicBlock* {
-  // The referee is named on the function rather than at the landing, so it is
-  // set the first time one is needed and is absent from a body that has none.
-  if (!value_->hasPersonalityFn()) {
-    value_->setPersonalityFn(
-        llvm::cast<llvm::Constant>(
-            module_->Module()
-                .getOrInsertFunction(
-                    "__gxx_personality_v0",
-                    llvm::FunctionType::get(builder_.getInt32Ty(), true))
-                .getCallee()));
-  }
   const llvm::IRBuilderBase::InsertPointGuard resumed(builder_);
   llvm::BasicBlock* const block =
       llvm::BasicBlock::Create(module_->Context(), "landing", value_);
@@ -1491,7 +1509,7 @@ auto CodeGenFunction::ExceptionSlot() -> llvm::Value* {
 
 auto CodeGenFunction::LowerInvoke(
     const lir::CallInstr& call, const DestinationRef& destination,
-    llvm::BasicBlock* normal, llvm::BasicBlock* unwind)
+    llvm::BasicBlock* normal, llvm::function_ref<llvm::BasicBlock*()> unwind)
     -> diag::Result<llvm::Value*> {
   invoke_dest_ = InvokeDest{.normal = normal, .unwind = unwind};
   auto answered = LowerCall(call, destination);
@@ -1519,7 +1537,8 @@ auto CodeGenFunction::LowerReceiveDepartureInto(
         builder_.CreateBr(BlockFor(taken.otherwise));
       });
   auto answered = LowerInvoke(
-      lir::ReceiveDepartureCall(), *destination, received, declined);
+      lir::ReceiveDepartureCall(), *destination, received,
+      [&] { return declined; });
   if (!answered) {
     return std::unexpected(std::move(answered.error()));
   }
@@ -1648,7 +1667,7 @@ auto CodeGenFunction::EmitCallOrInvoke(
   llvm::CallBase* call = nullptr;
   if (invoke_dest_.has_value()) {
     call = builder_.CreateInvoke(
-        callee, invoke_dest_->normal, invoke_dest_->unwind, args);
+        callee, invoke_dest_->normal, invoke_dest_->unwind(), args);
   } else {
     call = builder_.CreateCall(callee, args);
   }
@@ -2113,7 +2132,7 @@ auto CodeGenFunction::OuterBitRuns(std::span<const BitsPartRef> parts)
   llvm::Type* const count = builder_.getInt64Ty();
   llvm::StructType* const crossing = module_->Types().BitRunType();
   auto* const all = llvm::ArrayType::get(crossing, parts.size());
-  llvm::Value* const storage = FrameStorage(all);
+  llvm::Value* const storage = LifetimeEndsAfterInstr(FrameStorage(all));
   for (std::size_t i = 0; i < parts.size(); ++i) {
     const BitsPartRef& part = parts[i];
     llvm::Value* const slot =
@@ -2558,24 +2577,32 @@ auto CodeGenFunction::LowerConstOperand(const lir::ConstOperand& constant)
   if (type.Is<lir::VoidType>()) {
     return nullptr;
   }
+  if (type.HasAggregateEvaluationKind()) {
+    llvm::Value* const storage =
+        LifetimeEndsAfterInstr(StorageFor(constant.type));
+    StoreConstant(constant, storage);
+    return storage;
+  }
   llvm::Constant* const data =
       module_->ValueData(constant.type, constant.value);
   if (type.Is<lir::MachineBoolType>()) {
     return builder_.getInt1(!data->isNullValue());
   }
-  llvm::Value* const storage = StorageFor(constant.type);
-  if (storage == nullptr) {
-    return data;
-  }
+  return data;
+}
+
+void CodeGenFunction::StoreConstant(
+    const lir::ConstOperand& constant, llvm::Value* out) {
+  llvm::Constant* const data =
+      module_->ValueData(constant.type, constant.value);
   const support::Layout layout =
       module_->Types().LayoutOf(constant.type).layout;
   const llvm::Align align(layout.align);
   if (data->isNullValue()) {
-    builder_.CreateMemSet(storage, builder_.getInt8(0), layout.size, align);
+    builder_.CreateMemSet(out, builder_.getInt8(0), layout.size, align);
   } else {
-    builder_.CreateAlignedStore(data, storage, align);
+    builder_.CreateAlignedStore(data, out, align);
   }
-  return storage;
 }
 
 // The library's part at the start of a closure's storage is the address of its

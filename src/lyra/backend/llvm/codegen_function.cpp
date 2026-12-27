@@ -1,5 +1,6 @@
 #include "lyra/backend/llvm/codegen_function.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <format>
@@ -46,7 +47,9 @@ CodeGenFunction::CodeGenFunction(CodeGenModule& module, lir::FunctionId id)
       value_(module.UnitFunction(id)),
       builder_(module.Context()),
       lowering_(module.Unit(), *fn_),
-      arranger_(module, lowering_) {
+      arranger_(module, lowering_),
+      should_emit_lifetime_markers_(
+          IsCoroutine() || module.ShouldEmitLifetimeMarkers()) {
 }
 
 auto CodeGenFunction::IsCoroutine() const -> bool {
@@ -89,6 +92,19 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
   blocks_.assign(fn_->blocks.size(), nullptr);
   landing_pads_.assign(fn_->blocks.size(), nullptr);
   ends_in_taking_ = BlocksEndingInTaking();
+  // What decides at run time how this frame is unwound is named where the body
+  // has a block reached only by unwinding, as rustc's code generation names it:
+  // such a block says how unwinding goes on whether or not a call in the body
+  // turns out to be able to unwind into it.
+  if (std::ranges::any_of(fn_->blocks, &lir::BasicBlock::is_cleanup)) {
+    value_->setPersonalityFn(
+        llvm::cast<llvm::Constant>(
+            module_->Module()
+                .getOrInsertFunction(
+                    "__gxx_personality_v0",
+                    llvm::FunctionType::get(builder_.getInt32Ty(), true))
+                .getCallee()));
+  }
 
   // A coroutine body opens with its ramp -- promise, identity, frame, begin --
   // ahead of the body, and the slots that must survive a suspension are
@@ -124,7 +140,7 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
     }
     if (id == fn_->return_place &&
         std::holds_alternative<ReturnIndirect>(
-            CallArranger::ReturnOfValue(module_->Types(), fn_->result_type))) {
+            CallArranger::ReturnOfValue(*module_, fn_->result_type))) {
       values_.emplace(id, value_->getArg(value_->arg_size() - 1));
       continue;
     }
@@ -160,6 +176,8 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
       if (!lowered) {
         return std::unexpected(std::move(lowered.error()));
       }
+      EndLifetimesOfInstr(builder_);
+      lifetime_ends_after_instr_.clear();
     }
     const diag::FailureContext at(block.terminator.span);
     ApplyDebugLocation(block.terminator.span);
@@ -201,10 +219,36 @@ auto CodeGenFunction::LaidOutStorage(support::Layout layout) -> llvm::Value* {
 }
 
 auto CodeGenFunction::StorageFor(lir::TypeId type) -> llvm::Value* {
-  if (!module_->Types().HasAggregateEvaluationKind(type)) {
+  if (!module_->Unit().types.Get(type).HasAggregateEvaluationKind()) {
     return nullptr;
   }
   return LaidOutStorage(module_->Types().LayoutOf(type).layout);
+}
+
+void CodeGenFunction::EmitLifetimeStart(llvm::Value* storage) {
+  if (should_emit_lifetime_markers_) {
+    builder_.CreateLifetimeStart(storage);
+  }
+}
+
+void CodeGenFunction::EmitLifetimeEnd(
+    llvm::Value* storage, llvm::IRBuilderBase& at) const {
+  if (should_emit_lifetime_markers_) {
+    at.CreateLifetimeEnd(storage);
+  }
+}
+
+auto CodeGenFunction::LifetimeEndsAfterInstr(llvm::Value* storage)
+    -> llvm::Value* {
+  EmitLifetimeStart(storage);
+  lifetime_ends_after_instr_.push_back(storage);
+  return storage;
+}
+
+void CodeGenFunction::EndLifetimesOfInstr(llvm::IRBuilderBase& at) const {
+  for (llvm::Value* const storage : lifetime_ends_after_instr_) {
+    EmitLifetimeEnd(storage, at);
+  }
 }
 
 auto CodeGenFunction::LocalStorage(lir::TypeId type)
@@ -256,10 +300,18 @@ auto CodeGenFunction::EnsureDestination(const DestinationRef& destination)
   return std::visit(
       Overloaded{
           [&](const PendingOperand& pending) {
-            return StorageFor(fn_->locals.Get(pending.value).type);
+            llvm::Value* const storage =
+                StorageFor(fn_->locals.Get(pending.value).type);
+            if (storage != nullptr) {
+              EmitLifetimeStart(storage);
+              transient_storage_.emplace(pending.value, storage);
+            }
+            return storage;
           },
           [&](const PlaceRef& place) -> llvm::Value* {
-            if (!module_->Types().HasAggregateEvaluationKind(place.type)) {
+            if (!module_->Unit()
+                     .types.Get(place.type)
+                     .HasAggregateEvaluationKind()) {
               return nullptr;
             }
             return place.address;
@@ -277,7 +329,9 @@ void CodeGenFunction::StoreInto(
           },
           // What lies in storage of its own was built where the place is.
           [&](const PlaceRef& place) {
-            if (!module_->Types().HasAggregateEvaluationKind(place.type)) {
+            if (!module_->Unit()
+                     .types.Get(place.type)
+                     .HasAggregateEvaluationKind()) {
               at.CreateStore(value, place.address);
             }
           }},
@@ -365,10 +419,11 @@ auto CodeGenFunction::AssignValue(
 // the frame, since a step takes where the value lies.
 auto CodeGenFunction::LocationOf(lir::TypeId type, llvm::Value* value)
     -> llvm::Value* {
-  if (module_->Types().HasAggregateEvaluationKind(type)) {
+  if (module_->Unit().types.Get(type).HasAggregateEvaluationKind()) {
     return value;
   }
-  llvm::Value* const slot = FrameStorage(value->getType());
+  llvm::Value* const slot =
+      LifetimeEndsAfterInstr(FrameStorage(value->getType()));
   builder_.CreateStore(value, slot);
   return slot;
 }
@@ -392,22 +447,16 @@ auto CodeGenFunction::ComponentAddress(
       module_->Types().FieldsOf(aggregate));
 }
 
-// A coroutine's slots state their lifetimes whatever the optimization level, as
-// clang's do: splitting the body asks of every slot whether it is in use across
-// a suspension, and without a lifetime it answers from every pair of the slot's
-// uses. A value a transient holds in frame bytes has the few uses of the
-// statement making it, so that answer costs it nothing.
 void CodeGenFunction::LowerStorage(const lir::StorageInstr& storage) {
-  if (!IsCoroutine() || !fn_->locals.Get(storage.of).NamesStorage()) {
-    return;
-  }
-  llvm::Value* const slot = values_.at(storage.of);
+  llvm::Value* const slot = fn_->locals.Get(storage.of).NamesStorage()
+                                ? values_.at(storage.of)
+                                : transient_storage_.at(storage.of);
   switch (storage.op) {
     case lir::StorageInstr::Op::kLive:
-      builder_.CreateLifetimeStart(slot);
+      EmitLifetimeStart(slot);
       return;
     case lir::StorageInstr::Op::kDead:
-      builder_.CreateLifetimeEnd(slot);
+      EmitLifetimeEnd(slot, builder_);
       return;
   }
   throw InternalError("llvm codegen: unknown storage statement");
@@ -642,8 +691,7 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
                           return builder_.CreateLoad(direct.type, answer);
                         },
                         [&](const ReturnIndirect&) { return answer; }},
-                    CallArranger::ReturnOfValue(
-                        module_->Types(), fn_->result_type)));
+                    CallArranger::ReturnOfValue(*module_, fn_->result_type)));
             return {};
           },
           [&](const lir::BranchTerm& br) -> diag::Result<void> {
@@ -721,8 +769,9 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
               return std::unexpected(std::move(destination.error()));
             }
             llvm::BasicBlock* const returned = BlockFor(call.returned);
-            auto answered = LowerInvoke(
-                call.call, *destination, returned, LandingPadFor(call.unwind));
+            auto answered = LowerInvoke(call.call, *destination, returned, [&] {
+              return LandingPadFor(call.unwind);
+            });
             if (!answered) {
               return std::unexpected(std::move(answered.error()));
             }
@@ -730,6 +779,8 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
             // where it is put.
             llvm::IRBuilder<> at(returned);
             StoreInto(*destination, *answered, at);
+            EndLifetimesOfInstr(at);
+            lifetime_ends_after_instr_.clear();
             return {};
           }},
       terminator.data);

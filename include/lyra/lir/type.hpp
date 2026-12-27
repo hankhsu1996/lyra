@@ -371,6 +371,12 @@ class Type {
   // itself, as a Rust `Box` is.
   [[nodiscard]] auto IsHeldInStorage() const -> bool;
 
+  // True for a value that lies in storage of its own, owned or not: an owned
+  // one held there, and a structure of machine data, as clang's
+  // `hasAggregateEvaluationKind` answers for any C structure. An operand of one
+  // names it by where it lies, so a body making one keeps bytes for it.
+  [[nodiscard]] auto HasAggregateEvaluationKind() const -> bool;
+
   // The type of the elements this one holds a sequence of, or nothing where it
   // holds none: an array, the dynamic array (LRM 7.5), the associative array
   // (7.8) and the queue (7.10). A view names a sequence something else holds,

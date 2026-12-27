@@ -2539,6 +2539,7 @@ auto EmitUnitModule(
         *lowered,
         driver::LineTablesFor(
             build.code_gen.debug_info, positions, build.compilation_directory),
+        LlvmLevelOf(build.code_gen.optimization), build.code_gen.sanitizer,
         sink);
   }();
   if (!emitted) {
@@ -2667,7 +2668,8 @@ auto CompileBody(
       compiler::LowerStaticData(
           mir::SourceLocationUnit(
               std::move(unit_name), std::move(body_name), pieces, positions)),
-      std::nullopt, sink);
+      std::nullopt, LlvmLevelOf(build.code_gen.optimization),
+      build.code_gen.sanitizer, sink);
   if (!module) {
     return std::nullopt;
   }

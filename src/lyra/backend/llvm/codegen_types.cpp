@@ -297,11 +297,6 @@ auto CodeGenTypes::IntegralShapeOf(lir::TypeId type) const
   return ShapeOf(*integral);
 }
 
-auto CodeGenTypes::HasAggregateEvaluationKind(lir::TypeId type) const -> bool {
-  const lir::Type& t = unit_->types.Get(type);
-  return t.IsHeldInStorage() || t.Is<lir::MachineStructType>();
-}
-
 auto CodeGenTypes::LayoutOf(lir::TypeId type) -> support::ObjectLayout {
   const std::optional<lir::Holding> held = unit_->types.Get(type).HeldAs();
   if (!held.has_value()) {

@@ -85,8 +85,8 @@ class CallArranger {
   // arrangement its declaration, its body and every call of it read, as
   // clang's `CGFunctionInfo` is: built in storage the caller gives where the
   // value lies in storage, and as the machine value it is otherwise.
-  [[nodiscard]] static auto ReturnOfValue(CodeGenTypes& types, lir::TypeId type)
-      -> ReturnInfo;
+  [[nodiscard]] static auto ReturnOfValue(
+      CodeGenModule& module, lir::TypeId type) -> ReturnInfo;
 
  private:
   // How the answer of `call`, a value of `result_type`, comes back: built in
