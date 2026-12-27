@@ -128,6 +128,13 @@ auto RuntimeCarriedMethodOf(const slang::ast::SubroutineSymbol& method)
   return std::nullopt;
 }
 
+auto StdMethodChangesItsObject(const slang::ast::SubroutineSymbol& method)
+    -> bool {
+  const slang::ast::ClassType* declaring = DeclaringClassOf(method);
+  return declaring != nullptr && IsDeclaredInStd(*declaring) &&
+         (method.name == "try_get" || method.name == "try_put");
+}
+
 auto IsHeldWeakly(const slang::ast::ClassPropertySymbol& prop) -> bool {
   return HasDefinitionsAttribute(prop, "lyra_weak");
 }

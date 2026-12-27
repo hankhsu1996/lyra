@@ -352,6 +352,11 @@ struct SystemSubroutineDesc {
   SystemSubroutineKind kind;
   ArgCountPolicy arg_policy;
   SystemSubroutineSemantic semantic;
+  // Whether a call made for its answer also changes a state the simulator keeps
+  // between calls, such as a random generator's or an open file's, or runs a
+  // command outside it. What a call writes to its arguments is not part of
+  // this, and a subroutine that answers nothing leaves it unstated.
+  bool changes_simulator_state = false;
 };
 
 namespace detail {
@@ -585,6 +590,7 @@ inline constexpr std::array kSystemSubroutines = {
         .arg_policy = ArgCountPolicy{.min_args = 1, .max_args = 2},
         .semantic =
             FileIOSystemSubroutineInfo{.builtin_fn = BuiltinFn::kFileOpen},
+        .changes_simulator_state = true,
     },
     SystemSubroutineDesc{
         .id = SystemSubroutineId{21},
@@ -601,6 +607,7 @@ inline constexpr std::array kSystemSubroutines = {
         .arg_policy = ArgCountPolicy{.min_args = 1, .max_args = 1},
         .semantic =
             FileIOSystemSubroutineInfo{.builtin_fn = BuiltinFn::kFileGetc},
+        .changes_simulator_state = true,
     },
     SystemSubroutineDesc{
         .id = SystemSubroutineId{23},
@@ -609,6 +616,7 @@ inline constexpr std::array kSystemSubroutines = {
         .arg_policy = ArgCountPolicy{.min_args = 2, .max_args = 2},
         .semantic =
             FileIOSystemSubroutineInfo{.builtin_fn = BuiltinFn::kFileUngetc},
+        .changes_simulator_state = true,
     },
     SystemSubroutineDesc{
         .id = SystemSubroutineId{24},
@@ -617,6 +625,7 @@ inline constexpr std::array kSystemSubroutines = {
         .arg_policy = ArgCountPolicy{.min_args = 2, .max_args = 2},
         .semantic =
             FileIOSystemSubroutineInfo{.builtin_fn = BuiltinFn::kFileGets},
+        .changes_simulator_state = true,
     },
     SystemSubroutineDesc{
         .id = SystemSubroutineId{25},
@@ -628,6 +637,7 @@ inline constexpr std::array kSystemSubroutines = {
         .arg_policy = ArgCountPolicy{.min_args = 2, .max_args = 4},
         .semantic =
             FileIOSystemSubroutineInfo{.builtin_fn = BuiltinFn::kFileRead},
+        .changes_simulator_state = true,
     },
     SystemSubroutineDesc{
         .id = SystemSubroutineId{26},
@@ -636,6 +646,7 @@ inline constexpr std::array kSystemSubroutines = {
         .arg_policy = ArgCountPolicy{.min_args = 3, .max_args = 3},
         .semantic =
             FileIOSystemSubroutineInfo{.builtin_fn = BuiltinFn::kFileSeek},
+        .changes_simulator_state = true,
     },
     SystemSubroutineDesc{
         .id = SystemSubroutineId{27},
@@ -644,6 +655,7 @@ inline constexpr std::array kSystemSubroutines = {
         .arg_policy = ArgCountPolicy{.min_args = 1, .max_args = 1},
         .semantic =
             FileIOSystemSubroutineInfo{.builtin_fn = BuiltinFn::kFileRewind},
+        .changes_simulator_state = true,
     },
     SystemSubroutineDesc{
         .id = SystemSubroutineId{28},
@@ -690,6 +702,7 @@ inline constexpr std::array kSystemSubroutines = {
         .kind = SystemSubroutineKind::kFunction,
         .arg_policy = ArgCountPolicy{.min_args = 3, .max_args = std::nullopt},
         .semantic = ScanSystemSubroutineInfo{.source = ScanSourceKind::kFile},
+        .changes_simulator_state = true,
     },
     SystemSubroutineDesc{
         .id = SystemSubroutineId{34},
@@ -996,6 +1009,7 @@ inline constexpr std::array kSystemSubroutines = {
         .kind = SystemSubroutineKind::kTask,
         .arg_policy = ArgCountPolicy{.min_args = 0, .max_args = 1},
         .semantic = HostCommandSystemSubroutineInfo{},
+        .changes_simulator_state = true,
     },
     SystemSubroutineDesc{
         .id = SystemSubroutineId{66},
@@ -1003,6 +1017,7 @@ inline constexpr std::array kSystemSubroutines = {
         .kind = SystemSubroutineKind::kFunction,
         .arg_policy = ArgCountPolicy{.min_args = 0, .max_args = 1},
         .semantic = RandomSystemSubroutineInfo{.kind = RandomKind::kUrandom},
+        .changes_simulator_state = true,
     },
     SystemSubroutineDesc{
         .id = SystemSubroutineId{67},
@@ -1011,6 +1026,7 @@ inline constexpr std::array kSystemSubroutines = {
         .arg_policy = ArgCountPolicy{.min_args = 1, .max_args = 2},
         .semantic =
             RandomSystemSubroutineInfo{.kind = RandomKind::kUrandomRange},
+        .changes_simulator_state = true,
     },
     SystemSubroutineDesc{
         .id = SystemSubroutineId{68},
@@ -1019,6 +1035,7 @@ inline constexpr std::array kSystemSubroutines = {
         .arg_policy = ArgCountPolicy{.min_args = 0, .max_args = 1},
         .semantic =
             DistributionSystemSubroutineInfo{.kind = DistributionKind::kRandom},
+        .changes_simulator_state = true,
     },
     SystemSubroutineDesc{
         .id = SystemSubroutineId{69},

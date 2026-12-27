@@ -68,6 +68,9 @@ enum class DiagCode : std::uint32_t {
   // A port with a `uwire` net on either side whose nets are not merged into
   // one, which the standard asks a tool to warn of (LRM 23.3.3.6).
   kWarningUwirePortNotMerged,
+  // An immediate assertion the build skips has a condition that changes the
+  // design, a change the design then runs without (LRM 16.3, 20.11).
+  kWarningAssertSideEffect,
 };
 
 struct DiagCodeInfo {

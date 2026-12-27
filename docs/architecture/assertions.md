@@ -669,7 +669,15 @@ is off queues nothing, and a violation report raised then is dropped as it is ma
 assertion reached while checking is off evaluates nothing of itself, its expression included, so a
 call written there is not made. LRM 20.11 says only that Off stops the checking, and a disabled
 assertion's expression goes unevaluated in C, under `NDEBUG`, in Java and in Rust's `debug_assert!`,
-which is why a testbench is told never to put work it needs in an assertion.
+which is why a testbench is told never to put work it needs in an assertion. A build that skips
+assertions tells its user of that work: it warns, at the place it is written, of each assignment in
+an immediate assertion's condition and of each call there that changes the design or a state the
+simulator keeps, as far as declarations show. A function of the design's own that declares only
+inputs is not warned of, since SystemVerilog has no way for its writer to say it changes nothing.
+Neither is an action block, nor a call attached to a sequence's match (LRM 16.11), since each is
+there to act on what the assertion found; the expressions of a concurrent assertion have no side
+effects (LRM 16.6). A task turning assertions off while the design runs is the design's own act, and
+nothing warns of it.
 
 **A build that checks no assertions is the run with every statement `$assertoff` selects turned off
 before time zero and kept off, as no Unlock reaches.** Such a statement is lowered as one that does

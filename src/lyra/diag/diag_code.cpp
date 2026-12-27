@@ -62,6 +62,10 @@ constexpr std::array kEntries{
         DiagCode::kWarningUwirePortNotMerged,
         DiagCodeInfo{
             .kind = DiagKind::kWarning, .option = "uwire-port-not-merged"}},
+    std::pair{
+        DiagCode::kWarningAssertSideEffect,
+        DiagCodeInfo{
+            .kind = DiagKind::kWarning, .option = "assert-side-effect"}},
 };
 
 }  // namespace

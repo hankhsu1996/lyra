@@ -25,6 +25,7 @@
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <string>
 #include <string_view>
@@ -3582,6 +3583,278 @@ TEST(LyraWarnings, ARecordOfDiagnosticsForProgramsIsRefused) {
         << where;
     EXPECT_FALSE(std::filesystem::exists(*tmp_or / "told.json"));
   }
+}
+
+// The lines of `text` that open a warning of an effect skipped with its
+// assertion, without the name that ends each.
+auto SkippedEffectsIn(std::string_view text) -> std::vector<std::string> {
+  constexpr std::string_view kName = " [-Wassert-side-effect]";
+  std::vector<std::string> told;
+  for (const auto line : std::views::split(text, '\n')) {
+    const std::string_view written(line);
+    if (written.ends_with(kName)) {
+      told.emplace_back(written.substr(0, written.size() - kName.size()));
+    }
+  }
+  return told;
+}
+
+// A build that skips assertions evaluates no part of an immediate assertion's
+// condition (LRM 16.3, 20.11), so it warns of each thing there that changes
+// the design: an assignment, a call writing an argument or the object it is
+// made on, and a call of the language's own that moves on a state the tool
+// keeps. What only reads, what is never evaluated, and a function whose
+// declaration shows no effect are not warned of, and what stands inside an
+// effect already told of is part of it.
+TEST(LyraWarnings, AnEffectSkippedWithItsAssertionIsToldWhereItStands) {
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  constexpr std::string_view kHead =
+      "module Test;\n"
+      "  typedef enum {A, B} letter_t;\n"
+      "  class C;\n"
+      "    rand int d;\n"
+      "    function int bump(); d++; return d; endfunction\n"
+      "    function int store(output int x); x = d; return 1; endfunction\n"
+      "  endclass\n"
+      "  function automatic int reads(int x); return x; endfunction\n"
+      "  function automatic int gives(output int x); x = 1; return 1;\n"
+      "  endfunction\n"
+      "  function automatic int moves(inout int x); x++; return 1;\n"
+      "  endfunction\n"
+      "  function automatic int lends(ref int x); x++; return 1;\n"
+      "  endfunction\n"
+      "  function automatic int views(const ref int x); return x;\n"
+      "  endfunction\n"
+      "  int a, b, fd;\n"
+      "  int q[$];\n"
+      "  int m[string];\n"
+      "  string s;\n"
+      "  letter_t e;\n"
+      "  C o = new;\n"
+      "  semaphore keys = new(1);\n"
+      "  mailbox #(int) box = new;\n"
+      "  typedef int sized_t[];\n"
+      "  function automatic sized_t makes(output int x);\n"
+      "    sized_t made = new[3];\n"
+      "    x = 1;\n"
+      "    return made;\n"
+      "  endfunction\n"
+      "  function automatic int fills(output int x = b); x = 1; return 1;\n"
+      "  endfunction\n"
+      "  covergroup seen;\n"
+      "    coverpoint a;\n"
+      "  endgroup\n"
+      "  seen cover_a = new;\n"
+      "  initial begin\n";
+  struct Effect {
+    // Where in the condition it starts.
+    std::string_view at;
+    // The call's name, or nothing for an assignment.
+    std::string_view call;
+  };
+  struct Condition {
+    std::string_view text;
+    std::vector<Effect> effects;
+  };
+  const std::vector<Condition> conditions = {
+      {.text = "(a = 4)", .effects = {{.at = "a = 4", .call = ""}}},
+      {.text = "(a += 4)", .effects = {{.at = "a += 4", .call = ""}}},
+      {.text = "a++ > 0", .effects = {{.at = "a++", .call = ""}}},
+      {.text = "0 < --a", .effects = {{.at = "--a", .call = ""}}},
+      {.text = "o.randomize()",
+       .effects = {{.at = "o.rand", .call = "randomize"}}},
+      {.text = "o.randomize() with { d == reads(a); }",
+       .effects = {{.at = "o.rand", .call = "randomize"}}},
+      {.text = "o.randomize(d)",
+       .effects = {{.at = "o.rand", .call = "randomize"}}},
+      {.text = "o.randomize(null)", .effects = {}},
+      {.text = "std::randomize(a, b)",
+       .effects = {{.at = "std::", .call = "randomize"}}},
+      {.text = "std::randomize() with { a == b; }", .effects = {}},
+      {.text = "$cast(e, 1)", .effects = {{.at = "$cast", .call = "$cast"}}},
+      {.text = "gives(a)", .effects = {{.at = "gives", .call = "gives"}}},
+      {.text = "moves(a)", .effects = {{.at = "moves", .call = "moves"}}},
+      {.text = "lends(a)", .effects = {{.at = "lends", .call = "lends"}}},
+      {.text = "views(a)", .effects = {}},
+      {.text = "reads(a)", .effects = {}},
+      {.text = "o.bump()", .effects = {}},
+      {.text = "o.store(a)", .effects = {{.at = "o.store", .call = "store"}}},
+      {.text = "q.pop_front() == 1",
+       .effects = {{.at = "q.pop", .call = "pop_front"}}},
+      {.text = "q.size() == 0", .effects = {}},
+      {.text = "m.exists(\"k\")", .effects = {}},
+      {.text = "m.first(s)", .effects = {{.at = "m.first", .call = "first"}}},
+      {.text = "$fgets(s, fd)",
+       .effects = {{.at = "$fgets", .call = "$fgets"}}},
+      {.text = "$sscanf(s, \"%d\", a) == 1",
+       .effects = {{.at = "$sscanf", .call = "$sscanf"}}},
+      {.text = "$value$plusargs(\"n=%d\", a)",
+       .effects = {{.at = "$value", .call = "$value$plusargs"}}},
+      {.text = "$test$plusargs(\"n\")", .effects = {}},
+      {.text = "$fopen(\"f\") != 0",
+       .effects = {{.at = "$fopen", .call = "$fopen"}}},
+      {.text = "$fgetc(fd) != 0",
+       .effects = {{.at = "$fgetc", .call = "$fgetc"}}},
+      {.text = "$ungetc(1, fd) == 0",
+       .effects = {{.at = "$ungetc", .call = "$ungetc"}}},
+      {.text = "$fseek(fd, 0, 0) == 0",
+       .effects = {{.at = "$fseek", .call = "$fseek"}}},
+      {.text = "$rewind(fd) == 0",
+       .effects = {{.at = "$rewind", .call = "$rewind"}}},
+      {.text = "$ftell(fd) == 0", .effects = {}},
+      {.text = "$feof(fd) == 0", .effects = {}},
+      {.text = "$random != 0",
+       .effects = {{.at = "$random", .call = "$random"}}},
+      {.text = "$random(a) != 0",
+       .effects = {{.at = "$random", .call = "$random"}}},
+      {.text = "$urandom() != 0",
+       .effects = {{.at = "$urandom", .call = "$urandom"}}},
+      {.text = "$urandom_range(9, 1) != 0",
+       .effects = {{.at = "$urandom", .call = "$urandom_range"}}},
+      {.text = "$system(\"true\") == 0",
+       .effects = {{.at = "$system", .call = "$system"}}},
+      {.text = "$time >= 0", .effects = {}},
+      {.text = "keys.try_get()",
+       .effects = {{.at = "keys.", .call = "try_get"}}},
+      {.text = "box.try_put(1)",
+       .effects = {{.at = "box.", .call = "try_put"}}},
+      {.text = "box.try_get(a) > 0",
+       .effects = {{.at = "box.", .call = "try_get"}}},
+      {.text = "box.num() == 0", .effects = {}},
+      {.text = "a == 0 && q.pop_back() == 1 && gives(b)",
+       .effects =
+           {{.at = "q.pop", .call = "pop_back"},
+            {.at = "gives", .call = "gives"}}},
+      {.text = "reads(q.pop_front()) == 1",
+       .effects = {{.at = "q.pop", .call = "pop_front"}}},
+      {.text = "(a = q.pop_front()) == 1",
+       .effects = {{.at = "a = q", .call = ""}}},
+      {.text = "fills()", .effects = {{.at = "fills", .call = "fills"}}},
+      {.text = "cover_a.get_inst_coverage() > 1", .effects = {}},
+      {.text = "seen::get_coverage() > 1", .effects = {}},
+      {.text = "cover_a.get_inst_coverage(a, b) > 1",
+       .effects = {{.at = "cover_a", .call = "get_inst_coverage"}}},
+      {.text = "$bits(q.pop_front()) == 32", .effects = {}},
+      {.text = "$size(q) == 0", .effects = {}},
+      {.text = "$size(makes(a)) == 3",
+       .effects = {{.at = "makes", .call = "makes"}}},
+      {.text = "q[0] == 0 && e.next() == B", .effects = {}},
+  };
+
+  std::string source(kHead);
+  std::vector<std::string> expected;
+  int line = static_cast<int>(std::ranges::count(kHead, '\n'));
+  for (const Condition& condition : conditions) {
+    constexpr std::string_view kBefore = "    assert (";
+    source += std::format("{}{});\n", kBefore, condition.text);
+    ++line;
+    for (const Effect& effect : condition.effects) {
+      expected.push_back(
+          std::format(
+              "effects.sv:{}:{}: warning: {} is skipped with its assertion",
+              line, kBefore.size() + condition.text.find(effect.at) + 1,
+              effect.call.empty()
+                  ? std::string("this assignment")
+                  : std::format("the call to '{}'", effect.call)));
+    }
+  }
+  source += "  end\nendmodule\n";
+  WriteFile(*tmp_or / "effects.sv", source);
+
+  const auto dump = [&](std::string_view options) {
+    return RunLyraFrom(
+        ResolveLyra(), *tmp_or,
+        std::format("dump hir {} --top Test effects.sv", options));
+  };
+  const auto skipped = dump("--assertions skip");
+  EXPECT_THAT(skipped, ExitedWithCode(0)) << skipped.stderr_text;
+  EXPECT_EQ(SkippedEffectsIn(skipped.stderr_text), expected)
+      << skipped.stderr_text;
+  EXPECT_EQ(
+      CountOccurrences(
+          skipped.stderr_text,
+          "note: write it outside the assertion to keep it\n"),
+      expected.size());
+  const auto silenced = dump("--assertions skip -Wno-assert-side-effect");
+  EXPECT_THAT(silenced, ExitedWithCode(0)) << silenced.stderr_text;
+  EXPECT_THAT(silenced.stderr_text, Not(HasSubstr("skipped")));
+  EXPECT_THAT(silenced.stderr_text, Not(HasSubstr("outside the assertion")));
+  const auto checked = dump("--assertions check");
+  EXPECT_THAT(checked, ExitedWithCode(0)) << checked.stderr_text;
+  EXPECT_THAT(checked.stderr_text, Not(HasSubstr("skipped")));
+}
+
+// Every form of immediate assertion a build skips tells of what it skips,
+// whatever body it stands in, once for its place however many times that text
+// is lowered, on a build and on one the cache answers alike. An action block
+// is what the user wrote to do about the answer, so it is not told of.
+TEST(LyraWarnings, EverySkippedAssertionTellsOfItsEffectsOnce) {
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(
+      *tmp_or / "forms.sv",
+      "`define CHECKED(e) assert (e)\n"
+      "class Boxed #(int N = 1);\n"
+      "  int q[$];\n"
+      "  function void take();\n"
+      "    assert (q.pop_front() == N);\n"
+      "  endfunction\n"
+      "endclass\n"
+      "module Test;\n"
+      "  int q[$];\n"
+      "  let popped = q.pop_front() == 6;\n"
+      "  Boxed #(1) one = new;\n"
+      "  Boxed #(2) two = new;\n"
+      "  task drain();\n"
+      "    assume (q.pop_front() == 1);\n"
+      "  endtask\n"
+      "  for (genvar i = 0; i < 3; ++i) begin : g\n"
+      "    initial assert (q.pop_front() == i);\n"
+      "  end\n"
+      "  assert #0 ($urandom() != 1);\n"
+      "  initial begin\n"
+      "    cover (q.pop_front() == 2);\n"
+      "    assert #0 (q.pop_front() == 3);\n"
+      "    assert final (q.pop_front() == 4);\n"
+      "    `CHECKED(q.pop_front() == 5);\n"
+      "    assert (popped);\n"
+      "    assert (q.size() == 0) q.push_back(1); else q.push_back(2);\n"
+      "    one.take();\n"
+      "    two.take();\n"
+      "    drain();\n"
+      "    $display(\"done\");\n"
+      "  end\n"
+      "endmodule\n");
+  const auto built =
+      BuildTwice(*tmp_or, "--assertions skip --top Test forms.sv");
+  EXPECT_THAT(built, ExitedWithCode(0)) << built.stderr_text;
+  auto told = SkippedEffectsIn(built.stderr_text);
+  std::ranges::sort(told);
+  std::vector<std::string> expected;
+  for (const std::string_view place :
+       {"5:13", "10:16", "14:13", "17:21", "21:12", "22:16", "23:19",
+        "24:14"}) {
+    expected.push_back(
+        std::format(
+            "forms.sv:{}: warning: the call to 'pop_front' is skipped with "
+            "its assertion",
+            place));
+  }
+  expected.emplace_back(
+      "forms.sv:19:14: warning: the call to '$urandom' is skipped with its "
+      "assertion");
+  std::ranges::sort(expected);
+  EXPECT_EQ(told, expected) << built.stderr_text;
+  EXPECT_THAT(built.stderr_text, HasSubstr("9 warnings generated.\n"));
+
+  const auto run = RunLyraFrom(
+      ResolveLyra(), *tmp_or,
+      "run --backend llvm --assertions skip -Werror=assert-side-effect --top "
+      "Test forms.sv");
+  EXPECT_THAT(run, ExitedWithCode(1)) << run.stderr_text;
+  EXPECT_THAT(run.stderr_text, HasSubstr("9 errors generated.\n"));
+  EXPECT_THAT(run.stdout_text, Not(HasSubstr("done")));
 }
 
 // A module lowered once for each of two parameter values finds whatever its

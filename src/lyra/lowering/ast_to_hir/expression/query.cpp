@@ -5,6 +5,7 @@
 #include <expected>
 #include <optional>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <slang/ast/Expression.h>
@@ -22,7 +23,7 @@
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
-#include "lyra/lowering/ast_to_hir/expression/query_reads_its_operand.hpp"
+#include "lyra/lowering/ast_to_hir/expression/evaluates_argument.hpp"
 #include "lyra/lowering/ast_to_hir/expression/selects.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
@@ -673,9 +674,16 @@ template auto LowerQueryExpr(
     const slang::ast::CallExpression& call, source::Span span)
     -> diag::Result<std::optional<hir::Expr>>;
 
-auto QueryReadsItsOperand(const slang::ast::CallExpression& call) -> bool {
+auto EvaluatesArgument(
+    const slang::ast::CallExpression& call, std::size_t position) -> bool {
+  const auto* system =
+      std::get_if<slang::ast::CallExpression::SystemCallInfo>(&call.subroutine);
+  if (system == nullptr || !system->subroutine->isArgUnevaluated(position)) {
+    return true;
+  }
   const std::optional<QueryKind> query = QueryOf(call);
-  return query.has_value() && OperandIsRead(*query, *call.arguments()[0]->type);
+  return query.has_value() && position == 0 &&
+         OperandIsRead(*query, *call.arguments()[0]->type);
 }
 
 }  // namespace lyra::lowering::ast_to_hir

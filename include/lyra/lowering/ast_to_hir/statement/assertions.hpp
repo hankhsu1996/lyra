@@ -69,6 +69,15 @@ struct StaticConcurrentAssertion {
 [[nodiscard]] auto RefusalTheUncheckedBuildGetsPast(diag::Diagnostic refusal)
     -> std::unexpected<diag::Diagnostic>;
 
+// Warns of each change to the design that evaluating the condition of `as`, an
+// assertion this build never evaluates, would have made (LRM 16.3), at the
+// place it is written. A function whose declaration shows no change is not
+// warned of, since SystemVerilog gives its writer no way to say it makes none.
+// Neither is an action block, which is there for the condition's answer alone.
+void WarnOfSkippedSideEffects(
+    ProcessLowerer& proc, const WalkFrame& frame,
+    const slang::ast::ImmediateAssertionStatement& as);
+
 // Declares `statement`, the statement being lowered, written at `span`, as one
 // the assertion control tasks select (LRM 20.11), in the scope it stands in.
 [[nodiscard]] auto DeclareControlledAssertion(

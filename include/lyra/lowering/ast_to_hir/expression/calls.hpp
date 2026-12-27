@@ -26,4 +26,8 @@ auto LowerCallExpr(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
     source::Span span) -> diag::Result<hir::Expr>;
 
+// Whether `call`, a call of a built-in `randomize`, is a class's (LRM 18.6.1)
+// rather than the scope randomize of the `std` package (LRM 18.12).
+auto IsClassRandomize(const slang::ast::CallExpression& call) -> bool;
+
 }  // namespace lyra::lowering::ast_to_hir

@@ -30,6 +30,13 @@ auto ImportedLibraryClassOf(const slang::ast::ClassType& cls)
 auto RuntimeCarriedMethodOf(const slang::ast::SubroutineSymbol& method)
     -> std::optional<support::BuiltinFn>;
 
+// Whether a call of `method`, one that answers a value, changes the object it
+// is made on, where `method` is one of `std`'s: a semaphore's `try_get()` (LRM
+// 15.3.4), a mailbox's `try_put()` and `try_get()` (LRM 15.4.4, 15.4.6).
+// Nothing in the front end's declaration of one says so.
+auto StdMethodChangesItsObject(const slang::ast::SubroutineSymbol& method)
+    -> bool;
+
 // Whether `prop` refers to the object its handle names without keeping it
 // (LRM 8.30): a property Lyra's own definitions declare `(* lyra_weak *)`. The
 // attribute means nothing in a design's own text, which LRM 5.12 leaves to the
