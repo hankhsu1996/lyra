@@ -2,6 +2,7 @@
 
 #include <bit>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -12,10 +13,14 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
+#include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/object_ref.hpp"
+#include "lyra/runtime/open_write.hpp"
 #include "lyra/runtime/owned_call.hpp"
+#include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/trigger.hpp"
+#include "lyra/value/integral_words.hpp"
 #include "lyra/value/kept_copy.hpp"
 #include "lyra/value/value_type.hpp"
 
@@ -163,32 +168,106 @@ void ErasedReference::BeforeActedOn() const {
   }
 }
 
-void ErasedReference::AfterModify(
-    const PartPath& within, const Change& change, bool accumulated) const {
-  std::visit(
+namespace {
+
+auto CellAt(void* object) -> VariableCell& {
+  return *static_cast<VariableCell*>(object);
+}
+constexpr WriteDestinationOperations kVariableDestination{
+    .tell =
+        [](void* object, const PartPath& part, const Change& change,
+           bool accumulated) {
+          current_runtime().WakeParkedOn(
+              CellAt(object), part, change, accumulated);
+        },
+    .watched_inside =
+        [](void* object, const PartPath& part) {
+          return CellAt(object).WatchedInside(part);
+        },
+    .before_modify =
+        [](void* object, const PartPath& part, CopyOriginal copy) {
+          return CellAt(object).BeforeModify(part, copy);
+        },
+    .before_modify_bits =
+        [](void* object, const PartPath& part, value::IntegralView live,
+           value::BitPositions bits) {
+          return CellAt(object).BeforeModifyBits(part, live, bits);
+        }};
+
+// A wait on an object reevaluates the expression that reached it, so it is
+// told nothing about what moved. A class object's properties are never what an
+// `always_comb` or `always_latch` is triggered by (LRM 9.2.2.2.1), so an object
+// keeps only what its class's sampled reads read (LRM 16.5.1), and that whole,
+// whichever part a write modifies.
+auto ObjectAt(void* object) -> GcObject& {
+  return *static_cast<GcObject*>(object);
+}
+auto BeforeModifyObject(void* object) -> bool {
+  ObjectAt(object).BeforeWrite();
+  return false;
+}
+constexpr WriteDestinationOperations kObjectDestination{
+    .tell = [](void* object, const PartPath&, const Change&,
+               bool) { ObjectAt(object).PublishChange(); },
+    .watched_inside = [](void*, const PartPath&) { return false; },
+    .before_modify = [](void* object, const PartPath&,
+                        CopyOriginal) { return BeforeModifyObject(object); },
+    .before_modify_bits =
+        [](void* object, const PartPath&, value::IntegralView,
+           value::BitPositions) { return BeforeModifyObject(object); }};
+
+}  // namespace
+
+auto PlaceIn(VariableCell& variable, const PartPath& path) -> DestinationPlace {
+  return {
+      .object = &variable,
+      .operations = &kVariableDestination,
+      .path = path,
+      .watched = variable.Watched(),
+      .keeps_originals = variable.KeepsOriginals()};
+}
+
+auto ErasedReference::Place() const -> DestinationPlace {
+  return std::visit(
       Overloaded{
-          [](std::monostate) {},
+          [](std::monostate) { return DestinationPlace{}; },
           [&](const HeldByVariable& variable) {
-            current_runtime().WakeParkedOn(
-                *variable.cell, path.Join(within), change, accumulated);
+            return PlaceIn(*variable.cell, path);
           },
-          [](GcObject* object) { object->PublishChange(); },
+          [&](GcObject* object) {
+            return DestinationPlace{
+                .object = object,
+                .operations = &kObjectDestination,
+                .path = path,
+                .watched = object->Watched(),
+                .keeps_originals = object->Samples()};
+          },
           // What a net shows moves as the net resolves, and the net tells its
           // own waits then; nothing writes it through a reference.
-          [](HeldByNet) {}},
+          [](HeldByNet) { return DestinationPlace{}; }},
       holder);
 }
 
+void ErasedReference::AfterModify(
+    const PartPath& within, const Change& change, bool accumulated) const {
+  const DestinationPlace place = Place();
+  if (place.operations != nullptr) {
+    place.operations->tell(
+        place.object, place.path.Join(within), change, accumulated);
+  }
+}
+
 auto ErasedReference::WatchedInside(const PartPath& within) const -> bool {
-  return std::visit(
-      Overloaded{
-          [](std::monostate) { return false; },
-          [&](const HeldByVariable& variable) {
-            return NamesItsPart() &&
-                   variable.cell->WatchedInside(path.Join(within));
-          },
-          [](GcObject*) { return false; }, [](HeldByNet) { return false; }},
-      holder);
+  const DestinationPlace place = Place();
+  return place.operations != nullptr &&
+         place.operations->watched_inside(
+             place.object, place.path.Join(within));
+}
+
+auto ErasedReference::BeforeModify(CopyOriginal copy) const -> bool {
+  const DestinationPlace place = Place();
+  return place.operations != nullptr &&
+         place.operations->before_modify(place.object, place.path, copy);
 }
 
 auto ErasedReference::ReportsTo() const -> Observable* {
@@ -323,61 +402,40 @@ void ExchangeLaidOut(const value::ValueType& type, void* live, void* kept) {
   type.Assign(kept, held.Bytes());
 }
 
-auto WrittenPart::BeforeModifyBits(
-    const PartPath& within, value::IntegralView live,
-    value::BitPositions bits) const -> bool {
-  if (object != nullptr) {
-    object->BeforeWrite();
+namespace {
+
+// An overridden write of the part of a variable `reference` names, which lands
+// in the part and is taken back out of it once the write is over: the variable
+// is then handed the part as the write left it.
+class OverriddenPartWrite final : public OverriddenWrite {
+ public:
+  OverriddenPartWrite(const ErasedReference& reference, OwnedOriginal before)
+      : reference_(reference), before_(std::move(before)) {
   }
-  return place != nullptr &&
-         place->BeforeModifyBits(path.Join(within), live, bits);
-}
 
-// A variable keeps the original of the part a write modifies. A class
-// object's properties are never what an `always_comb` or `always_latch` is
-// triggered by (LRM 9.2.2.2.1), so an object keeps only what its class's
-// sampled reads read (LRM 16.5.1), and that whole, whichever part a write
-// modifies. A net's shown value moves as the net resolves.
-auto WrittenPartThrough(const ErasedReference& lent) -> WrittenPart {
-  return std::visit(
-      Overloaded{
-          [](std::monostate) -> WrittenPart { return {}; },
-          [&](const HeldByVariable& variable) -> WrittenPart {
-            if (!lent.NamesItsPart()) {
-              return {};
-            }
-            return {.place = variable.cell, .path = lent.path};
-          },
-          [](GcObject* object) -> WrittenPart {
-            if (!object->Samples()) {
-              return {};
-            }
-            return {.object = object};
-          },
-          [](HeldByNet) -> WrittenPart { return {}; }},
-      lent.holder);
-}
-
-auto StepFormedAt(value::Formation formed, const PartPath& step) -> StepFormed {
-  switch (formed) {
-    case value::Formation::kExisting:
-      return ElementThere{};
-    case value::Formation::kNowhere:
-      return ElementNowhere{};
-    case value::Formation::kMade:
-      return ElementMade{
-          .element = step.IsInexact()
-                         ? std::nullopt
-                         : std::optional<PositionRun>(PositionRun{
-                               .first = step.Steps().front(), .count = 1})};
+  [[nodiscard]] auto LandsIn() -> void* override {
+    return reference_.storage;
   }
-  throw InternalError("StepFormedAt: unknown formation");
-}
+  void Apply() override {
+    before_->Exchange();
+    reference_.WritePart([&] { before_->Exchange(); });
+  }
 
-void UnknownWriteOutcome() {
-  throw InternalError(
-      "WriteBracket: a write learned an outcome it cannot have -- please "
-      "report this as a bug");
+ private:
+  ErasedReference reference_;
+  OwnedOriginal before_;
+};
+
+}  // namespace
+
+auto ErasedReference::PartDestination(CopyOriginal copy) const
+    -> WriteDestination {
+  if (OverridesWrites()) {
+    return WriteDestination(
+        std::make_unique<OverriddenPartWrite>(
+            *this, copy(current_runtime().StorageForEffects())));
+  }
+  return {storage, Place()};
 }
 
 auto ErasedReference::Part(

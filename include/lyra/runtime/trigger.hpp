@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <variant>
@@ -131,14 +132,39 @@ struct Trigger {
   [[nodiscard]] static auto OfWhole(WatchedPlace place) -> Trigger;
 };
 
+// Which of 32 adjacent positions of a part are meant, a bit for each from the
+// lowest. The first of them is a multiple of 32, so where the positions are
+// bits, all of them lie in one machine word of the value.
+using PositionMarks = std::uint32_t;
+inline constexpr std::int64_t kPositionsMarked =
+    std::numeric_limits<PositionMarks>::digits;
+
+// One word of each plane of an integral value, at the same place in both; a
+// plane a two-state value does not carry is clear.
+struct PlaneWords {
+  std::uint64_t value = 0;
+  std::uint64_t unknown = 0;
+
+  [[gnu::always_inline]] auto operator==(const PlaneWords&) const
+      -> bool = default;
+};
+
+// The words of `value` at `word`.
+[[nodiscard, gnu::always_inline]] inline auto PlaneWordsAt(
+    const value::AnyConstIntegralView auto& value, std::size_t word)
+    -> PlaneWords {
+  return {
+      .value = value::WordOrZero(value.value, word),
+      .unknown = value::WordOrZero(value.unknown, word)};
+}
+
 // What a write that changed a part of an observable did to that part, as far
 // as a wait on the part, or on a part inside it, can be told (LRM 4.3). The
 // write is what holds the value it replaced and the value it left, so it
 // answers for every wait at once. Where the part is a packed value, the change
-// is which bits the write reached and, for the words they lie in, which of
-// them moved and which of those rose or fell, worked out once as the write
-// lands: the parts holding a bit that moved are found from those bits, a part
-// holding none is never visited, and a wait for an edge asks whether its
+// is which bits the write reached and what the words they lie in held before
+// and after it: the parts holding a bit that moved are found from those words,
+// a part holding none is never visited, and a wait for an edge asks whether its
 // part's least significant bit made the edge. Where the part is any other
 // value whose type names its parts, the change is the value before and after
 // the write, read where each lies while the waits are told, so a wait on a
@@ -182,9 +208,23 @@ class Change {
   [[nodiscard]] static auto Elements(std::optional<PositionRun> reached)
       -> Change;
 
+  // What a write of the bits, or the elements, `reached` may do, whatever it
+  // stores there: any event at each of them. Where there is no run, it may
+  // reach all there are.
+  [[nodiscard]] static auto OfAnyWrite(std::optional<PositionRun> reached)
+      -> Change;
+
+  // A change of the bits `reached` of an integral value, all of which lie in
+  // the word `word` of it, from `before` to `after`, which hold the same in
+  // every other bit.
+  [[nodiscard]] static auto InWord(
+      std::size_t word, PlaneWords before, PlaneWords after,
+      value::BitPositions reached) -> Change;
+
   // The bits of `storage` at `reached`, kept as they stand before a write that
-  // reaches them. The words kept are the storage's own words those bits lie
-  // in, so the bits cost the words they span and no value is built.
+  // reaches them and no others. The words kept are the storage's own words
+  // those bits lie in, so the bits cost the words they span and no value is
+  // built.
   [[nodiscard]] static auto Reaching(
       const value::ConstIntegralView& storage, value::BitPositions reached)
       -> Change;
@@ -192,13 +232,6 @@ class Change {
   // The same words of the storage once the write has landed, from which what
   // became of each bit is worked out.
   void SetAfter(const value::ConstIntegralView& storage);
-
-  // The same two for storage that is one word in each plane, which is handed
-  // over as those words; a plane a two-state value does not carry is clear.
-  [[nodiscard]] static auto ReachingInWord(
-      std::uint64_t value, std::uint64_t unknown, value::BitPositions reached)
-      -> Change;
-  void SetAfterInWord(std::uint64_t value, std::uint64_t unknown);
 
   // Whether the bits reached hold what they held before. Asked before the
   // change is told, so a write that moved nothing is no change.
@@ -211,17 +244,25 @@ class Change {
   // many waits read the whole.
   [[nodiscard]] auto ReachesNothing() const -> bool;
 
-  // The first of the bits, or the elements, at `within` that this change may
-  // have changed, none where it shows every one of them as it was. A wait on
-  // any change of a run of them is reached exactly where there is one, and
-  // whatever its observation holds then decides.
-  [[nodiscard]] auto FirstMovedIn(PositionRun within) const
-      -> std::optional<std::int64_t>;
+  // The bits, or the elements, the change reached, every one outside them being
+  // as it was: all there are where it does not say which.
+  [[nodiscard]] auto Reached() const -> PositionRun {
+    return reached_;
+  }
 
-  // Whether the bit at `position` made `edge` (LRM 9.4.2, Table 9-2), which
-  // decides a wait for that edge of it. Only a change saying what the bit held
-  // before and after can answer, and every write reaching such a bit is one.
-  [[nodiscard]] auto MadeEdgeAt(
+  // Those of the bits, or the elements, `asked` marks from `first` on that this
+  // change may be an event for a wait on `edge` of (LRM 9.4.2, Table 9-2). A
+  // wait on any change of a run of them is reached exactly where there is one,
+  // and whatever its observation holds then decides; an edge is decided here,
+  // so only a change saying what the bits held before and after is asked for
+  // one, and every write reaching such a bit is one. They are answered together
+  // because a value's bits move by the word; where the elements of a value have
+  // to be compared to tell, only those asked of are.
+  [[nodiscard]] auto EventsIn(
+      std::int64_t first, PositionMarks asked, support::EventEdge edge) const
+      -> PositionMarks;
+  // The same of the one bit, or element, at `position`.
+  [[nodiscard]] auto IsAnEventAt(
       std::int64_t position, support::EventEdge edge) const -> bool;
 
   // What became of the part `step` names inside the part this change is of
@@ -230,45 +271,30 @@ class Change {
   [[nodiscard]] auto Inside(std::uint32_t step) const -> std::optional<Change>;
 
  private:
-  // Nothing known but that the part may have changed.
-  struct Unknown {};
-  // Several elements in a row reached.
-  struct ElementRun {
-    PositionRun reached;
-  };
+  // Nothing known but which positions were reached.
+  struct ReachedOnly {};
+  // Any value at all may be stored at the positions reached.
+  struct AnyWrite {};
   // The storage's words the bits reached lie in, `count` from `first_word` on,
-  // as three runs one after another. Until the write lands the first two are
-  // the value plane and the unknown plane as they stood before it; once it
-  // has, the three are the transitions of those words, the bits that moved,
-  // rose and fell. A word a plane does not reach is clear. Bits lying in one
-  // word need no buffer.
+  // as four runs one after another: the value plane and the unknown plane as
+  // they stood before the write, and the two as they stand after it. Until the
+  // write lands the last two are clear, as is a word a plane does not reach.
+  // Bits lying in one word need no buffer.
   struct BitWords {
     static constexpr std::size_t kBeforeValue = 0;
     static constexpr std::size_t kBeforeUnknown = 1;
-    static constexpr std::size_t kMoved = 0;
-    static constexpr std::size_t kRose = 1;
-    static constexpr std::size_t kFell = 2;
-    static constexpr std::size_t kRuns = 3;
+    static constexpr std::size_t kAfterValue = 2;
+    static constexpr std::size_t kAfterUnknown = 3;
+    static constexpr std::size_t kRuns = 4;
 
     [[nodiscard]] auto WordsOf(std::size_t run) -> std::span<std::uint64_t>;
     [[nodiscard]] auto WordsOf(std::size_t run) const
         -> std::span<const std::uint64_t>;
-    // Works out the transitions of the word `word` of the run, from what it
-    // held before and the planes `value_after` and `unknown_after` it holds
-    // now.
-    void Classify(
-        std::size_t word, std::uint64_t value_after,
-        std::uint64_t unknown_after);
     // The bits of the word `word` of the run whose move is an event for a wait
     // on `edge` of them.
     [[nodiscard]] auto EventsIn(std::size_t word, support::EventEdge edge) const
         -> std::uint64_t;
-    // The first bit at `at`, which lies within the bits reached, that moved as
-    // an event for a wait on `edge` of it; none where no bit there did.
-    [[nodiscard]] auto FirstEvent(PositionRun at, support::EventEdge edge) const
-        -> std::optional<std::int64_t>;
 
-    PositionRun reached;
     std::size_t first_word = 0;
     std::size_t count = 0;
     base::FixedArray<std::uint64_t, 4> words;
@@ -279,10 +305,15 @@ class Change {
     const void* before;
     const void* after;
   };
-  using Shape = std::variant<Unknown, ElementRun, BitWords, ReplacedValue>;
+  using Shape = std::variant<ReachedOnly, AnyWrite, BitWords, ReplacedValue>;
 
-  explicit Change(Shape shape);
+  // Every position there is.
+  static constexpr PositionRun kEverywhere{
+      .first = 0, .count = std::numeric_limits<std::int64_t>::max()};
 
+  Change(PositionRun reached, Shape shape);
+
+  PositionRun reached_;
   Shape shape_;
 };
 

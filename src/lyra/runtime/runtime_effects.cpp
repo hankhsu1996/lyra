@@ -29,7 +29,6 @@
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/loop_blocks.hpp"
 #include "lyra/runtime/observable.hpp"
-#include "lyra/runtime/part_waits.hpp"
 #include "lyra/runtime/program_threads.hpp"
 #include "lyra/runtime/property_wait.hpp"
 #include "lyra/runtime/reaction.hpp"
@@ -43,7 +42,6 @@
 #include "lyra/runtime/vpi_callbacks.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/support/assertion_control.hpp"
-#include "lyra/support/event_edge.hpp"
 #include "lyra/value/format.hpp"
 
 namespace lyra::runtime {
@@ -141,12 +139,6 @@ void RequireObservedRegionsAhead(
       "current_runtime(): called on a thread with no attached Runtime");
 }
 
-// The same for placing what a change wakes, which every change that is an
-// event asks.
-[[noreturn]] [[gnu::cold]] [[gnu::noinline]] void UnknownWakePlacement() {
-  throw InternalError("RuntimeEffects::PlaceWoken: unknown wake placement");
-}
-
 }  // namespace
 
 auto current_runtime() -> RuntimeEffects& {
@@ -232,19 +224,12 @@ void RuntimeEffects::PlaceWoken(
     ++kept.counts.executions_woken;
     ++kept.WorkOf(woken.Context().procedure).woken;
   }
-  switch (placement) {
-    case WakePlacement::kActiveRegion:
-      WokenQueueIn(regions).Place(woken);
-      return;
-    case WakePlacement::kAtTheOccurrence:
-      RunExecutionAtTheOccurrence(woken);
-      return;
-    case WakePlacement::kObservedRegion:
-      AsRuntime(*this).event_queue_.Current()[support::Region::kObserved].Place(
-          woken);
-      return;
+  if (const std::optional<support::Region> region =
+          RegionWokenIn(placement, regions)) {
+    WokenQueueIn(*region).Place(woken);
+  } else {
+    RunExecutionAtTheOccurrence(woken);
   }
-  UnknownWakePlacement();
 }
 
 void RuntimeEffects::PlaceUpdate(Schedulable& update) {
@@ -255,14 +240,14 @@ void RuntimeEffects::PlaceUpdate(Schedulable& update) {
   }
   // One that has run lies in no queue.
   Schedulable*& last = AsRuntime(*this).last_update_placed_;
-  WokenQueueIn(ExecutionContext::OfTheRun().regions)
+  WokenQueueIn(ExecutionContext::OfTheRun().regions.active)
       .PlaceAfter(last != nullptr && last->Linked() ? last : nullptr, update);
   last = &update;
 }
 
-auto RuntimeEffects::WokenQueueIn(RegionSet regions) -> RegionQueue& {
+auto RuntimeEffects::WokenQueueIn(support::Region region) -> RegionQueue& {
   // An occurrence is now, so what it wakes lands in the slot running now.
-  return AsRuntime(*this).event_queue_.Current()[regions.active];
+  return AsRuntime(*this).event_queue_.Current()[region];
 }
 
 void RuntimeEffects::RunExecutionAtTheOccurrence(Schedulable& woken) {
@@ -653,10 +638,12 @@ void CountReached() {
   }
 }
 
-// Reaches each wait `for_each` visits that `told` answers true of.
-template <class ForEach, class Told>
-void TellEach(RuntimeEffects& effects, ForEach for_each, Told told) {
-  for_each([&](WaitMembership& membership) {
+// Reaches each wait on `enrolled` that `told` answers true of.
+template <class Told>
+void TellEach(
+    RuntimeEffects& effects, IntrusiveHList<WaitMembership>& enrolled,
+    Told told) {
+  enrolled.ForEach([&](WaitMembership& membership) {
     CountReached();
     if (told(membership)) {
       Reach(effects, membership);
@@ -664,36 +651,13 @@ void TellEach(RuntimeEffects& effects, ForEach for_each, Told told) {
   });
 }
 
-// Visits the waits of `enrolled`, the waits on one part `change` may have
-// changed, whose least significant bit is at `lowest`, that the change may be
-// an event for: each wait for any change of the part, and each wait for an edge
-// that bit made (LRM 9.4.2).
-auto MaybeAffected(
-    const PartWaits& enrolled, std::int64_t lowest, const Change& change) {
-  return [&enrolled, lowest, &change](auto fn) {
-    enrolled.ForEach(
-        [&](support::EventEdge edge) {
-          return change.MadeEdgeAt(lowest, edge);
-        },
-        fn);
-  };
-}
-
-// A write the open interval accumulated reaches a per-interval observer only
-// as the interval's net change, when the interval ends.
-auto ToldOfWrite(bool accumulated) {
-  return [accumulated](const WaitMembership& membership) {
-    return !accumulated || !ToldPerInterval(membership);
-  };
-}
-
 }  // namespace
 
 void RuntimeEffects::TellChange(
-    const PartWaits& enrolled, std::int64_t lowest, const Change& change,
-    bool accumulated) {
-  TellEach(
-      *this, MaybeAffected(enrolled, lowest, change), ToldOfWrite(accumulated));
+    IntrusiveHList<WaitMembership>& enrolled, bool accumulated) {
+  TellEach(*this, enrolled, [&](const WaitMembership& membership) {
+    return !accumulated || !ToldPerInterval(membership);
+  });
 }
 
 void RuntimeEffects::WakeParkedOn(IntrusiveHList<WaitMembership>& enrolled) {
@@ -710,38 +674,12 @@ void RuntimeEffects::WakeParkedOn(IntrusiveHList<WaitMembership>& enrolled) {
 void RuntimeEffects::WakeEach(IntrusiveHList<WaitMembership>& enrolled) {
   WaitMembership* const rest =
       enrolled.ForEachWhile([this](WaitMembership& membership) {
-        const std::optional<QueuedByReaching> queued =
-            membership.WokenByReaching();
-        if (!queued.has_value()) {
+        if (!membership.IsQueuedByReaching()) {
           return false;
         }
-        const bool placed = std::visit(
-            Overloaded{
-                [&](Reaction* reaction) {
-                  if (!reaction->WakeIfBlocked(
-                          WokenQueueIn(reaction->Regions()))) {
-                    return false;
-                  }
-                  if constexpr (kKeepsStatistics) {
-                    KeptWork& kept = TheKeptWork();
-                    ++kept.counts.executions_woken;
-                    ++kept.WorkOf(reaction->Context().procedure).woken;
-                  }
-                  return true;
-                },
-                [&](Fanout* fanout) {
-                  fanout->Reached(*this);
-                  return true;
-                },
-                [&](ClockedEdge* edge) {
-                  edge->Reached(*this);
-                  return true;
-                }},
-            *queued);
-        if (placed) {
-          CountReached();
-        }
-        return placed;
+        CountReached();
+        Reach(*this, membership);
+        return true;
       });
   if (rest != nullptr) {
     TellFrom(enrolled, *rest);
@@ -800,8 +738,8 @@ void RuntimeEffects::TellOneOccurrence(base::FunctionRef<void()> tell) {
 }
 
 void RuntimeEffects::TellIntervalChange(
-    const PartWaits& enrolled, std::int64_t lowest, const Change& change) {
-  TellEach(*this, MaybeAffected(enrolled, lowest, change), ToldPerInterval);
+    IntrusiveHList<WaitMembership>& enrolled) {
+  TellEach(*this, enrolled, ToldPerInterval);
 }
 
 // What runs on no thread -- a deferred effect, a timer -- or nothing at all

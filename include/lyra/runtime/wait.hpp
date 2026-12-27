@@ -279,9 +279,8 @@ class DecidingAndThrough {
 // membership decides for its observer: a reaction its wait tells, the update of
 // the drives that give an object to others, which runs ahead of every reaction,
 // or the turn of the processes waiting together for an edge of a clock. Each is
-// placed in the queue of the active region of its region set, once however
-// often it is reached before it runs, and placing it asks nothing of the
-// occurrence.
+// placed in the queue of the region a wake runs it in, once however often it is
+// reached before it runs, and placing it asks nothing of the occurrence.
 using QueuedByReaching = std::variant<Reaction*, Fanout*, ClockedEdge*>;
 
 // What an occurrence reaching a membership does with what observes there, where
@@ -328,17 +327,26 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
   // count of its own, as a C string ends at its terminator.
   bool last_in_its_row = false;
 
+  // Whether being reached is all that decides here, and places what observes in
+  // a queue.
+  [[nodiscard]] auto IsQueuedByReaching() const noexcept -> bool {
+    switch (when_reached) {
+      case WhenReached::kTold:
+      case WhenReached::kRunAtTheOccurrence:
+        return false;
+      case WhenReached::kQueued:
+        return true;
+    }
+    std::unreachable();
+  }
+
   // What being reached alone places in a queue, where that is all it decides;
   // none otherwise.
   [[nodiscard]] auto WokenByReaching() const noexcept
       -> std::optional<QueuedByReaching> {
     using Queued = std::optional<QueuedByReaching>;
-    switch (when_reached) {
-      case WhenReached::kTold:
-      case WhenReached::kRunAtTheOccurrence:
-        return std::nullopt;
-      case WhenReached::kQueued:
-        break;
+    if (!IsQueuedByReaching()) {
+      return std::nullopt;
     }
     return std::visit(
         Overloaded{

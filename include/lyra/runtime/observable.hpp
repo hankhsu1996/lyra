@@ -14,10 +14,10 @@
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/part_waits.hpp"
 #include "lyra/runtime/preponed_snapshot.hpp"
-#include "lyra/runtime/region.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/runtime/waits_reached.hpp"
 #include "lyra/support/event_edge.hpp"
+#include "lyra/support/region.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/value_type.hpp"
 
@@ -541,9 +541,10 @@ class Observable {
   // what keeps that value, none where nothing samples the place.
   [[nodiscard]] auto StopShowingPreponed() -> PreponedSnapshot*;
 
-  // The region set everything reached alone runs in, design code's (LRM
-  // 24.3.1), whose Active region's queue a change places it all into.
-  static constexpr RegionSet kRegionsOfReachedAlone = kActiveRegionSet;
+  // The region a change queues every reaction reached alone in, where design
+  // code runs (LRM 4.5).
+  static constexpr support::Region kRegionOfReachedAlone =
+      support::Region::kActive;
 
   Observers observers_;
 };

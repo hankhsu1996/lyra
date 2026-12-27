@@ -18,8 +18,8 @@
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/schedulable.hpp"
-#include "lyra/runtime/time_slot.hpp"
 #include "lyra/runtime/wait.hpp"
+#include "lyra/support/region.hpp"
 #include "lyra/support/scope_execution.hpp"
 
 namespace lyra::runtime {
@@ -182,7 +182,9 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // placed as its context places what is woken. Otherwise nothing is placed --
   // one already runnable reads the change as it runs, and one stopped from
   // outside listens for nothing (LRM 9.7) -- and how it stood is noted for its
-  // next stop, where its wait decides what the reach calls for.
+  // next stop, where its wait decides what the reach calls for. One already
+  // runnable has nothing to note where being reached decides alone: the run to
+  // come reads the change, and no value is kept to be measured from again.
   void Reached(RuntimeEffects& effects, const WaitMembership& membership) {
     switch (disposition_) {
       [[likely]] case Disposition::kBlocked:
@@ -191,6 +193,10 @@ class Reaction final : public Schedulable, public ProcessExecution {
         }
         return;
       case Disposition::kRunnable:
+        if (membership.deciding_and_through.Deciding() == nullptr) {
+          return;
+        }
+        break;
       case Disposition::kExecuting:
       case Disposition::kSuspendedBlocked:
       case Disposition::kSuspendedRunnable:
@@ -201,17 +207,16 @@ class Reaction final : public Schedulable, public ProcessExecution {
   }
 
   // The same through a membership that being reached alone wakes it through,
-  // which then asks nothing of the occurrence or of the runtime. The reactions
-  // one occurrence wakes this way are woken into one queue, and are placed
-  // there through `woken` in turn; a blocked one is queued nowhere, so placing
-  // it asks nothing of where it sat. Answers whether it woke.
-  auto ReachedAlone(IntrusiveList<Schedulable>::BackInserter& woken) -> bool {
+  // which then asks nothing of the occurrence or of the runtime. Answers
+  // whether it woke, and whoever reached it then places it in the queue of the
+  // region a wake queues it in. It is in no queue until then.
+  [[nodiscard]] auto ReachedAlone() noexcept -> bool {
     switch (disposition_) {
       [[likely]] case Disposition::kBlocked:
         disposition_ = Disposition::kRunnable;
-        woken.Push(*this);
         return true;
       case Disposition::kRunnable:
+        return false;
       case Disposition::kExecuting:
       case Disposition::kSuspendedBlocked:
       case Disposition::kSuspendedRunnable:
@@ -222,10 +227,12 @@ class Reaction final : public Schedulable, public ProcessExecution {
     return false;
   }
 
-  // Whether a wake places it in a queue, the one the run keeps for the
-  // active region of its region set, rather than running it at the
-  // occurrence.
-  [[nodiscard]] auto WokenIntoAQueue() const -> bool;
+  // The region of the current slot a wake queues it in; none where a wake runs
+  // it at the occurrence.
+  [[nodiscard]] auto RegionWokenIn() const noexcept
+      -> std::optional<support::Region> {
+    return runtime::RegionWokenIn(placement_on_wake_, Regions());
+  }
 
   // Its number among the run's procedures.
   [[nodiscard]] auto ProcedureNumber() const noexcept -> ProcedureId {
@@ -261,27 +268,6 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // from what the change left (LRM 9.4.2). None does before its setup has it
   // wait.
   [[nodiscard]] auto RunsAgainOnAChangeItMakes() const noexcept -> bool;
-
-  // Wakes it as an occurrence reaching such a membership does where it is
-  // blocked, into `woken_into`, the queue of the active region of its region
-  // set, which asks nothing that calls out. Answers whether it did; where it
-  // did not, nothing of it changed, and the occurrence is told it as every
-  // other is.
-  auto WakeIfBlocked(RegionQueue& woken_into) -> bool {
-    switch (disposition_) {
-      case Disposition::kBlocked:
-        disposition_ = Disposition::kRunnable;
-        woken_into.Place(*this);
-        return true;
-      case Disposition::kRunnable:
-      case Disposition::kExecuting:
-      case Disposition::kSuspendedBlocked:
-      case Disposition::kSuspendedRunnable:
-      case Disposition::kTerminal:
-        return false;
-    }
-    std::unreachable();
-  }
 
   // Asked only while it executes: what its evaluation holds.
   [[nodiscard]] auto State() -> RunningState&;

@@ -263,24 +263,40 @@ auto RefGet(void* reference) -> const void* {
 
 // Opening a write into what a wrapper stands for, in the storage the caller
 // gave. A write with nothing to consult -- which every write of storage
-// nothing can watch is -- is where the contents lie; any other is opened
-// through the wrapper's sink: a cell and a watchable referent report the write
-// when it ends, and a driver's net is told what the write did to that driver's
-// value.
+// nothing can watch is -- is where the contents lie; any other goes where the
+// wrapper says: a variable or an object is told of the write when it ends, and
+// a driver's net what it did to that driver's value.
 template <value::LyraValue T>
 auto OpenCellWrite(void* cell, void* out) -> void* {
   auto& variable = VariableAt<T>(cell);
   return OpenWrite::OpenIn(
-      out, variable.BeginPartialWrite(), HandleTo(variable.Storage()),
-      [&] { return VariableRef<T>{variable}; });
+      out, variable.BeginPartialWrite(), variable.Bytes(),
+      [&] { return DestinationOf(variable); });
 }
 
+// How a value of `T` lying where `lent` names it is copied, in the form `told`
+// says it has where its bytes do not: how wide an integral value wider than a
+// word is, or the type a value is laid out by.
 template <value::LyraValue T>
-auto OpenRefWrite(void* reference, void* out) -> void* {
+auto OriginalAt(const ErasedReference& lent) {
+  return OriginalOf(*static_cast<T*>(lent.storage));
+}
+template <value::HeldAsWords T>
+auto OriginalAt(const ErasedReference& lent, std::uint64_t width) {
+  return OriginalOf(
+      value::WideAt<T::kDomain>{.bytes = lent.storage, .width = width});
+}
+template <value::LaidOutByType T>
+auto OriginalAt(const ErasedReference& lent, const value::ValueType& type) {
+  return OriginalOf(type, lent.storage);
+}
+
+template <value::LyraValue T, class... Told>
+auto OpenRefWrite(void* reference, void* out, const Told&... told) -> void* {
   const ErasedReference& lent = ErasedAt(reference);
-  return OpenWrite::OpenIn(
-      out, lent.BeginPartialWrite(), HandleTo(*static_cast<T*>(lent.storage)),
-      [&] { return VariableRef<T>{lent}; });
+  return OpenWrite::OpenIn(out, lent.BeginPartialWrite(), lent.storage, [&] {
+    return DestinationThrough<T>(lent, OriginalAt<T>(lent, told...));
+  });
 }
 
 template <value::LyraValue T>
@@ -568,328 +584,11 @@ void WideRefSet(void* reference, std::int64_t width, const void* value) {
       assign,
       [&] { return std::memcmp(held.bytes, value, held.ByteSize()) == 0; },
       [&] {
-        return WrittenPartThrough(lent).BeforeModify(
-            PartPath{}, [&](EffectStorage& into) {
-              return NewOriginal<WordsOriginal<value::WideAt<T::kDomain>>>(
-                  into, held);
-            });
+        auto copy = OriginalOf(held);
+        return lent.BeforeModify(CopyOriginal(copy));
       },
       [&](const auto& tell) {
         ReplaceWhole(held, lent.WatchedInside(PartPath{}), assign, tell);
-      });
-}
-
-// A value lying after what holds it, lent by reference or by its holder as a
-// write reaches it: an integral value wider than a word, of which the write
-// reads bits by position, and a value laid out by its type -- a tuple, a
-// union, a fixed-size unpacked array. A copy is a value of its own, which is
-// what an overridden write lands in (LRM 10.6). Each is lent told
-// what its holder is told, and lends the same of other bytes.
-template <value::HeldAsWords T>
-class LentWide {
- public:
-  // The value a variable lending these bytes whole keeps.
-  using Owned = T;
-
-  LentWide(std::uint64_t width, void* bytes) : width_(width), bytes_(bytes) {
-  }
-  LentWide(const WordsStorage<T::kDomain>& held, void* bytes)
-      : LentWide(held.Width(), bytes) {
-  }
-  LentWide(const LentWide& other)
-      : width_(other.width_),
-        kept_(other.width_, other.bytes_),
-        bytes_(kept_.Bytes()) {
-  }
-  auto operator=(const LentWide&) -> LentWide& = delete;
-  LentWide(LentWide&&) = delete;
-  auto operator=(LentWide&&) -> LentWide& = delete;
-  ~LentWide() = default;
-
-  [[nodiscard]] auto At(void* bytes) const -> LentWide {
-    return {width_, bytes};
-  }
-  [[nodiscard]] auto Bytes() const -> void* {
-    return bytes_;
-  }
-  [[nodiscard]] auto Read() const -> value::ConstIntegralView {
-    return value::WideViewAt(
-        static_cast<const void*>(bytes_), width_, T::kDomain);
-  }
-  // This value written into `bytes`, which hold one of its width.
-  void AssignTo(void* bytes) const {
-    std::memmove(
-        bytes, bytes_,
-        value::WideAt<T::kDomain>{.bytes = bytes, .width = width_}.ByteSize());
-  }
-
- private:
-  std::uint64_t width_;
-  // Holds a value only in a copy.
-  T kept_;
-  void* bytes_;
-};
-
-class LentLaidOut {
- public:
-  // The value a variable lending these bytes whole keeps.
-  using Owned = value::LaidOutValue;
-
-  LentLaidOut(const value::ValueType& type, void* bytes)
-      : type_(&type), bytes_(bytes) {
-  }
-  LentLaidOut(const LaidOutStorage& held, void* bytes)
-      : LentLaidOut(held.Type(), bytes) {
-  }
-  LentLaidOut(const LentLaidOut& other)
-      : type_(other.type_),
-        kept_(value::AnyValue::CopyOf(*other.type_, other.bytes_)),
-        bytes_(kept_.Bytes()) {
-  }
-  auto operator=(const LentLaidOut&) -> LentLaidOut& = delete;
-  LentLaidOut(LentLaidOut&&) = delete;
-  auto operator=(LentLaidOut&&) -> LentLaidOut& = delete;
-  ~LentLaidOut() = default;
-
-  [[nodiscard]] auto At(void* bytes) const -> LentLaidOut {
-    return {*type_, bytes};
-  }
-  [[nodiscard]] auto Bytes() const -> void* {
-    return bytes_;
-  }
-  // This value written into `bytes`, which hold one of its type.
-  void AssignTo(void* bytes) const {
-    type_->Assign(bytes, bytes_);
-  }
-
- private:
-  const value::ValueType* type_;
-  // Holds a value only in a copy.
-  value::AnyValue kept_;
-  void* bytes_;
-};
-
-// How a value of `T` lying after its holder is lent.
-template <class T>
-struct LentOf;
-template <value::HeldAsWords T>
-struct LentOf<T> {
-  using Type = LentWide<T>;
-};
-template <value::LaidOutByType T>
-struct LentOf<T> {
-  using Type = LentLaidOut;
-};
-
-// The sink a write through a reference to such a value writes into: the value
-// where the reference lends it, and what holds that storage to tell.
-template <class Lent>
-class ReferenceWrite {
- public:
-  using ValueType = Lent;
-
-  template <class Told>
-  ReferenceWrite(const ErasedReference& lent, const Told& told)
-      : lent_(lent), beneath_(BeneathOf(lent)), place_(told, LandsIn()) {
-  }
-  // A copy is the same reference, so it lends the same place.
-  ReferenceWrite(const ReferenceWrite& other)
-      : lent_(other.lent_),
-        beneath_(other.beneath_),
-        place_(other.place_.At(LandsIn())) {
-  }
-  ReferenceWrite(ReferenceWrite&& other) noexcept
-      : lent_(other.lent_),
-        beneath_(other.beneath_),
-        place_(other.place_.At(LandsIn())) {
-  }
-  auto operator=(const ReferenceWrite&) -> ReferenceWrite& = delete;
-  auto operator=(ReferenceWrite&&) -> ReferenceWrite& = delete;
-  ~ReferenceWrite() = default;
-
-  [[nodiscard]] auto OverridesWrites() const -> bool {
-    return lent_.OverridesWrites();
-  }
-  // An overridden write opened through a reference to the whole of a
-  // variable lands where the variable keeps what a continuous driver gave it,
-  // as one opened on the variable itself does, or in a copy of what the
-  // reference names; the variable is handed it when the write is over.
-  [[nodiscard]] auto OverriddenWriteStorage() -> Lent* {
-    return beneath_ != nullptr ? &place_ : nullptr;
-  }
-  void ApplyOverriddenWrite(const Lent& left) const {
-    ApplyOverriddenWriteThrough<typename Lent::Owned>(
-        lent_, left.Bytes(), [&] { left.AssignTo(lent_.storage); });
-  }
-  [[nodiscard]] auto MutationStorage() -> Lent& {
-    return place_;
-  }
-  [[nodiscard]] auto Watched() const -> bool {
-    return lent_.Watched();
-  }
-  void AfterModify(
-      const PartPath& reached, const Change& change, bool accumulated) const {
-    lent_.AfterModify(reached, change, accumulated);
-  }
-  [[nodiscard]] auto WatchedInside(const PartPath& reached) const -> bool {
-    return lent_.WatchedInside(reached);
-  }
-  [[nodiscard]] auto WrittenPart() const -> lyra::runtime::WrittenPart {
-    return WrittenPartThrough(lent_);
-  }
-
- private:
-  // What a continuous driver gave the variable `lent` names the whole of,
-  // kept beneath the takeover overriding the write, where there is one.
-  static auto BeneathOf(const ErasedReference& lent) -> void* {
-    if (!lent.whole || !lent.OverridesWrites()) {
-      return nullptr;
-    }
-    auto* kept =
-        WholeVariable<typename VariableOf<typename Lent::Owned>::Type>(lent)
-            .OverriddenWriteStorage();
-    return kept != nullptr ? kept->Bytes() : nullptr;
-  }
-
-  // Where a write through the reference lands: what is kept beneath, or what
-  // the reference names.
-  [[nodiscard]] auto LandsIn() const -> void* {
-    return beneath_ != nullptr ? beneath_ : lent_.storage;
-  }
-
-  ErasedReference lent_;
-  void* beneath_;
-  Lent place_;
-};
-
-static_assert(
-    OverridableSink<ReferenceWrite<LentWide<value::WideLogicVector>>>);
-
-// The sink a write opened on a variable holding such a value writes into: its
-// bytes, and what it keeps beneath a procedural continuous assignment, which is
-// where an overridden write lands (LRM 10.6.2).
-template <class Lent, class Cell>
-class CellWrite {
- public:
-  using ValueType = Lent;
-
-  explicit CellWrite(Cell& cell)
-      : cell_(&cell), place_(cell.HeldStorage(), cell.Bytes()) {
-    if (auto* beneath = cell.OverriddenWriteStorage()) {
-      beneath_.emplace(cell.HeldStorage(), beneath->Bytes());
-    }
-  }
-  // A copy is the same write's sink, so it names the same places.
-  CellWrite(const CellWrite& other) : CellWrite(*other.cell_) {
-  }
-  CellWrite(CellWrite&& other) noexcept : CellWrite(*other.cell_) {
-  }
-  auto operator=(const CellWrite&) -> CellWrite& = delete;
-  auto operator=(CellWrite&&) -> CellWrite& = delete;
-  ~CellWrite() = default;
-
-  [[nodiscard]] auto OverridesWrites() const -> bool {
-    return cell_->OverridesWrites();
-  }
-  [[nodiscard]] auto OverriddenWriteStorage() -> Lent* {
-    return beneath_.has_value() ? &*beneath_ : nullptr;
-  }
-  void ApplyOverriddenWrite(const Lent& left) const {
-    cell_->ApplyOverriddenWriteBytes(left.Bytes());
-  }
-  [[nodiscard]] auto MutationStorage() -> Lent& {
-    return place_;
-  }
-  [[nodiscard]] auto Watched() const -> bool {
-    return cell_->Watched();
-  }
-  void AfterModify(
-      const PartPath& reached, const Change& change, bool accumulated) const {
-    cell_->AfterModify(reached, change, accumulated);
-  }
-  [[nodiscard]] auto WatchedInside(const PartPath& reached) const -> bool {
-    return cell_->WatchedInside(reached);
-  }
-  // A variable keeps its parts' originals.
-  [[nodiscard]] auto WrittenPart() const -> lyra::runtime::WrittenPart {
-    return {.place = cell_};
-  }
-
- private:
-  Cell* cell_;
-  Lent place_;
-  std::optional<Lent> beneath_;
-};
-
-static_assert(OverridableSink<CellWrite<
-                  LentWide<value::WideLogicVector>,
-                  VariableOf<value::WideLogicVector>::Type>>);
-
-// The sink a write opened on the one driver of a net no net type resolves
-// writes into: the driver's own value, which its net keeps. The driver is a
-// handle, so the sink keeps it as its source does, by value. A driver's write
-// under an override lands in its contribution, which its net resolves under
-// the override (LRM 10.6.2), so nothing is kept beneath it, and it announces
-// its writes as the driver does.
-template <class Lent, class T>
-class DriverWrite {
- public:
-  using ValueType = Lent;
-
-  explicit DriverWrite(const UnresolvedNetDriver<T>& driver)
-      : driver_(driver), place_(driver.HeldStorage(), driver.Bytes()) {
-  }
-  // A copy is the same write's sink, so it names the same places.
-  DriverWrite(const DriverWrite& other) : DriverWrite(other.driver_) {
-  }
-  DriverWrite(DriverWrite&& other) noexcept : DriverWrite(other.driver_) {
-  }
-  auto operator=(const DriverWrite&) -> DriverWrite& = delete;
-  auto operator=(DriverWrite&&) -> DriverWrite& = delete;
-  ~DriverWrite() = default;
-
-  [[nodiscard]] auto MutationStorage() -> Lent& {
-    return place_;
-  }
-  [[nodiscard]] auto Watched() const -> bool {
-    return driver_.Watched();
-  }
-  void AfterModify(
-      const PartPath& reached, const Change& change, bool accumulated) const {
-    driver_.AfterModify(reached, change, accumulated);
-  }
-  [[nodiscard]] auto WatchedInside(const PartPath& reached) const -> bool {
-    return driver_.WatchedInside(reached);
-  }
-  [[nodiscard]] static auto WrittenPart() -> lyra::runtime::WrittenPart {
-    return UnresolvedNetDriver<T>::WrittenPart();
-  }
-
- private:
-  UnresolvedNetDriver<T> driver_;
-  Lent place_;
-};
-
-static_assert(!OverridableSink<DriverWrite<LentLaidOut, value::LaidOutValue>>);
-
-// Opening a write through a reference to a value of `T` lying after its
-// holder, told what that holder is told; on a variable of one; and on a driver
-// of a net of one.
-template <DynamicallySized T, class Told>
-auto OpenTailRefWrite(void* reference, const Told& told, void* out) -> void* {
-  const ErasedReference& lent = ErasedAt(reference);
-  return OpenWrite::OpenIn(out, lent.BeginPartialWrite(), lent.storage, [&] {
-    return ReferenceWrite<typename LentOf<T>::Type>{lent, told};
-  });
-}
-
-template <DynamicallySized T>
-auto OpenTailCellWrite(void* cell, void* out) -> void* {
-  auto& variable = VariableAt<T>(cell);
-  return OpenWrite::OpenIn(
-      out, variable.BeginPartialWrite(), variable.Bytes(), [&] {
-        return CellWrite<
-            typename LentOf<T>::Type, typename VariableOf<T>::Type>{variable};
       });
 }
 
@@ -906,10 +605,8 @@ void WriteLaidOutThrough(
       },
       assign, [&] { return type.BitIdentical(lent.storage, value); },
       [&] {
-        return WrittenPartThrough(lent).BeforeModify(
-            PartPath{}, [&](EffectStorage& into) {
-              return NewOriginal<LaidOutOriginal>(into, type, lent.storage);
-            });
+        auto copy = OriginalOf(type, lent.storage);
+        return lent.BeforeModify(CopyOriginal(copy));
       },
       [&](const auto& tell) {
         ReplaceLaidOut(
@@ -968,16 +665,8 @@ template <NetValue T>
 auto OpenDriverWrite(void* driver, void* out) -> void* {
   const UnresolvedNetDriver<T>& written = UnresolvedNetDriverAt<T>(driver);
   return OpenWrite::OpenIn(
-      out, written.BeginPartialWrite(), HandleTo(written.MutationStorage()),
-      [&] { return written; });
-}
-
-template <DynamicallySized T>
-auto OpenTailDriverWrite(void* driver, void* out) -> void* {
-  const UnresolvedNetDriver<T>& written = UnresolvedNetDriverAt<T>(driver);
-  return OpenWrite::OpenIn(
       out, written.BeginPartialWrite(), written.Bytes(),
-      [&] { return DriverWrite<typename LentOf<T>::Type, T>{written}; });
+      [&] { return written.Destination(); });
 }
 
 // A net of type `Net` told, as the design resolves, of a driver of the whole of
@@ -1083,7 +772,7 @@ auto ElementDesignation(
 template <typename Part>
 auto LandDesignation(const void* designation) noexcept -> void* {
   const ErasedDesignation& landed = DesignationAt(designation);
-  landed.write->Land(*static_cast<Part*>(landed.at));
+  landed.write->Land(OriginalOf(*static_cast<Part*>(landed.at)));
   return landed.at;
 }
 
@@ -1094,9 +783,7 @@ template <value::HeldAsWords T>
 auto LandWideDesignation(const void* designation, std::int64_t width) noexcept
     -> void* {
   const ErasedDesignation& landed = DesignationAt(designation);
-  landed.write->LandWide(
-      value::WideAt<T::kDomain>{
-          .bytes = landed.at, .width = static_cast<std::uint64_t>(width)});
+  landed.write->Land(OriginalOf(WideHeldAt<T>(landed.at, width)));
   return landed.at;
 }
 
@@ -1106,7 +793,7 @@ auto LandWideDesignation(const void* designation, std::int64_t width) noexcept
 auto LandLaidOutDesignation(
     const void* designation, const value::ValueType& type) noexcept -> void* {
   const ErasedDesignation& landed = DesignationAt(designation);
-  landed.write->LandLaidOut(type, landed.at);
+  landed.write->Land(OriginalOf(type, landed.at));
   return landed.at;
 }
 
@@ -1180,7 +867,7 @@ auto DesignateQueueElement(
     void* out) -> void* {
   const ErasedDesignation& within = DesignationAt(designation);
   if (QueueStepAppends(within.at, PositionNamedAt(position))) {
-    within.write->BeforeModifyLaidOut(type.Type(), within.at);
+    within.write->BeforeModify(OriginalOf(type.Type(), within.at));
   }
   return DesignateFoundElement(designation, type, position, out);
 }
@@ -1190,7 +877,7 @@ auto DesignateAssociativeArrayElement(
     const void* designation, const value::AssociativeArrayType& type,
     const void* index, void* out) -> void* {
   const ErasedDesignation& within = DesignationAt(designation);
-  within.write->BeforeModifyLaidOut(type.Type(), within.at);
+  within.write->BeforeModify(OriginalOf(type.Type(), within.at));
   value::Formation formed{};
   void* element = FoundElementMut(type, within.at, index, formed);
   return ElementDesignation(
@@ -1236,10 +923,8 @@ auto StepIntoAssociativeArrayElement(
     const void* index, base::SourceLocation at) -> SteppedElement {
   const base::SourceLocationScope bound(at);
   from.AdmitStep();
-  const bool accumulated = WrittenPartThrough(from).BeforeModify(
-      PartPath{}, [&](EffectStorage& into) {
-        return NewOriginal<LaidOutOriginal>(into, type.Type(), from.storage);
-      });
+  auto copy = OriginalOf(type.Type(), from.storage);
+  const bool accumulated = from.BeforeModify(CopyOriginal(copy));
   value::Formation formation{};
   void* element = FoundElementMut(type, from.storage, index, formation);
   const StepFormed formed = StepFormedAt(formation, PartPath::Inexact());
@@ -1318,12 +1003,9 @@ auto ReferDynamicArrayElement(
 auto KeepQueueBeforeAppend(
     const ErasedReference& from, const value::QueueType& type,
     const void* position) -> bool {
+  auto copy = OriginalOf(type.Type(), from.storage);
   return QueueStepAppends(from.storage, PositionNamedAt(position)) &&
-         WrittenPartThrough(from).BeforeModify(
-             PartPath{}, [&](EffectStorage& into) {
-               return NewOriginal<LaidOutOriginal>(
-                   into, type.Type(), from.storage);
-             });
+         from.BeforeModify(CopyOriginal(copy));
 }
 
 auto ReferQueueElement(
@@ -1759,11 +1441,9 @@ void InsertBitsInto(
 }
 
 // Bits of a designated value of one layout written where they lie (LRM
-// 11.5.1), in a value whose declared type has `width` positions. A value of
-// one layout is no more than a word of each plane, so what the write keeps of
-// it from before is the value, kept only where anything reads what the write
-// did: a write that leaves it as it was then has nothing to tell, and one
-// that moved it tells which bits moved.
+// 11.5.1), in a value whose declared type has `width` positions, telling the
+// write which bits moved where anything reads what it did. Such a value is no
+// more than a word of each plane, so the place keeps the whole of it.
 template <value::IntegralValue T>
 void InsertDesignatedBits(
     const void* designation, std::int64_t width, void* outer_runs,
@@ -1776,7 +1456,7 @@ void InsertDesignatedBits(
   }
   const ErasedDesignation& within = DesignationAt(designation);
   T& whole = *static_cast<T*>(within.at);
-  within.write->BeforeModifyPart(whole);
+  within.write->BeforeModify(OriginalOf(whole));
   const auto insert = [&] {
     InsertBitsInto(
         whole.MutableView().Truncated(static_cast<std::uint64_t>(width)), bits,
@@ -1786,20 +1466,14 @@ void InsertDesignatedBits(
     insert();
     return;
   }
-  const T before = whole;
-  insert();
-  if (whole.IsBitIdentical(before)) {
-    return;
-  }
-  WriteOriginal<T> kept(before, range->clamped);
-  if (const std::optional<Change> change = kept.ChangeTo(whole)) {
-    within.write->Landed(*change);
-  }
+  WriteBits(
+      std::as_const(whole).View(), range->clamped, insert,
+      [&](const Change& change) { within.write->Landed(change); });
 }
 
 // The same over a designated value wider than a word, which is `width` bits of
-// the bytes the designation names. What the write keeps of it from before is
-// the bits it reaches, and only where anything reads what it did.
+// the bytes the designation names, and of which the place keeps the bits the
+// write reaches.
 template <value::HeldAsWords T>
 void InsertDesignatedWideBits(
     const void* designation, std::int64_t width, void* outer_runs,
@@ -1811,19 +1485,19 @@ void InsertDesignatedWideBits(
     return;
   }
   const ErasedDesignation& within = DesignationAt(designation);
-  const value::WideAt<T::kDomain> whole{
-      .bytes = within.at, .width = static_cast<std::uint64_t>(width)};
+  const value::WideAt<T::kDomain> whole = WideHeldAt<T>(within.at, width);
   within.write->BeforeModifyBits(whole.MutableView(), range->clamped);
-  if (!within.write->Tells()) {
+  const auto insert = [&] {
     InsertBitsInto(
         whole.MutableView(), bits, count, bits_are_four_state, *range);
+  };
+  if (!within.write->Tells()) {
+    insert();
     return;
   }
-  WriteOriginal<value::WideAt<T::kDomain>> kept(whole, range->clamped);
-  InsertBitsInto(whole.MutableView(), bits, count, bits_are_four_state, *range);
-  if (const std::optional<Change> change = kept.ChangeTo(whole)) {
-    within.write->Landed(*change);
-  }
+  WriteBits(whole.View(), range->clamped, insert, [&](const Change& change) {
+    within.write->Landed(change);
+  });
 }
 
 // Bits read out of an integral value `width` bits wide lying at `bytes` (LRM
@@ -2028,9 +1702,6 @@ using lyra::runtime::Observation;
 using lyra::runtime::OpenCellWrite;
 using lyra::runtime::OpenDriverWrite;
 using lyra::runtime::OpenRefWrite;
-using lyra::runtime::OpenTailCellWrite;
-using lyra::runtime::OpenTailDriverWrite;
-using lyra::runtime::OpenTailRefWrite;
 using lyra::runtime::OpenWrite;
 using lyra::runtime::OwnedLaidOutCopy;
 using lyra::runtime::ParkAt;
@@ -7390,7 +7061,7 @@ auto lyra_rt_managedref_cell_open_for_write(void* cell, void* out) -> void* {
   return OpenCellWrite<ObjectRef>(cell, out);
 }
 auto lyra_rt_laidout_cell_open_for_write(void* cell, void* out) -> void* {
-  return OpenTailCellWrite<LaidOutValue>(cell, out);
+  return OpenCellWrite<LaidOutValue>(cell, out);
 }
 
 auto lyra_rt_string_ref_open_for_write(void* reference, void* out) -> void* {
@@ -7412,13 +7083,13 @@ auto lyra_rt_managedref_ref_open_for_write(void* reference, void* out)
 }
 auto lyra_rt_laidout_ref_open_for_write(
     void* reference, const void* value_type, void* out) -> void* {
-  return OpenTailRefWrite<LaidOutValue>(
-      reference, lyra::runtime::TypeAt(value_type), out);
+  return OpenRefWrite<LaidOutValue>(
+      reference, out, lyra::runtime::TypeAt(value_type));
 }
 
 auto lyra_rt_laidout_unresolved_net_driver_open_for_write(
     void* driver, void* out) -> void* {
-  return OpenTailDriverWrite<LaidOutValue>(driver, out);
+  return OpenDriverWrite<LaidOutValue>(driver, out);
 }
 
 auto lyra_rt_string_unresolved_net_driver_open_for_write(
@@ -8295,8 +7966,9 @@ auto lyra_rt_laidout_designate_member(
     const void* designation, const void* union_type, void* out) -> void* {
   const ErasedDesignation& within = DesignationAt(designation);
   if (within.write->FollowsSteps()) {
-    within.write->BeforeModifyLaidOut(
-        lyra::runtime::TypeAt(union_type), within.at);
+    within.write->BeforeModify(
+        lyra::runtime::OriginalOf(
+            lyra::runtime::TypeAt(union_type), within.at));
     within.write->Stepped(
         lyra::runtime::PartPath::Written(
             lyra::support::PartStep::kTaggedMember, std::nullopt));
@@ -8326,10 +7998,10 @@ auto lyra_rt_laidout_designated(
   const lyra::value::ValueType& type = lyra::runtime::TypeAt(value_type);
   void* const part = designated.at;
   if (lyra::value::ChangesSizeAtRunTime(type.Kind())) {
-    designated.write->BeforeModifyLaidOut(type, part);
+    designated.write->BeforeModify(lyra::runtime::OriginalOf(type, part));
     return part;
   }
-  designated.write->KeepForARun(type, part);
+  designated.write->KeepForARun(lyra::runtime::OriginalOf(type, part));
   if (!designated.write->Announces()) {
     return part;
   }
@@ -8339,10 +8011,11 @@ auto lyra_rt_laidout_designated(
   for (const std::int64_t ordinal : lyra::runtime::PositionsASliceWrites(
            PositionNamedAt(first), count,
            static_cast<std::int64_t>(array.Count()))) {
-    designated.write->BeforeModifyLaidOut(
-        array.ElementType().Type(),
-        array.GetUnchecked(part, static_cast<std::size_t>(ordinal)),
-        lyra::runtime::PartPath::Element(ordinal));
+    designated.write->BeforeModify(
+        lyra::runtime::PartPath::Element(ordinal),
+        lyra::runtime::OriginalOf(
+            array.ElementType().Type(),
+            array.GetUnchecked(part, static_cast<std::size_t>(ordinal))));
   }
   return part;
 }
@@ -10191,7 +9864,7 @@ auto lyra_rt_bit_wide_cell_refer(void* cell, void* out) -> void* {
   return lyra::runtime::ReferToCell<BitWide>(cell, out);
 }
 auto lyra_rt_bit_wide_cell_open_for_write(void* cell, void* out) -> void* {
-  return OpenTailCellWrite<BitWide>(cell, out);
+  return OpenCellWrite<BitWide>(cell, out);
 }
 auto lyra_rt_bit_wide_shared_cell_make(std::int64_t width, void* out) -> void* {
   return MakeSharedCell<BitWide>(out, static_cast<std::uint64_t>(width));
@@ -10212,8 +9885,8 @@ auto lyra_rt_bit_wide_ref_sampled_get(void* reference, const void* location)
 }
 auto lyra_rt_bit_wide_ref_open_for_write(
     void* reference, std::int64_t width, void* out) -> void* {
-  return OpenTailRefWrite<BitWide>(
-      reference, static_cast<std::uint64_t>(width), out);
+  return OpenRefWrite<BitWide>(
+      reference, out, static_cast<std::uint64_t>(width));
 }
 void lyra_rt_bit_wide_value_cell_construct(std::int64_t width, void* storage) {
   BuildAt<ValueCellFor<BitWide>::Type>(
@@ -10370,7 +10043,7 @@ auto lyra_rt_logic_wide_cell_refer(void* cell, void* out) -> void* {
   return lyra::runtime::ReferToCell<LogicWide>(cell, out);
 }
 auto lyra_rt_logic_wide_cell_open_for_write(void* cell, void* out) -> void* {
-  return OpenTailCellWrite<LogicWide>(cell, out);
+  return OpenCellWrite<LogicWide>(cell, out);
 }
 auto lyra_rt_logic_wide_shared_cell_make(std::int64_t width, void* out)
     -> void* {
@@ -10392,8 +10065,8 @@ auto lyra_rt_logic_wide_ref_sampled_get(void* reference, const void* location)
 }
 auto lyra_rt_logic_wide_ref_open_for_write(
     void* reference, std::int64_t width, void* out) -> void* {
-  return OpenTailRefWrite<LogicWide>(
-      reference, static_cast<std::uint64_t>(width), out);
+  return OpenRefWrite<LogicWide>(
+      reference, out, static_cast<std::uint64_t>(width));
 }
 void lyra_rt_logic_wide_value_cell_construct(
     std::int64_t width, void* storage) {

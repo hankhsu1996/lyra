@@ -41,6 +41,7 @@
 #include "lyra/runtime/program_threads.hpp"
 #include "lyra/runtime/randomize_descriptions.hpp"
 #include "lyra/runtime/reaction_order.hpp"
+#include "lyra/runtime/run_queue.hpp"
 #include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/scope.hpp"
@@ -1008,11 +1009,9 @@ auto Runtime::CanSchedule(SimTime at, support::Region region) const -> bool {
 // to end, and not the one under way once that was given up.
 auto Runtime::TimeQueues() const -> std::vector<SimTime> {
   std::vector<SimTime> times;
-  // What a pass holds is still the slot's, what it set aside included, and
-  // ahead of read-only synchronization unless the pass is the Postponed
-  // region's own (LRM 37.81).
-  const bool pass_holds = phase_ != Phase::kInPostponed &&
-                          (!pass_.Empty() || order_.HoldsSetAside());
+  // What a pass holds is still the slot's, and ahead of read-only
+  // synchronization unless the pass is the Postponed region's own (LRM 37.81).
+  const bool pass_holds = phase_ != Phase::kInPostponed && !pass_.Empty();
   if (!slot_given_up_ &&
       (pass_holds ||
        event_queue_.Current()
@@ -1115,7 +1114,7 @@ void Runtime::RunRegion(support::Region region, support::Region executed) {
   // effects. That is what puts a process resumed by a second `#0` behind the
   // Active work its first one woke (LRM 4.4.2.3), and what makes a pass of
   // Re-NBA one iteration of the reference loop through it (LRM 14.16.2).
-  IntrusiveList<Schedulable>* runs_from = &queue.Executions();
+  RunQueue* runs_from = &queue.Executions();
   if (region != executed) {
     pass_.executions.Append(queue.Executions());
     runs_from = &pass_.executions;
@@ -1202,20 +1201,16 @@ void Runtime::MarkReactionOrderStale() noexcept {
 // evaluation, so an evaluation is a call of the pass with nothing beside it: an
 // unwind leaves the loop, the reaction it left lands, and the loop is entered
 // again where it was.
-//
-// A ranked reaction is set aside under its rank as it is taken off the queue,
-// and the one set aside under the lowest rank runs only once the queue is
-// empty; anything else taken is what runs. The rank is read off what was just
-// taken, so where the order ranks nothing that costs one test of each
-// execution taken.
-void Runtime::RunExecutions(
-    support::Region region, IntrusiveList<Schedulable>& runs_from) {
+void Runtime::RunExecutions(support::Region region, RunQueue& runs_from) {
   Reaction* evaluating = nullptr;
   const auto run_one = [&](Schedulable& scheduled) {
     if constexpr (kKeepsStatistics) {
       KeptWork& kept = TheKeptWork();
       RegionWork& work = kept.WorkOf(region);
       ++work.executions_run;
+      if (scheduled.Rank() != 0) {
+        ++work.executions_run_by_rank;
+      }
       if (kept.RunsAgain(scheduled)) {
         ++work.executions_run_again;
       }
@@ -1260,20 +1255,7 @@ void Runtime::RunExecutions(
     return true;
   };
   auto run_executions = [&] {
-    while (true) {
-      Schedulable* scheduled = runs_from.PopFront();
-      if (scheduled == nullptr) [[unlikely]] {
-        scheduled = order_.TakeLowest();
-        if (scheduled == nullptr) {
-          return;
-        }
-      } else if (scheduled->Rank() != 0) [[unlikely]] {
-        order_.SetAside(*scheduled);
-        if constexpr (kKeepsStatistics) {
-          ++TheKeptWork().WorkOf(region).executions_set_aside;
-        }
-        continue;
-      }
+    while (Schedulable* const scheduled = runs_from.PopFront()) {
       if (CountEventToCheck() && !runs_checked(*scheduled)) [[unlikely]] {
         if (slot_given_up_) {
           return;
@@ -1291,7 +1273,6 @@ void Runtime::RunExecutions(
       break;
     }
     if (evaluating == nullptr) {
-      order_.PutBack(runs_from);
       ResumeUnwind(ran.error());
     }
     LandEvaluation(evaluating, ran.error());

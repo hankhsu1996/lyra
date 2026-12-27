@@ -50,6 +50,7 @@
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/run_optimizations.hpp"
+#include "lyra/runtime/run_queue.hpp"
 #include "lyra/runtime/run_time_class.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
@@ -604,8 +605,7 @@ class Runtime final : public RuntimeEffects {
   // slot is given up.
   void RunEffects(support::Region region);
   void FireTimers(support::Region region);
-  void RunExecutions(
-      support::Region region, IntrusiveList<Schedulable>& runs_from);
+  void RunExecutions(support::Region region, RunQueue& runs_from);
   // Calls back each signal a callback traps that arrived since this was last
   // asked (LRM 38.36.3).
   [[gnu::noinline]] void CallBackTrappedSignals();
@@ -763,8 +763,7 @@ class Runtime final : public RuntimeEffects {
   std::unordered_set<const VariableCell*> driven_continuously_;
   // What the run may do to cost less, as its command line leaves it.
   RunOptimizations optimizations_;
-  // The order a pass takes the reactions woken in it in, whose lists of
-  // reactions set aside outlive every reaction.
+  // The order a pass takes the reactions woken in it in.
   ReactionOrder order_;
   ClockedProcesses clocked_;
   // Every reaction of the run, released after the processes made for them

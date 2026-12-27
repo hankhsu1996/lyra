@@ -1,19 +1,11 @@
 #pragma once
 
-#include <algorithm>
-#include <bit>
-#include <cstddef>
-#include <cstdint>
-#include <deque>
-#include <limits>
 #include <memory>
 #include <span>
 #include <vector>
 
 #include "lyra/runtime/access_report.hpp"
-#include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/running_state.hpp"
-#include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/trigger.hpp"
 
 namespace lyra::abi {
@@ -60,15 +52,9 @@ class RuntimeProcess;
 // reaction no rank orders stays where it was placed, and runs before every
 // ranked one.
 //
-// The engine sets a ranked reaction aside under its rank as it takes it off
-// its queue, and takes the one set aside under the lowest rank only once the
-// queue is empty. Taking is the one point every execution passes: one enters
-// a queue through a wake, through a wait placing its own reaction again,
-// through a pass handing on what it met twice, or within a whole list as a
-// region's events are moved (LRM 4.5). Each rank holds a list, and which
-// ranks hold one is kept as bits, a word per 64 ranks, as a priority run
-// queue keeps it. A reaction leaves its list as it leaves any queue, so a
-// list's bit is cleared once the take finds the list empty.
+// The queue a reaction is placed in reads its rank, and is what keeps the
+// order: this only says what each rank is, between two time slots, when no
+// ranked reaction waits in a queue.
 //
 // The order is no meaning of any construct: a missing edge costs a run more,
 // and an extra one a rank that need not be, never a value. So a run that turns
@@ -130,14 +116,14 @@ class ReactionOrder {
 
   // Ranks `reactions` afresh if a coroutine that writes was added, or the
   // order was marked stale, since they last were, by the writes of the writers
-  // that have not ended. Asked between two time slots, with nothing set aside:
-  // ranking afresh walks every write stated and the waits it reaches, each
-  // whole once however many writes reach it, and the reactions build their
-  // waits across the passes of time zero, so each slot runs under the order
-  // the slots before it left, and time zero under none. A wait watching what
-  // an evaluation reaches (LRM 9.4.2) enrols afresh each pass, so it is ranked
-  // by what it watched when the reactions last were: a write it misses costs a
-  // run more. Answers whether it ranked them.
+  // that have not ended. Asked between two time slots, with no ranked reaction
+  // in a queue: ranking afresh walks every write stated and the waits it
+  // reaches, each whole once however many writes reach it, and the reactions
+  // build their waits across the passes of time zero, so each slot runs under
+  // the order the slots before it left, and time zero under none. A wait
+  // watching what an evaluation reaches (LRM 9.4.2) enrols afresh each pass, so
+  // it is ranked by what it watched when the reactions last were: a write it
+  // misses costs a run more. Answers whether it ranked them.
   auto RankIfStale(ReactionTable& reactions) -> bool {
     if (!stale_) [[likely]] {
       return false;
@@ -146,57 +132,7 @@ class ReactionOrder {
     return true;
   }
 
-  // Sets `execution`, taken off its queue, aside under its rank.
-  void SetAside(Schedulable& execution) noexcept {
-    const std::uint32_t rank = execution.Rank();
-    by_rank_[rank].PushBack(execution);
-    const std::size_t word = rank / kRanksPerWord;
-    nonempty_ranks_[word] |= std::uint64_t{1} << (rank % kRanksPerWord);
-    lowest_word_ = std::min(lowest_word_, word);
-  }
-
-  // The execution set aside under the lowest rank, taken off its list; none
-  // where nothing is set aside.
-  [[nodiscard]] auto TakeLowest() noexcept -> Schedulable* {
-    while (lowest_word_ != kNothingSetAside) {
-      if (lowest_word_ == nonempty_ranks_.size()) {
-        lowest_word_ = kNothingSetAside;
-        break;
-      }
-      std::uint64_t& word = nonempty_ranks_[lowest_word_];
-      if (word == 0) {
-        ++lowest_word_;
-        continue;
-      }
-      IntrusiveList<Schedulable>& list =
-          by_rank_[(lowest_word_ * kRanksPerWord) + std::countr_zero(word)];
-      Schedulable* const taken = list.PopFront();
-      if (list.Empty()) {
-        word &= word - 1;
-      }
-      if (taken != nullptr) {
-        return taken;
-      }
-    }
-    return nullptr;
-  }
-
-  // Whether an execution is set aside, which the pass setting it aside still
-  // holds of its slot.
-  [[nodiscard]] auto HoldsSetAside() const noexcept -> bool;
-
-  // Puts every execution set aside at the back of `queue`, lowest rank first,
-  // where a pass is left before it has run them.
-  void PutBack(IntrusiveList<Schedulable>& queue) noexcept;
-
  private:
-  static constexpr std::size_t kRanksPerWord = 64;
-  // The first word that may hold a rank something is set aside under, where
-  // nothing is: every pass ends by asking for the lowest, which this makes one
-  // compare.
-  static constexpr std::size_t kNothingSetAside =
-      std::numeric_limits<std::size_t>::max();
-
   void RankAfresh(ReactionTable& reactions);
 
   // What a writer's writes are read off: the summary its definition states,
@@ -222,13 +158,6 @@ class ReactionOrder {
   bool stale_ = false;
   // The reactions holding a rank, each given none again before ranking afresh.
   std::vector<Reaction*> ranked_;
-  // The executions set aside under each rank, the first unused: an unranked
-  // reaction holds rank zero.
-  std::deque<IntrusiveList<Schedulable>> by_rank_;
-  // Which ranks hold a list that may not be empty, and the first word that may
-  // hold one.
-  std::vector<std::uint64_t> nonempty_ranks_;
-  std::size_t lowest_word_ = kNothingSetAside;
 };
 
 }  // namespace lyra::runtime

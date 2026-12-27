@@ -20,17 +20,18 @@ namespace lyra::runtime {
 
 class Observable;
 
-// What a part of a place held before a modification first reached it since
-// the start of the open interval. An interval is a span of one execution of an
-// `always_comb` or `always_latch` built to coalesce its updates, cut wherever a
-// per-interval observer begins or stops listening, and a procedure of the same
-// kind is told the net change the interval leaves on what it reads rather than
-// each write (LRM 9.2.2.2, 9.2.2.3); the original is what that change is
-// measured from when the interval ends. The part is the one a modification
-// landed on, so what is kept costs what the write touched; an array whose size
-// changes is kept whole before a write that can change its shape. Only the
-// typed storage that wrote it knows how to copy
-// and compare what it holds, so each kind of storage keeps its own.
+// What a part of a place held before it was modified. A write keeps one of the
+// part it lands on, to tell what it did there, and an open interval keeps one
+// of each part, from before a modification first reached it. An interval is a
+// span of one execution of an `always_comb` or `always_latch` built to coalesce
+// its updates, cut wherever a per-interval observer begins or stops listening,
+// and a procedure of the same kind is told the net change the interval leaves
+// on what it reads rather than each write (LRM 9.2.2.2, 9.2.2.3); the original
+// is what that change is measured from when the interval ends. The part is the
+// one a modification landed on, so what is kept costs what the write touched;
+// an array whose size changes is kept whole before a write that can change its
+// shape. Only the typed storage that wrote it knows how to copy and compare
+// what it holds, so each kind of storage keeps its own.
 class PartOriginal {
  public:
   // Defined in the library: each kind of storage a unit holds builds one, and
@@ -60,9 +61,8 @@ class PartOriginal {
     -> EffectStorage::Allocation;
 
 // Ends an original and gives its bytes back to the effect storage they came
-// from. Originals are kept only for the parts modified and are all ended
-// together, when the interval ends, so the bytes are taken again next time
-// instead of asked of the system allocator.
+// from, where the next original takes them instead of asking the system
+// allocator.
 struct ReleaseToEffectStorage {
   EffectStorage* storage = nullptr;
   EffectStorage::SizeClass size_class{};

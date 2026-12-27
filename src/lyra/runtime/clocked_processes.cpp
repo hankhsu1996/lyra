@@ -33,6 +33,7 @@
 #include "lyra/runtime/var.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/support/event_edge.hpp"
+#include "lyra/support/region.hpp"
 
 namespace lyra::runtime {
 
@@ -421,7 +422,7 @@ void ClockedProcesses::Choose(Runtime& runtime) {
   for (const Candidate& candidate : candidates_) {
     Reaction& reaction = *candidate.reaction;
     if (!reaction.IsBlocked() || reaction.ProcessIfMade() != nullptr ||
-        !reaction.WokenIntoAQueue() || reaction.Regions() != kActiveRegionSet) {
+        reaction.RegionWokenIn() != support::Region::kActive) {
       continue;
     }
     std::optional<AccessReport::BodyUses> uses =
@@ -440,8 +441,7 @@ void ClockedProcesses::Choose(Runtime& runtime) {
     // An edge wakes all of a clock's processes at once, which is no different
     // only where being reached is all that wakes each.
     const Watch& clock = not_used.front();
-    if (clock.Place() == nullptr ||
-        !clock.Membership().WokenByReaching().has_value()) {
+    if (clock.Place() == nullptr || !clock.Membership().IsQueuedByReaching()) {
       continue;
     }
     for (const AccessReport::PartOfPlace& part : uses->scheduled) {
@@ -489,7 +489,7 @@ void ClockedProcesses::WaitAlone(Runtime& runtime, ClockedProcess& process) {
   edge.Leave(process);
   edge.Place().Enrol(edge.Part(), *process.clock_wait);
   if (edge.Linked()) {
-    reaction.WakeIfBlocked(runtime.WokenQueueIn(reaction.Regions()));
+    reaction.Reached(runtime, *process.clock_wait);
   }
 }
 

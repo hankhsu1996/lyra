@@ -1,19 +1,114 @@
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <utility>
+#include <variant>
 
-#include "lyra/runtime/value_handle.hpp"
-#include "lyra/runtime/var.hpp"
-#include "lyra/value/kept_copy.hpp"
-#include "lyra/value/value_type.hpp"
-#include "lyra/value/wide.hpp"
+#include "lyra/runtime/interval_accumulator.hpp"
+#include "lyra/runtime/part_path.hpp"
+#include "lyra/runtime/trigger.hpp"
+#include "lyra/value/formation.hpp"
+#include "lyra/value/integral_words.hpp"
 
 namespace lyra::runtime {
+
+// What a step did to an array whose size changes where forming the element it
+// names made it (LRM 7.8.7, 7.10.1): the new element is the only one that
+// changed -- the one at `element`, or none in particular where it has no
+// position.
+struct ElementMade {
+  std::optional<PositionRun> element;
+
+  [[nodiscard]] auto ChangeMade() const -> Change {
+    return Change::Elements(element);
+  }
+};
+
+// What a step into an element did, which a write through it tells: the element
+// was there already; the step names none, so what it reaches belongs to
+// nothing (LRM 7.4.5); or forming the element made it.
+struct ElementThere {};
+struct ElementNowhere {};
+using StepFormed = std::variant<ElementThere, ElementNowhere, ElementMade>;
+
+// What the step `step` into an element did, which `formed` is the array's own
+// account of: an element it made is the one `step` names, or none in
+// particular where the step names no position (LRM 7.8.7).
+[[nodiscard]] auto StepFormedAt(value::Formation formed, const PartPath& step)
+    -> StepFormed;
+
+// A write a procedural continuous assignment overrides (LRM 10.6), in the hands
+// of whoever knows what the variable holds: where the write lands, and handing
+// the variable what it left once it is over.
+class OverriddenWrite {
+ public:
+  OverriddenWrite();
+  OverriddenWrite(const OverriddenWrite&) = delete;
+  auto operator=(const OverriddenWrite&) -> OverriddenWrite& = delete;
+  OverriddenWrite(OverriddenWrite&&) = delete;
+  auto operator=(OverriddenWrite&&) -> OverriddenWrite& = delete;
+  virtual ~OverriddenWrite();
+
+  [[nodiscard]] virtual auto LandsIn() -> void* = 0;
+  virtual void Apply() = 0;
+};
+
+// What a write asks of the kind of place it is a write of -- a variable, an
+// object holding a property, the net a driver decides -- each handed the place
+// and the path within it of the part meant.
+struct WriteDestinationOperations {
+  // Tells whoever waits on the place that the write changed the part, `change`
+  // saying what it did to it and `accumulated` whether the open interval
+  // accumulated the write (LRM 4.3).
+  void (*tell)(
+      void* place, const PartPath& part, const Change& change,
+      bool accumulated);
+  // Whether a wait watches something inside the part.
+  bool (*watched_inside)(void* place, const PartPath& part);
+  // The part is about to be modified, so the place keeps what it held, which
+  // `copy` copies, where a per-interval observer watches it (LRM 9.2.2.2) or
+  // something samples it (LRM 16.5.1); answers whether the open interval
+  // accumulated the modification. The second is asked of bits of an integral
+  // value, whose words `live` names.
+  bool (*before_modify)(void* place, const PartPath& part, CopyOriginal copy);
+  bool (*before_modify_bits)(
+      void* place, const PartPath& part, value::IntegralView live,
+      value::BitPositions bits);
+};
+
+// The place a write is a write of, and the path within it of the part written.
+// A place nothing waits on tells nobody, and one that keeps no originals is
+// told nothing before it is modified; storage nothing is told about is of no
+// place, which has no operations.
+struct DestinationPlace {
+  void* object = nullptr;
+  const WriteDestinationOperations* operations = nullptr;
+  PartPath path{};
+  bool watched = false;
+  bool keeps_originals = false;
+};
+
+// Where a write with something to consult goes: the storage it lands in, and
+// the place that is a part of. An overridden write lands where `overridden`
+// says and has nothing to do with the place before it is over.
+//
+// Its special members are the library's: a unit opening a write makes one, and
+// a definition written here would be compiled again by each such unit.
+struct WriteDestination {
+  WriteDestination(void* storage, const DestinationPlace& place);
+  explicit WriteDestination(std::unique_ptr<OverriddenWrite> overridden);
+  WriteDestination(const WriteDestination&) = delete;
+  auto operator=(const WriteDestination&) -> WriteDestination& = delete;
+  WriteDestination(WriteDestination&&) noexcept;
+  auto operator=(WriteDestination&&) -> WriteDestination& = delete;
+  ~WriteDestination();
+
+  void* storage;
+  DestinationPlace place;
+  std::unique_ptr<OverriddenWrite> overridden;
+};
 
 class OpenWrite;
 
@@ -26,53 +121,49 @@ struct ErasedDesignation {
   void* at;
 };
 
-// A write in progress into the storage a capability wrapper stands for (LRM
-// 11.5.1), held by whoever writes for as long as the write lasts. It is the
-// write bracket a wrapper opens, in a form a caller that names no C++ type can
-// hold: the caller gives it storage, designates the whole of the wrapper's
-// contents within it, takes steps into parts from there, lands it, writes
-// whatever it writes there, and ends it once the write is over -- which is
-// when the wrapper is told, once, whether the write changed it.
+// One write in progress into part of what a place holds (LRM 11.5.1), and what
+// it has learned so far about whether the write changed it (LRM 4.3). The
+// write reaches the place's own storage and lands where its steps lead, so it
+// disturbs nothing else, it is visible to everything reading the place from
+// the moment it lands (LRM 13.5.2), and a second write open over the same
+// place cannot be overwritten by this one ending. What it did there is learned
+// in three ways, whichever comes first settling the answer:
 //
-// A write with nothing to consult -- nothing waits on the wrapper, it keeps
-// nothing of what it held, and nothing holds its writes aside -- is where the
-// contents lie and nothing else: each step reaches its part as a read does,
-// landing is that part, and ending it does nothing. Every other write holds the
-// bracket its wrapper opened, and which wrapper it is, and the value the write
-// lands on as it was before, are the bracket's own business and held inside it.
-// So one object serves every wrapper and every value, and what it costs is what
-// the bracket costs: what is kept of the part landed on, only where something
-// reads the answer and no step has given it already.
+//   - a step that forms the part it reaches can change the place by forming it
+//     -- an element made by being written (LRM 7.8.7, 7.10.1) -- or reach no
+//     part of it at all, where an invalid index makes the write ignored
+//     (LRM 7.4.5), and either answers the question whatever is written;
+//   - a write of bits or of a run of elements says itself which it changed,
+//     except that where a wait watches inside a fixed-size array the array is
+//     kept and compared whole;
+//   - otherwise the part landed on is compared with what it held before the
+//     write, kept only while something reads the answer.
+//
+// The answer reaches the place once.
+//
+// A write with nothing to consult -- nothing waits on the place, it keeps
+// nothing of what it held, and nothing overrides the write -- is where the
+// storage lies and nothing else: each step reaches its part as a read does,
+// and the store is all it does. Only the test for that stands where a write is
+// opened, stepped, landed or ended; what any other write does there is the
+// library's, and none of it depends on the type of the value written.
 class OpenWrite {
  public:
-  // Opens a write in `out`: on `storage` alone where `quiet` says it has
-  // nothing to consult, and otherwise through the bracket opened on the sink
-  // `sink_of` makes, which only such a write makes. Only the test stands where
-  // the write is opened.
-  template <class SinkOf>
+  [[gnu::always_inline]] explicit OpenWrite(void* storage) : storage_(storage) {
+  }
+  explicit OpenWrite(WriteDestination destination);
+
+  // Opens a write in `out`: into `storage` alone where `quiet` says it has
+  // nothing to consult, and otherwise to the destination `destination_of`
+  // answers, which only such a write asks.
+  template <class DestinationOf>
   [[gnu::always_inline]] static auto OpenIn(
-      void* out, bool quiet, void* storage, SinkOf sink_of) -> OpenWrite* {
+      void* out, bool quiet, void* storage, DestinationOf destination_of)
+      -> OpenWrite* {
     if (quiet) [[likely]] {
       return std::construct_at(static_cast<OpenWrite*>(out), storage);
     }
-    return OpenConsultingIn(out, sink_of);
-  }
-
-  explicit OpenWrite(void* storage) : storage_(storage) {
-  }
-
-  template <MutationSink Sink>
-  explicit OpenWrite(Sink sink) {
-    consulting_ = &room_.emplace(
-        Consulting{
-            .bracket = {},
-            .landing = {},
-            .bracket_of = &kBracketOf<Sink>,
-            .landing_of = nullptr});
-    std::construct_at(
-        Bracket<Sink>(BracketRoom()),
-        typename WriteBracket<Sink>::SinkToConsult{.sink = std::move(sink)});
-    storage_ = consulting_->bracket_of->storage(BracketRoom());
+    return std::construct_at(static_cast<OpenWrite*>(out), destination_of());
   }
 
   OpenWrite(const OpenWrite&) = delete;
@@ -82,7 +173,7 @@ class OpenWrite {
 
   [[gnu::always_inline]] ~OpenWrite() {
     if (consulting_ != nullptr) [[unlikely]] {
-      EndConsulting();
+      End();
     }
   }
 
@@ -96,392 +187,140 @@ class OpenWrite {
     return offsetof(OpenWrite, consulting_);
   }
 
-  // The whole of the wrapper's contents, designated within this write.
+  // Where the storage the write was opened on lies, or, for an overridden
+  // write, where the write lands instead.
+  [[nodiscard, gnu::always_inline]] auto Storage() const -> void* {
+    return storage_;
+  }
+  // The whole of it, designated within this write.
   [[nodiscard, gnu::always_inline]] auto Whole() -> ErasedDesignation {
     return ErasedDesignation{.write = this, .at = storage_};
   }
 
+  // Whether what the write does to the part it lands on is still to be told:
+  // something reads the answer, and nothing has given it already.
+  [[nodiscard, gnu::always_inline]] auto Tells() const -> bool {
+    return consulting_ != nullptr && consulting_->destination.place.watched;
+  }
+  // Whether a modification the write is still to make has to be announced: the
+  // place keeps originals of what is modified, and nothing settled the write.
+  [[nodiscard, gnu::always_inline]] auto Announces() const -> bool {
+    return consulting_ != nullptr &&
+           consulting_->destination.place.keeps_originals;
+  }
+  // Whether the steps the write takes are followed: where it lands is what it
+  // tells of, and what it announces.
+  [[nodiscard, gnu::always_inline]] auto FollowsSteps() const -> bool {
+    return Tells() || Announces();
+  }
+
+  // The write went on to a part of the one it had reached, by `step`, which
+  // only a write whose steps are followed is told.
+  void Stepped(const PartPath& step);
   // The write went on to an element of the part it had reached, which forming
-  // did `formed` to, by the step `step_of` makes. A write with nothing to
-  // consult asks neither, and only that test stands where the step is taken.
+  // did `formed` to, by the step `step_of` makes.
   template <class StepOf>
   [[gnu::always_inline]] void SteppedToElement(
       value::Formation formed, StepOf step_of) {
-    if (consulting_ == nullptr) [[likely]] {
-      return;
+    if (FollowsSteps()) {
+      SteppedToFormed(formed, step_of());
     }
-    TellSteppedToElement(formed, step_of);
   }
 
-  // The write went on to a part of the one it had reached, by `step`.
-  void Stepped(const PartPath& step) {
-    consulting_->bracket_of->stepped(BracketRoom(), step);
-  }
-
-  // A write of a run of elements changed those from `begin` to one before
-  // `end`, none where the two are the same. A write that kept the array the
-  // run is written over tells what it finds comparing that instead.
-  void Moved(std::int64_t begin, std::int64_t end) {
-    if (consulting_ == nullptr || consulting_->landing_of != nullptr) {
-      return;
+  // Announces that the part the steps so far reached, or the one `further`
+  // leads to from it, which `copy` copies, is about to be modified. A write a
+  // step settled has modified only what that step announced, or lands where no
+  // read reaches (LRM 7.4.5), and an overridden write modifies the place only
+  // once it is over, so neither announces anything.
+  template <class Copy>
+  [[gnu::always_inline]] void BeforeModify(Copy copy) {
+    if (Announces()) [[unlikely]] {
+      Announce(PartPath{}, CopyOriginal(copy));
     }
-    consulting_->bracket_of->moved(BracketRoom(), begin, end);
   }
-
-  // A run of the elements of `part`, a fixed-size array laid out by `type`,
-  // is about to be written over. Where a wait watches inside it, the write
-  // keeps it whole from before, since the positions the run changed say
-  // nothing of what an element held, and tells each element what became of
-  // it. It announces nothing itself; what the run modifies is announced
-  // element by element.
-  void KeepForARun(const value::ValueType& type, void* part) {
-    if (consulting_ == nullptr ||
-        !consulting_->bracket_of->watched_inside(BracketRoom())) {
-      return;
-    }
-    std::construct_at(Landing<LaidOutLanding>(LandingRoom()), type, part);
-    consulting_->landing_of = &kLaidOutLandingOf;
-  }
-
-  // Whether the write tells what it did, so what it lands on is worth keeping
-  // from before it; and the bits a write moved, told by a write into some bits
-  // of a packed value, which keeps and compares those bits itself. The second
-  // is told only to a write the first said tells.
-  [[nodiscard, gnu::always_inline]] auto Tells() -> bool {
-    return consulting_ != nullptr &&
-           consulting_->bracket_of->undecided(BracketRoom());
-  }
-  void Landed(const Change& change) {
-    consulting_->bracket_of->landed(BracketRoom(), change);
-  }
-
-  // Whether a modification the write is still to make has to be announced: the
-  // place keeps what it held, for a per-interval observer or a sampled read.
-  [[nodiscard, gnu::always_inline]] auto Announces() -> bool {
-    return consulting_ != nullptr &&
-           consulting_->bracket_of->announces(BracketRoom());
-  }
-
-  // Whether the steps the write takes are followed, which one that tells or
-  // announces where it lands asks. A step is told only to such a write.
-  [[nodiscard, gnu::always_inline]] auto FollowsSteps() -> bool {
-    return consulting_ != nullptr &&
-           consulting_->bracket_of->follows_steps(BracketRoom());
-  }
-
-  // Announces that the part `further` leads to from the part the steps so far
-  // reached, which `copy` copies, is about to be modified, so the place keeps
-  // what it held there where a per-interval observer watches it (LRM 9.2.2.2)
-  // or something samples it (LRM 16.5.1). A write of any other asks only
-  // that.
   template <class Copy>
   [[gnu::always_inline]] void BeforeModify(const PartPath& further, Copy copy) {
     if (Announces()) [[unlikely]] {
-      Announce(further, copy);
-    }
-  }
-  // The same of the part the steps so far reached, of a type known here, of
-  // one laid out by `type`, and of an integral value wider than a word; the
-  // path to it is made only where the write announces.
-  template <value::LyraValue Part>
-  [[gnu::always_inline]] void BeforeModifyPart(Part& part) {
-    if (Announces()) [[unlikely]] {
-      Announce(PartPath{}, [&](EffectStorage& into) {
-        return NewOriginal<ValueOriginal<Part>>(into, part);
-      });
-    }
-  }
-  [[gnu::always_inline]] void BeforeModifyLaidOut(
-      const value::ValueType& type, void* part) {
-    if (Announces()) [[unlikely]] {
-      Announce(PartPath{}, [&](EffectStorage& into) {
-        return NewOriginal<LaidOutOriginal>(into, type, part);
-      });
-    }
-  }
-  // The same of the part `further` leads to from there, laid out by `type`.
-  [[gnu::always_inline]] void BeforeModifyLaidOut(
-      const value::ValueType& type, void* part, const PartPath& further) {
-    BeforeModify(further, [&](EffectStorage& into) {
-      return NewOriginal<LaidOutOriginal>(into, type, part);
-    });
-  }
-  template <value::HeldAsWords Wide>
-  [[gnu::always_inline]] void BeforeModifyWide(Wide part) {
-    if (Announces()) [[unlikely]] {
-      Announce(PartPath{}, [&](EffectStorage& into) {
-        return NewOriginal<WordsOriginal<Wide>>(into, part);
-      });
+      Announce(further, CopyOriginal(copy));
     }
   }
   // The same of the bits `bits` of the integral value the steps so far
-  // reached, whose words `live` names: only the words they lie in.
+  // reached, whose words `live` names.
   [[gnu::always_inline]] void BeforeModifyBits(
       value::IntegralView live, value::BitPositions bits) {
     if (Announces()) [[unlikely]] {
-      consulting_->bracket_of->before_modify_bits(BracketRoom(), live, bits);
+      AnnounceBits(live, bits);
     }
   }
 
-  // The write lands on `part`, whose value from before the write is kept where
-  // the answer is still wanted. A write with nothing to consult is asked that
-  // once and nothing more, here and in each landing below.
-  template <typename Part>
-  void Land(Part& part) {
-    if (consulting_ == nullptr) [[likely]] {
-      return;
+  // The write lands on the part the steps reached, which `copy` copies: what
+  // the part held is announced, and kept where the answer is still wanted.
+  template <class Copy>
+  [[gnu::always_inline]] void Land(Copy copy) {
+    if (FollowsSteps()) {
+      LandConsulting(CopyOriginal(copy));
     }
-    BeforeModifyPart(part);
-    if (!Tells()) {
-      return;
+  }
+  // A run of the elements of a fixed-size array, the part the steps reached,
+  // which `copy` copies, is about to be written over. The positions the run
+  // changes say nothing of what an element held, so where a wait watches inside
+  // the array it is kept whole and each element is told what became of it.
+  template <class Copy>
+  [[gnu::always_inline]] void KeepForARun(Copy copy) {
+    if (Tells()) {
+      KeepWhereWatchedInside(CopyOriginal(copy));
     }
-    std::construct_at(Landing<PartLanding<Part>>(LandingRoom()), part);
-    consulting_->landing_of = &kLandingOf<Part>;
   }
 
-  // The same, for a value laid out by its type where it lies, which is its
-  // bytes and nothing that says what they are: `type` states it. Its value
-  // from before the write is a value of its own.
-  void LandLaidOut(const value::ValueType& type, void* part) {
-    if (consulting_ == nullptr) [[likely]] {
-      return;
-    }
-    BeforeModifyLaidOut(type, part);
-    if (!Tells()) {
-      return;
-    }
-    std::construct_at(Landing<LaidOutLanding>(LandingRoom()), type, part);
-    consulting_->landing_of = &kLaidOutLandingOf;
-  }
-
-  // The same, for an integral value wider than a word where it lies, which is
-  // its bytes too: `part` names them with how wide the value is. What is kept
-  // of it is the bits it held, so the write tells which moved.
-  template <value::HeldAsWords Wide>
-  void LandWide(Wide part) {
-    if (consulting_ == nullptr) [[likely]] {
-      return;
-    }
-    BeforeModifyWide(part);
-    if (!Tells()) {
-      return;
-    }
-    std::construct_at(Landing<WideLanding<Wide>>(LandingRoom()), part);
-    consulting_->landing_of = &kWideLandingOf<Wide>;
-  }
+  // A write of a run of elements of the part reached (LRM 7.6) changed those
+  // from `begin` to one before `end`, none where the two are the same, which
+  // is all it does to the part. A write that kept the part tells what it finds
+  // comparing instead.
+  void Moved(std::int64_t begin, std::int64_t end);
+  // The part landed on is not what it was, and `change` says what became of
+  // it.
+  void Landed(const Change& change);
 
  private:
-  // Room for the largest bracket any wrapper opens: the wrapper, a reference
-  // to its storage, what the write has learned, and a copy of the storage for
-  // an overridden write to land in.
-  static constexpr std::size_t kBracketCapacity = 272;
-  // Room for what a write keeps of the largest part it lands on, beside where
-  // the part lies.
-  static constexpr std::size_t kLandingCapacity = 176;
-
-  // What the room holds, asked of the bracket one wrapper opened there.
-  struct BracketOf {
-    void* (*storage)(void* room);
-    bool (*undecided)(void* room);
-    bool (*watched_inside)(void* room);
-    bool (*announces)(void* room);
-    bool (*follows_steps)(void* room);
-    void (*formed)(void* room, const StepFormed& formed);
-    void (*stepped)(void* room, const PartPath& step);
-    void (*moved)(void* room, std::int64_t begin, std::int64_t end);
-    void (*landed)(void* room, const Change& change);
-    void (*before_modify)(
-        void* room, const PartPath& further, CopyOriginal copy);
-    void (*before_modify_bits)(
-        void* room, value::IntegralView live, value::BitPositions bits);
-    void (*end)(void* room);
-  };
-
-  // What the landing room holds, asked of the part one write landed on. Ending
-  // it tells the bracket what the landing found.
-  struct LandingOf {
-    void (*end)(void* room, const BracketOf& bracket_of, void* bracket);
-  };
-
-  // What a write with something to consult holds: the bracket its wrapper
-  // opened, what it keeps of the part it lands on, and what each room holds.
+  // What a write with something to consult learns and keeps. Once the write is
+  // settled its place is neither watched nor keeping originals, so it tells and
+  // announces nothing more.
   struct Consulting {
-    alignas(void*) std::array<std::byte, kBracketCapacity> bracket;
-    alignas(void*) std::array<std::byte, kLandingCapacity> landing;
-    const BracketOf* bracket_of;
-    const LandingOf* landing_of;
+    explicit Consulting(WriteDestination destination);
+    Consulting(const Consulting&) = delete;
+    auto operator=(const Consulting&) -> Consulting& = delete;
+    Consulting(Consulting&&) = delete;
+    auto operator=(Consulting&&) -> Consulting& = delete;
+    ~Consulting();
+
+    // Its path is that of the part the steps taken so far reached.
+    WriteDestination destination;
+    // Whether the open interval accumulated what the write announced, none
+    // where it announced nothing.
+    std::optional<bool> accumulated;
+    // The element a step made, told once the write is over, when the element
+    // holds what is written there.
+    std::optional<ElementMade> made;
+    // What the part landed on held before the write.
+    OwnedOriginal original;
   };
 
-  template <class SinkOf>
-  [[gnu::noinline]] static auto OpenConsultingIn(void* out, SinkOf sink_of)
-      -> OpenWrite* {
-    return std::construct_at(static_cast<OpenWrite*>(out), sink_of());
-  }
+  void SteppedToFormed(value::Formation formed, const PartPath& step);
+  void Announce(const PartPath& further, CopyOriginal copy);
+  void AnnounceBits(value::IntegralView live, value::BitPositions bits);
+  void LandConsulting(CopyOriginal copy);
+  void KeepWhereWatchedInside(CopyOriginal copy);
+  void End();
 
-  // The announcement a modification owes, made once the write found it
-  // announces at all.
-  template <class Copy>
-  [[gnu::noinline]] void Announce(const PartPath& further, Copy copy) {
-    consulting_->bracket_of->before_modify(
-        BracketRoom(), further, CopyOriginal(copy));
-  }
+  void NoteAccumulated(bool accumulated);
+  void Tell(const Change& change);
+  void Settle();
 
-  // Tells the bracket what forming did and, where it still follows them, the
-  // step.
-  template <class StepOf>
-  [[gnu::noinline]] void TellSteppedToElement(
-      value::Formation formed, StepOf step_of) {
-    const PartPath step = step_of();
-    consulting_->bracket_of->formed(BracketRoom(), StepFormedAt(formed, step));
-    if (FollowsSteps()) {
-      Stepped(step);
-    }
-  }
-
-  // Ends a write with something to consult: what the landing found is told to
-  // the bracket, and the bracket ends.
-  [[gnu::noinline]] void EndConsulting() {
-    if (consulting_->landing_of != nullptr) {
-      consulting_->landing_of->end(
-          consulting_->landing.data(), *consulting_->bracket_of, BracketRoom());
-    }
-    consulting_->bracket_of->end(BracketRoom());
-  }
-
-  [[nodiscard]] auto BracketRoom() -> void* {
-    return consulting_->bracket.data();
-  }
-
-  template <MutationSink Sink>
-  static auto Bracket(void* room) -> WriteBracket<Sink>* {
-    static_assert(sizeof(WriteBracket<Sink>) <= kBracketCapacity);
-    static_assert(alignof(WriteBracket<Sink>) <= alignof(void*));
-    return static_cast<WriteBracket<Sink>*>(room);
-  }
-
-  template <MutationSink Sink>
-  static constexpr BracketOf kBracketOf{
-      .storage = [](void* room) -> void* {
-        return HandleTo(Bracket<Sink>(room)->Storage());
-      },
-      .undecided = [](void* room) -> bool {
-        return Bracket<Sink>(room)->Tells();
-      },
-      .watched_inside = [](void* room) -> bool {
-        return Bracket<Sink>(room)->WatchedInside();
-      },
-      .announces = [](void* room) -> bool {
-        return Bracket<Sink>(room)->Announces();
-      },
-      .follows_steps = [](void* room) -> bool {
-        return Bracket<Sink>(room)->FollowsSteps();
-      },
-      .formed =
-          [](void* room, const StepFormed& formed) {
-            Bracket<Sink>(room)->Formed(formed);
-          },
-      .stepped =
-          [](void* room, const PartPath& step) {
-            Bracket<Sink>(room)->Stepped(step);
-          },
-      .moved = [](void* room, std::int64_t begin,
-                  std::int64_t end) { Bracket<Sink>(room)->Moved(begin, end); },
-      .landed =
-          [](void* room, const Change& change) {
-            Bracket<Sink>(room)->Landed(change);
-          },
-      .before_modify =
-          [](void* room, const PartPath& further, CopyOriginal copy) {
-            Bracket<Sink>(room)->BeforeModify(further, copy);
-          },
-      .before_modify_bits =
-          [](void* room, value::IntegralView live, value::BitPositions bits) {
-            Bracket<Sink>(room)->BeforeModifyBits(live, bits);
-          },
-      .end =
-          [](void* room) {
-            WriteBracket<Sink>* bracket = Bracket<Sink>(room);
-            bracket->End();
-            std::destroy_at(bracket);
-          }};
-
-  // The part a write landed on, and what it keeps of it from before the write.
-  template <typename Part>
-  struct PartLanding {
-    explicit PartLanding(Part& landed) : part(&landed), kept(landed) {
-    }
-    Part* part;
-    WriteOriginal<Part> kept;
-  };
-
-  // A part whose type the library is handed keeps its value from before the
-  // write aside, as the C++ backend's write keeps a part of a type it knows.
-  struct LaidOutLanding {
-    LaidOutLanding(const value::ValueType& type, void* landed)
-        : part(landed), kept(type, landed) {
-    }
-
-    void* part;
-    value::KeptCopy kept;
-  };
-
-  template <value::HeldAsWords Wide>
-  struct WideLanding {
-    explicit WideLanding(Wide landed) : part(landed), kept(landed) {
-    }
-    Wide part;
-    WriteOriginal<Wide> kept;
-  };
-
-  template <typename Kept>
-  static auto Landing(void* room) -> Kept* {
-    static_assert(sizeof(Kept) <= kLandingCapacity);
-    static_assert(alignof(Kept) <= alignof(void*));
-    return static_cast<Kept*>(room);
-  }
-  [[nodiscard]] auto LandingRoom() -> void* {
-    return consulting_->landing.data();
-  }
-
-  template <typename Part>
-  static constexpr LandingOf kLandingOf{
-      .end = [](void* room, const BracketOf& bracket_of, void* bracket) {
-        auto* landing = Landing<PartLanding<Part>>(room);
-        if (const std::optional<Change> change =
-                landing->kept.ChangeTo(*landing->part)) {
-          bracket_of.landed(bracket, *change);
-        }
-        std::destroy_at(landing);
-      }};
-
-  static constexpr LandingOf kLaidOutLandingOf{
-      .end = [](void* room, const BracketOf& bracket_of, void* bracket) {
-        auto* landing = Landing<LaidOutLanding>(room);
-        if (const std::optional<Change> change = Change::Between(
-                landing->kept.Type(), landing->kept.Bytes(), landing->part)) {
-          bracket_of.landed(bracket, *change);
-        }
-        std::destroy_at(landing);
-      }};
-
-  template <value::HeldAsWords Wide>
-  static constexpr LandingOf kWideLandingOf{
-      .end = [](void* room, const BracketOf& bracket_of, void* bracket) {
-        auto* landing = Landing<WideLanding<Wide>>(room);
-        if (const std::optional<Change> change =
-                landing->kept.ChangeTo(landing->part)) {
-          bracket_of.landed(bracket, *change);
-        }
-        std::destroy_at(landing);
-      }};
-
-  // Where the contents of the wrapper lie, or, for an overridden write, where
-  // the write lands instead.
   void* storage_ = nullptr;
   // What the write consults, null where that is nothing, which is what each
   // step of it asks first.
   Consulting* consulting_ = nullptr;
-  // Room for that, left as it lies by a write with nothing to consult.
+  // Room for that.
   std::optional<Consulting> room_;
 };
 

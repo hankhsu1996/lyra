@@ -8,6 +8,11 @@
 // end of the variable, whose bits there read as x and never change (LRM
 // 11.5.1), so an edge of such a bit never occurs. Every procedure counts the
 // events of its control, and each write is a step of its own.
+//
+// A bit moves between any two of its four values, and Table 9-2 says which of
+// those moves is an edge: a bit going from x to z changes and is no edge. The
+// same holds of a net part of which is driven, and of an element of an array
+// written whole through a reference.
 module Top;
   logic [95:0] v = '0;
 
@@ -35,6 +40,61 @@ module Top;
   always @(v[94:1]) inner++;
   always @(posedge v[11:8]) bit_eight_rises++;
   always @(posedge v) whole_rises++;
+
+  logic [3:0] narrow = '0;
+  logic [95:0] wide = '0;
+  wire [3:0] net;
+  assign net[2:1] = {narrow[3], narrow[1]};
+  int narrow_changes = 0, narrow_rises = 0, narrow_falls = 0;
+  int wide_changes = 0, wide_rises = 0, wide_falls = 0;
+  int net_changes = 0, net_rises = 0, net_falls = 0, net_other = 0;
+  always @(narrow[1]) narrow_changes++;
+  always @(posedge narrow[1]) narrow_rises++;
+  always @(negedge narrow[1]) narrow_falls++;
+  always @(wide[70]) wide_changes++;
+  always @(posedge wide[70]) wide_rises++;
+  always @(negedge wide[70]) wide_falls++;
+  always @(net[1]) net_changes++;
+  always @(posedge net[1]) net_rises++;
+  always @(negedge net[1]) net_falls++;
+  always @(net[2]) net_other++;
+
+  task automatic move_to(logic value);
+    #1 narrow[1] = value;
+    wide[70] = value;
+  endtask
+
+  initial begin
+    #1 {net_changes, net_rises, net_falls, net_other} = '0;
+    move_to(1'bx);
+    move_to(1'bz);
+    move_to(1'b1);
+    move_to(1'bz);
+    move_to(1'bx);
+    move_to(1'b0);
+    move_to(1'b0);
+    #1 narrow[0] = 1'bx;
+    wide[71] = 1'bx;
+    wide[69] = 1'bz;
+    #1 narrow = 4'b0010;
+    wide = '1;
+  end
+
+  bit [7:0] bytes[4];
+  int element_rises = 0, element_too = 0;
+  always @(posedge bytes[2][0]) element_rises++;
+  always @(posedge bytes[1][0]) element_too++;
+
+  task automatic write_whole(ref bit [7:0] into[4], input bit [7:0] third);
+    #1 into = '{8'h01, 8'h02, third, 8'h03};
+  endtask
+
+  initial begin
+    write_whole(bytes, 8'h01);
+    write_whole(bytes, 8'h03);
+    write_whole(bytes, 8'h02);
+    write_whole(bytes, 8'h05);
+  end
 
   // Waits on each byte in turn, a different part every time it stops.
   initial
@@ -78,6 +138,18 @@ module Top;
       $fatal(1, "below_bottom was %0d, expected 3", below_bottom);
     if (below_bottom_rises !== 0)
       $fatal(1, "below_bottom_rises was %0d, expected 0", below_bottom_rises);
+    if (narrow_changes !== 7 || narrow_rises !== 3 || narrow_falls !== 2)
+      $fatal(1, "a bit had %0d changes, %0d rises and %0d falls, expected 7, 3 and 2",
+             narrow_changes, narrow_rises, narrow_falls);
+    if (wide_changes !== 7 || wide_rises !== 3 || wide_falls !== 2)
+      $fatal(1, "a bit of 96 had %0d changes, %0d rises and %0d falls, expected 7, 3 and 2",
+             wide_changes, wide_rises, wide_falls);
+    if (net_changes !== 7 || net_rises !== 3 || net_falls !== 2 || net_other !== 0)
+      $fatal(1, "a net's bit had %0d changes, %0d rises, %0d falls and its neighbour %0d changes, expected 7, 3, 2 and 0",
+             net_changes, net_rises, net_falls, net_other);
+    if (element_rises !== 2 || element_too !== 0)
+      $fatal(1, "bits of two elements rose %0d and %0d times, expected 2 and 0",
+             element_rises, element_too);
     $display("All checks passed");
   end
 endmodule

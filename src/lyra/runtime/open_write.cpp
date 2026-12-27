@@ -1,0 +1,171 @@
+#include "lyra/runtime/open_write.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <utility>
+#include <variant>
+
+#include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
+#include "lyra/runtime/interval_accumulator.hpp"
+#include "lyra/runtime/part_path.hpp"
+#include "lyra/runtime/runtime_effects.hpp"
+#include "lyra/runtime/trigger.hpp"
+#include "lyra/value/formation.hpp"
+#include "lyra/value/integral_words.hpp"
+
+namespace lyra::runtime {
+
+auto StepFormedAt(value::Formation formed, const PartPath& step) -> StepFormed {
+  switch (formed) {
+    case value::Formation::kExisting:
+      return ElementThere{};
+    case value::Formation::kNowhere:
+      return ElementNowhere{};
+    case value::Formation::kMade:
+      return ElementMade{
+          .element = step.IsInexact()
+                         ? std::nullopt
+                         : std::optional<PositionRun>(PositionRun{
+                               .first = step.Steps().front(), .count = 1})};
+  }
+  throw InternalError("StepFormedAt: unknown formation");
+}
+
+OverriddenWrite::OverriddenWrite() = default;
+OverriddenWrite::~OverriddenWrite() = default;
+
+WriteDestination::WriteDestination(void* storage, const DestinationPlace& place)
+    : storage(storage), place(place) {
+}
+WriteDestination::WriteDestination(std::unique_ptr<OverriddenWrite> overridden)
+    : storage(overridden->LandsIn()), overridden(std::move(overridden)) {
+}
+WriteDestination::WriteDestination(WriteDestination&&) noexcept = default;
+WriteDestination::~WriteDestination() = default;
+
+OpenWrite::Consulting::Consulting(WriteDestination destination)
+    : destination(std::move(destination)) {
+}
+OpenWrite::Consulting::~Consulting() = default;
+
+OpenWrite::OpenWrite(WriteDestination destination)
+    : storage_(destination.storage) {
+  consulting_ = &room_.emplace(std::move(destination));
+}
+
+void OpenWrite::Stepped(const PartPath& step) {
+  PartPath& reached = consulting_->destination.place.path;
+  reached = reached.Join(step);
+}
+
+void OpenWrite::SteppedToFormed(value::Formation formed, const PartPath& step) {
+  std::visit(
+      Overloaded{
+          [&](const ElementThere&) { Stepped(step); },
+          [&](const ElementNowhere&) { Settle(); },
+          [&](const ElementMade& made) {
+            if (Tells()) {
+              consulting_->made = made;
+            }
+            Settle();
+          }},
+      StepFormedAt(formed, step));
+}
+
+void OpenWrite::Announce(const PartPath& further, CopyOriginal copy) {
+  const DestinationPlace& place = consulting_->destination.place;
+  NoteAccumulated(place.operations->before_modify(
+      place.object, place.path.Join(further), copy));
+}
+
+void OpenWrite::AnnounceBits(
+    value::IntegralView live, value::BitPositions bits) {
+  const DestinationPlace& place = consulting_->destination.place;
+  NoteAccumulated(place.operations->before_modify_bits(
+      place.object, place.path, live, bits));
+}
+
+void OpenWrite::LandConsulting(CopyOriginal copy) {
+  if (Announces()) {
+    Announce(PartPath{}, copy);
+  }
+  if (Tells() && consulting_->original == nullptr) {
+    consulting_->original = copy(current_runtime().StorageForEffects());
+  }
+}
+
+void OpenWrite::KeepWhereWatchedInside(CopyOriginal copy) {
+  const DestinationPlace& place = consulting_->destination.place;
+  if (place.operations->watched_inside(place.object, place.path)) {
+    consulting_->original = copy(current_runtime().StorageForEffects());
+  }
+}
+
+void OpenWrite::Moved(std::int64_t begin, std::int64_t end) {
+  if (!Tells() || consulting_->original != nullptr) {
+    return;
+  }
+  if (begin == end) {
+    Settle();
+    return;
+  }
+  Landed(Change::Elements(PositionRun{.first = begin, .count = end - begin}));
+}
+
+void OpenWrite::Landed(const Change& change) {
+  if (Tells()) {
+    Settle();
+    Tell(change);
+  }
+}
+
+// An overridden write hands the variable what it left. Any other tells what a
+// step made, or what the part it landed on now holds against what was kept of
+// it, where nothing told what the write did already.
+void OpenWrite::End() {
+  Consulting& consulting = *consulting_;
+  if (consulting.destination.overridden != nullptr) {
+    consulting.destination.overridden->Apply();
+    return;
+  }
+  if (consulting.made.has_value()) {
+    Tell(consulting.made->ChangeMade());
+    return;
+  }
+  if (consulting.original == nullptr) {
+    return;
+  }
+  if (const std::optional<Change> change = consulting.original->Changed()) {
+    Landed(*change);
+  }
+}
+
+// Every modification a write announces is the part it tells of or a part
+// holding it, announced in the interval open at that moment, so the answers
+// cannot differ within one write: either the interval holds an original
+// holding the part told of, or no original was kept at all.
+void OpenWrite::NoteAccumulated(bool accumulated) {
+  if (consulting_->accumulated.value_or(accumulated) != accumulated) {
+    throw InternalError(
+        "OpenWrite: modifications of one write answer differently whether an "
+        "interval accumulated them -- please report this as a bug");
+  }
+  consulting_->accumulated = accumulated;
+}
+
+void OpenWrite::Tell(const Change& change) {
+  const DestinationPlace& place = consulting_->destination.place;
+  place.operations->tell(
+      place.object, place.path, change,
+      consulting_->accumulated.value_or(false));
+}
+
+void OpenWrite::Settle() {
+  DestinationPlace& place = consulting_->destination.place;
+  place.watched = false;
+  place.keeps_originals = false;
+}
+
+}  // namespace lyra::runtime

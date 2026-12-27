@@ -2127,14 +2127,14 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       return &kAnyReference;
     }
     // A write in progress is held by its writer until the full-expression
-    // that opened it ends, which is when it tells its sink what it did, so
+    // that opened it ends, which is when whoever waits is told what it did, so
     // its end does work; a place designated within it borrows it, and a
     // dereference of that place is where the write lands. A write into an
     // object's properties answers the object it writes.
     case LibraryDecl::kOpenWrite: {
       static constexpr LibraryDeclData kOpenWrite = [] {
         LibraryDeclData declaration = kHandle(
-            "open write", "open_write", kWordsNeedingEnd(488),
+            "open write", "open_write", kWordsNeedingEnd(160),
             "lyra::runtime::ScopedMutation", kReportsToASink,
             kOpenWriteAccesses, LifetimeCategory::kPointer, NoMember{});
         declaration.movability = Movability::kImmovable;
