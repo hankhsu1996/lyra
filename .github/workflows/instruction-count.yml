@@ -44,6 +44,12 @@ on:
 permissions:
   contents: read
 
+# The merges are counted one after another, and so are the comparisons asked
+# for, each in its own line so that neither waits on the other's.
+concurrency:
+  group: instruction-count-${{ github.event_name }}
+  queue: max
+
 jobs:
   plan:
     name: Choose what is counted
@@ -139,8 +145,8 @@ jobs:
     # about seventy minutes, so this stops only a job that would never end.
     timeout-minutes: 120
     strategy:
-      # Every design reports, and with the corpus job beside them these take
-      # four runners at most, so a pull request's checks never wait on them.
+      # Every design reports, and with the corpus job beside them one run takes
+      # four runners at most.
       fail-fast: false
       max-parallel: 3
       matrix:

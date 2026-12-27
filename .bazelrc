@@ -18,6 +18,10 @@ build:gcc --extra_toolchains=@buildbuddy_toolchain//:ubuntu_cc_toolchain
 # in the image, since that is where this GCC is; the build under it runs no
 # test.
 build:gcc --modify_execution_info=CppCompile=-no-remote-exec,CppLink=-no-remote-exec
+# Nothing this builds is run, so it has no speed to gain from optimizing, and
+# optimized, GCC stops the build on warnings clang has none of: uninitialized
+# values inside its own library's headers, and array bounds in Lyra's integers.
+build:gcc --copt=-O0
 
 # Every compile targets the oldest Linux Lyra supports, whichever machine runs
 # it. Every program the build's clang links carries its C++ library inside it,
@@ -33,28 +37,18 @@ startup --host_jvm_args=-DBAZEL_TRACK_SOURCE_DIRECTORIES=1
 
 build --cxxopt='-std=c++23'
 
-# LLVM is optimized even in an unoptimized build, and nothing else is. The
-# conformance corpus runs the compiler once per case, and almost all of that
-# time is spent inside LLVM producing machine code: at the default compilation
-# mode a case costs around ten times what it costs with LLVM optimized, which
-# is the whole of why that suite is measured in minutes.
+# What is tested is optimized and keeps its assertions, as LLVM's and rustc's
+# own CI build what they test. A test is mostly the compiler running, or its own
+# check of what the compiler answered, and either costs several times as much
+# unoptimized, while a source of Lyra compiles about a second slower for it.
 #
-# Scoped to LLVM because the two sides have opposite cost profiles. Lyra's own
-# sources are edited constantly and lowering a design through them is a tenth
-# of a second either way, so they stay unoptimized and the edit loop is
-# unchanged. LLVM is third-party, rebuilds only when its pin moves, and the
-# result is shared through the cache, so the build cost is paid once rather
-# than per edit.
-#
-# Assertions are deliberately left on: `-DNDEBUG` would buy a little more speed
-# by disabling the checks LLVM makes on what we hand it, which are the ones
-# that catch our own misuse of it.
-#
-# The pattern matches the repository's directory by the one part of its name
-# that is LLVM's own. Bazel prefixes the directory with the module that provides
-# the repository, so a pattern spelling the whole name matches only the module it
-# was written against and silently leaves LLVM unoptimized under another one.
-build --per_file_copt=external/[^/]*llvm-project[^/]*/.*@-O2
+# `-c opt` is not that build: it adds `-DNDEBUG`, which disables the checks LLVM
+# makes on what Lyra hands it, the ones that catch a misuse of it. It adds
+# `_FORTIFY_SOURCE` too, under which the C library's headers have the compiler
+# warn of a result left unread, so that is set here as well: a source that
+# builds here then builds for the jobs that measure an `-c opt` Lyra.
+build --copt=-O2
+build --copt=-D_FORTIFY_SOURCE=1
 
 # LLVM is built without zlib. Its build reaches zlib-ng, which defines every
 # zlib function under zlib's own names, while the value dump's FST writer is
@@ -88,13 +82,12 @@ test:full --test_tag_filters=
 test:nightly --test_tag_filters=nightly
 
 build:debug --compilation_mode=dbg
+build:debug --copt=-O0
+build:debug --copt=-U_FORTIFY_SOURCE
 
 build:release --compilation_mode=opt
 build:release --cxxopt='-O3'
 build:release --cxxopt='-DNDEBUG'
-
-build:fastbuild --compilation_mode=fastbuild
-build:fastbuild --cxxopt='-O1'
 
 # Address sanitizer, for the nightly that runs the merge gate's own set under
 # it. A read of memory that is gone usually reads what was there, so an
@@ -106,6 +99,9 @@ build:asan --@llvm//config:asan
 build:asan --copt='-fsanitize=address'
 build:asan --copt='-fno-omit-frame-pointer'
 build:asan --copt='-O1'
+# A fortified call goes to a function of the C library's that the sanitizer does
+# not watch.
+build:asan --copt='-U_FORTIFY_SOURCE'
 build:asan --linkopt='-fsanitize=address'
 build:asan --strip=never
 # The instrumentation leaves one common symbol of its own in every object, which

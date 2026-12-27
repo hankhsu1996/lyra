@@ -134,9 +134,9 @@ bazel test //tests:llvm_tests --test_filter='12_statements.case_default_item'
 
 `bazel test //...` is the merge gate's own set, so a green run before committing is what says "this
 lands green". Do not widen or narrow it: the answer holds only while the two are the same command.
-The gate asks two things more: that the whole graph still builds optimized, which
-`bazel build -c opt //...` answers here, and that it builds under GCC, which
-`bazel build //... --config=gcc` answers.
+The gate asks one thing more, that the whole graph builds under GCC, which
+`bazel build //... --config=gcc` answers. The default build is optimized and keeps its assertions,
+as `.bazelrc` says.
 
 A test asserts only what one tree answers the same on every run -- a count, a value, a text -- and
 never a duration or a peak memory, which say as much about the machine running it as about the tree.

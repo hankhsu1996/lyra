@@ -113,7 +113,6 @@ Each moment answers a different question, and the answers are not interchangeabl
 | edit loop  | did that edit do what I meant        | one case, or the binary on one file directly |
 | pre-commit | will this land green                 | `bazel test //...`                           |
 | merge gate | is `main` still correct              | `bazel test //...`                           |
-| merge gate | does it still build optimized        | `bazel build -c opt //...`                   |
 | merge gate | does it still build under GCC        | `bazel build //... --config=gcc`             |
 | nightly    | is the C++ path still correct        | `bazel test //... --config=nightly`          |
 | nightly    | is any of it reading freed bits      | `bazel test //... --config=asan`             |
@@ -125,8 +124,8 @@ Each moment answers a different question, and the answers are not interchangeabl
 
 Pre-commit and the merge gate run the same tests, and that is the whole point: a green run before
 committing means "this lands green" only while the two sets are identical. Any change that makes the
-local command wider or narrower than the gate turns its answer back into a guess. The two builds are
-where the gate is wider, and the section on the gating workflows says why each is there all the
+local command wider or narrower than the gate turns its answer back into a guess. The build under
+GCC is where the gate is wider, and the section on the gating workflows says why it is there all the
 same.
 
 Every run reports every case that fails, the ones someone waits on included. What a test binary is
@@ -348,8 +347,7 @@ measures. So two old revisions are counted and split by stage as a merge is toda
 changes how things are counted is dispatched from itself. A stage whose function an old head
 predates is listed as not counted on head, as it would be on a merge, though there it says only that
 the compiler is older than the table. A head whose cases or declarations are in a form the runner no
-longer reads, or that refuses an option the runner passes, cannot be counted at all. The jobs take
-four runners at most, so a pull request's own checks never wait on them.
+longer reads, or that refuses an option the runner passes, cannot be counted at all.
 
 The job goes red only where counting itself broke: a job that counted nothing, or a note that could
 not be kept. What a count says never fails it. A count that rose is a statement about the change,
@@ -509,18 +507,24 @@ touched nothing of it: when `ubuntu-latest` became 26.04, the formatter could no
 the GCC build found headers its toolchain does not declare. Moving to a newer release is a change of
 its own, made to every job at once.
 
-| Workflow               | What it enforces                                                                                       |
-| ---------------------- | ------------------------------------------------------------------------------------------------------ |
-| `bazel-build.yml`      | `bazel build //...` with warnings fatal, then the default set, the same build optimized, and under GCC |
-| `cpp-style.yml`        | `clang-format` over `src include tests`, plus C++ style policy                                         |
-| `bazel-lint.yml`       | `buildifier` formatting and lint warnings                                                              |
-| `md-format.yml`        | Prettier over every markdown file                                                                      |
-| `ascii-policy.yml`     | ASCII-only, on the diff against `origin/main`                                                          |
-| `exception-policy.yml` | The thrown-type policy, on the same diff                                                               |
-| `architecture.yml`     | Layer boundaries between the IRs and the backends, and what a test reserves of the machine             |
-| `docs-policy.yml`      | The doc claims a machine can settle (paths, links, indexes)                                            |
-| `pinned-sources.yml`   | The front end's pinned commit is on the fork's branch for its release                                  |
-| `runtime-abi.yml`      | Each runtime entry is declared, defined and published alike                                            |
+The account runs only so many jobs at once, and a job past that waits, whichever workflow it is of.
+The two workflows that start many long jobs, `external-designs-nightly.yml` and
+`instruction-count.yml`, therefore each queue their runs and bound how many jobs one run has going,
+so what they hold does not grow with how many branches and merges ask. Their answers come later on a
+busy day, and a pull request's checks find runners free.
+
+| Workflow               | What it enforces                                                                             |
+| ---------------------- | -------------------------------------------------------------------------------------------- |
+| `bazel-build.yml`      | `bazel build //...` with warnings fatal, then the default set, and the whole graph under GCC |
+| `cpp-style.yml`        | `clang-format` over `src include tests`, plus C++ style policy                               |
+| `bazel-lint.yml`       | `buildifier` formatting and lint warnings                                                    |
+| `md-format.yml`        | Prettier over every markdown file                                                            |
+| `ascii-policy.yml`     | ASCII-only, on the diff against `origin/main`                                                |
+| `exception-policy.yml` | The thrown-type policy, on the same diff                                                     |
+| `architecture.yml`     | Layer boundaries between the IRs and the backends, and what a test reserves of the machine   |
+| `docs-policy.yml`      | The doc claims a machine can settle (paths, links, indexes)                                  |
+| `pinned-sources.yml`   | The front end's pinned commit is on the fork's branch for its release                        |
+| `runtime-abi.yml`      | Each runtime entry is declared, defined and published alike                                  |
 
 `bazel-build.yml` runs its two commands as steps of one job rather than as two jobs. The separate
 durations are worth having, but a second runner would not inherit the first's analysis: Bazel holds
@@ -530,22 +534,20 @@ cached remotely. One job keeps the two durations honest, since the first pays fo
 the second then reports what running the tests costs. A compile failure still shows as the build
 step going red.
 
-Its third command, `bazel build -c opt //...`, is a job of its own: the whole graph built optimized,
-and nothing run. The benchmark and the external designs both start from an optimized compiler, and a
-compiler reports of an optimized build what it does not of an unoptimized one, because what it
-concludes about a value after inlining exists only there. With warnings fatal, such a report stops
-both scheduled jobs from measuring anything, and a nightly would be the first to find it, a day
-after the change that caused it had merged. A different compilation mode shares neither analysis nor
-one output with the build beside it, which is why it is not a step of that job. A change can pass
-`bazel test //...` on a developer's machine and fail here; the command above reproduces it, and
-under remote execution it compiles only what the change touched.
+What it builds and tests is optimized with every assertion kept, which `.bazelrc` makes the default.
+The tests are mostly the compiler running, so an unoptimized one is what they would wait on, and the
+assertions are LLVM's checks of what Lyra hands it. The compiler also reports of an optimized build
+what it does not of an unoptimized one, because what it concludes about a value after inlining
+exists only there; with warnings fatal, the gate finds such a report rather than a scheduled job
+that starts from `-c opt`.
 
-Its fourth command, `bazel build //... --config=gcc`, is a job of its own too. Lyra is built by the
+Its third command, `bazel build //... --config=gcc`, is a job of its own. Lyra is built by the
 pinned clang and by GCC, each warns of things the other does not, and every warning is fatal, so a
-change is clean only when both build it. The job builds under the remote image's GCC and runs
-nothing, since the tests already ran under clang. It executes remotely beside the other jobs, so it
-adds work to the remote queue and no time to the gate, and the same command reproduces it wherever a
-key is set. That GCC exists only in the image, so with no key the job builds nothing and says so.
+change is clean only when both build it. The job builds under the remote image's GCC, unoptimized,
+and runs nothing, since the tests already ran under clang. It executes remotely beside the other
+job, so it adds work to the remote queue and no time to the gate, and the same command reproduces it
+wherever a key is set. That GCC exists only in the image, so with no key the job builds nothing and
+says so.
 
 ## Nightly workflows
 
