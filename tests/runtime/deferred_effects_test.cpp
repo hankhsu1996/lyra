@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <memory>
-#include <new>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -280,14 +279,17 @@ class ProgramEffectOf final
   alignas(kAlignment) std::array<unsigned char, kBytes> values_{};
 };
 
+void CommitAligned(
+    DeferredEffects& effects, void* made, std::size_t alignment) {
+  EXPECT_EQ(std::bit_cast<std::uintptr_t>(made) % alignment, 0U);
+  effects.Commit(made);
+}
+
 template <std::size_t kBytes, std::size_t kAlignment>
 void KeepProgramEffectOf(
     DeferredEffects& effects, const std::shared_ptr<Log>& log, int id) {
   using Effect = ProgramEffectOf<kBytes, kAlignment>;
-  void* const made = operator new(
-      sizeof(Effect), std::align_val_t{alignof(Effect)}, &effects);
-  EXPECT_EQ(std::bit_cast<std::uintptr_t>(made) % alignof(Effect), 0U);
-  effects.Commit(std::construct_at(static_cast<Effect*>(made), log, id));
+  CommitAligned(effects, new (&effects) Effect(log, id), alignof(Effect));
 }
 
 // An effect of any size and alignment is made at its alignment and keeps its
