@@ -902,6 +902,17 @@ cc_test(
 )
 
 cc_test(
+    name = "runtime_preponed_snapshot_test",
+    srcs = ["runtime/preponed_snapshot_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        "//:runtime",
+        "//:value",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "runtime_constraint_sampler_test",
     srcs = ["runtime/constraint_sampler_test.cpp"],
     copts = LYRA_COPTS,

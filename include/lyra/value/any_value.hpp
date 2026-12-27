@@ -3,6 +3,7 @@
 #include <memory>
 #include <new>
 
+#include "lyra/support/allocate.hpp"
 #include "lyra/value/concepts.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_value_type.hpp"
@@ -24,9 +25,7 @@ class AnyValue {
   template <typename Build>
   [[nodiscard]] static auto Built(const ValueType& type, Build build)
       -> AnyValue {
-    const std::align_val_t align{type.Align()};
-    std::unique_ptr<void, Deallocate> storage(
-        ::operator new(type.Size(), align), Deallocate{align});
+    auto storage = support::Allocate(type.Layout());
     build(storage.get());
     return {storage.release(), type};
   }
@@ -65,25 +64,16 @@ class AnyValue {
   auto RelocateInto(void* out) && -> void* {
     const ValueType& type = Type();
     type.Relocate(bytes_.get(), out);
-    Deallocate{std::align_val_t{type.Align()}}(bytes_.release());
+    support::Deallocate{std::align_val_t{type.Align()}}(bytes_.release());
     return out;
   }
 
  private:
-  // Frees storage a value was being built in, for a build that did not finish:
-  // nothing in it is known to be whole, so nothing is ended.
-  struct Deallocate {
-    std::align_val_t align;
-    void operator()(void* storage) const noexcept {
-      ::operator delete(storage, align);
-    }
-  };
-
   struct End {
     const ValueType* type;
     void operator()(void* value) const noexcept {
       type->Destroy(value);
-      Deallocate{std::align_val_t{type->Align()}}(value);
+      support::Deallocate{std::align_val_t{type->Align()}}(value);
     }
   };
 

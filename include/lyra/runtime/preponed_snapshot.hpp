@@ -1,13 +1,16 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
+#include <new>
 #include <optional>
 #include <vector>
 
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/part_path.hpp"
-#include "lyra/value/any_value.hpp"
+#include "lyra/support/layout.hpp"
 #include "lyra/value/integral_words.hpp"
+#include "lyra/value/layout.hpp"
 #include "lyra/value/value_type.hpp"
 
 namespace lyra::runtime {
@@ -34,6 +37,10 @@ namespace lyra::runtime {
 // one run, a pass writing part of each element records a run for each, and the
 // record holds a bounded multiple of the runs a slot modifies however many
 // writes reach them.
+//
+// The image lies right behind this object, in the one allocation both are made
+// in, since the first modification of a slot reads the one and writes the
+// other.
 class PreponedSnapshot {
  public:
   // The image of the value of `type` lying at `live`, copied from it now,
@@ -41,9 +48,19 @@ class PreponedSnapshot {
   // copies the place whole before anything is read from the image, or the
   // current one, where what the place holds now is what it held in that slot's
   // Preponed region.
-  PreponedSnapshot(
+  [[nodiscard]] static auto Make(
       const value::ValueType& type, const void* live,
-      std::optional<SimTime> held_for);
+      std::optional<SimTime> held_for) -> std::unique_ptr<PreponedSnapshot>;
+
+  PreponedSnapshot(const PreponedSnapshot&) = delete;
+  auto operator=(const PreponedSnapshot&) -> PreponedSnapshot& = delete;
+  PreponedSnapshot(PreponedSnapshot&&) = delete;
+  auto operator=(PreponedSnapshot&&) -> PreponedSnapshot& = delete;
+
+  // Ends `ended` and gives back the allocation, whose alignment only the
+  // image's type tells, so it is read before the object ends.
+  static void operator delete(
+      PreponedSnapshot* ended, std::destroying_delete_t destroying) noexcept;
 
   // Asked by every modification of the part at `at`, immediately before it
   // changes the part, in the slot `now`.
@@ -60,7 +77,7 @@ class PreponedSnapshot {
 
   // Whether the storage at `live` lies within the place.
   [[nodiscard]] auto Contains(const void* live) const -> bool {
-    return value::OffsetWithin(live_, size_, live).has_value();
+    return value::OffsetWithin(live_, type_->Size(), live).has_value();
   }
 
   // Whether the image is what the place held in the Preponed region of the slot
@@ -77,14 +94,34 @@ class PreponedSnapshot {
       return live;
     }
     const std::optional<std::size_t> offset =
-        value::OffsetWithin(live_, size_, live);
+        value::OffsetWithin(live_, type_->Size(), live);
     if (!offset.has_value()) [[unlikely]] {
       ReadOutsideThePlace();
     }
-    return value::Offset(image_.Bytes(), *offset);
+    return value::Offset(Image(), *offset);
   }
 
  private:
+  PreponedSnapshot(
+      const value::ValueType& type, const void* live,
+      std::optional<SimTime> held_for);
+  ~PreponedSnapshot();
+
+  // How far behind the start of this object an image of `type` lies.
+  [[nodiscard]] static auto ImageOffset(const value::ValueType& type)
+      -> std::size_t {
+    return value::AlignTo(sizeof(PreponedSnapshot), type.Align());
+  }
+  // The allocation holding this object and an image of `type`.
+  [[nodiscard]] static auto LayoutFor(const value::ValueType& type)
+      -> support::Layout;
+  [[nodiscard]] auto Image() const -> const void* {
+    return value::Offset(this, ImageOffset(*type_));
+  }
+  [[nodiscard]] auto Image() -> void* {
+    return value::Offset(this, ImageOffset(*type_));
+  }
+
   // Brings the image up to the slot `now`, where it answers for an earlier
   // one: copies into it what the modifications since its last copy changed.
   void Refresh(SimTime now);
@@ -97,9 +134,7 @@ class PreponedSnapshot {
   [[noreturn]] static void ReadOutsideThePlace();
 
   const value::ValueType* type_;
-  std::size_t size_;
   const void* live_;
-  value::AnyValue image_;
   std::optional<SimTime> held_for_;
   // Whether every part counts as modified since the image was last copied,
   // which then copies the whole.
