@@ -910,6 +910,13 @@ class InPlaceWrite {
     }
     if (const auto* call = std::get_if<mir::CallExpr>(&expr.data)) {
       const auto* direct = std::get_if<mir::Direct>(&call->callee);
+      if (mir::DirectBuiltinFn(*call) == support::BuiltinFn::kSet &&
+          IsDesignation(from, mir::ReceiverOf(*call))) {
+        const mir::ExprId value = rebuild.Expr(call->arguments.at(0));
+        return mir::MakeAssignExpr(
+            unit_->builtins,
+            rebuild.Add(Designated(rebuild, mir::ReceiverOf(*call))), value);
+      }
       if (direct != nullptr &&
           mir::RunWrittenOnDesignation(*unit_, from, *direct) != nullptr) {
         return RunWritten(rebuild, *call, *direct, expr.type);

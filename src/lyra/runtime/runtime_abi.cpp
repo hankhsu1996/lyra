@@ -777,6 +777,10 @@ auto ElementDesignation(
       ErasedDesignation{.write = within.write, .at = element});
 }
 
+// A write landing on the part it designates, for each of the three ways one
+// lies: as an object of its type; as the bytes of an integral value wider than
+// a word, which do not say how wide it is; and as the bytes of a value laid out
+// by its type, which do not say what it is.
 template <typename Part>
 auto LandDesignation(const void* designation) noexcept -> void* {
   const ErasedDesignation& landed = DesignationAt(designation);
@@ -784,9 +788,6 @@ auto LandDesignation(const void* designation) noexcept -> void* {
   return landed.at;
 }
 
-// An integral value wider than a word designated where it lies is its bytes,
-// which no object stands for, and they do not say how many of them it is, so
-// the landing is told how wide the value is.
 template <value::HeldAsWords T>
 auto LandWideDesignation(const void* designation, std::int64_t width) noexcept
     -> void* {
@@ -795,14 +796,46 @@ auto LandWideDesignation(const void* designation, std::int64_t width) noexcept
   return landed.at;
 }
 
-// So is a value laid out by its type -- a tuple, a union, a fixed-size
-// unpacked array -- whose bytes do not say what it is, so the landing and each
-// step into one are told its type.
 auto LandLaidOutDesignation(
     const void* designation, const value::ValueType& type) noexcept -> void* {
   const ErasedDesignation& landed = DesignationAt(designation);
   landed.write->Land(OriginalOf(type, landed.at));
   return landed.at;
+}
+
+// The same part given a value, for each of those three.
+template <typename Part>
+void SetDesignation(const void* designation, const void* value) {
+  const ErasedDesignation& written = DesignationAt(designation);
+  Designation<void, Part>(*written.write, *static_cast<Part*>(written.at))
+      .Set(Read<Part>(value));
+}
+
+template <value::HeldAsWords T>
+void SetWideDesignation(
+    const void* designation, std::int64_t width, const void* value) {
+  const ErasedDesignation& written = DesignationAt(designation);
+  const value::WideAt<T::kDomain> held = WideHeldAt<T>(written.at, width);
+  const auto assign = [&] { std::memmove(held.bytes, value, held.ByteSize()); };
+  written.write->Set<ComparedInPlace<T>>(
+      [&] { return std::memcmp(held.bytes, value, held.ByteSize()) == 0; },
+      OriginalOf(held), assign,
+      [&](const auto& tell) {
+        ReplaceWhole(held, written.write->WatchedInside(), assign, tell);
+      });
+}
+
+void SetLaidOutDesignation(
+    const void* designation, const value::ValueType& type, const void* value) {
+  const ErasedDesignation& written = DesignationAt(designation);
+  const auto assign = [&] { type.Assign(written.at, value); };
+  written.write->Set<ComparedInPlace<value::LaidOutValue>>(
+      [&] { return type.BitIdentical(written.at, value); },
+      OriginalOf(type, written.at), assign,
+      [&](const auto& tell) {
+        ReplaceLaidOut(
+            type, written.at, written.write->WatchedInside(), assign, tell);
+      });
 }
 
 // The step a write or a reference takes to the element the position at
@@ -1448,24 +1481,6 @@ void InsertBitsInto(
       });
 }
 
-// A designated value of one layout given the value at `value`, some of its bits
-// written into what it holds (LRM 11.5.1), telling the write which bits moved.
-// Such a value is no more than a word of each plane, so the place keeps the
-// whole of it.
-template <value::IntegralValue T>
-void StoreDesignated(const void* designation, const void* value) {
-  const ErasedDesignation& within = DesignationAt(designation);
-  T& whole = *static_cast<T*>(within.at);
-  const T& written = Read<T>(value);
-  const std::optional<Change> change = ChangeBetween(whole, written);
-  if (!change.has_value()) {
-    return;
-  }
-  within.write->BeforeModify(OriginalOf(whole));
-  whole = written;
-  within.write->Landed(*change);
-}
-
 // Bits written into a designated value wider than a word where they lie, which
 // is `width` bits of the bytes the designation names, and of which the place
 // keeps the bits the write reaches.
@@ -1751,6 +1766,9 @@ using lyra::runtime::SampledHistory;
 using lyra::runtime::ScalarPropagationDelay;
 using lyra::runtime::Scope;
 using lyra::runtime::Sequence;
+using lyra::runtime::SetDesignation;
+using lyra::runtime::SetLaidOutDesignation;
+using lyra::runtime::SetWideDesignation;
 using lyra::runtime::SharedPointer;
 using lyra::runtime::SimTimeInUnit;
 using lyra::runtime::SourceLocationAt;
@@ -1760,7 +1778,6 @@ using lyra::runtime::Stacktrace;
 using lyra::runtime::StandingAwaiter;
 using lyra::runtime::StandingConditionAwaiter;
 using lyra::runtime::STimeInUnit;
-using lyra::runtime::StoreDesignated;
 using lyra::runtime::StoreObservation;
 using lyra::runtime::SuppliedPositions;
 using lyra::runtime::TakeBranches;
@@ -6293,8 +6310,8 @@ void lyra_rt_any_value_cell_destroy(void* storage) {
 auto lyra_rt_any_shared_cell_make(void* out) -> void* {
   return lyra::runtime::MakeSharedCell<AnyValueOfAnyType>(out);
 }
-auto lyra_rt_any_land(const void* designation) noexcept -> void* {
-  return lyra::runtime::LandDesignation<AnyValueOfAnyType>(designation);
+void lyra_rt_any_designation_set(const void* designation, const void* value) {
+  lyra::runtime::SetDesignation<AnyValueOfAnyType>(designation, value);
 }
 void lyra_rt_any_sampled_history_construct(void* storage) {
   lyra::runtime::BuildAt<lyra::runtime::SampledHistory<AnyValueOfAnyType>>(
@@ -8002,18 +8019,6 @@ auto lyra_rt_laidout_designate_member(
 auto lyra_rt_string_land(const void* designation) noexcept -> void* {
   return LandDesignation<String>(designation);
 }
-auto lyra_rt_bitvec_land(const void* designation) noexcept -> void* {
-  return LandDesignation<BitVec>(designation);
-}
-auto lyra_rt_real_land(const void* designation) noexcept -> void* {
-  return LandDesignation<Real>(designation);
-}
-auto lyra_rt_shortreal_land(const void* designation) noexcept -> void* {
-  return LandDesignation<ShortReal>(designation);
-}
-auto lyra_rt_unmanagedref_land(const void* designation) noexcept -> void* {
-  return LandDesignation<UnmanagedRef>(designation);
-}
 auto lyra_rt_laidout_designated(
     const void* designation, const void* first, std::int64_t count,
     const void* value_type) noexcept -> void* {
@@ -8054,8 +8059,32 @@ auto lyra_rt_laidout_land(
   return LandLaidOutDesignation(designation, lyra::runtime::TypeAt(value_type));
 }
 
-auto lyra_rt_managedref_land(const void* designation) noexcept -> void* {
-  return LandDesignation<ObjectRef>(designation);
+void lyra_rt_string_designation_set(
+    const void* designation, const void* value) {
+  SetDesignation<String>(designation, value);
+}
+void lyra_rt_bitvec_designation_set(
+    const void* designation, const void* value) {
+  SetDesignation<BitVec>(designation, value);
+}
+void lyra_rt_real_designation_set(const void* designation, const void* value) {
+  SetDesignation<Real>(designation, value);
+}
+void lyra_rt_shortreal_designation_set(
+    const void* designation, const void* value) {
+  SetDesignation<ShortReal>(designation, value);
+}
+void lyra_rt_unmanagedref_designation_set(
+    const void* designation, const void* value) {
+  SetDesignation<UnmanagedRef>(designation, value);
+}
+void lyra_rt_laidout_designation_set(
+    const void* designation, const void* value, const void* value_type) {
+  SetLaidOutDesignation(designation, lyra::runtime::TypeAt(value_type), value);
+}
+void lyra_rt_managedref_designation_set(
+    const void* designation, const void* value) {
+  SetDesignation<ObjectRef>(designation, value);
 }
 
 // A value written into storage that already holds one of its domain -- an
@@ -8602,8 +8631,8 @@ auto lyra_rt_bit8_sampled_history_at(
 auto lyra_rt_bit8_land(const void* designation) noexcept -> void* {
   return LandDesignation<Bit8>(designation);
 }
-void lyra_rt_bit8_store_designated(const void* designation, const void* value) {
-  StoreDesignated<Bit8>(designation, value);
+void lyra_rt_bit8_designation_set(const void* designation, const void* value) {
+  SetDesignation<Bit8>(designation, value);
 }
 void lyra_rt_bit8_resolved_net_construct(std::int64_t width, void* storage) {
   BuildAt<ResolvedNet<Bit8>>(storage, static_cast<std::uint64_t>(width));
@@ -8762,9 +8791,8 @@ auto lyra_rt_bit16_sampled_history_at(
 auto lyra_rt_bit16_land(const void* designation) noexcept -> void* {
   return LandDesignation<Bit16>(designation);
 }
-void lyra_rt_bit16_store_designated(
-    const void* designation, const void* value) {
-  StoreDesignated<Bit16>(designation, value);
+void lyra_rt_bit16_designation_set(const void* designation, const void* value) {
+  SetDesignation<Bit16>(designation, value);
 }
 void lyra_rt_bit16_resolved_net_construct(std::int64_t width, void* storage) {
   BuildAt<ResolvedNet<Bit16>>(storage, static_cast<std::uint64_t>(width));
@@ -8924,9 +8952,8 @@ auto lyra_rt_bit32_sampled_history_at(
 auto lyra_rt_bit32_land(const void* designation) noexcept -> void* {
   return LandDesignation<Bit32>(designation);
 }
-void lyra_rt_bit32_store_designated(
-    const void* designation, const void* value) {
-  StoreDesignated<Bit32>(designation, value);
+void lyra_rt_bit32_designation_set(const void* designation, const void* value) {
+  SetDesignation<Bit32>(designation, value);
 }
 void lyra_rt_bit32_resolved_net_construct(std::int64_t width, void* storage) {
   BuildAt<ResolvedNet<Bit32>>(storage, static_cast<std::uint64_t>(width));
@@ -9086,9 +9113,8 @@ auto lyra_rt_bit64_sampled_history_at(
 auto lyra_rt_bit64_land(const void* designation) noexcept -> void* {
   return LandDesignation<Bit64>(designation);
 }
-void lyra_rt_bit64_store_designated(
-    const void* designation, const void* value) {
-  StoreDesignated<Bit64>(designation, value);
+void lyra_rt_bit64_designation_set(const void* designation, const void* value) {
+  SetDesignation<Bit64>(designation, value);
 }
 void lyra_rt_bit64_resolved_net_construct(std::int64_t width, void* storage) {
   BuildAt<ResolvedNet<Bit64>>(storage, static_cast<std::uint64_t>(width));
@@ -9250,9 +9276,9 @@ auto lyra_rt_logic8_sampled_history_at(
 auto lyra_rt_logic8_land(const void* designation) noexcept -> void* {
   return LandDesignation<Logic8>(designation);
 }
-void lyra_rt_logic8_store_designated(
+void lyra_rt_logic8_designation_set(
     const void* designation, const void* value) {
-  StoreDesignated<Logic8>(designation, value);
+  SetDesignation<Logic8>(designation, value);
 }
 void lyra_rt_logic8_resolved_net_construct(std::int64_t width, void* storage) {
   BuildAt<ResolvedNet<Logic8>>(storage, static_cast<std::uint64_t>(width));
@@ -9419,9 +9445,9 @@ auto lyra_rt_logic16_sampled_history_at(
 auto lyra_rt_logic16_land(const void* designation) noexcept -> void* {
   return LandDesignation<Logic16>(designation);
 }
-void lyra_rt_logic16_store_designated(
+void lyra_rt_logic16_designation_set(
     const void* designation, const void* value) {
-  StoreDesignated<Logic16>(designation, value);
+  SetDesignation<Logic16>(designation, value);
 }
 void lyra_rt_logic16_resolved_net_construct(std::int64_t width, void* storage) {
   BuildAt<ResolvedNet<Logic16>>(storage, static_cast<std::uint64_t>(width));
@@ -9588,9 +9614,9 @@ auto lyra_rt_logic32_sampled_history_at(
 auto lyra_rt_logic32_land(const void* designation) noexcept -> void* {
   return LandDesignation<Logic32>(designation);
 }
-void lyra_rt_logic32_store_designated(
+void lyra_rt_logic32_designation_set(
     const void* designation, const void* value) {
-  StoreDesignated<Logic32>(designation, value);
+  SetDesignation<Logic32>(designation, value);
 }
 void lyra_rt_logic32_resolved_net_construct(std::int64_t width, void* storage) {
   BuildAt<ResolvedNet<Logic32>>(storage, static_cast<std::uint64_t>(width));
@@ -9757,9 +9783,9 @@ auto lyra_rt_logic64_sampled_history_at(
 auto lyra_rt_logic64_land(const void* designation) noexcept -> void* {
   return LandDesignation<Logic64>(designation);
 }
-void lyra_rt_logic64_store_designated(
+void lyra_rt_logic64_designation_set(
     const void* designation, const void* value) {
-  StoreDesignated<Logic64>(designation, value);
+  SetDesignation<Logic64>(designation, value);
 }
 void lyra_rt_logic64_resolved_net_construct(std::int64_t width, void* storage) {
   BuildAt<ResolvedNet<Logic64>>(storage, static_cast<std::uint64_t>(width));
@@ -9936,6 +9962,10 @@ auto lyra_rt_bit_wide_sampled_history_at(
 auto lyra_rt_bit_wide_land(const void* designation, std::int64_t width) noexcept
     -> void* {
   return lyra::runtime::LandWideDesignation<BitWide>(designation, width);
+}
+void lyra_rt_bit_wide_designation_set(
+    const void* designation, std::int64_t width, const void* value) {
+  SetWideDesignation<BitWide>(designation, width, value);
 }
 void lyra_rt_bit_wide_insert_designated_bits(
     const void* designation, std::int64_t width, void* outer_runs,
@@ -10120,6 +10150,10 @@ auto lyra_rt_logic_wide_sampled_history_at(
 auto lyra_rt_logic_wide_land(
     const void* designation, std::int64_t width) noexcept -> void* {
   return lyra::runtime::LandWideDesignation<LogicWide>(designation, width);
+}
+void lyra_rt_logic_wide_designation_set(
+    const void* designation, std::int64_t width, const void* value) {
+  SetWideDesignation<LogicWide>(designation, width, value);
 }
 void lyra_rt_logic_wide_insert_designated_bits(
     const void* designation, std::int64_t width, void* outer_runs,

@@ -870,11 +870,13 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
                            }));
   static constexpr auto kAnyReferenceAccesses =
       std::to_array<LibraryAccess>({kWrites(BuiltinFn::kReceiveAny)});
-  // A write designates the whole it was opened on, and steps from what it
-  // designates into a part that is storage of its own (LRM 11.5.1).
+  // A write designates the whole it was opened on, steps from what it
+  // designates into a part that is storage of its own (LRM 11.5.1), and gives
+  // what it designates a value.
   static constexpr auto kOpenWriteAccesses =
       std::to_array<LibraryAccess>({kWrites(BuiltinFn::kDesignateWhole)});
   static constexpr auto kDesignationAccesses = std::to_array<LibraryAccess>({
+      kWrites(BuiltinFn::kSet),
       kWrites(BuiltinFn::kDesignateElement),
       kWrites(BuiltinFn::kDynamicArrayDesignateElement),
       kWrites(BuiltinFn::kQueueDesignateElement),
@@ -2151,8 +2153,8 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     }
     // A write in progress is held by its writer until the full-expression
     // that opened it ends, which is when whoever waits is told what it did, so
-    // its end does work; a place designated within it borrows it, and a
-    // dereference of that place is where the write lands. A write into an
+    // its end does work; a place designated within it borrows it, and is given
+    // a value, or dereferenced to be changed otherwise. A write into an
     // object's properties answers the object it writes.
     case LibraryDecl::kOpenWrite: {
       static constexpr LibraryDeclData kOpenWrite = [] {

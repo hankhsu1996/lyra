@@ -175,9 +175,11 @@ ways.
    opposite reason: each acts on the wrapper rather than naming its storage, so each is a call in
    MIR and is realized by the same entries that realize every other call. Their target-language
    spelling comes from where every call's spelling comes from, which is what keeps one runtime
-   method named at one site (invariant 3). A write that descends is not among them: opening the
-   wrapper for the write, and each step the write takes into a part, are calls, and only where the
-   write lands -- the dereference of what those steps designate -- reaches this dispatch.
+   method named at one site (invariant 3). A write that descends is calls too: opening the wrapper
+   for the write, each step the write takes into a part, and giving the part those steps designate a
+   value, some of its bits, or a run of its elements. Only what changes that part any other way, a
+   method on its value, or reads it within the write, the check of a tagged union's tag,
+   dereferences the designation and reaches this dispatch.
 
 5. **A member declaration states a type at a position and, where the member has one, its initializer
    -- nothing else reaches member render.** A member's target-language declaration form is
@@ -445,10 +447,12 @@ knows the wrapper's name or which declaration it is.
 
 Writing part of what it holds descends through it: the wrapper is opened for the write by a call,
 then one call per level, each naming the entry the lowering settled and taking the level above it as
-its receiver, and the write lands where what those calls designate is dereferenced, with an ordinary
-assignment there. Only that dereference reaches the place-access dispatch. How a target realizes
-such a call is its own answer, a property of that target's value representation rather than a
-decision taken per site, so it is not visible above render and no emitter chooses it.
+its receiver, and the part those calls designate is given its value by a call on the designation, as
+the whole is by a call on the wrapper. A method changing the part's value, or a read of a tagged
+union's tag within the write, dereferences the designation, and only that dereference reaches the
+place-access dispatch. How a target realizes such a call is its own answer, a property of that
+target's value representation rather than a decision taken per site, so it is not visible above
+render and no emitter chooses it.
 
 Naming that storage as an lvalue is not a call: it names storage rather than operating on it, and it
 is the one question the place-access dispatch answers. Two things ask it and both compose onto the

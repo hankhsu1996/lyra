@@ -552,9 +552,10 @@ enum class BuiltinFn : std::uint16_t {
   // Reading what a cell holds, and replacing it. Both act on the wrapper rather
   // than name its storage: a read answers with a reference to what the cell
   // shows, and a write publishes the change to whatever the wrapper relates
-  // to in the object graph (LRM 4.3). Naming the wrapper
-  // itself is the bare place, which is how rebinding a reference stays a
-  // different program from writing through one.
+  // to in the object graph (LRM 4.3). A part designated within a write is given
+  // a value the same way. Naming the wrapper itself is the bare place, which is
+  // how rebinding a reference stays a different program from writing through
+  // one.
   //
   // Neither carries a runtime handle. The wrapper reaches the ambient one,
   // which has the standing of a stack pointer rather than of program data. A
@@ -588,8 +589,7 @@ enum class BuiltinFn : std::uint16_t {
   // where the storage is not the caller's alone.
   kUnwatchedContents,
   // The whole of what a write in progress was opened on, designated within
-  // it: where the steps into parts start, and, dereferenced, where a write of
-  // the whole lands.
+  // it, which is where the steps into parts start.
   kDesignateWhole,
   // A step taken within a write in progress, into a part of what it designates
   // that a write lands on: an element or a component, a tagged union's member
@@ -597,16 +597,16 @@ enum class BuiltinFn : std::uint16_t {
   // write -- a value of its own that borrows the write -- which is not what the
   // step answering with the part alone answers, and the write keeps only what
   // it lands on. The write hears what the step did to the variable where the
-  // part
-  // cannot say so itself -- an element made by being written, an index naming
-  // none (LRM 7.8.7, 7.10.1, 7.4.5); a component is formed by nothing, so its
-  // step has nothing to tell. A tagged union's member lies where every other
-  // member does (LRM 7.3.2), so the change is reported at the union.
-  // Dereferencing what the steps designate is where the write lands. Bits and a
-  // run of elements are no storage of their own, and are
-  // written within the write by the value's own operations taken on its
-  // designation. Each kind of array has its own, which the call names by the
-  // type it is over: a fixed-size array's, a dynamic array's and a queue's.
+  // part cannot say so itself -- an element made by being written, an index
+  // naming none (LRM 7.8.7, 7.10.1, 7.4.5); a component is formed by nothing,
+  // so its step has nothing to tell. A tagged union's member lies where every
+  // other member does (LRM 7.3.2), so the change is reported at the union.
+  // What the steps designate is given a value as what a cell holds is, and is
+  // dereferenced by what changes it any other way. Bits and a run of elements
+  // are no storage of their own, and are written within the write by the
+  // value's own operations taken on its designation. Each kind of array has its
+  // own, which the call names by the type it is over: a fixed-size array's, a
+  // dynamic array's and a queue's.
   kDesignateElement,
   kDynamicArrayDesignateElement,
   kQueueDesignateElement,

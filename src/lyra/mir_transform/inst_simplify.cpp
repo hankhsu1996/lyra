@@ -236,7 +236,8 @@ class Simplifier {
 
   // The write of `value` into the whole of the place `destination`: the
   // wrapper's own whole write where the place is all of what a write opened on
-  // it holds, and an assignment to the place otherwise.
+  // it holds, that of the part a write in progress designates, and an
+  // assignment to the place otherwise.
   auto WholeWrite(
       BlockRebuild& rebuild, mir::ExprId destination, mir::ExprId value) const
       -> mir::Expr {
@@ -262,16 +263,10 @@ class Simplifier {
       return mir::MakeAssignExpr(
           unit_->builtins, rebuild.Expr(destination), written);
     }
-    // The whole a write in progress designates is landed on, or set on the
-    // wrapper the write was opened on where it designates all of it.
-    if (const std::optional<mir::ExprId> wrapper =
-            WrapperWrittenWhole(from, destination)) {
-      return set_on(rebuild.Expr(*wrapper));
-    }
-    return mir::MakeAssignExpr(
-        unit_->builtins,
-        rebuild.Add(mir::MakeDerefExpr(rebuild.Expr(destination), landed)),
-        written);
+    // The whole a write in progress designates is set on the designation, or on
+    // the wrapper the write was opened on where it designates all of it.
+    return set_on(rebuild.Expr(
+        WrapperWrittenWhole(from, destination).value_or(destination)));
   }
 
   const mir::CompilationUnit* unit_;

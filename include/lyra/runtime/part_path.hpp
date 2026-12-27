@@ -61,6 +61,9 @@ class PartPath {
   // This path followed by `further`.
   [[nodiscard]] auto Join(const PartPath& further) const -> PartPath;
 
+  // Makes this path go on by `further`.
+  void Extend(const PartPath& further);
+
   [[nodiscard]] auto Steps() const -> std::span<const std::uint32_t>;
 
   [[nodiscard]] auto IsInexact() const -> bool;

@@ -20,21 +20,24 @@ namespace lyra::runtime {
 struct ElementMade {
   std::optional<PositionRun> element;
 
+  // The element `step` names, or none in particular where the step names no
+  // position (LRM 7.8.7).
+  [[nodiscard]] static auto By(const PartPath& step) -> ElementMade;
+
   [[nodiscard]] auto ChangeMade() const -> Change {
     return Change::Elements(element);
   }
 };
 
-// What a step into an element did, which a write through it tells: the element
-// was there already; the step names none, so what it reaches belongs to
+// What a step into an element did, which a write of what it reached tells: the
+// element was there already; the step names none, so what it reaches belongs to
 // nothing (LRM 7.4.5); or forming the element made it.
 struct ElementThere {};
 struct ElementNowhere {};
 using StepFormed = std::variant<ElementThere, ElementNowhere, ElementMade>;
 
 // What the step `step` into an element did, which `formed` is the array's own
-// account of: an element it made is the one `step` names, or none in
-// particular where the step names no position (LRM 7.8.7).
+// account of.
 [[nodiscard]] auto StepFormedAt(value::Formation formed, const PartPath& step)
     -> StepFormed;
 
@@ -109,12 +112,46 @@ struct WriteDestination {
   std::unique_ptr<OverriddenWrite> overridden;
 };
 
+// A write of the whole value of a part that whoever waits on it may have to be
+// told of (LRM 4.3), each question asked once the one before it leaves it open.
+// A value the part holds already changes nothing: `identical` compares the two,
+// first where `kComparedInPlace` says the value lies where it is held, and
+// otherwise only where `watched` answers that someone waits, which it is asked
+// once and before anything changes. `announce` then announces the modification,
+// and the value is written by `assign`, or by `replace`, which tells whoever
+// waits what became of the part.
+template <
+    bool kComparedInPlace, class Identical, class Watched, class Announce,
+    class Assign, class Replace>
+[[gnu::always_inline]] inline void SetIfChanged(
+    Identical identical, Watched watched, Announce announce, Assign assign,
+    Replace replace) {
+  if constexpr (kComparedInPlace) {
+    if (identical()) {
+      return;
+    }
+  }
+  const bool told = watched();
+  if constexpr (!kComparedInPlace) {
+    if (told && identical()) {
+      return;
+    }
+  }
+  announce();
+  if (told) {
+    replace();
+  } else {
+    assign();
+  }
+}
+
 class OpenWrite;
 
 // A place designated within a write in progress, in a form a caller that names
 // no C++ type can hold: the write, and where the place lies. It borrows the
-// write, so it ends with nothing to do. The steps a write takes, and landing
-// it, are handed one; each step answers with the next.
+// write, so it ends with nothing to do. The steps a write takes, giving the
+// part they reach a value, and landing there to change it otherwise are handed
+// one; each step answers with the next.
 struct ErasedDesignation {
   OpenWrite* write;
   void* at;
@@ -132,11 +169,13 @@ struct ErasedDesignation {
 //     -- an element made by being written (LRM 7.8.7, 7.10.1) -- or reach no
 //     part of it at all, where an invalid index makes the write ignored
 //     (LRM 7.4.5), and either answers the question whatever is written;
-//   - a write of bits or of a run of elements says itself which it changed,
-//     except that where a wait watches inside a fixed-size array the array is
+//   - a write that is handed what the part, bits of it or a run of its elements
+//     is to hold compares the two as it writes, except that where a wait
+//     watches inside a fixed-size array a run is written into, the array is
 //     kept and compared whole;
-//   - otherwise the part landed on is compared with what it held before the
-//     write, kept only while something reads the answer.
+//   - otherwise what changes the part says nothing of what it did, as a method
+//     of its value does not, so the part is compared with what it held before,
+//     kept only while something reads the answer.
 //
 // The answer reaches the place once.
 //
@@ -202,6 +241,9 @@ class OpenWrite {
   [[nodiscard, gnu::always_inline]] auto FollowsSteps() const -> bool {
     return Tells() || Announces();
   }
+  // Whether a wait watches something inside the part the steps reached, asked
+  // of a write that tells.
+  [[nodiscard]] auto WatchedInside() const -> bool;
 
   // The write went on to a part of the one it had reached, by `step`, which
   // only a write whose steps are followed is told.
@@ -242,8 +284,24 @@ class OpenWrite {
     }
   }
 
-  // The write lands on the part the steps reached, which `copy` copies: what
-  // the part held is announced, and kept where the answer is still wanted.
+  // Gives the part the steps reached, which `copy` copies, a value: `identical`
+  // compares the two, `assign` writes it, and `replace` writes it and hands
+  // what became of the part to the function it is given. A part a step made is
+  // told as made, whatever it is given, and what an index names nothing of
+  // takes the value untold (LRM 7.4.5).
+  template <
+      bool kComparedInPlace, class Identical, class Copy, class Assign,
+      class Replace>
+  [[gnu::always_inline]] void Set(
+      Identical identical, Copy copy, Assign assign, Replace replace) {
+    SetIfChanged<kComparedInPlace>(
+        identical, [&] { return Tells(); }, [&] { BeforeModify(copy); }, assign,
+        [&] { replace([&](const Change& change) { Landed(change); }); });
+  }
+
+  // The part the steps reached, which `copy` copies, is about to be changed by
+  // what says nothing of what it did: what the part held is announced, and kept
+  // where the answer is still wanted.
   template <class Copy>
   [[gnu::always_inline]] void Land(Copy copy) {
     if (consulting_ != nullptr) [[unlikely]] {

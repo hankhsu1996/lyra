@@ -204,20 +204,22 @@ actual; an unpacked array element is both. Every rule below follows from taking 
     it may have affected.** A write to a class object's property is the exception: the object is one
     event source for every property, so that write compares nothing and is told as it lands, and an
     event control on the property compares its own last value (invariant 14,
-    [`scheduling.md`](scheduling.md)). Every other such write keeps, where anything reads what it
-    did, the value of the part it lands on, not of the variable, and compares it when the write is
-    over, holding both the value it replaced and the one it left so it answers once for every wait
-    on that storage. It compares bits, never by `===`: `-0.0` written over `+0.0` is a change, and a
-    NaN written over the same bits is none, since the update is a change in what the storage holds
-    (LRM 4.3), which `===` misses in the first case and invents in the second (LRM 11.4.5). A step
-    forming that part tells the write what forming did -- an associative entry made by being written
-    (LRM 7.8.7), a queue element appended one past the end (LRM 7.10.1), an index naming nothing,
-    which makes the write one that is ignored (LRM 7.4.5) -- since the part cannot tell an element
-    it was from one the write made. A slice write answers the positions it changed, except over a
-    fixed-size array a wait watches inside, which it keeps and compares as a whole-value store does,
+    [`scheduling.md`](scheduling.md)). A write that gives the variable or a part of it a value holds
+    both the value replaced and the one to come as it is made, so where anything reads what it did
+    it compares the two first, and one that changes nothing ends there. A write that changes a part
+    any other way, as a method on the part's value does, says nothing of what it did, so it keeps,
+    where anything reads the answer, the value of the part it lands on, not of the variable, and
+    compares the two when the write is over. It compares bits, never by `===`: `-0.0` written over
+    `+0.0` is a change, and a NaN written over the same bits is none, since the update is a change
+    in what the storage holds (LRM 4.3), which `===` misses in the first case and invents in the
+    second (LRM 11.4.5). A step forming that part tells the write what forming did -- an associative
+    entry made by being written (LRM 7.8.7), a queue element appended one past the end (LRM 7.10.1),
+    an index naming nothing, which makes the write one that is ignored (LRM 7.4.5) -- since the part
+    cannot tell an element it was from one the write made. A slice write answers the positions it
+    changed, except over a fixed-size array a wait watches inside, which it keeps and compares,
     since the positions say nothing of what an element held; bits of a packed value are designated
-    within the write, which keeps only the words they lie in; a whole-value store compares the new
-    value with the old before writing and keeps a copy only where a wait watches a part inside it,
+    within the write, which keeps only the words they lie in; a store of a whole value, the
+    variable's or a part's, keeps a copy of the old one only where a wait watches a part inside it,
     or where the value held is one an assignment may leave other than its source -- an array holding
     a queue to a bound, which may drop all that is new (LRM 7.10.5) -- and is then compared after. A
     write tells each wait on a part inside the part it reached whether that part changed, stepping
@@ -412,6 +414,8 @@ and store where the part lies ([`mir.md`](mir.md)). What it is opened on answers
 with where the write goes: the storage it lands in, the path of the part reached so far, and the
 operations of the kind of place that is told of it. The write is one type whatever it writes into,
 and it keeps no more of a packed value than the words its bits lie in, those of one word in itself.
-A queue element's storage comes from the run's recycler for storage of its size and alignment, an
-associative array's entries are each allocated on their own, and a dynamic array's generation is one
-block; each keeps the count of the leases on it.
+Where it designates the whole of what it writes, the value is set on the designation, which compares
+it with what the part holds as a whole write of the variable does. A queue element's storage comes
+from the run's recycler for storage of its size and alignment, an associative array's entries are
+each allocated on their own, and a dynamic array's generation is one block; each keeps the count of
+the leases on it.
