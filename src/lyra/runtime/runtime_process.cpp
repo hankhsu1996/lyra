@@ -3,6 +3,7 @@
 #include <coroutine>
 #include <exception>
 #include <memory>
+#include <ranges>
 #include <utility>
 #include <vector>
 
@@ -180,7 +181,11 @@ RuntimeProcess::RuntimeProcess(
       creator_(creator) {
 }
 
-RuntimeProcess::~RuntimeProcess() = default;
+RuntimeProcess::~RuntimeProcess() {
+  if (owned_by_ != nullptr) {
+    owned_by_->TakeOver(children_);
+  }
+}
 
 auto RuntimeProcess::Create(ProcessExecution& execution, DrawRng generator)
     -> std::shared_ptr<RuntimeProcess> {
@@ -260,8 +265,20 @@ auto CoroutineThread::TopActivation() const -> Activation* {
   return coroutine_.Token();
 }
 
-auto RuntimeProcess::Parent() const -> RuntimeProcess* {
-  return owned_by_ != nullptr ? owned_by_->Parent() : nullptr;
+void RuntimeProcess::RecordStartedInside(
+    const RuntimeProcess& starter, const EnteredTargets& entered) {
+  const auto record = [this](CancellationTarget* target) {
+    const auto [recorded, added] = started_inside_.try_emplace(target);
+    if (added) {
+      recorded->second.process = this;
+      target->StartedInside().PushBack(recorded->second);
+    }
+  };
+  for (CancellationTarget* const target :
+       std::views::keys(starter.started_inside_)) {
+    record(target);
+  }
+  entered.ForEach(record);
 }
 
 auto RuntimeProcess::BlockedLeaf() -> Activation* {
@@ -365,19 +382,15 @@ void CoroutineThread::TakeOffWhatRunsIt() noexcept {
   current_leaf_->Withdraw();
 }
 
-void RuntimeProcess::DisableDescendants(RuntimeEffects& services) {
-  children_.EndAll(services, nullptr);
-}
-
-void RuntimeProcess::Dismantle(RuntimeEffects& services) {
-  TerminateSubtreeKilled(services);
-  if (IsReleasable()) {
-    Release();
-  }
-}
-
-void RuntimeProcess::SettleOrRequestKilled(RuntimeEffects& services) {
+void RuntimeProcess::KillAlone(RuntimeEffects& services) {
   if (terminated_) {
+    return;
+  }
+  // One stopped from outside is ended as it stands, or handed control to leave
+  // by, so it is stopped no more and nothing starts it again (LRM 9.7).
+  suspended_ = false;
+  if (IsExecuting()) {
+    RequestTermination();
     return;
   }
   // An execution with a foreign call still to return cannot be torn down where
@@ -387,69 +400,36 @@ void RuntimeProcess::SettleOrRequestKilled(RuntimeEffects& services) {
   // foreign frames return of their own accord (LRM 35.9), and the terminal
   // state is published when the body finally settles.
   if (execution_->HasLiveForeignCall()) {
-    RequestTermination(ProcessTerminationCause::kKilled);
+    RequestTermination();
     services.Wake(execution_->Leaf());
     return;
   }
   SettleTerminated(ProcessTerminationCause::kKilled, services);
 }
 
-void RuntimeProcess::TerminateSubtreeKilled(RuntimeEffects& services) {
-  DisableDescendants(services);
-  SettleOrRequestKilled(services);
-}
-
-void RuntimeProcess::TerminateSubtreeDeferringRunning(
-    RuntimeProcess& running, RuntimeEffects& services) {
-  // Off-path children are killed and dismantled synchronously; the one child on
-  // the path down to `running` is kept and recursed into, so the chain that
-  // owns `running` survives until `running` settles at its safe boundary.
-  children_.EndAll(services, &running);
-  if (this == &running) {
-    RequestTermination(ProcessTerminationCause::kKilled);
-    return;
-  }
-  SettleOrRequestKilled(services);
-}
-
-auto RuntimeProcess::IsSelfOrAncestorOf(const RuntimeProcess& other) const
-    -> bool {
-  for (const RuntimeProcess* node = &other; node != nullptr;
-       node = node->Parent()) {
-    if (node == this) {
-      return true;
-    }
-  }
-  return false;
-}
-
-auto RuntimeProcess::IsReleasable() const -> bool {
-  return terminated_ && children_.Empty();
-}
-
-void RuntimeProcess::Release() {
+void RuntimeProcess::LeaveOwner() {
   owned_place_.Unlink();
   owned_by_ = nullptr;
-  const std::shared_ptr<RuntimeProcess> last = std::move(owned_place_.held);
 }
 
-void RuntimeProcess::Kill(RuntimeProcess& process, RuntimeEffects& services) {
-  RuntimeProcess* const caller = services.RunningProcessIfMade();
-  if (caller != nullptr && process.IsSelfOrAncestorOf(*caller)) {
-    process.TerminateSubtreeDeferringRunning(*caller, services);
-    return;
+void RuntimeProcess::KillWithDescendants(
+    std::vector<std::shared_ptr<RuntimeProcess>> processes,
+    RuntimeEffects& services) {
+  // Each is held here from the moment it is reached, so none ending drops
+  // another before its turn, and all are reached before any ends.
+  std::vector<std::shared_ptr<RuntimeProcess>> reached;
+  while (!processes.empty()) {
+    RuntimeProcess& next = *reached.emplace_back(std::move(processes.back()));
+    processes.pop_back();
+    next.children_.AppendTo(processes);
   }
-  process.TerminateSubtreeKilled(services);
-  ReleaseTerminatedLineage(process);
-}
-
-void RuntimeProcess::ReleaseTerminatedLineage(RuntimeProcess& process) {
-  RuntimeProcess* node = &process;
-  while (node != nullptr && node->owned_by_ != nullptr &&
-         node->IsReleasable()) {
-    RuntimeProcess* parent = node->Parent();
-    node->Release();
-    node = parent;
+  for (const std::shared_ptr<RuntimeProcess>& process :
+       std::views::reverse(reached)) {
+    process->KillAlone(services);
+    // One that had ended is reached only for what it started.
+    if (process->terminated_ && process->children_.Empty()) {
+      process->LeaveOwner();
+    }
   }
 }
 
@@ -469,12 +449,11 @@ auto CoroutineThread::EnterForeignExecution(
   return false;
 }
 
-void RuntimeProcess::RequestTermination(ProcessTerminationCause cause) {
+void RuntimeProcess::RequestTermination() {
   if (terminated_ || termination_requested_) {
     return;
   }
   termination_requested_ = true;
-  termination_cause_ = cause;
   execution_->MarkDepartureMayBeDue();
   // Take it off whatever could run it -- a wait or a run queue -- explicitly.
   // A frame is not destroyed here (it is still going to unwind), so nothing
@@ -487,12 +466,13 @@ void RuntimeProcess::SettleTerminated(
     ProcessTerminationCause cause, RuntimeEffects& services) {
   termination_cause_ = EndedTheRun() ? ProcessTerminationCause::kKilled : cause;
   terminated_ = true;
+  started_inside_.clear();
   execution_->ReleaseExecution(services);
   services.WakeParkedOn(termination_);
   if (owned_by_ == nullptr) {
     throw InternalError(
         "RuntimeProcess::SettleTerminated: a process that has just ended is "
-        "kept by nothing -- please report this as a bug");
+        "reached from nothing -- please report this as a bug");
   }
   owned_by_->Ended(*this, services);
 }
@@ -503,9 +483,7 @@ void CoroutineThread::ReleaseExecution(RuntimeEffects& effects) {
   // activation's automatic storage, so it is released with the terminal state
   // rather than pinned for as long as the node lives. Releasing it destroys the
   // frame, and with it every wait the frame held and its place in any queue --
-  // so a killed process, parked anywhere, is left unable to resume. A branch
-  // this body spawned may still be running, which is why the node itself stays
-  // (LRM 9.6.3).
+  // so a killed process, parked anywhere, is left unable to resume.
   //
   // Releasing a frame runs the cleanups it holds open, leaving the disable
   // targets it is inside among them, and those are this process's to leave
@@ -588,11 +566,8 @@ void CoroutineThread::ResumeUnderForeignCall() {
 }
 
 auto CoroutineThread::EndRunOut(RuntimeEffects& effects) -> bool {
-  // Ending the process tells what awaits it and what owns it, and one told may
-  // end other threads, whose release can reach this process and drop every
-  // other hold on it -- the last initial procedure of a program ending ends
-  // the program's other threads (LRM 24.3) -- so it is held until its own
-  // release has been decided, and this thread, which it owns, with it.
+  // Whoever reaches the process stops holding it as it ends, and this thread,
+  // which the process holds, still has its error to report.
   RuntimeProcess& process = *process_;
   const std::shared_ptr<RuntimeProcess> held = process.Shared();
   // The body has settled and its completion slot says how. This frame is the
@@ -622,7 +597,6 @@ auto CoroutineThread::EndRunOut(RuntimeEffects& effects) -> bool {
     const RunnerGuard reporting(effects, *this);
     ReportRaisedError(effects, raised);
   }
-  RuntimeProcess::ReleaseTerminatedLineage(process);
   return killed;
 }
 
@@ -636,21 +610,18 @@ CalledProcess::CalledProcess(const ExecutionContext& context, DrawRng generator)
 CalledProcess::~CalledProcess() = default;
 
 // The body is one stretch, so one handler stands around it, as around a
-// reaction's pass. A process made while it ran ends as the body did, and is
-// held until its own release has been decided, since what its ending tells
-// may drop every other hold on it. A raised error is reported only once the
-// process has ended, as a thread's is, under this process's identity.
+// reaction's pass. A process made while it ran ends as the body did. A raised
+// error is reported only once the process has ended, as a thread's is, under
+// this process's identity.
 void CalledProcess::Run(
     RuntimeEffects& effects, base::FunctionRef<void()> body) {
   const RunnerGuard running(effects, *this);
   const std::expected<void, Unwound> ran = CatchUnwind(body);
   if (made_ != nullptr) {
-    const std::shared_ptr<RuntimeProcess> held = made_->Shared();
-    held->SettleTerminated(
+    made_->Shared()->SettleTerminated(
         ran.has_value() ? ProcessTerminationCause::kCompleted
                         : ProcessTerminationCause::kKilled,
         effects);
-    RuntimeProcess::ReleaseTerminatedLineage(*held);
   }
   if (!ran.has_value() && !ran.error().control_effect) {
     ReportRaisedError(effects, ran.error().raised);

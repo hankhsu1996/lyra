@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <vector>
 
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/wait.hpp"
@@ -10,75 +11,83 @@ namespace lyra::runtime {
 class RuntimeEffects;
 class RuntimeProcess;
 
-// A process's place among the executions its owner keeps, holding it there: a
-// process is released by unlinking the place and dropping the hold.
+// A process's place among those its owner reaches. Until the process ends the
+// place holds it there; from then on only what else refers to it does, and the
+// place goes with it.
 struct OwnedPlace : IntrusiveListNode<OwnedPlace> {
+  explicit OwnedPlace(RuntimeProcess& process) : process(&process) {
+  }
+
+  RuntimeProcess* process;
   std::shared_ptr<RuntimeProcess> held;
 };
 
-// The executions one owner started and still keeps: a process's children (LRM
-// 9.5), a program's initial procedures (LRM 24.3), or, for the runtime, every
-// other execution no process started. One that has ended is kept while
-// anything it started is still live, because ending a process reaches the
-// descendants of a child that already terminated (LRM 9.6.3, 9.7). Past that
-// nothing here keeps it, and only a handle the design holds can (LRM 9.7).
+// The processes one owner reaches: what a process started (LRM 9.5), a
+// program's initial procedures (LRM 24.3), or, for the runtime, every other
+// process no process started. Ending a process reaches the descendants of a
+// child that already terminated (LRM 9.6.3, 9.7), so what a process started
+// passes to its owner once that process is gone. A process a handle names (LRM
+// 9.7) is not gone when it ends: it stays here while anything is reached
+// through it.
 class OwnedProcesses {
  public:
-  // `parent` is the process these were started by, null where no process
-  // started them.
-  explicit OwnedProcesses(RuntimeProcess* parent) : parent_(parent) {
-  }
+  OwnedProcesses() = default;
   OwnedProcesses(const OwnedProcesses&) = delete;
   auto operator=(const OwnedProcesses&) -> OwnedProcesses& = delete;
-  // Non-movable: each kept process points back at the set that keeps it.
+  // Non-movable: each process points back at the set that reaches it.
   OwnedProcesses(OwnedProcesses&&) = delete;
   auto operator=(OwnedProcesses&&) -> OwnedProcesses& = delete;
-  // Releases every member, which destroys the ones nothing else holds and,
-  // through their own sets, what they started.
+  // Lets go of every process reached from here, one after another, which
+  // destroys those nothing else holds.
   ~OwnedProcesses();
 
-  [[nodiscard]] auto Parent() const -> RuntimeProcess* {
-    return parent_;
-  }
-
+  // Holds `process`, which the owner just started.
   void Adopt(std::shared_ptr<RuntimeProcess> process);
 
-  // `process`, one of these, has terminated. Whatever waits for all of them to
-  // have ended is asked, since this may have been the last (LRM 9.6.1, 24.3).
+  // Reaches from here on what `gone` did, the set of a process that is going.
+  void TakeOver(OwnedProcesses& gone) noexcept;
+
+  // `process`, one of these, has terminated and is held here no longer; the
+  // caller holds it. Where it is the last to end of those the owner itself
+  // started, what waits for that is told (LRM 9.6.1, 24.3).
   void Ended(RuntimeProcess& process, RuntimeEffects& effects);
 
+  // Whether every process the owner itself started has ended, whatever those
+  // started in turn (LRM 9.6.1).
   [[nodiscard]] auto AllEnded() const -> bool {
-    return live_.Empty();
+    return started_.Empty();
   }
 
+  // Whether no process is reached from here.
   [[nodiscard]] auto Empty() const -> bool {
-    return live_.Empty() && ended_.Empty();
+    return started_.Empty() && inherited_.Empty() && ended_.Empty();
   }
 
   // What a `wait fork` of the owner enrols on (LRM 9.6.1), and what a program
-  // observes its initial procedures by (LRM 24.3).
+  // observes its initial procedures by (LRM 24.3): told each time the last
+  // process the owner itself started ends.
   [[nodiscard]] auto AllEndedCondition() -> IntrusiveHList<WaitMembership>& {
     return all_ended_;
   }
 
-  // Ends every execution kept here and everything they started (LRM 9.6.3,
-  // 9.7, 24.3), except the chain down to `running`, whose frame is executing:
-  // that is asked to end, and settles once it has left. Answers whether
-  // `running` was under one of them.
-  auto EndAll(RuntimeEffects& effects, RuntimeProcess* running) -> bool;
+  // Ends every process reached from here, as a kill of each does (LRM 9.6.3,
+  // 9.7, 24.3).
+  void EndAll(RuntimeEffects& effects);
 
-  // Visits each kept process, the ended ones first, so one `fn` ends is not
-  // visited again. `fn` may end or release the one it is handed, but no other.
-  template <class Fn>
-  void ForEach(Fn fn) {
-    ended_.ForEach([&fn](OwnedPlace& place) { fn(*place.held); });
-    live_.ForEach([&fn](OwnedPlace& place) { fn(*place.held); });
-  }
+  // Adds each process of this set to `reached`.
+  void AppendTo(std::vector<std::shared_ptr<RuntimeProcess>>& reached);
 
  private:
-  RuntimeProcess* parent_;
-  IntrusiveList<OwnedPlace> live_;
-  IntrusiveList<OwnedPlace> ended_;
+  // Takes one of these off the set, null where there is none.
+  [[nodiscard]] auto PopFirst() noexcept -> OwnedPlace*;
+
+  // Those alive that the owner started.
+  IntrusiveHList<OwnedPlace> started_;
+  // Those alive that processes since gone did, which a `wait fork` of the
+  // owner does not wait for.
+  IntrusiveHList<OwnedPlace> inherited_;
+  // Those that ended with something still reached through them.
+  IntrusiveHList<OwnedPlace> ended_;
   IntrusiveHList<WaitMembership> all_ended_;
 };
 

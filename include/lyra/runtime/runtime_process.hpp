@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -140,8 +141,8 @@ class ProcessExecution : public Runner {
   // another language's, and they end only by running.
   [[nodiscard]] auto HasLiveForeignCall() const -> bool;
 
-  // What is in force for it that outlives a stop: the disable targets it is
-  // inside and whether it ended the run. None where nothing of it outlives
+  // What is in force for it that outlives a stop: the disable targets it
+  // entered and whether it ended the run. None where nothing of it outlives
   // one.
   [[nodiscard]] auto HeldState() const -> const RunningState*;
 
@@ -155,11 +156,12 @@ class ProcessExecution : public Runner {
 // it is not part of it, and is reached only through what that execution
 // answers, so process control is written once, here.
 //
-// The node outlives its execution: the execution is released the moment the
-// body terminates, whereas the node survives for as long as any descendant is
-// still alive. LRM 9.6.3 demands the separation -- `disable fork` terminates
-// the descendants of subprocesses that have already terminated, so a
-// terminated process stays reachable from its parent.
+// Its execution is released the moment the body terminates, and the process
+// itself once nothing names it: a handle, or a wait for it to end. What it had
+// started and is still alive then passes to the process that started it, since
+// `disable fork` and `kill` reach the descendants of subprocesses that have
+// already terminated (LRM 9.6.3, 9.7). A finished process a handle names keeps
+// what it started, which a kill of it ends.
 //
 // A process's children are those it spawned itself, whether directly or from a
 // task or function it called (LRM 9.6.1): a subroutine call runs in the
@@ -182,13 +184,14 @@ class RuntimeProcess : public ClassObject {
 
   RuntimeProcess(const RuntimeProcess&) = delete;
   auto operator=(const RuntimeProcess&) -> RuntimeProcess& = delete;
-  // Non-movable: what executes it and every child node point back at it, so
-  // its address must stay stable for as long as either can name it. A node is
-  // retained by shared ownership -- whoever started it while it or a descendant
-  // is live, and any user-visible `process` handle (LRM 9.7) -- so its lifetime
-  // is reachability, not a single owner.
+  // Non-movable: what executes it, what reaches it and the targets it was
+  // started inside point back at it, so its address must stay stable for as
+  // long as any can name it. It is retained by shared ownership -- whoever
+  // reaches it while it is alive, and any user-visible `process` handle (LRM
+  // 9.7) -- so its lifetime is reachability, not a single owner.
   RuntimeProcess(RuntimeProcess&&) noexcept = delete;
   auto operator=(RuntimeProcess&&) noexcept -> RuntimeProcess& = delete;
+  // Passes what it started to whoever reaches it.
   ~RuntimeProcess();
 
   // What its execution runs in, while it runs.
@@ -236,16 +239,23 @@ class RuntimeProcess : public ClassObject {
     return termination_cause_;
   }
 
-  // The processes this one started. A fork's parallel statement is a thread of
-  // the process that executed the fork (LRM 9.5), which is the process running
-  // when the branch is spawned, not the frame that spawned it.
+  // The processes this one started, and those that a process it started had
+  // when it went. A fork's parallel statement is a thread of the process that
+  // executed the fork (LRM 9.5), which is the process running when the branch
+  // is spawned, not the frame that spawned it.
   [[nodiscard]] auto Children() -> OwnedProcesses& {
     return children_;
   }
 
-  // The process that started this one, while it keeps this one; null for one
-  // no process started, and for one released.
-  [[nodiscard]] auto Parent() const -> RuntimeProcess*;
+  // LRM 9.6.2 "all activities enabled within" a target: records that this
+  // process, not yet run, was started by `starter` while that was inside the
+  // targets `entered`, so a `disable` of one of them, or of one `starter` was
+  // itself started inside, ends this process. Recording it as the process is
+  // made reaches one that has yet to run any of its own code, and targets that
+  // are in no scope around its body, as a fork inside a task called from the
+  // target is.
+  void RecordStartedInside(
+      const RuntimeProcess& starter, const EnteredTargets& entered);
 
   // This process's termination (LRM 9.3.2 `join`, 9.7 `await`): what a wait
   // for it enrols on. Whatever is parked there is asked once this process
@@ -279,7 +289,7 @@ class RuntimeProcess : public ClassObject {
   }
 
   // What is in force for its execution that outlives a stop, the disable
-  // targets it is inside among it; none where nothing of it outlives one.
+  // targets it entered among it; none where nothing of it outlives one.
   [[nodiscard]] auto HeldState() const -> const RunningState* {
     return execution_->HeldState();
   }
@@ -325,78 +335,40 @@ class RuntimeProcess : public ClassObject {
     }
   }
 
-  // Bulk subtree termination (`kill` and `disable fork`) dismantles the whole
-  // subtree, waking what awaits each node's termination, and its parent's
-  // `wait fork`, as that node settles. Waking only queues -- nothing runs until
-  // the region the activation was queued in does, which is after the
-  // dismantling is over -- and an activation woken here whose own execution a
-  // later step of the dismantling releases leaves its queue with it, so
-  // nothing is left to resume it.
+  // Forcibly terminates each of `processes` and every descendant of each, those
+  // of subprocesses that have already terminated among them (LRM 9.6.3, 9.7),
+  // a process after all it started. Each still alive is ended as a kill of it
+  // alone ends it.
   //
-  // Forcibly terminates every descendant of this process -- not only its
-  // immediate children, and including the descendants of subprocesses that have
-  // already terminated (LRM 9.6.3 `disable fork`). This process itself keeps
-  // running. Shares the kill primitive: each newly-terminated descendant is
-  // marked KILLED and its execution released, so no queue or wait can name it,
-  // and leaves this lineage once nothing under it is left. A descendant kept
-  // alive by a `process` handle survives that as a parent-less terminal node
-  // reporting KILLED; the rest are reclaimed. One whose kill could only be
-  // requested stays in place until it settles.
-  void DisableDescendants(RuntimeEffects& services);
+  // What awaits each one's termination, and its starter's `wait fork`, is woken
+  // as it settles. Waking only queues -- nothing runs until the region the
+  // activation was queued in does, which is after all of them have ended -- and
+  // an activation woken here whose own execution a later step releases leaves
+  // its queue with it, so nothing is left to resume it.
+  static void KillWithDescendants(
+      std::vector<std::shared_ptr<RuntimeProcess>> processes,
+      RuntimeEffects& services);
 
-  // Forcibly terminates this process and its whole subtree (LRM 9.7 `kill`):
-  // each node not already terminal is marked KILLED and its execution
-  // released, and every descendant is dismantled as `disable fork` dismantles
-  // them. This node itself stays with whoever started it; the caller lets the
-  // lineage go.
-  void TerminateSubtreeKilled(RuntimeEffects& services);
+  // Forcibly terminates this process alone, where it has not terminated: it is
+  // marked KILLED and its execution released, so no queue or wait can name it.
+  // One whose frame cannot be released where it stands is only asked to end,
+  // and settles once it has left: one executing leaves where it next asks
+  // whether a departure is due, and one with a foreign call still to return is
+  // handed control to leave by (LRM 35.9). The caller holds this process.
+  void KillAlone(RuntimeEffects& services);
 
-  // Terminates this subtree (LRM 9.7 `kill` / LRM 9.6 `disable`) when it
-  // contains `running` -- the calling process, whose execution is running and
-  // so cannot be released synchronously. Every off-path subtree is killed and
-  // dismantled synchronously as usual; the single chain of nodes from this one
-  // down to `running` is settled but kept, so `running` stays owned until it
-  // unwinds to its safe boundary. `running` itself is only
-  // termination-requested (phase 1), not settled: its terminal state is
-  // published, and the whole retained chain released, when its body reaches the
-  // resume boundary. The caller unwinds `running` after this returns.
-  void TerminateSubtreeDeferringRunning(
-      RuntimeProcess& running, RuntimeEffects& services);
-
-  // Whether `other` is this process or a descendant of it -- i.e. whether
-  // terminating this subtree would tear down `other`'s execution. `kill`
-  // consults it against the calling process to route it to the deferred self /
-  // ancestor path.
-  [[nodiscard]] auto IsSelfOrAncestorOf(const RuntimeProcess& other) const
-      -> bool;
-
-  // Phase 1 of a deferred, safe-boundary termination (LRM 9.6 / 9.7): the
-  // calling process cannot release the execution it is running in, so
-  // termination is split. This records the terminal cause and takes the leaf
-  // off whatever could resume it -- nothing can wake it -- but does NOT publish
-  // the terminal state or wake what awaits the termination, because the body
-  // is still going to run its unwind. The terminal state, the release, and
-  // that waking happen atomically later (phase 2), when the body has unwound
-  // to a safe boundary.
-  // Publishing nothing here is the point: an observer of `status()` or a
-  // termination waiter never sees the process terminated while its body may
-  // still run user code. Exactly-once -- a re-request on an already-requested
-  // or terminated process is a no-op.
-  void RequestTermination(ProcessTerminationCause cause);
-
-  // Forcibly terminates `process` and its whole subtree (LRM 9.7 `kill`, and a
-  // `disable` of a target it is an activity enabled within, LRM 9.6.2),
-  // releasing what that leaves with nothing under it. Where `process` is the
-  // executing one or an ancestor of it, the executing one is only asked to
-  // stop, and leaves where it next asks whether a departure is due. The caller
-  // holds `process`, so releasing it cannot free it mid-call.
-  static void Kill(RuntimeProcess& process, RuntimeEffects& services);
-
-  // Releases `process` where it has terminated with nothing under it, then each
-  // ancestor that release leaves the same way, walking upward, so each is
-  // destroyed unless a `process` handle (LRM 9.7) still holds it. Deliberately
-  // not a call on the released node: the release destroys it.
-  static void ReleaseTerminatedLineage(RuntimeProcess& process);
+  // Phase 1 of a deferred, safe-boundary termination (LRM 9.6 / 9.7): an
+  // execution under way, or with a foreign call still to return, cannot be
+  // released where it stands, so termination is split. This records that it is
+  // to end and takes the leaf off whatever could resume it -- nothing can wake
+  // it -- but does NOT publish the terminal state or wake what awaits the
+  // termination, because the body is still going to run its unwind. The
+  // terminal state, the release, and that waking happen atomically later (phase
+  // 2), once the body has left. Publishing nothing here is the point: an
+  // observer of `status()` or a termination waiter never sees the process
+  // terminated while its body may still run user code. Exactly-once -- a
+  // re-request on an already-requested or terminated process is a no-op.
+  void RequestTermination();
 
   // A reference to this process, owning what every other reference to it owns.
   [[nodiscard]] auto Shared() -> std::shared_ptr<RuntimeProcess>;
@@ -406,10 +378,12 @@ class RuntimeProcess : public ClassObject {
   // the execution it ran in, nor terminated without what awaits it being
   // asked. Sets terminal state + cause, releases the execution (which ends
   // every wait it held and its place in any queue), wakes what awaits this
-  // process's termination, and tells whoever keeps it that it has ended, which
-  // asks that owner's `wait fork` (LRM 9.6.1). One that ended the run left its
-  // body by that, however its body then ended, so it settles as killed (LRM
-  // 20.2), and nothing asks its execution afterwards.
+  // process's termination, and tells whoever reaches it that it has ended,
+  // which asks that owner's `wait fork` (LRM 9.6.1) and holds it no longer, so
+  // the caller holds it. No `disable` ends it any more, whatever it was started
+  // inside. One that ended the run left its body by that, however its body then
+  // ended, so it settles as killed (LRM 20.2), and nothing asks its execution
+  // afterwards.
   void SettleTerminated(
       ProcessTerminationCause cause, RuntimeEffects& services);
 
@@ -422,23 +396,12 @@ class RuntimeProcess : public ClassObject {
       DrawRng generator, ThreadCreator creator);
 
  private:
-  // The set that keeps a process is what places and moves it.
+  // The set that reaches a process is what places and moves it.
   friend class OwnedProcesses;
 
-  // Ends this node, or -- where its execution holds a foreign call that has yet
-  // to return -- asks it to end and hands it control once more so that call can
-  // return. Every bulk termination goes through here, so no path can settle a
-  // node whose frame is under another language's.
-  void SettleOrRequestKilled(RuntimeEffects& services);
-  [[nodiscard]] auto IsReleasable() const -> bool;
-  // Has whoever keeps this process stop keeping it, which destroys it where
-  // nothing else holds it; so nothing may touch this process after the call.
-  void Release();
-  // Kills this process with its subtree, and releases it where that leaves
-  // nothing under it. Only this process is released, never an ancestor: the
-  // caller is walking its own children, as is every ancestor above it, and
-  // each releases its child once that walk returns.
-  void Dismantle(RuntimeEffects& services);
+  // Takes this process out of the set that reaches it, which holds it still
+  // where it did.
+  void LeaveOwner();
 
   ProcessExecution* execution_;
   ThreadCreator creator_;
@@ -449,14 +412,18 @@ class RuntimeProcess : public ClassObject {
   bool terminated_ = false;
   ProcessTerminationCause termination_cause_ =
       ProcessTerminationCause::kCompleted;
-  // Set when a deferred termination is requested (phase 1) and consumed at the
-  // resume boundary (phase 2): pending while the body unwinds.
+  // Set when a deferred termination is requested (phase 1), which is pending
+  // until the body has left (phase 2).
   bool termination_requested_ = false;
-  // Where whoever keeps this process holds it, and which set that is; null
-  // once this process has left it.
-  OwnedPlace owned_place_;
+  // Its place in the set that reaches it, and which set that is; null once
+  // nothing is to be reached through this process.
+  OwnedPlace owned_place_{*this};
   OwnedProcesses* owned_by_ = nullptr;
-  OwnedProcesses children_{this};
+  OwnedProcesses children_;
+  // Each disable target this process was started inside, once however often it
+  // was, with the membership that has a `disable` of the target end this
+  // process (LRM 9.6.2). None once it has terminated.
+  std::map<CancellationTarget*, TargetMembership> started_inside_;
   // Every wait for this process to terminate -- a `join` of the fork that
   // spawned it, an `await` of it (LRM 9.3.2, 9.7) -- asked when this process
   // settles a terminal state.
@@ -579,8 +546,8 @@ class CoroutineThread final : public ProcessExecution {
   // its own process through the runtime's ambient, and a caller cannot resume
   // without supplying it.
   //
-  // Nothing holds the process while its body runs, and nothing needs to: only a
-  // process that has terminated is ever released, and one whose body is
+  // Nothing more holds the process while its body runs, and nothing needs to:
+  // whoever reaches it holds it until it terminates, and one whose body is
   // running terminates only once the body has returned here (LRM 9.7).
   auto ResumeWith(RuntimeEffects& effects, Activation* activation) -> bool;
 
@@ -592,8 +559,7 @@ class CoroutineThread final : public ProcessExecution {
   // Ends the process whose body has run out, as its completion slot says it
   // ended -- terminal state, frame release, waking what awaits its termination,
   // then reporting what it raised -- so a body can never be left terminated
-  // with its waiters unwoken, and releases it and its lineage where nothing
-  // keeps them. Returns whether it ended KILLED (LRM 9.7).
+  // with its waiters unwoken. Returns whether it ended KILLED (LRM 9.7).
   auto EndRunOut(RuntimeEffects& effects) -> bool;
 
   // Drives `fe` for one stretch -- into its next suspension or its return --

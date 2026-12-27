@@ -4,7 +4,9 @@
 // too -- a block nested in the one named, and a task down the chain of task
 // enables from the one named. A disable of a block nothing is running inside
 // ends nothing, and calls nothing back -- a block a disable just ended among
-// them, though what ran in it has not left yet. One may be placed on a
+// them, though what ran in it has not left yet, and one whose own execution
+// was over, though a thread started in it is ended by the disable of a block
+// around it, with the block that thread is in. One may be placed on a
 // function too, which no `disable` can name and none from elsewhere can find
 // running, since a function never waits (LRM 9.6.2), so it is not called. A
 // callback removed by one called before it for the same disable is not called
@@ -60,6 +62,17 @@ module Top;
     #100;
   end
 
+  initial begin : around
+    begin : over
+      fork
+        begin : in_thread
+          #100;
+        end
+      join_none
+    end
+    #100;
+  end
+
   // Checks that a disable called back once each where it ended something.
   function automatic void expect_one(string name, int at);
     if (calls_of(name) !== 1 || called_at(name) !== at)
@@ -80,6 +93,7 @@ module Top;
       disable twice_disabled;
       disable twice_disabled;
     end
+    #2 disable around;
     #10;
     if (left_work !== 0) $fatal(1, "the disabled block went on");
     expect_one("Top.work", 5);
@@ -90,6 +104,10 @@ module Top;
     expect_one("Top.chain_tail", 11);
     expect_one("Top.removed, removing", 15);
     expect_one("Top.twice_disabled", 17);
+    expect_one("Top.around", 19);
+    expect_one("Top.around.over.in_thread", 19);
+    if (calls_of("Top.around.over") !== 0)
+      $fatal(1, "a disable around a block already left called it back");
     if (calls_of("Top.removed, removed") !== 0)
       $fatal(1, "a callback removed before its call was called");
     if (calls_of("Top.done_early") !== 0)

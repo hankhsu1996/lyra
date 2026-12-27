@@ -572,16 +572,10 @@ void Reaction::End(RuntimeEffects& effects, bool killed) {
     ReleaseExecution(effects);
     return;
   }
-  // Ending the process tells what awaits it and what owns it, and one told may
-  // drop every other hold on it, so it is held until its own release has been
-  // decided. A run holds nothing: only a process that has terminated is
-  // released, and this one terminates only here.
-  const std::shared_ptr<RuntimeProcess> held = made->Shared();
-  made->SettleTerminated(
+  made->Shared()->SettleTerminated(
       killed ? ProcessTerminationCause::kKilled
              : ProcessTerminationCause::kCompleted,
       effects);
-  RuntimeProcess::ReleaseTerminatedLineage(*made);
 }
 
 void Reaction::Land(RuntimeEffects& effects, const Unwound& unwound) {

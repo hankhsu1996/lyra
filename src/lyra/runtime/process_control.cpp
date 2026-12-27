@@ -99,8 +99,8 @@ void ProcessKill(
     const value::ObjectRef& self, RuntimeEffects& runtime,
     base::SourceLocation at) {
   const base::SourceLocationScope bound(at);
-  // `self` holds the target for the whole call.
-  RuntimeProcess::Kill(ControlledProcessOf(self, "kill"), runtime);
+  RuntimeProcess::KillWithDescendants(
+      {ControlledProcessOf(self, "kill").Shared()}, runtime);
   TakeDepartureIfDue(runtime);
 }
 

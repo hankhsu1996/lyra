@@ -48,11 +48,8 @@ struct Activation final : Schedulable {
   // Resumes this frame where it stopped, through the thread it runs in -- the
   // innermost frame where a task the thread enabled is suspended -- answering
   // whether it was left: ended by a departure or an error rather than stopping
-  // or running out its body. Where that ends its process, the process and its
-  // lineage are released. The run itself holds nothing; ending the process
-  // holds it, because the ending wakes what may drop every other hold on it,
-  // as the last initial procedure of a program does by ending the program
-  // (LRM 24.3).
+  // or running out its body. Where that ends its process, the process is gone
+  // too unless something else names it.
   auto Run(RuntimeEffects& effects) -> bool;
 
   // Parks this activation on `stopped_at`: it names that awaiter, and the

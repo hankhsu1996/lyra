@@ -588,6 +588,10 @@ void RuntimeEffects::RunWokenAtTheOccurrence() {
     return;
   }
   RunEachWokenAtTheOccurrence();
+  // They ran inside a statement of what is running, and one of them may have
+  // ended it, as a covergroup's sampling that kills the process does (LRM 9.7,
+  // 19.3). Asked once all have run, since the occurrence is each one's.
+  TakeDepartureIfDue(*this);
 }
 
 void RuntimeEffects::RunEachWokenAtTheOccurrence() {
@@ -633,7 +637,7 @@ void Reach(RuntimeEffects& effects, WaitMembership& membership) {
           [&](Reaction* reaction) { reaction->Reached(effects, membership); },
           [&](Fanout* fanout) { fanout->Reached(effects); },
           [&](ClockedEdge* edge) { edge->Reached(effects); },
-          [&](ProgramThreads* program) { program->RootEnded(effects); },
+          [&](ProgramThreads* program) { program->RootsEnded(effects); },
           [&](PropertyEvaluationAwaiter* awaiter) {
             awaiter->Reached(membership);
           },
@@ -962,11 +966,7 @@ auto RuntimeEffects::Spawn(Coroutine<void> coroutine)
       parent.Context().ForStarted(), std::move(coroutine),
       parent.Generator().Split());
   Activation* const activation = child->Thread().TopActivation();
-  // The spawned activity is enabled within whatever disable targets the spawner
-  // is inside (LRM 9.6.2), so it takes that membership here rather than
-  // rebuilding it once it starts running: it is spawned already enclosed, and a
-  // `disable` landing before its first resumption still reaches it.
-  child->Thread().State().targets.InheritFrom(Running().targets);
+  child->RecordStartedInside(parent, Running().targets);
   parent.Children().Adopt(child);
   Schedule(Now(), child->Context().regions.active, activation);
   return child;
@@ -1027,8 +1027,10 @@ void RuntimeEffects::StartDetached(
   // statement executes the control it carries (LRM 9.4.5). So the object an
   // event names and the value a change is measured from are those of that
   // moment, a change the process makes after the statement is one the wait
-  // sees, and an error evaluating the control is the statement's.
+  // sees, an error evaluating the control is the statement's, and what
+  // evaluating it ended runs no further.
   activation->RunAtTheOccurrence(*this);
+  TakeDepartureIfDue(*this);
 }
 
 void RuntimeEffects::SubmitAtRunEnd(

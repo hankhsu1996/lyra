@@ -20,12 +20,8 @@ void ProgramThreads::AdoptRoot(std::shared_ptr<RuntimeProcess> root) {
   roots_.Adopt(std::move(root));
 }
 
-void ProgramThreads::RootEnded(RuntimeEffects& effects) {
-  if (!roots_.AllEnded()) {
-    return;
-  }
-  // A root ending as the program ends its threads is one of the endings that
-  // call is already making.
+void ProgramThreads::RootsEnded(RuntimeEffects& effects) {
+  // Where the program is ending its threads already, that call ends the rest.
   if (!ended_) {
     EndEveryThread(effects);
   }
@@ -33,7 +29,9 @@ void ProgramThreads::RootEnded(RuntimeEffects& effects) {
 }
 
 void ProgramThreads::Exit(RuntimeEffects& effects) {
-  if (!EndEveryThread(effects)) {
+  EndEveryThread(effects);
+  if (const RuntimeProcess* const caller = effects.RunningProcessIfMade();
+      caller == nullptr || !caller->TerminationIsDue()) {
     throw InternalError(
         "ProgramThreads::Exit: the thread calling $exit is not among its "
         "program's -- please report this as a bug");
@@ -41,9 +39,9 @@ void ProgramThreads::Exit(RuntimeEffects& effects) {
   RaiseUnclaimableEffect();
 }
 
-auto ProgramThreads::EndEveryThread(RuntimeEffects& effects) -> bool {
+void ProgramThreads::EndEveryThread(RuntimeEffects& effects) {
   ended_ = true;
-  return roots_.EndAll(effects, effects.RunningProcessIfMade());
+  roots_.EndAll(effects);
 }
 
 }  // namespace lyra::runtime
