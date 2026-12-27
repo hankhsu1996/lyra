@@ -131,8 +131,7 @@ void GcObject::CopyModesOf(const GcObject& source) {
 }
 
 auto GcObject::Watched() const -> bool {
-  return Samples() ||
-         (watchers_ != nullptr && watchers_->properties.HasEnrolled());
+  return watchers_ != nullptr && watchers_->properties.HasEnrolled();
 }
 
 void GcObject::PublishToWatchers() {

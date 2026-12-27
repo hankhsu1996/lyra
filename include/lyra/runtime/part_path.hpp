@@ -53,6 +53,11 @@ class PartPath {
   [[nodiscard]] static auto Written(
       support::PartStep step, std::optional<std::int64_t> number) -> PartPath;
 
+  // The path to the value the part this path reaches is an element or a member
+  // of: this one without its last step. Asked only of an exact path of at least
+  // one step.
+  [[nodiscard]] auto Parent() const -> PartPath;
+
   // This path followed by `further`.
   [[nodiscard]] auto Join(const PartPath& further) const -> PartPath;
 

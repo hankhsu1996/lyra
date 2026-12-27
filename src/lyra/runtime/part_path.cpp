@@ -54,6 +54,17 @@ auto PartPath::Inexact() -> PartPath {
   return path;
 }
 
+auto PartPath::Parent() const -> PartPath {
+  if (depth_ == 0 || inexact_) {
+    throw InternalError(
+        "PartPath::Parent: the path has no last step to take off -- please "
+        "report this as a bug");
+  }
+  PartPath parent = *this;
+  --parent.depth_;
+  return parent;
+}
+
 auto PartPath::Join(const PartPath& further) const -> PartPath {
   PartPath joined = *this;
   for (const std::uint32_t step : further.Steps()) {

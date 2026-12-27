@@ -39,17 +39,22 @@ composed over each part's own answer: `$past(b[i])` is the past `b` at the curre
 moment it is armed, a copy of its whole value and the time slot that copy answers for. The first
 change of the storage in a slot brings the copy up to what the storage held as the slot began, by
 copying each part the last changing slot changed, and records the part about to change; every later
-change in the slot only records its part. A sampled read answers from the copy where the copy
-answers for the current slot, and from the storage itself otherwise, since nothing changed it since
-the slot began. A part is named by the steps that reach it, whether a select written at the read or
-the path a reference was formed by, so `$sampled(mem[i])` and a port connected to `mem[2]` each
-answer their own element, found in the copy where it lies there. A net keeps the same way wherever
-what it shows changes: a driver's value shown, positions resolution lays, an override. A
-continuously driven name whose value comes to be kept elsewhere within a slot (`scheduling.md`)
-takes its Preponed answer with it: the place it goes to is armed and answers for the slot what the
-place it left did, so a sampled read reads whatever the name names now and asks nothing of where it
-was. A sampled name is kept in its own value through time zero, where its default is its own and
-that of the object driving it may be another.
+change in the slot only records its part. What is recorded is runs of positions, the bits of a
+packed value or the elements or members of any other, and a change that meets a run extends it, so a
+pass writing each element of an array is one run, and one writing part of each element is a run for
+each. A sampled read answers from the copy where the copy answers for the current slot, and from the
+storage itself otherwise, since nothing changed it since the slot began. That a place sampled is
+kept says nothing of whether anything waits for it to change (LRM 9.4.2): every write asks the two
+apart, the first before it changes anything and the second once it has, so sampling alone never
+makes a write work out what it changed for someone to be told. A part is named by the steps that
+reach it, whether a select written at the read or the path a reference was formed by, so
+`$sampled(mem[i])` and a port connected to `mem[2]` each answer their own element, found in the copy
+where it lies there. A net keeps the same way wherever what it shows changes: a driver's value
+shown, positions resolution lays, an override. A continuously driven name whose value comes to be
+kept elsewhere within a slot (`scheduling.md`) takes its Preponed answer with it: the place it goes
+to is armed and answers for the slot what the place it left did, so a sampled read reads whatever
+the name names now and asks nothing of where it was. A sampled name is kept in its own value through
+time zero, where its default is its own and that of the object driving it may be another.
 
 Arming goes through the name the reading scope reads, in Activate, after Initialize has run the
 declaration assignments the default is defined by (`elaboration_lifecycle.md`). A sampled read of a
@@ -57,14 +62,16 @@ declaration assignments the default is defined by (`elaboration_lifecycle.md`). 
 call passes or an automatic (`language_conformance.md`). At time zero the whole slot answers the
 default sampled value, which is the value the declaration assigns for a static variable and the
 type's default for a net. A place nothing samples, and a slot a sampled place does not change in,
-cost nothing; a slot that changes one costs a record per part it changes, however often it changes
-each, and, at its first change, a copy of each part the last changing slot recorded, so the cost
-follows the parts changed and not the size of the place. The copy is a second value of each armed
-place, made once; where the place holds a handle the copy holds a reference, so an object the place
-let go of lives until the next slot that changes the place. A sampled read compares one time and,
-where the slot changed the place, finds the part as far into the copy as it lies into the place. A
-pass over Preponed that snapshots every armed place fails the bound the engine is built on, since
-that work follows the slots that pass rather than the changes made.
+cost nothing; a slot that changes one holds a record per run of positions it changes, however often
+it changes each, and, at its first change, copies each part the last changing slot recorded, so the
+cost follows the parts changed and not the size of the place. The copy is a second value of each
+armed place, made once; where the place holds a handle the copy holds a reference, so an object the
+place let go of lives until the next slot that changes the place. A place says in its own word
+whether it shows its sampled value itself, which a change takes back and the first sampled read of a
+later slot gives again, so nothing is done to a place as a slot ends: a read of a place that says so
+reads the place alone, and one of a place the slot changed finds the part as far into the copy as it
+lies into the place. A pass over Preponed that snapshots every armed place fails the bound the
+engine is built on, since that work follows the slots that pass rather than the changes made.
 
 **A property of an object is kept by the object, as its classes require.** No scope holds a
 property, so no scope arms one. Each class keeps the properties its own bodies take `$sampled` of in

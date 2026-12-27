@@ -272,8 +272,6 @@ struct BitPositions {
 struct WordRun {
   std::size_t first = 0;
   std::size_t end = 0;
-
-  auto operator==(const WordRun&) const -> bool = default;
 };
 
 // The words the bits `bits`, at least one, lie in.

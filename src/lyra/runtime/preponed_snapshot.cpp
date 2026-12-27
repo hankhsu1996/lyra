@@ -36,7 +36,15 @@ void PreponedSnapshot::BeforeModify(const PartPath& at, SimTime now) {
     modified_.clear();
     return;
   }
-  Record(ModifiedPart{.at = at, .words = std::nullopt});
+  // An inexact path stands for all of the part its steps reach.
+  if (at.IsInexact()) {
+    Record(VariablePart{.path = at, .run = std::nullopt});
+    return;
+  }
+  Record(
+      VariablePart{
+          .path = at.Parent(),
+          .run = PositionRun{.first = at.Steps().back(), .count = 1}});
 }
 
 void PreponedSnapshot::BeforeModifyBits(
@@ -48,10 +56,15 @@ void PreponedSnapshot::BeforeModifyBits(
   // An inexact path does not reach the integral value, only something holding
   // it, which is copied whole.
   if (at.IsInexact()) {
-    Record(ModifiedPart{.at = at, .words = std::nullopt});
+    Record(VariablePart{.path = at, .run = std::nullopt});
     return;
   }
-  Record(ModifiedPart{.at = at, .words = value::WordsHolding(bits)});
+  Record(
+      VariablePart{
+          .path = at,
+          .run = PositionRun{
+              .first = static_cast<std::int64_t>(bits.lsb),
+              .count = static_cast<std::int64_t>(bits.width)}});
 }
 
 void PreponedSnapshot::Answer(const void* preponed, SimTime now) {
@@ -61,16 +74,41 @@ void PreponedSnapshot::Answer(const void* preponed, SimTime now) {
   modified_.clear();
 }
 
-// A write repeated on one part, as a loop over the bits of a word makes, is
-// recorded once at once; writes of several parts in turn are merged part by
-// part when the record fills, and where merging leaves it more than half full
-// it grows, so merging costs a constant for each part recorded.
-void PreponedSnapshot::Record(const ModifiedPart& part) {
-  if (!modified_.empty() && modified_.back() == part) {
+namespace {
+
+// Extends `recorded` over `part` as well, where the two are of one value and
+// one is all of it or their runs meet, and answers whether it did.
+auto Extend(VariablePart& recorded, const VariablePart& part) -> bool {
+  if (recorded.path != part.path) {
+    return false;
+  }
+  if (!recorded.run.has_value() || !part.run.has_value()) {
+    recorded.run.reset();
+    return true;
+  }
+  const std::int64_t end = EndOf(*recorded.run);
+  const std::int64_t part_end = EndOf(*part.run);
+  if (part.run->first > end || recorded.run->first > part_end) {
+    return false;
+  }
+  const std::int64_t first = std::min(recorded.run->first, part.run->first);
+  recorded.run =
+      PositionRun{.first = first, .count = std::max(end, part_end) - first};
+  return true;
+}
+
+}  // namespace
+
+// A write going on from the last one, or back over it, as a loop over an array
+// or over the bits of a word makes, is recorded in place; others are joined
+// when the record fills, and where joining leaves it more than half full it
+// grows, so joining costs a logarithm of the record for each one.
+void PreponedSnapshot::Record(const VariablePart& part) {
+  if (!modified_.empty() && Extend(modified_.back(), part)) {
     return;
   }
   if (modified_.size() == modified_.capacity()) {
-    MergeRecordsOfEachPart();
+    JoinRunsThatMeet();
     if (modified_.size() * 2 > modified_.capacity()) {
       modified_.reserve(modified_.capacity() * 2);
     }
@@ -78,33 +116,26 @@ void PreponedSnapshot::Record(const ModifiedPart& part) {
   modified_.push_back(part);
 }
 
-// One record for each part, copying all that any record of it copies: the
-// whole part where one of them does, and otherwise the words from the first
-// any of them names to the last.
-void PreponedSnapshot::MergeRecordsOfEachPart() {
+// What is recorded of one value lies together in order of position once
+// sorted, all of the value ahead of any run of it, so each entry that meets
+// another meets the last one kept.
+void PreponedSnapshot::JoinRunsThatMeet() {
   std::ranges::sort(
-      modified_, [](const ModifiedPart& lhs, const ModifiedPart& rhs) {
-        if (lhs.at.IsInexact() != rhs.at.IsInexact()) {
-          return rhs.at.IsInexact();
+      modified_, [](const VariablePart& lhs, const VariablePart& rhs) {
+        if (lhs.path.IsInexact() != rhs.path.IsInexact()) {
+          return rhs.path.IsInexact();
         }
-        return std::ranges::lexicographical_compare(
-            lhs.at.Steps(), rhs.at.Steps());
+        const auto by_steps = std::lexicographical_compare_three_way(
+            lhs.path.Steps().begin(), lhs.path.Steps().end(),
+            rhs.path.Steps().begin(), rhs.path.Steps().end());
+        return by_steps != 0 ? by_steps < 0 : lhs.run < rhs.run;
       });
   std::size_t kept = 0;
-  for (const ModifiedPart& part : modified_) {
-    if (kept != 0 && modified_[kept - 1].at == part.at) {
-      ModifiedPart& merged = modified_[kept - 1];
-      if (merged.words.has_value() && part.words.has_value()) {
-        merged.words = value::WordRun{
-            .first = std::min(merged.words->first, part.words->first),
-            .end = std::max(merged.words->end, part.words->end)};
-      } else {
-        merged.words.reset();
-      }
-      continue;
+  for (const VariablePart& part : modified_) {
+    if (kept == 0 || !Extend(modified_[kept - 1], part)) {
+      modified_[kept] = part;
+      ++kept;
     }
-    modified_[kept] = part;
-    ++kept;
   }
   modified_.resize(kept);
 }
@@ -117,7 +148,7 @@ void PreponedSnapshot::Refresh(SimTime now) {
   if (whole_) {
     type_->Assign(image_.Bytes(), live_);
   } else {
-    for (const ModifiedPart& part : modified_) {
+    for (const VariablePart& part : modified_) {
       CopyIntoImage(part);
     }
   }
@@ -166,29 +197,31 @@ auto Reach(
   return reached;
 }
 
-}  // namespace
+// Copies the elements or members at the positions `run` of what was reached,
+// a value whose type answers steps, but for those either value lacks.
+void CopyPositions(const Reached& holding, PositionRun run) {
+  for (std::int64_t at = run.first; at < EndOf(run); ++at) {
+    const auto step = static_cast<std::uint32_t>(at);
+    const value::ValuePart live = holding.type->PartAtStep(holding.live, step);
+    const value::ValuePartMut image =
+        holding.type->PartAtStepMut(holding.image, step);
+    if (live.at != nullptr && image.at != nullptr) {
+      live.type->Assign(image.at, live.at);
+    }
+  }
+}
 
-// A part either value lacks lies in a container a reshape changed, which the
-// reshape recorded, and copying that container brings the image to the place's
-// shape whichever of the two is copied first.
-void PreponedSnapshot::CopyIntoImage(const ModifiedPart& part) {
-  const std::optional<Reached> reached =
-      Reach(*type_, live_, image_.Bytes(), part.at);
-  if (!reached.has_value()) {
-    return;
-  }
-  const value::IntegralValueType* const integral = reached->type->AsIntegral();
-  if (!reached->exact || !part.words.has_value() || integral == nullptr ||
-      !value::IsLaidOutAsWords(integral->Shape())) {
-    reached->type->Assign(reached->image, reached->live);
-    return;
-  }
-  const value::IntegralShape shape = integral->Shape();
-  const value::ConstIntegralView from = value::ViewOfWords(
-      static_cast<const std::uint64_t*>(reached->live), shape);
+// Copies the words the bits `bits` lie in of what was reached, an integral
+// value of `shape` held as words.
+void CopyWordsHolding(
+    const Reached& whole, const value::IntegralShape& shape, PositionRun bits) {
+  const value::ConstIntegralView from =
+      value::ViewOfWords(static_cast<const std::uint64_t*>(whole.live), shape);
   const value::IntegralView into =
-      value::ViewOfWords(static_cast<std::uint64_t*>(reached->image), shape);
-  const value::WordRun words = *part.words;
+      value::ViewOfWords(static_cast<std::uint64_t*>(whole.image), shape);
+  const value::WordRun words = value::WordsHolding(
+      {.lsb = static_cast<std::uint64_t>(bits.first),
+       .width = static_cast<std::uint64_t>(bits.count)});
   const std::size_t count = words.end - words.first;
   std::ranges::copy(
       from.value.subspan(words.first, count),
@@ -198,6 +231,33 @@ void PreponedSnapshot::CopyIntoImage(const ModifiedPart& part) {
         from.unknown.subspan(words.first, count),
         into.unknown.subspan(words.first).begin());
   }
+}
+
+}  // namespace
+
+// A part either value lacks lies in a container a reshape changed, which the
+// reshape recorded, and copying that container brings the image to the place's
+// shape whichever of the two is copied first. A value whose positions can be
+// neither stepped to nor found in its words is copied whole.
+void PreponedSnapshot::CopyIntoImage(const VariablePart& part) {
+  const std::optional<Reached> reached =
+      Reach(*type_, live_, image_.Bytes(), part.path);
+  if (!reached.has_value()) {
+    return;
+  }
+  if (reached->exact && part.run.has_value()) {
+    if (reached->type->HasSteps()) {
+      CopyPositions(*reached, *part.run);
+      return;
+    }
+    const value::IntegralValueType* const integral =
+        reached->type->AsIntegral();
+    if (integral != nullptr && value::IsLaidOutAsWords(integral->Shape())) {
+      CopyWordsHolding(*reached, integral->Shape(), *part.run);
+      return;
+    }
+  }
+  reached->type->Assign(reached->image, reached->live);
 }
 
 void PreponedSnapshot::ReadOutsideThePlace() {

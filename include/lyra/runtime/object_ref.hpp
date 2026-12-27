@@ -66,8 +66,8 @@ class GcObject : public ObjectHeader,
   // told once it has expired, never while it is being destroyed.
   [[nodiscard]] auto Expiry() -> IntrusiveHList<WaitMembership>&;
 
-  // Whether a write to one of this object's properties has anyone to tell, or
-  // anything to keep before it lands.
+  // Whether a write to one of this object's properties has anyone to tell what
+  // it did. Whether it keeps anything before it lands is asked apart.
   [[nodiscard]] auto Watched() const -> bool;
 
   // Whether a write to one of this object's properties has nothing to do but
