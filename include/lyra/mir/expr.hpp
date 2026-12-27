@@ -55,7 +55,8 @@ struct MachineBoolLiteral {
 // A machine-integer literal: a plain scalar, not a simulation value. It is what
 // a runtime entry's signature takes where it wants a machine scalar (a bit
 // width, an element count) rather than an SV-typed value, so no runtime value
-// is ever built for it.
+// is ever built for it. Its type says whether the 64 bits are signed, which
+// decides the number a wider type holds.
 struct MachineIntLiteral {
   std::int64_t value;
 };

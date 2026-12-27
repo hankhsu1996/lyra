@@ -171,7 +171,9 @@ below LIR, at LIR-to-LLVM.
 - Low-level operations: arithmetic, comparisons, machine conversions, loads, stores, calls.
 - A value fixed before the program runs, stated one way whether it is an operand or data of the
   unit, as rustc's `ConstOperand` and a static hold one `ConstValue`. It carries no type of its own,
-  and whatever holds it states one it can be a value of, which is what a target lays it out by.
+  and whatever holds it states one it can be a value of, which is what a target lays it out by. A
+  machine integer is stated in 64 bits, and its type also says whether they are signed, which
+  decides the number a wider type holds.
 - How far into a value of its class a member lies, which a constant may hold as a machine integer.
   LIR names the member, and the target answers the number from how it lays the class out.
 - What an address fixed before the program runs names -- a function of this unit or of another, a

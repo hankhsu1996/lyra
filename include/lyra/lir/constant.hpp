@@ -13,8 +13,9 @@ namespace lyra::lir {
 
 struct Constant;
 
-// A machine integer, at the width of whatever it is placed in, or a machine
-// boolean, 1 where it holds and 0 where it does not.
+// A machine integer, or a machine boolean, 1 where it holds and 0 where it does
+// not. The type it is a value of says whether the 64 bits are signed, which
+// decides the number a wider type holds.
 struct ConstantInt {
   std::int64_t value = 0;
 };
