@@ -117,8 +117,8 @@ the program starts, and an export it calls needs nothing more.
 - **The order is the standard's**: each bootstrap file's entries, then each `-sv_lib`, every file
   once (LRM J.4). The loader loads a program's libraries in the order of its link, which is the
   order a symbol several define is taken from.
-- **A program is kept by every file its foreign code reads**, in order, and by where each shared
-  library lies, since that is what it loads when it runs.
+- **The program a run starts is kept by every file its foreign code reads**, in order, and by where
+  each shared library lies, since that is what it loads when it runs.
 
 **A bundled project carries a copy of every foreign input it was given** -- sources, objects,
 archives and shared libraries -- so it builds where neither Lyra nor the originals are reachable. A

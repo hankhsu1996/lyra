@@ -44,9 +44,10 @@ package(features = ["parse_headers"])
 # and none twice, and a new one joins whichever side its tag puts it on.
 #
 # `cost` says what a test answers: what the compiler, or a program it built,
-# costs as it is shipped -- time, stack, memory. A build that changes that cost
-# on purpose, as the sanitizer one does to every frame and to the address
-# space, would be measuring itself, so it leaves the target out.
+# costs as it is shipped -- time, stack, memory -- or whether it stays within a
+# limit on that. A build that changes that cost on purpose, as the sanitizer one
+# does to every frame and to the address space, would be measuring itself, so it
+# leaves the target out.
 
 # How many compiles a test keeps going at once where it keeps more than one. A
 # remote executor gives every test three cores whatever it asks for, so this is
@@ -1164,7 +1165,8 @@ cc_test(
 )
 
 # What a run of a design written elsewhere is held to, asked of designs a few
-# lines long, each one small build.
+# lines long, each one small build. The address space each of its steps may take
+# is part of that, and a build under the sanitizer maps terabytes of it.
 parallel_cc_test(
     name = "design_run_test",
     size = "medium",
@@ -1172,6 +1174,7 @@ parallel_cc_test(
     compiles_at_once = _COMPILES_AT_ONCE,
     copts = LYRA_COPTS,
     data = ["//:lyra"],
+    tags = ["cost"],
     deps = [
         ":framework",
         "//conformance/framework:process",

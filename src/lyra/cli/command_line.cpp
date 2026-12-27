@@ -754,10 +754,10 @@ void Register(LyraOption option, slang::CommandLine& cmd, CliOptions& opts) {
     case LyraOption::kCacheDir:
       cmd.add(
           "--cache-dir", opts.cache_dir,
-          "where built programs, compiled units and prepared headers are kept "
-          "for reuse, where the least recently used are removed past the size "
-          "`lyra cache limit` sets, 10 GiB unless set; $XDG_CACHE_HOME/lyra, "
-          "then ~/.cache/lyra, when not given",
+          "where compiled units, prepared headers and the programs `lyra run` "
+          "built are kept for reuse, the least recently used removed past the "
+          "size `lyra cache limit` sets, 10 GiB unless set; "
+          "$XDG_CACHE_HOME/lyra, then ~/.cache/lyra, when not given",
           "<dir>", slang::CommandLineFlags::FilePath);
       return;
     case LyraOption::kRebuild:

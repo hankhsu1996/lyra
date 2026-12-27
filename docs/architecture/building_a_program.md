@@ -66,7 +66,7 @@ pieces being worked on with how long each has been, longest first, which brings 
 top. A display that looks at intervals is what makes the rest follow without a rule of its own: a
 command over before the first look shows nothing, so the error stream of a short command is its
 diagnostics and nothing else; a phase that is one indivisible step still shows time passing; and a
-build that takes everything from what was kept shows nothing, because nothing was under way long
+run that takes everything from what was kept shows nothing, because nothing was under way long
 enough to be seen.
 
 **The words are the reader's.** Whoever waits on a build wrote the design and not the compiler, so a

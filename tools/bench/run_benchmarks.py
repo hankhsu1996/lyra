@@ -649,8 +649,8 @@ def lyra_build_command(
     # the C++ backend then compiles, are compiled once for the run. A build is
     # timed the way an edit loop builds, since that is the cost it exists to
     # protect and optimizing it would measure the host compiler's optimizer
-    # instead; and every timed build is a build, since a program kept from an
-    # earlier probe of the same amount would be copied rather than compiled.
+    # instead; and every timed build is a build, since what an earlier probe of
+    # the same amount compiled would be taken as it was kept.
     if case.measure == MEASURE_RUN:
         cmd.extend(["-O2", "--lto", "--cache-dir", run_store])
     else:

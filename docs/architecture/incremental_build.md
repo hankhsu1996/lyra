@@ -7,14 +7,14 @@ lowered from -- its code, and every declaration of another unit that HIR holds a
 -- and of every setting that work reads, so a build after an edit lowers again only the bodies whose
 HIR or settings changed, as rustc reuses a codegen unit only where every query it read answers as
 before. Each step after that -- compiling a module or an emitted file to an object, linking the
-program -- is an action kept under the digest of everything it reads, so a body lowered again to the
-same text is not compiled again. The front end and the lowering to HIR run whole whenever they run,
-with no query memoized and no key finer than a body; a build named as an earlier build was -- its
-command line and the ports its lock records -- and to which the world outside gives every answer it
-gave that build, takes what that build made of reading the design and runs neither, as BuildXL takes
-a pip's result where its weak fingerprint and every input it observed match. The rules here
-constrain every layer regardless, because they are what keeps a query-based implementation of the
-rest possible -- a design that assumes whole-design lowering forecloses it.
+program a run starts -- is an action kept under the digest of everything it reads, so a body lowered
+again to the same text is not compiled again. The front end and the lowering to HIR run whole
+whenever they run, with no query memoized and no key finer than a body; a build named as an earlier
+build was -- its command line and the ports its lock records -- and to which the world outside gives
+every answer it gave that build, takes what that build made of reading the design and runs neither,
+as BuildXL takes a pip's result where its weak fingerprint and every input it observed match. The
+rules here constrain every layer regardless, because they are what keeps a query-based
+implementation of the rest possible -- a design that assumes whole-design lowering forecloses it.
 
 ## Purpose
 
@@ -106,16 +106,22 @@ of the compile.
 12. **Every kept result is an action's output, kept by content.** An action is a step and every
     input it reads; the store maps the digest of an action to the digest of its one output, and a
     digest to the bytes it is the digest of, as Bazel's remote execution API and LLVM's CAS do. A
-    body's lowering, an emitted file's object, a prepared header and a program are each one action's
-    output, and an output that comes out the same however it was reached leaves every action reading
-    it found again. An action with several outputs keeps one record of them all, naming any output
-    kept on its own by its digest, so a later build finds every one or none, as Bazel keeps an
-    action's output files under one result. A record is written by the same walk over the value's
-    structure that names a lowering, and read back by its mirror, as rustc derives the encoding of a
-    work product, so a field added to what an action makes is kept without anyone listing it; a
-    record that does not read back whole, or names an output the store no longer keeps, is a miss.
-    An identity a record holds is written as its number, which the reading build takes to mean what
-    it did for the writing one only because the record's key names the executable that wrote it and
+    body's lowering, an emitted file's object, a prepared header and the program a run starts are
+    each one action's output, and an output that comes out the same however it was reached leaves
+    every action reading it found again. The program `lyra build` makes is no entry: whoever asked
+    for it holds it, so the store would only keep a second copy, where a run leaves its user none.
+    Go's build cache draws the line there too, keeping what `go run` links and not what `go build`
+    does, because an executable is large and seldom asked for again. So a build whose inputs did not
+    change links again, which is quick beside compiling again what its program would have pushed
+    out, except where a host compiler optimizes the whole program at the link and keeps nothing of
+    that work. An action with several outputs keeps one record of them all, naming any output kept
+    on its own by its digest, so a later build finds every one or none, as Bazel keeps an action's
+    output files under one result. A record is written by the same walk over the value's structure
+    that names a lowering, and read back by its mirror, as rustc derives the encoding of a work
+    product, so a field added to what an action makes is kept without anyone listing it; a record
+    that does not read back whole, or names an output the store no longer keeps, is a miss. An
+    identity a record holds is written as its number, which the reading build takes to mean what it
+    did for the writing one only because the record's key names the executable that wrote it and
     everything the step read. A step's cached result holds no diagnostic, so a step that reported
     anything is not cached, and a build that hits one has nothing of the step's to print. Reading
     the design is cached with what it showed, which a build that hits it shows again and counts, as
@@ -165,7 +171,7 @@ of the compile.
     miss, and a command hands back a private copy of a program rather than a link into the store --
     so clearing or trimming the store breaks no program already handed out.
 15. **The store takes a bounded amount of the disk.** What builds keep is bounded in size and not in
-    age, since how much they write in a day has no bound -- each small program run once leaves a
+    age, since how much they write in a day has no bound -- each small design run once leaves a
     whole linked program behind -- and an old entry within the bound costs nobody anything. What
     goes first is what was used least recently. What was used recently stays even where that leaves
     the store over its size, because a running build links from the store what it found or stored
@@ -290,7 +296,7 @@ details and violates this contract.
 
 | The change                          | What re-runs                                                                                                                |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Nothing reading the design read     | nothing; the link is found kept, or runs alone where only foreign code changed                                              |
+| Nothing reading the design read     | the link alone; nothing for a run whose foreign code did not change either, which finds its program kept                    |
 | A body of unit U                    | U's lowering to HIR, and past HIR only the bodies whose HIR changed                                                         |
 | A declaration U publishes           | U's stages, and the post-barrier stages of every consumer of U's signature                                                  |
 | A declaration U does not publish    | U's stages only; no consumer can read it, so none depends on it                                                             |
