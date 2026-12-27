@@ -160,58 +160,19 @@ auto TargetLowering::CallFormOf(
                   ? PlaceAccess::kRead
                   : PlaceAccess::kWrite)};
     }
-    if (std::optional<CallForm> step = WriteStepOf(*builtin, call)) {
-      return *std::move(step);
+    if (builtin->fn == support::BuiltinFn::kUnwatchedContents) {
+      // A reference names storage something else keeps, so the library asks
+      // whichever that is.
+      const auto wrapper = WrapperOf(StorageReached(OperandType(call.args[0])));
+      if (wrapper.has_value() &&
+          wrapper->first == support::LibraryDecl::kCell) {
+        if (const auto domain = RealizedDomainOf(*unit_, wrapper->second)) {
+          return ContentsWhereUnwatched{.domain = *domain};
+        }
+      }
     }
-  }
-  if (const auto* write = std::get_if<lir::OpenWriteTarget>(&call.target);
-      write != nullptr && write->op == lir::OpenWriteTarget::Op::kLand) {
-    return WriteLanded{};
   }
   return OrdinaryCall{};
-}
-
-auto TargetLowering::WriteStepOf(
-    const lir::BuiltinTarget& builtin, const lir::CallInstr& call) const
-    -> std::optional<CallForm> {
-  if (builtin.fn == support::BuiltinFn::kOpenForWrite) {
-    // A reference or a driver names storage somebody else keeps, so what a
-    // write of it consults is found through it.
-    const auto wrapper = WrapperOf(StorageReached(OperandType(call.args[0])));
-    if (!wrapper.has_value() || wrapper->first != support::LibraryDecl::kCell) {
-      return std::nullopt;
-    }
-    const auto domain = RealizedDomainOf(*unit_, wrapper->second);
-    if (!domain || !runtime::HeldContentsOf(
-                        support::LibraryStorageMember{
-                            .decl = wrapper->first, .domain = *domain})
-                        .has_value()) {
-      return std::nullopt;
-    }
-    return WriteOpened{.domain = *domain};
-  }
-  if (builtin.fn == support::BuiltinFn::kDesignateWhole) {
-    return WriteOfWhole{};
-  }
-  if (builtin.fn == support::BuiltinFn::kDesignateElement) {
-    const lir::TypeId array = ValuesBehind(OperandType(call.args[0]));
-    return WriteOfPart{WriteOfElement{
-        .array = array,
-        .step = StepWithinArray{
-            .no_element = NoElementCall(
-                unit_->types,
-                unit_->types.Get(array).Get<lir::ArrayType>().element,
-                PlaceAccess::kWrite)}}};
-  }
-  if (builtin.fn == support::BuiltinFn::kDesignateComponent) {
-    return WriteOfPart{WriteOfComponent{
-        .aggregate = ValuesBehind(OperandType(call.args[0])),
-        .index = builtin.position->value}};
-  }
-  if (builtin.fn == support::BuiltinFn::kDesignateMember) {
-    return WriteOfPart{WriteOfTaggedMember{}};
-  }
-  return std::nullopt;
 }
 
 auto TargetLowering::OperatorFormOf(const lir::BinaryInstr& binary) const
@@ -877,15 +838,41 @@ auto TargetLowering::ConstructorEntryOf(
       EntryNamingOf(constructor));
 }
 
+auto EntersABody(const lir::CallTarget& target) -> bool {
+  return std::visit(
+      Overloaded{
+          [](const lir::FunctionTarget&) { return true; },
+          [](const lir::DispatchTarget&) { return true; },
+          [](const lir::InterfaceDispatchTarget&) { return true; },
+          [](const lir::IndirectTarget&) { return true; },
+          [](const lir::SymbolTarget&) { return true; },
+          [](const lir::BuiltinTarget&) { return false; },
+          [](const lir::ConstructTarget&) { return false; },
+          [](const lir::CreationTarget&) { return false; },
+          [](const lir::ForeignTarget&) { return false; },
+          [](const lir::OpenWriteTarget&) { return false; },
+          [](const lir::EndValueTarget&) { return false; },
+          [](const lir::CopyValueTarget&) { return false; },
+          [](const lir::RelocateValueTarget&) { return false; },
+          [](const lir::DynamicStorageTarget&) { return false; },
+          [](const lir::BuildCellTarget&) { return false; },
+          [](const lir::ControlEffectTarget&) { return false; },
+          [](const lir::CoroutineTarget&) { return false; }},
+      target);
+}
+
 auto TargetLowering::FnAbiOf(
     const lir::CallInstr& call, lir::TypeId result_type) const
     -> diag::Result<FnAbi> {
   using Arranged = diag::Result<FnAbi>;
   const lir::TypePool& types = unit_->types;
   const bool in_storage = AnswersInStorage(call, result_type);
-  // Code whose parameters are already typed takes each operand as the call
-  // states it.
+  // Code whose parameters are already typed takes the operands the call states:
+  // a body of the program as every body is called, and any other each as it is.
   const auto as_stated = [&]() -> Arranged {
+    if (EntersABody(call.target)) {
+      return ArrangeBodyCall(types, StatedOperands(call));
+    }
     std::vector<ArgAbi> args;
     args.reserve(call.args.size());
     for (StatedOperand& operand : StatedOperands(call)) {

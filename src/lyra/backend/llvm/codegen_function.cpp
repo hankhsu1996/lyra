@@ -33,7 +33,6 @@
 #include "lyra/lir/place_query.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/value_step.hpp"
-#include "lyra/support/library_decl.hpp"
 #include "lyra/support/runtime_object.hpp"
 #include "lyra/support/value_domain.hpp"
 #include "lyra/support/value_step.hpp"
@@ -57,17 +56,36 @@ auto CodeGenFunction::IsCoroutine() const -> bool {
 }
 
 auto CodeGenFunction::BindParameters() -> void {
+  // A parameter handed an immediate that is a pair takes two arguments, so an
+  // argument's place is counted over the ones before it.
+  unsigned next = 0;
   for (const lir::LocalId arg : fn_->Args()) {
-    // A body is declared at the type every call of it crosses as, where a
-    // structure crosses as its fields, so one taking a structure would be
-    // handed each field as an argument of its own; no body the unit states
-    // takes one.
-    if (module_->Types().Map(fn_->locals.Get(arg).type)->isStructTy()) {
-      throw InternalError(
-          "llvm codegen: a body takes a structure, which crosses as its "
-          "fields -- please report this as a bug");
+    const lir::TypeId type = fn_->locals.Get(arg).type;
+    if (!IsImmediate(module_->Unit().types.Get(type))) {
+      // A view of a run crosses as two arguments, which no body the unit
+      // states takes.
+      if (module_->Types().Map(type)->isStructTy()) {
+        throw InternalError(
+            "llvm codegen: a body takes a structure, which crosses as its "
+            "fields -- please report this as a bug");
+      }
+      values_.emplace(arg, value_->getArg(next++));
+      continue;
     }
-    values_.emplace(arg, value_->getArg(arg.value));
+    llvm::Type* const crossed = module_->Types().ImmediateType(type);
+    llvm::Value* immediate = nullptr;
+    if (auto* const pair = llvm::dyn_cast<llvm::StructType>(crossed)) {
+      immediate = llvm::PoisonValue::get(pair);
+      for (unsigned plane = 0; plane < pair->getNumElements(); ++plane) {
+        immediate = builder_.CreateInsertValue(
+            immediate, value_->getArg(next++), {plane});
+      }
+    } else {
+      immediate = value_->getArg(next++);
+    }
+    llvm::Value* const slot = StorageFor(type);
+    module_->Types().StoreImmediate(builder_, type, immediate, slot);
+    values_.emplace(arg, slot);
   }
 }
 
@@ -79,7 +97,6 @@ void CodeGenFunction::ApplyDebugLocation(source::SpanId span) {
 }
 
 auto CodeGenFunction::Run() -> diag::Result<void> {
-  BindParameters();
   // What the body does before its first statement -- the ramp of a coroutine,
   // its frame -- stands at its declaration, as clang's prologue does.
   if (CodeGenDebugInfo* const debug_info = module_->ModuleDebugInfo();
@@ -121,11 +138,12 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
 
   // A place local is frame storage: its slot is allocated once, in the entry
   // block, so every path that reaches it names the same address. The return
-  // place of an answer lying in storage is the storage the caller gave, as
-  // clang's return value is the address an indirect result arrives in, and a
-  // coroutine's lies in its promise.
+  // place of an answer built where the caller says is the storage the caller
+  // gave, as clang's return value is the address an indirect result arrives in,
+  // a coroutine's lies in its promise, and any other is a slot like the rest.
   frame_storage_point_ =
       builder_.CreateAlloca(builder_.getInt8Ty(), nullptr, "frame.storage");
+  BindParameters();
   for (const lir::LocalId id : fn_->locals.Ids()) {
     const lir::LocalDecl& local = fn_->locals.Get(id);
     if (!local.NamesStorage()) {
@@ -140,7 +158,7 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
     }
     if (id == fn_->return_place &&
         std::holds_alternative<ReturnIndirect>(
-            CallArranger::ReturnOfValue(*module_, fn_->result_type))) {
+            CallArranger::ReturnOfBody(*module_, fn_->result_type))) {
       values_.emplace(id, value_->getArg(value_->arg_size() - 1));
       continue;
     }
@@ -381,16 +399,7 @@ auto CodeGenFunction::BuildInto(
 auto CodeGenFunction::EndValue(lir::TypeId type, llvm::Value* value)
     -> diag::Result<void> {
   const std::array<llvm::Value*, 1> args{LocationOf(type, value)};
-  const auto end = [&] {
-    return module_->EmitStep(builder_, type, support::ValueStep::kEnd, args);
-  };
-  // A write with nothing to consult ends with nothing to do (LRM 4.3).
-  const auto* library = module_->Unit().types.Get(type).As<lir::LibraryType>();
-  if (library != nullptr && library->decl == support::LibraryDecl::kOpenWrite) {
-    return EmitWriteStep(
-        LoadConsulted(args[0]), [] { return diag::Result<void>{}; }, end);
-  }
-  return end();
+  return module_->EmitStep(builder_, type, support::ValueStep::kEnd, args);
 }
 
 auto CodeGenFunction::CopyValue(
@@ -691,8 +700,8 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
               builder_.CreateRetVoid();
               return {};
             }
-            // An answer lying in storage is already in the storage the caller
-            // gave, which the body answers with as an entry does.
+            // An answer the caller gave storage for is already there, which the
+            // body answers with as an entry does.
             llvm::Value* answer = values_.at(*fn_->return_place);
             builder_.CreateRet(
                 std::visit(
@@ -700,8 +709,12 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
                         [&](const ReturnDirect& direct) -> llvm::Value* {
                           return builder_.CreateLoad(direct.type, answer);
                         },
+                        [&](const ReturnImmediate& immediate) {
+                          return module_->Types().LoadImmediate(
+                              builder_, immediate.type, answer);
+                        },
                         [&](const ReturnIndirect&) { return answer; }},
-                    CallArranger::ReturnOfValue(*module_, fn_->result_type)));
+                    CallArranger::ReturnOfBody(*module_, fn_->result_type)));
             return {};
           },
           [&](const lir::BranchTerm& br) -> diag::Result<void> {

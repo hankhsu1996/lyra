@@ -142,7 +142,8 @@ void UnitLowerer::Populate() {
               .name = CallableSymbolOf(id),
               .linkage =
                   mir::LinkageOf(*mir_, mir::CallableTarget{.callable = id}),
-              .can_unwind = callable.code.can_unwind});
+              .can_unwind = callable.code.can_unwind,
+              .never_inline = callable.code.never_inline});
     }
   }
   functions_ = {mir_->callables.size(), std::move(functions)};
@@ -290,7 +291,8 @@ void UnitLowerer::Populate() {
             lir::FunctionDecl{
                 .name = shared.linkage.foreign_name,
                 .linkage = mir::ForeignScopeEntryLinkage(),
-                .can_unwind = shared.definition.can_unwind}),
+                .can_unwind = shared.definition.can_unwind,
+                .never_inline = shared.definition.never_inline}),
         FunctionLowerer(*this, shared.definition));
   }
 
@@ -347,7 +349,8 @@ auto UnitLowerer::DeclareTypeOperationFunction(
               out_.body_name, lir::SymbolPartOf(out_, operation.type),
               operation.answers, arguments),
           .linkage = mir::LinkageOf(*mir_, target),
-          .can_unwind = !declared.has_value() || declared->can_unwind});
+          .can_unwind = !declared.has_value() || declared->can_unwind,
+          .never_inline = declared.has_value() && declared->never_inline});
   out_.type_operations.insert_or_assign(operation, function);
   return function;
 }

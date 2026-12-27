@@ -20,6 +20,7 @@
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/record_decl.hpp"
@@ -1383,6 +1384,43 @@ auto PassedAsDeclared(
             unit, block, object, declared.locals.Get(*declared.receiver).type);
       }),
       .arguments = std::move(operands)};
+}
+
+auto ContainerOperationCall(
+    const CompilationUnit& unit, Builder block, support::ValueOperation method,
+    ExprId receiver, const std::vector<ExprId>& operands, TypeId result_type,
+    const std::vector<TypeId>& type_arguments) -> std::optional<Expr> {
+  const TypeOperationTarget target{
+      .type = block.Get(receiver).type,
+      .answers = method,
+      .arguments = type_arguments};
+  const std::optional<CallableCode> declared =
+      OperationDeclarationOf(unit, target);
+  if (!declared.has_value() || !declared->receiver.has_value()) {
+    return std::nullopt;
+  }
+  PassedOperands passed =
+      PassedAsDeclared(unit, block, *declared, receiver, operands);
+  return MakeCallExpr(
+      Direct{.target = target, .receiver = passed.receiver},
+      std::move(passed.arguments), result_type);
+}
+
+auto MakeElementAccess(
+    const CompilationUnit& unit, Builder block, const ElementAccess& access,
+    ExprId receiver, TypeId element) -> Expr {
+  const support::BuiltinFn answers =
+      EntryOver(unit, access.entry, block.Get(receiver).type);
+  if (std::optional<Expr> own = ContainerOperationCall(
+          unit, block, answers, receiver, {access.coordinate},
+          BorrowedPointerTo(unit.types, element, access.mutability))) {
+    return *std::move(own);
+  }
+  return MakeCallExpr(
+      Direct{.target = answers, .receiver = receiver}, {access.coordinate},
+      unit.types.Intern(
+          Type{ReferenceType{
+              .referent = element, .mutability = access.mutability}}));
 }
 
 auto OperationNamedByEntry(

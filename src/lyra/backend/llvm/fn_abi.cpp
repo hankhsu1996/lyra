@@ -23,6 +23,8 @@
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/value_domain.hpp"
 #include "lyra/value/integral.hpp"
+#include "lyra/value/integral_words.hpp"
+#include "lyra/value/scalar.hpp"
 
 namespace lyra::backend::llvm_backend {
 
@@ -346,6 +348,52 @@ auto ImplicitArgOf(const std::optional<Realization>& realization)
 }
 
 }  // namespace
+
+auto IsImmediate(const lir::Type& type) -> bool {
+  const std::optional<lir::Holding> held = type.HeldAs();
+  if (!held.has_value()) {
+    return false;
+  }
+  const auto* scalar = std::get_if<value::Scalar>(&*held);
+  return scalar != nullptr &&
+         std::visit(
+             Overloaded{
+                 [](const value::IntegralScalar& integral) {
+                   return integral.width <= value::kWidestPrimitiveBits;
+                 },
+                 [](const value::RealScalar&) { return true; },
+                 [](const value::UnmanagedRefScalar&) { return true; }},
+             *scalar);
+}
+
+auto ArrangeBodyCall(
+    const lir::TypePool& types, std::span<const StatedOperand> operands)
+    -> FnAbi {
+  std::vector<ArgAbi> args;
+  args.reserve(operands.size());
+  for (const StatedOperand& operand : operands) {
+    args.push_back(
+        ArgAbi{
+            .operand = operand,
+            .mode = std::visit(
+                Overloaded{
+                    [&](const ValueOperand& value) -> PassMode {
+                      if (IsImmediate(types.Get(value.type))) {
+                        return PassImmediate{.type = value.type};
+                      }
+                      return PassDirect{};
+                    },
+                    [](const MachineOperand&) -> PassMode {
+                      return PassDirect{};
+                    }},
+                operand)});
+  }
+  return FnAbi{
+      .implicit_arg = NoImplicitArg{},
+      .named_part = std::nullopt,
+      .args = std::move(args),
+      .type_args = {}};
+}
 
 auto AnswerTypeArgs(
     const lir::TypePool& types, const std::optional<Realization>& realization,

@@ -23,7 +23,6 @@
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
-#include "lyra/lowering/hir_to_mir/container_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/entry_walk.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -276,7 +275,7 @@ auto Renumbered(
   const mir::LocalId made =
       DeclareLocal(frame, block.Add(std::move(made_closure)));
   const mir::LocalId kept = DeclareLocal(frame, positions);
-  return block.Add(*ContainerOperationCall(
+  return block.Add(*mir::ContainerOperationCall(
       unit, block, support::BuiltinFn::kMap, block.LocalPlace(kept, queue),
       {block.LocalPlace(made, closure_type)}, queue, {closure_type}));
 }
@@ -413,7 +412,7 @@ auto LowerArrayIteratorMethod(
     arguments.push_back(closure_type);
     operands.push_back(body.LocalPlace(held, closure_type));
   }
-  mir::ExprId answered = body.Add(*ContainerOperationCall(
+  mir::ExprId answered = body.Add(*mir::ContainerOperationCall(
       unit, body, operation, receiver, operands, result_type, arguments));
   if (AnswersIndices(ref.method) && Renumbers(numbering)) {
     answered = Renumbered(owner, steps.Frame(), answered, numbering);

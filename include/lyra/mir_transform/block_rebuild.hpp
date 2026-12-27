@@ -45,8 +45,11 @@ class BlockRebuild {
   // The new name of `old`, a node of the block rebuilt from, carrying it over
   // the first time it is asked for.
   auto Expr(mir::ExprId old) -> mir::ExprId;
-  // The same for a node an evaluation of its own begins at, as the rules
-  // answer it.
+  // `old`, carried over once more each time it is asked for, where what the
+  // rules answer for it belongs to one node alone.
+  auto Afresh(mir::ExprId old) -> mir::ExprId;
+  // The same as `Expr` for a node an evaluation of its own begins at, as the
+  // rules answer it.
   auto Evaluation(mir::ExprId old) -> mir::ExprId;
   auto Stmt(mir::StmtId old) -> mir::StmtId;
   auto Stmts(std::span<const mir::StmtId> old) -> std::vector<mir::StmtId>;

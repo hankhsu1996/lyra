@@ -11,7 +11,9 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/object_operand.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
@@ -129,6 +131,10 @@ auto ReportSpan(
     -> std::optional<source::SpanId> {
   if (const auto* call = std::get_if<CallExpr>(&expr.data);
       call != nullptr && TakesCallerLocation(unit, *call, expr.type)) {
+    return expr.span;
+  }
+  if (RequiredTagOf(expr).has_value() ||
+      HandleReached(unit.types, block, expr).has_value()) {
     return expr.span;
   }
   if (StoreMayDropElements(unit, block, expr)) {

@@ -160,7 +160,8 @@ class BodyBoxing {
         .span = code_->span,
         .caller_location = code_->caller_location,
         .supplied_positions = code_->supplied_positions,
-        .can_unwind = code_->can_unwind};
+        .can_unwind = code_->can_unwind,
+        .never_inline = code_->never_inline};
   }
 
   // Whether the rewrite changes the body at all.

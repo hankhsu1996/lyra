@@ -1220,6 +1220,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "open_for_write",
           .declaration = Method{"Mutate"},
           .takes_the_location = false};
+    case BuiltinFn::kUnwatchedContents:
+      return {
+          .name = "unwatched_contents",
+          .declaration = Method{"UnwatchedContents"},
+          .takes_the_location = false,
+          .can_unwind = false};
     case BuiltinFn::kDesignateWhole:
       return {
           .name = "designate_whole",

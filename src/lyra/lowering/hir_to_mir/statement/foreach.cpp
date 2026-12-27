@@ -22,7 +22,6 @@
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
-#include "lyra/lowering/hir_to_mir/container_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
@@ -41,6 +40,7 @@
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/type_interface.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -404,7 +404,7 @@ auto BuildAbsentElementExpr(
           [&](const KeysHeld&) {
             const mir::TypeId pointer = mir::BorrowedPointerTo(
                 unit.types, element, support::Mutability::kReadOnly);
-            std::optional<mir::Expr> asked = ContainerOperationCall(
+            std::optional<mir::Expr> asked = mir::ContainerOperationCall(
                 unit, block, support::BuiltinFn::kAssocStatedDefault,
                 PathAsPlace(unit, block, array), {}, pointer);
             if (!asked.has_value()) {

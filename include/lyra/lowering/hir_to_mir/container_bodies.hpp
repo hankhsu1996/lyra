@@ -16,7 +16,6 @@
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/mutability.hpp"
-#include "lyra/support/value_operation.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -32,22 +31,6 @@ namespace lyra::lowering::hir_to_mir {
 [[nodiscard]] auto BuildArrayOperationBody(
     const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> mir::CallableCode;
-
-// The call of `method` on `receiver` as the container's own operation, where
-// MIR declares the method an operation of the receiver's type, an array of
-// any kind: the body is handed the receiver and each operand by reference, the
-// receiver one it may write through where the method changes it, among them
-// where an element of a run-time-sized array lies, to read it or to write it.
-// A method taken at a
-// type -- an LRM 7.12 method's form with a `with` clause, at the clause's
-// closure -- names it in `type_arguments`. Nothing for a receiver whose type
-// declares no such operation.
-[[nodiscard]] auto ContainerOperationCall(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    support::ValueOperation method, mir::ExprId receiver,
-    const std::vector<mir::ExprId>& operands, mir::TypeId result_type,
-    const std::vector<mir::TypeId>& type_arguments = {})
-    -> std::optional<mir::Expr>;
 
 // A run-time-sized container of `type` holding `count` replications of
 // `items`, each already of the container's element type, in order (LRM

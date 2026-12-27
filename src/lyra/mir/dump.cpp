@@ -249,7 +249,7 @@ class MirDumper {
       }
       Dedent();
     }
-    if (unit.records.size() > 0) {
+    if (!unit.records.empty()) {
       Line("Records:");
       Indent();
       for (const RecordId id : unit.records.Ids()) {
@@ -257,7 +257,7 @@ class MirDumper {
       }
       Dedent();
     }
-    if (unit.closures.size() > 0) {
+    if (!unit.closures.empty()) {
       Line("Closures:");
       Indent();
       for (const ClosureId cid : unit.closures.Ids()) {
@@ -1056,7 +1056,7 @@ class MirDumper {
             std::format(
                 "Constructor declaration: Callable[{}]", constructor.value));
         Indent();
-        DumpCallerLocation(ctor);
+        DumpCodeFacts(ctor);
         Dedent();
       } else {
         Line(std::format("Constructor: Callable[{}]", constructor.value));
@@ -1259,7 +1259,7 @@ class MirDumper {
     if (d.code.body.has_value()) {
       DumpCallableBody(d.code);
     } else {
-      DumpCallerLocation(d.code);
+      DumpCodeFacts(d.code);
     }
     Dedent();
   }
@@ -1357,12 +1357,12 @@ class MirDumper {
       }
       Dedent();
     }
-    DumpCallerLocation(code);
+    DumpCodeFacts(code);
     DumpBlock(code.Body());
     code_ = saved;
   }
 
-  void DumpCallerLocation(const CallableCode& code) {
+  void DumpCodeFacts(const CallableCode& code) {
     if (code.caller_location.has_value()) {
       Line(
           std::format(
@@ -1372,6 +1372,9 @@ class MirDumper {
       Line(
           std::format(
               "SuppliedPositions: Local[{}]", code.supplied_positions->value));
+    }
+    if (code.never_inline) {
+      Line("NeverInline");
     }
   }
 

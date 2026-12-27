@@ -17,7 +17,6 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
-#include "lyra/lowering/hir_to_mir/container_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/object_change.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
@@ -80,61 +79,22 @@ auto LentSteps(const AccessPath& path) -> std::vector<LendableStep> {
   return steps;
 }
 
-// How an element is reached: the entry that answers a reference to it, handed
-// `coordinate` -- a position, or an associative array's index -- and whether
-// the reference may write it. Reading and writing are two entries, since
-// reading a position that names no element answers the element default and
-// creates nothing while writing one creates or discards it (LRM 7.4.5, 7.8.6,
-// 7.8.7), as rustc's `*Index::index(&a, i)` and `*IndexMut::index_mut(&mut a,
-// i)` are two calls.
-struct ElementAccess {
-  support::BuiltinFn entry{};
-  mir::ExprId coordinate;
-  support::Mutability mutability{};
-};
-
 // A read of `element`.
-auto ElementRead(const StepToElement& element) -> ElementAccess {
-  return ElementAccess{
+auto ElementRead(const StepToElement& element) -> mir::ElementAccess {
+  return mir::ElementAccess{
       .entry = support::BuiltinFn::kElement,
       .coordinate = element.position,
       .mutability = support::Mutability::kReadOnly};
 }
 
-// What `access` answers on `receiver`, whose dereference is the element of type
-// `type`: where `receiver`'s type has an operation for it -- a run-time-sized
-// array's own body answering where the element lies, as rustc's `Index::index`
-// on a library container is a call of the container's method -- the call of it,
-// and otherwise the reference the entry answers, the element being a part of
-// the type's layout.
-auto ElementAnswer(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    const ElementAccess& access, mir::ExprId receiver, mir::TypeId type)
-    -> mir::Expr {
-  const mir::TypeId owner = block.Get(receiver).type;
-  const support::BuiltinFn answers = mir::EntryOver(unit, access.entry, owner);
-  if (!mir::OperationDeclarationOf(
-           unit, mir::TypeOperationTarget{.type = owner, .answers = answers})
-           .has_value()) {
-    return mir::MakeCallExpr(
-        mir::Direct{.target = answers, .receiver = receiver},
-        {access.coordinate},
-        unit.types.Intern(
-            mir::Type{mir::ReferenceType{
-                .referent = type, .mutability = access.mutability}}));
-  }
-  return *ContainerOperationCall(
-      unit, block, answers, receiver, {access.coordinate},
-      mir::BorrowedPointerTo(unit.types, type, access.mutability));
-}
-
 // The element of type `type` that `access` reaches in `receiver`.
 auto ElementPlace(
     const mir::CompilationUnit& unit, mir::Builder block,
-    const ElementAccess& access, mir::ExprId receiver, mir::TypeId type)
+    const mir::ElementAccess& access, mir::ExprId receiver, mir::TypeId type)
     -> mir::Expr {
   return mir::MakeDerefExpr(
-      block.Add(ElementAnswer(unit, block, access, receiver, type)), type);
+      block.Add(mir::MakeElementAccess(unit, block, access, receiver, type)),
+      type);
 }
 
 // The part `step` reaches in the place `receiver`, as the place a write lands
@@ -147,7 +107,7 @@ auto PartForWrite(
   const auto element = [&](support::BuiltinFn entry, mir::ExprId coordinate) {
     return ElementPlace(
         unit, block,
-        ElementAccess{
+        mir::ElementAccess{
             .entry = entry,
             .coordinate = coordinate,
             .mutability = support::Mutability::kMutable},
@@ -1062,7 +1022,7 @@ auto StepForRead(
           [&](const StepToAssocElement& element) {
             return ElementPlace(
                 unit, block,
-                ElementAccess{
+                mir::ElementAccess{
                     .entry = support::BuiltinFn::kAssocElement,
                     .coordinate = element.key,
                     .mutability = support::Mutability::kReadOnly},
@@ -1114,7 +1074,7 @@ auto ElementReference(
     const mir::CompilationUnit& unit, mir::Builder block,
     const StepToElement& element, mir::TypeId element_type,
     mir::ExprId receiver) -> mir::Expr {
-  return ElementAnswer(
+  return mir::MakeElementAccess(
       unit, block, ElementRead(element), receiver, element_type);
 }
 

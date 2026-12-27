@@ -42,13 +42,18 @@ auto BlockRebuild::Expr(mir::ExprId old) -> mir::ExprId {
   if (carried.has_value()) {
     return *carried;
   }
-  const mir::Expr& expr = from_->exprs.Get(old);
+  const std::optional<mir::ExprId> operand = rules_->stands_for(*from_, old);
+  const mir::ExprId id = operand.has_value() ? Expr(*operand) : Afresh(old);
+  carried_exprs_.at(old.value) = id;
+  return id;
+}
+
+auto BlockRebuild::Afresh(mir::ExprId old) -> mir::ExprId {
   if (const std::optional<mir::ExprId> operand =
           rules_->stands_for(*from_, old)) {
-    const mir::ExprId id = Expr(*operand);
-    carried_exprs_.at(old.value) = id;
-    return id;
+    return Afresh(*operand);
   }
+  const mir::Expr& expr = from_->exprs.Get(old);
   const diag::FailureContext at(expr.span);
   const source::SpanId around = std::exchange(span_, expr.span);
   std::optional<mir::Expr> replaced = rules_->expr(*this, old);
@@ -59,7 +64,6 @@ auto BlockRebuild::Expr(mir::ExprId old) -> mir::ExprId {
   standing.type = rules_->type(standing.type);
   const mir::ExprId id = Add(std::move(standing));
   span_ = around;
-  carried_exprs_.at(old.value) = id;
   return id;
 }
 
@@ -305,7 +309,8 @@ auto RebuildCode(
       .span = code.span,
       .caller_location = code.caller_location,
       .supplied_positions = code.supplied_positions,
-      .can_unwind = code.can_unwind};
+      .can_unwind = code.can_unwind,
+      .never_inline = code.never_inline};
 }
 
 }  // namespace lyra::mir_transform

@@ -23,7 +23,6 @@
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
-#include "lyra/lowering/hir_to_mir/container_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/array_iterator_method.hpp"
@@ -122,13 +121,14 @@ auto LowerAssociativeEdgeQuery(
   const mir::TypeId edge_type = mir::BorrowedPointerTo(
       unit.types, index_type, support::Mutability::kReadOnly);
   const mir::LocalId edge = DeclareLocal(
-      steps.Frame(), body.Add(ContainerOperationCall(
-                                  unit, body,
-                                  b.method == support::BuiltinFn::kAssocMinIndex
-                                      ? support::BuiltinFn::kAssocFirst
-                                      : support::BuiltinFn::kAssocLast,
-                                  array, {}, edge_type)
-                                  .value()));
+      steps.Frame(), body.Add(
+                         mir::ContainerOperationCall(
+                             unit, body,
+                             b.method == support::BuiltinFn::kAssocMinIndex
+                                 ? support::BuiltinFn::kAssocFirst
+                                 : support::BuiltinFn::kAssocLast,
+                             array, {}, edge_type)
+                             .value()));
   const mir::LocalId answer = DeclareLocal(
       steps.Frame(), body.Add(BuildDefaultValueExpr(unit, body, result_type)));
   mir::Block held;
@@ -637,7 +637,7 @@ auto BuildBuiltinMethodCall(
           : result_type;
   // A container's operation is the body its type has for it.
   if (receiver.has_value()) {
-    if (std::optional<mir::Expr> own = ContainerOperationCall(
+    if (std::optional<mir::Expr> own = mir::ContainerOperationCall(
             unit, block, method, *receiver, operands, answered)) {
       return *std::move(own);
     }
@@ -676,10 +676,10 @@ auto BuildAssociativeTraversal(
   const mir::TypeId visited_type = mir::BorrowedPointerTo(
       unit.types, index_type, support::Mutability::kReadOnly);
   const mir::LocalId visited = DeclareLocal(
-      steps.Frame(),
-      body.Add(ContainerOperationCall(
-                   unit, body, method, array, operands, visited_type)
-                   .value()));
+      steps.Frame(), body.Add(
+                         mir::ContainerOperationCall(
+                             unit, body, method, array, operands, visited_type)
+                             .value()));
   const mir::ExprId found = BuildConditionNot(
       unit, body,
       BuildIsNull(unit, body, body.ReadLocal(visited, visited_type)));

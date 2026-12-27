@@ -576,18 +576,6 @@ auto HeldContentsOf(support::DeclaredMemberStorage storage)
       storage);
 }
 
-auto OpenWriteLayoutOf() -> OpenWriteLayout {
-  return OpenWriteLayout{
-      .storage = OpenWrite::StorageOffset(),
-      .consulting = OpenWrite::ConsultingOffset()};
-}
-
-auto DesignationLayoutOf() -> DesignationLayout {
-  return DesignationLayout{
-      .write = offsetof(ErasedDesignation, write),
-      .at = offsetof(ErasedDesignation, at)};
-}
-
 // Every variable's storage begins with one part, the same whatever the value,
 // so where the word lies is read off any of them.
 auto CellObserversOffset() -> std::uint64_t {
@@ -598,6 +586,10 @@ auto CellObserversOffset() -> std::uint64_t {
              std::bit_cast<std::uintptr_t>(&watched) -
              std::bit_cast<std::uintptr_t>(&cell)} +
          Observable::ObserversOffset();
+}
+
+auto DesignatedAddressOffset() -> std::uint64_t {
+  return offsetof(ErasedDesignation, at);
 }
 
 auto LibraryPartLayoutOf(support::LibraryDecl decl) -> ObjectLayout {

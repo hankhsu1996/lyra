@@ -41,6 +41,11 @@ auto BindsReference(const TypePool& types, const CallExpr& call, TypeId type)
 // them is followed to the storage the write lands in.
 auto SelectedFrom(const Block& block, ExprId target) -> std::optional<ExprId>;
 
+// The tag a tagged union has to hold as `expr` runs (LRM 11.9), where `expr`
+// reaches a member the source selects in one: a field step, a run of bits, or a
+// write in progress's designation of a member. Nothing for any other node.
+auto RequiredTagOf(const Expr& expr) -> std::optional<TagRequirement>;
+
 // What a place names, as its nodes say (LRM 7.3.2, 13.5.2). Ordinary storage
 // has an address of its own. A member of a tagged union, and anything reached
 // under one, has none of its own, and neither has a run of bits of a packed

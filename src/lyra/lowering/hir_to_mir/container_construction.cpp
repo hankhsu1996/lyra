@@ -8,7 +8,6 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
-#include "lyra/lowering/hir_to_mir/container_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/mir/builder.hpp"
@@ -17,6 +16,7 @@
 #include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/mir/type_interface.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
 
@@ -169,7 +169,7 @@ auto BuildAssociativeConstruction(
     const mir::ExprId index_at =
         EvaluatedOnce(frame, AtType(unit, block, key_id, key_type));
     const mir::ExprId element = block.Add(
-        ContainerOperationCall(
+        mir::ContainerOperationCall(
             unit, block, support::BuiltinFn::kAssocElementMut,
             block.LocalPlace(made, assoc_type), {index_at}, element_pointer)
             .value());
@@ -185,7 +185,7 @@ auto BuildAssociativeConstruction(
     block.AppendStmt(
         mir::ExprStmt{
             .expr = block.Add(
-                ContainerOperationCall(
+                mir::ContainerOperationCall(
                     unit, block, support::BuiltinFn::kAssocSetStatedDefault,
                     block.LocalPlace(made, assoc_type),
                     {ConvertToType(unit, block, *stated_default, element_type)},

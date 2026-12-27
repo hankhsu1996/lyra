@@ -40,6 +40,25 @@ auto SelectedFrom(const Block& block, ExprId target) -> std::optional<ExprId> {
   return CalleeReceiver(part->callee);
 }
 
+auto RequiredTagOf(const Expr& expr) -> std::optional<TagRequirement> {
+  if (const auto* bits = std::get_if<SliceExpr>(&expr.data)) {
+    return bits->required_tag;
+  }
+  const TagCheckedMemberTarget* member = nullptr;
+  if (const auto* field = std::get_if<FieldAccessExpr>(&expr.data)) {
+    member = std::get_if<TagCheckedMemberTarget>(&field->field);
+  } else if (const auto* call = std::get_if<CallExpr>(&expr.data)) {
+    const auto* direct = std::get_if<Direct>(&call->callee);
+    if (direct != nullptr && direct->part.has_value()) {
+      member = std::get_if<TagCheckedMemberTarget>(&*direct->part);
+    }
+  }
+  if (member == nullptr) {
+    return std::nullopt;
+  }
+  return TagInDiscriminant{.member = member->position};
+}
+
 auto AnswersReferenceIntoReceiver(const CallExpr& call) -> bool {
   const std::optional<support::BuiltinFn> fn = DirectBuiltinFn(call);
   if (!fn.has_value()) {

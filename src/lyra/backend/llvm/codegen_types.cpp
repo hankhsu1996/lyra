@@ -1,6 +1,7 @@
 #include "lyra/backend/llvm/codegen_types.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <optional>
 #include <ranges>
@@ -10,7 +11,11 @@
 #include <vector>
 
 #include <llvm/IR/Attributes.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/LLVMContext.h>
+#include <llvm/Support/Alignment.h>
+#include <llvm/Support/Casting.h>
 
 #include "lyra/backend/llvm/codegen_module.hpp"
 #include "lyra/backend/llvm/constant_record.hpp"
@@ -132,6 +137,99 @@ auto CodeGenTypes::Map(lir::TypeId id) -> llvm::Type* {
   return mapped;
 }
 
+auto CodeGenTypes::ImmediateType(lir::TypeId type) const -> llvm::Type* {
+  const std::optional<lir::Holding> held = unit_->types.Get(type).HeldAs();
+  const auto* scalar =
+      held.has_value() ? std::get_if<value::Scalar>(&*held) : nullptr;
+  if (scalar == nullptr) {
+    throw InternalError(
+        "llvm codegen: a value that is no scalar is asked for as an immediate "
+        "-- please report this as a bug");
+  }
+  return std::visit(
+      Overloaded{
+          [&](const value::IntegralScalar& integral) -> llvm::Type* {
+            llvm::Type* const plane = llvm::IntegerType::get(
+                *ctx_, static_cast<unsigned>(
+                           8 * value::PlaneBytesFor(integral.width)));
+            switch (integral.states) {
+              case value::StateDomain::kTwoState:
+                return plane;
+              case value::StateDomain::kFourState:
+                return llvm::StructType::get(*ctx_, {plane, plane});
+            }
+            throw InternalError("llvm codegen: unknown state domain");
+          },
+          [&](const value::RealScalar& real) -> llvm::Type* {
+            switch (real.width) {
+              case support::FloatWidth::k32:
+                return llvm::Type::getFloatTy(*ctx_);
+              case support::FloatWidth::k64:
+                return llvm::Type::getDoubleTy(*ctx_);
+            }
+            throw InternalError("llvm codegen: unknown FloatWidth");
+          },
+          [&](const value::UnmanagedRefScalar&) -> llvm::Type* {
+            return ptr_ty_;
+          }},
+      *scalar);
+}
+
+namespace {
+
+// Where plane `plane` of the pair `pair` lies, the pair lying at `at`: its two
+// registers are of one type and lie side by side.
+auto PlaneAt(
+    llvm::IRBuilderBase& builder, llvm::StructType* pair, unsigned plane,
+    llvm::Value* at) -> llvm::Value* {
+  const unsigned bytes = pair->getElementType(plane)->getIntegerBitWidth() / 8;
+  return plane == 0
+             ? at
+             : builder.CreateConstInBoundsGEP1_64(
+                   builder.getInt8Ty(), at, std::uint64_t{plane} * bytes);
+}
+
+}  // namespace
+
+// A pair is read and written a register at a time, as rustc reads a
+// `ScalarPair`, since LLVM keeps a structure loaded whole from being split.
+auto CodeGenTypes::LoadImmediate(
+    llvm::IRBuilderBase& builder, lir::TypeId type, llvm::Value* at)
+    -> llvm::Value* {
+  llvm::Type* const immediate = ImmediateType(type);
+  const llvm::Align align(LayoutOf(type).layout.align);
+  auto* const pair = llvm::dyn_cast<llvm::StructType>(immediate);
+  if (pair == nullptr) {
+    return builder.CreateAlignedLoad(immediate, at, align);
+  }
+  llvm::Value* loaded = llvm::PoisonValue::get(pair);
+  for (unsigned plane = 0; plane < pair->getNumElements(); ++plane) {
+    loaded = builder.CreateInsertValue(
+        loaded,
+        builder.CreateAlignedLoad(
+            pair->getElementType(plane), PlaneAt(builder, pair, plane, at),
+            align),
+        {plane});
+  }
+  return loaded;
+}
+
+void CodeGenTypes::StoreImmediate(
+    llvm::IRBuilderBase& builder, lir::TypeId type, llvm::Value* immediate,
+    llvm::Value* at) {
+  const llvm::Align align(LayoutOf(type).layout.align);
+  auto* const pair = llvm::dyn_cast<llvm::StructType>(immediate->getType());
+  if (pair == nullptr) {
+    builder.CreateAlignedStore(immediate, at, align);
+    return;
+  }
+  for (unsigned plane = 0; plane < pair->getNumElements(); ++plane) {
+    builder.CreateAlignedStore(
+        builder.CreateExtractValue(immediate, {plane}),
+        PlaneAt(builder, pair, plane, at), align);
+  }
+}
+
 auto CodeGenTypes::ExtensionOf(lir::TypeId type) const -> ArgExtension {
   const auto* integer = unit_->types.Get(type).As<lir::MachineIntType>();
   if (integer == nullptr) {
@@ -218,7 +316,7 @@ auto CodeGenTypes::ParamsOf(const LlvmFnAbi& abi) const
         params);
     std::visit(
         Overloaded{
-            [](const PassDirect&) {},
+            [](const PassDirect&) {}, [](const PassImmediate&) {},
             [&](const PassWithExtent&) {
               params.push_back(count);
               params.push_back(flag);
@@ -239,7 +337,7 @@ auto CodeGenTypes::ParamsOf(const LlvmFnAbi& abi) const
   // Storage the caller gives for the answer is handed last.
   std::visit(
       Overloaded{
-          [](const ReturnDirect&) {},
+          [](const ReturnDirect&) {}, [](const ReturnImmediate&) {},
           [&](const ReturnIndirect&) { params.push_back(address); }},
       abi.ret);
   return params;
@@ -254,6 +352,9 @@ auto CodeGenTypes::GetFunctionType(const LlvmFnAbi& abi)
   llvm::Type* const returned = std::visit(
       Overloaded{
           [](const ReturnDirect& direct) { return direct.type; },
+          [&](const ReturnImmediate& immediate) {
+            return ImmediateType(immediate.type);
+          },
           [](const ReturnIndirect& indirect) { return indirect.returned; }},
       abi.ret);
   return llvm::FunctionType::get(returned, params, false);
@@ -268,6 +369,10 @@ auto CodeGenTypes::AttributesOf(const LlvmFnAbi& abi) -> llvm::AttributeList {
       Overloaded{
           [](const ReturnDirect& direct) {
             return ExtensionAttributes(direct.type, direct.extension);
+          },
+          [&](const ReturnImmediate& immediate) {
+            return ExtensionAttributes(
+                ImmediateType(immediate.type), ArgExtension::kZero);
           },
           [](const ReturnIndirect& indirect) {
             return ExtensionAttributes(indirect.returned, ArgExtension::kZero);

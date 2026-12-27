@@ -763,6 +763,13 @@ class Var final : public Cell<ValueStorageCore<T>> {
   // changed. The write is non-copyable and non-movable, so keeping it past the
   // statement is rejected at compile time.
   auto Mutate() -> ScopedMutation<VariableRef<T>>;
+
+  // Where the value lies, for a write that then has nothing to do but store,
+  // or null where the variable is told of its writes or an override holds
+  // them.
+  [[nodiscard]] auto UnwatchedContents() noexcept -> T* {
+    return this->Quiet() ? &this->Held().Storage() : nullptr;
+  }
 };
 
 // A variable whose value lies after it, held as `HeldAs` holds it -- the
@@ -1076,6 +1083,13 @@ struct ErasedReference {
               return net.holding->reports_to->Quiet();
             }},
         holder);
+  }
+
+  // Where the storage lies, for a write that then has nothing to do but store,
+  // or null where the write has more to do.
+  [[nodiscard, gnu::always_inline]] auto UnwatchedContents() const noexcept
+      -> void* {
+    return Quiet() ? storage : nullptr;
   }
 
   // Begins a write of part of what the reference names, as what holds the
@@ -1559,6 +1573,11 @@ class VariableRef {
   }
   [[nodiscard, gnu::always_inline]] auto BeginPartialWrite() const -> bool {
     return erased_.BeginPartialWrite();
+  }
+  // Where the value lies, for a write that then has nothing to do but store,
+  // or null where the write goes through what holds the storage.
+  [[nodiscard]] auto UnwatchedContents() const noexcept -> T* {
+    return static_cast<T*>(erased_.UnwatchedContents());
   }
   [[nodiscard]] auto Destination() const -> WriteDestination {
     return DestinationThrough<T>(erased_, OriginalOf(Storage()));

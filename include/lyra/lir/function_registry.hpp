@@ -25,6 +25,8 @@ struct FunctionDecl {
   support::Linkage linkage = support::Linkage::kExternal;
   // Whether a call of it can be unwound out of.
   bool can_unwind = true;
+  // Whether every call of it stays a call.
+  bool never_inline = false;
 };
 
 // The functions of a unit, each declared and defined later by its body, as an

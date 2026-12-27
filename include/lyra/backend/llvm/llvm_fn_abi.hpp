@@ -29,7 +29,8 @@ struct LlvmArgAbi {
 };
 
 // How a callee's answer comes back, the role clang gives the `ABIArgInfo` of a
-// function's return: as the machine value it is, or built in storage the
+// function's return: as the machine value it is; as an immediate in registers,
+// which the caller puts where the value is to lie; or built in storage the
 // caller gives, which the callee is handed last. A callee building its answer
 // there returns a machine value too: the address of that storage, or a count
 // where the entry answers one beside the value it lays out.
@@ -37,10 +38,13 @@ struct ReturnDirect {
   llvm::Type* type;
   ArgExtension extension = ArgExtension::kZero;
 };
+struct ReturnImmediate {
+  lir::TypeId type;
+};
 struct ReturnIndirect {
   llvm::Type* returned;
 };
-using ReturnInfo = std::variant<ReturnDirect, ReturnIndirect>;
+using ReturnInfo = std::variant<ReturnDirect, ReturnImmediate, ReturnIndirect>;
 
 // How one call crosses to its callee at machine types, the role of clang's
 // `CGFunctionInfo`: an `FnAbi` with the machine type of each argument and how
@@ -81,17 +85,19 @@ class CallArranger {
   // An argument that is a value of `type`, handed over with nothing beside it.
   [[nodiscard]] static auto DirectValue(CodeGenTypes& types, lir::TypeId type)
       -> LlvmArgAbi;
-  // How a callee making a value of `type` hands it back, the one return
-  // arrangement its declaration, its body and every call of it read, as
-  // clang's `CGFunctionInfo` is: built in storage the caller gives where the
-  // value lies in storage, and as the machine value it is otherwise.
-  [[nodiscard]] static auto ReturnOfValue(
+  // How a body of the program making a value of `type` hands it back, the one
+  // return arrangement its declaration, its body and every call of it read, as
+  // clang's `CGFunctionInfo` is: an immediate in registers, any other value
+  // lying in storage built in storage the caller gives, and a machine value as
+  // the value it is.
+  [[nodiscard]] static auto ReturnOfBody(
       CodeGenModule& module, lir::TypeId type) -> ReturnInfo;
 
  private:
-  // How the answer of `call`, a value of `result_type`, comes back: built in
-  // storage the caller gives where the call makes a value its caller owns,
-  // and as the machine value it is otherwise.
+  // How the answer of `call`, a value of `result_type`, comes back: as a body
+  // of the program hands one back where the call enters one, and from anything
+  // else built in storage the caller gives where the call makes a value its
+  // caller owns, and as the machine value it is otherwise.
   [[nodiscard]] auto ReturnOf(
       const lir::CallInstr& call, lir::TypeId result_type) const -> ReturnInfo;
   CodeGenModule* module_;

@@ -135,6 +135,12 @@ class CodeGenModule {
   // call carries and declared where it is first asked for. Identity is the
   // function's own, never a reconstructed symbol name.
   auto UnitFunction(lir::FunctionId function) -> llvm::Function*;
+  // The function the library enters `function` by, which takes every value
+  // where it lies and builds its answer in storage it is handed last: a table
+  // the library reads states one signature for every type of value, so nothing
+  // in it follows how wide one is. It is `function` itself where no immediate
+  // crosses, and a body of this module's alone around it otherwise.
+  auto UnitFunctionByAddress(lir::FunctionId function) -> llvm::Function*;
 
   // Data the library defines and generated code names by address, linked
   // under `symbol`.
@@ -356,6 +362,8 @@ class CodeGenModule {
   // module declares a function of its own and one another module emits.
   auto ArrangeFunction(std::span<const lir::TypeId> params, lir::TypeId result)
       -> LlvmFnAbi;
+  // The same of the unit's function `id`.
+  auto ArrangeUnitFunction(lir::FunctionId id) -> LlvmFnAbi;
   // The function another module emits under `symbol`, declared at
   // `prototype`, the type that module published it with.
   auto ExternalFunction(const std::string& symbol, lir::TypeId prototype)
@@ -442,6 +450,8 @@ class CodeGenModule {
   // The LLVM function of each of the unit's, by its identity, and none for one
   // nothing has referred to yet.
   std::vector<llvm::Function*> functions_;
+  // The function the library enters each of them by, where one was asked for.
+  std::unordered_map<lir::FunctionId, llvm::Function*> by_address_;
   // The functions of this module's alone, by the name each is linked under,
   // that nothing has referred to yet, as clang's `DeferredDecls`.
   std::unordered_map<std::string_view, lir::FunctionId> deferred_functions_;

@@ -276,6 +276,7 @@ auto UnitLowerer::TakeRoutesForFrame(ScopeFrameId owner_frame)
     -> hir::ScopeRoutes {
   scopes_under_construction_.erase(owner_frame);
   clocking_events_by_frame_.erase(owner_frame);
+  loop_selects_by_frame_.erase(owner_frame);
   const auto it = routes_by_frame_.find(owner_frame);
   if (it == routes_by_frame_.end()) {
     return {};
@@ -303,38 +304,70 @@ auto UnitLowerer::RouteHolderOf(const WalkFrame& frame) const
   return it->second;
 }
 
+auto UnitLowerer::LoopSelect(
+    const WalkFrame& frame, const slang::ast::Expression& select)
+    -> diag::Result<hir::ExprId> {
+  LoopBlockSelects& selects = loop_selects_by_frame_[frame.Current()];
+  const std::size_t hash = HashOfExpression(select);
+  const auto [first, last] = selects.written.equal_range(hash);
+  for (const auto& [of_select, known] : std::ranges::subrange(first, last)) {
+    if (IsSameExpression(
+            known.select, known.within, &select, frame.expansion_stack)) {
+      return known.lowered;
+    }
+  }
+  const ScopeUnderConstruction& holder = RouteHolderOf(frame);
+  WalkFrame in_holder = frame;
+  in_holder.current_exprs = &holder.scope->exprs;
+  auto expr = holder.lowerer->LowerExpr(select, in_holder);
+  if (!expr) return std::unexpected(std::move(expr.error()));
+  const hir::ExprId lowered = holder.scope->exprs.Add(*std::move(expr));
+  selects.written.emplace(
+      hash,
+      LoopBlockSelects::Written{
+          .select = &select,
+          .within =
+              {frame.expansion_stack.begin(), frame.expansion_stack.end()},
+          .lowered = lowered});
+  return lowered;
+}
+
 auto UnitLowerer::LoopSelects(
-    const WalkFrame& frame, std::span<const WrittenStep> written) const
+    const WalkFrame& frame, std::span<const WrittenStep> written)
     -> diag::Result<LoopSelectOf> {
   // Each loop's block a route passes is the one its select picks in the
   // object the route is walked from, so the select goes where the route is
   // held, beside it, lowered by the scope holding it as it is read from
   // `frame`, outside every sequence and property entered after the name was
   // written.
-  const ScopeUnderConstruction& holder = RouteHolderOf(frame);
   std::vector<std::pair<const slang::ast::Symbol*, hir::ExprId>> lowered;
   for (const auto& [element, expansions_around] : written) {
     const slang::ast::Expression* select = LoopBlockSelectOf(element);
     if (select == nullptr) continue;
-    WalkFrame in_holder = frame;
-    in_holder.current_exprs = &holder.scope->exprs;
-    in_holder.expansion_stack.resize(expansions_around);
-    auto expr = holder.lowerer->LowerExpr(*select, in_holder);
-    if (!expr) return std::unexpected(std::move(expr.error()));
-    lowered.emplace_back(
-        element.symbol, holder.scope->exprs.Add(*std::move(expr)));
+    WalkFrame at_name = frame;
+    at_name.expansion_stack.resize(expansions_around);
+    auto stated = LoopSelect(at_name, *select);
+    if (!stated) return std::unexpected(std::move(stated.error()));
+    lowered.emplace_back(element.symbol, *stated);
   }
   return LoopSelectOf{
-      [lowered = std::move(lowered), exprs = &holder.scope->exprs,
+      [lowered = std::move(lowered),
+       indices = &loop_selects_by_frame_[frame.Current()].indices,
+       exprs = &RouteHolderOf(frame).scope->exprs,
        int_type = unit_.builtins.int_type](
           const slang::ast::GenerateBlockSymbol& block) -> hir::ExprId {
         for (const auto& [picked, position] : lowered) {
           if (picked == &block) return position;
         }
+        const std::int64_t index = LoopIndexOf(block);
+        if (const auto known = indices->find(index); known != indices->end()) {
+          return known->second;
+        }
         // No source text writes this select, so it has no span.
-        return exprs->Add(
-            hir::MakeIntLiteral(
-                LoopIndexOf(block), int_type, source::SpanId{}));
+        const hir::ExprId stated =
+            exprs->Add(hir::MakeIntLiteral(index, int_type, source::SpanId{}));
+        indices->emplace(index, stated);
+        return stated;
       }};
 }
 
@@ -1894,10 +1927,16 @@ auto UnitLowerer::WholeMembersAlong(
 auto UnitLowerer::PublishedClockingEntries(
     const WalkFrame& frame, const ClockOfAnotherInstance& clock,
     source::Span span) -> diag::Result<std::vector<hir::EventEntry>> {
+  const slang::ast::Scope* declared_in = clock.block->getParentScope();
+  if (declared_in == nullptr) {
+    throw InternalError(
+        "UnitLowerer::PublishedClockingEntries: a clocking block stands in no "
+        "scope");
+  }
   // The instance declaring the block is reached the way a name in a body the
   // block declares reaches it (LRM 16.8).
-  auto walked = RouteToScope(
-      frame, *clock.block->getParentScope(), StartOf(frame, *clock.block, {}));
+  auto walked =
+      RouteToScope(frame, *declared_in, StartOf(frame, *clock.block, {}));
   if (!walked) return std::unexpected(std::move(walked.error()));
   std::optional<ScopeRoute> reached = *std::move(walked);
   const auto* on = reached.has_value()

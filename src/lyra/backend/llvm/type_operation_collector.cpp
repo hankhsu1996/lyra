@@ -255,22 +255,7 @@ void TypeOperationCollector::VisitCall(
           [&](const OrdinaryCall&) {
             VisitAbi(lowering.FnAbiOf(call, result_type));
           },
-          // A step of a write is made by the library where the write has
-          // something to consult.
-          [&](const WriteOpened&) {
-            VisitAbi(lowering.FnAbiOf(call, result_type));
-          },
-          [&](const WriteOfPart& written) {
-            VisitAbi(lowering.FnAbiOf(call, result_type));
-            if (const auto* element =
-                    std::get_if<WriteOfElement>(&written.part)) {
-              VisitAbi(element->step.no_element.abi);
-            }
-          },
-          [&](const WriteLanded&) {
-            VisitAbi(lowering.FnAbiOf(call, result_type));
-          },
-          [](const WriteOfWhole&) {}, [](const ForwardedOperand&) {},
+          [](const ForwardedOperand&) {}, [](const ContentsWhereUnwatched&) {},
           [](const GenerationElementAddress&) {}, [](const NoElementAnswer&) {},
           // The record a core is told is of its element type, which states
           // what an element of that type is made with.

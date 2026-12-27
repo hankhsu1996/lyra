@@ -15,6 +15,7 @@
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/language_trait.hpp"
 #include "lyra/support/library_trait.hpp"
+#include "lyra/support/mutability.hpp"
 #include "lyra/support/value_operation.hpp"
 
 namespace lyra::mir {
@@ -111,6 +112,42 @@ struct PassedOperands {
     const CompilationUnit& unit, Builder block, const CallableCode& declared,
     std::optional<ExprId> receiver, std::vector<ExprId> operands)
     -> PassedOperands;
+
+// The call of `method` on `receiver` as the container's own operation, where
+// MIR declares the method an operation of the receiver's type, an array of
+// any kind: the body is handed the receiver and each operand by reference, the
+// receiver one it may write through where the method changes it, among them
+// where an element of a run-time-sized array lies, to read it or to write it.
+// A method taken at a type -- an LRM 7.12 method's form with a `with` clause,
+// at the clause's closure -- names it in `type_arguments`. Nothing for a
+// receiver whose type declares no such operation.
+[[nodiscard]] auto ContainerOperationCall(
+    const CompilationUnit& unit, Builder block, support::ValueOperation method,
+    ExprId receiver, const std::vector<ExprId>& operands, TypeId result_type,
+    const std::vector<TypeId>& type_arguments = {}) -> std::optional<Expr>;
+
+// How an element is reached: the entry that answers a reference to it, handed
+// `coordinate` -- a position, or an associative array's index -- and whether
+// the reference may write it. Reading and writing are two entries, since
+// reading a position that names no element answers the element default and
+// creates nothing while writing one creates or discards it (LRM 7.4.5, 7.8.6,
+// 7.8.7), as rustc's `*Index::index(&a, i)` and `*IndexMut::index_mut(&mut a,
+// i)` are two calls.
+struct ElementAccess {
+  support::BuiltinFn entry{};
+  ExprId coordinate;
+  support::Mutability mutability{};
+};
+
+// What `access` answers on the array `receiver`, whose dereference is the
+// element of type `element`: where the array's type has an operation for it --
+// a run-time-sized array's own body answering where the element lies, as
+// rustc's `Index::index` on a library container is a call of the container's
+// method -- the call of it, and otherwise the reference the entry answers, the
+// element being a part of the type's layout.
+[[nodiscard]] auto MakeElementAccess(
+    const CompilationUnit& unit, Builder block, const ElementAccess& access,
+    ExprId receiver, TypeId element) -> Expr;
 
 // The operation of `type`'s interface a call naming the library entry `entry`
 // asks: the type's own method or the item of a language trait it implements of

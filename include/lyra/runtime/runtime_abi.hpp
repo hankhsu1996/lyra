@@ -1523,6 +1523,11 @@ void lyra_rt_bind_reference(void* member, const void* bound);
 // States that a continuous assignment drives the storage `reference` names
 // (LRM 10.3).
 void lyra_rt_drives_continuously(const void* reference);
+
+// Where the storage `reference` names lies, for a write that then only stores
+// there, or null where whatever holds the storage has to hear of the write.
+auto lyra_rt_unwatched_contents(const void* reference) noexcept -> void*;
+
 auto lyra_rt_string_cell_refer(void* cell, void* out) -> void*;
 auto lyra_rt_real_cell_refer(void* cell, void* out) -> void*;
 auto lyra_rt_shortreal_cell_refer(void* cell, void* out) -> void*;

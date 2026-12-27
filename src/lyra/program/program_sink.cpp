@@ -758,6 +758,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_bind_alias", &lyra_rt_bind_alias);
   add("lyra_rt_bind_reference", &lyra_rt_bind_reference);
   add("lyra_rt_drives_continuously", &lyra_rt_drives_continuously);
+  add("lyra_rt_unwatched_contents", &lyra_rt_unwatched_contents);
   add("lyra_rt_string_cell_refer", &lyra_rt_string_cell_refer);
   add("lyra_rt_real_cell_refer", &lyra_rt_real_cell_refer);
   add("lyra_rt_shortreal_cell_refer", &lyra_rt_shortreal_cell_refer);
@@ -2392,20 +2393,22 @@ void BindIntegralLayoutEntries(const auto& add) {
 // listed, and under what name, is written out by hand.
 auto PublishedEntries()
     -> const std::map<std::string, support::MachineSignature>& {
-  static const std::map<std::string, support::MachineSignature> published = [] {
-    std::map<std::string, support::MachineSignature> listed;
-    auto add = [&](std::string_view name, auto* fn) {
-      listed.emplace(name, support::MachineSignatureOf<decltype(fn)>::Get());
-    };
-    BindEngineEntries(add);
-    BindValueEntries(add);
-    BindWriteEntries(add);
-    BindMemberOperationEntries(add);
-    BindStorageEntries(add);
-    BindIntegralLayoutEntries(add);
-    return listed;
-  }();
-  return published;
+  static const std::map<std::string, support::MachineSignature> kPublished =
+      [] {
+        std::map<std::string, support::MachineSignature> listed;
+        auto add = [&](std::string_view name, auto* fn) {
+          listed.emplace(
+              name, support::MachineSignatureOf<decltype(fn)>::Get());
+        };
+        BindEngineEntries(add);
+        BindValueEntries(add);
+        BindWriteEntries(add);
+        BindMemberOperationEntries(add);
+        BindStorageEntries(add);
+        BindIntegralLayoutEntries(add);
+        return listed;
+      }();
+  return kPublished;
 }
 
 // The runtime entries a generated module calls that the library does not

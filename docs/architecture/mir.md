@@ -1044,14 +1044,29 @@ discipline in general).
   pass, a number of passes fixed before the program runs, moves the run ahead of it as one
   assignment of a select as wide as the loop makes passes, where one question asked where the loop
   starts says no position wraps and no part reads what an earlier part wrote, and otherwise runs as
-  written, as LLVM's vectorizer asks its runtime checks once ahead of a loop. And a process body
-  that stops only at the head of its loop -- a continuous assignment, an `always_comb`, an
-  `always_ff` (LRM 4.9.1, 9.2.2, 10.3) -- becomes two plain bodies the run calls, a setup and a
-  pass, and one that never stops becomes a setup alone, each handed over as a reaction
-  ([scheduling.md](scheduling.md)), which keeps one kind of process in every layer above and asks
-  nothing of the language: that a process is a coroutine is this compiler's representation. A
-  rewrite that changes a body's signature applies only to a body nothing outside the unit names, as
-  LLVM rewrites a signature only under local linkage.
+  written, as LLVM's vectorizer asks its runtime checks once ahead of a loop. A write into part of
+  what a variable holds becomes one call of a function the unit declares once for every write of the
+  same shape, so what such a write costs its body follows what the statement names and not what a
+  write does for whoever watches the variable, and a long body compiles in time its statements set.
+  What the source evaluates before the write is opened -- each index, the value -- stays where it
+  was and is handed over; everything from the position an index names to the write's end is the
+  function's. An index is handed over as the source gives it, since a body that also held the wider
+  position made from it would hold each index at two widths, and LLVM's code generation then
+  searches the whole body once for each write in it. The function asks once whether anything watches
+  the variable, writes the part where it lies when nothing does, as Rust's `Rc::get_mut` hands out
+  plain access where nobody else shares the value, and otherwise calls a second function that opens
+  the write and tells it each step. That second one is stated never to be inlined, as rustc keeps
+  the rare path of `Vec::reserve` in a function of its own, since a target folding it back would
+  give each body again what the first took out. One function that opens the write is all there is
+  for what answers no such question, a net's driver or an object, and for a write that keeps a
+  tagged union's member while its value is worked out, which lies at no address of its own that
+  could be kept instead. And a process body that stops only at the head of its loop -- a continuous
+  assignment, an `always_comb`, an `always_ff` (LRM 4.9.1, 9.2.2, 10.3) -- becomes two plain bodies
+  the run calls, a setup and a pass, and one that never stops becomes a setup alone, each handed
+  over as a reaction ([scheduling.md](scheduling.md)), which keeps one kind of process in every
+  layer above and asks nothing of the language: that a process is a coroutine is this compiler's
+  representation. A rewrite that changes a body's signature applies only to a body nothing outside
+  the unit names, as LLVM rewrites a signature only under local linkage.
 - The verification asks of a unit what its phase requires; it is verified once, as it leaves the
   rewrites, since that is the form every consumer reads, or, where a build asks, as lowered, on
   reaching each phase and after each optional rewrite; a dump, which a person reads rather than a
@@ -1529,13 +1544,13 @@ reference -- is entered on that value, which is the object the function belongs 
 
 ### Current implementation
 
-Current implementation: the rewrites are named `InstSimplify` and `LoopIdiomRecognize` (optional, on
-the built unit), the conversion into the legalized phase `ExpandWideIntegrals`,
-`ElaborateHandleDerefs`, `StateCallerLocations`, `OrderEvaluation` and `BoundFrames`, and
-`SplitReactions` (optional, on the legalized unit). `--mir-enable-passes=-<name>` skips an optional
-one, `--mir-enable-passes=none` every one, and `--mir-verify-each` asks for every check, LIR's
-included, each rewrite being a span of `--time-trace`. The runtime library's entries are the closed
-enumeration `support::BuiltinFn`, each with one row of `support::RuntimeEntry`.
+Current implementation: the rewrites are named `InstSimplify`, `LoopIdiomRecognize` and
+`OutlineWrites` (optional, on the built unit), the conversion into the legalized phase
+`ExpandWideIntegrals`, `ElaborateHandleDerefs`, `StateCallerLocations`, `OrderEvaluation` and
+`BoundFrames`, and `SplitReactions` (optional, on the legalized unit). `--mir-enable-passes=-<name>`
+skips an optional one, `--mir-enable-passes=none` every one, and `--mir-verify-each` asks for every
+check, LIR's included, each rewrite being a span of `--time-trace`. The runtime library's entries
+are the closed enumeration `support::BuiltinFn`, each with one row of `support::RuntimeEntry`.
 `tools/policy/check_architecture.py` holds part of invariant 19: A013 that some `switch` names an
 enumeration's alternatives, A020 against a `default:` arm, A021 against a visit arm naming no
 alternative, and A016 both consumers to every node alternative. No rule finds a consumer comparing
