@@ -368,35 +368,52 @@ held by `growth_tests` along the `cpp` path.
 
 The corpus states the standard a clause at a time, and each case is one small unit. What stops a
 design someone wants to simulate is a hierarchy, a size, or a way of writing that no case thinks to
-write, so `external_design_tests` builds and runs the designs of Verilator's benchmark suite. Each
-case is a configuration of a design built once and a test run on it, so one costs minutes and
+write. So `external_design_tests` asks whether a design that works for its authors works when
+somebody brings it to Lyra, of the designs of Verilator's benchmark suite and those of the suites
+described further down. A design is therefore built from the text its authors give a simulator that
+follows the standard, and everything Lyra has to be told beyond that is listed, each with its
+reason, because it is what a user would have to find out.
+
+Each case is a configuration of a design built once and a test run on it, so one costs minutes and
 gigabytes, and which cases of each design are run is Lyra's own choice, listed in
-`tests/external_design_cases.yaml`. A case is built on the execution backend, run with the suite's
-arguments, and held to the suite's own check of the run -- the program it names for the output, then
-the cycles of the main clock it states the run takes, within one clock either side. That count is
-what one simulator reached, and where a run ends can move by a clock with an order of processes the
-standard leaves open (IEEE 1800-2023 4.7). A run that ends in a process the counted edge wakes
-counts that edge or not, and a counter waiting on a net's falling edge may or may not take the net's
-first value at time zero for an edge. A difference of more than a clock is other work, which is what
-a comparison of speed has to rule out. A design of the suite that the list names no case of fails
-the run, since it would otherwise be left out of every run with nothing saying so, and so does a
-case the suite does not have, or a design it does not hold.
+`tests/external_designs.yaml`. A case is built on the execution backend, run with the suite's
+arguments, and judged by everything its authors wrote to judge it. The run has to end well and
+report no error: a failed assertion and `$error` leave a run to finish and exit well (IEEE 1800-2023
+16.3, 20.10), so the exit alone would pass a design that found itself wrong. Then it is held to the
+suite's own check -- the program it names for the output, then the cycles of the main clock it
+states the run takes, within one clock either side. `design_run_test`, in the gate, holds the
+harness to that judgement on designs of a few lines. The suite's count is what one simulator
+reached, and where a run ends can move by a clock with an order of processes the standard leaves
+open (IEEE 1800-2023 4.7). A run that ends in a process the counted edge wakes counts that edge or
+not, and a counter waiting on a net's falling edge may or may not take the net's first value at time
+zero for an edge. A difference of more than a clock is other work, which is what a comparison of
+speed has to rule out. A design of the suite that the list names no case of fails the run, since it
+would otherwise be left out of every run with nothing saying so, and so does a case the suite does
+not have, or a design it does not hold.
 
 Nothing of Lyra's is kept in the suite. `MODULE.bazel` names one commit of it, and the test writes
-each design's declaration from the descriptor the suite gives every simulator. Three things are said
-of every design that its descriptor does not say, because they are how the simulator the sources
-were prepared for reads them: the macros that simulator predefines, every file as one compilation
+each design's declaration from the suite's descriptor. That descriptor holds the design as Verilator
+is given it, which differs from what its authors give any other simulator, so
+`tests/external_designs.yaml` states the difference: the macros the authors' own flow defines and
+the descriptor does not, such as one that turns the design's assertions on, and those the descriptor
+defines for Verilator alone. The macros Verilator predefines are not defined, except for a design
+whose authors write no branch for any other simulator. A design whose own sources turn its
+assertions off keeps them off. Two things are said of every design: its files are one compilation
 unit, and, where the sources state one time scale and leave other elements without, that time scale
-for all of them.
+is for all of them.
+
+How fast a design runs beside another simulator is a different question, which needs the same text
+on both sides, so it is asked elsewhere and never of these runs.
 
 Anything applied on top of that commit is a patch `MODULE.bazel` names, which opens with what it
-corrects and why, as LLVM's test suite keeps the changes it makes to the programs it carries. The
-suite's testbenches were run on one simulator, which keeps no unknown value and runs the processes
-one event wakes in one order, so one can ask for what the standard does not grant, and a design
-stopped there is measured on nothing. Such a correction is right for any simulator that follows the
-standard: a fix the design's own authors made later, or one argued from the clause with a case of
-the corpus holding it. It may be offered to the suite as well, and is dropped once the named commit
-contains it.
+changes and why, as LLVM's test suite keeps the changes it makes to the programs it carries. One
+kind puts back a file of the design the suite left out because Verilator does not read it, from the
+revision the suite took the design from. The other is a correction. The suite's testbenches were run
+on one simulator, which keeps no unknown value and runs the processes one event wakes in one order,
+so one can ask for what the standard does not grant, and a design stopped there is measured on
+nothing. Such a correction is right for any simulator that follows the standard: a fix the design's
+own authors made later, or one argued from the clause with a case of the corpus holding it. It may
+be offered to the suite as well, and is dropped once the named commit contains it.
 
 A text the standard does not settle is not corrected, since its author is not wrong either, and
 neither is a forbidden text Lyra runs as an extension when asked
@@ -406,12 +423,12 @@ refuses each unless asked, so the design is built with that option, which is how
 edit the design builds it, and what stands behind the text is still measured. That holds only where
 the text means one thing under every reading the option could give it and the option lets nothing
 else in the design through; where the meaning would depend on the reading, the case stops there. The
-options each design is built with are listed in `tests/external_design_options.yaml`, and one a
+options each design is built with are listed with it in `tests/external_designs.yaml`, and one a
 design no longer needs fails the run until it is taken out. A design written in a dialect of
 execution Lyra offers as a build option
 ([`language_conformance.md`](../architecture/language_conformance.md) consequence 7) is built with
-that option, listed in `tests/external_design_build_options.yaml`; whether it is still needed takes
-a whole build to answer, so no run asks it.
+that option, listed there apart from the front end's; whether it is still needed takes a whole build
+to answer, so no run asks it.
 
 A step that asks for more memory than the smallest machine these run on holds stops the case there,
 as the same design does on every machine. Each build compiles a fixed number of units at once, so
@@ -444,6 +461,11 @@ case takes UVM as a user does, from the port Lyra ships with its C -- a uvm-1.2 
 `uvm = { version = "1.2" }`, a uvm-core one by `uvm = { version = "2020.3.1" }`. The UVM 1.2
 examples and both libraries are fetched at a pinned release, as the benchmark suite is, and of the
 libraries only the files their ports add and the patches they state are kept here.
+
+It holds Ibex too, a RISC-V core its authors develop against several simulators, with the system
+they ship to run a program on it. That system's top makes its own clock and reset, so nothing of
+Lyra's stands around the design. Ibex ships the program as C, so what it compiles to is kept under
+`tests/ibex`, and a run is held to the log the core writes being what that C prints.
 
 Where each case stops is recorded in `tests/paths/llvm.external_designs.yaml`, and a case is held to
 exactly what is listed for it, so the file is the account of what stands between Lyra and each

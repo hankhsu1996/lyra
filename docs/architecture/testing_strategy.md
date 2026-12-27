@@ -132,13 +132,18 @@ today reads against one taken a year ago.
     A record holds only what one tree answers the same on every run. A time or a peak memory is read
     off the machine as much as off the tree, so no body of tests holds one.
 
-18. **What a design written elsewhere checks of itself is evidence, never the oracle.** Its
-    testbench and its check were validated on the simulator its authors ran. A check that passes
-    says a second tool agreed with that one; a check that fails says only that the two differ, and
-    which of them is right is read off the standard, where a case of the corpus states the clause. A
-    testbench that asks for something the standard does not grant is corrected in the suite it came
-    from, and that same correction is applied here until the suite holds it, so the design goes on
-    being measured on the work it was written to do.
+18. **A design written elsewhere is run as its authors run it, and what it checks of itself is
+    evidence, never the oracle.** The question is whether a design that works for its authors works
+    when somebody brings it to Lyra, so it is built from the text they give a simulator that follows
+    the standard, never one prepared for a single tool, and whatever Lyra has to be told beyond that
+    is listed with its reason, since it is a cost to whoever brings the design. Everything the
+    authors wrote to judge a run judges it: how it ends, the errors and failed assertions it
+    reports, its own check. All of that was validated on the simulator its authors ran. A check that
+    passes says a second tool agreed with that one; a check that fails says only that the two
+    differ, and which of them is right is read off the standard, where a case of the corpus states
+    the clause. A testbench that asks for something the standard does not grant is corrected in the
+    suite it came from, and that same correction is applied here until the suite holds it, so the
+    design goes on being measured on the work it was written to do.
 
 19. **Where answers are drawn rather than fixed, a program is held to every answer the standard
     allows and to how often each is due, over classes no person chose.** A case can state one

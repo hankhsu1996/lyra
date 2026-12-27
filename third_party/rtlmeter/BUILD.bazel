@@ -1,5 +1,6 @@
-# Corrections to Verilator's benchmark suite, applied to the commit
-# `MODULE.bazel` names. Each file opens with what it corrects and why, and
-# leaves when the named commit holds it.
+# What is changed of Verilator's benchmark suite, applied to the commit
+# `MODULE.bazel` names: a correction, or a file of a design's put back that the
+# suite left out because Verilator does not read it. Each file opens with what
+# it changes and why, and leaves when the named commit holds it.
 
 exports_files(glob(["*.patch"]))

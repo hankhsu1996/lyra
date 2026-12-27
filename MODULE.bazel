@@ -148,10 +148,11 @@ register_toolchains("@buildbuddy_toolchain//:all")
 # The designs Verilator's benchmark suite builds and runs, each with the tests
 # and the checks its authors gave it. Nothing here is Lyra's: the suite is read
 # at one commit, so that a design that stops doing what it did is a change of
-# Lyra's and not of the suite's, and what is applied on top is only a fix that
-# holds for any simulator following the standard. It is fetched only when a
-# target that reads it is built, and those are named outright and never part of
-# `//...`.
+# Lyra's and not of the suite's. What is applied on top is a fix that holds for
+# any simulator following the standard, or puts back a file of a design's that
+# such a simulator reads and the suite left out, since the suite holds what
+# Verilator reads. It is fetched only when a target that reads it is built, and
+# those are named outright and never part of `//...`.
 git_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:git.bzl", "git_repository")
 
 git_repository(
@@ -168,8 +169,40 @@ filegroup(
 """,
     commit = "3a736040ef076dba9ce3371a36f3d6b82eff36e6",
     patch_strip = 1,
-    patches = ["//third_party/rtlmeter:reset_xiangshan_prefetch_addresses.patch"],
+    patches = [
+        "//third_party/rtlmeter:reset_xiangshan_prefetch_addresses.patch",
+        "//third_party/rtlmeter:restore_caliptra_assertions.patch",
+        "//third_party/rtlmeter:restore_nvdla_assertions.patch",
+        "//third_party/rtlmeter:restore_openpiton_trace_items.patch",
+        "//third_party/rtlmeter:restore_opentitan_assertions.patch",
+    ],
     remote = "https://github.com/verilator/rtlmeter.git",
+)
+
+# Ibex, a RISC-V core, with the system its authors ship to run a program on it,
+# pinned as the benchmark suite is and fetched only by the targets that name
+# it. Its directories hold build files of another Bazel project, which would
+# keep the files beside them out of this one's glob.
+http_archive(
+    name = "ibex",
+    build_file_content = """
+filegroup(
+    name = "sources",
+    srcs = glob([
+        "examples/simple_system/rtl/*.sv",
+        "rtl/*",
+        "shared/rtl/**",
+        "vendor/lowrisc_ip/dv/sv/dv_utils/*",
+        "vendor/lowrisc_ip/ip/prim/rtl/*",
+        "vendor/lowrisc_ip/ip/prim_generic/rtl/*",
+    ]),
+    visibility = ["//visibility:public"],
+)
+""",
+    patch_cmds = ["find vendor -name BUILD -delete"],
+    sha256 = "1c051b51b1a86a358d777d1b905fe4569adc38f55f827c4504e1cdc314799b24",
+    strip_prefix = "ibex-0c233f54361d769f370889223acc456f2ac19d46",
+    urls = ["https://github.com/lowRISC/ibex/archive/0c233f54361d769f370889223acc456f2ac19d46.tar.gz"],
 )
 
 # The UVM class library, pinned as the benchmark suite is and fetched only by

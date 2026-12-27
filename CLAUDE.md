@@ -150,7 +150,7 @@ does on every path is written once in `tests/cli_path_test.cpp`. `docs/ci/README
 strategy.
 
 `external_design_tests` is in neither set and runs only by name: it builds RTLMeter's designs and
-the suites `tests/external_design_suites.yaml` describes (today the UVM class library), each held to
+the suites `tests/external_design_suites.yaml` describes (the UVM class library, Ibex), each held to
 what `tests/paths/llvm.external_designs.yaml` records. A case is minutes, so it is `manual`, and one
 case is the usual thing to ask for:
 

@@ -10,14 +10,21 @@
 # and what it is handed, run from the directory the run started in, where the
 # run's output is `_execute/stdout.log`. A case names a
 # directory under `cases_in`: its `files`, what it adds to the include path
-# (its own directory is on it always) and to the defines, its `runs`, each with
-# what it is handed (one run handed nothing where it names none), and a `check`
-# replacing the suite's.
+# (its own directory is on it always) and to the defines, the `top` to
+# elaborate and the values of its parameters (`params`) where it names one, its
+# `runs`, each with what it is handed (one run handed nothing where it names
+# none), the files a run `reads` from the directory it starts in, named as the
+# check's program is, and a `check` replacing the suite's.
 #
 # The UVM class library's: each uvm-1.2 case is read off the Makefile beside
 # its example and takes UVM 1.2 as a user does, from the port Lyra ships; and
 # uvm-core's are tests of this repository under `tests/uvm`, taking uvm-core
 # from its port the same way.
+#
+# Ibex's is the system its authors ship to run a program on the core, as its
+# FuseSoC description states it for a simulator: the top makes its own clock and
+# reset, and the program is loaded from a file. Ibex ships that program as C, so
+# what it compiles to is kept in `tests/ibex`.
 uvm-1.2:
   cases_in: uvm_1_2/examples
   dependencies:
@@ -154,3 +161,74 @@ uvm-core:
   cases:
   - dir: hello
     files: [hello.sv]
+ibex:
+  cases_in: ibex
+  single_unit: true
+  cases:
+  - dir: examples/simple_system
+    top: [ibex_simple_system]
+    params: ['SRAMInitFile="hello_test.vmem"']
+    defines: [RVFI]
+    incdir:
+      - ../../vendor/lowrisc_ip/ip/prim/rtl
+      - ../../vendor/lowrisc_ip/ip/prim_generic/rtl
+      - ../../vendor/lowrisc_ip/dv/sv/dv_utils
+    files:
+      - ../../vendor/lowrisc_ip/ip/prim_generic/rtl/prim_pkg.sv
+      - ../../vendor/lowrisc_ip/ip/prim/rtl/prim_util_pkg.sv
+      - ../../vendor/lowrisc_ip/ip/prim/rtl/prim_mubi_pkg.sv
+      - ../../vendor/lowrisc_ip/ip/prim/rtl/prim_secded_pkg.sv
+      - ../../vendor/lowrisc_ip/ip/prim/rtl/prim_cipher_pkg.sv
+      - ../../vendor/lowrisc_ip/ip/prim_generic/rtl/prim_buf.sv
+      - ../../vendor/lowrisc_ip/ip/prim_generic/rtl/prim_flop.sv
+      - ../../vendor/lowrisc_ip/ip/prim_generic/rtl/prim_flop_2sync.sv
+      - ../../vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_gating.sv
+      - ../../vendor/lowrisc_ip/ip/prim/rtl/prim_assert.sv
+      - ../../vendor/lowrisc_ip/ip/prim/rtl/prim_mubi4_sender.sv
+      - ../../vendor/lowrisc_ip/ip/prim/rtl/prim_mubi4_sync.sv
+      - ../../vendor/lowrisc_ip/ip/prim/rtl/prim_mubi4_dec.sv
+      - ../../vendor/lowrisc_ip/ip/prim/rtl/prim_lfsr.sv
+      - ../../vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p_pkg.sv
+      - ../../vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_1p.sv
+      - ../../vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_2p_pkg.sv
+      - ../../vendor/lowrisc_ip/ip/prim_generic/rtl/prim_ram_2p.sv
+      - ../../rtl/ibex_pkg.sv
+      - ../../rtl/ibex_alu.sv
+      - ../../rtl/ibex_branch_predict.sv
+      - ../../rtl/ibex_compressed_decoder.sv
+      - ../../rtl/ibex_controller.sv
+      - ../../rtl/ibex_cs_registers.sv
+      - ../../rtl/ibex_csr.sv
+      - ../../rtl/ibex_counter.sv
+      - ../../rtl/ibex_decoder.sv
+      - ../../rtl/ibex_ex_block.sv
+      - ../../rtl/ibex_fetch_fifo.sv
+      - ../../rtl/ibex_id_stage.sv
+      - ../../rtl/ibex_if_stage.sv
+      - ../../rtl/ibex_load_store_unit.sv
+      - ../../rtl/ibex_multdiv_fast.sv
+      - ../../rtl/ibex_multdiv_slow.sv
+      - ../../rtl/ibex_prefetch_buffer.sv
+      - ../../rtl/ibex_pmp.sv
+      - ../../rtl/ibex_wb_stage.sv
+      - ../../rtl/ibex_dummy_instr.sv
+      - ../../rtl/ibex_icache.sv
+      - ../../rtl/ibex_core.sv
+      - ../../rtl/ibex_register_file_ff.sv
+      - ../../rtl/ibex_register_file_fpga.sv
+      - ../../rtl/ibex_register_file_latch.sv
+      - ../../rtl/ibex_lockstep.sv
+      - ../../rtl/ibex_top.sv
+      - ../../rtl/ibex_tracer_pkg.sv
+      - ../../rtl/ibex_tracer.sv
+      - ../../rtl/ibex_top_tracing.sv
+      - ../../shared/rtl/ram_1p.sv
+      - ../../shared/rtl/ram_2p.sv
+      - ../../shared/rtl/bus.sv
+      - ../../shared/rtl/sim/simulator_ctrl.sv
+      - ../../shared/rtl/timer.sv
+      - rtl/ibex_simple_system.sv
+    reads: [_main/tests/ibex/hello_test.vmem]
+    check: [_main/tests/ibex/log_check.sh]
+    runs:
+      hello_test: []

@@ -1,0 +1,273 @@
+The suite holds Caliptra as Verilator reads it. The assertion macros of
+Caliptra and of the Adams Bridge core in it choose, by the simulator, which
+file defines them, and the suite holds only the one Verilator is given, whose
+macros say nothing; and the module that binds the key vault's coverage to it is
+left out, which the testbench instantiates for every other simulator. Put the
+three back from the revisions the suite took them from: of
+https://github.com/chipsalliance/caliptra-rtl at
+0d5d4097f461ad225edc7a040834fb4b4dae2138,
+src/caliptra_prim/rtl/caliptra_prim_assert_standard_macros.svh and
+src/keyvault/coverage/keyvault_cov_bind.sv; of
+https://github.com/chipsalliance/adams-bridge at
+b694086587c3338047e28e40083337b3428022c0,
+src/abr_prim/rtl/abr_prim_assert_standard_macros.svh.
+
+Each file is as its authors wrote it at the revision named, under the license
+it states or its repository carries.
+
+diff --git a/designs/Caliptra/descriptor.yaml b/designs/Caliptra/descriptor.yaml
+--- a/designs/Caliptra/descriptor.yaml
++++ b/designs/Caliptra/descriptor.yaml
+@@ -387,6 +387,7 @@
+     - src/caliptra-rtl/keccak_round.sv
+     - src/caliptra-rtl/keyvault_cov_if.sv
+     - src/caliptra-rtl/keyvault_cov_props.sv
++    - src/caliptra-rtl/keyvault_cov_bind.sv
+     - src/caliptra-rtl/kmac_app.sv
+     - src/caliptra-rtl/kmac_core.sv
+     - src/caliptra-rtl/kmac_entropy.sv
+@@ -628,6 +629,7 @@
+     # caliptra-rtl
+     - src/caliptra-rtl/caliptra_prim_assert.sv
+     - src/caliptra-rtl/caliptra_prim_assert_dummy_macros.svh
++    - src/caliptra-rtl/caliptra_prim_assert_standard_macros.svh
+     - src/caliptra-rtl/caliptra_prim_assert_sec_cm.svh
+     - src/caliptra-rtl/caliptra_prim_flop_macros.sv
+     - src/caliptra-rtl/caliptra_prim_module_name_macros.svh
+@@ -652,6 +654,7 @@
+     - src/adams-bridge/abr_sva.svh
+     - src/adams-bridge/abr_prim_assert.sv
+     - src/adams-bridge/abr_prim_assert_dummy_macros.svh
++    - src/adams-bridge/abr_prim_assert_standard_macros.svh
+     - src/adams-bridge/abr_prim_assert_sec_cm.svh
+     - src/adams-bridge/abr_prim_flop_macros.sv
+   verilogDefines:
+diff --git a/designs/Caliptra/src/adams-bridge/abr_prim_assert_standard_macros.svh b/designs/Caliptra/src/adams-bridge/abr_prim_assert_standard_macros.svh
+new file mode 100644
+--- /dev/null
++++ b/designs/Caliptra/src/adams-bridge/abr_prim_assert_standard_macros.svh
+@@ -0,0 +1,81 @@
++// Copyright lowRISC contributors.
++// Licensed under the Apache License, Version 2.0, see LICENSE for details.
++// SPDX-License-Identifier: Apache-2.0
++
++// Macro bodies included by abr_prim_assert.sv for tools that support full SystemVerilog and SVA syntax.
++// See abr_prim_assert.sv for documentation for each of the macros.
++
++`define ABR_ASSERT_I(__name, __prop) \
++  __name: assert (__prop)        \
++    else begin                   \
++      `ABR_ASSERT_ERROR(__name)      \
++    end
++
++// Formal tools will ignore the initial construct, so use static assertion as a workaround.
++// This workaround terminates design elaboration if the __prop predict is false.
++// It calls $fatal() with the first argument equal to 2, it outputs the statistics about the memory
++// and CPU time.
++`define ABR_ASSERT_INIT(__name, __prop)                                                  \
++`ifdef FPV_ON                                                                        \
++  if (!(__prop)) $fatal(2, "Fatal static assertion [%s]: (%s) is not true.",         \
++                        (__name), (__prop));                                         \
++`else                                                                                \
++  initial begin                                                                      \
++    __name: assert (__prop)                                                          \
++      else begin                                                                     \
++        `ABR_ASSERT_ERROR(__name)                                                        \
++      end                                                                            \
++  end                                                                                \
++`endif
++
++`define ABR_ASSERT_INIT_NET(__name, __prop)                                                   \
++  initial begin                                                                      \
++    // When a net is assigned with a value, the assignment is evaluated after        \
++    // initial in Xcelium. Add 1ps delay to check value after the assignment is      \
++    // completed.                                                                    \
++    #1ps;                                                                            \
++    __name: assert (__prop)                                                          \
++      else begin                                                                     \
++        `ABR_ASSERT_ERROR(__name)                                                        \
++      end                                                                            \
++  end                                                                                \
++
++`define ABR_ASSERT_FINAL(__name, __prop)                                         \
++  final begin                                                                \
++    __name: assert (__prop || $test$plusargs("disable_assert_final_checks")) \
++      else begin                                                             \
++        `ABR_ASSERT_ERROR(__name)                                                \
++      end                                                                    \
++  end
++
++`ifndef ABR_SVA
++`define ABR_ASSERT(__name, __prop, __clk = `ABR_ASSERT_DEFAULT_CLK, __rst = `ABR_ASSERT_DEFAULT_RST) \
++  __name: assert property (@(posedge __clk) disable iff ((__rst) !== '0) (__prop))       \
++    else begin                                                                           \
++      `ABR_ASSERT_ERROR(__name)                                                              \
++    end
++
++`define ABR_ASSERT_NEVER(__name, __prop, __clk = `ABR_ASSERT_DEFAULT_CLK, __rst = `ABR_ASSERT_DEFAULT_RST) \
++  __name: assert property (@(posedge __clk) disable iff ((__rst) !== '0) not (__prop))         \
++    else begin                                                                                 \
++      `ABR_ASSERT_ERROR(__name)                                                                    \
++    end
++
++`define ABR_ASSERT_KNOWN(__name, __sig, __clk = `ABR_ASSERT_DEFAULT_CLK, __rst = `ABR_ASSERT_DEFAULT_RST) \
++  `ABR_ASSERT(__name, !$isunknown(__sig), __clk, __rst)
++`endif
++
++`define ABR_COVER(__name, __prop, __clk = `ABR_ASSERT_DEFAULT_CLK, __rst = `ABR_ASSERT_DEFAULT_RST) \
++  __name: cover property (@(posedge __clk) disable iff ((__rst) !== '0) (__prop));
++
++`define ABR_ASSUME(__name, __prop, __clk = `ABR_ASSERT_DEFAULT_CLK, __rst = `ABR_ASSERT_DEFAULT_RST) \
++  __name: assume property (@(posedge __clk) disable iff ((__rst) !== '0) (__prop))       \
++    else begin                                                                           \
++      `ABR_ASSERT_ERROR(__name)                                                              \
++    end
++
++`define ABR_ASSUME_I(__name, __prop) \
++  __name: assume (__prop)        \
++    else begin                   \
++      `ABR_ASSERT_ERROR(__name)      \
++    end
+diff --git a/designs/Caliptra/src/caliptra-rtl/caliptra_prim_assert_standard_macros.svh b/designs/Caliptra/src/caliptra-rtl/caliptra_prim_assert_standard_macros.svh
+new file mode 100644
+--- /dev/null
++++ b/designs/Caliptra/src/caliptra-rtl/caliptra_prim_assert_standard_macros.svh
+@@ -0,0 +1,112 @@
++// Copyright lowRISC contributors (OpenTitan project).
++// Licensed under the Apache License, Version 2.0, see LICENSE for details.
++// SPDX-License-Identifier: Apache-2.0
++
++// Macro bodies included by caliptra_prim_assert.sv for tools that support full SystemVerilog and SVA syntax.
++// See caliptra_prim_assert.sv for documentation for each of the macros.
++
++`define CALIPTRA_ASSERT_I(__name, __prop) \
++  __name: assert (__prop)        \
++    else begin                   \
++      `CALIPTRA_ASSERT_ERROR(__name)      \
++    end
++
++// Formal tools will ignore the initial construct, so use static assertion as a workaround.
++// This workaround terminates design elaboration if the __prop predict is false.
++// It calls $fatal() with the first argument equal to 2, it outputs the statistics about the memory
++// and CPU time.
++`define CALIPTRA_ASSERT_INIT(__name, __prop)                                                  \
++`ifdef FPV_ON                                                                        \
++  if (!(__prop)) $fatal(2, "Fatal static assertion [%s]: (%s) is not true.",         \
++                        (__name), (__prop));                                         \
++`else                                                                                \
++  initial begin                                                                      \
++    __name: assert (__prop)                                                          \
++      else begin                                                                     \
++        `CALIPTRA_ASSERT_ERROR(__name)                                                        \
++      end                                                                            \
++  end                                                                                \
++`endif
++
++`define CALIPTRA_ASSERT_INIT_NET(__name, __prop)                                                   \
++  initial begin                                                                      \
++    // When a net is assigned with a value, the assignment is evaluated after        \
++    // initial in Xcelium. Add 1ps delay to check value after the assignment is      \
++    // completed.                                                                    \
++    #1ps;                                                                            \
++    __name: assert (__prop)                                                          \
++      else begin                                                                     \
++        `CALIPTRA_ASSERT_ERROR(__name)                                                        \
++      end                                                                            \
++  end                                                                                \
++
++`define CALIPTRA_ASSERT_FINAL(__name, __prop)                                         \
++`ifndef FPV_ON                                                               \
++  final begin                                                                \
++    __name: assert (__prop || $test$plusargs("disable_assert_final_checks")) \
++      else begin                                                             \
++        `CALIPTRA_ASSERT_ERROR(__name)                                                \
++      end                                                                    \
++  end                                                                        \
++`endif
++
++`define CALIPTRA_ASSERT_AT_RESET(__name, __prop, __rst = `CALIPTRA_ASSERT_DEFAULT_RST)          \
++  // `__rst` is active-high for these macros, so trigger on its posedge.      \
++  // The values inside the property are sampled just before the trigger,      \
++  // which is necessary to make the evaluation of `__prop` on a reset edge    \
++  // meaningful.  On any reset posedge at the start of time, `__rst` itself   \
++  // is unknown, and at that time `__prop` is likely not initialized either,  \
++  // so this assertion does not evaluate `__prop` when `__rst` is unknown.    \
++  //                                                                          \
++  // This extra behaviour is not used for FPV, because Jasper doesn't support \
++  // it and instead prints the WNL038 warning. Avoid the check and warning    \
++  // message in this case.                                                    \
++`ifndef FPV_ON                                                                \
++  __name: assert property (@(posedge __rst) $isunknown(__rst) || (__prop))    \
++`else                                                                         \
++  __name: assert property (@(posedge __rst) (__prop))                         \
++`endif                                                                        \
++    else begin                                                                \
++      `CALIPTRA_ASSERT_ERROR(__name)                                                   \
++    end
++
++`define CALIPTRA_WITHIN_MARGIN(__actual, __expected, __allowed_less, __allowed_more) \
++  (((__actual) + (__allowed_less) >= (__expected)) &&                       \
++   ((__actual) <= (__expected) + (__allowed_more)))
++
++`define CALIPTRA_ASSERT_AT_RESET_AND_FINAL(__name, __prop, __rst = `CALIPTRA_ASSERT_DEFAULT_RST) \
++  `CALIPTRA_ASSERT_AT_RESET(AtReset_``__name``, __prop, __rst)                        \
++  `CALIPTRA_ASSERT_FINAL(Final_``__name``, __prop)
++
++`ifndef CALIPTRA_SVA
++
++`define CALIPTRA_ASSERT(__name, __prop, __clk = `CALIPTRA_ASSERT_DEFAULT_CLK, __rst = `CALIPTRA_ASSERT_DEFAULT_RST) \
++  __name: assert property (@(posedge __clk) disable iff ((__rst) !== '0) (__prop))       \
++    else begin                                                                           \
++      `CALIPTRA_ASSERT_ERROR(__name)                                                              \
++    end
++
++`define CALIPTRA_ASSERT_NEVER(__name, __prop, __clk = `CALIPTRA_ASSERT_DEFAULT_CLK, __rst = `CALIPTRA_ASSERT_DEFAULT_RST) \
++  __name: assert property (@(posedge __clk) disable iff ((__rst) !== '0) not (__prop))         \
++    else begin                                                                                 \
++      `CALIPTRA_ASSERT_ERROR(__name)                                                                    \
++    end
++
++`define CALIPTRA_ASSERT_KNOWN(__name, __sig, __clk = `CALIPTRA_ASSERT_DEFAULT_CLK, __rst = `CALIPTRA_ASSERT_DEFAULT_RST) \
++  `CALIPTRA_ASSERT(__name, !$isunknown(__sig), __clk, __rst)
++`endif
++
++`define CALIPTRA_COVER(__name, __prop, __clk = `CALIPTRA_ASSERT_DEFAULT_CLK, __rst = `CALIPTRA_ASSERT_DEFAULT_RST) \
++  __name: cover property (@(posedge __clk) disable iff ((__rst) !== '0) (__prop));
++
++`define CALIPTRA_ASSUME(__name, __prop, __clk = `CALIPTRA_ASSERT_DEFAULT_CLK, __rst = `CALIPTRA_ASSERT_DEFAULT_RST) \
++  __name: assume property (@(posedge __clk) disable iff ((__rst) !== '0) (__prop))       \
++    else begin                                                                           \
++      `CALIPTRA_ASSERT_ERROR(__name)                                                              \
++    end
++
++`define CALIPTRA_ASSUME_I(__name, __prop) \
++  __name: assume (__prop)        \
++    else begin                   \
++      `CALIPTRA_ASSERT_ERROR(__name)      \
++    end
+diff --git a/designs/Caliptra/src/caliptra-rtl/keyvault_cov_bind.sv b/designs/Caliptra/src/caliptra-rtl/keyvault_cov_bind.sv
+new file mode 100644
+--- /dev/null
++++ b/designs/Caliptra/src/caliptra-rtl/keyvault_cov_bind.sv
+@@ -0,0 +1,21 @@
++// SPDX-License-Identifier: Apache-2.0
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++
++module keyvault_cov_bind;
++    `ifdef FCOV
++    bind kv keyvault_cov_if i_keyvault_cov_if(.*);
++    bind kv keyvault_cov_props i_keyvault_cov_props(.*);
++    `endif
++endmodule
