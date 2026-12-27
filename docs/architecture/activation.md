@@ -46,17 +46,19 @@ the awaiter consumes, not of the scheduler.
   through the activation, never through the scheduler.
 - The three activation relations: **ownership** (who releases it), **continuation** (who consumes
   the outcome and resumes on completion), and **cancellation domain** (who is cancelled together).
-- The **process lineage**: the parent-child tree of processes (LRM 9.5), which realizes ownership
-  and cancellation membership for a spawned process. A lineage node outlives the execution it named,
-  for as long as any descendant is live.
+- The **process lineage**: which processes are reached through which (LRM 9.5), which realizes
+  ownership and cancellation membership for a spawned process. A process is reached through the one
+  that started it, and, once that one is gone, through whatever that one was reached through.
 - The **memberships** that can reach an activation: every place that can later resume or reach it (a
   region queue, a delay slot, an event, a value change, a process's termination, a disable target)
   holds a membership owned by what shares its life -- the activation for its queue place, the wait
   the body holds for what that wait watches, the process's record of a disable target for its being
   inside it.
-- The **targets a process is inside**: each disable target its execution entered or was spawned
-  inside, with the generation it captured there, held by the running process rather than read off
-  where a body is written ([`nonlocal_control_flow.md`](nonlocal_control_flow.md)).
+- The **targets a process is inside**, held by the process rather than read off where a body is
+  written ([`nonlocal_control_flow.md`](nonlocal_control_flow.md)), in two records because a
+  `disable` does two things: those its execution entered, in order and each entry with the
+  generation it captured there, past which it resumes; and the set of those it was started inside,
+  which end it.
 - The **activation disposition**: how an activation currently participates in execution --
   `Executing`, `Runnable`, `Blocked`, `Suspended`, or `Terminal`. This is the activation's
   authoritative state; its queue place, the wait it is parked on, and its completion slot are
@@ -113,13 +115,16 @@ the awaiter consumes, not of the scheduler.
    task enable makes the enabler all three; a fork branch separates them -- attached to the spawning
    process's lineage, which determines storage ownership and cancellation membership, while its
    termination is what the join of the fork statement that spawned it waits for, with no single
-   resuming continuation. Ownership is shared, and running an execution holds no share of it: a
-   process is released only once it has terminated, and a process whose body is running terminates
-   only once that body stops (invariant 8). Ending a process holds a share, because the ending can
-   drop every other share, as the last initial procedure of a program does when it ends the
-   program's threads (LRM 24.3). _Consequence: these relations are not one pointer; a model that
-   collapses them cannot express fork or selective cancellation. The lineage edge realizes two of
-   them; the join realizes the third._
+   resuming continuation. Ownership is shared, and running an execution holds no share of it: what
+   reaches a process holds it until it terminates, and a process whose body is running terminates
+   only once that body stops (invariant 8). A terminated process is held only by what names it, a
+   handle or a wait for its end, so its memory ends with it whatever it started; what it started and
+   is still alive passes, as it goes, to what it was reached through, since LRM 9.6.3 and 9.7 reach
+   "the descendants of subprocesses that have already terminated". Ending a process therefore holds
+   a share while it does so, and a lineage of any depth is ended and released by a loop rather than
+   each process from within the last. _Consequence: these relations are not one pointer; a model
+   that collapses them cannot express fork or selective cancellation. The lineage edge realizes two
+   of them; the join realizes the third._
 
 4. **Every external reference to a parked activation is a membership that ends with its owner, and a
    frame is destroyed only after no scheduler structure can name its token.** Each place that can
@@ -190,14 +195,16 @@ the awaiter consumes, not of the scheduler.
    only after the body has run its last statement. When an activation cannot be torn down
    synchronously -- its frame is executing (a process disabling itself or an ancestor), or a foreign
    call must unwind cooperatively across a boundary the runtime does not own -- termination is a
-   two-step transition: a request first takes the activation off whatever could resume it and
-   records the cause, and the outcome is published only once the body reaches a safe boundary. The
-   request is not the outcome; between them the activation is un-nameable by any scheduler structure
-   yet still live, so a process handle reports a process inside a foreign call terminated only once
-   that call has returned and nothing of it can run again. _Consequence: `Cancelled` may be
-   requested while a frame is still running, but is settled -- frame released, what awaits it woken
-   -- only at a safe boundary. Settling on the request, publishing the outcome before the body
-   stops, lets a waiter observe a terminated activation that is still executing._
+   two-step transition: a request first takes the activation off whatever could resume it, and the
+   outcome is published only once the body reaches a safe boundary. Code run inside it that is no
+   part of its body, such as a covergroup's sampling at an event it triggers (LRM 19.3), may be what
+   asked, so the body asks whether to leave as such code returns to it. The request is not the
+   outcome; between them the activation is un-nameable by any scheduler structure yet still live, so
+   a process handle reports a process inside a foreign call terminated only once that call has
+   returned and nothing of it can run again. _Consequence: `Cancelled` may be requested while a
+   frame is still running, but is settled -- frame released, what awaits it woken -- only at a safe
+   boundary. Settling on the request, publishing the outcome before the body stops, lets a waiter
+   observe a terminated activation that is still executing._
 
 9. **An activation has exactly one live next-resume entitlement, and every handover withdraws the
    prior.** The single means by which an activation will next run -- its place on the running stack,
@@ -286,10 +293,12 @@ Each names the requirement it fails.
   that process ever executed, and `wait fork` observes the immediate children accumulated across all
   of them. The join is per fork statement because the join condition is; the lineage is per process
   because cancellation and child observation are.
-- **A lineage node whose lifetime is its activation's execution** fails LRM 9.6.3, which reaches
-  "the descendants of subprocesses that have already terminated": releasing the node with the frame
-  loses that reach, and retaining the frame to keep the node pins the activation storage the frame
-  solely owns.
+- **A process that goes without handing on what it started** fails LRM 9.6.3, which reaches "the
+  descendants of subprocesses that have already terminated".
+- **A terminated process kept for as long as anything it started is alive** fails memory that
+  follows what is alive: a task that restarts itself from a fork is a lineage one process longer
+  each time, of which only the last is running, and so is a record of a disable target per process
+  that ever passed one on.
 - **A cancellation or scheduling decision that branches on whether an activation is running,
   waiting, or runnable** fails invariant 9: an operation that asks which to decide how to reach it
   has taken on the scheduler's placement job and duplicated the holder state the disposition already

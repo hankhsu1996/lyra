@@ -1,12 +1,14 @@
 #include "lyra/runtime/cancellation.hpp"
 
 #include <algorithm>
+#include <array>
 #include <exception>
 #include <memory>
+#include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
-#include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
@@ -24,29 +26,24 @@ void CancellationTarget::Invalidate(RuntimeEffects& effects) {
   // was parked on, so that wait cannot wake it a second time. An execution that
   // is running, already runnable, or stopped from outside is not blocked and
   // reaches the check on its own, when it next runs.
-  //
-  // An activity enabled within the target has nothing past it to regain
-  // control for, so it is ended here. Ending one releases its frame, which
-  // leaves every target it is inside and may end its descendants, so the ones
-  // to end are gathered first and each is held until it has been ended.
-  std::vector<std::shared_ptr<RuntimeProcess>> ended;
-  members_.ForEach([&](TargetMembership& member) {
-    switch (member.origin) {
-      case MembershipOrigin::kEntered:
-        member.process->MarkDepartureMayBeDue();
-        if (Activation* blocked = member.process->BlockedLeaf()) {
-          effects.Wake(blocked);
-        }
-        return;
-      case MembershipOrigin::kEnabledWithin:
-        ended.push_back(member.process->Shared());
-        return;
+  entered_.ForEach([&](TargetMembership& member) {
+    member.process->MarkDepartureMayBeDue();
+    if (Activation* blocked = member.process->BlockedLeaf()) {
+      effects.Wake(blocked);
     }
-    throw InternalError(
-        "CancellationTarget::Invalidate: unknown membership origin");
   });
-  for (const std::shared_ptr<RuntimeProcess>& process : ended) {
-    RuntimeProcess::Kill(*process, effects);
+  // A process started inside the target has nothing past it to regain control
+  // for, so it is ended here. What it started was started inside too, so every
+  // process to end is in the list, each after the one that started it, and is
+  // ended before that one. Ending one takes it off the list, so they are
+  // gathered first, and each is held until it has been ended.
+  std::vector<std::shared_ptr<RuntimeProcess>> ended;
+  started_inside_.ForEach([&](TargetMembership& member) {
+    ended.push_back(member.process->Shared());
+  });
+  for (const std::shared_ptr<RuntimeProcess>& process :
+       std::views::reverse(ended)) {
+    process->KillAlone(effects);
   }
 }
 
@@ -227,29 +224,41 @@ template union NoDestructor<CancellationTarget>;
 
 namespace {
 
-// The targets a `disable` of `target` ends (LRM 9.6.2): `target` and every one
-// entered within it by an execution still active inside it -- what is running,
-// and each execution enrolled there -- a task down a chain of enables among
-// them, each once; none where nothing active is inside `target`, which a
-// `disable` of it then ends nothing of. An execution an earlier disable or a
-// kill already ended is not active, though it has not left yet. Gathered
-// before the disable takes anything off its targets.
+// The targets a `disable` of `target` ends (LRM 9.6.2), each once: `target`,
+// where anything active is inside it, and every target active within it. Of
+// what entered `target` those are the ones entered since, a task down a chain
+// of enables among them; of a process started inside it, every one that process
+// has entered. A target the starter had entered is not among them once the
+// starter has left it, since it is executed no more (LRM 9.6.2). An execution
+// an earlier disable or a kill already ended is not active, though it has not
+// left yet. Gathered before the disable takes anything off its targets.
 auto EndedByDisabling(CancellationTarget& target, RuntimeEffects& effects)
     -> std::vector<CancellationTarget*> {
   std::vector<CancellationTarget*> ended;
-  const auto add = [&](const EnclosingTargets& targets) {
-    for (CancellationTarget* each : targets.EndedByDisabling(target)) {
-      if (std::ranges::find(ended, each) == ended.end()) ended.push_back(each);
+  const auto add = [&](std::span<CancellationTarget* const> active) {
+    for (CancellationTarget* const each : active) {
+      if (!std::ranges::contains(ended, each)) ended.push_back(each);
     }
   };
+  const auto add_from_the_target = [&](const EnteredTargets& entered) {
+    const std::vector<CancellationTarget*> active = entered.Active();
+    add({std::ranges::find(active, &target), active.end()});
+  };
   if (const RunningState* running = effects.TryRunning(); running != nullptr) {
-    add(running->targets);
+    add_from_the_target(running->targets);
   }
-  target.Members().ForEach([&](TargetMembership& member) {
-    // One already ending runs nothing a disable could end.
+  // One already ending runs nothing a disable could end.
+  target.Entered().ForEach([&](TargetMembership& member) {
     if (member.process->TerminationIsDue()) return;
     if (const RunningState* held = member.process->HeldState()) {
-      add(held->targets);
+      add_from_the_target(held->targets);
+    }
+  });
+  target.StartedInside().ForEach([&](TargetMembership& member) {
+    if (member.process->TerminationIsDue()) return;
+    add(std::array{&target});
+    if (const RunningState* held = member.process->HeldState()) {
+      add(held->targets.Active());
     }
   });
   return ended;

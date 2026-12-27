@@ -76,22 +76,30 @@ automatic task "for all concurrent executions of the task". A target the stateme
 scope declares is named by holding it; any other on the design hierarchy is reached by a route, as
 every name that leaves a scope is ([`reference_resolution.md`](reference_resolution.md)).
 
-**Being inside a target is state of the running process.** Each target carries a generation. An
-execution entering the target captures the generation and joins the target's list for as long as it
-is inside; the set spans a call, because a called task runs inside whatever targets its caller was
-inside. An activity spawned inside a target takes the membership at the spawn, from its spawner's
-live set, because it is a member by where its spawner was (LRM 9.6.2) and does not run until its
-spawner blocks or ends (LRM 9.3.2), so a `disable` can land while it exists and has run nothing.
-Each membership records, at the entry or at the spawn, whether a `disable` of that target resumes
-the execution past it or ends it ([`activation.md`](activation.md) owns the record).
+**Being inside a target is state of the process, and there are two ways to be.** Each target carries
+a generation. An execution _enters_ a target: it captures the generation and joins the list of those
+that entered for as long as it is inside, an entry each time a reentrant task is entered again. The
+entries span a call, because a called task runs inside whatever targets its caller entered. A
+process is _started inside_ a target: it joins the other list as it is made, for every target its
+starter had entered then and every one its starter was itself started inside, because it is an
+activity enabled within them by where its starter was (LRM 9.6.2) and does not run until its starter
+blocks or ends (LRM 9.3.2), so a `disable` can land while it exists and has run nothing. It stays
+there until it terminates, whatever has become of its starter, and holds one record per target
+however often a thread before it was started there. ([`activation.md`](activation.md) owns the
+records.)
+
+The two differ in more than what a `disable` does. A target a process was started inside is no scope
+of that process, so a report it has pending is cleared by disabling one it entered and never by
+disabling one of its starter's (LRM 16.4.2, 16.4.4); and a target its starter has since left is
+executed no more, so a `disable` further out ends no execution of that one.
 
 **`disable` invalidates and releases; it never inspects.** It bumps the target's generation and
-fires the target's list, the same act an event trigger performs. A member that resumes past the
-target is woken where it is blocked; one running or runnable is passed over and reaches the gate on
-its own; a suspended one takes the gate when it is resumed (LRM 9.7). An activity started inside the
-target has nothing past it to regain control for and runs nothing of the design on its way out, so
-the `disable` ends it there and then, the act `kill` performs (LRM 9.7), and it reads KILLED once
-the statement completes.
+fires the target's lists, the same act an event trigger performs. One that entered is woken where it
+is blocked; one running or runnable is passed over and reaches the gate on its own; a suspended one
+takes the gate when it is resumed (LRM 9.7). A process started inside has nothing past the target to
+regain control for and runs nothing of the design on its way out, so the `disable` ends it there and
+then, as `kill` ends one process (LRM 9.7), and it reads KILLED once the statement completes. What
+it started is in the same list, so nothing walks its lineage.
 
 **The gate is the question of invariant 5, asked by the runtime where control is regained.** An
 execution must leave when a target it is inside has been disabled since it entered -- its captured
@@ -270,10 +278,10 @@ target language.
    foreign convention defines. _Serves LRM 35.9, whose protocol gives the foreign side a cleanup of
    its own that an unwound or skipped frame loses._
 
-10. **Which targets an execution is inside is state of the running process, captured where it enters
-    a target and where it is spawned inside one.** _Serves LRM 9.6.2, which reaches a task called
-    from inside the target and a branch spawned inside one -- neither written inside the block --
-    and LRM 9.3.2, under which a branch can be disabled before it has run a statement._
+10. **Which targets an execution is inside is state of its process, recorded where it enters a
+    target and where it is started inside one.** _Serves LRM 9.6.2, which reaches a task called from
+    inside the target and a branch spawned inside one -- neither written inside the block -- and LRM
+    9.3.2, under which a branch can be disabled before it has run a statement._
 
 ## Forbidden shapes
 
@@ -387,9 +395,10 @@ executions -- a `disable` of a target an execution was started inside, `disable 
 -- and each chooses its own: the executions started inside the target, the caller's descendants, the
 target process and its descendants. Once chosen, all three end them one way: an execution stopped at
 a wait is torn down where it stands, and one that is running, or inside a foreign call, is asked to
-stop and leaves by the departure no region claims at the next point where it regains control. A
-cleanup that withdraws something from whatever is running tolerates nothing running, because an
-execution still suspended when the run ends has its frame released where it stands.
+stop and leaves by the departure no region claims at the next point where it regains control, which
+the return of what ran inside one of its statements is (LRM 19.3). A cleanup that withdraws
+something from whatever is running tolerates nothing running, because an execution still suspended
+when the run ends has its frame released where it stands.
 
 Enumerating a body's ways out is what every compiler targeting a control-flow graph or a stack
 machine does with a cleanup construct. JVM bytecode has no `finally`; the compiler copies the

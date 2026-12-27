@@ -6,7 +6,7 @@
 #include <string.h>
 #include <sv_vpi_user.h>
 
-enum { kMaxWatches = 11 };
+enum { kMaxWatches = 14 };
 
 typedef struct {
   const char* name;
@@ -94,6 +94,9 @@ int watch_all(void) {
   Place("Top.twice_disabled", "Top.twice_disabled", Disabled);
   Place("Top.removed, removing", "Top.removed", DisabledThenRemoves);
   Place("Top.removed, removed", "Top.removed", Disabled);
+  Place("Top.around", "Top.around", Disabled);
+  Place("Top.around.over", "Top.around.over", Disabled);
+  Place("Top.around.over.in_thread", "Top.around.over.in_thread", Disabled);
   return Kept()->differences;
 }
 

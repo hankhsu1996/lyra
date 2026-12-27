@@ -19,35 +19,23 @@ namespace lyra::runtime {
 class RuntimeEffects;
 class RuntimeProcess;
 
-// How an execution came to be inside a target, which decides what a `disable`
-// of it does to the execution (LRM 9.6.2).
-enum class MembershipOrigin : std::uint8_t {
-  // The execution entered the target, and a `disable` resumes it at the
-  // statement after it.
-  kEntered,
-  // The execution was started inside the target, an activity enabled within
-  // it, so nothing of it lies past the target and a `disable` of it ends the
-  // execution.
-  kEnabledWithin,
-};
-
-// A process's being inside a disable target (LRM 9.6.2), as a node of the
-// target's list. The process's record of the target owns it, so it stands for
-// exactly as long as the process is inside.
+// A process's being inside a disable target (LRM 9.6.2), as a node of one of
+// the target's lists. The process's record of the target owns it, so it stands
+// for exactly as long as the process is inside.
 struct TargetMembership : IntrusiveListNode<TargetMembership> {
   RuntimeProcess* process = nullptr;
-  MembershipOrigin origin = MembershipOrigin::kEntered;
 };
 
 // The cancellation state of a procedural scope (LRM 9.6.2
 // `disable`). It is a reusable cancellation token: one monotonic
-// generation plus the set of processes currently inside the target.
-// An execution entering the target captures the current generation; where it
-// regains control it compares its captured generation against the current one,
-// and a mismatch means it was disabled while away. `disable` advances the
-// generation and wakes every one of them that is blocked so each reaches that
-// comparison -- except an activity enabled within the target, which has nothing
-// past the target to reach and is ended where it stands. The generation is a
+// generation plus the processes currently inside the target, which are of two
+// kinds. An execution that entered the target captures the current generation;
+// where it regains control it compares its captured generation against the
+// current one, and a mismatch means it was disabled while away. `disable`
+// advances the generation and wakes every one of them that is blocked so each
+// reaches that comparison. A process started inside the target is an activity
+// enabled within it: nothing of it lies past the target, so there is nothing
+// for it to reach, and `disable` ends it where it stands. The generation is a
 // counter rather than a one-shot flag because the same target is re-entered
 // under one static identity (a reentrant task, an `always`); an entry after a
 // disable captures the newer generation and is unaffected, which a boolean
@@ -89,23 +77,31 @@ class CancellationTarget {
     return generation_;
   }
 
-  // A target is something an execution can be waiting on: while blocked inside
-  // it, the execution waits for the target not to be disabled, alongside
-  // whatever else it waits for. A process enrols here for as long as it is
-  // inside, as a wait enrols on what it watches for as long as it stands.
-  [[nodiscard]] auto Members() -> IntrusiveList<TargetMembership>& {
-    return members_;
+  // The processes that entered it. A target is something an execution can be
+  // waiting on: while blocked inside it, the execution waits for the target not
+  // to be disabled, alongside whatever else it waits for. A process enrols here
+  // for as long as it is inside, as a wait enrols on what it watches for as
+  // long as it stands.
+  [[nodiscard]] auto Entered() -> IntrusiveList<TargetMembership>& {
+    return entered_;
+  }
+
+  // The processes started inside it, each enrolled from when it is made until
+  // it terminates, whatever has since become of the one that started it.
+  [[nodiscard]] auto StartedInside() -> IntrusiveList<TargetMembership>& {
+    return started_inside_;
   }
 
   // LRM 9.6.2 `disable`: end the current generation, wake every execution
   // blocked inside the target that entered it, so each reconciles against the
   // new generation where it regains control and resumes past it, and end every
-  // activity enabled within it, as `kill` ends one (LRM 9.7).
+  // process started inside it, as `kill` ends one (LRM 9.7).
   void Invalidate(RuntimeEffects& effects);
 
  private:
   std::uint64_t generation_ = 0;
-  IntrusiveList<TargetMembership> members_;
+  IntrusiveList<TargetMembership> entered_;
+  IntrusiveList<TargetMembership> started_inside_;
 };
 
 // The holder a target of static storage duration is declared as, already
@@ -129,12 +125,14 @@ struct CapturedTarget {
   }
 };
 
-// The targets a deferred report queued inside some records (LRM 16.4.4). Two
-// of them can withdraw it and no other can: the innermost, which is how a
-// `disable` names one assertion, since a statement label is a named block
-// (LRM 16.3); and the outermost, whose disable is the flush of the whole
-// queue. Disabling a target between them cancels nothing, so nothing between
-// them is recorded. Inside one target, it is both.
+// The targets a deferred report queued by a process that has entered some
+// records (LRM 16.4.4). Two of them can withdraw it and no other can: the
+// innermost, which is how a `disable` names one assertion, since a statement
+// label is a named block (LRM 16.3); and the outermost, whose disable is the
+// flush of the process's whole queue. Disabling a target between them cancels
+// nothing, so nothing between them is recorded, and nor is one the process was
+// started inside, which is no scope of that process. Where it entered one
+// alone, that is both.
 struct ReportTargets {
   CapturedTarget outermost;
   CapturedTarget innermost;
@@ -144,27 +142,27 @@ struct ReportTargets {
   }
 };
 
-// The disable targets what is running is inside, outermost first (LRM 9.6.2):
-// those it was started inside, then those its own frames entered. A process is
-// found through each by a membership the target holds, so that a `disable`
-// from elsewhere wakes or ends it; a reaction's run, a process whose body is
+// The disable targets the frames of what is running have entered and not left,
+// outermost first, each entry of a target entered again on its own (LRM 9.6.2).
+// A process is found through each by a membership the target holds, so that a
+// `disable` from elsewhere wakes it; a reaction's run, a process whose body is
 // called to its end, and code that runs on no thread hold none, since none of
 // them stops while inside one, so only what they run can disable a target they
 // are inside.
-class EnclosingTargets {
+class EnteredTargets {
  public:
   // `owner` is the process inside them, or null for a reaction's run, a
   // process whose body is called to its end, and code on no thread.
-  explicit EnclosingTargets(RuntimeProcess* owner) : owner_(owner) {
+  explicit EnteredTargets(RuntimeProcess* owner) : owner_(owner) {
   }
-  EnclosingTargets(const EnclosingTargets&) = delete;
-  auto operator=(const EnclosingTargets&) -> EnclosingTargets& = delete;
-  EnclosingTargets(EnclosingTargets&&) = delete;
-  auto operator=(EnclosingTargets&&) -> EnclosingTargets& = delete;
-  ~EnclosingTargets() = default;
+  EnteredTargets(const EnteredTargets&) = delete;
+  auto operator=(const EnteredTargets&) -> EnteredTargets& = delete;
+  EnteredTargets(EnteredTargets&&) = delete;
+  auto operator=(EnteredTargets&&) -> EnteredTargets& = delete;
+  ~EnteredTargets() = default;
 
   // Whether every `disable` that can reach what is running tells it so: a
-  // process's targets find it through a membership, and one inside no target
+  // process's targets find it through a membership, and what has entered none
   // is reached by none. Anything else is found only by asking every time.
   [[nodiscard]] auto DisableTellsIt() const -> bool {
     return owner_ != nullptr || entries_.empty();
@@ -176,7 +174,7 @@ class EnclosingTargets {
   void Push(CancellationTarget* target) {
     entries_.emplace_back(
         CapturedTarget{.target = target, .generation = target->Generation()},
-        MembershipOrigin::kEntered, owner_);
+        owner_);
   }
 
   // Leave `target`. Reached on every exit path out of it, including one
@@ -188,53 +186,40 @@ class EnclosingTargets {
     }
   }
 
-  // LRM 9.6.2 "all activities enabled within" a target: an activity spawned
-  // inside a target is enabled within it, so a spawned process starts out
-  // enclosed by exactly the targets its spawner was inside. Capturing them at
-  // the spawn, from the spawner's live state, makes the spawned activity a
-  // member from the instant it exists, before it has run any of its own code,
-  // and reaches targets that are not in its body's lexical scope at all (a
-  // fork inside a task called from the target). Nothing of the spawned
-  // activity lies past any of them, so a `disable` of one ends it.
-  void InheritFrom(const EnclosingTargets& spawner) {
-    for (const Entry& enclosing : spawner.entries_) {
-      entries_.emplace_back(
-          enclosing.captured, MembershipOrigin::kEnabledWithin, owner_);
+  // Visits the target of each entry.
+  template <class Fn>
+  void ForEach(Fn fn) const {
+    for (const Entry& entered : entries_) {
+      fn(entered.captured.target);
     }
   }
 
-  // The outermost target this is inside that has been disabled since it
-  // entered, or null when none has. Outermost wins because leaving a target
-  // also leaves every target nested within it.
+  // The outermost target disabled since it was entered, or null when none has
+  // been. Outermost wins because leaving a target also leaves every target
+  // nested within it.
   [[nodiscard]] auto OutermostInvalidated() const -> CancellationTarget* {
-    for (const Entry& enclosing : entries_) {
-      if (!enclosing.captured.Holds()) {
-        return enclosing.captured.target;
+    for (const Entry& entered : entries_) {
+      if (!entered.captured.Holds()) {
+        return entered.captured.target;
       }
     }
     return nullptr;
   }
 
-  // `target` and every target entered within it, outermost first, which a
-  // `disable` of `target` ends with it (LRM 9.6.2); none where this is not
-  // inside `target`. What an earlier disable already ended is no activity a
-  // later one ends, though it has not left yet: from the first target disabled
-  // since this entered it, nothing is ended again.
-  [[nodiscard]] auto EndedByDisabling(const CancellationTarget& target) const
-      -> std::vector<CancellationTarget*> {
-    std::vector<CancellationTarget*> ended;
-    for (const Entry& enclosing : entries_) {
-      if (!enclosing.captured.Holds()) break;
-      if (ended.empty() && enclosing.captured.target != &target) {
-        continue;
-      }
-      ended.push_back(enclosing.captured.target);
+  // The targets still being executed, outermost first: every one up to the
+  // first disabled since it was entered. What that disable ended is executed no
+  // more, though it has not left yet.
+  [[nodiscard]] auto Active() const -> std::vector<CancellationTarget*> {
+    std::vector<CancellationTarget*> active;
+    for (const Entry& entered : entries_) {
+      if (!entered.captured.Holds()) break;
+      active.push_back(entered.captured.target);
     }
-    return ended;
+    return active;
   }
 
-  // The targets a deferred report queued now records, none where this is
-  // inside none.
+  // The targets a deferred report queued now records, none where none is
+  // entered.
   [[nodiscard]] auto ForReport() const -> std::optional<ReportTargets> {
     if (entries_.empty()) return std::nullopt;
     return ReportTargets{
@@ -246,15 +231,12 @@ class EnclosingTargets {
   // One target, the generation it captured, and for a process the membership
   // that stands on the target for as long as this record does.
   struct Entry {
-    Entry(
-        CapturedTarget captured, MembershipOrigin origin, RuntimeProcess* owner)
-        : captured(captured) {
+    Entry(CapturedTarget captured, RuntimeProcess* owner) : captured(captured) {
       if (owner == nullptr) {
         return;
       }
       membership.process = owner;
-      membership.origin = origin;
-      captured.target->Members().PushBack(membership);
+      captured.target->Entered().PushBack(membership);
     }
 
     CapturedTarget captured;

@@ -3,7 +3,8 @@
 // else a process has. What is held here is that a design of many waiting
 // processes runs inside an address limit set by that, and so that nothing a
 // process rarely uses is paid for by every one of them. And what it holds for
-// one that has ended: nothing, once nothing can reach it any more; for the
+// one that has ended: nothing, once no handle names it; for each block a thread
+// was started in: one record, however often it was started in it; for the
 // later times whose every event was taken back: an amount that does not grow
 // with how many were; and for what a sampled variable held before a time slot
 // passed over it: a copy of the variable, however many writes the pass made.
@@ -146,6 +147,103 @@ endmodule
 // for more than fifty thousand kibibytes besides.
 constexpr int kSampledArrayAddressLimitKib = 48'000;
 
+// A task that starts itself again in a thread, two hundred thousand times over,
+// so each thread is started within every one before it, all ended but the last,
+// which a disable of the task still ends (LRM 9.6.2).
+constexpr std::string_view kRestartingTask = R"(
+module Test;
+  int restarts = 0;
+  int at_disable;
+  task automatic restart();
+    fork
+      begin
+        #1 restarts++;
+        restart();
+      end
+    join_none
+  endtask
+  initial begin
+    restart();
+    #200000 disable restart;
+    at_disable = restarts;
+    #5;
+    if (at_disable < 199999 || restarts != at_disable)
+      $fatal(1, "%0d restarts, then %0d", at_disable, restarts);
+  end
+endmodule
+)";
+
+// The one thread alive at a time, and nothing of those before it: a few words
+// kept of each would ask for tens of thousands of kibibytes besides.
+constexpr int kRestartingTaskAddressLimitKib = 32'000;
+
+// Four thousand enables of one task inside each other, each starting a thread,
+// so the last thread is started within the task four thousand times over.
+constexpr std::string_view kThreadPerEnable = R"(
+module Test;
+  int ended = 0;
+  task automatic down(int levels);
+    fork
+      #100 ended++;
+    join_none
+    if (levels > 1) down(levels - 1);
+  endtask
+  initial begin
+    down(4000);
+    #1 disable down;
+    #200;
+    if (ended != 0) $fatal(1, "%0d threads ran on", ended);
+    down(4000);
+    #200;
+    if (ended != 4000) $fatal(1, "%0d threads ended", ended);
+  end
+endmodule
+)";
+
+// A record for each thread, where one for each enable around each thread would
+// ask for more than seven hundred thousand kibibytes.
+constexpr int kThreadPerEnableAddressLimitKib = 64'000;
+
+// A hundred thousand threads, each started by the one before it and all alive,
+// ended by each thing that ends a thread with its descendants (LRM 9.6.3, 9.7)
+// and by the end of the run.
+constexpr std::string_view kDeepLineage = R"(
+module Test;
+  int started = 0;
+  int ran_on = 0;
+  process top;
+  function automatic void nest(int levels);
+    fork
+      if (levels > 0) begin
+        started++;
+        nest(levels - 1);
+        #1000 ran_on++;
+      end
+    join_none
+  endfunction
+  initial begin
+    nest(100000);
+    #1 disable fork;
+    fork
+      begin
+        top = process::self();
+        nest(100000);
+      end
+    join_none
+    #1 top.kill();
+    #2000;
+    if (started != 200000 || ran_on != 0)
+      $fatal(1, "%0d started and %0d ran on", started, ran_on);
+    nest(100000);
+    #1 $finish;
+  end
+endmodule
+)";
+
+// What the threads alive at once hold, about a kibibyte each. Ending them
+// asks for no stack that grows with how deep they lie.
+constexpr int kDeepLineageAddressLimitKib = 256'000;
+
 // Builds `design` on the execution backend and runs it under `limit_kib`.
 void RunsInside(std::string_view design, int limit_kib) {
   const auto lyra = ResolveLyra();
@@ -191,6 +289,18 @@ TEST(RunMemory, ATimeoutTakenBackIsLetGo) {
 
 TEST(RunMemory, APassOverASampledArrayIsOneRun) {
   RunsInside(kSampledArrayPass, kSampledArrayAddressLimitKib);
+}
+
+TEST(RunMemory, ATaskRestartingItselfHoldsItsLastThread) {
+  RunsInside(kRestartingTask, kRestartingTaskAddressLimitKib);
+}
+
+TEST(RunMemory, AThreadHoldsEachTaskItWasStartedInOnce) {
+  RunsInside(kThreadPerEnable, kThreadPerEnableAddressLimitKib);
+}
+
+TEST(RunMemory, ThreadsEndHoweverDeepTheyLie) {
+  RunsInside(kDeepLineage, kDeepLineageAddressLimitKib);
 }
 
 }  // namespace

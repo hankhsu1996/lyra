@@ -301,7 +301,7 @@ class GeneratorInForce {
 };
 
 // What is in force while something runs. Five things are: the generator a
-// randomization call draws from (LRM 18.14), the disable targets it is inside
+// randomization call draws from (LRM 18.14), the disable targets it has entered
 // (LRM 9.6.2), the DPI-C import calls it is inside (LRM 35.5.3), the
 // evaluation of a waited expression it is making, whose report an exported
 // function foreign code calls reports into (LRM 9.4.2), and whether it ended
@@ -371,7 +371,7 @@ struct RunningState {
   GeneratorInForce generator;
   // Null where an object takes its generator from `generator`.
   InitializationRng* object_seeds;
-  EnclosingTargets targets;
+  EnteredTargets targets;
   ApplicationRoutineCalls application_calls;
   // Null where no evaluation is in progress.
   AccessReport* evaluation_report = nullptr;

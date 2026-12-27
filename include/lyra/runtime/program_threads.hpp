@@ -32,25 +32,24 @@ class ProgramThreads {
     return roots_.AllEnded();
   }
 
-  // A root has ended, as the observer of their ending is told; the last one
-  // ends the program.
-  void RootEnded(RuntimeEffects& effects);
+  // The last root has ended, as the observer of that is told, which ends the
+  // program.
+  void RootsEnded(RuntimeEffects& effects);
 
   // `$exit` from one of this program's threads, which is the running one.
   // Leaves that thread, so it does not return.
   [[noreturn]] void Exit(RuntimeEffects& effects);
 
  private:
-  // Ends every thread of the program, the running one excepted where it is
-  // one; answers whether it was, in which case it has been asked to end and
-  // has yet to leave.
-  auto EndEveryThread(RuntimeEffects& effects) -> bool;
+  // Ends every thread of the program. The running one, where it is one, has
+  // been asked to end and has yet to leave.
+  void EndEveryThread(RuntimeEffects& effects);
 
-  OwnedProcesses roots_{nullptr};
-  // Enrolled on the roots' ending, which tells it as each one ends.
+  OwnedProcesses roots_;
+  // Enrolled on the roots having all ended.
   WaitMembership roots_ending_;
-  // Set once the program has ended its threads, after which a root ending is
-  // one of those endings and ends nothing more.
+  // Set once the program has ended its threads, after which the last root
+  // ending is one of those endings and ends nothing more.
   bool ended_ = false;
 };
 

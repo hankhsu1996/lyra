@@ -88,7 +88,7 @@ void DisableFork(RuntimeEffects& runtime) {
   // thread has none.
   if (RuntimeProcess* process = runtime.RunningProcessIfMade();
       process != nullptr) {
-    process->DisableDescendants(runtime);
+    process->Children().EndAll(runtime);
   }
 }
 

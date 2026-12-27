@@ -139,10 +139,11 @@ segment it fills, its child scopes -- the class it is an object of, and, for a m
 program instance, the initialization generator of its instance (LRM 18.14.1). Queues, the processes
 that exist, what each effect is attributed to and what is running all live on the run.
 
-**A process is kept by whoever started it.** A process keeps the processes it started (LRM 9.5), a
-program its initial procedures (LRM 24.3), and the run every other execution no process started.
-What a process started is reached from it, for `wait fork` and `disable fork` (LRM 9.6.1, 9.6.3),
-and no index by scope stands beside that; `%m` reads the scope tree, never a process.
+**A process is kept until it ends by whoever started it, or by whatever reached its starter once
+that is gone.** A process keeps the processes it started (LRM 9.5), a program its initial procedures
+(LRM 24.3), and the run every other execution no process started. What a process started is reached
+from it, for `wait fork` and `disable fork` (LRM 9.6.1, 9.6.3), and no index by scope stands beside
+that; `%m` reads the scope tree, never a process.
 
 **What is running is the ambient execution identity, and there is no ambient scope.** The run holds
 one thing as running at a time -- a thread of frames, a reaction's evaluation, or code on no thread

@@ -40,20 +40,12 @@ auto ProcessStatus(const value::ObjectRef& self, base::SourceLocation at)
     -> value::Int;
 
 // LRM 9.7 `process::kill()`: forcibly terminate the process and all its
-// descendant subprocesses. Each terminated node is marked KILLED and its
-// execution released, so nothing can resume it, and every process awaiting one
-// is woken.
+// descendant subprocesses. Each is marked KILLED and its execution released, so
+// nothing can resume it, and every process awaiting one is woken.
 //
-// Killing the calling process or one of its ancestors is a deferred,
-// safe-boundary termination: a running process cannot release the execution it
-// is running in, and that execution is somewhere in the killed subtree. Every
-// off-path node (each parked at a safe boundary) is torn down synchronously,
-// while the chain that owns the running execution is kept linked so it stays
-// alive;
-// the running process's own termination is requested (taken off whatever could
-// wake it, cause recorded) and its body is unwound to the engine's resume
-// boundary, where the terminal state is published and the retained chain
-// released.
+// An execution under way, or with a foreign call still to return, cannot be
+// released where it stands. Such a process is asked to end, and ends once its
+// body has left; every other one ends here.
 void ProcessKill(
     const value::ObjectRef& self, RuntimeEffects& runtime,
     base::SourceLocation at);
@@ -78,8 +70,8 @@ class ProcessTerminationAwaiter final : public StateAwaiter {
  private:
   [[nodiscard]] auto Holds() const -> bool override;
 
-  // Holds the target across the suspension: once it has ended, whoever started
-  // it releases it, and this wait still reads it after that.
+  // Holds the target across the suspension: once it has ended nothing else need
+  // hold it, and this wait still reads it after that.
   value::ObjectRef target_;
 };
 
