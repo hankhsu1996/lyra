@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/runtime/effect_storage.hpp"
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/value/integral_words.hpp"
@@ -20,9 +21,15 @@ PartOriginal::PartOriginal() = default;
 
 PartOriginal::~PartOriginal() = default;
 
+auto AllocateFromEffectStorage(
+    EffectStorage& storage, std::size_t size, std::size_t alignment)
+    -> EffectStorage::Allocation {
+  return storage.Allocate(size, alignment);
+}
+
 void ReleaseToEffectStorage::operator()(PartOriginal* original) const noexcept {
   std::destroy_at(original);
-  storage->Release(original, bytes, alignment);
+  storage->Release(original, size_class, alignment);
 }
 
 void BitsOriginal::Words::Insert(

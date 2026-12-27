@@ -53,13 +53,19 @@ class PartOriginal {
   virtual void Exchange() = 0;
 };
 
+// The bytes of an original, handed out by `storage`. Defined in the library, as
+// every unit whose writes keep originals asks for them.
+[[nodiscard]] auto AllocateFromEffectStorage(
+    EffectStorage& storage, std::size_t size, std::size_t alignment)
+    -> EffectStorage::Allocation;
+
 // Ends an original and gives its bytes back to the effect storage they came
 // from. Originals are kept only for the parts modified and are all ended
 // together, when the interval ends, so the bytes are taken again next time
 // instead of asked of the system allocator.
 struct ReleaseToEffectStorage {
   EffectStorage* storage = nullptr;
-  std::size_t bytes = 0;
+  EffectStorage::SizeClass size_class{};
   std::size_t alignment = 0;
 
   void operator()(PartOriginal* original) const noexcept;
@@ -73,12 +79,14 @@ using OwnedOriginal = std::unique_ptr<PartOriginal, ReleaseToEffectStorage>;
 template <class Kind, class... Args>
 [[nodiscard]] auto NewOriginal(EffectStorage& storage, Args&&... args)
     -> OwnedOriginal {
-  void* const start = storage.Allocate(sizeof(Kind), alignof(Kind));
+  const EffectStorage::Allocation made =
+      AllocateFromEffectStorage(storage, sizeof(Kind), alignof(Kind));
   return {
-      std::construct_at(static_cast<Kind*>(start), std::forward<Args>(args)...),
+      std::construct_at(
+          static_cast<Kind*>(made.start), std::forward<Args>(args)...),
       ReleaseToEffectStorage{
           .storage = &storage,
-          .bytes = sizeof(Kind),
+          .size_class = made.size_class,
           .alignment = alignof(Kind)}};
 }
 

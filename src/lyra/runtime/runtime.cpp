@@ -102,14 +102,6 @@ class RunningAnEffect {
       "slot -- please report this as a bug");
 }
 
-// The same for asking what runs, which every nonblocking assignment and every
-// delayed drive does.
-[[noreturn]] [[gnu::cold]] [[gnu::noinline]] void NothingRunning() {
-  throw InternalError(
-      "Runtime: generated code runs only inside a process or on no thread, "
-      "and neither is running");
-}
-
 // The regions LRM 4.5 executes, each of which runs its own events and those of
 // the regions it moves into itself.
 enum class Execution : std::uint8_t {
@@ -880,34 +872,6 @@ auto Runner::Context() const noexcept -> ExecutionContext {
   std::unreachable();
 }
 
-auto Runner::Regions() const noexcept -> RegionSet {
-  switch (kind_) {
-    [[likely]] case RunnerKind::kReaction:
-      return static_cast<const Reaction&>(*this).Regions();
-    case RunnerKind::kCoroutineThread:
-      return static_cast<const CoroutineThread&>(*this).Context().regions;
-    case RunnerKind::kCalledProcess:
-      return static_cast<const CalledProcess&>(*this).Context().regions;
-    case RunnerKind::kNoThreadRun:
-      return static_cast<const NoThreadRun&>(*this).Context().regions;
-  }
-  std::unreachable();
-}
-
-auto Runner::Procedure() const noexcept -> ProcedureRef {
-  switch (kind_) {
-    [[likely]] case RunnerKind::kReaction:
-      return ProcedureRef(static_cast<const Reaction&>(*this));
-    case RunnerKind::kCoroutineThread:
-      return static_cast<const CoroutineThread&>(*this).Context().procedure;
-    case RunnerKind::kCalledProcess:
-      return static_cast<const CalledProcess&>(*this).Context().procedure;
-    case RunnerKind::kNoThreadRun:
-      return static_cast<const NoThreadRun&>(*this).Context().procedure;
-  }
-  std::unreachable();
-}
-
 // Code on no thread runs as no process.
 auto Runner::ProcessIfMade() -> RuntimeProcess* {
   switch (kind_) {
@@ -954,19 +918,10 @@ auto Runtime::RunningContext() const -> ExecutionContext {
   return running->Context();
 }
 
-auto Runtime::RunningRegions() const -> RegionSet {
-  const Runner* const running = RunningExecution();
-  if (running == nullptr) [[unlikely]] {
-    NothingRunning();
-  }
-  return running->Regions();
-}
-
-auto Runtime::RunningProcedure() const noexcept -> ProcedureRef {
-  const Runner* const running = running_.load(std::memory_order_acquire);
-  return running == nullptr
-             ? procedure_in_force_.load(std::memory_order_acquire)
-             : running->Procedure();
+void Runtime::NothingRunning() {
+  throw InternalError(
+      "Runtime: generated code runs only inside a process or on no thread, "
+      "and neither is running");
 }
 
 auto Runtime::KeepProcedure(const ProcedureContext& procedure) -> ProcedureRef {

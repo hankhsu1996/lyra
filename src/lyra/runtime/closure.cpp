@@ -13,12 +13,6 @@ ClosureValue::ClosureValue(const ClosureCommonEntries* vtable)
     : vtable_(vtable) {
 }
 
-void ClosureValue::End() {
-  if (vtable_->end != nullptr) {
-    vtable_->end(this);
-  }
-}
-
 template ClosureValue::ClosureValue(
     const ClosureVTable<support::EffectSignature>* vtable);
 template ClosureValue::ClosureValue(

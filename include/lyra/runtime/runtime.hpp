@@ -648,6 +648,11 @@ class Runtime final : public RuntimeEffects {
   // a file it cannot write being the tool's failure.
   void WriteStatistics();
 
+  // Raises that generated code asked what runs where nothing does. Kept apart
+  // from the asking, which every nonblocking assignment and every delayed drive
+  // does, so that it pays nothing for building the error it never raises.
+  [[noreturn]] [[gnu::cold]] [[gnu::noinline]] static void NothingRunning();
+
   FileTable files_;
   runtime::CommandLine command_line_;
   // What the command line's plusargs give as each limit of the run, read before
@@ -1013,6 +1018,47 @@ class RunnerGuard {
   Runtime* runtime_;
   Runner* previous_;
 };
+
+// A reaction, which is nearly everything that asks, holds both answers itself,
+// so asking it is no call; any other runner answers from its context.
+inline auto Runner::Regions() const noexcept -> RegionSet {
+  switch (kind_) {
+    [[likely]] case RunnerKind::kReaction:
+      return static_cast<const Reaction&>(*this).Regions();
+    case RunnerKind::kCoroutineThread:
+    case RunnerKind::kCalledProcess:
+    case RunnerKind::kNoThreadRun:
+      return Context().regions;
+  }
+  std::unreachable();
+}
+
+inline auto Runner::Procedure() const noexcept -> ProcedureRef {
+  switch (kind_) {
+    [[likely]] case RunnerKind::kReaction:
+      return ProcedureRef(static_cast<const Reaction&>(*this));
+    case RunnerKind::kCoroutineThread:
+    case RunnerKind::kCalledProcess:
+    case RunnerKind::kNoThreadRun:
+      return Context().procedure;
+  }
+  std::unreachable();
+}
+
+inline auto Runtime::RunningRegions() const -> RegionSet {
+  const Runner* const running = running_.load(std::memory_order_relaxed);
+  if (running == nullptr) [[unlikely]] {
+    NothingRunning();
+  }
+  return running->Regions();
+}
+
+inline auto Runtime::RunningProcedure() const noexcept -> ProcedureRef {
+  const Runner* const running = running_.load(std::memory_order_acquire);
+  return running == nullptr
+             ? procedure_in_force_.load(std::memory_order_acquire)
+             : running->Procedure();
+}
 
 inline void Reaction::RunPassAlone(
     RuntimeEffects& effects, Reaction*& evaluating) {
