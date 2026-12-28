@@ -1325,6 +1325,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kFileRead:
     case support::BuiltinFn::kFileReadWords:
     case support::BuiltinFn::kFileError:
+    case support::BuiltinFn::kDescribeFileError:
     case support::BuiltinFn::kFileUngetc:
     case support::BuiltinFn::kFileSeek:
     case support::BuiltinFn::kFileRewind:
@@ -1797,13 +1798,15 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     // An operation whose own name says the one kind of value it is over or
     // builds: a string repeated or built out of bits or text (LRM 11.4.12.1,
     // 6.16), the text a string, a run of bits or a literal's characters are
-    // read as (LRM 21.3.4.3, 5.9.1), and the run of bits text is.
+    // read as (LRM 21.3.4.3, 5.9.1), the run of bits text is, and its length.
     case support::BuiltinFn::kReplicateString:
     case support::BuiltinFn::kStringFromBits:
+    case support::BuiltinFn::kStringFromLiteralText:
     case support::BuiltinFn::kStringAsText:
     case support::BuiltinFn::kByteStringOfCharacters:
     case support::BuiltinFn::kByteStringFromText:
     case support::BuiltinFn::kByteStringToBitVec:
+    case support::BuiltinFn::kByteStringLen:
       return NamedAlone{};
 
     // A value of any type made of a value crossing with its type, a reference

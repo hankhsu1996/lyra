@@ -1417,12 +1417,18 @@ clang constructs a `std::string_view` from a literal and its length. A string is
 Text reaches a variable by the rules for assigning a string literal to one (LRM 5.9, 21.3.3), each
 one conversion from text: a string drops every zero character (LRM 6.16), an integral variable takes
 the text right-justified and an array of bytes takes its stream, both keeping every byte. A string
-read as text is its characters, so a scan of a string and a scan of an array are one entry. A format
-whose text only a string takes -- what `$sformatf` returns, a string `$sformat` writes, a piece of
-an assignment pattern's text -- yields that string itself, made where the text is written, as Rust's
-`format!` yields a `String` beside `write!` writing bytes. A scan reads a field into an array of
-bytes as the run of bits its characters are, a value the library defines that a completion can hold,
-which the array then takes as it takes any text.
+read as text is its characters, so a scan of a string and a scan of an array are one entry.
+
+A system function that writes text into a variable the call names (LRM 21.3.3, 21.3.4.2, 21.3.7)
+hands back text and does not ask what the variable is: the caller assigns it, one conversion to the
+variable's type and then the write, as clang makes the write-back of an HLSL `out` argument an
+ordinary `=` at the call. Where the function stops once the variable is filled (LRM 21.3.4.2), how
+many characters fill it is an operand, read off the variable's declaration. A scan and
+`$value$plusargs` know only while running whether a field is a number or text, so each reads a field
+at the type the call states for it, an array of bytes as the run of bits its characters are, and the
+caller assigns that the same way. An expression whose own type is string -- `$sformatf`, a piece of
+an assignment pattern's text -- has its format yield the string itself, made where the text is
+written, as Rust's `format!` yields a `String` beside `write!` writing bytes.
 
 ### Writes, literals and selects
 

@@ -32,10 +32,9 @@ struct Answer {
 };
 
 auto ErrorOf(FileTable& files, std::int64_t fd) -> Answer {
-  const auto answer = files.Error(fd);
+  const std::int64_t code = files.Error(fd).ToInt64();
   return Answer{
-      .code = answer.Component<0>().ToInt64(),
-      .text = std::string(answer.Component<1>().View())};
+      .code = code, .text = lyra::runtime::DescribeFileError(code).IntoBytes()};
 }
 
 auto Opened(FileTable& files, std::string_view name, std::string_view mode)

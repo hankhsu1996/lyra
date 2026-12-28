@@ -2,11 +2,11 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
+#include <limits>
 #include <optional>
 #include <span>
-#include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -120,89 +120,75 @@ auto LowerFileFlushCall(
       std::move(operands), process.Owner().Unit().builtins.void_type);
 }
 
-// The text a read delivers is an SV string; LRM 21.3.4.2 also admits an
-// integral destination, whose width bounds the read, and no entry carries that
-// sizing rule yet.
-auto RequireStringDestination(
-    const mir::CompilationUnit& unit, mir::TypeId destination,
-    std::string_view name, source::SpanId span) -> diag::Result<void> {
-  if (unit.types.Get(destination).IsDeclaredBy(support::LibraryDecl::kString))
-    return {};
-  return diag::Fail(
-      span, diag::DiagCode::kUnsupportedSubroutineArgument,
-      "'{}' into an integral destination, whose width bounds the read, is not "
-      "yet supported",
-      name);
+// `answer`, the `int` an entry answers `$fgets`, `$ferror` or `$fread` with, as
+// the `integer` the front end types the call, which is what LRM 21.3.4 reads
+// its code into.
+auto AsCallResult(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId answer)
+    -> mir::ExprId {
+  return ConvertToType(unit, block, answer, unit.builtins.integer);
 }
 
-// How many a read reached, as the `integer` the call is: the entry answers it
-// at the type `layout` gives the result, and the front end types `$fgets`,
-// `$ferror` and `$fread` as the `integer` the code of LRM 21.3.4 is read into.
-auto ReadCount(
-    mir::CompilationUnit& unit, mir::Builder block, mir::LocalId completion,
-    const CompletionLayout& layout) -> mir::ExprId {
-  return ConvertToType(
-      unit, block,
-      ProjectCompletionComponent(
-          block, completion, CompletionPayloadType(unit, layout.components),
-          kCompletionResult, layout.components.at(kCompletionResult.value)),
-      unit.builtins.integer);
-}
-
-// Emits the call, stores the component it settles for the destination into the
-// place the source named, and yields the count it settled for itself -- the
-// steps of one block expression, so a read that writes back stands wherever the
-// source wrote it.
-//
-// The destination is an `output` for either of these, so nothing crosses in
-// (LRM 13.5): what the place held before says nothing about the text being
-// delivered, and all of it is replaced.
-auto BuildTextRead(
-    ProcessLowerer& process, BlockBuilder& steps, support::BuiltinFn builtin_fn,
-    std::vector<mir::ExprId> operands, Lvalue destination,
-    mir::TypeId destination_type) -> diag::Result<mir::Expr> {
-  auto& unit = process.Owner().Unit();
-  const CompletionLayout layout = BuildCompletionLayout(
-      {CalleeFormal{
-          .direction = hir::ParamDirection::kOutput,
-          .type = destination_type,
-          .source_type = destination.source_type}},
-      unit.builtins.int_type);
-  const mir::TypeId payload = CompletionPayloadType(unit, layout.components);
-  const std::array writebacks{CompletionWriteback{
-      .target = std::move(destination),
-      .component = *layout.formals.front().component,
-      .type = destination_type}};
-  auto completion = BindCompletion(
-      process.Owner(), steps.Frame(),
-      BuildFileIoCall(
-          process, steps.Frame(), builtin_fn, std::move(operands), payload),
-      payload, writebacks);
-  if (!completion) return std::unexpected(std::move(completion.error()));
-  return steps.Build(ReadCount(unit, steps.Body(), *completion, layout));
+// How many characters fill a variable declared at `type` (LRM 21.3.4.2): the
+// whole bytes a packed one has, or one for each element an array of bytes may
+// hold, which its declaration states for a fixed-size array and a bounded
+// queue. Any other variable takes the size of what is assigned to it and is
+// never filled.
+auto CharacterCapacityOf(UnitLowerer& unit_lowerer, hir::TypeId type)
+    -> std::uint64_t {
+  constexpr std::uint64_t kBitsPerCharacter = 8;
+  const hir::Type& declared = unit_lowerer.Hir().types.Get(type);
+  if (declared.IsIntegral()) {
+    return unit_lowerer.Unit()
+               .types.Get(unit_lowerer.TranslateType(type))
+               .Integral()
+               .bit_width /
+           kBitsPerCharacter;
+  }
+  if (const auto* fixed = declared.As<hir::UnpackedArrayType>()) {
+    return fixed->dim.ElementCount();
+  }
+  const auto* queue = declared.As<hir::QueueType>();
+  if (queue != nullptr && queue->max_bound.has_value()) {
+    return *queue->max_bound + 1;
+  }
+  return std::numeric_limits<std::int64_t>::max();
 }
 
 // $fgets(str, fd) -- LRM 21.3.4.2.
 auto LowerFileGetsCall(
-    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
-    std::string_view name, source::SpanId span) -> diag::Result<mir::Expr> {
+    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call)
+    -> diag::Result<mir::Expr> {
   const std::vector<hir::ExprId> operands = RequiredOperands(call, 2);
   BlockBuilder steps(frame);
 
   const hir::Expr& line_hir = process.HirExprs().Get(operands[0]);
-  const mir::TypeId line_type = process.Owner().TranslateType(line_hir.type);
-  auto valid_or =
-      RequireStringDestination(process.Owner().Unit(), line_type, name, span);
-  if (!valid_or) return std::unexpected(std::move(valid_or.error()));
   auto line_or = LowerLvalue(process, line_hir, steps.Frame());
   if (!line_or) return std::unexpected(std::move(line_or.error()));
 
   auto fd_or = BuildMachineIntOperand(process, steps.Frame(), operands[1]);
   if (!fd_or) return std::unexpected(std::move(fd_or.error()));
 
-  return BuildTextRead(
-      process, steps, support::BuiltinFn::kFileGets, {*fd_or},
-      *std::move(line_or), line_type);
+  const mir::CompilationUnit& unit = process.Owner().Unit();
+  const mir::TypeId text_type = unit.builtins.byte_string;
+  mir::Builder body = steps.Body();
+  const mir::ExprId max_characters = mir::BuildMachineCount(
+      unit, body, CharacterCapacityOf(process.Owner(), line_hir.type));
+  const mir::LocalId line = DeclareLocal(
+      steps.Frame(), body.Add(BuildFileIoCall(
+                         process, steps.Frame(), support::BuiltinFn::kFileGets,
+                         {*fd_or, max_characters}, text_type)));
+  auto stored = AppendStores(
+      process.Owner(), steps.Frame(), *line_or,
+      body.ReadLocal(line, text_type));
+  if (!stored) return std::unexpected(std::move(stored.error()));
+  // The count is of what was read, whatever of it the variable keeps.
+  return steps.Build(AsCallResult(
+      unit, body,
+      body.Add(
+          mir::MakeBuiltinCall(
+              unit, body.Body(), support::BuiltinFn::kByteStringLen,
+              body.LocalPlace(line, text_type), {}, unit.builtins.int_type))));
 }
 
 // A memory `$fread` loads (LRM 21.3.4.4): its own element, which is one word,
@@ -346,20 +332,6 @@ auto LowerFileReadCall(
   const bool is_memory =
       mir::ImplementsLanguageTrait(unit, dest_type, support::kMemoryWords);
 
-  if (!is_memory) {
-    // LRM 21.3.4.4 says start and count "are ignored if $fread is loading an
-    // integral variable"; refusing rather than dropping them surfaces the
-    // mistake instead of running a call the source did not write.
-    if (call.arguments.size() != 2) {
-      return std::unexpected(
-          diag::Make(
-              diag::DiagCode::kUnsupportedSubroutineArgument,
-              "a start or a count argument on '$fread' into an integral "
-              "variable is not yet supported")
-              .WithNote("leave them out, since the standard ignores them"));
-    }
-  }
-
   BlockBuilder steps(frame);
   const WalkFrame& step_frame = steps.Frame();
   mir::Builder body = steps.Body();
@@ -387,8 +359,23 @@ auto LowerFileReadCall(
   if (!dest_or) return std::unexpected(std::move(dest_or.error()));
   auto dest = ReadThenWrite(unit_lowerer, step_frame, *std::move(dest_or));
   if (!dest) return std::unexpected(std::move(dest.error()));
+  // The arguments are evaluated in the order they are written, the destination
+  // first.
+  const mir::LocalId incoming = DeclareLocal(step_frame, dest->incoming);
   auto fd_or = BuildMachineIntOperand(process, step_frame, head[1]);
   if (!fd_or) return std::unexpected(std::move(fd_or.error()));
+  const mir::LocalId fd = DeclareLocal(step_frame, *fd_or);
+  // LRM 21.3.4.4: a start and a count "are ignored if $fread is loading an
+  // integral variable". Each is evaluated, as every argument is, and nothing
+  // reads what it came to.
+  for (const std::size_t ignored : {2U, 3U}) {
+    const std::optional<hir::ExprId> given = OptionalOperand(call, ignored);
+    if (!given) continue;
+    auto evaluated =
+        process.LowerIgnoredExpr(hir_proc.exprs.Get(*given), step_frame);
+    if (!evaluated) return std::unexpected(std::move(evaluated.error()));
+    body.AppendStmt(mir::ExprStmt{.expr = body.Add(*std::move(evaluated))});
+  }
   const CompletionLayout layout = BuildCompletionLayout(
       {CalleeFormal{
           .direction = hir::ParamDirection::kInOut,
@@ -404,16 +391,22 @@ auto LowerFileReadCall(
       unit_lowerer, step_frame,
       BuildFileIoCall(
           process, step_frame, support::BuiltinFn::kFileRead,
-          {dest->incoming, *fd_or}, payload),
+          {body.ReadLocal(incoming, dest_type),
+           body.ReadLocal(fd, unit.builtins.machine_int64)},
+          payload),
       payload, writebacks);
   if (!completion) return std::unexpected(std::move(completion.error()));
-  return steps.Build(ReadCount(unit, body, *completion, layout));
+  return steps.Build(AsCallResult(
+      unit, body,
+      ProjectCompletionComponent(
+          body, *completion, payload, kCompletionResult,
+          unit.builtins.int_type)));
 }
 
 // $ferror(fd, str) -- LRM 21.3.7.
 auto LowerFileErrorCall(
-    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
-    std::string_view name, source::SpanId span) -> diag::Result<mir::Expr> {
+    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call)
+    -> diag::Result<mir::Expr> {
   const std::vector<hir::ExprId> operands = RequiredOperands(call, 2);
   BlockBuilder steps(frame);
 
@@ -422,25 +415,34 @@ auto LowerFileErrorCall(
   const mir::ExprId fd_id = *fd_or;
 
   const hir::Expr& message_hir = process.HirExprs().Get(operands[1]);
-  const mir::TypeId message_type =
-      process.Owner().TranslateType(message_hir.type);
-  auto valid_or = RequireStringDestination(
-      process.Owner().Unit(), message_type, name, span);
-  if (!valid_or) return std::unexpected(std::move(valid_or.error()));
   auto message_or = LowerLvalue(process, message_hir, steps.Frame());
   if (!message_or) return std::unexpected(std::move(message_or.error()));
 
-  return BuildTextRead(
-      process, steps, support::BuiltinFn::kFileError, {fd_id},
-      *std::move(message_or), message_type);
+  const mir::CompilationUnit& unit = process.Owner().Unit();
+  const mir::TypeId code_type = unit.builtins.int_type;
+  mir::Builder body = steps.Body();
+  const mir::LocalId code = DeclareLocal(
+      steps.Frame(), body.Add(BuildFileIoCall(
+                         process, steps.Frame(), support::BuiltinFn::kFileError,
+                         {fd_id}, code_type)));
+  auto stored = AppendStores(
+      process.Owner(), steps.Frame(), *message_or,
+      body.Add(
+          mir::MakeBuiltinCall(
+              unit, body.Body(), support::BuiltinFn::kDescribeFileError,
+              std::nullopt,
+              {BuildToInt64Call(unit, body, body.ReadLocal(code, code_type))},
+              unit.builtins.byte_string)));
+  if (!stored) return std::unexpected(std::move(stored.error()));
+  return steps.Build(AsCallResult(unit, body, body.ReadLocal(code, code_type)));
 }
 
 }  // namespace
 
 auto LowerFileIOSystemSubroutineCall(
     ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
-    std::string_view name, const support::FileIOSystemSubroutineInfo& info,
-    source::SpanId span) -> diag::Result<mir::Expr> {
+    const support::FileIOSystemSubroutineInfo& info)
+    -> diag::Result<mir::Expr> {
   const auto& builtins = process.Owner().Unit().builtins;
   switch (info.builtin_fn) {
     case support::BuiltinFn::kFileOpen:
@@ -469,9 +471,9 @@ auto LowerFileIOSystemSubroutineCall(
     case support::BuiltinFn::kFileFlush:
       return LowerFileFlushCall(process, frame, call);
     case support::BuiltinFn::kFileGets:
-      return LowerFileGetsCall(process, frame, call, name, span);
+      return LowerFileGetsCall(process, frame, call);
     case support::BuiltinFn::kFileError:
-      return LowerFileErrorCall(process, frame, call, name, span);
+      return LowerFileErrorCall(process, frame, call);
     case support::BuiltinFn::kFileRead:
       return LowerFileReadCall(process, frame, call);
     default:

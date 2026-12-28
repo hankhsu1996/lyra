@@ -53,9 +53,9 @@ class ChannelCancellation {
   std::vector<std::stop_token> tokens_;
 };
 
-// What a read that delivers text completes with: how many bytes it read, and
-// the text those bytes make (LRM 21.3.4.2, 21.3.7).
-using TextRead = value::Tuple<value::Int, value::String>;
+// The description of the error `code` is, as `$ferror` writes it: none for
+// zero, which is no error (LRM 21.3.7).
+[[nodiscard]] auto DescribeFileError(std::int64_t code) -> value::ByteString;
 
 // What a read of binary data completes with: how many bytes it read, and the
 // destination those bytes filled (LRM 21.3.4.4). The destination crosses in
@@ -211,10 +211,11 @@ class FileTable {
   // any read returns -1). Returns 0 on success or -1 on error.
   auto Ungetc(std::int64_t c, std::int64_t fd) -> value::Int;
 
-  // LRM 21.3.4.2 $fgets. Reads bytes up to and including the next newline, or
-  // until EOF, and completes with how many it read -- zero on error -- and the
-  // line they make.
-  auto Gets(std::int64_t fd) -> TextRead;
+  // LRM 21.3.4.2 $fgets. Reads bytes up to and including the next newline,
+  // until it has read `max_characters`, which fill the variable, or until EOF,
+  // and answers the line they make, whose length is how many it read -- none on
+  // error.
+  auto Gets(std::int64_t fd, std::int64_t max_characters) -> value::ByteString;
 
   // What `$fscanf` of `fd` reads; the operation ends with the input.
   auto ScanInputOf(std::int64_t fd) -> FileScanInput;
@@ -267,9 +268,9 @@ class FileTable {
   // observed on `fd`, zero otherwise.
   auto Eof(std::int64_t fd) -> value::Int;
 
-  // LRM 21.3.7 $ferror. Completes with the code of the error the most recent
-  // operation given `fd` met and its description, or zero and no text.
-  auto Error(std::int64_t fd) -> TextRead;
+  // LRM 21.3.7 $ferror. The code of the error the most recent operation given
+  // `fd` met, or zero.
+  auto Error(std::int64_t fd) -> value::Int;
 
   // LRM 21.3.6 $fflush. Flushing every open file and flushing the files a
   // descriptor names -- a single FD, or every set-bit MCD channel -- are two

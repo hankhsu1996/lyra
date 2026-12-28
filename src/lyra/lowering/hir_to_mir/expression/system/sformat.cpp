@@ -13,7 +13,6 @@
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
-#include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/print_items.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -24,25 +23,11 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/stmt.hpp"
-#include "lyra/mir/type.hpp"
-#include "lyra/mir/type_id.hpp"
-#include "lyra/support/library_decl.hpp"
 #include "lyra/support/system_subroutine.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
 namespace {
-
-// What a format yields for a destination of type `destination`: for a string,
-// the string its text makes, as a string literal assigned to one is (LRM
-// 6.16); for any other type, the text, of which the destination keeps what a
-// conversion keeps (LRM 5.9).
-auto FormattedAsFor(const mir::CompilationUnit& unit, mir::TypeId destination)
-    -> FormattedAs {
-  return unit.types.Get(destination).IsDeclaredBy(support::LibraryDecl::kString)
-             ? FormattedAs::kString
-             : FormattedAs::kText;
-}
 
 template <ExprLowerer Lowerer>
 auto BuildSFormatCallExpr(
@@ -115,21 +100,16 @@ auto LowerSFormatSystemSubroutineCallStmt(
   auto out_or =
       LowerLvalue(process, hir_proc.exprs.Get(operands[0]), steps.Frame());
   if (!out_or) return std::unexpected(std::move(out_or.error()));
-  const mir::TypeId out_type =
-      process.Owner().TranslateType(hir_proc.exprs.Get(operands[0]).type);
 
   auto call_expr_or = BuildSFormatCallExpr(
-      process, steps.Frame(), call, info, 1,
-      FormattedAsFor(process.Owner().Unit(), out_type));
+      process, steps.Frame(), call, info, 1, FormattedAs::kText);
   if (!call_expr_or) return std::unexpected(std::move(call_expr_or.error()));
-  const mir::ExprId call_id = body.Add(*std::move(call_expr_or));
 
   // LRM 21.3.3: the formatted text reaches output_var under the LRM 5.9
   // string-literal assignment rules.
-  const mir::ExprId value_id =
-      ConvertToType(process.Owner().Unit(), body, call_id, out_type);
-
-  auto stored = AppendStores(process.Owner(), steps.Frame(), *out_or, value_id);
+  auto stored = AppendStores(
+      process.Owner(), steps.Frame(), *out_or,
+      body.Add(*std::move(call_expr_or)));
   if (!stored) return std::unexpected(std::move(stored.error()));
   return steps.BuildStatement();
 }

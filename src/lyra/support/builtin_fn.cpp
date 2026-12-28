@@ -1796,8 +1796,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "file_gets",
           .declaration = Method{"Gets"},
-          .takes_the_location = false,
-          .answer_told = AnswerTold::kAnswerType};
+          .takes_the_location = false};
     // Generic over the type each conversion's output is read at, as
     // `$sscanf` is (LRM 21.3.4.3).
     case BuiltinFn::kFileScan:
@@ -1843,8 +1842,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "file_error",
           .declaration = Method{"Error"},
-          .takes_the_location = false,
-          .answer_told = AnswerTold::kAnswerType};
+          .takes_the_location = false};
+    case BuiltinFn::kDescribeFileError:
+      return {
+          .name = "describe_file_error",
+          .declaration = RuntimeFunction("DescribeFileError"),
+          .takes_the_location = false};
     case BuiltinFn::kFileFlush:
       return {
           .name = "file_flush",
@@ -3825,8 +3828,18 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = StaticFactory{"FromIntegral"},
           .takes_the_location = false,
           .operands = {kBits}};
+    case BuiltinFn::kStringFromLiteralText:
+      return {
+          .name = "string_from_literal_text",
+          .declaration = StaticFactory{"FromLiteralText"},
+          .takes_the_location = false};
     case BuiltinFn::kIntegralFromText:
       return IntegralEntry(IntegralOp::kFromText, ValueFunction("FromText"));
+    case BuiltinFn::kByteStringLen:
+      return {
+          .name = "byte_string_len",
+          .declaration = Method{"Len"},
+          .takes_the_location = false};
     case BuiltinFn::kByteStringToBitVec:
       return {
           .name = "byte_string_to_bit_vec",

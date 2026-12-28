@@ -118,24 +118,28 @@ void lyra_rt_file_close(void* files, std::int64_t descriptor);
 auto lyra_rt_file_getc(void* files, std::int64_t fd, void* out) -> void*;
 auto lyra_rt_file_ungetc(
     void* files, std::int64_t c, std::int64_t fd, void* out) -> void*;
-// A read that answers through an argument the call names completes with how
-// many bytes it read and the destination those bytes filled (LRM 21.3.4.2,
-// 21.3.4.4, 21.3.7). A binary read is handed the destination as well, because
-// its shape decides how much is read and what the file does not reach keeps
-// what it held; reading into an integral variable and reading into a memory
-// are two requests, and a memory's range and window reach the second as
-// operands of their own. A memory is a fixed-size unpacked array, which crosses
-// as its elements with its type beside them.
+// LRM 21.3.4.2 `$fgets`: the line read, as text of at most `max_characters`
+// characters, which is how many fill the variable it is read into.
 auto lyra_rt_file_gets(
-    void* files, std::int64_t fd, const void* answer_type, void* out) -> void*;
+    void* files, std::int64_t fd, std::int64_t max_characters, void* out)
+    -> void*;
 // LRM 21.3.4.3 `$fscanf`, parsing from the descriptor's stream: the completion
 // is `$sscanf`'s, the two counts and one value per output.
 auto lyra_rt_file_scan(
     void* files, std::int64_t fd, const void* format, const void* scope_path,
     const void* time_format, std::int64_t timeunit_power, const void* location,
     const void* answer_type, void* out) -> void*;
-auto lyra_rt_file_error(
-    void* files, std::int64_t fd, const void* answer_type, void* out) -> void*;
+// LRM 21.3.7 `$ferror`: the code of the error the descriptor's most recent
+// operation met, and the text describing the error a code is.
+auto lyra_rt_file_error(void* files, std::int64_t fd, void* out) -> void*;
+auto lyra_rt_describe_file_error(std::int64_t code, void* out) -> void*;
+// A binary read completes with how many bytes it read and the destination
+// those bytes filled (LRM 21.3.4.4). It is handed the destination as well,
+// because its shape decides how much is read and what the file does not reach
+// keeps what it held; reading into an integral variable and reading into a
+// memory are two requests, and a memory's range and window reach the second as
+// operands of their own. A memory is a fixed-size unpacked array, which crosses
+// as its elements with its type beside them.
 auto lyra_rt_file_read(
     void* files, const void* dest, std::int64_t dest_width, bool dest_is_signed,
     bool dest_is_four_state, std::int64_t fd, const void* answer_type,
@@ -1903,6 +1907,8 @@ void lyra_rt_assert(bool holds, const char* message, const void* location);
 auto lyra_rt_string_from_bits(
     const void* bits, std::int64_t bits_width, bool bits_are_four_state,
     void* out) -> void*;
+// LRM 5.9, 6.16: the string that takes text, its NUL bytes removed.
+auto lyra_rt_string_from_literal_text(const void* text, void* out) -> void*;
 // A string's characters as text (LRM 21.3.4.3, 5.9).
 auto lyra_rt_string_as_text(const void* value, void* out) -> void*;
 // A string's characters read where they lie, which the string must outlive.
@@ -1962,6 +1968,8 @@ auto lyra_rt_byte_string_of_characters(const void* run, void* out) -> void*;
 // Text as the stream of an unpacked array of bytes holding its characters,
 // every one kept (LRM 5.9, 7.6).
 auto lyra_rt_byte_string_to_bit_vec(const void* text, void* out) -> void*;
+// How many characters text is, as an `int` (LRM 21.3.4.2).
+auto lyra_rt_byte_string_len(const void* text, void* out) -> void*;
 
 auto lyra_rt_string_add(const void* lhs, const void* rhs, void* out) -> void*;
 auto lyra_rt_string_concat(void* parts, std::uint64_t parts_count, void* out)

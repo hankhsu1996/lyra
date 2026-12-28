@@ -242,7 +242,10 @@ auto PlacesNamed(L& lowerer, const hir::Expr& expr, WalkFrame frame)
     mir::ExprId value) -> diag::Result<std::vector<Share>>;
 
 // Writes `value` to `lvalue` where `frame` stands: one store per place, each
-// of its share, appended to the frame's block as the share is cut. Every place
+// of its share, appended to the frame's block as the share is cut. The value
+// may be of a type of its own, as what a system function hands back is: it is
+// converted to what it is written to as an assignment converts it (LRM 10.7),
+// text by the rules for a string literal (LRM 5.9). Every place
 // of a join, of a select of one or of a stream target is located before the
 // first is written, so an operand whose index another operand's store would
 // change names what it named when the write began; a `with` range in a stream

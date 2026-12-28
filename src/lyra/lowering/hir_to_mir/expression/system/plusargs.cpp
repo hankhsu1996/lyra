@@ -74,8 +74,8 @@ auto LowerValuePlusargs(
   // unpacked array of bytes of any kind takes text, which the store converts as
   // an assignment does (LRM 5.9).
   const hir::Expr& target_hir = hir_exprs.Get(operands[1]);
-  const mir::TypeId target_type = unit_lowerer.TranslateType(target_hir.type);
-  const mir::TypeId converted_type = TypeReadInto(unit, target_type);
+  const mir::TypeId converted_type =
+      TypeReadInto(unit, unit_lowerer.TranslateType(target_hir.type));
   mir::Direct callee{
       .target = support::BuiltinFn::kValuePlusargs,
       .type_arguments = {converted_type}};
@@ -93,15 +93,11 @@ auto LowerValuePlusargs(
   const WalkFrame stored_frame = step_frame.WithBlock(&stored);
   auto place_or = LowerLvalue(lowerer, target_hir, stored_frame);
   if (!place_or) return std::unexpected(std::move(place_or.error()));
-  mir::Builder stored_body = stored_frame.Builder();
   auto store = AppendStores(
       unit_lowerer, stored_frame, *place_or,
-      ConvertToType(
-          unit, stored_body,
-          ProjectCompletionComponent(
-              stored_body, completion, payload, kConvertedValue,
-              converted_type),
-          target_type));
+      ProjectCompletionComponent(
+          stored_frame.Builder(), completion, payload, kConvertedValue,
+          converted_type));
   if (!store) return std::unexpected(std::move(store.error()));
   body.AppendIfThen(
       ReduceToCondition(
