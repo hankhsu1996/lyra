@@ -7,13 +7,20 @@ name: C++ Tidy (Nightly)
 # the run.
 on:
   schedule:
-    - cron: '0 12 * * *'
+    - cron: "0 12 * * *"
   workflow_dispatch:
 
 jobs:
+  # The whole tree is about twenty hours of one core, so it is divided into
+  # parts, each about an hour of a runner. Every part runs whatever another one
+  # found, since what is wanted is all the findings.
   tidy:
-    name: Run clang-tidy
+    name: Run clang-tidy (part ${{ matrix.part }})
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -65,11 +72,16 @@ jobs:
               | map(min_by(.arguments | any(contains("-ST-"))))' \
             compile_commands.json > tidy/compile_commands.json
 
-      # The limit is below the six hours GitHub gives a job, since a step that
-      # reaches its own limit fails, and a job that reaches GitHub's is only
-      # cancelled, which reads as a night with nothing to report.
+      # The limit is the step's own, since a step that reaches its limit fails,
+      # and a job that reaches GitHub's is only cancelled, which reads as a
+      # night with nothing to report. A part takes every sixth source in the
+      # order of their paths, so the costly ones, which lie together in one
+      # directory, are shared out.
       - name: Run clang-tidy
-        timeout-minutes: 300
+        timeout-minutes: 180
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
         run: |
           # `-system-headers` is what makes this see our own headers at all:
           # the generated database reaches them through `-isystem include`, so
@@ -78,8 +90,9 @@ jobs:
           # forward the flag, so clang-tidy is driven directly.
           # A source that does not compile makes clang-tidy exit nonzero; the
           # step after this one reads that from the log instead.
-          find src -name '*.cpp' -print0 \
-            | xargs -0 -P "$(nproc)" -n 1 clang-tidy -p tidy -quiet \
+          find src -name '*.cpp' | sort \
+            | split -n "r/${PART}/${PARTS}" \
+            | xargs -d '\n' -P "$(nproc)" -n 1 clang-tidy -p tidy -quiet \
                 -header-filter='^.*(src|include)/lyra/.*' \
                 -system-headers > tidy.log 2>&1 || true
 
@@ -92,21 +105,40 @@ jobs:
             exit 1
           fi
 
-      # A finding in a header is printed for every source that includes it, and
-      # is one finding.
-      - name: Summarize findings
-        if: always()
-        run: |
-          grep -E '(warning|error): .*\[[A-Za-z0-9.,-]+\]$' tidy.log | sort -u > findings.txt || true
-          echo "### clang-tidy" >> $GITHUB_STEP_SUMMARY
-          echo "Total findings: $(wc -l < findings.txt)" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          grep -oE '\[[A-Za-z0-9.,-]+\]$' findings.txt | sort | uniq -c | sort -rn >> $GITHUB_STEP_SUMMARY || true
-          echo '```' >> $GITHUB_STEP_SUMMARY
-
-      - name: Upload full log
+      - name: Upload the log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: clang-tidy-log
+          name: clang-tidy-log-${{ matrix.part }}
           path: tidy.log
+
+  # A finding in a header is printed for every source that includes it, in any
+  # part, and is one finding.
+  summarize:
+    name: Summarize findings
+    needs: tidy
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download the logs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: clang-tidy-log-*
+          path: logs
+
+      - name: Summarize findings
+        run: |
+          cat logs/*/tidy.log | grep -E '(warning|error): .*\[[A-Za-z0-9.,-]+\]$' | sort -u > findings.txt || true
+          {
+            echo "### clang-tidy"
+            echo "Total findings: $(wc -l < findings.txt)"
+            echo '```'
+            grep -oE '\[[A-Za-z0-9.,-]+\]$' findings.txt | sort | uniq -c | sort -rn || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the findings
+        uses: actions/upload-artifact@v4
+        with:
+          name: clang-tidy-findings
+          path: findings.txt
