@@ -333,12 +333,24 @@ auto CompileRuntimeSources(
     const std::filesystem::path& dir)
     -> diag::Result<std::vector<ActionResult>>;
 
+// A version of a library's names that `library`, a shared library a link takes,
+// was built against and that no library the link found has.
+struct MissingVersion {
+  std::string library;
+  std::string version;
+
+  auto operator<=>(const MissingVersion&) const = default;
+};
+
 // A link that found names nothing it links defines: each name once, sorted, so
 // the report is the same whichever linker wrote it and however many places
 // refer to each, and the lines of the linker's report that are about anything
-// else, empty where there are none.
+// else, empty where there are none. A name a shared library needs at a version
+// is told by the version alone, sorted by library, since what is missing is a
+// library new enough to have it.
 struct UndefinedNames {
   std::vector<std::string> names;
+  std::vector<MissingVersion> missing_versions;
   std::string rest;
 };
 
@@ -355,5 +367,15 @@ auto LinkProgram(
     std::span<const std::string> inputs, std::span<const std::string> flags,
     const std::filesystem::path& program, const std::filesystem::path& cxx)
     -> std::expected<void, LinkFailure>;
+
+// The versions the shared libraries among `inputs` need that a program `cxx`
+// links could not give them, found by linking those libraries alone into
+// `trial`. No design is part of that, so it is asked before one is read.
+// Whatever else the trial finds missing the design may supply, so it is no
+// answer, and neither is a trial that cannot run. Empty where the linker checks
+// no version, as mold does not.
+auto FindMissingVersions(
+    std::span<const DpiLinkInput> inputs, const std::filesystem::path& trial,
+    const std::filesystem::path& cxx) -> std::vector<MissingVersion>;
 
 }  // namespace lyra::driver

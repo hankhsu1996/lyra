@@ -1052,14 +1052,66 @@ auto CarryDpiInputs(
   return carried;
 }
 
+// A name a linker's report says nothing it links defines, with the version it
+// is needed at and the shared library needing it, where the line says them, and
+// whether the line after it is the one that names that library.
+struct UndefinedReference {
+  std::string_view name;
+  std::optional<std::string_view> version;
+  std::optional<std::string_view> library;
+  bool library_is_next = false;
+};
+
+// `written` as a linker writes a name needed at a version, "name@version", or
+// a name alone.
+auto SplitVersion(std::string_view written) -> UndefinedReference {
+  const std::size_t at = written.rfind('@');
+  if (at == std::string_view::npos || at + 1 == written.size()) {
+    return {.name = written, .version = std::nullopt, .library = std::nullopt};
+  }
+  // A library's default version of a name is written after two.
+  const std::string_view name = written.substr(0, at);
+  return {
+      .name = name.ends_with('@') ? name.substr(0, name.size() - 1) : name,
+      .version = written.substr(at + 1),
+      .library = std::nullopt};
+}
+
+// The shared library GNU ld and gold open the report of a reference with, given
+// what `said` holds before the reference. An object's reference is placed
+// instead, at an offset of a section or a line of its source.
+auto LibraryReferring(std::string_view said)
+    -> std::optional<std::string_view> {
+  for (const std::string_view after : {": ", ": error"}) {
+    if (said.ends_with(after)) {
+      said.remove_suffix(after.size());
+    }
+  }
+  if (const std::size_t before = said.rfind(": ");
+      before != std::string_view::npos) {
+    said.remove_prefix(before + 2);
+  }
+  const std::string_view last = said.substr(said.rfind(':') + 1);
+  const bool is_a_place =
+      said.ends_with(')') ||
+      last.find_first_not_of("0123456789") == std::string_view::npos;
+  if (is_a_place) {
+    return std::nullopt;
+  }
+  return said;
+}
+
 // The name a line of a linker's report says nothing it links defines, where it
 // says one. GNU ld and gold write "undefined reference to" and the name in
-// quotes, repeated for the places that refer to it, and lld and mold
-// "undefined symbol: name" once for each name, lld naming an internal, hidden
-// or protected one as such. GNU ld's "undefined reference to symbol 'name'"
-// is not one of these: it says the name is defined in a library the link was
-// not given.
-auto UndefinedNameOn(std::string_view line) -> std::optional<std::string_view> {
+// quotes, repeated for the places that refer to it, gold writing a version
+// after it, and lld and mold "undefined symbol: name" once for each name, lld
+// naming an internal, hidden or protected one as such. For a name a shared
+// library refers to, lld writes "undefined reference" and the name, and the
+// library on the next line. GNU ld's "undefined reference to symbol 'name'" is
+// not one of these: it says the name is defined in a library the link was not
+// given.
+auto UndefinedReferenceOn(std::string_view line)
+    -> std::optional<UndefinedReference> {
   constexpr std::string_view kReference = "undefined reference to ";
   if (const std::size_t at = line.find(kReference);
       at != std::string_view::npos) {
@@ -1071,20 +1123,52 @@ auto UndefinedNameOn(std::string_view line) -> std::optional<std::string_view> {
     if (close == std::string_view::npos || close == 1) {
       return std::nullopt;
     }
-    return quoted.substr(1, close - 1);
+    UndefinedReference reference = SplitVersion(quoted.substr(1, close - 1));
+    constexpr std::string_view kVersion = ", version '";
+    std::string_view after = quoted.substr(close + 1);
+    if (after.starts_with(kVersion) && after.ends_with('\'')) {
+      after.remove_prefix(kVersion.size());
+      after.remove_suffix(1);
+      reference.version = after;
+    }
+    reference.library = LibraryReferring(line.substr(0, at));
+    return reference;
   }
-  for (const std::string_view said :
-       {"undefined symbol: ", "undefined internal symbol: ",
-        "undefined hidden symbol: ", "undefined protected symbol: "}) {
-    if (const std::size_t at = line.find(said); at != std::string_view::npos) {
-      const std::string_view name = line.substr(at + said.size());
+  struct Wording {
+    std::string_view said;
+    bool library_is_next;
+  };
+  constexpr std::array<Wording, 6> kWordings = {
+      {{.said = "undefined symbol: ", .library_is_next = false},
+       {.said = "undefined internal symbol: ", .library_is_next = false},
+       {.said = "undefined hidden symbol: ", .library_is_next = false},
+       {.said = "undefined protected symbol: ", .library_is_next = false},
+       {.said = "undefined reference: ", .library_is_next = true},
+       {.said = "undefined reference due to --no-allow-shlib-undefined: ",
+        .library_is_next = true}}};
+  for (const Wording& wording : kWordings) {
+    if (const std::size_t at = line.find(wording.said);
+        at != std::string_view::npos) {
+      const std::string_view name = line.substr(at + wording.said.size());
       if (name.empty()) {
         return std::nullopt;
       }
-      return name;
+      UndefinedReference reference = SplitVersion(name);
+      reference.library_is_next = wording.library_is_next;
+      return reference;
     }
   }
   return std::nullopt;
+}
+
+// The shared library lld names on the line after a name one refers to.
+auto LibraryOn(std::string_view line) -> std::optional<std::string_view> {
+  constexpr std::string_view kReferenced = ">>> referenced by ";
+  if (!line.starts_with(kReferenced)) {
+    return std::nullopt;
+  }
+  line.remove_prefix(kReferenced.size());
+  return line.substr(0, line.find(" (disallowed by "));
 }
 
 // Whether a ">>>" line after a name's line in lld's or mold's report says
@@ -1109,7 +1193,22 @@ auto IsDriverExitSummary(std::string_view line) -> bool {
 // read as all that went wrong.
 auto ReadUndefinedNames(std::string_view report) -> UndefinedNames {
   std::set<std::string, std::less<>> names;
+  std::set<MissingVersion> missing_versions;
   std::string rest;
+  // What a reference adds to the answer: the version, where a shared library
+  // needs the name at one, and otherwise the name, with any version it has.
+  const auto record = [&](const UndefinedReference& reference) {
+    if (reference.version && reference.library) {
+      missing_versions.insert(
+          {.library = std::string(*reference.library),
+           .version = std::string(*reference.version)});
+      return;
+    }
+    names.insert(
+        reference.version
+            ? std::format("{}@{}", reference.name, *reference.version)
+            : std::string(reference.name));
+  };
   const auto keep = [&](std::string_view line) {
     if (!rest.empty()) {
       rest += '\n';
@@ -1119,11 +1218,22 @@ auto ReadUndefinedNames(std::string_view report) -> UndefinedNames {
   // A line naming the function the next line is about, held until that line
   // says whether it is a name's report.
   std::optional<std::string_view> in_function;
+  // A reference whose library the next line names, held until that line.
+  std::optional<UndefinedReference> awaiting_library;
   bool after_name = false;
   for (const auto written : std::views::split(report, '\n')) {
     const std::string_view line(written.begin(), written.end());
-    if (const auto name = UndefinedNameOn(line)) {
-      names.emplace(*name);
+    if (awaiting_library) {
+      awaiting_library->library = LibraryOn(line);
+      record(*awaiting_library);
+      awaiting_library.reset();
+    }
+    if (const auto reference = UndefinedReferenceOn(line)) {
+      if (reference->library_is_next) {
+        awaiting_library = reference;
+      } else {
+        record(*reference);
+      }
       in_function.reset();
       after_name = true;
       continue;
@@ -1146,11 +1256,36 @@ auto ReadUndefinedNames(std::string_view report) -> UndefinedNames {
       keep(line);
     }
   }
+  if (awaiting_library) {
+    record(*awaiting_library);
+  }
   if (in_function) {
     keep(*in_function);
   }
   return UndefinedNames{
-      .names = {names.begin(), names.end()}, .rest = std::move(rest)};
+      .names = {names.begin(), names.end()},
+      .missing_versions = {missing_versions.begin(), missing_versions.end()},
+      .rest = std::move(rest)};
+}
+
+// Runs the link of `inputs` and `flags` into `program`, driven by `cxx`. The
+// report is read for the names the link found nothing defining, so it is asked
+// for in the language a linker writes when no other is chosen, as rustc asks
+// for it.
+auto RunLink(
+    std::span<const std::string> inputs, std::span<const std::string> flags,
+    const std::filesystem::path& program, const std::filesystem::path& cxx)
+    -> std::expected<ProcessResult, base::DiagMessage> {
+  std::vector<std::string> args(flags.begin(), flags.end());
+  args.insert(args.end(), inputs.begin(), inputs.end());
+  args.emplace_back("-o");
+  args.push_back(program.string());
+  return RunProcessCaptured(
+      ProcessRequest{
+          .exe = cxx,
+          .args = std::move(args),
+          .environment = {{.name = "LC_ALL", .value = "C"}},
+          .working_directory = std::nullopt});
 }
 
 // The action of rendering `body` as C++: what its lowering reads, which `body`
@@ -1385,20 +1520,8 @@ auto LinkProgram(
     std::span<const std::string> inputs, std::span<const std::string> flags,
     const std::filesystem::path& program, const std::filesystem::path& cxx)
     -> std::expected<void, LinkFailure> {
-  std::vector<std::string> args(flags.begin(), flags.end());
-  args.insert(args.end(), inputs.begin(), inputs.end());
-  args.emplace_back("-o");
-  args.push_back(program.string());
   const status::Phase phase("Linking");
-  // The report is read for the names the link found nothing defining, so it
-  // is asked for in the language a linker writes when no other is chosen, as
-  // rustc asks for it.
-  auto result_or = RunProcessCaptured(
-      ProcessRequest{
-          .exe = cxx,
-          .args = std::move(args),
-          .environment = {{.name = "LC_ALL", .value = "C"}},
-          .working_directory = std::nullopt});
+  auto result_or = RunLink(inputs, flags, program, cxx);
   if (!result_or) {
     return std::unexpected<LinkFailure>(
         diag::Make(diag::DiagCode::kHostIoError, std::move(result_or.error())));
@@ -1407,12 +1530,34 @@ auto LinkProgram(
     return {};
   }
   UndefinedNames undefined = ReadUndefinedNames(result_or->stderr_text);
-  if (!undefined.names.empty()) {
+  if (!undefined.names.empty() || !undefined.missing_versions.empty()) {
     return std::unexpected<LinkFailure>(std::move(undefined));
   }
   return std::unexpected<LinkFailure>(
       diag::Make(diag::DiagCode::kHostBuildFailed, "linking the program failed")
           .WithNote("{}", result_or->stderr_text));
+}
+
+auto FindMissingVersions(
+    std::span<const DpiLinkInput> inputs, const std::filesystem::path& trial,
+    const std::filesystem::path& cxx) -> std::vector<MissingVersion> {
+  std::vector<DpiLinked> libraries;
+  for (const DpiLinkInput& input : inputs) {
+    if (const auto* library = std::get_if<DpiSharedLibrary>(&input)) {
+      libraries.emplace_back(*library);
+    }
+  }
+  if (libraries.empty()) {
+    return {};
+  }
+  const status::Phase phase("Checking shared libraries");
+  // The C library's start of a program calls a `main`, which is the design's.
+  const std::array<std::string, 1> flags = {"-nostartfiles"};
+  const auto linked = RunLink(DpiLinkArguments(libraries), flags, trial, cxx);
+  if (!linked || linked->exit_code == 0) {
+    return {};
+  }
+  return ReadUndefinedNames(linked->stderr_text).missing_versions;
 }
 
 auto CppProjectSink::Render(

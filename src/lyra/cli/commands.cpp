@@ -11,6 +11,7 @@
 #include <iostream>
 #include <iterator>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -991,26 +992,72 @@ auto UvmForeignNames(const slang::ast::Compilation& compilation)
   return names;
 }
 
-// A link that made no program, as the user reads it. A name nothing defines is
-// most often the C name of a DPI-C import whose foreign code the build was not
-// given, though foreign code may name one of its own; and a design reading the
-// UVM package from its own sources is told of the UVM Lyra ships where the name
-// is one of that package's.
+// The versions the shared libraries a program links need and the link cannot
+// give them, at least one, as the user reads them: a sentence for each library,
+// in the order given, which holds one library's together.
+auto MissingVersionsReport(std::span<const driver::MissingVersion> missing)
+    -> diag::Diagnostic {
+  std::optional<diag::Diagnostic> report;
+  for (const auto& needed :
+       std::views::chunk_by(missing, [](const auto& a, const auto& b) {
+         return a.library == b.library;
+       })) {
+    std::vector<std::string> versions;
+    for (const driver::MissingVersion& each : needed) {
+      versions.push_back(each.version);
+    }
+    const std::string& library = needed.front().library;
+    const std::string_view noun = versions.size() == 1 ? "version" : "versions";
+    const std::string listed = QuotedList(versions, "and");
+    if (report) {
+      report = std::move(*report).WithNote(
+          "the shared library '{}' needs {} {} too", library, noun, listed);
+    } else {
+      report = diag::Make(
+          diag::DiagCode::kHostBuildFailed,
+          "the shared library '{}' needs {} {}, which no library the program "
+          "is linked with has",
+          library, noun, listed);
+    }
+  }
+  if (!report) {
+    throw InternalError("a report of missing versions has none to name");
+  }
+  return std::move(*report).WithNote(
+      "name with '--cxx' a compiler whose libraries have it, or build the "
+      "shared library against this compiler's");
+}
+
+// A link that made no program, as the user reads it. A shared library built
+// against a newer library than the link has is told of first, since no foreign
+// code given would mend it. A name nothing defines is most often the C name of
+// a DPI-C import whose foreign code the build was not given, though foreign
+// code may name one of its own; and a design reading the UVM package from its
+// own sources is told of the UVM Lyra ships where the name is one of that
+// package's.
 auto LinkReport(
     driver::LinkFailure failure, std::span<const std::string> uvm_names)
     -> diag::Diagnostic {
   return std::visit(
       Overloaded{
           [&](driver::UndefinedNames& undefined) -> diag::Diagnostic {
+            const std::string names = QuotedList(undefined.names, "or");
             diag::Diagnostic report =
-                diag::Make(
-                    diag::DiagCode::kHostBuildFailed,
-                    "nothing the program is linked with defines {}",
-                    QuotedList(undefined.names, "or"))
-                    .WithNote(
-                        "where a name is the C name of a DPI-C import, give "
-                        "its C code with '--dpi-link', or under 'dpi' in "
-                        "'lyra.toml'");
+                undefined.missing_versions.empty()
+                    ? diag::Make(
+                          diag::DiagCode::kHostBuildFailed,
+                          "nothing the program is linked with defines {}",
+                          names)
+                    : MissingVersionsReport(undefined.missing_versions);
+            if (!undefined.names.empty()) {
+              if (!undefined.missing_versions.empty()) {
+                report = std::move(report).WithNote(
+                    "nothing the program is linked with defines {}", names);
+              }
+              report = std::move(report).WithNote(
+                  "where a name is the C name of a DPI-C import, give its C "
+                  "code with '--dpi-link', or under 'dpi' in 'lyra.toml'");
+            }
             const bool uvm_left_undefined =
                 std::ranges::any_of(undefined.names, [&](const auto& name) {
                   return std::ranges::find(uvm_names, name) != uvm_names.end();
@@ -1634,6 +1681,14 @@ auto BuildProgram(
         if (read) {
           invocation.report->ShowAgain(read->shown);
         } else {
+          // No design changes what the link's own libraries hold, so what a
+          // shared library lacks of them is said before one is read.
+          if (const auto missing = driver::FindMissingVersions(
+                  ctx.dpi_inputs, scratch / "trial", host->cxx);
+              !missing.empty()) {
+            sink.Report(MissingVersionsReport(missing));
+            return 1;
+          }
           read = ReadDesign(
               invocation, request, ctx, *host, *runtime, scratch, actions);
           if (!read) {

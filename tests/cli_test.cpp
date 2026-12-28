@@ -5742,6 +5742,58 @@ printf '#!SV_LIBRARIES\nlibplain\n' > wrong/no_blank
       << emitted.stdout_text << emitted.stderr_text;
 }
 
+// A shared library built against a newer C++ library than the program's link
+// has needs a version that link cannot give it, which no design changes, so
+// the build says so before it reads the design: the error in this one is never
+// reached.
+TEST(LyraBuild, ALibraryNeedingAVersionTheLinkLacksIsRefusedBeforeTheDesign) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(
+      *tmp_or / "test.sv",
+      "module Test;\n"
+      "  import \"DPI-C\" function int which();\n"
+      "  initial $display(\"%0d\", which() + not_declared);\n"
+      "endmodule\n");
+  const auto made = RunShellScript(
+      R"sh(set -e
+cd "$0"
+mkdir -p newer
+printf 'void added(void) {}\n' > newer.c
+printf 'GLIBCXX_9.9.9 { global: added; };\n' > newer.map
+cc -shared -fPIC -Wl,-soname,libstdc++.so.6 -Wl,--version-script=newer.map \
+    newer.c -o newer/libstdc++.so.6
+printf 'void added(void);\nvoid exported(void);\nint which(void) { added(); exported(); return 1; }\n' > needs.c
+cc -shared -fPIC -Wl,-soname,libneeds.so needs.c newer/libstdc++.so.6 \
+    -o libneeds.so
+)sh",
+      std::vector<std::string>{tmp_or->string()});
+  ASSERT_THAT(made, ExitedWithCode(0)) << made.stdout_text << made.stderr_text;
+
+  for (const std::string backend : {"llvm", "cpp"}) {
+    const auto refused = RunChildProcess(
+        lyra,
+        std::vector<std::string>{
+            "build", "--backend", backend, "--top", "Test", "-o",
+            (*tmp_or / "program").string(), "--cache-dir",
+            (*tmp_or / "cache").string(), "-sv_lib", "libneeds", "test.sv"},
+        std::nullopt, *tmp_or);
+    EXPECT_THAT(refused, ExitedWithCode(1)) << backend;
+    EXPECT_EQ(
+        refused.stderr_text,
+        std::format(
+            "error: the shared library '{}' needs version 'GLIBCXX_9.9.9', "
+            "which no library the program is linked with has\n"
+            "note: name with '--cxx' a compiler whose libraries have it, or "
+            "build the shared library against this compiler's\n"
+            "1 error generated.\n",
+            (*tmp_or / "libneeds.so").string()))
+        << backend;
+  }
+}
+
 // A program built to check its memory ends at the first read of storage that
 // has ended, and the report names where it was freed and where it was read.
 // Here the reader is the runtime, copying text a foreign function returns
@@ -6136,6 +6188,84 @@ TEST(LyraBuild, ALinkReportsEachUndefinedNameOnceWhicheverLinkerSaysIt) {
     EXPECT_THAT(built, ExitedWithCode(1)) << position.linker;
     EXPECT_EQ(built.stderr_text, position.expected) << position.linker;
   }
+
+  // A version a shared library needs and the link lacks is told as that, in
+  // whichever form the linker wrote it, with the names nothing defines beside
+  // it. A version an object asks for belongs to no shared library, so its name
+  // is one nothing defines.
+  struct Said {
+    std::string_view linker;
+    std::string_view said;
+  };
+  const std::array<Said, 4> kVersions = {
+      {{.linker = "GNU ld",
+        .said = "/usr/bin/ld: /l/libneeds.so: undefined reference to "
+                "`added@GLIBCXX_9.9.9'\n"
+                "/usr/bin/ld: /l/libneeds.so: undefined reference to `c_add'\n"
+                "collect2: error: ld returned 1 exit status\n"},
+       {.linker = "gold",
+        .said = "/l/libneeds.so: error: undefined reference to 'added', "
+                "version 'GLIBCXX_9.9.9'\n"
+                "/l/libneeds.so: error: undefined reference to 'c_add'\n"
+                "collect2: error: ld returned 1 exit status\n"},
+       {.linker = "lld",
+        .said = "ld.lld: error: undefined reference: c_add\n"
+                ">>> referenced by /l/libneeds.so (disallowed by "
+                "--no-allow-shlib-undefined)\n"
+                "\n"
+                "ld.lld: error: undefined reference: added@GLIBCXX_9.9.9\n"
+                ">>> referenced by /l/libneeds.so (disallowed by "
+                "--no-allow-shlib-undefined)\n"
+                "clang++: error: linker command failed with exit code 1 (use "
+                "-v to see invocation)\n"},
+       {.linker = "lld through 18",
+        .said = "ld.lld: error: undefined reference due to "
+                "--no-allow-shlib-undefined: added@GLIBCXX_9.9.9\n"
+                ">>> referenced by /l/libneeds.so\n"
+                "\n"
+                "ld.lld: error: undefined reference due to "
+                "--no-allow-shlib-undefined: c_add\n"
+                ">>> referenced by /l/libneeds.so\n"
+                "clang++: error: linker command failed with exit code 1 (use "
+                "-v to see invocation)\n"}}};
+  for (const auto& position : kVersions) {
+    const auto built = report_saying(std::string(position.said));
+    EXPECT_THAT(built, ExitedWithCode(1)) << position.linker;
+    EXPECT_EQ(
+        built.stderr_text,
+        "error: the shared library '/l/libneeds.so' needs version "
+        "'GLIBCXX_9.9.9', which no library the program is linked with has\n"
+        "note: name with '--cxx' a compiler whose libraries have it, or build "
+        "the shared library against this compiler's\n"
+        "note: nothing the program is linked with defines 'c_add'\n" +
+            given + counted)
+        << position.linker;
+  }
+  const auto several = report_saying(
+      "/usr/bin/ld: /l/libtwo.so: undefined reference to `b@CXXABI_9.9'\n"
+      "/usr/bin/ld: /l/libone.so: undefined reference to `c@GLIBC_9.9'\n"
+      "/usr/bin/ld: /l/libone.so: undefined reference to `a@CXXABI_9.9'\n"
+      "/usr/bin/ld: /l/libone.so: undefined reference to `b@CXXABI_9.9'\n"
+      "collect2: error: ld returned 1 exit status\n");
+  EXPECT_THAT(several, ExitedWithCode(1));
+  EXPECT_EQ(
+      several.stderr_text,
+      "error: the shared library '/l/libone.so' needs versions 'CXXABI_9.9' "
+      "and 'GLIBC_9.9', which no library the program is linked with has\n"
+      "note: the shared library '/l/libtwo.so' needs version 'CXXABI_9.9' too\n"
+      "note: name with '--cxx' a compiler whose libraries have it, or build "
+      "the shared library against this compiler's\n" +
+          counted);
+  const auto from_object = report_saying(
+      "/usr/bin/ld: main.o: in function `main':\n"
+      "main.c:(.text+0x5): undefined reference to `added@GLIBCXX_9.9.9'\n"
+      "collect2: error: ld returned 1 exit status\n");
+  EXPECT_THAT(from_object, ExitedWithCode(1));
+  EXPECT_EQ(
+      from_object.stderr_text,
+      "error: nothing the program is linked with defines "
+      "'added@GLIBCXX_9.9.9'\n" +
+          given + counted);
 
   // A name the link found defined in a library not on its command line is
   // not a name nothing defines, so the linker's report is shown whole.
