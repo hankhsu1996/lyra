@@ -16,9 +16,6 @@ namespace lyra::lowering::hir_to_mir {
 // `$swrite*` are tasks and slang rejects them as expressions, so a call
 // arriving with `info.has_output_arg == true` is an upstream invariant
 // violation and raises `InternalError`.
-// Nothing in the value path reads a process body, so one template serves both
-// pass classes; a continuous assignment admits `$sformatf` for the same reason
-// it admits any pure value query.
 template <ExprLowerer Lowerer>
 auto LowerSFormatSystemSubroutineCall(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,

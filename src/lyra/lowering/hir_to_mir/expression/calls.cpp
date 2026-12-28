@@ -154,21 +154,20 @@ auto LowerAssociativeEdgeQuery(
   return steps.Build(body.ReadLocal(answer, result_type));
 }
 
-// A structural context admits only a pure value query -- one that reads state
-// and sequences nothing. Every other family is an effect that needs a process
-// body, so it has no structural lowering.
-auto RejectStructuralEffect(source::SpanId span) -> diag::Result<mir::Expr> {
-  return diag::Fail(
-      span, diag::DiagCode::kUnsupportedStructuralExpressionForm,
-      "this system subroutine is not yet supported in a continuous assignment");
+// Outside a procedure every call stands where a value is asked for, and a task
+// has none, so the front end refuses one there.
+[[noreturn]] void ThrowTaskCalledForAValue() {
+  throw InternalError(
+      "a system task reached lowering where a value is asked for, which the "
+      "front end refuses");
 }
 
 // Fans out a system-subroutine call to the per-family handler. The visit is
 // exhaustive over `support::SystemSubroutineSemantic`, so a new family forces
-// an arm here and a decision about both contexts. A family that is a pure value
-// query (LRM 20.3 time, LRM 21.6 plusargs, LRM 21.3.3 `$sformatf`) needs no
-// process body and its one handler serves both pass classes; a family that is
-// an effect is procedural-only.
+// an arm here. A family with a function in it is called wherever an expression
+// is evaluated, whatever effect it has -- a variable's initializer opens a file
+// (LRM 10.5) -- so its one handler serves both pass classes; a family of tasks
+// alone is called by a procedure's statement only.
 template <ExprLowerer Lowerer>
 auto LowerSystemSubroutineCall(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
@@ -184,7 +183,7 @@ auto LowerSystemSubroutineCall(
               return LowerPrintSystemSubroutineCall(
                   lowerer, frame, call, print);
             } else {
-              return RejectStructuralEffect(span);
+              ThrowTaskCalledForAValue();
             }
           },
           [&](const support::TerminationSystemSubroutineInfo& term)
@@ -193,7 +192,7 @@ auto LowerSystemSubroutineCall(
               return LowerTerminationSystemSubroutineCall(
                   lowerer, frame, call, term);
             } else {
-              return RejectStructuralEffect(span);
+              ThrowTaskCalledForAValue();
             }
           },
           [&](const support::ProgramControlSystemSubroutineInfo&)
@@ -202,7 +201,7 @@ auto LowerSystemSubroutineCall(
               return LowerProgramControlSystemSubroutineCall(
                   lowerer, frame.Builder());
             } else {
-              return RejectStructuralEffect(span);
+              ThrowTaskCalledForAValue();
             }
           },
           [&](const support::DiagnosticSystemSubroutineInfo& diag_info)
@@ -211,7 +210,7 @@ auto LowerSystemSubroutineCall(
               return LowerDiagnosticSystemSubroutineCall(
                   lowerer, frame, call, diag_info);
             } else {
-              return RejectStructuralEffect(span);
+              ThrowTaskCalledForAValue();
             }
           },
           [&](const support::FatalSystemSubroutineInfo&)
@@ -219,26 +218,18 @@ auto LowerSystemSubroutineCall(
             if constexpr (kProcedural) {
               return LowerFatalSystemSubroutineCall(lowerer, frame, call);
             } else {
-              return RejectStructuralEffect(span);
+              ThrowTaskCalledForAValue();
             }
           },
           [&](const support::FileIOSystemSubroutineInfo& file_io)
               -> diag::Result<mir::Expr> {
-            if constexpr (kProcedural) {
-              return LowerFileIOSystemSubroutineCall(
-                  lowerer, frame, call, file_io);
-            } else {
-              return RejectStructuralEffect(span);
-            }
+            return LowerFileIOSystemSubroutineCall(
+                lowerer, frame, call, file_io);
           },
           [&](const support::ScanSystemSubroutineInfo& scan_info)
               -> diag::Result<mir::Expr> {
-            if constexpr (kProcedural) {
-              return LowerScanSystemSubroutineCall(
-                  lowerer, frame, call, scan_info);
-            } else {
-              return RejectStructuralEffect(span);
-            }
+            return LowerScanSystemSubroutineCall(
+                lowerer, frame, call, scan_info);
           },
           [&](const support::SFormatSystemSubroutineInfo& sformat)
               -> diag::Result<mir::Expr> {
@@ -255,7 +246,7 @@ auto LowerSystemSubroutineCall(
               return LowerTimeFormatSystemSubroutineCall(
                   lowerer, frame, call, span);
             } else {
-              return RejectStructuralEffect(span);
+              ThrowTaskCalledForAValue();
             }
           },
           [&](const support::PrintTimescaleSystemSubroutineInfo&)
@@ -264,7 +255,7 @@ auto LowerSystemSubroutineCall(
               return LowerPrintTimescaleSystemSubroutineCall(
                   lowerer, frame, call);
             } else {
-              return RejectStructuralEffect(span);
+              ThrowTaskCalledForAValue();
             }
           },
           [&](const support::PlusargsSystemSubroutineInfo& plusargs)
@@ -279,11 +270,7 @@ auto LowerSystemSubroutineCall(
           },
           [&](const support::HostCommandSystemSubroutineInfo&)
               -> diag::Result<mir::Expr> {
-            if constexpr (kProcedural) {
-              return LowerHostCommandSystemSubroutineCall(lowerer, frame, call);
-            } else {
-              return RejectStructuralEffect(span);
-            }
+            return LowerHostCommandSystemSubroutineCall(lowerer, frame, call);
           },
           [&](const support::StacktraceSystemSubroutineInfo&)
               -> diag::Result<mir::Expr> {
@@ -304,8 +291,6 @@ auto LowerSystemSubroutineCall(
           },
           [&](const support::SampledValueSystemSubroutineInfo&)
               -> diag::Result<mir::Expr> {
-            // Reads state and sequences nothing, so it is legal wherever a
-            // value is and one handler serves both contexts.
             return LowerSampledValueSystemSubroutineCall(lowerer, frame, call);
           },
           [](const support::ValueChangeSystemSubroutineInfo&)
@@ -328,7 +313,7 @@ auto LowerSystemSubroutineCall(
               return LowerValueDumpSystemSubroutineCall(
                   lowerer, frame, call, dump, span);
             } else {
-              return RejectStructuralEffect(span);
+              ThrowTaskCalledForAValue();
             }
           },
           [&](const support::AssertionControlSystemSubroutineInfo&)

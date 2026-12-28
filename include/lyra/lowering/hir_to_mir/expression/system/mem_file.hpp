@@ -7,6 +7,7 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -20,8 +21,9 @@
 namespace lyra::lowering::hir_to_mir {
 
 // The memory a task names to load or dump by its indices.
+template <ExprLowerer Lowerer>
 [[nodiscard]] auto NameMemory(
-    ProcessLowerer& process, const WalkFrame& frame, const hir::Expr& memory)
+    Lowerer& lowerer, const WalkFrame& frame, const hir::Expr& memory)
     -> diag::Result<NamedMemory>;
 
 // The memory a load writes, as the target of that write.

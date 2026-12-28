@@ -2,7 +2,7 @@
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/support/system_subroutine.hpp"
@@ -15,8 +15,9 @@ namespace lyra::lowering::hir_to_mir {
 // call names ($fgets / $fread / $ferror) becomes the steps that call it and
 // store what it settled, which is an expression like any other and so stands
 // wherever the source wrote it.
+template <ExprLowerer Lowerer>
 auto LowerFileIOSystemSubroutineCall(
-    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
+    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::FileIOSystemSubroutineInfo& info) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

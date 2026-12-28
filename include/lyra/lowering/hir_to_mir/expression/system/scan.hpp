@@ -2,7 +2,7 @@
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/support/system_subroutine.hpp"
@@ -15,8 +15,9 @@ namespace lyra::lowering::hir_to_mir {
 // modelled as a block expression whose steps bind that completion, store each
 // value written into the lvalue the source named for it, and yield the count
 // of input items.
+template <ExprLowerer Lowerer>
 auto LowerScanSystemSubroutineCall(
-    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
+    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::ScanSystemSubroutineInfo& info) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

@@ -12,9 +12,7 @@ namespace lyra::lowering::hir_to_mir {
 // generic `mir::CallExpr`: the engine handle (`self.Services()`) followed by
 // the calling scope's time-unit power (LRM 3.14.2), which the runtime uses to
 // scale the design-global tick back to that unit. The result type follows the
-// kind: 64-bit time, 32-bit int, or real. A time read is a pure value query
-// with no statement sequencing, so it is legal in a continuous assignment as
-// well as in procedural code and one template serves both pass classes.
+// kind: 64-bit time, 32-bit int, or real.
 template <ExprLowerer Lowerer>
 auto LowerTimeSystemSubroutineCall(
     const Lowerer& lowerer, const WalkFrame& frame,

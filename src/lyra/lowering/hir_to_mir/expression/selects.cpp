@@ -1231,6 +1231,9 @@ template auto LowerHirRangeSelectExprPath(
 template auto LowerHirArraySliceWithIndices(
     ProcessLowerer&, WalkFrame, const hir::RangeSelectExpr&, mir::TypeId)
     -> diag::Result<NamedMemory>;
+template auto LowerHirArraySliceWithIndices(
+    const StructuralScopeLowerer&, WalkFrame, const hir::RangeSelectExpr&,
+    mir::TypeId) -> diag::Result<NamedMemory>;
 template auto LowerHirMemberAccessExprPath(
     ProcessLowerer&, WalkFrame, const hir::MemberAccessExpr&, mir::TypeId)
     -> diag::Result<AccessPath>;

@@ -1,7 +1,6 @@
 #include "lyra/lowering/hir_to_mir/subroutine_call.hpp"
 
 #include <algorithm>
-#include <concepts>
 #include <cstddef>
 #include <optional>
 #include <span>
@@ -1395,17 +1394,6 @@ auto LowerSubroutineCall(
   const SubroutineCallee& callee = *planned;
 
   if (TakesSteps(lowerer.HirExprs(), call, callee)) {
-    // Writing a value back reaches a caller's storage, which only a procedural
-    // statement does; the frontend rejects an output / inout call outside
-    // procedural code (LRM 13.4), so one arriving in a structural context is a
-    // compiler-invariant violation rather than a user-diagnosable form.
-    if constexpr (!std::same_as<Lowerer, ProcessLowerer>) {
-      if (WritesBack(callee)) {
-        throw InternalError(
-            "LowerSubroutineCall: a structural subroutine call carries an "
-            "output or inout argument");
-      }
-    }
     return LowerCallInItsOwnScope(lowerer, frame, call, callee);
   }
 
