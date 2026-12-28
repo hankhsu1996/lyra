@@ -55,6 +55,7 @@
 #include "lyra/runtime/fork.hpp"                    // IWYU pragma: keep
 #include "lyra/runtime/hierarchy_segment.hpp"       // IWYU pragma: keep
 #include "lyra/runtime/host_command.hpp"            // IWYU pragma: keep
+#include "lyra/runtime/job_queue.hpp"               // IWYU pragma: keep
 #include "lyra/runtime/loop_blocks.hpp"             // IWYU pragma: keep
 #include "lyra/runtime/named_region.hpp"            // IWYU pragma: keep
 #include "lyra/runtime/net.hpp"                     // IWYU pragma: keep

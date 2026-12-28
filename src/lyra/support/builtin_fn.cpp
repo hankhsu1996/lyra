@@ -2500,6 +2500,45 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "dist_erlang",
           .declaration = RuntimeFunction("DistErlang"),
           .answer_told = AnswerTold::kAnswerType};
+    case BuiltinFn::kJobQueueInitialize:
+      return {
+          .name = "job_queue_initialize",
+          .declaration = RuntimeFunction("InitializeJobQueue"),
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false,
+          .operands = {kMachine, kHeld, kHeld, kHeld},
+          .answer_told = AnswerTold::kAnswerType};
+    case BuiltinFn::kJobQueueAdd:
+      return {
+          .name = "job_queue_add",
+          .declaration = RuntimeFunction("AddJob"),
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false,
+          .operands = {kMachine, kHeld, kHeld, kHeld},
+          .answer_told = AnswerTold::kAnswerType};
+    case BuiltinFn::kJobQueueRemove:
+      return {
+          .name = "job_queue_remove",
+          .declaration = RuntimeFunction("RemoveJob"),
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false,
+          .operands = {kMachine, kHeld},
+          .answer_told = AnswerTold::kAnswerType};
+    case BuiltinFn::kJobQueueFull:
+      return {
+          .name = "job_queue_full",
+          .declaration = RuntimeFunction("IsJobQueueFull"),
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false,
+          .operands = {kMachine, kHeld},
+          .answer_told = AnswerTold::kAnswerType};
+    case BuiltinFn::kJobQueueExamine:
+      return {
+          .name = "job_queue_examine",
+          .declaration = RuntimeFunction("ExamineJobQueue"),
+          .takes_the_runtime_handle = true,
+          .operands = {kMachine, kHeld, kHeld, kMachine},
+          .answer_told = AnswerTold::kAnswerType};
     case BuiltinFn::kFinish:
       return {
           .name = "finish",

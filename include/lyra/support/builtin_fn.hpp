@@ -1273,6 +1273,19 @@ enum class BuiltinFn : std::uint16_t {
   kDistChiSquare,
   kDistT,
   kDistErlang,
+  // LRM 20.15 the queues of jobs a design models a stochastic process with,
+  // which the run keeps by the integer each was created under. Free functions
+  // on `lyra::runtime` that take the runtime handle and the call's input
+  // arguments as `integer` values, x and z bits included, since a job comes
+  // back as it was added. Each answers with a product of what the call returns,
+  // where it is a function, and then its output arguments in the order they are
+  // written. The last also takes the time unit of the calling scope, which the
+  // statistics that are times are answered in.
+  kJobQueueInitialize,
+  kJobQueueAdd,
+  kJobQueueRemove,
+  kJobQueueFull,
+  kJobQueueExamine,
   // LRM 20.2 simulation control. Takes the runtime handle and the finish number
   // that selects what the tool prints about it (Table 20-1). The call ends the
   // run and never returns: the calling execution departs, so no statement after

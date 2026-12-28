@@ -24,7 +24,7 @@ Read top to bottom on first pass:
 4. `compilation_unit_model.md` -- what a compilation unit is and owns; the signature it publishes
    and what crosses the boundary
 5. `runtime_model.md` -- the constructor / simulation execution-context split, and the run around
-   them: the design root, ambient run access, random stability, what a run records
+   them: the design root, ambient run access, random stability, job queues, what a run records
 6. `elaboration_lifecycle.md` -- the build / resolve / initialize / activate phase protocol; the
    time-zero start order
 7. `specialization_model.md` -- what counts as an argument, and which lowerings are one unit and one

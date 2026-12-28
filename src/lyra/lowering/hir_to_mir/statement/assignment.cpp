@@ -139,6 +139,12 @@ auto LowerSystemSubroutineCallStmtForm(
             // lowering, so a statement-position call needs nothing extra.
             return std::nullopt;
           },
+          [](const support::StochasticAnalysisSystemSubroutineInfo&)
+              -> std::optional<diag::Result<mir::Stmt>> {
+            // The outputs are written back inside the call's own expression
+            // lowering, so a statement-position call needs nothing extra.
+            return std::nullopt;
+          },
           [](const support::SampledValueSystemSubroutineInfo&)
               -> std::optional<diag::Result<mir::Stmt>> {
             // Reading a sampled value settles nothing outside the value it

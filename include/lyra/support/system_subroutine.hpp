@@ -227,6 +227,21 @@ struct DistributionSystemSubroutineInfo {
   DistributionKind kind;
 };
 
+// LRM 20.15 stochastic analysis tasks and functions, which manage the queues of
+// jobs the run keeps by an integer each. Every one answers through output
+// arguments, a status (Table 20-11) the last of them, and `$q_full` returns a
+// value beside it.
+enum class StochasticAnalysisKind : std::uint8_t {
+  kInitialize,
+  kAdd,
+  kRemove,
+  kFull,
+  kExamine,
+};
+struct StochasticAnalysisSystemSubroutineInfo {
+  StochasticAnalysisKind kind;
+};
+
 // A sampled value function whose whole answer is the sampled value itself (LRM
 // 16.9.3). `$sampled` is the member that names no clocking event: it answers
 // with the value its operand had in the Preponed region of the current time
@@ -342,9 +357,10 @@ using SystemSubroutineSemantic = std::variant<
     MemFileSystemSubroutineInfo, BitVectorSystemSubroutineInfo,
     HostCommandSystemSubroutineInfo, StacktraceSystemSubroutineInfo,
     RandomSystemSubroutineInfo, DistributionSystemSubroutineInfo,
-    SampledValueSystemSubroutineInfo, ValueChangeSystemSubroutineInfo,
-    PastValueSystemSubroutineInfo, ValueDumpSystemSubroutineInfo,
-    CoverageDatabaseSystemSubroutineInfo, AssertionControlSystemSubroutineInfo>;
+    StochasticAnalysisSystemSubroutineInfo, SampledValueSystemSubroutineInfo,
+    ValueChangeSystemSubroutineInfo, PastValueSystemSubroutineInfo,
+    ValueDumpSystemSubroutineInfo, CoverageDatabaseSystemSubroutineInfo,
+    AssertionControlSystemSubroutineInfo>;
 
 struct SystemSubroutineDesc {
   SystemSubroutineId id;
@@ -1407,6 +1423,51 @@ inline constexpr std::array kSystemSubroutines = {
         .kind = SystemSubroutineKind::kFunction,
         .arg_policy = ArgCountPolicy{.min_args = 0, .max_args = 0},
         .semantic = StacktraceSystemSubroutineInfo{},
+    },
+    SystemSubroutineDesc{
+        .id = SystemSubroutineId{111},
+        .name = "$q_initialize",
+        .kind = SystemSubroutineKind::kTask,
+        .arg_policy = ArgCountPolicy{.min_args = 4, .max_args = 4},
+        .semantic =
+            StochasticAnalysisSystemSubroutineInfo{
+                .kind = StochasticAnalysisKind::kInitialize},
+    },
+    SystemSubroutineDesc{
+        .id = SystemSubroutineId{112},
+        .name = "$q_add",
+        .kind = SystemSubroutineKind::kTask,
+        .arg_policy = ArgCountPolicy{.min_args = 4, .max_args = 4},
+        .semantic =
+            StochasticAnalysisSystemSubroutineInfo{
+                .kind = StochasticAnalysisKind::kAdd},
+    },
+    SystemSubroutineDesc{
+        .id = SystemSubroutineId{113},
+        .name = "$q_remove",
+        .kind = SystemSubroutineKind::kTask,
+        .arg_policy = ArgCountPolicy{.min_args = 4, .max_args = 4},
+        .semantic =
+            StochasticAnalysisSystemSubroutineInfo{
+                .kind = StochasticAnalysisKind::kRemove},
+    },
+    SystemSubroutineDesc{
+        .id = SystemSubroutineId{114},
+        .name = "$q_full",
+        .kind = SystemSubroutineKind::kFunction,
+        .arg_policy = ArgCountPolicy{.min_args = 2, .max_args = 2},
+        .semantic =
+            StochasticAnalysisSystemSubroutineInfo{
+                .kind = StochasticAnalysisKind::kFull},
+    },
+    SystemSubroutineDesc{
+        .id = SystemSubroutineId{115},
+        .name = "$q_exam",
+        .kind = SystemSubroutineKind::kTask,
+        .arg_policy = ArgCountPolicy{.min_args = 4, .max_args = 4},
+        .semantic =
+            StochasticAnalysisSystemSubroutineInfo{
+                .kind = StochasticAnalysisKind::kExamine},
     },
 };
 

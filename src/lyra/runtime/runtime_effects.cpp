@@ -184,6 +184,10 @@ auto RuntimeEffects::Dumps() -> ValueDumps& {
   return AsRuntime(*this).dumps_;
 }
 
+auto RuntimeEffects::JobQueues() -> runtime::JobQueues& {
+  return AsRuntime(*this).job_queues_;
+}
+
 auto RuntimeEffects::Randomize() -> RandomizeSettings& {
   return AsRuntime(*this).randomize_settings_;
 }

@@ -43,6 +43,7 @@
 #include "lyra/runtime/fork.hpp"
 #include "lyra/runtime/hierarchy_segment.hpp"
 #include "lyra/runtime/host_command.hpp"
+#include "lyra/runtime/job_queue.hpp"
 #include "lyra/runtime/loop_blocks.hpp"
 #include "lyra/runtime/named_region.hpp"
 #include "lyra/runtime/net.hpp"
@@ -1181,10 +1182,10 @@ auto Held(T value) -> value::AnyValue {
   });
 }
 
-// A call that answers with more than one value completes with the product of
-// them, of the type `type` the call states, laid out in the storage the caller
-// gave. Stated once here, so each entry below says only what its own
-// components are.
+// A call that writes output arguments completes with the product of what it
+// returns and those outputs, of the type `type` the call states, laid out in
+// the storage the caller gave. Stated once here, so each entry below says only
+// what its own components are.
 auto EmplaceCompletion(
     void* out, const value::TupleType& type,
     std::vector<value::AnyValue> components) -> void* {
@@ -1357,15 +1358,17 @@ void EmplacePlusargValue(
   std::move(held).LayOut();
 }
 
-// A completion the runtime already assembled as a pair, laid out component by
-// component, such as the value drawn and the seed it advanced (LRM 20.14.2).
-template <typename First, typename Second>
-auto EmplaceBoth(
+// A completion the runtime already assembled as a product, laid out component
+// by component, such as the value drawn and the seed it advanced (LRM 20.14.2).
+template <typename... Components>
+auto EmplaceCompletion(
     void* out, const value::TupleType& type,
-    const value::Tuple<First, Second>& completion) -> void* {
+    const value::Tuple<Components...>& completion) -> void* {
   std::vector<value::AnyValue> components;
-  components.push_back(Held(completion.template Component<0>()));
-  components.push_back(Held(completion.template Component<1>()));
+  components.reserve(sizeof...(Components));
+  [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+    (components.push_back(Held(completion.template Component<Is>())), ...);
+  }(std::index_sequence_for<Components...>{});
   return EmplaceCompletion(out, type, std::move(components));
 }
 
@@ -3961,7 +3964,7 @@ auto lyra_rt_random(void* runtime, void* out) -> void* {
 auto lyra_rt_dist_uniform(
     std::int64_t seed, std::int64_t start, std::int64_t end,
     const void* answer_type, void* out) -> void* {
-  return lyra::runtime::EmplaceBoth(
+  return lyra::runtime::EmplaceCompletion(
       out, lyra::runtime::TupleTypeAt(answer_type),
       lyra::runtime::DistUniform(seed, start, end));
 }
@@ -3969,7 +3972,7 @@ auto lyra_rt_dist_uniform(
 auto lyra_rt_dist_normal(
     std::int64_t seed, std::int64_t mean, std::int64_t standard_deviation,
     const void* answer_type, void* out) -> void* {
-  return lyra::runtime::EmplaceBoth(
+  return lyra::runtime::EmplaceCompletion(
       out, lyra::runtime::TupleTypeAt(answer_type),
       lyra::runtime::DistNormal(seed, mean, standard_deviation));
 }
@@ -3977,7 +3980,7 @@ auto lyra_rt_dist_normal(
 auto lyra_rt_dist_exponential(
     std::int64_t seed, std::int64_t mean, const void* location,
     const void* answer_type, void* out) -> void* {
-  return lyra::runtime::EmplaceBoth(
+  return lyra::runtime::EmplaceCompletion(
       out, lyra::runtime::TupleTypeAt(answer_type),
       lyra::runtime::DistExponential(seed, mean, SourceLocationAt(location)));
 }
@@ -3985,7 +3988,7 @@ auto lyra_rt_dist_exponential(
 auto lyra_rt_dist_poisson(
     std::int64_t seed, std::int64_t mean, const void* location,
     const void* answer_type, void* out) -> void* {
-  return lyra::runtime::EmplaceBoth(
+  return lyra::runtime::EmplaceCompletion(
       out, lyra::runtime::TupleTypeAt(answer_type),
       lyra::runtime::DistPoisson(seed, mean, SourceLocationAt(location)));
 }
@@ -3993,7 +3996,7 @@ auto lyra_rt_dist_poisson(
 auto lyra_rt_dist_chi_square(
     std::int64_t seed, std::int64_t degrees_of_freedom, const void* location,
     const void* answer_type, void* out) -> void* {
-  return lyra::runtime::EmplaceBoth(
+  return lyra::runtime::EmplaceCompletion(
       out, lyra::runtime::TupleTypeAt(answer_type),
       lyra::runtime::DistChiSquare(
           seed, degrees_of_freedom, SourceLocationAt(location)));
@@ -4002,7 +4005,7 @@ auto lyra_rt_dist_chi_square(
 auto lyra_rt_dist_t(
     std::int64_t seed, std::int64_t degrees_of_freedom, const void* location,
     const void* answer_type, void* out) -> void* {
-  return lyra::runtime::EmplaceBoth(
+  return lyra::runtime::EmplaceCompletion(
       out, lyra::runtime::TupleTypeAt(answer_type),
       lyra::runtime::DistT(
           seed, degrees_of_freedom, SourceLocationAt(location)));
@@ -4011,10 +4014,64 @@ auto lyra_rt_dist_t(
 auto lyra_rt_dist_erlang(
     std::int64_t seed, std::int64_t stages, std::int64_t mean,
     const void* location, const void* answer_type, void* out) -> void* {
-  return lyra::runtime::EmplaceBoth(
+  return lyra::runtime::EmplaceCompletion(
       out, lyra::runtime::TupleTypeAt(answer_type),
       lyra::runtime::DistErlang(
           seed, stages, mean, SourceLocationAt(location)));
+}
+
+auto lyra_rt_job_queue_initialize(
+    void* runtime, const void* id, const void* type, const void* max_length,
+    const void* answer_type, void* out) -> void* {
+  return lyra::runtime::EmplaceCompletion(
+      out, lyra::runtime::TupleTypeAt(answer_type),
+      lyra::runtime::InitializeJobQueue(
+          *static_cast<RuntimeEffects*>(runtime),
+          Read<lyra::value::Integer>(id), Read<lyra::value::Integer>(type),
+          Read<lyra::value::Integer>(max_length)));
+}
+
+auto lyra_rt_job_queue_add(
+    void* runtime, const void* id, const void* job_id, const void* inform_id,
+    const void* answer_type, void* out) -> void* {
+  return lyra::runtime::EmplaceCompletion(
+      out, lyra::runtime::TupleTypeAt(answer_type),
+      lyra::runtime::AddJob(
+          *static_cast<RuntimeEffects*>(runtime),
+          Read<lyra::value::Integer>(id), Read<lyra::value::Integer>(job_id),
+          Read<lyra::value::Integer>(inform_id)));
+}
+
+auto lyra_rt_job_queue_remove(
+    void* runtime, const void* id, const void* answer_type, void* out)
+    -> void* {
+  return lyra::runtime::EmplaceCompletion(
+      out, lyra::runtime::TupleTypeAt(answer_type),
+      lyra::runtime::RemoveJob(
+          *static_cast<RuntimeEffects*>(runtime),
+          Read<lyra::value::Integer>(id)));
+}
+
+auto lyra_rt_job_queue_full(
+    void* runtime, const void* id, const void* answer_type, void* out)
+    -> void* {
+  return lyra::runtime::EmplaceCompletion(
+      out, lyra::runtime::TupleTypeAt(answer_type),
+      lyra::runtime::IsJobQueueFull(
+          *static_cast<RuntimeEffects*>(runtime),
+          Read<lyra::value::Integer>(id)));
+}
+
+auto lyra_rt_job_queue_examine(
+    void* runtime, const void* id, const void* statistic,
+    std::int64_t unit_power, const void* location, const void* answer_type,
+    void* out) -> void* {
+  return lyra::runtime::EmplaceCompletion(
+      out, lyra::runtime::TupleTypeAt(answer_type),
+      lyra::runtime::ExamineJobQueue(
+          *static_cast<RuntimeEffects*>(runtime),
+          Read<lyra::value::Integer>(id), Read<lyra::value::Integer>(statistic),
+          unit_power, SourceLocationAt(location)));
 }
 
 void lyra_rt_register_coroutine(

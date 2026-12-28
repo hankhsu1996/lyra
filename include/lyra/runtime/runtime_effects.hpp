@@ -37,6 +37,7 @@ class AssertionControls;
 class CancellationTarget;
 class DiagnosticDispatcher;
 class FileTable;
+class JobQueues;
 class LoopBlocks;
 struct IntervalAccumulator;
 class CommandLine;
@@ -74,6 +75,8 @@ class RuntimeEffects {
   auto CommandLine() -> runtime::CommandLine&;
   // LRM 21.7: the run's value dump, which the design's `$dump*` tasks act on.
   auto Dumps() -> ValueDumps&;
+  // LRM 20.15: the queues the design's `$q_` tasks manage.
+  auto JobQueues() -> runtime::JobQueues&;
   // LRM 18.6: how the run's `randomize()` calls draw.
   auto Randomize() -> RandomizeSettings&;
   // What those calls have stated, kept for the calls that state it again.

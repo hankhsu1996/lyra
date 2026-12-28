@@ -394,6 +394,11 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_dist_chi_square", &lyra_rt_dist_chi_square);
   add("lyra_rt_dist_t", &lyra_rt_dist_t);
   add("lyra_rt_dist_erlang", &lyra_rt_dist_erlang);
+  add("lyra_rt_job_queue_initialize", &lyra_rt_job_queue_initialize);
+  add("lyra_rt_job_queue_add", &lyra_rt_job_queue_add);
+  add("lyra_rt_job_queue_remove", &lyra_rt_job_queue_remove);
+  add("lyra_rt_job_queue_full", &lyra_rt_job_queue_full);
+  add("lyra_rt_job_queue_examine", &lyra_rt_job_queue_examine);
   add("lyra_rt_hierarchy_segment_make", &lyra_rt_hierarchy_segment_make);
   add("lyra_rt_hierarchical_path_of", &lyra_rt_hierarchical_path_of);
   add("lyra_rt_set_scope_place", &lyra_rt_set_scope_place);
