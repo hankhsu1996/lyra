@@ -45,6 +45,7 @@
 #include "lyra/mir/keeper.hpp"
 #include "lyra/mir/linkage.hpp"
 #include "lyra/mir/local.hpp"
+#include "lyra/mir/object_lifetime.hpp"
 #include "lyra/mir/object_operand.hpp"
 #include "lyra/mir/operand_use.hpp"
 #include "lyra/mir/record_decl.hpp"
@@ -599,11 +600,13 @@ auto FirstOperand(const CallExpr& call) -> std::optional<ExprId> {
 // again, only by the operations the type of each defines for it. So no store
 // names any of them, and a binding names only what defines that binding: a
 // drive, say, never the name of a `ref` port, which has no value of its own to
-// be driven (LRM 23.3.3.2). A local
-// referring to storage it does not own is bound by its declaration alone, so
-// what it refers to is what its initializer reached; the one exception is a
-// loop's cursor, which a `for`'s step advances, as an iterator is advanced
-// over what it walks. `advances` are the steps of the loops `block` runs.
+// be driven (LRM 23.3.3.2). A local referring to storage it does not own is
+// bound by its declaration alone, so what it depends on is what its initializer
+// does. One referring to what lives for the whole run depends on nothing,
+// whichever of those it names, so it may be stored into, as a Rust variable of
+// type `&'static T` may; and a loop's cursor is advanced by a `for`'s step, as
+// an iterator is over what it walks. `advances` are the steps of the loops
+// `block` runs.
 void VerifyReferenceBindings(
     const CompilationUnit& unit, const Block& block,
     std::span<const ExprId> advances, ExprId id, const Expr& expr,
@@ -622,6 +625,7 @@ void VerifyReferenceBindings(
     }
     if (ReferencedLocal(block.exprs.Get(assign->target).data).has_value() &&
         unit.types.Get(target).IsReferenceOrPointerLike() &&
+        ReferentLifetime(unit, target) != support::ObjectLifetime::kStatic &&
         !std::ranges::contains(advances, id)) {
       refuse(
           "re-seats a local referring to storage it does not own, which "

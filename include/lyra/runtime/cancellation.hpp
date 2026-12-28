@@ -3,10 +3,8 @@
 #include <cstdint>
 #include <exception>
 #include <expected>
-#include <list>
 #include <optional>
 #include <utility>
-#include <vector>
 
 #include "lyra/abi/records.hpp"
 #include "lyra/base/function_ref.hpp"
@@ -16,51 +14,34 @@
 
 namespace lyra::runtime {
 
+struct CancellableActivation;
+class CancellableBody;
+class Runner;
 class RuntimeEffects;
 class RuntimeProcess;
 
-// A process's being inside a disable target (LRM 9.6.2), as a node of one of
-// the target's lists. The process's record of the target owns it, so it stands
-// for exactly as long as the process is inside.
+// A process's having been started inside a disable target (LRM 9.6.2), as a
+// node of the target's list. The process's record of the target owns it, so it
+// stands from when the process is made until it terminates.
 struct TargetMembership : IntrusiveListNode<TargetMembership> {
   RuntimeProcess* process = nullptr;
 };
 
-// The cancellation state of a procedural scope (LRM 9.6.2
-// `disable`). It is a reusable cancellation token: one monotonic
-// generation plus the processes currently inside the target, which are of two
-// kinds. An execution that entered the target captures the current generation;
-// where it regains control it compares its captured generation against the
-// current one, and a mismatch means it was disabled while away. `disable`
-// advances the generation and wakes every one of them that is blocked so each
-// reaches that comparison. A process started inside the target is an activity
-// enabled within it: nothing of it lies past the target, so there is nothing
-// for it to reach, and `disable` ends it where it stands. The generation is a
-// counter rather than a one-shot flag because the same target is re-entered
-// under one static identity (a reentrant task, an `always`); an entry after a
-// disable captures the newer generation and is unaffected, which a boolean
-// could not express.
+// A procedural scope a `disable` can name (LRM 9.6.2): a named block, a named
+// fork or a task. There is one per thing that replicates the scope -- a module
+// instance, and nothing at all for a class method or a package subroutine,
+// where one serves the whole class or the whole program -- and it is shared by
+// every execution of the scope, so it outlives any of them and is a cell of
+// whatever owns it.
 //
-// This is the cancellation token of async runtimes, made reusable. There is one
-// per thing that replicates the scope -- a module instance, and nothing at all
-// for a class method or a package subroutine, where one serves the whole class
-// or the whole program -- and it is shared by every concurrent execution inside
-// the target, so it outlives any single execution and is stored as a cell of
-// whatever owns it. It is not an execution scope: it owns no
-// activation's lifetime, and the memberships it holds are owned by the
-// processes inside it, exactly as an event's are owned by what waits on it.
-// Where a runtime with a separate token factory would have two objects, this is
-// one, and it is named for what a `disable` names -- the word the LRM uses.
+// It says where the scope is written: the body holding it and the scope around
+// it there. Who stands inside it is for the body's activations to answer, each
+// of which knows where it is, so entering a scope tells the scope nothing.
 //
-// Two things a reader arriving from those runtimes will look for and not find,
-// both deliberate. A cancellation reaches an execution by polling and not by a
-// callback: it is reconciled where the execution regains control, because a
-// simulated process cannot be made to run arbitrary code partway through a
-// statement of the design; an execution the cancellation ends instead runs
-// nothing of the design on its way out, so it is ended at once, as `kill` ends
-// one. And there is one strength of cancellation rather
-// than three -- `disable` ends its target's extent outright, and the language
-// offers no partial form there would be anything to honour.
+// Its generation advances with each `disable`, so something that recorded it
+// and outlives the statement that did learns of every disable since. It is a
+// counter rather than a flag because the scope is entered again under the one
+// identity, and a disable leaves a later entry unaffected.
 class CancellationTarget {
  public:
   // Defined in the library: whatever replicates a scope constructs and destroys
@@ -73,18 +54,24 @@ class CancellationTarget {
   auto operator=(CancellationTarget&&) -> CancellationTarget& = delete;
   ~CancellationTarget();
 
+  // Where the scope is written: in `body`, directly inside `outer`, which is
+  // null where no such scope is around it in the code one activation runs. A
+  // statement run as an activation of its own, as a branch of a fork is, is
+  // inside no scope around it.
+  void Place(CancellableBody* body, CancellationTarget* outer) noexcept;
+
   [[nodiscard]] auto Generation() const -> std::uint64_t {
     return generation_;
   }
-
-  // The processes that entered it. A target is something an execution can be
-  // waiting on: while blocked inside it, the execution waits for the target not
-  // to be disabled, alongside whatever else it waits for. A process enrols here
-  // for as long as it is inside, as a wait enrols on what it watches for as
-  // long as it stands.
-  [[nodiscard]] auto Entered() -> IntrusiveList<TargetMembership>& {
-    return entered_;
+  [[nodiscard]] auto Body() const -> CancellableBody* {
+    return body_;
   }
+  [[nodiscard]] auto Outer() const -> CancellationTarget* {
+    return outer_;
+  }
+
+  // Whether it is `around` or is written inside it, however deep.
+  [[nodiscard]] auto IsWithin(const CancellationTarget& around) const -> bool;
 
   // The processes started inside it, each enrolled from when it is made until
   // it terminates, whatever has since become of the one that started it.
@@ -92,15 +79,18 @@ class CancellationTarget {
     return started_inside_;
   }
 
-  // LRM 9.6.2 `disable`: end the current generation, wake every execution
-  // blocked inside the target that entered it, so each reconciles against the
-  // new generation where it regains control and resumes past it, and end every
-  // process started inside it, as `kill` ends one (LRM 9.7).
-  void Invalidate(RuntimeEffects& effects);
+  // LRM 9.6.2 `disable`: has every activation standing inside it leave it, a
+  // blocked one woken so that it does.
+  void HaveActivationsLeave(RuntimeEffects& effects);
+
+  // Ends what else a `disable` of it ends: every process started inside it, as
+  // `kill` ends one (LRM 9.7), and whatever recorded its generation.
+  void EndWhatItStarted(RuntimeEffects& effects);
 
  private:
   std::uint64_t generation_ = 0;
-  IntrusiveList<TargetMembership> entered_;
+  CancellableBody* body_ = nullptr;
+  CancellationTarget* outer_ = nullptr;
   IntrusiveList<TargetMembership> started_inside_;
 };
 
@@ -109,13 +99,88 @@ class CancellationTarget {
 // subroutine is such a target, in every program that has one.
 extern template union NoDestructor<CancellationTarget>;
 
+// One activation of a body that holds disable targets, as far as a `disable`
+// has to find it and move it: the frame registration a structured exception
+// handler links once per function, whose state the function's code then sets by
+// plain stores. `position` is that state, a variable of the activation's own
+// naming the innermost target it stands inside, none outside every one, which
+// the body's code assigns as it enters and leaves each; it lies outside this
+// because the body names it as any variable of its own.
+//
+// An activation leaves one target at a time, so `leaving` with the activation
+// is the whole of a departure to a target.
+struct CancellableActivation : IntrusiveListNode<CancellableActivation> {
+  CancellableActivation();
+  CancellableActivation(const CancellableActivation&) = delete;
+  auto operator=(const CancellableActivation&)
+      -> CancellableActivation& = delete;
+  CancellableActivation(CancellableActivation&&) = delete;
+  auto operator=(CancellableActivation&&) -> CancellableActivation& = delete;
+  ~CancellableActivation();
+
+  // Makes it an activation of `body`, whose position is `at`.
+  void Enroll(CancellableBody* body, CancellationTarget** at) noexcept;
+
+  CancellationTarget** position = nullptr;
+  // The outermost target disabled that it stands inside and has yet to leave;
+  // none where it is to leave none.
+  CancellationTarget* leaving = nullptr;
+  // The activation the execution was in when it called this one, none for the
+  // first.
+  CancellableActivation* caller = nullptr;
+  // What executes it; none before its process is registered and once that has
+  // ended, when it stands inside nothing whatever its position still says.
+  Runner* execution = nullptr;
+};
+
+// The activations of one body: a static process's, which stands from when its
+// instance is built, and each call or start of anything else, for as long as
+// that lasts. There is one per body holding a disable target, beside its
+// targets, and it is how a `disable` finds who may stand inside one without
+// asking anything that runs other code.
+class CancellableBody {
+ public:
+  CancellableBody();
+  CancellableBody(const CancellableBody&) = delete;
+  auto operator=(const CancellableBody&) -> CancellableBody& = delete;
+  CancellableBody(CancellableBody&&) = delete;
+  auto operator=(CancellableBody&&) -> CancellableBody& = delete;
+  ~CancellableBody();
+
+  [[nodiscard]] auto Activations() -> IntrusiveList<CancellableActivation>& {
+    return activations_;
+  }
+
+ private:
+  IntrusiveList<CancellableActivation> activations_;
+};
+
+extern template union NoDestructor<CancellableBody>;
+
+// The activation of a static process's body the instance `object` keeps, where
+// the process, compiled as `definition`, has one.
+[[nodiscard]] auto ActivationIn(
+    const abi::ProcessDefinition& definition, void* object)
+    -> CancellableActivation*;
+
+// The activation a call of a body is, for the extent of the call: the
+// execution making the call is in it until it returns, however it does. A
+// branch of a fork and an action run as an execution of its own are calls in
+// this sense, the first their execution makes.
+class CancellableCall : public CancellableActivation {
+ public:
+  CancellableCall(CancellableBody* body, CancellationTarget** at);
+  CancellableCall(const CancellableCall&) = delete;
+  auto operator=(const CancellableCall&) -> CancellableCall& = delete;
+  CancellableCall(CancellableCall&&) = delete;
+  auto operator=(CancellableCall&&) -> CancellableCall& = delete;
+  ~CancellableCall();
+};
+
 // A disable target together with the generation it carried when something
 // recorded it (LRM 9.6.2). Whatever recorded it holds only while the two still
 // agree: a `disable` advances the generation, and every record taken before it
-// stops holding at once, without the target keeping any set of them. Recording
-// it is what makes the relation answerable by a frame that does not know which
-// target it is holding, and by an effect that outlives the statement that
-// created it.
+// stops holding at once, without the target keeping any set of them.
 struct CapturedTarget {
   CancellationTarget* target;
   std::uint64_t generation;
@@ -125,13 +190,13 @@ struct CapturedTarget {
   }
 };
 
-// The targets a deferred report queued by a process that has entered some
+// The targets a deferred report queued by an execution standing inside some
 // records (LRM 16.4.4). Two of them can withdraw it and no other can: the
 // innermost, which is how a `disable` names one assertion, since a statement
 // label is a named block (LRM 16.3); and the outermost, whose disable is the
 // flush of the process's whole queue. Disabling a target between them cancels
 // nothing, so nothing between them is recorded, and nor is one the process was
-// started inside, which is no scope of that process. Where it entered one
+// started inside, which is no scope of that process. Where it stands inside one
 // alone, that is both.
 struct ReportTargets {
   CapturedTarget outermost;
@@ -142,132 +207,40 @@ struct ReportTargets {
   }
 };
 
-// The disable targets the frames of what is running have entered and not left,
-// outermost first, each entry of a target entered again on its own (LRM 9.6.2).
-// A process is found through each by a membership the target holds, so that a
-// `disable` from elsewhere wakes it; a reaction's run, a process whose body is
-// called to its end, and code that runs on no thread hold none, since none of
-// them stops while inside one, so only what they run can disable a target they
-// are inside.
-class EnteredTargets {
- public:
-  // `owner` is the process inside them, or null for a reaction's run, a
-  // process whose body is called to its end, and code on no thread.
-  explicit EnteredTargets(RuntimeProcess* owner) : owner_(owner) {
-  }
-  EnteredTargets(const EnteredTargets&) = delete;
-  auto operator=(const EnteredTargets&) -> EnteredTargets& = delete;
-  EnteredTargets(EnteredTargets&&) = delete;
-  auto operator=(EnteredTargets&&) -> EnteredTargets& = delete;
-  ~EnteredTargets() = default;
+// The targets a deferred report queued now by what is running records, none
+// where it stands inside none.
+[[nodiscard]] auto TargetsForReport(RuntimeEffects& effects)
+    -> std::optional<ReportTargets>;
 
-  // Whether every `disable` that can reach what is running tells it so: a
-  // process's targets find it through a membership, and what has entered none
-  // is reached by none. Anything else is found only by asking every time.
-  [[nodiscard]] auto DisableTellsIt() const -> bool {
-    return owner_ != nullptr || entries_.empty();
-  }
+// Visits every target `running` stands inside, innermost first: those of the
+// activation it is in, then those of the one that called it, and so on out. One
+// a body called from itself stands inside is visited for each activation.
+void ForEachTargetAround(
+    Runner& running, base::FunctionRef<void(CancellationTarget&)> visit);
 
-  // Enter `target`: until it is left, a `disable` of it reaches what is
-  // running, which resumes past it, and a check finds it among the targets
-  // what is running is inside.
-  void Push(CancellationTarget* target) {
-    entries_.emplace_back(
-        CapturedTarget{.target = target, .generation = target->Generation()},
-        owner_);
-  }
-
-  // Leave `target`. Reached on every exit path out of it, including one
-  // already leaving under an effect, so it never raises: raising from there
-  // would end the program rather than report anything.
-  void Pop(CancellationTarget* target) noexcept {
-    if (!entries_.empty() && entries_.back().captured.target == target) {
-      entries_.pop_back();
-    }
-  }
-
-  // Visits the target of each entry.
-  template <class Fn>
-  void ForEach(Fn fn) const {
-    for (const Entry& entered : entries_) {
-      fn(entered.captured.target);
-    }
-  }
-
-  // The outermost target disabled since it was entered, or null when none has
-  // been. Outermost wins because leaving a target also leaves every target
-  // nested within it.
-  [[nodiscard]] auto OutermostInvalidated() const -> CancellationTarget* {
-    for (const Entry& entered : entries_) {
-      if (!entered.captured.Holds()) {
-        return entered.captured.target;
-      }
-    }
-    return nullptr;
-  }
-
-  // The targets still being executed, outermost first: every one up to the
-  // first disabled since it was entered. What that disable ended is executed no
-  // more, though it has not left yet.
-  [[nodiscard]] auto Active() const -> std::vector<CancellationTarget*> {
-    std::vector<CancellationTarget*> active;
-    for (const Entry& entered : entries_) {
-      if (!entered.captured.Holds()) break;
-      active.push_back(entered.captured.target);
-    }
-    return active;
-  }
-
-  // The targets a deferred report queued now records, none where none is
-  // entered.
-  [[nodiscard]] auto ForReport() const -> std::optional<ReportTargets> {
-    if (entries_.empty()) return std::nullopt;
-    return ReportTargets{
-        .outermost = entries_.front().captured,
-        .innermost = entries_.back().captured};
-  }
-
- private:
-  // One target, the generation it captured, and for a process the membership
-  // that stands on the target for as long as this record does.
-  struct Entry {
-    Entry(CapturedTarget captured, RuntimeProcess* owner) : captured(captured) {
-      if (owner == nullptr) {
-        return;
-      }
-      membership.process = owner;
-      captured.target->Entered().PushBack(membership);
-    }
-
-    CapturedTarget captured;
-    TargetMembership membership;
-  };
-
-  RuntimeProcess* owner_;
-  // Each on its own because a target's list points at the membership it
-  // holds.
-  std::list<Entry> entries_;
-};
+// Whether an activation `running` is in has a target to leave.
+[[nodiscard]] auto LeavesATarget(Runner& running) -> bool;
 
 // The control effect that leaves an execution. It is transport, not a report:
-// the execution it leaves is not in error. It travels outward until a region
-// naming its target consumes it and continues past that target; a called task
-// merely passes it on. An effect no region can claim runs out the whole body,
-// and the activation settles as cancelled -- reported as KILLED (LRM 9.7).
+// the execution it leaves is not in error. It travels outward until the
+// activation it names consumes it at the region of the target that activation
+// is leaving, and continues past that target; a called task merely passes it
+// on. An effect no region can claim runs out the whole body, and the activation
+// settles as cancelled -- reported as KILLED (LRM 9.7).
 //
-// `target` says which region may claim it. A `disable` names the target it
-// disabled (LRM 9.6.2). A `kill`, a `disable` of a target the execution was
-// started within, a task that ends the run, and a run-time error a landing has
-// received name nothing: no region can match `nullptr`, so the effect is
-// unclaimable by construction and the activation is the only thing it can end.
-// One type covers every form because they differ only in whether anyone is
-// allowed to catch them.
+// `landing` says which activation may claim it: a `disable` names the
+// outermost it reached (LRM 9.6.2). A `kill`, a `disable` of a target the
+// execution was started within, a task that ends the run, and a run-time error
+// a landing has received name none, so the effect is unclaimable by
+// construction and the execution is the only thing it can end. One type covers
+// every form because they differ only in whether anyone is allowed to catch
+// them.
 //
 // It deliberately does not derive from `std::exception`: an effect that escapes
 // its owner is a compiler defect, and staying outside that hierarchy keeps it
 // from being absorbed by a boundary meant for user-facing errors.
 struct ControlEffect {
-  CancellationTarget* target;
+  CancellableActivation* landing;
 };
 
 // Raises the unclaimable form: the execution ends here and now, with no region
@@ -277,7 +250,7 @@ struct ControlEffect {
 [[noreturn]] void RaiseUnclaimableEffect();
 
 // Raises again the departure a handler received and declines, so a handler
-// further out tests the target it names (LRM 9.6.2). What is raised is the
+// further out asks whether it lands there (LRM 9.6.2). What is raised is the
 // departure as received, which for a run-time error is the one it became.
 [[noreturn]] void RaiseDeclinedDeparture(ControlEffect effect);
 
@@ -358,14 +331,14 @@ void SettleRaised(RuntimeEffects& effects, const std::exception_ptr& raised);
 // rather than by an activation running it, as its own landing, which settles it
 // the way an activation's landing settles a body: a departure no region claimed
 // ends it there, and a run-time error that left it is settled, and either way
-// the caller carries on. A claimable departure never arrives here: it names a
-// region the departing execution is inside, and that region claims it first.
+// the caller carries on. A claimable departure never arrives here: it names an
+// activation of the departing execution, a region of which claims it first.
 template <typename Stretch>
 void RunAsLanding(RuntimeEffects& effects, Stretch&& stretch) {
   try {
     std::forward<Stretch>(stretch)();
   } catch (const ControlEffect& effect) {
-    if (effect.target != nullptr) {
+    if (effect.landing != nullptr) {
       throw InternalError(
           "RunAsLanding: a departure a region owns left every region");
     }
@@ -374,24 +347,13 @@ void RunAsLanding(RuntimeEffects& effects, Stretch&& stretch) {
   }
 }
 
-// The two ends of what is running being inside a target (LRM 9.6.2). Entering
-// captures the target's current generation and records what is running as
-// inside it, so a `disable` of the target reaches it, which then resumes past
-// it, and a check finds the target among the ones it is inside; leaving
-// withdraws that. The two bracket the target's extent, and the extent's ways
-// out are the caller's to enumerate.
-void EnterCancellationTarget(
-    RuntimeEffects& effects, CancellationTarget* target);
-void LeaveCancellationTarget(
-    RuntimeEffects& effects, CancellationTarget* target);
-
 // LRM 9.6.2, 9.7, 20.2: raises the departure owed to what is running, if one
 // is. Reached where an execution can next run a user statement -- a leaf wait
 // resuming, a foreign call returning (LRM 35.9), and the `disable` statement
-// itself -- so no execution runs a statement it has been told not to. The
-// outermost invalidated target wins, because leaving it also leaves
-// everything nested in it; a termination, and the run's end, name no target,
-// because nothing may continue past either.
+// itself -- so no execution runs a statement it has been told not to. A
+// termination, and the run's end, name no landing, because nothing may continue
+// past either; otherwise the outermost activation with a target to leave is the
+// landing, because leaving that target also leaves everything called inside it.
 void TakeDepartureIfDue(RuntimeEffects& effects);
 
 // LRM 9.6.2, 9.7: whether a departure is owed to what is running -- it is
@@ -411,23 +373,37 @@ void TakeDepartureIfDue(RuntimeEffects& effects);
 // nothing runs, there is nothing to record.
 void RecordRunningEndedTheRun(RuntimeEffects& effects);
 
-// Whether a region of `target` lands the effect it is holding (LRM 9.6.2),
-// asked once the region has left its own extent: true when the effect names
-// `target` and the execution then owes no further departure, so execution
-// resumes past the region. A departure still owed -- the execution is inside
-// the same target further out, as a reentrant task's earlier activation is, or
-// its own termination is due -- means the region is not where the `disable`
-// lands, and it raises the effect again for the one that is (LRM 9.6.2: every
-// activation of a disabled task is disabled). The region acts on the answer
-// itself.
+// Whether the region of `target` in `activation` lands the effect it is holding
+// (LRM 9.6.2), asked once the activation stands outside the target again: it
+// does where the effect names `activation` and `target` is what that was to
+// leave, and execution then resumes past the region. Landing is where the
+// execution regains control, so a departure still owed there -- its termination
+// came due on the way -- is raised from here.
 auto RegionLandsEffect(
     RuntimeEffects& effects, const ControlEffect& effect,
-    CancellationTarget* target) -> bool;
+    CancellableActivation* activation, CancellationTarget* target) -> bool;
 
-// LRM 9.6.2 `disable`: invalidate the target, which wakes or ends each
-// execution inside it, then raise the effect in the disabling execution itself
-// when it is inside the target too -- which is what makes a self-disable leave
-// immediately rather than at some later boundary.
+// LRM 9.6.2 `disable`: invalidate the target, then raise the departure of the
+// disabling execution itself where it stands inside the target too -- which is
+// what makes a self-disable leave immediately rather than at some later
+// boundary.
 void Disable(RuntimeEffects& effects, CancellationTarget* target);
+
+// The same where the statement is written inside the target, in the code
+// `activation` runs: it returns where the disabling execution lands past that
+// very extent, which the code around the statement then jumps past, and raises
+// every other departure.
+void DisableEnclosing(
+    RuntimeEffects& effects, CancellationTarget* target,
+    CancellableActivation* activation);
+
+// The same where that code runs as a function call, which `activation` is: it
+// ends the target for that call alone. A function never waits, so the only
+// others standing inside are the calls around this one of a recursive function,
+// which LRM 9.6.2 leaves undefined, and a call comes to one value whether it is
+// evaluated here or as a constant (LRM 13.4.3).
+void DisableInCall(
+    RuntimeEffects& effects, CancellationTarget* target,
+    CancellableActivation* activation);
 
 }  // namespace lyra::runtime

@@ -29,6 +29,7 @@
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/declared_initial_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
+#include "lyra/lowering/hir_to_mir/named_scope.hpp"
 #include "lyra/lowering/hir_to_mir/only_accesses_storage.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
@@ -38,6 +39,7 @@
 #include "lyra/lowering/hir_to_mir/statement/assignment.hpp"
 #include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
 #include "lyra/lowering/hir_to_mir/statement/branches.hpp"
+#include "lyra/lowering/hir_to_mir/statement/disable.hpp"
 #include "lyra/lowering/hir_to_mir/statement/flow.hpp"
 #include "lyra/lowering/hir_to_mir/statement/foreach.hpp"
 #include "lyra/lowering/hir_to_mir/statement/fork_join.hpp"
@@ -294,10 +296,14 @@ auto LowerStraightLineProcedure(
   const mir::LocalId self_id = bindings.Declare(
       ReceiverOrigin{}, parent.current_class.cls->self_pointer_type);
   code.params = {self_id};
-  const WalkFrame body_frame =
+  const WalkFrame entry_frame =
       process
           .InRootScope(parent.WithBlock(&code.Body()).WithBindings(&bindings))
           .WithRunsAsFunctionCall(body.runs_as_function_call);
+  const WalkFrame body_frame =
+      body.runs_as_function_call
+          ? BeginActivationOf(process, entry_frame, process.HirRootStmt())
+          : entry_frame.WithActivation(ActivationOfInstance{});
   auto lowered = LowerStraightLineBodyInto(process, body_frame);
   if (!lowered) return std::unexpected(std::move(lowered.error()));
   // A procedure completes by falling off its end, which is a real body
@@ -308,6 +314,13 @@ auto LowerStraightLineProcedure(
   code.result_type =
       body.runs_as_function_call ? builtins.void_type : builtins.coroutine_void;
   return code;
+}
+
+// The member of the object a static process runs on that a `disable` finds the
+// process by, none where it enters nothing one can name (LRM 9.6.2).
+auto ActivationMember(const ProcessLowerer& process)
+    -> std::optional<mir::ClassFieldTarget> {
+  return process.ProcessActivation().transform(InstanceFieldOf);
 }
 
 // What follows a forever process's body each time round, appended to the
@@ -328,8 +341,10 @@ auto LowerForeverProcess(
   const mir::LocalId self_id = bindings.Declare(
       ReceiverOrigin{}, parent.current_class.cls->self_pointer_type);
   code.params = {self_id};
-  const WalkFrame entry_frame = process.InRootScope(
-      parent.WithBlock(&code.Body()).WithBindings(&bindings));
+  const WalkFrame entry_frame =
+      process
+          .InRootScope(parent.WithBlock(&code.Body()).WithBindings(&bindings))
+          .WithActivation(ActivationOfInstance{});
   diag::Result<AfterBody> after_body = ahead(entry_frame);
   if (!after_body) return std::unexpected(std::move(after_body.error()));
   mir::Block body_block;
@@ -443,7 +458,8 @@ auto LowerImplicitListProcess(
       .body = *std::move(body),
       .summary = States(process, support::ProcessHint::kWrites)
                      ? std::optional{*record}
-                     : std::nullopt};
+                     : std::nullopt,
+      .activation = ActivationMember(process)};
 }
 
 // An `always` / `always_ff`, `summary` saying what it accesses as it runs.
@@ -454,7 +470,10 @@ auto LowerTimedAlwaysProcess(
   if (!told) return std::unexpected(std::move(told.error()));
   auto body = LowerAlwaysProcess(process, declared_at);
   if (!body) return std::unexpected(std::move(body.error()));
-  return ProcessCode{.body = *std::move(body), .summary = *told};
+  return ProcessCode{
+      .body = *std::move(body),
+      .summary = *told,
+      .activation = ActivationMember(process)};
 }
 
 // A formal each activation makes for itself (LRM 13.3.2) that brings a value
@@ -527,7 +546,10 @@ auto ProcessLowerer::Run(const hir::Process& src) -> diag::Result<ProcessCode> {
                 *this, src.span,
                 BodyOfExecution{.runs_as_function_call = false});
             if (!body) return std::unexpected(std::move(body.error()));
-            return ProcessCode{.body = *std::move(body), .summary = *told};
+            return ProcessCode{
+                .body = *std::move(body),
+                .summary = *told,
+                .activation = ActivationMember(*this)};
           },
           // The final procedures are function calls one process makes in turn
           // (LRM 9.2.3), which the run is told nothing of ahead.
@@ -537,7 +559,9 @@ auto ProcessLowerer::Run(const hir::Process& src) -> diag::Result<ProcessCode> {
                 BodyOfExecution{.runs_as_function_call = true});
             if (!body) return std::unexpected(std::move(body.error()));
             return ProcessCode{
-                .body = *std::move(body), .summary = std::nullopt};
+                .body = *std::move(body),
+                .summary = std::nullopt,
+                .activation = std::nullopt};
           },
           [&](const hir::AlwaysProcess& always) {
             return LowerTimedAlwaysProcess(*this, src.span, always.summary);
@@ -749,30 +773,25 @@ auto ProcessLowerer::LowerSubroutine(
   DeclareCallerLocation(
       owner_->Unit(), src.track_caller, bindings, code, params);
 
-  // A task carries a name, so any task can be a `disable` target (LRM 9.6.2)
-  // and every task is therefore a region that consumes the effect naming it:
-  // each activation leaves through its own body end and completes normally
-  // there, so the enabling statement resumes and the completion payload is
-  // still produced (the LRM leaves a disabled task's output values
-  // unspecified). A function cannot be named and never suspends, so it needs
-  // no region.
-  const std::optional<StaticStorageHome> disable_target =
-      owner_->Unit().types.Get(result_type).Is<mir::CoroutineType>()
-          ? RootScope().disable_target
-          : std::nullopt;
-  if (disable_target.has_value()) {
-    // The region brackets the whole body, so every activation of the task is
-    // inside the target for as long as it runs -- which is what makes one
-    // `disable` reach them all (LRM 9.6.2).
-    mir::Block body_block;
-    const WalkFrame inner_frame = body_frame.WithBlock(&body_block);
-    auto lowered = body_writer_ ? body_writer_(*this, inner_frame)
-                                : LowerStraightLineBodyInto(*this, inner_frame);
+  // Any task can be named by a `disable` (LRM 9.6.2), so the whole body is one
+  // scope each activation of it stands inside: one that is disabled leaves
+  // through its own body end and completes normally there, so the enabling
+  // statement resumes and the completion payload is still produced, the LRM
+  // leaving a disabled task's output values unspecified. No `disable` names a
+  // function.
+  if (owner_->Unit().types.Get(result_type).Is<mir::CoroutineType>()) {
+    const WalkFrame task_frame = BeginActivation(*this, body_frame);
+    auto lowered = BuildScope(
+        *this, task_frame, hir_body_->root_scope,
+        [&](const WalkFrame& inside) -> diag::Result<void> {
+          return body_writer_ ? body_writer_(*this, inside)
+                              : LowerStraightLineBodyInto(*this, inside);
+        });
     if (!lowered) return std::unexpected(std::move(lowered.error()));
-    body_frame.Builder().AppendStmt(BuildTargetExtent(
-        *this, body_frame, std::move(body_block), *disable_target));
+    task_frame.Builder().AppendStmt(*std::move(lowered));
   } else {
-    auto lowered = LowerStraightLineBodyInto(*this, body_frame);
+    auto lowered = LowerStraightLineBodyInto(
+        *this, BeginActivationOf(*this, body_frame, HirRootStmt()));
     if (!lowered) return std::unexpected(std::move(lowered.error()));
   }
 
@@ -1107,7 +1126,8 @@ auto ProcessLowerer::LowerConstructorBodyInto(
     const hir::SubroutineDecl& ctor, const WalkFrame& frame)
     -> diag::Result<void> {
   const diag::FailureContext at(ctor.span);
-  return LowerStraightLineBodyInto(*this, frame);
+  return LowerStraightLineBodyInto(
+      *this, BeginActivationOf(*this, frame, HirRootStmt()));
 }
 
 auto ProcessLowerer::BuildConstructionReport(
@@ -1259,6 +1279,31 @@ auto ProcessLowerer::ControlCellOf(hir::ControlledAssertionId assertion) const
         "tasks select was given no control cell");
   }
   return found->second;
+}
+
+auto ProcessLowerer::EntersNamedScope(hir::StmtId stmt) const -> bool {
+  return cancellable_body_.has_value() &&
+         hir_to_mir::EntersNamedScope(
+             std::get<CancellableBodyCell>(cancellable_body_->of).scopes,
+             *hir_body_, stmt);
+}
+
+auto ProcessLowerer::CancellableBody() const -> const StaticCellBinding& {
+  if (!cancellable_body_.has_value()) {
+    throw InternalError(
+        "ProcessLowerer::CancellableBody: a body a named scope is entered in "
+        "keeps no list of its activations");
+  }
+  return *cancellable_body_;
+}
+
+auto ProcessLowerer::ProcessPosition() const -> const StaticCellBinding& {
+  if (!process_position_.has_value()) {
+    throw InternalError(
+        "ProcessLowerer::ProcessPosition: a static process entering a named "
+        "scope keeps no position");
+  }
+  return *process_position_;
 }
 
 auto ProcessLowerer::ControlPlace(

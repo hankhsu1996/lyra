@@ -1532,8 +1532,11 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kIntegralFormatArgMake:
     case support::BuiltinFn::kDpiOpenArrayMake:
     case support::BuiltinFn::kSourceLocationScopeMake:
-    case support::BuiltinFn::kEnterTarget:
-    case support::BuiltinFn::kLeaveTarget:
+    case support::BuiltinFn::kCancellableCallMake:
+    case support::BuiltinFn::kCancellationTargetPlace:
+    case support::BuiltinFn::kCancellableActivationEnroll:
+    case support::BuiltinFn::kDisableEnclosing:
+    case support::BuiltinFn::kDisableInCall:
     case support::BuiltinFn::kRegionLandsEffect:
     case support::BuiltinFn::kReceiveDeparture:
     case support::BuiltinFn::kProcessSelf:

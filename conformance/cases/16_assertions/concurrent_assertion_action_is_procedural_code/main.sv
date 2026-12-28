@@ -6,7 +6,9 @@
 // waiting when the one started at 15 begins. A variable declared automatic is
 // each run's own, and one declared in the block without a lifetime is static,
 // as in any static block, so every run shares it (LRM 6.21), and so does one
-// declared in a block named inside it.
+// declared in a block named inside it. A block named inside an action is ended
+// by a disable as one in a procedure is (LRM 9.6.2), whether the action
+// disables it or a procedure does while several runs of the action wait there.
 //
 // An attempt still pending when the run ends is owed the answer its statement
 // demanded of a pending result, which for an assert is that it holds, and that
@@ -66,6 +68,27 @@ module Top;
     #1 cover_resumed.push_back($time);
   end
 
+  int own_tails = 0;
+  int own_left[$];
+  c_own: cover property (@(posedge clk) high) begin
+    begin : in_action
+      if ($time > 10) disable in_action;
+      own_tails++;
+    end
+    own_left.push_back($time);
+  end
+
+  int held_tails = 0;
+  int held_left[$];
+  c_held: cover property (@(posedge clk) high) begin
+    begin : held_in_action
+      #50;
+      held_tails++;
+    end
+    held_left.push_back($time);
+  end
+  initial #17 disable c_held.held_in_action;
+
   a_pending: assert property (@(posedge clk) high ##10 high) begin
     pending_ran = pending_ran + 1;
     #1 pending_resumed = pending_resumed + 1;
@@ -88,6 +111,16 @@ module Top;
     if (disabled_at !== 5)
       $fatal(1, "the disabling action ran at %0d, expected 5", disabled_at);
     if (watched !== 0) $fatal(1, "the disabled block went on to its end");
+    if (own_tails !== 1)
+      $fatal(1, "own_tails was %0d, expected 1", own_tails);
+    if (own_left != ints_t'{5, 15, 25, 35})
+      $fatal(1, "actions left their own block at %p, expected 5 15 25 35",
+             own_left);
+    if (held_left != ints_t'{17, 17, 75, 85})
+      $fatal(1, "actions left the held block at %p, expected 17 17 75 85",
+             held_left);
+    if (held_tails !== 2)
+      $fatal(1, "held_tails was %0d, expected 2", held_tails);
     if (cover_resumed != ints_t'{6, 16, 26, 36})
       $fatal(1, "cover statements resumed at %p, expected 6 16 26 36",
              cover_resumed);

@@ -161,7 +161,10 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
   visit(LibraryDecl::kMemoryWords, BuiltIn<MemoryWords>{});
   visit(
       LibraryDecl::kSourceLocationScope, BuiltIn<base::SourceLocationScope>{});
+  visit(LibraryDecl::kCancellableCall, BuiltIn<CancellableCall>{});
   visit(LibraryDecl::kCancellationTarget, BuiltIn<CancellationTarget>{});
+  visit(LibraryDecl::kCancellableBody, BuiltIn<CancellableBody>{});
+  visit(LibraryDecl::kCancellableActivation, BuiltIn<CancellableActivation>{});
   visit(LibraryDecl::kTimer, BuiltIn<Timer>{});
   visit(LibraryDecl::kSampledHistories, BuiltIn<SampledHistories>{});
   visit(LibraryDecl::kEvaluationTable, BuiltIn<EvaluationTable>{});

@@ -781,12 +781,17 @@ struct ProcedureDescription {
 // process shares it, since a unit holds each distinct constant once. Where the
 // source writes it is handed beside it as well, and is that alone where a bind
 // directive wrote it apart for each object (LRM 23.11), so the record states
-// none. The kind is held as the number a constant record writes.
+// none. A process whose body holds a block or a task's scope a `disable` can
+// name (LRM 9.6.2) has its activation of that body kept by each instance, and
+// states whether it has one and how far into the instance that lies. The kind
+// is held as the number a constant record writes.
 struct ProcessDefinition {
   std::uint8_t kind = 0;
+  std::uint8_t has_activation = 0;
   const AccessSummary* summary = nullptr;
   const base::SourceLocation::Impl* written_at = nullptr;
   const ProcedureDescription* description = nullptr;
+  std::size_t activation_offset = 0;
 
   [[nodiscard]] auto Kind() const -> support::StartKind {
     return static_cast<support::StartKind>(kind);
@@ -1087,11 +1092,14 @@ constexpr void ForEachField(
 template <typename Visit>
 constexpr void ForEachField(
     const ProcessDefinition& record, const Visit& visit) {
-  const auto& [kind, summary, written_at, description] = record;
+  const auto& [kind, has_activation, summary, written_at, description, activation_offset] =
+      record;
   visit(kind);
+  visit(has_activation);
   visit(summary);
   visit(written_at);
   visit(description);
+  visit(activation_offset);
 }
 
 template <typename Visit>

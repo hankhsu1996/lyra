@@ -7021,6 +7021,62 @@ TEST(LyraRun, AConcurrentAssertionAllocatesNothingMoreOnceItsAttemptsEnded) {
   }
 }
 
+// Entering a named block, or a block nested in one, allocates nothing, so a
+// run twice as long allocates no more for a procedure that does nothing else.
+// So it is whatever kind of body the block stands in, and however it is left:
+// at its end, by a jump out of it, or by a disable of it written inside it (LRM
+// 9.6.2).
+TEST(LyraRun, EnteringANamedBlockAllocatesNothing) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+
+  WriteFile(
+      dir / "named.sv",
+      "module Test;\n"
+      "  logic clk = 0;\n"
+      "  int x = 0, y = 0, z = 0, jumped = 0, left = 0;\n"
+      "  function automatic int next(int from);\n"
+      "    begin : body return from + 1; end\n"
+      "  endfunction\n"
+      "  initial repeat ($test$plusargs(\"long\") ? 64 : 32) #1 clk = ~clk;\n"
+      "  always @(posedge clk) begin : named x <= x + 1; end\n"
+      "  always @(posedge clk) begin : outer\n"
+      "    begin : inner y <= next(y); end\n"
+      "  end\n"
+      "  initial forever begin : waiting @(posedge clk) z++; end\n"
+      "  always @(posedge clk)\n"
+      "    repeat (2) begin : pass jumped++; continue; end\n"
+      "  always @(posedge clk) begin : own left++; disable own; end\n"
+      "endmodule\n");
+
+  const auto allocated_by_line = [&](std::string_view name,
+                                     std::string_view plusargs) {
+    const std::filesystem::path file = dir / std::format("{}.json", name);
+    const auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format(
+            "run --backend {} --runtime-statistics --top Test named.sv -- "
+            "+lyra+stats={} {}",
+            backend, file.string(), plusargs));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    std::map<int, std::int64_t> bytes;
+    for (const nlohmann::json& entry : ReadJson(file)["procedures"]) {
+      bytes[entry.value("line", 0)] +=
+          entry.value("bytes_allocated", std::int64_t{0});
+    }
+    return bytes;
+  };
+  const std::map<int, std::int64_t> in_shorter =
+      allocated_by_line("shorter", "");
+  // The six procedures, each on a line of its own.
+  EXPECT_GE(in_shorter.size(), 6U);
+  EXPECT_EQ(allocated_by_line("longer", "+long"), in_shorter);
+}
+
 // A reaction is ranked only where one pass can run it twice: one change
 // reaches what it waits on along two ways arriving at different times, or
 // through a loop. A ranked reaction waits in the list of its rank each time it

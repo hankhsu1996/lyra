@@ -62,8 +62,9 @@ enum class WakePlacement : std::uint8_t {
 // control act on the thread (LRM 9.7) and before it lets a function the thread
 // calls schedule what takes effect after the call returns (LRM 13.4.4): both
 // are allowed only of a thread an initial or always procedure created, or a
-// fork of one. Code that runs on no thread -- a static initialization, a
-// deferred body -- counts as another construct.
+// fork of one. Code that runs on no thread -- what building the design
+// evaluates, a static initialization, a deferred body -- counts as another
+// construct.
 enum class ThreadCreator : std::uint8_t {
   kInitialOrAlwaysProcedure,
   kAnotherConstruct,
@@ -318,11 +319,11 @@ class GeneratorInForce {
 };
 
 // What is in force while something runs. Five things are: the generator a
-// randomization call draws from (LRM 18.14), the disable targets it has entered
-// (LRM 9.6.2), the DPI-C import calls it is inside (LRM 35.5.3), the
-// evaluation of a waited expression it is making, whose report an exported
-// function foreign code calls reports into (LRM 9.4.2), and whether it ended
-// the run (LRM 20.2). None is ever handed to the code that reads it -- a
+// randomization call draws from (LRM 18.14), the calls it is in of bodies that
+// hold disable targets (LRM 9.6.2), the DPI-C import calls it is inside (LRM
+// 35.5.3), the evaluation of a waited expression it is making, whose report an
+// exported function foreign code calls reports into (LRM 9.4.2), and whether it
+// ended the run (LRM 20.2). None is ever handed to the code that reads it -- a
 // subroutine body is compiled once and reached from more than one runner, so
 // each is read from whatever is running rather than passed in.
 //
@@ -344,17 +345,11 @@ struct RunningState {
   // split of `object_seeds` where there is one -- a static initializer's
   // object is seeded from its instance's initialization RNG (LRM 18.14.1) --
   // and of `generator` otherwise, as a thread seeds the objects it makes.
-  // `owner` is the process whose thread this is the state of, or null for what
-  // never stops inside a disable target: code on no thread, and a process whose
-  // body is called to its end.
-  RunningState(
-      DrawRng& generator, InitializationRng* object_seeds,
-      RuntimeProcess* owner)
-      : generator(generator), object_seeds(object_seeds), targets(owner) {
+  RunningState(DrawRng& generator, InitializationRng* object_seeds)
+      : generator(generator), object_seeds(object_seeds) {
   }
-  // What one evaluation of a reaction holds: it stops inside no disable
-  // target, and is no static initializer.
-  RunningState() : object_seeds(nullptr), targets(nullptr) {
+  // What one evaluation of a reaction holds, which is no static initializer.
+  RunningState() : object_seeds(nullptr) {
   }
   RunningState(const RunningState&) = delete;
   auto operator=(const RunningState&) -> RunningState& = delete;
@@ -362,8 +357,8 @@ struct RunningState {
   auto operator=(RunningState&&) -> RunningState& = delete;
   ~RunningState() = default;
 
-  // Holds what an evaluation of `evaluated` begins with. An evaluation leaves
-  // the targets it entered and the foreign calls it made as it found them, so
+  // Holds what an evaluation of `evaluated` begins with. An evaluation ends
+  // every call it made, of the design's bodies and of foreign code, so
   // only what it draws from and whether it ended the run are set afresh.
   void BeginEvaluationOf(Reaction& evaluated) noexcept {
     generator.DrawFor(evaluated);
@@ -388,7 +383,9 @@ struct RunningState {
   GeneratorInForce generator;
   // Null where an object takes its generator from `generator`.
   InitializationRng* object_seeds;
-  EnteredTargets targets;
+  // The innermost call it is in of a body that holds disable targets, null
+  // where it is in none.
+  CancellableActivation* innermost = nullptr;
   ApplicationRoutineCalls application_calls;
   // Null where no evaluation is in progress.
   AccessReport* evaluation_report = nullptr;
@@ -452,16 +449,18 @@ class Runner {
   [[nodiscard]] auto ProcessIfMade() -> RuntimeProcess*;
   // The same, its object made now where the language asks for it.
   [[nodiscard]] auto Process() -> RuntimeProcess*;
+  // The activation of its process's own body, where that body holds a disable
+  // target and the process is a static one, whose activation its instance
+  // keeps. None for everything else, each call it is in standing for itself.
+  [[nodiscard]] auto OwnActivation() -> CancellableActivation*;
 
   // Whether a departure may have been made due for it since it was last found
   // to owe none (LRM 9.6.2, 9.7, 20.2). Whatever makes one due -- a disable of
   // a target it is inside, its termination, its ending the run -- sets this on
-  // what owes it, and what a disable cannot tell sets it on entering a target,
-  // so a point where it regains control asks in full only where this is set,
-  // and an answer of none clears it where nothing could make one due unmarked.
-  // It is a reason to ask and never the answer: a target is entered again under
-  // one identity, so a disable made before that entry is owed nothing after it,
-  // and which target a departure names is known only by asking.
+  // what owes it, so a point where it regains control asks in full only where
+  // this is set, and an answer of none clears it. It is a reason to ask and
+  // never the answer, since what was due may have been taken meanwhile, and
+  // which of its activations a departure lands in is known only by asking.
   [[nodiscard]] auto DepartureMayBeDue() const -> bool {
     return departure_may_be_due_;
   }
@@ -484,13 +483,14 @@ class Runner {
   bool departure_may_be_due_ = false;
 };
 
-// What the design's code runs in where no thread runs it: a static
-// initialization, before any procedure starts, and a deferred body that
-// evaluates what the source wrote once its region runs it. It answers what the
-// code asks of what is running as a process answers it, from state of its own,
-// and carries what it displaced so that leaving restores whatever was running
-// before. Its place never moves, since its state draws from the generator
-// beside it.
+// What the design's code runs in where no thread runs it: what building the
+// design evaluates, such as the bound of a generate loop (LRM 27.4), and a
+// static initialization, both before any procedure starts, and a deferred body
+// that evaluates what the source wrote once its region runs it. It answers what
+// the code asks of what is running as a process answers it, from state of its
+// own, and carries what it displaced so that leaving restores whatever was
+// running before. Its place never moves, since its state draws from the
+// generator beside it.
 class NoThreadRun final : public Runner {
  public:
   NoThreadRun(
@@ -499,7 +499,7 @@ class NoThreadRun final : public Runner {
       : Runner(RunnerKind::kNoThreadRun),
         context_(context),
         generator_(generator),
-        state_(generator_, object_seeds, nullptr),
+        state_(generator_, object_seeds),
         displaced_(displaced) {
   }
   NoThreadRun(const NoThreadRun&) = delete;

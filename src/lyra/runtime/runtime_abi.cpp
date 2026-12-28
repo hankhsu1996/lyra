@@ -1615,6 +1615,9 @@ using lyra::runtime::BlockTable;
 using lyra::runtime::BuildAt;
 using lyra::runtime::BuildReference;
 using lyra::runtime::BuildWait;
+using lyra::runtime::CancellableActivation;
+using lyra::runtime::CancellableBody;
+using lyra::runtime::CancellableCall;
 using lyra::runtime::CancellationTarget;
 using lyra::runtime::CellBeginTakeover;
 using lyra::runtime::CellDriveTakeover;
@@ -1665,7 +1668,6 @@ using lyra::runtime::Emplace;
 using lyra::runtime::EndClosure;
 using lyra::runtime::EnterActivation;
 using lyra::runtime::EnterCalledActivation;
-using lyra::runtime::EnterCancellationTarget;
 using lyra::runtime::ErasedAt;
 using lyra::runtime::ErasedDesignation;
 using lyra::runtime::ErasedObjectWrite;
@@ -1693,7 +1695,6 @@ using lyra::runtime::LandLaidOutDesignation;
 using lyra::runtime::LeasedReference;
 using lyra::runtime::LeaseObject;
 using lyra::runtime::LeaveActivation;
-using lyra::runtime::LeaveCancellationTarget;
 using lyra::runtime::Logic16;
 using lyra::runtime::Logic32;
 using lyra::runtime::Logic64;
@@ -3586,35 +3587,46 @@ auto lyra_rt_event_reports_to(const void* event) -> void* {
 auto lyra_rt_receive_departure() -> void* {
   // Asked inside a handler that has begun handling what arrived, as a C++
   // handler asks it; what is not the design's leaves from inside the question.
-  return lyra::runtime::ReceiveDeparture().target;
+  return lyra::runtime::ReceiveDeparture().landing;
 }
 
-void lyra_rt_decline_departure(void* target) {
+void lyra_rt_decline_departure(void* landing) {
   // Carries on the departure the handler holds, which is not always what the
   // unwinder brought: an error it received is carried on as the departure it
   // became, so no later handler receives the error a second time.
   RaiseDeclinedDeparture(
-      ControlEffect{.target = static_cast<CancellationTarget*>(target)});
+      ControlEffect{.landing = static_cast<CancellableActivation*>(landing)});
 }
 
-void lyra_rt_settle_departure(void* promise, void* target) {
+void lyra_rt_settle_departure(void* promise, void* landing) {
   // Settles the departure the handler holds rather than what the unwinder
   // brought, for the reason declining carries that one on.
   lyra::runtime::PromiseAt(promise).Cancel(
       std::make_exception_ptr(
-          ControlEffect{.target = static_cast<CancellationTarget*>(target)}));
+          ControlEffect{
+              .landing = static_cast<CancellableActivation*>(landing)}));
 }
 
-void lyra_rt_enter_target(void* runtime, void* target) {
-  EnterCancellationTarget(
-      *static_cast<RuntimeEffects*>(runtime),
-      static_cast<CancellationTarget*>(target));
+void lyra_rt_cancellation_target_place(
+    void* target, void* body, void* outer) noexcept {
+  static_cast<CancellationTarget*>(target)->Place(
+      static_cast<CancellableBody*>(body),
+      static_cast<CancellationTarget*>(outer));
 }
 
-void lyra_rt_leave_target(void* runtime, void* target) noexcept {
-  LeaveCancellationTarget(
-      *static_cast<RuntimeEffects*>(runtime),
-      static_cast<CancellationTarget*>(target));
+void lyra_rt_cancellable_activation_enroll(
+    void* activation, void* body, void* position) noexcept {
+  static_cast<CancellableActivation*>(activation)
+      ->Enroll(
+          static_cast<CancellableBody*>(body),
+          static_cast<CancellationTarget**>(position));
+}
+
+auto lyra_rt_cancellable_call_make(void* body, void* position, void* out)
+    -> void* {
+  return std::construct_at(
+      static_cast<CancellableCall*>(out), static_cast<CancellableBody*>(body),
+      static_cast<CancellationTarget**>(position));
 }
 
 void lyra_rt_disable(void* runtime, void* target) {
@@ -3623,15 +3635,31 @@ void lyra_rt_disable(void* runtime, void* target) {
       static_cast<CancellationTarget*>(target));
 }
 
+void lyra_rt_disable_enclosing(void* runtime, void* target, void* activation) {
+  DisableEnclosing(
+      *static_cast<RuntimeEffects*>(runtime),
+      static_cast<CancellationTarget*>(target),
+      static_cast<CancellableActivation*>(activation));
+}
+
+void lyra_rt_disable_in_call(void* runtime, void* target, void* activation) {
+  DisableInCall(
+      *static_cast<RuntimeEffects*>(runtime),
+      static_cast<CancellationTarget*>(target),
+      static_cast<CancellableActivation*>(activation));
+}
+
 auto lyra_rt_region_lands_effect(
-    void* runtime, void* effect, void* target, void* out) noexcept -> void* {
-  // A control effect crosses as the target it names, since that is all one
+    void* runtime, void* effect, void* activation, void* target, void* out)
+    -> void* {
+  // A control effect crosses as the activation it names, since that is all one
   // carries.
   return Emplace(
       out,
       lyra::value::Bit::FromBool(RegionLandsEffect(
           *static_cast<RuntimeEffects*>(runtime),
-          ControlEffect{.target = static_cast<CancellationTarget*>(effect)},
+          ControlEffect{.landing = static_cast<CancellableActivation*>(effect)},
+          static_cast<CancellableActivation*>(activation),
           static_cast<CancellationTarget*>(target))));
 }
 
@@ -8186,6 +8214,9 @@ void lyra_rt_memory_words_destroy(void* object) {
 void lyra_rt_source_location_scope_destroy(void* object) {
   std::destroy_at(static_cast<lyra::base::SourceLocationScope*>(object));
 }
+void lyra_rt_cancellable_call_destroy(void* object) {
+  std::destroy_at(static_cast<CancellableCall*>(object));
+}
 void lyra_rt_channel_cancellation_destroy(void* object) {
   std::destroy_at(static_cast<ChannelCancellation*>(object));
 }
@@ -8405,6 +8436,12 @@ void lyra_rt_managedref_sampled_history_construct(void* storage) {
 void lyra_rt_cancellation_target_construct(void* storage) {
   BuildAt<CancellationTarget>(storage);
 }
+void lyra_rt_cancellable_body_construct(void* storage) {
+  BuildAt<CancellableBody>(storage);
+}
+void lyra_rt_cancellable_activation_construct(void* storage) {
+  BuildAt<CancellableActivation>(storage);
+}
 void lyra_rt_evaluation_table_construct(void* storage) {
   BuildAt<EvaluationTable>(storage);
 }
@@ -8505,6 +8542,12 @@ void lyra_rt_managedref_sampled_history_destroy(void* storage) {
 }
 void lyra_rt_cancellation_target_destroy(void* storage) {
   std::destroy_at(static_cast<CancellationTarget*>(storage));
+}
+void lyra_rt_cancellable_body_destroy(void* storage) {
+  std::destroy_at(static_cast<CancellableBody*>(storage));
+}
+void lyra_rt_cancellable_activation_destroy(void* storage) {
+  std::destroy_at(static_cast<CancellableActivation*>(storage));
 }
 void lyra_rt_evaluation_table_destroy(void* storage) {
   std::destroy_at(static_cast<EvaluationTable*>(storage));

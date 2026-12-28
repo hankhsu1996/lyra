@@ -1392,7 +1392,10 @@ auto LowerContinuousDrive(
   if (!summary) return std::unexpected(std::move(summary.error()));
   auto body = lowering.BuildBody(ctor_frame);
   if (!body) return std::unexpected(std::move(body.error()));
-  return ProcessCode{.body = *std::move(body), .summary = *summary};
+  return ProcessCode{
+      .body = *std::move(body),
+      .summary = *summary,
+      .activation = std::nullopt};
 }
 
 }  // namespace lyra::lowering::hir_to_mir

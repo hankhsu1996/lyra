@@ -211,10 +211,10 @@ auto RuntimeProcess::EndedTheRun() const -> bool {
 }
 
 auto RuntimeProcess::DepartureIsDue() const -> bool {
-  const RunningState* const held = execution_->HeldState();
+  Runner* const execution = ExecutionHoldingState();
   return TerminationIsDue() ||
-         (held != nullptr && (held->ended_the_run ||
-                              held->targets.OutermostInvalidated() != nullptr));
+         (execution != nullptr &&
+          (execution->State().ended_the_run || LeavesATarget(*execution)));
 }
 
 auto CoroutineProcess::Create(
@@ -245,7 +245,7 @@ CoroutineThread::CoroutineThread(
       process_(&process),
       context_(context),
       coroutine_(std::move(coroutine)),
-      running_(process.Generator(), nullptr, &process),
+      running_(process.Generator(), nullptr),
       // Before the body runs, the top frame is the active leaf (what the engine
       // schedules to start the thread); a wait moves the leaf inward.
       current_leaf_(coroutine_.Token()) {
@@ -266,19 +266,20 @@ auto CoroutineThread::TopActivation() const -> Activation* {
 }
 
 void RuntimeProcess::RecordStartedInside(
-    const RuntimeProcess& starter, const EnteredTargets& entered) {
-  const auto record = [this](CancellationTarget* target) {
-    const auto [recorded, added] = started_inside_.try_emplace(target);
+    const RuntimeProcess& starter, Runner& running) {
+  auto record = [this](CancellationTarget& target) {
+    const auto [recorded, added] = started_inside_.try_emplace(&target);
     if (added) {
       recorded->second.process = this;
-      target->StartedInside().PushBack(recorded->second);
+      target.StartedInside().PushBack(recorded->second);
     }
   };
   for (CancellationTarget* const target :
        std::views::keys(starter.started_inside_)) {
-    record(target);
+    record(*target);
   }
-  entered.ForEach(record);
+  ForEachTargetAround(
+      running, base::FunctionRef<void(CancellationTarget&)>(record));
 }
 
 auto RuntimeProcess::BlockedLeaf() -> Activation* {
@@ -485,14 +486,17 @@ void CoroutineThread::ReleaseExecution(RuntimeEffects& effects) {
   // frame, and with it every wait the frame held and its place in any queue --
   // so a killed process, parked anywhere, is left unable to resume.
   //
-  // Releasing a frame runs the cleanups it holds open, leaving the disable
-  // targets it is inside among them, and those are this process's to leave
-  // whoever is running when it is killed. A frame awaiting a called activation
-  // holds it among those, so the innermost frame goes first, as a C++
-  // coroutine's awaited task goes with the frame awaiting it.
+  // Releasing a frame runs the cleanups it holds open, the end of each call it
+  // is in among them, and those are this process's to end whoever is running
+  // when it is killed. A frame awaiting a called activation holds it among
+  // those, so the innermost frame goes first, as a C++ coroutine's awaited task
+  // goes with the frame awaiting it.
   const RunnerGuard releasing(effects, *this);
   coroutine_ = Coroutine<void>{};
   current_leaf_ = nullptr;
+  if (own_activation_ != nullptr) {
+    own_activation_->execution = nullptr;
+  }
 }
 
 // Nothing of this activation is read once it has been resumed: a run that
@@ -604,7 +608,7 @@ CalledProcess::CalledProcess(const ExecutionContext& context, DrawRng generator)
     : ProcessExecution(RunnerKind::kCalledProcess),
       context_(context),
       generator_(generator),
-      state_(generator_, nullptr, nullptr) {
+      state_(generator_, nullptr) {
 }
 
 CalledProcess::~CalledProcess() = default;

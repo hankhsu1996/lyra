@@ -275,6 +275,10 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // Its process, made now where it has none, and kept by the run.
   [[nodiscard]] auto Process() -> RuntimeProcess*;
 
+  // The activation of its body its instance keeps, where the body holds a
+  // disable target (LRM 9.6.2).
+  [[nodiscard]] auto OwnActivation() const -> CancellableActivation*;
+
   // Its process, made now and handed to whoever is to keep it: an initial
   // procedure of a program is one of the program's roots (LRM 24.3).
   [[nodiscard]] auto MakeProcess() -> std::shared_ptr<RuntimeProcess>;

@@ -844,13 +844,16 @@ TEST(MirVerifyTest, OnlyABindingItsTypeDefinesMakesAReferenceNameOtherStorage) {
 
 // A local referring to storage it does not own refers to what its declaration
 // bound it to, so a store re-seating one is refused, except where it is a
-// loop's cursor that the loop's step advances, as an iterator is.
-TEST(MirVerifyTest, ALocalBorrowingStorageIsReseatedOnlyAsALoopsCursor) {
-  const auto reseated = [](bool by_the_step) {
+// loop's cursor that the loop's step advances, as an iterator is, or refers to
+// what lives for the whole run, whichever of that it names.
+TEST(MirVerifyTest, ALocalBorrowingWhatMayEndIsReseatedOnlyAsALoopsCursor) {
+  const auto reseated = [](std::optional<support::LibraryDecl> object,
+                           bool by_the_step) {
     return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
       const TypeId borrowed = u.types.Intern(
           Type{PointerType{
-              .pointee = u.builtins.int_type,
+              .pointee = object.has_value() ? LibraryTypeOf(u.types, *object)
+                                            : u.builtins.int_type,
               .ownership = PointerOwnership::kBorrowed}});
       const LocalId cursor = code.AddLocal(borrowed);
       Builder body(code.Body(), kWritten);
@@ -874,9 +877,15 @@ TEST(MirVerifyTest, ALocalBorrowingStorageIsReseatedOnlyAsALoopsCursor) {
     });
   };
 
-  EXPECT_NO_THROW(Verify(reseated(true)));
-  ExpectRefused(
-      reseated(false), "re-seats a local referring to storage it does not own");
+  using support::LibraryDecl;
+  EXPECT_NO_THROW(Verify(reseated(std::nullopt, true)));
+  EXPECT_NO_THROW(Verify(reseated(LibraryDecl::kCancellationTarget, false)));
+  for (const std::optional<LibraryDecl> object :
+       {std::optional<LibraryDecl>{}, std::optional{LibraryDecl::kTimer}}) {
+    ExpectRefused(
+        reseated(object, false),
+        "re-seats a local referring to storage it does not own");
+  }
 }
 
 // Whether a call of an entry reporting where it was written is handed that.

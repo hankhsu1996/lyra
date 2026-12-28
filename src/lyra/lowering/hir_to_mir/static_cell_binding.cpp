@@ -13,9 +13,11 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/failure_context.hpp"
+#include "lyra/hir/process.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/lowering/hir_to_mir/attempts_layout.hpp"
 #include "lyra/lowering/hir_to_mir/concurrent_assertion.hpp"
+#include "lyra/lowering/hir_to_mir/named_scope.hpp"
 #include "lyra/lowering/hir_to_mir/saved_operands.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
@@ -218,10 +220,24 @@ auto BindCells(
               .cell_type = cell_type});
     }
   }
+  if (std::vector<NamedScope> named = NamedScopesOf(scopes, body);
+      !named.empty()) {
+    keep(
+        CancellableBodyCell{.scopes = std::move(named)}, body.root_scope,
+        mir::LibraryTypeOf(
+            unit_lowerer.Unit().types, support::LibraryDecl::kCancellableBody));
+  }
   return bindings;
 }
 
 }  // namespace
+
+auto ActivationPositionType(const mir::TypePool& types) -> mir::TypeId {
+  return mir::BorrowedPointerTo(
+      types,
+      mir::LibraryTypeOf(types, support::LibraryDecl::kCancellationTarget),
+      support::Mutability::kMutable);
+}
 
 auto DeclareStaticCell(const StaticStorageOwner& owner, mir::TypeId cell_type)
     -> StaticStorageHome {
@@ -269,6 +285,38 @@ auto BindBodyCells(
     }
   }
   return BindCells(unit_lowerer, scopes, owner, body, held);
+}
+
+auto BindProcessCells(
+    const UnitLowerer& unit_lowerer,
+    const base::Registry<hir::ProceduralScopeDecl, hir::ProceduralScopeId>&
+        scopes,
+    const StaticStorageOwner& owner, const hir::Process& process)
+    -> StaticCellBindings {
+  StaticCellBindings bindings =
+      BindBodyCells(unit_lowerer, scopes, owner, process.body);
+  if (std::holds_alternative<hir::FinalProcess>(process.kind)) return bindings;
+  const bool enters_a_scope =
+      std::ranges::any_of(bindings, [&](const StaticCellBinding& binding) {
+        const auto* named = std::get_if<CancellableBodyCell>(&binding.of);
+        return named != nullptr &&
+               EntersNamedScope(named->scopes, process.body, process.root_stmt);
+      });
+  if (!enters_a_scope) return bindings;
+  const mir::TypePool& types = unit_lowerer.Unit().types;
+  const auto keep = [&](auto of, mir::TypeId cell_type) {
+    bindings.push_back(
+        StaticCellBinding{
+            .of = of,
+            .scope = process.body.root_scope,
+            .home = DeclareStaticCell(owner, cell_type),
+            .cell_type = cell_type});
+  };
+  keep(ProcessPositionCell{}, ActivationPositionType(types));
+  keep(
+      ProcessActivationCell{},
+      mir::LibraryTypeOf(types, support::LibraryDecl::kCancellableActivation));
+  return bindings;
 }
 
 auto BindAssertionCells(

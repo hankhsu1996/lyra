@@ -52,13 +52,12 @@ the awaiter consumes, not of the scheduler.
 - The **memberships** that can reach an activation: every place that can later resume or reach it (a
   region queue, a delay slot, an event, a value change, a process's termination, a disable target)
   holds a membership owned by what shares its life -- the activation for its queue place, the wait
-  the body holds for what that wait watches, the process's record of a disable target for its being
-  inside it.
-- The **targets a process is inside**, held by the process rather than read off where a body is
-  written ([`nonlocal_control_flow.md`](nonlocal_control_flow.md)), in two records because a
-  `disable` does two things: those its execution entered, in order and each entry with the
-  generation it captured there, past which it resumes; and the set of those it was started inside,
-  which end it.
+  the body holds for what that wait watches, the process's record of a disable target for its having
+  been started inside it, the call or the instance for its running a body that holds one.
+- The **targets a process is inside**, in two forms because a `disable` does two things
+  ([`nonlocal_control_flow.md`](nonlocal_control_flow.md)): those its execution stands inside, past
+  which it resumes, which the position of each activation of a body it is in says; and the set of
+  those it was started inside, which end it, which the process keeps.
 - The **activation disposition**: how an activation currently participates in execution --
   `Executing`, `Runnable`, `Blocked`, `Suspended`, or `Terminal`. This is the activation's
   authoritative state; its queue place, the wait it is parked on, and its completion slot are
@@ -133,25 +132,27 @@ the awaiter consumes, not of the scheduler.
    it and the target links it, so the relation is stored once and reached from both ends. The owner
    is whatever shares the membership's life: the activation for its place in a queue; the wait the
    body holds for what that wait watches, which names the activation only while the activation is
-   parked on it; the process's record of a disable target for its being inside. A target's list
-   holds memberships of one kind, and the scheduler's own queues and delay slots are targets like
-   any other, so the engine is never searched. Leaving a list is a detach by the membership's own
-   links, which needs neither the target nor its list head, so no membership points back at its
-   target and no interface stands over the kinds of target; an owner keeps its memberships where
-   they never move, since a target's list points at them, and a target released while memberships
-   are still linked to it detaches them. What describes a pair of wait and watched storage -- the
-   bits an event control compares -- belongs to the wait, not to either end. Stopping an activation
-   from outside takes it off its queue and off the wait it is parked on, which keeps the wait
-   itself, because starting it again waits for that same thing (invariant 7). What a wait keeps in
-   order to answer it -- the closure an event control asks whether its expression moved -- belongs
-   to the wait and ends with it, since it may refer to anything the frame holds; a foreign task's
-   body, which runs on a stack of its own, is never outlived by the frame either, because an
-   execution inside a foreign call is torn down only once that call has returned, or once the run is
-   over, by unwinding the stack the call stands on, which passes through the call first (invariant
-   8). _Serves LRM 9.6.2 and 9.7, which release an activation while it is parked: cancelling and
-   tearing it down leaves no dangling token in any queue or wait -- its frame's waits and its queue
-   place end with it, and so does every closure that could call back into the frame -- and
-   cancelling one parked anywhere costs the same constant time._
+   parked on it; the process's record of a disable target for its having been started inside; and,
+   for the body a disable target is written in, the call running that body, or the instance for a
+   static process's one execution of it. A target's list holds memberships of one kind, and the
+   scheduler's own queues and delay slots are targets like any other, so the engine is never
+   searched. Leaving a list is a detach by the membership's own links, which needs neither the
+   target nor its list head, so no membership points back at its target and no interface stands over
+   the kinds of target; an owner keeps its memberships where they never move, since a target's list
+   points at them, and a target released while memberships are still linked to it detaches them.
+   What describes a pair of wait and watched storage -- the bits an event control compares --
+   belongs to the wait, not to either end. Stopping an activation from outside takes it off its
+   queue and off the wait it is parked on, which keeps the wait itself, because starting it again
+   waits for that same thing (invariant 7). What a wait keeps in order to answer it -- the closure
+   an event control asks whether its expression moved -- belongs to the wait and ends with it, since
+   it may refer to anything the frame holds; a foreign task's body, which runs on a stack of its
+   own, is never outlived by the frame either, because an execution inside a foreign call is torn
+   down only once that call has returned, or once the run is over, by unwinding the stack the call
+   stands on, which passes through the call first (invariant 8). _Serves LRM 9.6.2 and 9.7, which
+   release an activation while it is parked: cancelling and tearing it down leaves no dangling token
+   in any queue or wait -- its frame's waits and its queue place end with it, and so does every
+   closure that could call back into the frame -- and cancelling one parked anywhere costs the same
+   constant time._
 
 5. **A typed await consumes the typed terminal outcome.** Awaiting an activation yields its outcome:
    `Succeeded(T)` produces `T`, and a departure carries on past the awaiting frame, which is not the
@@ -225,9 +226,9 @@ the awaiter consumes, not of the scheduler.
   activation. The callable owns the signature and result type (`Coroutine<T>` for a suspending
   callable); the activation owns the running instance and its terminal outcome.
 - **To non-local control flow ([`nonlocal_control_flow.md`](nonlocal_control_flow.md)).** That
-  document owns the region a departure lands in and the gate an execution passes where it regains
-  control; this one owns the membership a process holds in each target it is inside, and the
-  entitlement the gate reconciles.
+  document owns the region a departure lands in, where an execution stands, and the gate it passes
+  where it regains control; this one owns the membership a process holds in each target it was
+  started inside, and the entitlement the gate reconciles.
 - **To MIR ([`mir.md`](mir.md)).** The typed completion is MIR semantics: a suspending callable's
   result type is `Coroutine<T>`, and `await : Coroutine<T> -> T` consumes the terminal outcome. The
   activation model is how a backend realizes that semantics at runtime; the MIR shape is
@@ -261,9 +262,9 @@ Each names the requirement it fails.
   searching the other side, enrolling has to defend against drift, and each end needs teardown logic
   whose only job is to repair the other.
 - **Every membership owned by the activation** fails invariant 4 from the other side: a wait that
-  stands across a loop outlives each stop the activation makes at it, and a process is inside a
-  disable target across many activations, so tying each to the activation either builds and tears
-  them down at every stop or gives the activation records of lives that are not its own.
+  stands across a loop outlives each stop the activation makes at it, and a process stays started
+  inside a disable target across many activations, so tying each to the activation either builds and
+  tears them down at every stop or gives the activation records of lives that are not its own.
 - **A deferred effect modeled as an activation with a completion** -- a non-blocking assignment, a
   postponed `$strobe`, or a deferred assertion action given an activation token, a completion slot,
   or an await edge -- fails invariant 6: these neither suspend their submitter nor settle an outcome
@@ -336,7 +337,8 @@ A membership, and leaving it:
 ```text
 membership  = one record: "this target can reach this owner"
   prev / next  -- linked into the target's list
-  owned by     -- the wait (what it watches), the process (a disable target), the activation (a queue)
+  owned by     -- the wait (what it watches), the process (a target it was started inside),
+                  the activation (a queue)
 leave       = prev->next = next; next->prev = prev     // the node alone, never the target
 ```
 

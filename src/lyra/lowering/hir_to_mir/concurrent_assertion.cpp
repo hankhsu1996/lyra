@@ -38,6 +38,7 @@
 #include "lyra/lowering/hir_to_mir/statement/assertions.hpp"
 #include "lyra/lowering/hir_to_mir/statement/assignment.hpp"
 #include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
+#include "lyra/lowering/hir_to_mir/statement/disable.hpp"
 #include "lyra/lowering/hir_to_mir/statement/timing.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_bring_up.hpp"
@@ -267,8 +268,10 @@ auto LowerActionInto(
   auto appended = std::visit(
       Overloaded{
           [&](const RunsStatements& statements) -> diag::Result<void> {
+            const hir::StmtId stmt = statements.action.stmt;
             auto lowered = action.LowerStmt(
-                action.HirBody().stmts.Get(statements.action.stmt), body_frame);
+                action.HirBody().stmts.Get(stmt),
+                BeginActivationOf(action, body_frame, stmt));
             if (!lowered) return std::unexpected(std::move(lowered.error()));
             body.Body().AppendStmt(*std::move(lowered));
             return {};

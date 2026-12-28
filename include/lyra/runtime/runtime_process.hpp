@@ -141,9 +141,8 @@ class ProcessExecution : public Runner {
   // another language's, and they end only by running.
   [[nodiscard]] auto HasLiveForeignCall() const -> bool;
 
-  // What is in force for it that outlives a stop: the disable targets it
-  // entered and whether it ended the run. None where nothing of it outlives
-  // one.
+  // What is in force for it that outlives a stop: the calls it is in and
+  // whether it ended the run. None where nothing of it outlives one.
   [[nodiscard]] auto HeldState() const -> const RunningState*;
 
  protected:
@@ -248,14 +247,13 @@ class RuntimeProcess : public ClassObject {
   }
 
   // LRM 9.6.2 "all activities enabled within" a target: records that this
-  // process, not yet run, was started by `starter` while that was inside the
-  // targets `entered`, so a `disable` of one of them, or of one `starter` was
-  // itself started inside, ends this process. Recording it as the process is
-  // made reaches one that has yet to run any of its own code, and targets that
-  // are in no scope around its body, as a fork inside a task called from the
-  // target is.
-  void RecordStartedInside(
-      const RuntimeProcess& starter, const EnteredTargets& entered);
+  // process, not yet run, was started by `starter`, which `running` executes,
+  // so a `disable` of a target `running` stands inside now, or of one `starter`
+  // was itself started inside, ends this process. Recording it as the process
+  // is made reaches one that has yet to run any of its own code, and targets
+  // that are in no scope around its body, as a fork inside a task called from
+  // the target is.
+  void RecordStartedInside(const RuntimeProcess& starter, Runner& running);
 
   // This process's termination (LRM 9.3.2 `join`, 9.7 `await`): what a wait
   // for it enrols on. Whatever is parked there is asked once this process
@@ -288,16 +286,11 @@ class RuntimeProcess : public ClassObject {
     return termination_requested_ || terminated_;
   }
 
-  // What is in force for its execution that outlives a stop, the disable
-  // targets it entered among it; none where nothing of it outlives one.
-  [[nodiscard]] auto HeldState() const -> const RunningState* {
-    return execution_->HeldState();
-  }
-
-  // Tell its execution that a departure may now be owed, so the next point
-  // where it regains control asks (LRM 9.6.2, 9.7).
-  void MarkDepartureMayBeDue() {
-    execution_->MarkDepartureMayBeDue();
+  // Its execution, null while none of its state stands to be read: one that
+  // keeps nothing between two stops, stopped, which is inside no disable target
+  // then.
+  [[nodiscard]] auto ExecutionHoldingState() const -> Runner* {
+    return execution_->HeldState() != nullptr ? execution_ : nullptr;
   }
 
   // LRM 9.7 `suspend`: its execution is stopped from outside and the process
@@ -490,6 +483,17 @@ class CoroutineThread final : public ProcessExecution {
     context_ = left;
   }
 
+  // The activation of its body, where it executes a static process whose body
+  // holds a disable target (LRM 9.6.2), which the process's instance keeps.
+  [[nodiscard]] auto OwnActivation() -> CancellableActivation* {
+    return own_activation_;
+  }
+  // It executes `activation` until it is released.
+  void Execute(CancellableActivation& activation) {
+    own_activation_ = &activation;
+    activation.execution = this;
+  }
+
   // The top-level frame's activation, which is what the engine schedules to
   // start the thread and what completion is judged against. Null once the
   // body has terminated.
@@ -573,6 +577,7 @@ class CoroutineThread final : public ProcessExecution {
   ExecutionContext context_;
   Coroutine<void> coroutine_;
   RunningState running_;
+  CancellableActivation* own_activation_ = nullptr;
   ProcessExecutionState activity_ = ProcessExecutionState::kCreated;
   // The thread's innermost frame: starts at the top frame and moves to each
   // task the thread enters, and back as it leaves.

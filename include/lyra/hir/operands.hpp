@@ -617,8 +617,13 @@ void ForEachExpr(const StmtData& data, const auto& reach) {
       data);
 }
 
-// Calls `enter` with each statement `data` holds.
-void ForEachChildStmt(const StmtData& data, const auto& enter) {
+// Calls `enter` with each statement `data` holds that the execution running
+// `data` runs itself, and `start` with each it holds that is run as an
+// execution of its own: a branch of a fork (LRM 9.3.2), and the action of an
+// assertion decided after its statement was reached, deferred (LRM 16.4) or
+// concurrent (LRM 16.14.1).
+void ForEachChildStmt(
+    const StmtData& data, const auto& enter, const auto& start) {
   const auto optional_child = [&](const std::optional<StmtId>& id) {
     if (id.has_value()) {
       enter(*id);
@@ -627,6 +632,23 @@ void ForEachChildStmt(const StmtData& data, const auto& enter) {
   const auto action = [&](const std::optional<ActionStatement>& arm) {
     if (arm.has_value()) {
       enter(arm->stmt);
+    }
+  };
+  const auto started_action = [&](const std::optional<ActionStatement>& arm) {
+    if (arm.has_value()) {
+      start(arm->stmt);
+    }
+  };
+  const auto immediate_action = [&](AssertionTiming timing,
+                                    const std::optional<ActionStatement>& arm) {
+    switch (timing) {
+      case AssertionTiming::kSimple:
+        action(arm);
+        return;
+      case AssertionTiming::kObserved:
+      case AssertionTiming::kFinal:
+        started_action(arm);
+        return;
     }
   };
   std::visit(
@@ -644,7 +666,7 @@ void ForEachChildStmt(const StmtData& data, const auto& enter) {
               enter(id);
             }
             for (const StmtId id : s.branches) {
-              enter(id);
+              start(id);
             }
           },
           [&](const IfStmt& s) {
@@ -669,15 +691,15 @@ void ForEachChildStmt(const StmtData& data, const auto& enter) {
             }
           },
           [&](const AssertStmt& s) {
-            action(s.pass_stmt);
-            action(s.fail_stmt);
+            immediate_action(s.timing, s.pass_stmt);
+            immediate_action(s.timing, s.fail_stmt);
           },
-          [&](const CoverStmt& s) { action(s.pass_stmt); },
+          [&](const CoverStmt& s) { immediate_action(s.timing, s.pass_stmt); },
           [&](const ConcurrentAssertStmt& s) {
-            action(s.pass_stmt);
-            action(s.fail_stmt);
+            started_action(s.pass_stmt);
+            started_action(s.fail_stmt);
           },
-          [&](const ConcurrentCoverStmt& s) { action(s.pass_stmt); },
+          [&](const ConcurrentCoverStmt& s) { started_action(s.pass_stmt); },
           [&](const ExpectStmt& s) {
             action(s.pass_stmt);
             action(s.fail_stmt);
@@ -701,6 +723,11 @@ void ForEachChildStmt(const StmtData& data, const auto& enter) {
           [](const ProceduralContinuousEndStmt&) {},
           [](const ConstraintStmt&) {}},
       data);
+}
+
+// Calls `enter` with each statement `data` holds, whichever execution runs it.
+void ForEachChildStmt(const StmtData& data, const auto& enter) {
+  ForEachChildStmt(data, enter, enter);
 }
 
 // The expressions a pattern holds are the constants it matches against (LRM

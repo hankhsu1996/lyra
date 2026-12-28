@@ -418,9 +418,18 @@ void Runtime::RunSimulation() {
     if (ends_the_simulation) {
       // An evaluation attempt still in flight is one no tick will settle now,
       // so it comes to what the finished trace says of it (Annex F.5.3.1) --
-      // before the finals, which read what its statements wrote.
-      for (OwnedCall& settle : at_trace_end_) settle();
-      ExecuteFinalProcedures();
+      // before the finals, which read what its statements wrote. What settling
+      // one evaluates of the design runs on no thread, as what building the
+      // design evaluates does.
+      for (OwnedCall& settle : at_trace_end_) {
+        if (std::holds_alternative<ToolStopped>(state_)) break;
+        const NoThreadRunsScope ends(*this);
+        EnterNoThread(NoThreadContext{});
+        RunAsLanding(*this, settle);
+      }
+      if (!std::holds_alternative<ToolStopped>(state_)) {
+        ExecuteFinalProcedures();
+      }
       // What the design asked to have done once it is over -- writing the
       // coverage database (LRM 19.9) -- reads the same state the finals do,
       // and none of it is done once the tool has stopped the run, from inside
@@ -896,6 +905,19 @@ auto Runner::Process() -> RuntimeProcess* {
       return static_cast<Reaction&>(*this).Process();
     case RunnerKind::kCalledProcess:
       return static_cast<CalledProcess&>(*this).Process();
+    case RunnerKind::kNoThreadRun:
+      return nullptr;
+  }
+  std::unreachable();
+}
+
+auto Runner::OwnActivation() -> CancellableActivation* {
+  switch (kind_) {
+    case RunnerKind::kCoroutineThread:
+      return static_cast<CoroutineThread&>(*this).OwnActivation();
+    case RunnerKind::kReaction:
+      return static_cast<Reaction&>(*this).OwnActivation();
+    case RunnerKind::kCalledProcess:
     case RunnerKind::kNoThreadRun:
       return nullptr;
   }
@@ -1495,6 +1517,10 @@ void RegisterCoroutine(
   auto process = CoroutineProcess::Create(
       context, std::move(coroutine),
       unit_instance->InitializationSeeds().Split());
+  if (CancellableActivation* const own =
+          ActivationIn(*definition, owning_scope)) {
+    process->Thread().Execute(*own);
+  }
   rt.TakeHints(*definition, owning_scope, process);
   rt.QueueStart(definition->Kind(), process->Thread().TopActivation());
   if (context.program != nullptr) {
@@ -1522,6 +1548,9 @@ void RegisterReaction(
           .written_at = written_at},
       runs_as->Definition().Execution(), program,
       unit_instance->InitializationSeeds().SplitToSeed());
+  if (CancellableActivation* const own = made.OwnActivation()) {
+    own->execution = &made;
+  }
   rt.QueueStart(kind, &made);
   if (program != nullptr) {
     program->AdoptRoot(made.MakeProcess());
@@ -1582,26 +1611,33 @@ struct ActionStart {
 // from that generator, as a deferred assertion's action does. Where a clocking
 // event's process decided it, which decides for every assertion under the
 // event, it is the assertion's own procedure, so a report names the assertion.
-// At the end of the run nothing decides it but the finished trace, and nothing
-// hands a generator over, so it is that procedure too, drawing from the next
-// of its instance's initialization RNG, the actions there running in the order
-// their assertions registered (LRM 18.14.1).
+// At the end of the run nothing decides it but the finished trace, whose
+// settling is the run's own work and hands no generator over, so it is that
+// procedure too, drawing from the next of its instance's initialization RNG,
+// the actions there running in the order their assertions registered (LRM
+// 18.14.1).
 auto ActionStartIn(
     Runtime& rt, Scope* owning_scope, Scope* unit_instance,
     base::SourceLocation written_at,
     const abi::ProcedureDescription* description) -> ActionStart {
   Runner* const handed = rt.RunningExecution();
   if (handed == nullptr) {
-    return ActionStart{
-        .context = ContextIn(
-            rt.ProcedureOfAction(owning_scope, written_at, description),
-            unit_instance, ThreadCreator::kAnotherConstruct),
-        .generator = unit_instance->InitializationSeeds().Split()};
+    throw InternalError(
+        "ActionStartIn: an action starts where nothing decided it -- please "
+        "report this as a bug");
   }
   switch (handed->Kind()) {
     case RunnerKind::kNoThreadRun: {
       ExecutionContext context = handed->Context();
-      if (ProcedureOf(context.procedure).evaluates_a_clocking_event) {
+      const ProcedureContext decided_by = ProcedureOf(context.procedure);
+      if (decided_by.id == kNoProcedure.id) {
+        return ActionStart{
+            .context = ContextIn(
+                rt.ProcedureOfAction(owning_scope, written_at, description),
+                unit_instance, ThreadCreator::kAnotherConstruct),
+            .generator = unit_instance->InitializationSeeds().Split()};
+      }
+      if (decided_by.evaluates_a_clocking_event) {
         context.procedure =
             rt.ProcedureOfAction(owning_scope, written_at, description);
       }

@@ -12,7 +12,7 @@
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
+#include "lyra/lowering/hir_to_mir/statement/disable.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
@@ -220,7 +220,19 @@ void BringUpStaticCell(
           },
           // A history is filled where the scope keeps its sampled value
           // functions' histories, once what they read is armed.
-          [](const SampledHistoryCell&) {}},
+          [](const SampledHistoryCell&) {},
+          [&](const CancellableBodyCell& cancellable) {
+            PlaceCancellationTargets(process, construct, cancellable);
+          },
+          // The process stands inside no scope before it runs.
+          [&](const ProcessPositionCell&) {
+            start_as(construct.Builder().Add(
+                mir::Expr{
+                    .data = mir::NullLiteral{}, .type = binding.cell_type}));
+          },
+          [&](const ProcessActivationCell&) {
+            EnrollProcessActivation(process, construct);
+          }},
       binding.of);
 }
 

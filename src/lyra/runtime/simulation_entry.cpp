@@ -20,6 +20,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/memory_watch.hpp"
 #include "lyra/runtime/ambient_run_context.hpp"
+#include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/design.hpp"
 #include "lyra/runtime/hierarchy_segment.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
@@ -87,12 +88,31 @@ class ArrayReports {
   value::ArrayReportListener replaced_;
 };
 
-// Drives a bound Runtime to completion. The run accounts for a design's own
-// run-time error and for a failure of the tool discovered while it is under
-// way, so what is reported here is what happened outside that: an invariant
-// the engine established for itself.
-auto RunSimulation(Runtime& runtime) -> int {
+// Builds the design `make` answers with and resolves its references, which
+// precede the simulation (LRM 3.12), and answers whether it did. The design's
+// own code runs as it is built -- a function a generate loop's bound calls (LRM
+// 13.4.3, 27.4) -- on no thread, as its static initialization does. What leaves
+// it has no activation to land in and no final procedure to reach, so an error
+// is reported and the design is not built.
+auto BuildDesign(Runtime& runtime, const RootFactory& make) -> bool {
+  bool built = false;
+  runtime.EnterNoThread(NoThreadContext{});
+  RunAsLanding(runtime, [&] {
+    runtime.BindDesign(
+        std::make_unique<Design>(make(nullptr, HierarchySegment{})));
+    built = true;
+  });
+  runtime.LeaveNoThread();
+  return built;
+}
+
+// Builds the design and drives it to completion. The run accounts for a
+// design's own run-time error and for a failure of the tool discovered while it
+// is under way, so what is reported here is what happened outside that: an
+// invariant the engine established for itself.
+auto RunSimulation(Runtime& runtime, const RootFactory& make) -> int {
   try {
+    if (!BuildDesign(runtime, make)) return EXIT_FAILURE;
     // Foreign code reaches the run with plain C arguments and nothing to find
     // it by, so what it resolves a scope against is anchored for as long as the
     // run lasts -- which starts at the first thing a run does, initializing
@@ -174,18 +194,7 @@ auto RunDesignRoot(
   // there does.
   const SignalWatcher signal_watcher{runtime};
 
-  // Building the design and resolving its references precede the simulation
-  // (LRM 3.12). An error here has no activation to leave and no final procedure
-  // to reach, so it is reported and the run never starts.
-  try {
-    runtime.BindDesign(
-        std::make_unique<Design>(make(nullptr, HierarchySegment{})));
-  } catch (const std::exception&) {
-    ReportRaisedError(runtime, std::current_exception());
-    return EXIT_FAILURE;
-  }
-
-  return RunSimulation(runtime);
+  return RunSimulation(runtime, make);
 }
 
 auto RunDesignRoot(

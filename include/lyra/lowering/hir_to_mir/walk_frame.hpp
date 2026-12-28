@@ -12,6 +12,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/fixed_name.hpp"
+#include "lyra/hir/procedural_scope.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/class_id.hpp"
@@ -45,6 +46,29 @@ struct WalkFrame;
 struct NormalCleanup {
   std::function<void(const WalkFrame& at)> emit;
   const NormalCleanup* outer = nullptr;
+};
+
+// How the code being lowered reaches the activation it runs in, by which a
+// `disable` finds it (LRM 9.6.2), and the variable saying which named scope
+// that stands inside. A static process has both in the instance it belongs to,
+// which runs it once at a time; anything called or started has both in locals
+// of its own, since any number of its activations stand at once.
+struct ActivationOfInstance {};
+
+struct ActivationOfCall {
+  mir::LocalId position;
+  mir::LocalId call;
+};
+
+using OwnActivation = std::variant<ActivationOfInstance, ActivationOfCall>;
+
+// A named scope the code being lowered stands inside, in the activation it runs
+// in: what a jump past it leaves, and the next such scope around it. The
+// scope's lowering owns it on its stack.
+struct NamedScopeAround {
+  hir::ProceduralScopeId scope;
+  BreakTarget* leaves = nullptr;
+  const NamedScopeAround* outer = nullptr;
 };
 
 // The arguments of a call made later than its statement is reached, in a body
@@ -304,6 +328,11 @@ struct WalkFrame {
   // a `break` leaves, so a `break` or `continue` runs what is in front of it.
   const NormalCleanup* normal_cleanups = nullptr;
   const NormalCleanup* loop_normal_cleanups = nullptr;
+
+  // The activation this code runs in, absent in code that keeps none, and the
+  // named scopes it stands inside there, the innermost first.
+  std::optional<OwnActivation> activation;
+  const NamedScopeAround* named_scopes = nullptr;
 
   // How this body reaches the instance of the structural scope its outward
   // references count from. Settled once where the body's frame is built, so
@@ -606,6 +635,23 @@ struct WalkFrame {
     return next;
   }
 
+  // Enters code running in an activation of its own, which stands inside no
+  // named scope yet.
+  [[nodiscard]] auto WithActivation(OwnActivation own) const -> WalkFrame {
+    WalkFrame next = *this;
+    next.activation = own;
+    next.named_scopes = nullptr;
+    return next;
+  }
+
+  // Enters the named scope `scope`.
+  [[nodiscard]] auto WithNamedScope(const NamedScopeAround& scope) const
+      -> WalkFrame {
+    WalkFrame next = *this;
+    next.named_scopes = &scope;
+    return next;
+  }
+
   [[nodiscard]] auto WithConstraintProblem(mir::LocalId problem) const
       -> WalkFrame {
     WalkFrame next = *this;
@@ -626,14 +672,16 @@ struct WalkFrame {
     next.bindings = callable_bindings;
     // A label is one body's, so no break of another body leaves a loop of
     // this one, which LRM 12.8 forbids across a fork-join block as well; nor
-    // does any jump of it leave a block of this one. The report an evaluation
-    // hands on is a variable of the body holding it, so a body of its own
-    // starts outside any evaluation, and whoever makes one run within one says
-    // so.
+    // does any jump of it leave a block of this one. A body is an activation of
+    // its own as well. The report an evaluation hands on is a variable of the
+    // body holding it, so a body of its own starts outside any evaluation, and
+    // whoever makes one run within one says so.
     next.break_leaves = nullptr;
     next.loop_preheader = nullptr;
     next.normal_cleanups = nullptr;
     next.loop_normal_cleanups = nullptr;
+    next.activation = std::nullopt;
+    next.named_scopes = nullptr;
     next.evaluation_context = PotentiallyEvaluated{};
     return next;
   }
