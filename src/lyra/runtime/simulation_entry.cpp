@@ -1,6 +1,5 @@
 #include "lyra/runtime/simulation_entry.hpp"
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdio>
@@ -25,6 +24,7 @@
 #include "lyra/runtime/hierarchy_segment.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/plusargs.hpp"
+#include "lyra/runtime/run_options.hpp"
 #include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime.hpp"
@@ -148,8 +148,6 @@ void EndOnRefusal() noexcept {
           .message = "the simulation ran out of memory", .notes = {}});
 }
 
-constexpr std::string_view kLicensesOption = "lyra+licenses";
-
 }  // namespace
 
 // A program built to check its memory links the address sanitizer, which ends
@@ -183,7 +181,7 @@ auto RunDesignRoot(
 
   const std::span<char*> args{argv, static_cast<std::size_t>(argc)};
   std::vector<std::string> words{args.begin(), args.end()};
-  if (std::ranges::contains(PlusargsFrom(words), kLicensesOption)) {
+  if (IsGiven(PlusargsFrom(words), RunOption::kLicenses)) {
     std::fwrite(notices.data(), 1, notices.size(), stdout);
     return EXIT_SUCCESS;
   }

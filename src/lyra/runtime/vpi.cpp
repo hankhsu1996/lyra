@@ -13,7 +13,6 @@
 // and LRM 38.36.3 lets a tool lack.
 // Nothing here throws across the C boundary.
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -35,6 +34,7 @@
 #include "lyra/runtime/command_line.hpp"
 #include "lyra/runtime/dpi_context.hpp"
 #include "lyra/runtime/file_table.hpp"
+#include "lyra/runtime/run_options.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/vpi_callbacks.hpp"
@@ -53,6 +53,7 @@ using lyra::runtime::ClearVpiError;
 using lyra::runtime::FileTable;
 using lyra::runtime::Referent;
 using lyra::runtime::ReportVpiError;
+using lyra::runtime::RunOption;
 using lyra::runtime::Simulation;
 using lyra::runtime::VpiIteration;
 using lyra::runtime::VpiMode;
@@ -204,30 +205,15 @@ auto IntegerPropertyOf(
 }
 
 // The version of the standard an application compiled for none is read in
-// (LRM 36.12.2.2): the one the run's `+lyra+vpi+compatibility=` names, by the
-// suffix its compiler symbol carries (LRM 36.12.2.1), and the latest where it
-// names none or no version there is.
+// (LRM 36.12.2.2): the one the run's command line names, and the latest where
+// it names none or no version there is.
 auto DefaultMode(AmbientRunContext& context) -> VpiMode {
-  constexpr std::string_view kOption = "lyra+vpi+compatibility=";
-  constexpr std::array<std::pair<std::string_view, VpiMode>, 8> kVersions = {{
-      {"1364v1995", VpiMode::k1364v1995},
-      {"1364v2001", VpiMode::k1364v2001},
-      {"1364v2005", VpiMode::k1364v2005},
-      {"1800v2005", VpiMode::k1800v2005},
-      {"1800v2009", VpiMode::k1800v2009},
-      {"1800v2012", VpiMode::k1800v2012},
-      {"1800v2017", VpiMode::k1800v2012},
-      {"1800v2023", VpiMode::k1800v2012},
-  }};
   VpiMode mode = VpiMode::k1800v2012;
   for (const std::string& argument :
        context.Effects().CommandLine().Plusargs()) {
-    const std::string_view text(argument);
-    if (!text.starts_with(kOption)) continue;
-    const std::string_view named = text.substr(kOption.size());
-    for (const auto& [version, versioned] : kVersions) {
-      if (named == version) mode = versioned;
-    }
+    const auto named = GivenTo(argument, RunOption::kVpiCompatibility);
+    if (!named.has_value()) continue;
+    mode = lyra::runtime::VpiModeNamed(*named).value_or(mode);
   }
   return mode;
 }

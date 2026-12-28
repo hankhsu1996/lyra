@@ -24,6 +24,7 @@
 #include "lyra/runtime/dump_writer.hpp"
 #include "lyra/runtime/hierarchical_name.hpp"
 #include "lyra/runtime/name_lookup.hpp"
+#include "lyra/runtime/run_options.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/scope.hpp"
@@ -36,12 +37,6 @@
 namespace lyra::runtime {
 
 namespace {
-
-constexpr std::string_view kFileOption = "lyra+dump=";
-constexpr std::string_view kScopeOption = "lyra+dump+scope=";
-constexpr std::string_view kWindowOption = "lyra+dump+window=";
-constexpr std::string_view kForceOption = "lyra+dump+force";
-constexpr std::string_view kNoneOption = "lyra+dump+none";
 
 // LRM 21.7.1.1: the file a dump is written to where nothing names one.
 constexpr std::string_view kDefaultFile = "dump.vcd";
@@ -101,34 +96,30 @@ auto TicksOf(std::string_view text, std::int8_t precision_power)
 
 }  // namespace
 
-ValueDumps::ValueDumps(std::span<const std::string> plusargs) {
+ValueDumps::ValueDumps(std::span<const std::string> plusargs)
+    : force_(IsGiven(plusargs, RunOption::kDumpForce)),
+      none_(IsGiven(plusargs, RunOption::kDumpNone)) {
   for (const std::string& argument : plusargs) {
-    const std::string_view text(argument);
-    if (text.starts_with(kFileOption)) {
-      option_file_ = std::string(text.substr(kFileOption.size()));
-    } else if (text.starts_with(kScopeOption)) {
-      const std::string_view named = text.substr(kScopeOption.size());
-      const std::size_t colon = named.rfind(':');
+    if (const auto file = GivenTo(argument, RunOption::kDumpFile)) {
+      option_file_ = std::string(*file);
+    } else if (const auto named = GivenTo(argument, RunOption::kDumpScope)) {
+      const std::size_t colon = named->rfind(':');
       std::int64_t levels = 0;
-      std::string_view path = named;
+      std::string_view path = *named;
       if (colon != std::string_view::npos) {
-        const std::string_view count = named.substr(colon + 1);
+        const std::string_view count = named->substr(colon + 1);
         const char* const last = std::to_address(count.end());
         const auto [end, error] =
             std::from_chars(std::to_address(count.begin()), last, levels);
         if (error == std::errc{} && end == last) {
-          path = named.substr(0, colon);
+          path = named->substr(0, colon);
         } else {
           levels = 0;
         }
       }
       option_scopes_.push_back({.path = std::string(path), .levels = levels});
-    } else if (text.starts_with(kWindowOption)) {
-      option_windows_.emplace_back(text.substr(kWindowOption.size()));
-    } else if (text == kForceOption) {
-      force_ = true;
-    } else if (text == kNoneOption) {
-      none_ = true;
+    } else if (const auto window = GivenTo(argument, RunOption::kDumpWindow)) {
+      option_windows_.emplace_back(*window);
     }
   }
 }

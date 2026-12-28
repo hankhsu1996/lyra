@@ -7,7 +7,6 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -38,14 +37,6 @@ class RandomizeSettings {
   // that comes to need another way has first spent what this allows, and few
   // problems are counted within some times as much that are not within this.
   static constexpr std::size_t kDefaultNodeBudget = std::size_t{1} << 18U;
-  // The option of a run's command line, `+lyra+randomize+nodes=<count>`, that
-  // says otherwise.
-  static constexpr std::string_view kNodeBudgetOption = "lyra+randomize+nodes=";
-
-  // The option that makes a call stop where it cannot give every solution an
-  // equal chance.
-  static constexpr std::string_view kUniformOnlyOption =
-      "lyra+randomize+uniform";
 
   explicit RandomizeSettings(std::span<const std::string> plusargs);
 

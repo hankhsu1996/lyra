@@ -2856,6 +2856,98 @@ TEST(LyraRun, AReportIsWrittenEachTimeUnlessARepeatLimitIsAsked) {
       << backend << ": " << limited.stderr_text;
 }
 
+// A plusarg opening with `+lyra+` is the run's own to read, so one it does
+// nothing with is said once, as the run starts, and the run goes on: one that
+// names no option, one written without the value its option takes or with a
+// value its option takes none of, and one whose value means nothing to its
+// option. A plusarg the run acts on, and any other, is the design's to read
+// (LRM 21.6) and is said nothing of.
+TEST(LyraRun, ARunSaysWhichOfItsOwnOptionsItIgnores) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "options.sv",
+      "module Test;\n"
+      "  initial #5 $display(\"ran to %0t\", $time);\n"
+      "endmodule\n");
+  const auto run_with = [&](std::string_view plusargs) {
+    const auto ran = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --top Test options.sv -- {}", backend, plusargs));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << plusargs << ": " << ran.stderr_text;
+    EXPECT_EQ(ran.stdout_text, "ran to 5\n") << plusargs;
+    return ran.stderr_text;
+  };
+
+  const auto expect_one_warning = [&](std::string_view plusarg,
+                                      std::string_view said) {
+    const std::string text = run_with(plusarg);
+    EXPECT_TRUE(text.starts_with(std::format("warning: {}\n", said)))
+        << plusarg << " on " << backend << ": " << text;
+    EXPECT_EQ(CountOccurrences(text, "warning:"), 1)
+        << plusarg << " on " << backend << ": " << text;
+    EXPECT_NE(text.find("note: at time 0\n"), std::string::npos)
+        << plusarg << " on " << backend << ": " << text;
+  };
+
+  for (const std::string_view unknown :
+       {"+lyra+warnings+repeat+limit=1", "+lyra+dumpfile=a.vcd",
+        "+lyra+dump+forced", "+lyra+"}) {
+    expect_one_warning(
+        unknown,
+        std::format("'{}' names no option of the run; it is ignored", unknown));
+  }
+  for (const std::string_view valueless :
+       {"+lyra+dump", "+lyra+dump+scope", "+lyra+dump+window",
+        "+lyra+event+limit", "+lyra+optimize", "+lyra+randomize+nodes",
+        "+lyra+stats", "+lyra+vpi+compatibility",
+        "+lyra+warning+repeat+limit"}) {
+    expect_one_warning(
+        valueless,
+        std::format("'{}' is given no value; it is ignored", valueless));
+  }
+  for (const std::string_view flag :
+       {"+lyra+dump+force", "+lyra+dump+none", "+lyra+licenses",
+        "+lyra+randomize+uniform"}) {
+    expect_one_warning(
+        std::format("{}=1", flag),
+        std::format(
+            "'{}=1' gives a value to an option that takes none; it is ignored",
+            flag));
+  }
+  for (const std::string_view version : {"", "1800v2024"}) {
+    expect_one_warning(
+        std::format("+lyra+vpi+compatibility={}", version),
+        std::format(
+            "'{}' given to '+lyra+vpi+compatibility=' names no version of the "
+            "standard; it is ignored",
+            version));
+  }
+  expect_one_warning(
+      "+lyra+optimize=",
+      "'' given to '+lyra+optimize=' turns no optimization of the run on or "
+      "off; it is ignored");
+  // Only a program built to count its run has statistics to write.
+  expect_one_warning(
+      "+lyra+stats=run.json",
+      "'+lyra+stats=' is given to a program built without "
+      "'--runtime-statistics'; it is ignored");
+
+  EXPECT_EQ(
+      run_with(
+          "+lyra+dump+none +lyra+dump+force +lyra+event+limit=1000 "
+          "+lyra+optimize=none +lyra+optimize=+OrderWakeups "
+          "+lyra+randomize+nodes=1000 +lyra+randomize+uniform "
+          "+lyra+vpi+compatibility=1364v1995 +lyra+warning+repeat+limit=1 "
+          "+lyrawarning +lyra +other+lyra+dump"),
+      "");
+}
+
 // A dump file that cannot be opened fails the task that asked for it, at the
 // end of its time step, and what else that time step asked of the dump finds
 // none (LRM 21.7.1.2, 21.7.3.1). One that opens and then cannot be written

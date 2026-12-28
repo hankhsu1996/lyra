@@ -18,6 +18,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
+#include "lyra/runtime/run_options.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/scope.hpp"
@@ -27,8 +28,6 @@
 namespace lyra::runtime {
 
 namespace {
-
-constexpr std::string_view kStatisticsOption = "lyra+stats=";
 
 // LRM 4.4's name for each region.
 auto RegionName(support::Region region) -> std::string_view {
@@ -414,8 +413,8 @@ auto RunStatisticsFile(std::span<const std::string> plusargs)
     -> std::optional<std::string> {
   std::optional<std::string> file;
   for (const std::string& argument : plusargs) {
-    if (std::string_view{argument}.starts_with(kStatisticsOption)) {
-      file = argument.substr(kStatisticsOption.size());
+    if (const auto given = GivenTo(argument, RunOption::kStatistics)) {
+      file = std::string(*given);
     }
   }
   return file;

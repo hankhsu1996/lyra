@@ -8,12 +8,12 @@
 #include <string_view>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/runtime/run_options.hpp"
 
 namespace lyra::runtime {
 
 namespace {
 
-constexpr std::string_view kOption = "lyra+optimize=";
 constexpr std::string_view kNone = "none";
 
 auto Named(std::string_view name) -> std::optional<RunOptimization> {
@@ -30,16 +30,21 @@ auto Named(std::string_view name) -> std::optional<RunOptimization> {
 RunOptimizations::RunOptimizations(std::span<const std::string> plusargs) {
   enabled_.set();
   for (const std::string& argument : plusargs) {
-    const std::string_view text(argument);
-    if (!text.starts_with(kOption)) {
+    const std::optional<std::string_view> list =
+        GivenTo(argument, RunOption::kOptimize);
+    if (!list.has_value()) {
       continue;
     }
-    const std::string_view list = text.substr(kOption.size());
-    if (list == kNone) {
+    if (*list == kNone) {
       enabled_.reset();
       continue;
     }
-    for (const auto word : std::views::split(list, ',')) {
+    // An empty list is split into no word at all.
+    if (list->empty()) {
+      unrecognized_.emplace_back();
+      continue;
+    }
+    for (const auto word : std::views::split(*list, ',')) {
       const std::string_view asked(word.begin(), word.end());
       const std::optional<RunOptimization> named =
           asked.starts_with('+') || asked.starts_with('-')

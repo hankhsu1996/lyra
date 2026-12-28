@@ -14,14 +14,14 @@
 
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/constraint_cycle.hpp"
-#include "lyra/runtime/plusargs.hpp"
 #include "lyra/runtime/randomize_work.hpp"
+#include "lyra/runtime/run_options.hpp"
 
 namespace lyra::runtime {
 
 RandomizeSettings::RandomizeSettings(std::span<const std::string> plusargs)
-    : uniform_only_(std::ranges::contains(plusargs, kUniformOnlyOption)) {
-  CountOption budget = ReadCountOption(plusargs, kNodeBudgetOption);
+    : uniform_only_(IsGiven(plusargs, RunOption::kRandomizeUniform)) {
+  CountOption budget = ReadCountOption(plusargs, RunOption::kRandomizeNodes);
   node_budget_ = budget.count.value_or(node_budget_);
   unread_node_budget_ = std::move(budget.unread);
 }

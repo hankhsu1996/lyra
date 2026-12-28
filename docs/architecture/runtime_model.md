@@ -258,6 +258,13 @@ LLVM's profile runtime its file name, each explained in one sentence. An option'
 against the run's object tree once, when the dump starts; a `$dumpvars` item is resolved by the
 front end like any hierarchical name.
 
+**A plusarg opening with `+lyra+` is the run's own, and one it does nothing with is warned of.**
+Every other plusarg is the design's to read, so only the prefix lets the run say that an option is
+misspelled, lacks its value, or was given a value that means nothing. One table names every option,
+and each part of the run reads its own through that table, so an option that is read is one the run
+knows. The run says so once as it starts and goes on, as it does for a value it cannot read, since
+what the option asked for is never part of what the design answers.
+
 **A change is found per write and written once per time step.** Each recorded object enrolls on its
 storage as a waiting process would, so a net is followed through what it shows and through a force;
 a write that changes it marks it once in the step, and at the Postponed region the dump records each

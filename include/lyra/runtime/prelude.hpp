@@ -62,6 +62,7 @@
 #include "lyra/runtime/object_change.hpp"           // IWYU pragma: keep
 #include "lyra/runtime/object_ref.hpp"              // IWYU pragma: keep
 #include "lyra/runtime/observable.hpp"              // IWYU pragma: keep
+#include "lyra/runtime/plusargs.hpp"                // IWYU pragma: keep
 #include "lyra/runtime/process_control.hpp"         // IWYU pragma: keep
 #include "lyra/runtime/property_wait.hpp"           // IWYU pragma: keep
 #include "lyra/runtime/random.hpp"                  // IWYU pragma: keep
