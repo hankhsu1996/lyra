@@ -77,7 +77,7 @@ class Selection {
     return steps_;
   }
 
-  [[nodiscard]] auto operator==(const Selection&) const -> bool;
+  [[nodiscard]] auto operator==(const Selection& other) const -> bool;
 
  private:
   [[nodiscard]] auto StepAt(std::int64_t depth) const -> const Step&;

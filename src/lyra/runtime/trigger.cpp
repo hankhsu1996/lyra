@@ -29,7 +29,8 @@ namespace {
 // is a compiler bug.
 auto EventEdgeOf(std::int64_t number) -> support::EventEdge {
   if (number < 0 ||
-      number > std::to_underlying(support::EventEdge::kBothEdges)) {
+      std::cmp_greater(
+          number, std::to_underlying(support::EventEdge::kBothEdges))) {
     throw InternalError(
         "EventEdgeOf: compiled code handed a number naming no edge -- please "
         "report this as a bug");

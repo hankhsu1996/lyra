@@ -289,7 +289,7 @@ auto ConnectableNet::KeepsNoName(
   if (joined_ != nullptr && joined_->driven != nullptr) {
     return false;
   }
-  return driven.first == 0 && driven.count == count_ &&
+  return driven.first == 0 && std::cmp_equal(driven.count, count_) &&
          LevelBit(strength.strength0) != 0U &&
          LevelBit(strength.strength1) != 0U;
 }

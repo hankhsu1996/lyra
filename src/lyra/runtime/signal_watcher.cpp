@@ -417,7 +417,7 @@ SignalWatcher::~SignalWatcher() {
 }
 
 auto SignalWatcher::Watch(int signal) -> bool {
-  if (signal <= 0 || static_cast<std::size_t>(signal) >= kTrappable ||
+  if (signal <= 0 || std::cmp_greater_equal(signal, kTrappable) ||
       ReportsAFault(signal) || signal == kLetGoSignal) {
     return false;
   }

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 #include "lyra/value/integral.hpp"
 
@@ -17,7 +18,7 @@ namespace lyra::value {
 [[nodiscard]] constexpr auto ElementOrdinal(
     std::optional<std::int64_t> at, std::size_t size)
     -> std::optional<std::size_t> {
-  if (!at || *at < 0 || static_cast<std::uint64_t>(*at) >= size) {
+  if (!at || *at < 0 || std::cmp_greater_equal(*at, size)) {
     return std::nullopt;
   }
   return static_cast<std::size_t>(*at);

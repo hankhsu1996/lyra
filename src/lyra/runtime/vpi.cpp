@@ -356,7 +356,7 @@ auto LyraVpiPrintTo(
     if (run == nullptr) {
       return EOF;
     }
-    if (static_cast<PLI_UINT32>(run->Files().OpenPartOf(files)) != files) {
+    if (std::cmp_not_equal(run->Files().OpenPartOf(files), files)) {
       ReportVpiError(
           routine, "the descriptor names a channel that is not open");
       return EOF;
@@ -497,7 +497,7 @@ auto vpi_mcd_flush(PLI_UINT32 mcd) -> PLI_INT32 {
     if (run == nullptr) {
       return 1;
     }
-    if (static_cast<PLI_UINT32>(run->Files().OpenPartOf(files)) != files) {
+    if (std::cmp_not_equal(run->Files().OpenPartOf(files), files)) {
       ReportVpiError(
           "vpi_mcd_flush", "the descriptor names a channel that is not open");
       return 1;

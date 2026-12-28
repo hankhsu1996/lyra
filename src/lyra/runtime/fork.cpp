@@ -32,7 +32,7 @@ auto JoinAwaiter::Holds() const -> bool {
       branches_, [](const std::shared_ptr<RuntimeProcess>& branch) {
         return branch->IsTerminated();
       });
-  return static_cast<std::size_t>(terminated) >= terminations_needed_;
+  return std::cmp_greater_equal(terminated, terminations_needed_);
 }
 
 WaitForkAwaiter::WaitForkAwaiter(RuntimeProcess& process)
