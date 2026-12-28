@@ -275,7 +275,7 @@ auto LowerSystemSubroutineCall(
           [&](const support::BitVectorSystemSubroutineInfo& bit_vector)
               -> diag::Result<mir::Expr> {
             return LowerBitVectorSystemSubroutineCall(
-                lowerer, frame, call, bit_vector, span);
+                lowerer, frame, call, bit_vector);
           },
           [&](const support::HostCommandSystemSubroutineInfo&)
               -> diag::Result<mir::Expr> {

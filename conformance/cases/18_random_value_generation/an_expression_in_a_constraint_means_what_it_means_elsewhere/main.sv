@@ -16,13 +16,14 @@
 // member of a packed structure, `inside` (LRM 11.4.13) over a range open on
 // one side, an absolute tolerance range around a random center whose real
 // tolerance is truncated, and an array's elements, and the system functions
-// $countbits and $clog2 (LRM 20.9, 20.8.1), one form mixing a state variable
-// in. A streaming concatenation (LRM 11.4.14) is read through a bit-stream
-// cast in a select's index, where the call has to find the random variables
-// whose stream names the one bit that is set: the stream keeps its operands'
-// order, reverses bits, or reverses blocks of a slice size, the last block
-// short where the slice size does not divide the stream and the stream as it
-// is where the slice is wider, and a stream may stand inside another.
+// $countbits, its control bits constant, state or random, and $clog2 (LRM 20.9,
+// 20.8.1), some forms mixing a state variable in. A streaming concatenation (LRM
+// 11.4.14) is read through a bit-stream cast in a select's index, where the
+// call has to find the random variables whose stream names the one bit that is
+// set: the stream keeps its operands' order, reverses bits, or reverses blocks
+// of a slice size, the last block short where the slice size does not divide
+// the stream and the stream as it is where the slice is wider, and a stream may
+// stand inside another.
 typedef struct packed {
   bit [1:0] hi;
   bit [1:0] lo;
@@ -53,6 +54,8 @@ class Forms;
   rand bit signed [7:0] signed_sum;
   rand bit signed [3:0] shifted;
   rand int power, power_of_minus_one, ones, log2, chained;
+  rand int like_state, like_random, like_either;
+  rand bit [1:0] chosen_control;
   rand bit parity, logical, member_of, equivalent, in_array, near_center;
   rand bit [1:0] fixed_part, variable_part, member, ordered, open_side;
   rand quad_t indexed, filled;
@@ -97,6 +100,10 @@ class Forms;
     member == p.hi;
     member_of == (a inside {[10:12], 3});
     ones == $countbits(a, 1'b1);
+    like_state == $countbits(a, held);
+    like_random == $countbits(a, b);
+    like_either == $countbits(a, b, held, 1'b1);
+    $countbits(a, chosen_control) == 1;
     log2 == $clog2(b);
     mixed == held + a;
     quotient == b / 4'd4;
@@ -194,6 +201,15 @@ module Top;
       $fatal(1, "a inside {[10:12], 3} was %b, expected 1", f.member_of);
     if (f.ones !== 3)
       $fatal(1, "$countbits(a, 1) was %0d, expected 3", f.ones);
+    if (f.like_state !== 3)
+      $fatal(1, "$countbits(a, held) was %0d, expected 3", f.like_state);
+    if (f.like_random !== 1)
+      $fatal(1, "$countbits(a, b) was %0d, expected 1", f.like_random);
+    if (f.like_either !== 4)
+      $fatal(1, "$countbits(a, b, held, 1) was %0d, expected 4", f.like_either);
+    if (f.chosen_control[0] !== 1'b0)
+      $fatal(1, "the control counting one bit of a was %b, expected bit 0 clear",
+             f.chosen_control);
     if (f.log2 !== 3)
       $fatal(1, "$clog2(b) was %0d, expected 3", f.log2);
     if (f.mixed !== 4'd14)

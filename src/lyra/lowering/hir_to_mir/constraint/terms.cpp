@@ -792,8 +792,8 @@ auto CallTerm(
     if (const auto* counted =
             std::get_if<support::BitVectorSystemSubroutineInfo>(
                 &desc.semantic)) {
-      return term_of(LowerBitVectorSystemSubroutineCall(
-          lowerer, at, call, *counted, HirExpr(w, id).span));
+      return term_of(
+          LowerBitVectorSystemSubroutineCall(lowerer, at, call, *counted));
     }
   }
   if (const auto* method = std::get_if<hir::EnumMethodRef>(&call.callee)) {

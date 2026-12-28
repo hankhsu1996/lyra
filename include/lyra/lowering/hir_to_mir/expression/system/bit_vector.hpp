@@ -4,7 +4,6 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
-#include "lyra/source/span_id.hpp"
 #include "lyra/support/system_subroutine.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -19,7 +18,7 @@ namespace lyra::lowering::hir_to_mir {
 template <ValueLowerer Lowerer>
 auto LowerBitVectorSystemSubroutineCall(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
-    const support::BitVectorSystemSubroutineInfo& info, source::SpanId span)
+    const support::BitVectorSystemSubroutineInfo& info)
     -> diag::Result<ValueOf<Lowerer>>;
 
 }  // namespace lyra::lowering::hir_to_mir
