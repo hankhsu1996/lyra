@@ -820,10 +820,11 @@ enum class BuiltinFn : std::uint16_t {
   kAssertionControlCommit,
   // What a statement's assertion control holds: what the assertion control
   // tasks set for it (LRM 20.11) and what an immediate cover records on it.
-  // `Describe` states which statement it controls and where that is written,
-  // where its storage is constructed; `RegisterIn` and `Register` make it one
-  // the tasks select, held by an instance or by none, `RegisterWithin` one a
-  // task naming a block it stands in selects; `Allowed` is what an execution
+  // `Describe` states which statement it controls, the disable target of that
+  // statement's label, null where it has none, and where it is written, where
+  // its storage is constructed; `RegisterIn` and `Register` make it one the
+  // tasks select, held by an instance or by none, `RegisterWithin` one a task
+  // naming a block it stands in selects; `Allowed` is what an execution
   // beginning now may do, as `support::kAssertion*` bits, and `Generation` what
   // an attempt begun now is of, which a Kill ends. `SubmitObserved` and
   // `SubmitFinal` queue a deferred immediate assertion's action (LRM 16.4),
@@ -1529,10 +1530,10 @@ enum class BuiltinFn : std::uint16_t {
   // raises it again where it does not.
   //
   // What a `disable` finds an execution by is told once and never on entering a
-  // target: `kCancellationTargetPlace` tells a target the body it is written in
-  // and the target around it there, and `kCancellableActivationEnroll` tells an
-  // activation the body it is of and the variable saying where in it the
-  // activation stands.
+  // target: `kCancellationTargetPlace` tells a target the body it is written
+  // in, the target around it there, and whether it is the outermost scope of a
+  // process, and `kCancellableActivationEnroll` tells an activation the body it
+  // is of and the variable saying where in it the activation stands.
   kDisable,
   kDisableEnclosing,
   kDisableInCall,

@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <map>
 #include <memory>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -67,11 +66,10 @@ struct DeferredReportEpoch {
 // kept alive by the reports that recorded it.
 struct DeferredReportValidity {
   std::shared_ptr<const DeferredReportEpoch> pass;
-  std::optional<ReportTargets> targets;
+  ReportTargets targets;
 
   [[nodiscard]] auto Holds() const -> bool {
-    return (pass == nullptr || !pass->withdrawn) &&
-           (!targets.has_value() || targets->Hold());
+    return (pass == nullptr || !pass->withdrawn) && targets.Hold();
   }
 };
 

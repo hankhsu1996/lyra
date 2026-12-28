@@ -53,9 +53,10 @@ AssertionControl::~AssertionControl() = default;
 
 void AssertionControl::Describe(
     std::uint64_t type, std::uint64_t directive,
-    base::SourceLocation written_at) {
+    const CancellationTarget* label, base::SourceLocation written_at) {
   type_ = static_cast<support::AssertionType>(type);
   directive_ = directive;
+  label_ = label;
   written_at_ = written_at;
 }
 

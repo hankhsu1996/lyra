@@ -57,8 +57,12 @@ class CancellationTarget {
   // Where the scope is written: in `body`, directly inside `outer`, which is
   // null where no such scope is around it in the code one activation runs. A
   // statement run as an activation of its own, as a branch of a fork is, is
-  // inside no scope around it.
-  void Place(CancellableBody* body, CancellationTarget* outer) noexcept;
+  // inside no scope around it. `outermost_of_process` is whether it is the
+  // outermost scope of the process executing it, which one inside an unnamed
+  // scope is not though `outer` is null, and nor is one of a subroutine.
+  void Place(
+      CancellableBody* body, CancellationTarget* outer,
+      bool outermost_of_process) noexcept;
 
   [[nodiscard]] auto Generation() const -> std::uint64_t {
     return generation_;
@@ -68,6 +72,9 @@ class CancellationTarget {
   }
   [[nodiscard]] auto Outer() const -> CancellationTarget* {
     return outer_;
+  }
+  [[nodiscard]] auto IsOutermostOfProcess() const -> bool {
+    return outermost_of_process_;
   }
 
   // Whether it is `around` or is written inside it, however deep.
@@ -91,6 +98,7 @@ class CancellationTarget {
   std::uint64_t generation_ = 0;
   CancellableBody* body_ = nullptr;
   CancellationTarget* outer_ = nullptr;
+  bool outermost_of_process_ = false;
   IntrusiveList<TargetMembership> started_inside_;
 };
 
@@ -182,7 +190,7 @@ class CancellableCall : public CancellableActivation {
 // agree: a `disable` advances the generation, and every record taken before it
 // stops holding at once, without the target keeping any set of them.
 struct CapturedTarget {
-  CancellationTarget* target;
+  const CancellationTarget* target;
   std::uint64_t generation;
 
   [[nodiscard]] auto Holds() const -> bool {
@@ -190,27 +198,26 @@ struct CapturedTarget {
   }
 };
 
-// The targets a deferred report queued by an execution standing inside some
-// records (LRM 16.4.4). Two of them can withdraw it and no other can: the
-// innermost, which is how a `disable` names one assertion, since a statement
-// label is a named block (LRM 16.3); and the outermost, whose disable is the
-// flush of the process's whole queue. Disabling a target between them cancels
-// nothing, so nothing between them is recorded, and nor is one the process was
-// started inside, which is no scope of that process. Where it stands inside one
-// alone, that is both.
+// The targets whose disable withdraws a pending report of an assertion (LRM
+// 16.4.4, 16.14.6.4), each absent where the source gives it no name: the
+// assertion's label, which is how a `disable` names one assertion, and the
+// outermost scope of the process that queued it, whose disable is the flush of
+// that process's whole queue. Disabling any other target cancels nothing, so
+// none is recorded.
 struct ReportTargets {
-  CapturedTarget outermost;
-  CapturedTarget innermost;
+  std::optional<CapturedTarget> label;
+  std::optional<CapturedTarget> outermost;
 
   [[nodiscard]] auto Hold() const -> bool {
-    return outermost.Holds() && innermost.Holds();
+    return (!label.has_value() || label->Holds()) &&
+           (!outermost.has_value() || outermost->Holds());
   }
 };
 
-// The targets a deferred report queued now by what is running records, none
-// where it stands inside none.
-[[nodiscard]] auto TargetsForReport(RuntimeEffects& effects)
-    -> std::optional<ReportTargets>;
+// The targets a report queued now by what is running records, for an assertion
+// whose label is `label`, null where it has none.
+[[nodiscard]] auto TargetsForReport(
+    RuntimeEffects& effects, const CancellationTarget* label) -> ReportTargets;
 
 // Visits every target `running` stands inside, innermost first: those of the
 // activation it is in, then those of the one that called it, and so on out. One

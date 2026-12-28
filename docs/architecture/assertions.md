@@ -575,17 +575,22 @@ process or keep a registry, for an inspectability nothing requires.
 only if every one still stands.** The assertion's own label block and the outermost scope of the
 enclosing procedure are recorded as a `disable` target's cancellation source and the generation
 captured from it, so a `disable` withdraws a report through the one act it already performs,
-advancing its target's generation, and no second cancellation mechanism stands beside it. The
-process's execution pass is a token the reports hold and a flush point marks withdrawn. A flush
-point that finds no report holding the pass leaves it standing for the next pass, so a process whose
-reports all mature between its flush points makes one token, not one per pass. The process going
-away withdraws nothing, since termination is no flush point and a report queued in a body's last
-pass still matures. The generation of the statement's assertion control is a fourth source, which a
-Kill advances (below). What a report records is per construct, which is how one queue serves two
-clauses: a deferred assertion records all of them, a violation report its process pass and its
-control. One validity token per process alone fails LRM 16.4.4, since it cannot tell one assertion's
-reports from another's. A cancellation source that notifies its dependents fails twice: it has to
-find them, and it is one-shot, where a scope a `disable` ended is live again when next entered.
+advancing its target's generation, and no second cancellation mechanism stands beside it. Which
+scopes those are is a fact of the text, so the lowering states it: the label to the assertion's
+control, and on each named scope whether it is the outermost of a process, one with an unnamed scope
+around it being none. A run that worked either out from the named scopes an execution stands in
+fails LRM 16.4.4, since the innermost of them is a label only where the assertion has one, and the
+outermost of them may stand inside a scope without a name or belong to a task. The process's
+execution pass is a token the reports hold and a flush point marks withdrawn. A flush point that
+finds no report holding the pass leaves it standing for the next pass, so a process whose reports
+all mature between its flush points makes one token, not one per pass. The process going away
+withdraws nothing, since termination is no flush point and a report queued in a body's last pass
+still matures. The generation of the statement's assertion control is a fourth source, which a Kill
+advances (below). What a report records is per construct, which is how one queue serves two clauses:
+a deferred assertion records all of them, a violation report its process pass and its control. One
+validity token per process alone fails LRM 16.4.4, since it cannot tell one assertion's reports from
+another's. A cancellation source that notifies its dependents fails twice: it has to find them, and
+it is one-shot, where a scope a `disable` ended is live again when next entered.
 
 **Maturity is the commit point.** In the maturing region the report tests its sources once; if all
 hold it is committed to its acting region and the record dropped, after which neither a `disable`

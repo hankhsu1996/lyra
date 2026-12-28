@@ -87,11 +87,31 @@ void InstallEvaluationTable(
 
 namespace {
 
+// The address of the disable target of the block the label of `control`'s
+// statement makes around it (LRM 9.3.5), null where it has no label. The
+// statement stands directly in that block.
+auto LabelTarget(
+    ProcessLowerer& process, const hir::ControlledAssertionDecl& decl,
+    const WalkFrame& frame, const AssertionControlCell& control)
+    -> mir::ExprId {
+  if (!decl.name.empty()) {
+    if (const std::optional<StaticStorageHome>& target =
+            process.Scopes().Get(control.within.back()).disable_target) {
+      return CancellationTarget(process, frame, *target);
+    }
+  }
+  return frame.Builder().Add(
+      mir::Expr{
+          .data = mir::NullLiteral{},
+          .type = ActivationPositionType(process.Owner().Unit().types)});
+}
+
 // States what a statement's control is for -- the type and directive the
 // assertion control tasks select it by (LRM 20.11), which also say what it
-// keeps, and where the statement is written (LRM 39.3.2) -- where its storage
-// is constructed, so that it answers as what it is to whatever reaches it
-// first, an initializer of another instance among them.
+// keeps, the label a `disable` names the statement by (LRM 16.4.4), and where
+// the statement is written (LRM 39.3.2) -- where its storage is constructed, so
+// that it answers as what it is to whatever reaches it first, an initializer of
+// another instance among them.
 void DescribeAssertionControl(
     ProcessLowerer& process, const hir::ProceduralBody& body,
     const WalkFrame& construct_frame, const StaticCellBinding& binding,
@@ -110,6 +130,7 @@ void DescribeAssertionControl(
            decl.directive.has_value()
                ? static_cast<std::uint64_t>(*decl.directive)
                : 0),
+       LabelTarget(process, decl, construct_frame, control),
        BuildSourceLocationIn(unit, construct_frame, decl.span)});
 }
 

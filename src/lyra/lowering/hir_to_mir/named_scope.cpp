@@ -32,24 +32,36 @@ auto ScopeEntered(const hir::StmtData& data)
   return std::nullopt;
 }
 
-// Appends to `found` the named scopes at `stmt` and under it, `outer` being the
-// one the execution reaching it is inside.
+// What the execution reaching a statement is inside there: the innermost named
+// scope, and whether any scope is, named or not, or a subroutine.
+struct Surroundings {
+  std::optional<hir::ProceduralScopeId> named;
+  bool enclosed = false;
+};
+
+// Appends to `found` the named scopes at `stmt` and under it, `around` being
+// what the execution reaching it is inside.
 void Collect(
     const ProceduralScopes& scopes, const hir::ProceduralBody& body,
-    hir::StmtId stmt, std::optional<hir::ProceduralScopeId> outer,
-    std::vector<NamedScope>& found) {
+    hir::StmtId stmt, Surroundings around, std::vector<NamedScope>& found) {
   const hir::StmtData& data = body.stmts.Get(stmt).data;
-  std::optional<hir::ProceduralScopeId> inside = outer;
-  if (const std::optional<hir::ProceduralScopeId> scope = ScopeEntered(data);
-      scope.has_value() && scopes.Get(*scope).source_name.has_value()) {
-    found.push_back(NamedScope{.scope = *scope, .outer = outer});
-    inside = scope;
+  Surroundings inside = around;
+  if (const std::optional<hir::ProceduralScopeId> scope = ScopeEntered(data)) {
+    inside.enclosed = true;
+    if (scopes.Get(*scope).source_name.has_value()) {
+      found.push_back(
+          NamedScope{
+              .scope = *scope,
+              .outer = around.named,
+              .outermost_of_process = !around.enclosed});
+      inside.named = scope;
+    }
   }
   hir::ForEachChildStmt(
       data,
       [&](hir::StmtId child) { Collect(scopes, body, child, inside, found); },
       [&](hir::StmtId child) {
-        Collect(scopes, body, child, std::nullopt, found);
+        Collect(scopes, body, child, Surroundings{}, found);
       });
 }
 
@@ -59,13 +71,19 @@ auto NamedScopesOf(
     const ProceduralScopes& scopes, const hir::ProceduralBody& body)
     -> std::vector<NamedScope> {
   std::vector<NamedScope> found;
+  const hir::ProceduralScopeKind root = scopes.Get(body.root_scope).kind;
+  Surroundings around{
+      .named = std::nullopt,
+      .enclosed = root != hir::ProceduralScopeKind::kProcessRoot};
   // A task is itself one, which each execution of its body is inside from its
   // first statement to its last.
-  std::optional<hir::ProceduralScopeId> outer;
-  if (scopes.Get(body.root_scope).kind == hir::ProceduralScopeKind::kTask) {
+  if (root == hir::ProceduralScopeKind::kTask) {
     found.push_back(
-        NamedScope{.scope = body.root_scope, .outer = std::nullopt});
-    outer = body.root_scope;
+        NamedScope{
+            .scope = body.root_scope,
+            .outer = std::nullopt,
+            .outermost_of_process = false});
+    around.named = body.root_scope;
   }
   // The statements a body starts at are those no other statement holds, since
   // its owner names each of them.
@@ -76,7 +94,7 @@ auto NamedScopesOf(
     });
   }
   for (const hir::StmtId id : body.stmts.Ids()) {
-    if (!held[id.value]) Collect(scopes, body, id, outer, found);
+    if (!held[id.value]) Collect(scopes, body, id, around, found);
   }
   return found;
 }

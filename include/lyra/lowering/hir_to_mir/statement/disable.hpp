@@ -33,8 +33,9 @@ namespace lyra::lowering::hir_to_mir {
     const hir::DisableTarget& target) -> mir::ExprId;
 
 // Tells the target of each named scope of the body `process` lowers where it is
-// written: in that body, and directly inside which other target. Built where
-// `frame` stands, as the storage of the body's cells is constructed.
+// written: in that body, directly inside which other target, and whether as the
+// outermost scope of a process. Built where `frame` stands, as the storage of
+// the body's cells is constructed.
 void PlaceCancellationTargets(
     ProcessLowerer& process, const WalkFrame& frame,
     const CancellableBodyCell& body);
