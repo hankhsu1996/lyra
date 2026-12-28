@@ -296,14 +296,14 @@ auto VpiGetStr(VpiMode mode, PLI_INT32 property, vpiHandle object)
 
 // An iteration that holds nothing is no iterator: the routine answers null
 // (LRM 38.23).
-auto VpiIterate(VpiMode mode, PLI_INT32 type, vpiHandle refHandle)
+auto VpiIterate(VpiMode mode, PLI_INT32 type, vpiHandle reference)
     -> vpiHandle {
   ClearVpiError();
   AmbientRunContext* context = RunningContext("vpi_iterate");
   if (context == nullptr) return nullptr;
   VpiObjectHandles& handles = context->ObjectHandles();
   const std::optional<Referent> from =
-      Resolve(handles, refHandle, "vpi_iterate");
+      Resolve(handles, reference, "vpi_iterate");
   if (!from.has_value()) return nullptr;
   std::vector<VpiObject> related = Answered(
       *context, "vpi_iterate", std::vector<VpiObject>{},

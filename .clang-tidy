@@ -38,8 +38,12 @@ CheckOptions:
   # See: https://gist.github.com/airglow923/1fa3bda42f2b193920d7f46ee8345e04
   - key: readability-identifier-naming.ClassCase
     value: CamelCase
+  # A static data member that is no constant is private wherever Lyra has one,
+  # so it is spelled as any private member is.
   - key: readability-identifier-naming.ClassMemberCase
     value: lower_case
+  - key: readability-identifier-naming.ClassMemberSuffix
+    value: _
   - key: readability-identifier-naming.ConstexprVariableCase
     value: CamelCase
   - key: readability-identifier-naming.ConstexprVariablePrefix
@@ -56,17 +60,28 @@ CheckOptions:
   # parsing). The coroutine-protocol names and the trailing standard-container
   # interface names (begin/end/data/size/...) are lowercase by language and
   # library contract -- range-based for needs begin/end, std::span and the std
-  # algorithms need data/size -- so they are exempt from CamelCase just like the
+  # algorithms need data/size, a container's allocator is asked for
+  # allocate/deallocate -- so they are exempt from CamelCase just like the
   # coroutine hooks. `lyra_rt_*` are the generated module's C ABI entry points,
-  # `sv*` are svdpi.h's (LRM Annex H) and `vpi_*` are vpi_user.h's (LRM Annex
-  # K): each spelling is fixed by an ABI someone else's code calls, the same
-  # kind of external contract as the coroutine hooks. Spell the classes out --
+  # and the constants it reads beside them, `sv*` are svdpi.h's (LRM Annex H)
+  # and `vpi_*` are vpi_user.h's (LRM Annex K), the names those two headers
+  # give their parameters included: each spelling is fixed by an ABI someone
+  # else's code calls, the same kind of external contract as the coroutine
+  # hooks. So are the member types a standard container, iterator or comparator
+  # is asked for by name, and the namespace a forward declaration of the CaDiCaL
+  # solver reopens. Spell the classes out --
   # clang-tidy matches this with llvm::Regex, which has no `\w`, and silently
   # ignores a pattern using it.
   - key: readability-identifier-naming.FunctionIgnoredRegexp
-    value: "(to_json|from_json|parse|format|handle|await_ready|await_suspend|await_resume|get_return_object|initial_suspend|final_suspend|return_void|return_value|yield_value|unhandled_exception|begin|end|cbegin|cend|data|size|empty|front|back|push_back|pop_back|emplace_back|lyra_rt_[A-Za-z0-9_]+|sv[A-Za-z0-9_]+|vpi_[A-Za-z0-9_]+)(_[A-Za-z0-9_]+)?"
+    value: "(to_json|from_json|parse|format|handle|await_ready|await_suspend|await_resume|get_return_object|initial_suspend|final_suspend|return_void|return_value|yield_value|await_transform|unhandled_exception|allocate|deallocate|begin|end|cbegin|cend|data|size|empty|front|back|push_back|pop_back|emplace_back|lyra_rt_[A-Za-z0-9_]+|sv[A-Za-z0-9_]+|vpi_[A-Za-z0-9_]+)(_[A-Za-z0-9_]+)?"
   - key: readability-identifier-naming.StructIgnoredRegexp
     value: "^promise_type$"
+  - key: readability-identifier-naming.GlobalConstantIgnoredRegexp
+    value: "^lyra_rt_[a-z0-9_]+$"
+  - key: readability-identifier-naming.ParameterIgnoredRegexp
+    value: "^(refHandle|fileName|lineNumber|scopeName|userData|userKey)$"
+  - key: readability-identifier-naming.NamespaceIgnoredRegexp
+    value: "^CaDiCaL$"
   - key: readability-identifier-naming.GlobalConstantCase
     value: CamelCase
   - key: readability-identifier-naming.GlobalConstantPrefix
@@ -94,7 +109,7 @@ CheckOptions:
   - key: readability-identifier-naming.TypeAliasCase
     value: CamelCase
   - key: readability-identifier-naming.TypeAliasIgnoredRegexp
-    value: "^owner$"
+    value: "^(owner|value_type|difference_type|is_transparent)$"
   - key: readability-identifier-naming.TypedefCase
     value: CamelCase
   - key: readability-identifier-naming.VariableCase

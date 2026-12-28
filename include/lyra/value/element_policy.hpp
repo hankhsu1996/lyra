@@ -28,14 +28,14 @@ concept HasDeclaredDefault = requires { T::DeclaredDefault(); };
 // the process on another thread ([basic.start.term]/7).
 template <typename T>
 [[nodiscard]] auto DefaultOf() -> const T& {
-  static const T& element_default = *new const T([] {
+  static const T& kElementDefault = *new const T([] {
     if constexpr (HasDeclaredDefault<T>) {
       return T::DeclaredDefault();
     } else {
       return T{};
     }
   }());
-  return element_default;
+  return kElementDefault;
 }
 
 namespace detail {

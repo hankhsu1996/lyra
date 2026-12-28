@@ -100,26 +100,29 @@ struct ValueWitnessesOf {
     return *static_cast<const T*>(value);
   }
 
-  static constexpr auto Copy = [](const ValueType&, const void* value,
-                                  void* out) {
+  static void Copy(
+      [[maybe_unused]] const ValueType& type, const void* value, void* out) {
     std::construct_at(static_cast<T*>(out), Of(value));
-  };
-  static constexpr auto Relocate = [](const ValueType&, void* value,
-                                      void* out) noexcept {
+  }
+  static void Relocate(
+      [[maybe_unused]] const ValueType& type, void* value, void* out) noexcept {
     lyra::value::Relocate<T>(value, out);
-  };
-  static constexpr auto Destroy = [](const ValueType&, void* value) noexcept {
+  }
+  static void Destroy(
+      [[maybe_unused]] const ValueType& type, void* value) noexcept {
     std::destroy_at(static_cast<T*>(value));
-  };
-  static constexpr auto Assign = [](const ValueType&, void* storage,
-                                    const void* value) {
+  }
+  static void Assign(
+      [[maybe_unused]] const ValueType& type, void* storage,
+      const void* value) {
     *static_cast<T*>(storage) = Of(value);
-  };
+  }
 
-  static constexpr auto BitIdentical = [](const ValueType&, const void* lhs,
-                                          const void* rhs) -> bool {
+  static auto BitIdentical(
+      [[maybe_unused]] const ValueType& type, const void* lhs, const void* rhs)
+      -> bool {
     return Of(lhs).IsBitIdentical(Of(rhs));
-  };
+  }
   static constexpr const StepWitnessTable* kSteps =
       []() -> const StepWitnessTable* {
     if constexpr (AnswersPartsAtSteps<T>) {
@@ -146,25 +149,29 @@ struct OperationsOf {
     return *static_cast<const T*>(value);
   }
 
-  static constexpr auto Equal = [](const ValueOperations&, const void* lhs,
-                                   const void* rhs) -> FourStateBit {
+  static auto Equal(
+      [[maybe_unused]] const ValueOperations& self, const void* lhs,
+      const void* rhs) -> FourStateBit {
     return AnswerScalar(Of(lhs) == Of(rhs));
-  };
-  static constexpr auto CaseEqual = [](const ValueOperations&, const void* lhs,
-                                       const void* rhs) -> bool {
+  }
+  static auto CaseEqual(
+      [[maybe_unused]] const ValueOperations& self,
+      [[maybe_unused]] const void* lhs, [[maybe_unused]] const void* rhs)
+      -> bool {
     if constexpr (CaseEqualComparable<T>) {
       return Of(lhs).CaseEqual(Of(rhs)).IsTruthy();
     } else {
       LacksOperation();
     }
-  };
-  static constexpr auto HasUnknown = [](const ValueOperations&,
-                                        const void* value) -> bool {
+  }
+  static auto HasUnknown(
+      [[maybe_unused]] const ValueOperations& self, const void* value) -> bool {
     return Of(value).HasUnknown();
-  };
+  }
 
-  static constexpr auto BitstreamWidth = [](const ValueOperations&,
-                                            const void* value, void* out) {
+  static void BitstreamWidth(
+      [[maybe_unused]] const ValueOperations& self,
+      [[maybe_unused]] const void* value, [[maybe_unused]] void* out) {
     if constexpr (kIsBitStreamType<T>) {
       std::construct_at(
           static_cast<Int*>(out),
@@ -172,21 +179,25 @@ struct OperationsOf {
     } else {
       LacksOperation();
     }
-  };
-  static constexpr auto CountBits =
-      [](const ValueOperations&, const void* value,
-         const LogicVector<4>& control_bits, void* out) {
-        if constexpr (kIsBitStreamType<T>) {
-          std::construct_at(
-              static_cast<Int*>(out),
-              Of(value).CountBits(control_bits, base::SourceLocation{}));
-        } else {
-          LacksOperation();
-        }
-      };
-  static constexpr auto WriteToStream =
-      [](const ValueOperations&, const void* value, const IntegralView& stream,
-         std::uint64_t filled) -> std::uint64_t {
+  }
+  static void CountBits(
+      [[maybe_unused]] const ValueOperations& self,
+      [[maybe_unused]] const void* value,
+      [[maybe_unused]] const LogicVector<4>& control_bits,
+      [[maybe_unused]] void* out) {
+    if constexpr (kIsBitStreamType<T>) {
+      std::construct_at(
+          static_cast<Int*>(out),
+          Of(value).CountBits(control_bits, base::SourceLocation{}));
+    } else {
+      LacksOperation();
+    }
+  }
+  static auto WriteToStream(
+      [[maybe_unused]] const ValueOperations& self,
+      [[maybe_unused]] const void* value,
+      [[maybe_unused]] const IntegralView& stream,
+      [[maybe_unused]] std::uint64_t filled) -> std::uint64_t {
     if constexpr (WritesBitStream<T>) {
       return Of(value).WriteToStream(stream, filled);
     } else if constexpr (kIsBitStreamType<T>) {
@@ -194,10 +205,13 @@ struct OperationsOf {
     } else {
       LacksOperation();
     }
-  };
-  static constexpr auto ReadFromStream =
-      [](const ValueOperations&, const ConstIntegralView& stream,
-         std::uint64_t taken, std::uint64_t until, void* out) -> std::uint64_t {
+  }
+  static auto ReadFromStream(
+      [[maybe_unused]] const ValueOperations& self,
+      [[maybe_unused]] const ConstIntegralView& stream,
+      [[maybe_unused]] std::uint64_t taken,
+      [[maybe_unused]] std::uint64_t until, [[maybe_unused]] void* out)
+      -> std::uint64_t {
     if constexpr (ReadsBitStream<T>) {
       return static_cast<T*>(out)->ReadFromStream(stream, taken, until);
     } else if constexpr (kIsBitStreamType<T>) {
@@ -205,7 +219,7 @@ struct OperationsOf {
     } else {
       LacksOperation();
     }
-  };
+  }
 };
 
 // The library's type of `T`: its numbers and its table.

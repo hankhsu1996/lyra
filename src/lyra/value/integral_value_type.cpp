@@ -87,12 +87,13 @@ struct IntegralOperations {
 
   // LRM 20.6.2, 20.9, 6.24.3: an integral value's stream of bits is its own
   // bits, read unsigned, so how many it holds is the type's alone.
-  static constexpr auto BitstreamWidth = [](const ValueOperations& self,
-                                            const void*, void* out) {
+  static void BitstreamWidth(
+      const ValueOperations& self, [[maybe_unused]] const void* value,
+      void* out) {
     std::construct_at(
         static_cast<Int*>(out),
         Int::FromInt(static_cast<std::int64_t>(Shape(self).width)));
-  };
+  }
 
   static void CountBits(
       const ValueOperations& self, const void* value,
@@ -116,9 +117,10 @@ struct IntegralOperations {
 
   // A two-state type reads each x or z of the stream as 0 (LRM 11.4.14.3).
   // Its width is its type's, so where the stream ends past it is no concern.
-  static constexpr auto ReadFromStream =
-      [](const ValueOperations& self, const ConstIntegralView& stream,
-         std::uint64_t taken, std::uint64_t, void* out) -> std::uint64_t {
+  static auto ReadFromStream(
+      const ValueOperations& self, const ConstIntegralView& stream,
+      std::uint64_t taken, [[maybe_unused]] std::uint64_t until, void* out)
+      -> std::uint64_t {
     const IntegralShape shape = Shape(self);
     WrittenWords bits(shape);
     Extract(
@@ -126,7 +128,7 @@ struct IntegralOperations {
         static_cast<std::int64_t>(stream.width - taken - shape.width));
     bits.StoreTo(out);
     return taken + shape.width;
-  };
+  }
 };
 
 }  // namespace
