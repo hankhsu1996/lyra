@@ -6,6 +6,7 @@
 //   - SignalEventControl and EventListControl (`@e`, `@(...)`)
 //   - WaitStatement (LRM 9.4.3)
 //   - EventTriggerStatement (LRM 15.5.1)
+//   - a blocking assignment carrying a control (LRM 9.4.5)
 
 #include <slang/ast/SemanticFacts.h>
 
@@ -58,12 +59,11 @@ auto LowerEventControl(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::TimingControl& written,
     source::Span span) -> diag::Result<hir::EventControl>;
 
-// LRM 9.4.5 Table 9-3: a blocking assignment carrying an intra-assignment
-// timing control is the same program as holding the right-hand side in a
-// temporary, applying the control, and then assigning.
-auto LowerIntraAssignmentStmt(
+// A blocking assignment carrying an intra-assignment delay or event control
+// (LRM 9.4.5).
+auto LowerDelayedAssignStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::AssignmentExpression& as, source::Span written)
+    const slang::ast::AssignmentExpression& as, source::Span span)
     -> diag::Result<hir::Stmt>;
 
 auto LowerTimedStmt(

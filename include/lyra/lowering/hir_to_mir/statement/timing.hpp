@@ -2,8 +2,8 @@
 
 // Lowering of timing-control statements: timed statement `@(...) body` /
 // `#N body` / `@e body` / `@* body` (LRM 9.4) and `##n body` (LRM 14.11), the
-// `-> e;` and `->> e;` event triggers (LRM 15.5.1), and `wait (cond) body`
-// (LRM 9.4.3).
+// `-> e;` and `->> e;` event triggers (LRM 15.5.1), `wait (cond) body` (LRM
+// 9.4.3), and a blocking assignment carrying a control (LRM 9.4.5).
 
 #include <cstddef>
 #include <functional>
@@ -138,8 +138,19 @@ auto BuildOccurrencesWaitStmt(
     Lowerer& lowerer, const WalkFrame& frame, mir::ExprId count,
     const EventRead& event) -> diag::Result<mir::Stmt>;
 
+// The wait for `trip_count` occurrences of `event`, a machine integer read
+// before the first (LRM 9.4.5), as a statement of `frame`'s block. A count of
+// none waits for nothing.
+auto BuildRepeatedEventWaitStmt(
+    ProcessLowerer& process, const WalkFrame& frame, mir::ExprId trip_count,
+    const hir::EventControl& event) -> diag::Result<mir::Stmt>;
+
 auto LowerTimedStmt(
     ProcessLowerer& process, WalkFrame frame, const hir::TimedStmt& t)
+    -> diag::Result<mir::Stmt>;
+
+auto LowerDelayedAssignStmt(
+    ProcessLowerer& process, WalkFrame frame, const hir::DelayedAssignStmt& a)
     -> diag::Result<mir::Stmt>;
 
 auto LowerEventTriggerStmt(

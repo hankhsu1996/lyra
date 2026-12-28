@@ -30,9 +30,8 @@ namespace {
 
 // LRM 9.4.5: when the update happens. A nonblocking assignment's control says
 // which slot's NBA region the update lands in and leaves the procedure running;
-// a blocking one suspends the procedure, which is a statement rather than an
-// expression, so it is expanded into the equivalent statement sequence before
-// any expression is built.
+// a blocking one suspends the procedure, so an assignment carrying one is a
+// statement of its own and never an expression.
 template <ExprLowerer Lowerer>
 auto LowerAssignTiming(
     Lowerer& lowerer, WalkFrame frame,
@@ -49,8 +48,7 @@ auto LowerAssignTiming(
     if (!as.isNonBlocking()) {
       throw InternalError(
           "LowerAssignTiming: a blocking assignment carrying an "
-          "intra-assignment timing control reached expression lowering "
-          "unexpanded");
+          "intra-assignment timing control reached expression lowering");
     }
     auto control =
         LowerDelayOrEventControl(lowerer, frame, *as.timingControl, span);

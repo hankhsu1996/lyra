@@ -318,15 +318,19 @@ struct ClockingDriveControl {
   auto operator==(const ClockingDriveControl&) const -> bool = default;
 };
 
-// What names the slot an effect is due in, where the source wrote one: LRM
-// A.6.5 `delay_or_event_control` -- the delay and event controls a statement
-// may be prefixed with, plus the repeat form, which only this position admits
-// -- or a synchronous drive's control. A nonblocking assignment (LRM 10.4.2)
-// and a nonblocking event trigger (LRM 15.5.1) carry one of the first, and a
-// synchronous drive is a nonblocking assignment carrying the second (LRM
-// 14.16), which the standard writes alike.
-using DelayOrEventControl = std::variant<
-    DelayControl, EventControl, RepeatedEventControl, ClockingDriveControl>;
+// LRM A.6.5 `delay_or_event_control`: the delay and event controls a statement
+// may be prefixed with, plus the repeat form, which only this position admits.
+// An assignment (LRM 9.4.5) and a nonblocking event trigger (LRM 15.5.1) carry
+// one.
+using DelayOrEventControl =
+    std::variant<DelayControl, EventControl, RepeatedEventControl>;
+
+// What names the slot a nonblocking effect is due in, where the source wrote
+// one: the control a nonblocking assignment or event trigger carries, or that
+// of a synchronous drive, which the standard writes as a nonblocking assignment
+// (LRM 14.16).
+using NonBlockingControl =
+    std::variant<DelayOrEventControl, ClockingDriveControl>;
 
 // The effect happens where the statement is reached.
 struct ImmediateEffect {
@@ -339,7 +343,7 @@ struct ImmediateEffect {
 // effect needs is read where the statement is reached, and the procedure
 // carries on without waiting for it (LRM 4.4.2.4, 9.4.5, 10.4.2, 15.5.1).
 struct NonBlockingEffect {
-  std::optional<DelayOrEventControl> control = std::nullopt;
+  std::optional<NonBlockingControl> control = std::nullopt;
 
   auto operator==(const NonBlockingEffect&) const -> bool = default;
 };

@@ -346,6 +346,9 @@ auto KindOf(const StmtData& data) -> std::string_view {
           [](const TimedStmt&) -> std::string_view {
             return "a timed statement";
           },
+          [](const DelayedAssignStmt&) -> std::string_view {
+            return "a delayed assignment";
+          },
           [](const EventTriggerStmt&) -> std::string_view {
             return "an event trigger statement";
           },

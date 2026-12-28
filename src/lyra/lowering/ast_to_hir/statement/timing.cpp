@@ -18,14 +18,11 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/hir/expr.hpp"
-#include "lyra/hir/expr_builders.hpp"
-#include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/ast_to_hir/accesses.hpp"
 #include "lyra/lowering/ast_to_hir/expression/clocking_reach.hpp"
 #include "lyra/lowering/ast_to_hir/inferred_clocking.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
-#include "lyra/source/span_id.hpp"
 #include "lyra/support/event_edge.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -388,116 +385,23 @@ auto LowerDelayOrEventControl(
   }
 }
 
-auto LowerIntraAssignmentStmt(
+auto LowerDelayedAssignStmt(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::AssignmentExpression& as, source::Span written)
+    const slang::ast::AssignmentExpression& as, source::Span span)
     -> diag::Result<hir::Stmt> {
-  auto assignment_type_or = proc.Owner().InternExpressionType(as, written);
-  if (!assignment_type_or) {
-    return std::unexpected(std::move(assignment_type_or.error()));
-  }
-
-  auto& body = *frame.current_procedural_body;
-  OpenProceduralScope scope{
-      frame.ProceduralScopes().Declare(), hir::ProceduralScopeKind::kImplicit,
-      std::nullopt};
-  const WalkFrame inner = frame.WithOpenScope(&scope);
-
-  auto rhs_or = proc.LowerExpr(as.right(), inner);
-  if (!rhs_or) return std::unexpected(std::move(rhs_or.error()));
-  // The value held is the right-hand side's, which is what a stream target
-  // takes (LRM 11.4.14.3); any other target's right-hand side is already of
-  // the type the assignment has.
-  const hir::TypeId held_type = rhs_or->type;
-  const hir::ProceduralVarId held = body.procedural_vars.Declare();
-  body.procedural_vars.Define(
-      held, hir::ProceduralVarDecl{.name = std::nullopt, .type = held_type});
-  inner.OpenScope().declarations.push_back(held);
-
-  const source::SpanId span = frame.InternSpan(written);
-  const auto held_ref = [&] {
-    return inner.Exprs().Add(
-        hir::MakeRefExpr(hir::ProceduralVarRef{.var = held}, held_type, span));
-  };
-  const auto store = [&](hir::ExprId lhs, hir::ExprId rhs,
-                         hir::TypeId type) -> hir::StmtId {
-    const hir::ExprId assign = inner.Exprs().Add(
-        hir::Expr{
-            .type = type,
-            .data =
-                hir::AssignExpr{
-                    .timing = hir::ImmediateEffect{},
-                    .lhs = lhs,
-                    .compound = std::nullopt,
-                    .rhs = rhs},
-            .span = span});
-    return body.stmts.Add(
-        hir::Stmt{.data = hir::ExprStmt{.expr = assign}, .span = span});
-  };
-  const auto plain = [&](hir::StmtData data) -> hir::StmtId {
-    return body.stmts.Add(hir::Stmt{.data = std::move(data), .span = span});
-  };
-
-  std::vector<hir::StmtId> statements;
-  statements.push_back(plain(hir::VarDeclStmt{.var = held}));
-
-  const hir::ExprId held_lhs = held_ref();
-  const hir::ExprId rhs = inner.Exprs().Add(*std::move(rhs_or));
-  statements.push_back(store(held_lhs, rhs, held_type));
-
-  // The assignment itself runs under the control, which is what LRM 10.4.1 asks
-  // for: a left side that needs evaluating -- an index, a class handle, a
-  // virtual interface reference -- is evaluated where the control is satisfied,
-  // not where the statement is reached.
-  auto lhs_or = proc.LowerExpr(as.left(), inner);
-  if (!lhs_or) return std::unexpected(std::move(lhs_or.error()));
-  const hir::ExprId lhs = inner.Exprs().Add(*std::move(lhs_or));
-  const hir::ExprId held_rhs = held_ref();
-  const hir::StmtId assign = store(lhs, held_rhs, *assignment_type_or);
-
-  auto control =
-      LowerDelayOrEventControl(proc, inner, *as.timingControl, written);
+  auto lhs = proc.LowerExpr(as.left(), frame);
+  if (!lhs) return std::unexpected(std::move(lhs.error()));
+  auto control = LowerDelayOrEventControl(proc, frame, *as.timingControl, span);
   if (!control) return std::unexpected(std::move(control.error()));
-
-  // Each form of the control says how the assignment reaches its own
-  // suspension. A delay and an event are a single wait, which prefixes the
-  // assignment as one statement; the repeat form is a count of waits, which no
-  // single timing control spells, so it becomes a loop over an empty body with
-  // the assignment after it -- and LRM 9.4.5's count of none then reaches the
-  // assignment where the statement stands, by the loop not iterating.
-  const auto wait_then_assign = [&](hir::TimingControl timing) {
-    statements.push_back(
-        plain(hir::TimedStmt{.timing = std::move(timing), .stmt = assign}));
-  };
-  std::visit(
-      Overloaded{
-          [&](hir::DelayControl d) { wait_then_assign(d); },
-          [&](hir::EventControl e) { wait_then_assign(std::move(e)); },
-          [&](hir::RepeatedEventControl r) {
-            const hir::StmtId nothing = plain(hir::EmptyStmt{});
-            const hir::StmtId wait = plain(
-                hir::TimedStmt{
-                    .timing = hir::TimingControl{std::move(r.event)},
-                    .stmt = nothing});
-            statements.push_back(
-                plain(hir::RepeatStmt{.count = r.count, .body = wait}));
-            statements.push_back(assign);
-          },
-          // LRM 14.11 refuses a cycle delay as an intra-assignment delay,
-          // and the front end checks it.
-          [](const hir::ClockingDriveControl&) {
-            throw InternalError(
-                "LowerIntraAssignmentStmt: a blocking assignment carries no "
-                "synchronous drive's control");
-          }},
-      *std::move(control));
-
+  auto rhs = proc.LowerExpr(as.right(), frame);
+  if (!rhs) return std::unexpected(std::move(rhs.error()));
   return hir::Stmt{
       .data =
-          hir::BlockStmt{
-              .statements = std::move(statements),
-              .scope = frame.SealScope(std::move(scope))},
-      .span = span};
+          hir::DelayedAssignStmt{
+              .lhs = frame.Exprs().Add(*std::move(lhs)),
+              .control = *std::move(control),
+              .rhs = frame.Exprs().Add(*std::move(rhs))},
+      .span = frame.InternSpan(span)};
 }
 
 auto LowerTimedStmt(
