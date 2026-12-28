@@ -10,8 +10,8 @@ constructor body, its callable bodies. Runtime has two contexts. The **construct
 object at time zero and builds the object graph. The **simulation** runs at time >= 0 and drives
 behavior under scheduler control. The two contexts do different jobs; HIR splits its lowering paths
 because of this split. Around both stands the run itself -- the runtime library a body reaches
-without being handed it, the generators every draw comes from, and what a run records -- which a
-body neither owns nor carries.
+without being handed it, the generators every draw comes from, the job queues a design names, and
+what a run records -- which a body neither owns nor carries.
 
 ## A module is a class
 
@@ -217,6 +217,31 @@ from: it is split from the design root's initialization generator once the simul
 last draw that generator is asked for. `$random` and the `$dist_` functions are the algorithm LRM
 20.14 and Annex N state, not this generator's, with Annex N's `long` read as 32 bits; a `$random`
 with no seed advances one seed the run keeps, starting at zero.
+
+## A run keeps the job queues a design names
+
+The queues of LRM 20.15 are created and reached by an integer that "shall uniquely identify the new
+queue" (LRM 20.15.1), so they belong to the run and to no scope: one id names one queue from every
+body. A queue holds the jobs in it and the running sums its statistics need, so what it costs
+follows the jobs it holds, never its maximum length or how many have passed through. Status 7, that
+memory ran out for a queue, is therefore never answered.
+
+The clause leaves the following open, and each answer holds for every call.
+
+- **A statistic that is a time is in the time unit of the scope the call is written in**, rounded to
+  the nearest, as `$time` answers the time (LRM 20.3.1). A design compares the two, so they have one
+  unit. An average is rounded once, as it is answered.
+- **An output with nothing to hold is x**, as an `integer` nothing assigned is (LRM Table 6-7): the
+  job of an empty or undefined queue, and a statistic no job has given yet, whose status is still 0
+  since the queue was examined. Zero would read as a job or a time.
+- **A wait counts once it is over.** The shortest and the average are over the jobs removed, since
+  Table 20-10 names the jobs still in the queue only for the longest. The times between arrivals are
+  between the jobs the queue took, and the maximum length is the longest it has been.
+- **An id with an x or z bit names no queue**, a type with one is no type of Table 20-9, and a
+  length with one is not known to be positive. Where a call that creates a queue is wrong in several
+  ways, the first code of Table 20-11 is answered.
+- **A statistic code outside Table 20-10 ends the run with an error at the call.** No code of Table
+  20-11 says it, and a status of 0 would hide it.
 
 ## A run chooses what it records
 

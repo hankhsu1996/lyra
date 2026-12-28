@@ -43,6 +43,7 @@
 #include "lyra/lowering/hir_to_mir/expression/system/scan.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/sformat.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/stacktrace.hpp"
+#include "lyra/lowering/hir_to_mir/expression/system/stochastic_analysis.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/time.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/timescale.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/value_dump.hpp"
@@ -288,6 +289,11 @@ auto LowerSystemSubroutineCall(
               -> diag::Result<mir::Expr> {
             return LowerDistributionSystemSubroutineCall(
                 lowerer, frame, call, distribution);
+          },
+          [&](const support::StochasticAnalysisSystemSubroutineInfo& queues)
+              -> diag::Result<mir::Expr> {
+            return LowerStochasticAnalysisSystemSubroutineCall(
+                lowerer, frame, call, queues);
           },
           [&](const support::SampledValueSystemSubroutineInfo&)
               -> diag::Result<mir::Expr> {
@@ -743,8 +749,12 @@ auto LowerHirCallExpr(
                 LowerSystemSubroutineCall(lowerer, frame, c, sys, span);
             // Every operator around the call was typed against the type the
             // front end gave it, so a call stated at another type hands them
-            // an operand they were not typed for.
-            if (lowered && lowered->type != result_type) {
+            // an operand they were not typed for. None stands around a call
+            // yielding no value: what completing it leaves, as a subroutine
+            // with outputs does (LRM 13.5), is dropped where it stands.
+            const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+            if (lowered && result_type != unit.builtins.void_type &&
+                lowered->type != result_type) {
               throw InternalError(
                   std::format(
                       "LowerHirCallExpr: the system subroutine {} is lowered "

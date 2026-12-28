@@ -1400,6 +1400,24 @@ auto lyra_rt_dist_erlang(
     std::int64_t seed, std::int64_t stages, std::int64_t mean,
     const void* location, const void* answer_type, void* out) -> void*;
 
+// The queue tasks of LRM 20.15. Each argument is an `integer`, handed over as
+// the design holds it, and each answers with a product of what the call returns
+// and then its output arguments.
+auto lyra_rt_job_queue_initialize(
+    void* runtime, const void* id, const void* type, const void* max_length,
+    const void* answer_type, void* out) -> void*;
+auto lyra_rt_job_queue_add(
+    void* runtime, const void* id, const void* job_id, const void* inform_id,
+    const void* answer_type, void* out) -> void*;
+auto lyra_rt_job_queue_remove(
+    void* runtime, const void* id, const void* answer_type, void* out) -> void*;
+auto lyra_rt_job_queue_full(
+    void* runtime, const void* id, const void* answer_type, void* out) -> void*;
+auto lyra_rt_job_queue_examine(
+    void* runtime, const void* id, const void* statistic,
+    std::int64_t unit_power, const void* location, const void* answer_type,
+    void* out) -> void*;
+
 // Builds a scope's structural identity from the declaration it fills, a
 // record of the declaring scope's class, and per-dimension indices (a span of
 // machine integers, empty for a scalar), in storage the caller gives.

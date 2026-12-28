@@ -1413,6 +1413,11 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kDistChiSquare:
     case support::BuiltinFn::kDistT:
     case support::BuiltinFn::kDistErlang:
+    case support::BuiltinFn::kJobQueueInitialize:
+    case support::BuiltinFn::kJobQueueAdd:
+    case support::BuiltinFn::kJobQueueRemove:
+    case support::BuiltinFn::kJobQueueFull:
+    case support::BuiltinFn::kJobQueueExamine:
     case support::BuiltinFn::kFinish:
     case support::BuiltinFn::kStop:
     case support::BuiltinFn::kExit:

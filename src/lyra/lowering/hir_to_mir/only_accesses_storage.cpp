@@ -54,6 +54,9 @@ auto ComputesFromItsArguments(support::SystemSubroutineId id) -> bool {
           [](const support::DistributionSystemSubroutineInfo&) {
             return false;
           },
+          [](const support::StochasticAnalysisSystemSubroutineInfo&) {
+            return false;
+          },
           [](const support::SampledValueSystemSubroutineInfo&) {
             return false;
           },

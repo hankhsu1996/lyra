@@ -38,6 +38,7 @@
 #include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
+#include "lyra/runtime/job_queue.hpp"
 #include "lyra/runtime/mem_file.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/owned_call.hpp"
@@ -668,6 +669,7 @@ class Runtime final : public RuntimeEffects {
   std::uint64_t event_limit_;
   // Built from the command line's plusargs.
   ValueDumps dumps_;
+  runtime::JobQueues job_queues_;
   RandomizeSettings randomize_settings_;
   std::unique_ptr<RandomizeDescriptions> randomize_descriptions_;
   CurrentRuntimeGuard current_runtime_guard_{*this};
