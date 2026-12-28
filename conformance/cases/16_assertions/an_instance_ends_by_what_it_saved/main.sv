@@ -73,10 +73,10 @@ module Top;
       #5 clk = 0;
     end
     #1;
-    if (accepted != every(3) || refused != ~every(3))
+    if (accepted !== every(3) || refused !== ~every(3))
       $fatal(1, "between ticks: %b accepted, %b refused", accepted, refused);
-    if (stopped != every(3)) $fatal(1, "recursive: %b stopped", stopped);
-    if (held != '0) $fatal(1, "recursive: %b ahead of the end", held);
+    if (stopped !== every(3)) $fatal(1, "recursive: %b stopped", stopped);
+    if (held !== '0) $fatal(1, "recursive: %b ahead of the end", held);
     if (killed.size() != 3 || killed[0] + killed[1] + killed[2] != 3)
       $fatal(1, "matured ahead of a Kill: %p", killed);
     if (off.size() != 0) $fatal(1, "begun while off: %p", off);
@@ -86,8 +86,8 @@ module Top;
   end
 
   final begin
-    if (held != ~every(3)) $fatal(1, "recursive: %b held at the end", held);
-    if (unfinished != '1 || unasked != 0)
+    if (held !== ~every(3)) $fatal(1, "recursive: %b held at the end", held);
+    if (unfinished !== '1 || unasked !== 0)
       $fatal(1, "strong at the end: %b failed", unfinished);
     $display("All checks passed");
   end

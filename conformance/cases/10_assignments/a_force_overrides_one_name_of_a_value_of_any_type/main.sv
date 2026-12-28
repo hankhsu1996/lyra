@@ -184,7 +184,7 @@ module Bench #(
       end
       #1;
       foreach (held[c, k])
-        if (shown(c, k) != values[expected(c, k)])
+        if ((shown(c, k) == values[expected(c, k)]) !== 1'b1)
           $fatal(1, "%s, step %0d: name %0d of copy %0d shows %p, expected %p", OF, step, k, c,
                  shown(c, k), values[expected(c, k)]);
     end
