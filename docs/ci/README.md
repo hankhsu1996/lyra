@@ -565,10 +565,10 @@ property rather than distinguishing a variant, and that is the whole of the conv
 deliberately no non-nightly sibling of any of them. One that gained a sibling would be the same
 subject at two cadences, which is a reason to reconsider the split rather than to name around it.
 
-`cpp-tidy-nightly.yml` re-analyzes every translation unit from scratch. It **reports rather than
-gates**, so its findings are a backlog to pay down and a red run is not an alarm -- except where a
-source did not compile, which fails the run, since a source clang-tidy could not compile was never
-analyzed and its error would otherwise read as one more finding.
+`cpp-tidy-nightly.yml` re-analyzes every source from scratch, once each, as the build itself
+compiles it. It **reports rather than gates**, so its findings are a backlog to pay down and never
+fail the run. What fails it is a source nobody analyzed: one that did not compile, whose error would
+otherwise read as one more finding, or one the run did not reach within its time limit.
 
 `host-cxx-nightly.yml` runs the `nightly` target. It **gates its own run**: a corpus case that stops
 passing is a regression, and a red nightly is the thing to act on that day. Its actions run on the
