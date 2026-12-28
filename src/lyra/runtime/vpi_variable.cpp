@@ -572,6 +572,7 @@ auto Entered(const VariableObject& object) -> VpiAnswer<ReachedDataObject> {
     case support::DataObjectValue::kBits:
     case support::DataObjectValue::kReal:
     case support::DataObjectValue::kText:
+    case support::DataObjectValue::kUnbounded:
     case support::DataObjectValue::kNone:
       return VpiNotYet(
           "a question of a parameter's value beyond the whole value");
@@ -1268,10 +1269,17 @@ auto IntegralFormatOf(const abi::Typespec& typespec) -> PLI_INT32 {
   return vpiVectorVal;
 }
 
-// The constant type a parameter of the type `typespec` answers (LRM 37.28):
-// the binary digits its record writes an integral value in, a real or a
-// string; a value of any other type is written as no constant.
-auto ConstTypeOf(const abi::Typespec& typespec) -> VpiAnswer<PLI_INT64> {
+// The constant type the parameter `record` describes, of the type `typespec`,
+// answers (LRM 37.28): for one holding `$`, which the standard says nothing of,
+// the constant type a `$` in a range has (LRM 37.59 detail 4), and otherwise
+// the binary digits its record writes an integral value in, a real or a string;
+// a value of any other type is written as no constant.
+auto ConstTypeOf(
+    const abi::DataObjectRecord& record, const abi::Typespec& typespec)
+    -> VpiAnswer<PLI_INT64> {
+  if (record.Value() == support::DataObjectValue::kUnbounded) {
+    return vpiUnboundedConst;
+  }
   switch (FactsOf(typespec).shape) {
     case Shape::kIntegral:
       return vpiBinaryConst;
@@ -1386,6 +1394,9 @@ auto ReadVariable(const VariableObject& object) -> VpiAnswer<HeldValue> {
       return HeldValue{record.fixed_real};
     case support::DataObjectValue::kText:
       return HeldValue{value::String::FromLiteralText(record.fixed_text)};
+    case support::DataObjectValue::kUnbounded:
+      return std::unexpected<std::string>(
+          "the parameter is '$', which is no value");
     case support::DataObjectValue::kNone:
       return VpiNotYet("the value of a parameter of this type");
   }
@@ -1950,7 +1961,7 @@ auto VariablePartIntegerProperty(
         case vpiLocalParam:
           return truth(IsLocal(parameter->kind));
         case vpiConstType:
-          return ConstTypeOf(*typespec);
+          return ConstTypeOf(record, *typespec);
         case vpiSigned:
         case vpiSize:
           break;

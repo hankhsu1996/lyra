@@ -8,6 +8,8 @@
 #include <slang/ast/expressions/LiteralExpressions.h>
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/expressions/OperatorExpressions.h>
+#include <slang/ast/expressions/SelectExpressions.h>
+#include <slang/ast/symbols/ParameterSymbols.h>
 #include <slang/ast/types/AllTypes.h>
 #include <slang/ast/types/Type.h>
 
@@ -511,6 +513,15 @@ auto HasNoRangeOfItsOwn(const slang::ast::Expression& expr) -> bool {
 }
 
 }  // namespace
+
+auto IsUnbounded(const slang::ast::Expression& expr) -> bool {
+  const slang::ast::Expression& written = expr.unwrapImplicitConversions();
+  if (written.type->isUnbounded()) return true;
+  const auto* access = written.as_if<slang::ast::MemberAccessExpression>();
+  if (access == nullptr) return false;
+  const auto* parameter = access->member.as_if<slang::ast::ParameterSymbol>();
+  return parameter != nullptr && parameter->getValue().isUnbounded();
+}
 
 auto IsFixedRangeArray(const slang::ast::Type& type) -> bool {
   const slang::ast::SymbolKind kind = type.getCanonicalType().kind;

@@ -2739,10 +2739,10 @@ auto BinaryDigitsOf(const hir::IntegralConstant& bits) -> std::string {
   return digits;
 }
 
-// The value of a parameter every object of a body holds alike, in the terms
-// a reader formats it in (LRM 38.15), which no format carries for an unpacked
-// aggregate.
-auto FixedValueOf(const hir::ConstantValue& constant) -> mir::DescribedValue {
+// A constant in the terms a reader formats it in (LRM 38.15), which no format
+// carries for an unpacked aggregate.
+auto FixedConstantOf(const hir::ConstantValue& constant)
+    -> mir::DescribedValue {
   return std::visit(
       Overloaded{
           [](const hir::IntegralConstant& bits) -> mir::DescribedValue {
@@ -2759,6 +2759,19 @@ auto FixedValueOf(const hir::ConstantValue& constant) -> mir::DescribedValue {
             return mir::NoValue{};
           }},
       constant.data);
+}
+
+// What a parameter every object of a body holds alike is to a reader.
+auto FixedValueOf(const hir::SettledValue& settled) -> mir::DescribedValue {
+  return std::visit(
+      Overloaded{
+          [](const hir::ConstantValue& constant) {
+            return FixedConstantOf(constant);
+          },
+          [](const hir::UnboundedValue&) -> mir::DescribedValue {
+            return mir::UnboundedValue{};
+          }},
+      settled);
 }
 
 // What the declaration of a variable a namespace keeps states of it, a data

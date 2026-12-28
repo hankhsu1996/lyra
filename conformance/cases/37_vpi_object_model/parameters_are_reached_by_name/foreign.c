@@ -140,6 +140,8 @@ int look(void) {
     if (h != NULL && !IsIntegralConstType(vpi_get(vpiConstType, h)))
       Differ("the constant type", integral[at]);
   }
+  Expect("Top.OPEN", vpiParameter);
+  Expect("Top.UNTYPED_OPEN", vpiParameter);
   ExpectProperty("Top.SHIFTED", vpiSigned, 1, "signed");
   ExpectProperty("Top.c.N", vpiSigned, 1, "signed");
   ExpectProperty("Top.MASK", vpiSigned, 0, "signed");

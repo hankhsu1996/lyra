@@ -36,6 +36,7 @@
 #include "lyra/lowering/ast_to_hir/expression/operators.hpp"
 #include "lyra/lowering/ast_to_hir/expression/references.hpp"
 #include "lyra/lowering/ast_to_hir/expression/selects.hpp"
+#include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/integral_constant.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
@@ -128,9 +129,7 @@ auto LowerValueRangeForm(
   };
   const auto bound = [&](const slang::ast::Expression& written)
       -> diag::Result<std::optional<hir::ExprId>> {
-    if (written.unwrapImplicitConversions().type->isUnbounded()) {
-      return std::nullopt;
-    }
+    if (IsUnbounded(written)) return std::nullopt;
     return operand(written);
   };
   switch (range.rangeKind) {

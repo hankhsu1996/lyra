@@ -207,6 +207,9 @@ auto LowerVirtualInterfaceMember(
     if (!resolved) return std::unexpected(std::move(resolved.error()));
     switch (resolved->kind) {
       case Referent::kParameterConstant: {
+        if (member_type.isUnbounded()) {
+          return MakeUnevaluatedUnboundedExpr(unit_lowerer, frame, span);
+        }
         const auto& param = resolved->symbol->as<slang::ast::ParameterSymbol>();
         auto type_id = unit_lowerer.InternType(member_type, span);
         if (!type_id) return std::unexpected(std::move(type_id.error()));

@@ -138,6 +138,12 @@ struct CompoundExpansion {
 auto CompoundExpansionOf(const slang::ast::Expression& slang_expanded_rhs)
     -> CompoundExpansion;
 
+// Whether `expr` is `$` standing for no value: the literal, or a parameter
+// holding it (LRM 6.20.2.1). The front end gives a name of such a parameter the
+// type of `$`, and a member reached through a class handle the type the
+// parameter was declared with.
+auto IsUnbounded(const slang::ast::Expression& expr) -> bool;
+
 // Whether `type` is numbered by a range: a packed or a fixed-size unpacked
 // array (LRM 7.4.1).
 auto IsFixedRangeArray(const slang::ast::Type& type) -> bool;

@@ -24,6 +24,9 @@
 // - `vpiInternalScope` from a module answers every scope directly inside it:
 //   the instances and generate scopes among them, each element of an array
 //   or a loop counted on its own, and no array itself.
+// - A parameter holding `$` answers as its constant type the one a `$` in a
+//   range has (LRM 37.59 detail 4), and has no value, so a read of it fails
+//   (LRM 6.20.2.1).
 // - A relation whose objects Lyra does not yet reach, and a property no scope
 //   has, answer nothing and say so through `vpi_chk_error` (LRM 38.2).
 package P;
@@ -41,6 +44,9 @@ endmodule
 module Top;
   import "DPI-C" context function int ask();
   import "DPI-C" walk_plus = function int \walk+ ();
+
+  parameter int OPEN = $;
+  parameter UNTYPED_OPEN = $;
 
   Leaf one ();
   Outer outer ();

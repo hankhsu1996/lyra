@@ -42,6 +42,7 @@ using slang::parsing::KnownSystemName;
 enum class QueryKind : std::uint8_t {
   kBits,
   kTypename,
+  kIsUnbounded,
   kDimensions,
   kUnpackedDimensions,
   kLeft,
@@ -58,6 +59,8 @@ auto ClassifyQuery(KnownSystemName name) -> std::optional<QueryKind> {
       return QueryKind::kBits;
     case KnownSystemName::Typename:
       return QueryKind::kTypename;
+    case KnownSystemName::IsUnbounded:
+      return QueryKind::kIsUnbounded;
     case KnownSystemName::Dimensions:
       return QueryKind::kDimensions;
     case KnownSystemName::UnpackedDimensions:
@@ -266,6 +269,7 @@ auto AnswerTheTypeFixes(QueryKind query, const slang::ast::Type& dimension)
       return std::nullopt;
     case QueryKind::kBits:
     case QueryKind::kTypename:
+    case QueryKind::kIsUnbounded:
     case QueryKind::kDimensions:
     case QueryKind::kUnpackedDimensions:
       break;
@@ -283,6 +287,7 @@ auto OperandIsRead(QueryKind query, const slang::ast::Type& operand) -> bool {
     case QueryKind::kBits:
       return !operand.isFixedSize();
     case QueryKind::kTypename:
+    case QueryKind::kIsUnbounded:
     case QueryKind::kDimensions:
     case QueryKind::kUnpackedDimensions:
       return false;
@@ -452,6 +457,18 @@ auto LowerTypenameQuery(
       span);
 }
 
+// LRM 20.6.3: whether the parameter named holds `$`. A name of one that does is
+// of the type of `$`, whatever type the parameter was declared with.
+auto LowerIsUnboundedQuery(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const slang::ast::CallExpression& call, source::Span span)
+    -> diag::Result<hir::Expr> {
+  const bool is_unbounded = call.arguments()[0]->type->isUnbounded();
+  return MakeQueryConstant(
+      unit_lowerer, frame, call,
+      slang::ConstantValue{slang::SVInt(1, is_unbounded ? 1 : 0, false)}, span);
+}
+
 auto LowerDimensionCountQuery(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call, bool unpacked_only,
@@ -499,6 +516,7 @@ auto AnswersAnIndex(QueryKind query) -> bool {
     case QueryKind::kSize:
     case QueryKind::kBits:
     case QueryKind::kTypename:
+    case QueryKind::kIsUnbounded:
     case QueryKind::kDimensions:
     case QueryKind::kUnpackedDimensions:
       return false;
@@ -643,6 +661,8 @@ auto LowerQueryExpr(
         return LowerBitsQuery(lowerer, frame, call, span);
       case QueryKind::kTypename:
         return LowerTypenameQuery(unit_lowerer, frame, call, span);
+      case QueryKind::kIsUnbounded:
+        return LowerIsUnboundedQuery(unit_lowerer, frame, call, span);
       case QueryKind::kDimensions:
         return LowerDimensionCountQuery(unit_lowerer, frame, call, false, span);
       case QueryKind::kUnpackedDimensions:

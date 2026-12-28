@@ -9,7 +9,8 @@
 // a range it declares, none where it declares none (detail 5). A type
 // parameter's typespec is the type it has at the end of elaboration, and its
 // expression the type its declaration defaults to (details 2, 3). A
-// parameter is a constant, so a write to it fails and leaves it as it was.
+// parameter is a constant, so a write to it fails and leaves it as it was. One
+// holding `$` (LRM 6.20.2.1) is an object as any other is.
 package P;
   parameter int WIDTH = 24;
   localparam string NAME = "pkg";
@@ -46,6 +47,8 @@ module Top;
   parameter signed SIGNED_ONLY = -2;
   parameter [3:0] NIBBLE = 9;
   parameter logic signed [15:8] SHIFTED = -8'sd3;
+  parameter int OPEN = $;
+  parameter UNTYPED_OPEN = $;
   localparam int DEPTH = 4;
   specparam SP = 3;
 

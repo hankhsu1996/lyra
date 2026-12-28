@@ -38,6 +38,7 @@
 #include "lyra/hir/subroutine_prototype.hpp"
 #include "lyra/lowering/ast_to_hir/coverage_items.hpp"
 #include "lyra/lowering/ast_to_hir/coverage_library.hpp"
+#include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/fixed_name.hpp"
 #include "lyra/lowering/ast_to_hir/integral_constant.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
@@ -534,9 +535,7 @@ class DeclBuilder {
   auto Matches(const slang::ast::Expression* matches)
       -> diag::Result<hir::MatchesRequired> {
     if (matches == nullptr) return hir::MatchesRequired{hir::OneMatch{}};
-    if (matches->kind == slang::ast::ExpressionKind::UnboundedLiteral) {
-      return hir::MatchesRequired{hir::EveryMatch{}};
-    }
+    if (IsUnbounded(*matches)) return hir::MatchesRequired{hir::EveryMatch{}};
     auto lowered = AddLowered(*matches);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
     return hir::MatchesRequired{*lowered};

@@ -100,13 +100,15 @@ struct DeclaredParameter {
 // constant every object of one body holds alike, given as the value itself in
 // the reader's terms (LRM 38.15) -- a run of bits written as binary digits from
 // the most significant, without the 0 digits leading them, a real, or a text --
-// or none where no format the reader asks for carries it, as for an unpacked
-// aggregate, or where no constant is yet formed of its type.
+// or `$`, which represents no value (LRM 6.20.2.1), or none where no format the
+// reader asks for carries it, as for an unpacked aggregate, or where no
+// constant is yet formed of its type.
 enum class DataObjectValue : std::uint8_t {
   kStored,
   kBits,
   kReal,
   kText,
+  kUnbounded,
   kNone,
 };
 

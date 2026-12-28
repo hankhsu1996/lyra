@@ -423,6 +423,9 @@ auto DataObjectRecordConstant(
             fixed_text = Name(text.text);
             return support::DataObjectValue::kText;
           },
+          [](const mir::UnboundedValue&) {
+            return support::DataObjectValue::kUnbounded;
+          },
           [](const mir::NoValue&) { return support::DataObjectValue::kNone; }},
       object.value);
   record.Set(

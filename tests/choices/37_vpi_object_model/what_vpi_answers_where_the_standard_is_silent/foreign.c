@@ -121,6 +121,24 @@ static void Escaped(int* d, vpiHandle top) {
   }
 }
 
+/* A parameter holding `$` answers the constant type of `$` and no value. */
+static void Unbounded(int* d) {
+  const char* names[] = {"Top.OPEN", "Top.UNTYPED_OPEN"};
+  for (size_t i = 0; i < sizeof names / sizeof names[0]; ++i) {
+    vpiHandle h = vpi_handle_by_name((PLI_BYTE8*)names[i], NULL);
+    if (h == NULL) {
+      Differ(d, "a parameter holding $ is not reached");
+      continue;
+    }
+    ExpectInt(
+        d, vpi_get(vpiConstType, h), vpiUnboundedConst,
+        "the constant type of a parameter holding $");
+    s_vpi_value value = {.format = vpiIntVal};
+    vpi_get_value(h, &value);
+    ExpectError(d, "reading a parameter holding $");
+  }
+}
+
 int ask(void) {
   int d = 0;
   vpiHandle top = vpi_handle_by_name((PLI_BYTE8*)"Top", NULL);
@@ -131,6 +149,7 @@ int ask(void) {
   Unnamed(&d, top);
   Internal(&d, top);
   Escaped(&d, top);
+  Unbounded(&d);
 
   ExpectInt(
       &d, vpi_get(vpiDefDelayMode, top), vpiDelayModeNone, "Top's delay mode");

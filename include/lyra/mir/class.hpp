@@ -65,8 +65,9 @@ using StorageLocation = std::variant<ClassFieldTarget, StaticVariableId>;
 // the value itself in the reader's terms (LRM 38.15) -- the binary digits of
 // an integral value from the most significant, without the 0 digits leading
 // them, which a reader puts back up to the value's width, a real, or a text --
-// or none where no format carries it, as for an unpacked aggregate, or where
-// no constant is yet formed of its type.
+// or `$`, which represents no value (LRM 6.20.2.1), or none where no format
+// carries it, as for an unpacked aggregate, or where no constant is yet formed
+// of its type.
 struct StoredValue {
   StorageLocation location;
   DataObjectOperations operations;
@@ -94,11 +95,15 @@ struct FixedText {
 
   auto operator==(const FixedText&) const -> bool = default;
 };
+struct UnboundedValue {
+  auto operator==(const UnboundedValue&) const -> bool = default;
+};
 struct NoValue {
   auto operator==(const NoValue&) const -> bool = default;
 };
 using DescribedValue = std::variant<
-    StoredValue, StoredConstant, FixedBits, FixedReal, FixedText, NoValue>;
+    StoredValue, StoredConstant, FixedBits, FixedReal, FixedText,
+    UnboundedValue, NoValue>;
 
 // One data object a scope describes (LRM 21.7.1.2, 37.28): what its
 // declaration states -- the identifier it is declared under, the net type it
