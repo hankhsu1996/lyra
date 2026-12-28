@@ -26,7 +26,6 @@
 #include <gtest/gtest.h>
 #include <map>
 #include <optional>
-#include <regex>
 #include <set>
 #include <string>
 #include <string_view>
@@ -41,10 +40,10 @@
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/lowering.hpp"
 #include "lyra/hir/scope_construction.hpp"
+#include "lyra/mir/canonical_type_name.hpp"
 #include "lyra/mir/class.hpp"
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/compilation_unit.hpp"
-#include "lyra/mir/dump.hpp"
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/source/source_manager.hpp"
 #include "lyra/support/def_path.hpp"
@@ -1668,29 +1667,6 @@ auto ClassText(const lyra::mir::CompilationUnit& unit, lyra::mir::ClassId id)
   return path == nullptr ? "unnamed" : lyra::support::DisplayOf(*path);
 }
 
-// The type `type` of `unit` as what it is, a class it names by the class's
-// identity, so two bodies numbering their types and classes apart agree on it.
-auto TypeText(const lyra::mir::CompilationUnit& unit, lyra::mir::TypeId type)
-    -> std::string {
-  static const std::regex kNamed{R"((Type|Class)\[#?(\d+)\])"};
-  // The dump leads with the type's own id, which is this body's numbering.
-  const std::string listed = lyra::mir::DumpType(unit, type);
-  const std::string dumped = listed.substr(listed.find(' ') + 1);
-  std::string text;
-  std::size_t at = 0;
-  for (auto it = std::sregex_iterator(dumped.begin(), dumped.end(), kNamed);
-       it != std::sregex_iterator(); ++it) {
-    const std::smatch& named = *it;
-    text += dumped.substr(at, static_cast<std::size_t>(named.position()) - at);
-    const auto value = static_cast<std::uint32_t>(std::stoul(named[2].str()));
-    text += named[1].str() == "Type"
-                ? TypeText(unit, lyra::mir::TypeId{.value = value})
-                : ClassText(unit, lyra::mir::ClassId{value});
-    at = static_cast<std::size_t>(named.position() + named.length());
-  }
-  return text + dumped.substr(at);
-}
-
 // Where `callable`, which a class declares, stands among that class's
 // callables, as text.
 auto ClassOrdinalText(
@@ -1709,11 +1685,13 @@ auto CallableText(
     -> std::string {
   std::string text = "(";
   for (const lyra::mir::LocalId param : decl.code.params) {
-    text += TypeText(unit, decl.code.locals.Get(param).type) + ",";
+    text +=
+        lyra::mir::CanonicalTypeName(unit, decl.code.locals.Get(param).type) +
+        ",";
   }
   text += std::format(
       ") receiver={} -> {}", decl.code.TakesReceiver(),
-      TypeText(unit, decl.code.result_type));
+      lyra::mir::CanonicalTypeName(unit, decl.code.result_type));
   if (const std::optional<lyra::mir::VirtualDispatchRole>& role =
           lyra::mir::VirtualDispatchOf(decl)) {
     text += std::visit(
@@ -1754,7 +1732,7 @@ auto ClassesBodiesShare(const lyra::mir::CompilationUnit& unit)
       text += "extends " + ClassText(unit, *base) + "\n";
     }
     for (const lyra::mir::FieldDecl& field : cls.fields) {
-      text += "field " + TypeText(unit, field.type) + "\n";
+      text += "field " + lyra::mir::CanonicalTypeName(unit, field.type) + "\n";
     }
     for (const lyra::mir::NamedField& named : cls.named_fields) {
       text += std::format("named field {} {}\n", named.name, named.slot.value);
