@@ -2,7 +2,8 @@
 // `disable` ends it (LRM 38.36.1, 9.6.2), once for each disable: one naming
 // it, and one naming a block or a task it is running inside, which ends it
 // too -- a block nested in the one named, and a task down the chain of task
-// enables from the one named. A disable of a block nothing is running inside
+// enables from the one named. A function disabling a block of its own from
+// inside it is one as well. A disable of a block nothing is running inside
 // ends nothing, and calls nothing back -- a block a disable just ended among
 // them, though what ran in it has not left yet, and one whose own execution
 // was over, though a thread started in it is ended by the disable of a block
@@ -35,6 +36,16 @@ module Top;
 
   function int twice(int n);
     return 2 * n;
+  endfunction
+
+  function int leaves(bit now);
+    begin : left
+      begin : nested
+        if (now) disable left;
+      end
+      return 0;
+    end
+    return 1;
   endfunction
 
   initial begin : work
@@ -94,6 +105,8 @@ module Top;
       disable twice_disabled;
     end
     #2 disable around;
+    #2 if (leaves(1) !== 1) $fatal(1, "a function did not leave its block");
+    #2 if (leaves(0) !== 0) $fatal(1, "a function left a block it was in");
     #10;
     if (left_work !== 0) $fatal(1, "the disabled block went on");
     expect_one("Top.work", 5);
@@ -106,6 +119,8 @@ module Top;
     expect_one("Top.twice_disabled", 17);
     expect_one("Top.around", 19);
     expect_one("Top.around.over.in_thread", 19);
+    expect_one("Top.leaves.left", 21);
+    expect_one("Top.leaves.left.nested", 21);
     if (calls_of("Top.around.over") !== 0)
       $fatal(1, "a disable around a block already left called it back");
     if (calls_of("Top.removed, removed") !== 0)

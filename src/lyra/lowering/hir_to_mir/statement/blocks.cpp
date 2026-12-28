@@ -3,37 +3,29 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <optional>
 #include <span>
 #include <utility>
 #include <variant>
 #include <vector>
 
-#include "lyra/base/internal_error.hpp"
-#include "lyra/base/overloaded.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
-#include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/predicate.hpp"
+#include "lyra/lowering/hir_to_mir/declared_scope.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
-#include "lyra/lowering/hir_to_mir/self_ref.hpp"
-#include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
+#include "lyra/lowering/hir_to_mir/statement/disable.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
-#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
-#include "lyra/support/builtin_fn.hpp"
-#include "lyra/support/library_decl.hpp"
+#include "lyra/support/mutability.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -100,138 +92,6 @@ void OpenActivationScope(
   }
 }
 
-namespace {
-
-auto CancellationTargetType(mir::CompilationUnit& unit) -> mir::TypeId {
-  return mir::LibraryTypeOf(
-      unit.types, support::LibraryDecl::kCancellationTarget);
-}
-
-}  // namespace
-
-auto CancellationTarget(
-    ProcessLowerer& process, const WalkFrame& frame,
-    const StaticStorageHome& target) -> mir::ExprId {
-  mir::CompilationUnit& unit = process.Owner().Unit();
-  mir::Builder block = frame.Builder();
-  const mir::TypeId target_type = CancellationTargetType(unit);
-  return block.Add(
-      BuildStaticStorageAddress(unit, block, frame, target, target_type));
-}
-
-auto NamedTarget(
-    ProcessLowerer& process, const WalkFrame& frame,
-    const hir::DisableTarget& target) -> mir::ExprId {
-  return std::visit(
-      Overloaded{
-          [&](const hir::DirectDisableTarget& t) {
-            const std::optional<StaticStorageHome>& home =
-                process.Scopes().Get(t.scope).disable_target;
-            if (!home.has_value()) {
-              throw InternalError(
-                  "NamedTarget: the named scope owns no disable target, so "
-                  "the source named it nothing and no name could have reached "
-                  "it -- please report this as a bug");
-            }
-            return CancellationTarget(process, frame, *home);
-          },
-          [&](const hir::RoutedDisableTarget& t) {
-            return frame.Builder().AsValue(
-                process.Owner().Unit().types,
-                process.EnclosingScopeLowerer().RouteEnd(frame, t.target.id));
-          }},
-      target);
-}
-
-namespace {
-
-// Appends one end of a target's extent -- entering it or leaving it -- as a
-// statement of `frame`'s block.
-void EmitTargetBracket(
-    ProcessLowerer& process, const WalkFrame& frame,
-    const StaticStorageHome& target, support::BuiltinFn bracket) {
-  AppendRuntimeEffectStmt(
-      process.Owner(), frame.Builder(), bracket,
-      {CancellationTarget(process, frame, target)});
-}
-
-// The target's extent around `body`: its entry first, so an execution inside it
-// -- including one suspended in a callable the body invoked -- is known to be
-// inside the target, and a cleanup withdrawing that however control gets out.
-auto BuildExtent(
-    ProcessLowerer& process, const WalkFrame& frame, mir::Block&& body,
-    const StaticStorageHome& target) -> mir::Block {
-  mir::Block extent;
-  mir::Builder extent_builder(extent, frame.span);
-  EmitTargetBracket(
-      process, frame.WithBlock(&extent), target,
-      support::BuiltinFn::kEnterTarget);
-  mir::Block cleanup;
-  EmitTargetBracket(
-      process, frame.WithBlock(&cleanup), target,
-      support::BuiltinFn::kLeaveTarget);
-  extent_builder.AppendFinally(std::move(body), std::move(cleanup));
-  return extent;
-}
-
-// The region around `extent`, which lands an effect where the `disable` it
-// carries lands here and raises it again otherwise.
-auto BuildRegion(
-    ProcessLowerer& process, const WalkFrame& frame, mir::Block&& extent,
-    const StaticStorageHome& target) -> mir::TryStmt {
-  UnitLowerer& unit_lowerer = process.Owner();
-  mir::CompilationUnit& unit = unit_lowerer.Unit();
-  mir::Builder block = frame.Builder();
-
-  const mir::TypeId effect_type =
-      mir::LibraryTypeOf(unit.types, support::LibraryDecl::kControlEffect);
-  const std::uint32_t site = unit_lowerer.NextSynthesizedSite();
-  const BindingOriginId origin =
-      SynthesizedOrigin{.owner_site = site, .ordinal = 0};
-  const mir::LocalId caught = frame.bindings->Declare(origin, effect_type);
-
-  // The handler is a scope of its own, so its test and its raise are lowered
-  // through a frame whose current block is that scope.
-  mir::Block handler;
-  mir::Builder handler_builder = block.Into(handler);
-  const WalkFrame handler_frame = frame.WithBlock(&handler);
-  const mir::ExprId caught_ref = handler_builder.ReadLocal(caught, effect_type);
-  const mir::ExprId reached =
-      CancellationTarget(process, handler_frame, target);
-  const mir::ExprId lands = handler_builder.Add(
-      mir::MakeRuntimeCall(
-          unit, handler_builder,
-          mir::Direct{.target = support::BuiltinFn::kRegionLandsEffect},
-          {caught_ref, reached}, unit.builtins.bit1));
-  const mir::ExprId declined = BuildLogicalNot(unit, handler_builder, lands);
-
-  mir::Block decline;
-  mir::Builder decline_builder(decline, frame.span);
-  const mir::ExprId raised = decline_builder.ReadLocal(caught, effect_type);
-  decline_builder.AppendStmt(mir::RaiseStmt{.effect = raised});
-  handler_builder.AppendStmt(
-      mir::IfStmt{
-          .condition = ReduceToCondition(unit, handler_builder, declined),
-          .then_scope = handler_builder.AddScope(std::move(decline)),
-          .else_scope = std::nullopt});
-
-  const mir::BlockId extent_id = block.AddScope(std::move(extent));
-  return mir::TryStmt{
-      .body = extent_id,
-      .caught = caught,
-      .handler = block.AddScope(std::move(handler))};
-}
-
-}  // namespace
-
-auto BuildTargetExtent(
-    ProcessLowerer& process, const WalkFrame& frame, mir::Block&& body,
-    const StaticStorageHome& target) -> mir::StmtData {
-  return BuildRegion(
-      process, frame, BuildExtent(process, frame, std::move(body), target),
-      target);
-}
-
 auto LowerEmptyStmt() -> diag::Result<mir::Stmt> {
   return mir::Stmt{.data = mir::EmptyStmt{}};
 }
@@ -239,74 +99,38 @@ auto LowerEmptyStmt() -> diag::Result<mir::Stmt> {
 auto LowerBlockStmt(
     ProcessLowerer& process, WalkFrame frame, const hir::BlockStmt& b)
     -> diag::Result<mir::Stmt> {
-  mir::Block child_block;
-  mir::Builder child_block_builder(child_block, frame.span);
-  // A block the source named is part of the name everything inside it reports
-  // (LRM 21.2.1.5).
-  const WalkFrame child_frame =
-      frame.WithBlock(&child_block)
-          .WithScopeName(process.Scopes().Get(b.scope).name);
-  const hir::ProceduralBody& hir_proc = process.HirBody();
-  OpenActivationScope(
-      process, child_frame, VariablesDeclaredBy(hir_proc, b.statements));
-  // A covergroup sampled where the block begins or ends samples there (LRM
-  // 19.3). Its end is owed on every normal way out -- falling off the end, or
-  // a jump out of the block -- and on none a departure takes.
-  const ScopeBlockEvents& events = process.Scopes().Get(b.scope).block_events;
-  AppendBlockEventTriggers(process, child_frame, events.at_begin);
-  const NormalCleanup end{
-      .emit =
-          [&](const WalkFrame& at) {
-            AppendBlockEventTriggers(process, at, events.at_end);
-          },
-      .outer = frame.normal_cleanups};
-  const WalkFrame inside =
-      events.at_end.empty() ? child_frame : child_frame.WithNormalCleanup(end);
-
-  // A named block (LRM 9.6.2) is a target: an execution anywhere inside it --
-  // including inside a callable it invoked -- leaves the block where it is
-  // disabled, and resumes at the statement after it, wherever the block stands.
-  // A `disable` reaches its target by naming it, so an unnamed block is one
-  // none can reach and it needs no extent -- which is what owning no target
-  // says.
-  const std::optional<StaticStorageHome>& disable_target =
-      process.Scopes().Get(b.scope).disable_target;
-
-  for (const hir::StmtId child_hir_id : b.statements) {
-    auto child_or = process.LowerStmt(hir_proc.stmts.Get(child_hir_id), inside);
-    if (!child_or) return std::unexpected(std::move(child_or.error()));
-    child_block_builder.AppendStmt(*std::move(child_or));
-  }
-  end.emit(child_frame);
-  // The extent is built where the block sits, not inside its body: a handler
-  // it binds runs once the body has already been left.
-  if (disable_target.has_value()) {
-    return mir::Stmt{
-        .data = BuildTargetExtent(
-            process, frame, std::move(child_block), *disable_target)};
-  }
-  const mir::BlockId scope_id =
-      frame.Builder().AddScope(std::move(child_block));
-  return mir::Stmt{.data = mir::BlockStmt{.scope = scope_id}};
-}
-
-auto LowerDisableStmt(
-    ProcessLowerer& process, WalkFrame frame, const hir::DisableStmt& d)
-    -> diag::Result<mir::Stmt> {
-  UnitLowerer& unit_lowerer = process.Owner();
-  mir::CompilationUnit& unit = unit_lowerer.Unit();
-  mir::Builder block = frame.Builder();
-
-  const mir::ExprId member = NamedTarget(process, frame, d.target);
-  // One call carries the whole statement (LRM 9.6.2): it invalidates the
-  // target, wakes or ends what is inside it, and -- when the disabling
-  // execution is itself inside the target -- leaves from here, which is what a
-  // self-disable means.
-  const mir::ExprId disable = block.Add(
-      mir::MakeRuntimeCall(
-          unit, block, mir::Direct{.target = support::BuiltinFn::kDisable},
-          {member}, unit.builtins.void_type));
-  return mir::Stmt{.data = mir::ExprStmt{.expr = disable}};
+  return BuildScope(
+      process, frame, b.scope,
+      [&](const WalkFrame& scope_frame) -> diag::Result<void> {
+        const DeclaredScope& scope = process.Scopes().Get(b.scope);
+        // A block the source named is part of the name everything inside it
+        // reports (LRM 21.2.1.5).
+        const WalkFrame block_frame = scope_frame.WithScopeName(scope.name);
+        const hir::ProceduralBody& hir_proc = process.HirBody();
+        OpenActivationScope(
+            process, block_frame, VariablesDeclaredBy(hir_proc, b.statements));
+        // A covergroup sampled where the block begins or ends samples there
+        // (LRM 19.3). Its end is owed on every normal way out -- falling off
+        // the end, or a jump out of the block -- and on none a departure takes.
+        const ScopeBlockEvents& events = scope.block_events;
+        AppendBlockEventTriggers(process, block_frame, events.at_begin);
+        const NormalCleanup end{
+            .emit =
+                [&](const WalkFrame& at) {
+                  AppendBlockEventTriggers(process, at, events.at_end);
+                },
+            .outer = block_frame.normal_cleanups};
+        const WalkFrame inside = events.at_end.empty()
+                                     ? block_frame
+                                     : block_frame.WithNormalCleanup(end);
+        for (const hir::StmtId child : b.statements) {
+          auto lowered = process.LowerStmt(hir_proc.stmts.Get(child), inside);
+          if (!lowered) return std::unexpected(std::move(lowered.error()));
+          block_frame.Builder().AppendStmt(*std::move(lowered));
+        }
+        end.emit(block_frame);
+        return {};
+      });
 }
 
 auto LowerStmtIntoChildScope(

@@ -51,8 +51,8 @@ Read top to bottom on first pass:
 15. `activation.md` -- the runtime execution instance; completion slot; ownership / continuation /
     cancellation relations
 16. `nonlocal_control_flow.md` -- leaving a scope from anywhere within it; region, raise, cleanup;
-    the language layer under a cancellation library; disable targets and their generations; the
-    foreign-frame boundary
+    the language layer under a cancellation library; disable targets, and where an execution stands;
+    the foreign-frame boundary
 17. `scheduling.md` -- stratified event scheduler, regions, suspension protocol; what a wait watches
     and what a write tells it; how a run ends
 18. `assertions.md` -- sampled values and their clock, concurrent assertions and `expect`, deferred

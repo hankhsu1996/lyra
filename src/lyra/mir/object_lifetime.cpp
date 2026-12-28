@@ -3,6 +3,7 @@
 #include <optional>
 #include <variant>
 
+#include "lyra/base/overloaded.hpp"
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -32,12 +33,19 @@ auto ObjectLifetimeOf(const CompilationUnit& unit, TypeId pointee)
   if (declared.library_class.has_value()) {
     return declared.library_class->lifetime;
   }
-  const auto* elsewhere =
-      std::get_if<support::StorageElsewhere>(&declared.holding);
-  if (elsewhere == nullptr) {
-    return std::nullopt;
-  }
-  return elsewhere->lifetime;
+  using Lifetime = std::optional<support::ObjectLifetime>;
+  return std::visit(
+      Overloaded{
+          [](const support::OwnObject& own) { return own.lifetime; },
+          [](const support::StorageElsewhere& elsewhere) {
+            return elsewhere.lifetime;
+          },
+          [](const support::DomainObject&) -> Lifetime { return std::nullopt; },
+          [](const support::LaidOutByType&) -> Lifetime {
+            return std::nullopt;
+          },
+          [](const support::ForeignData&) -> Lifetime { return std::nullopt; }},
+      declared.holding);
 }
 
 }  // namespace

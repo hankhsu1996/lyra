@@ -1518,15 +1518,27 @@ enum class BuiltinFn : std::uint16_t {
   // itself: it invalidates the named target, wakes the executions blocked
   // inside it so each resumes past it, ends the activities enabled within it,
   // and leaves the disabling execution when that execution is inside the target
-  // too. `kEnterTarget` and `kLeaveTarget` bracket the target's extent,
-  // recording on the running process which targets its execution is inside and
-  // the generation each held on entry. A region of a target asks
-  // `kRegionLandsEffect` whether the effect in hand lands there, and raises it
-  // again where it does not.
+  // too. `kDisableEnclosing` is the statement where it is written inside its
+  // target, in code the same activation runs: it returns where that execution
+  // leaves the target and none further out, for the code around it to jump past
+  // the target, and leaves as the other does otherwise. `kDisableInCall` is
+  // that one in a function call, which ends the target for the call it is
+  // written in and not for the calls around it of a recursive function. A
+  // region of a target asks `kRegionLandsEffect` whether the effect in hand
+  // lands there, once its activation stands outside the target again, and
+  // raises it again where it does not.
+  //
+  // What a `disable` finds an execution by is told once and never on entering a
+  // target: `kCancellationTargetPlace` tells a target the body it is written in
+  // and the target around it there, and `kCancellableActivationEnroll` tells an
+  // activation the body it is of and the variable saying where in it the
+  // activation stands.
   kDisable,
-  kEnterTarget,
-  kLeaveTarget,
+  kDisableEnclosing,
+  kDisableInCall,
   kRegionLandsEffect,
+  kCancellationTargetPlace,
+  kCancellableActivationEnroll,
   // What a region binds as the effect it caught, asked of whatever unwound into
   // it: an effect is itself, a run-time error is the departure it becomes, and
   // anything that is not the design's passes on from inside the question. No
@@ -2048,6 +2060,7 @@ enum class BuiltinFn : std::uint16_t {
   kIntegralFormatArgMake,
   kDpiOpenArrayMake,
   kSourceLocationScopeMake,
+  kCancellableCallMake,
   // LRM 11.4.12.2 concatenation of strings: every part the source lists, one
   // list of strings, joined in order into one string sized once.
   kConcatStrings,

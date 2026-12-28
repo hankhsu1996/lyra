@@ -1178,42 +1178,54 @@ auto lyra_rt_event_occurrences(const void* event, void* evaluation)
     -> std::int64_t;
 auto lyra_rt_event_reports_to(const void* event) -> void*;
 
-// LRM 9.6.2 `disable`. A target crosses as its address, and a control effect as
-// the target it names, since that is all one carries.
+// LRM 9.6.2 `disable`. A target, a body and an activation each cross as an
+// address, and a control effect as the activation it names, since that is all
+// one carries.
 //
-// The brackets record on the running process which targets its execution is
-// inside and the generation each held on entry; `lyra_rt_disable` advances the
-// named target's generation, wakes the executions blocked inside it so each
-// resumes past it, and ends the activities enabled within it. Where a body
-// regains control it asks for the departure it owes, if any -- its own
-// termination, which names no target and so no region may land, and otherwise
-// the outermost target it is inside that was disabled -- because a simulated
-// process cannot be made to run code partway through a statement. A region
-// asks whether the departure it caught lands there. Both are answered from the
-// generations and the termination, so nothing is stored and nothing has to be
-// cleared.
-void lyra_rt_enter_target(void* runtime, void* target);
-void lyra_rt_leave_target(void* runtime, void* target) noexcept;
+// A target is told where it is written as its owner is brought up, and an
+// activation which body it is of and where the variable is that says what it
+// stands inside: a static process's then too, a call's as the call begins,
+// which its end undoes. That variable is the generated code's to assign, so
+// entering and leaving a target calls nothing here. `lyra_rt_disable` marks
+// each activation standing inside the target to leave it, wakes the blocked
+// ones, and ends the activities enabled within it. Where a body regains control
+// it asks for the departure it owes, if any -- its own termination, which no
+// region may land, and otherwise the outermost activation with a target to
+// leave -- because a simulated process cannot be made to run code partway
+// through a statement. A region, once its activation stands outside the target
+// again, asks whether the departure it caught lands there. The disabling forms
+// for a statement written inside its target return where the execution leaves
+// that target and no other, and the generated code jumps out of it; the one for
+// a function call ends the target for that call alone.
+void lyra_rt_cancellation_target_place(
+    void* target, void* body, void* outer) noexcept;
+void lyra_rt_cancellable_activation_enroll(
+    void* activation, void* body, void* position) noexcept;
+auto lyra_rt_cancellable_call_make(void* body, void* position, void* out)
+    -> void*;
 void lyra_rt_disable(void* runtime, void* target);
+void lyra_rt_disable_enclosing(void* runtime, void* target, void* activation);
+void lyra_rt_disable_in_call(void* runtime, void* target, void* activation);
 auto lyra_rt_region_lands_effect(
-    void* runtime, void* effect, void* target, void* out) noexcept -> void*;
+    void* runtime, void* effect, void* activation, void* target, void* out)
+    -> void*;
 void lyra_rt_take_departure_if_due(void* runtime);
 
 // A departure a handler took, in the steps only the runtime can take. The
 // handler has begun handling whatever the platform carried, and receiving
 // turns it into the departure it carries -- a run-time error is settled there
-// and becomes the departure no region may claim -- and answers the target that
-// departure names, which is what the handler tests; anything else is carried
-// on from inside the receive, unchanged. Declining raises the departure the
-// handler holds again, outward. Settling hands it to the promise of the
-// suspendable body it leaves, held at `activation`, which is how such a body is
-// left by one: it then completes as it would by returning, and whoever owns it
-// carries the departure on. Where handling begins and ends is the generated
-// code's, which spells it as clang does, so these name no raised type and leave
-// the extent of a handler to the code that knows it.
+// and becomes the departure no region may claim -- and answers the activation
+// that departure names, which is what the handler tests; anything else is
+// carried on from inside the receive, unchanged. Declining raises the departure
+// the handler holds again, outward. Settling hands it to the `promise` of the
+// suspendable body it leaves, which is how such a body is left by one: it then
+// completes as it would by returning, and whoever owns it carries the departure
+// on. Where handling begins and ends is the generated code's, which spells it
+// as clang does, so these name no raised type and leave the extent of a handler
+// to the code that knows it.
 auto lyra_rt_receive_departure() -> void*;
-[[noreturn]] void lyra_rt_decline_departure(void* target);
-void lyra_rt_settle_departure(void* promise, void* target);
+[[noreturn]] void lyra_rt_decline_departure(void* landing);
+void lyra_rt_settle_departure(void* promise, void* landing);
 
 // Reads the current simulation time, scaled to the time unit of the design
 // element the call sits in (LRM 20.3). That unit is the caller's property
@@ -3228,6 +3240,7 @@ void lyra_rt_property_evaluation_wait_destroy(void* object);
 void lyra_rt_dpi_open_array_destroy(void* object);
 void lyra_rt_memory_words_destroy(void* object);
 void lyra_rt_source_location_scope_destroy(void* object);
+void lyra_rt_cancellable_call_destroy(void* object);
 void lyra_rt_channel_cancellation_destroy(void* object);
 void lyra_rt_shared_pointer_destroy(void* object);
 void lyra_rt_weak_reference_destroy(void* object);
@@ -3304,6 +3317,8 @@ void lyra_rt_unmanagedref_sampled_history_construct(void* storage);
 void lyra_rt_laidout_sampled_history_construct(void* storage);
 void lyra_rt_managedref_sampled_history_construct(void* storage);
 void lyra_rt_cancellation_target_construct(void* storage);
+void lyra_rt_cancellable_body_construct(void* storage);
+void lyra_rt_cancellable_activation_construct(void* storage);
 void lyra_rt_evaluation_table_construct(void* storage);
 void lyra_rt_assertion_control_construct(void* storage);
 void lyra_rt_timer_construct(void* storage);
@@ -3336,6 +3351,8 @@ void lyra_rt_unmanagedref_sampled_history_destroy(void* storage);
 void lyra_rt_laidout_sampled_history_destroy(void* storage);
 void lyra_rt_managedref_sampled_history_destroy(void* storage);
 void lyra_rt_cancellation_target_destroy(void* storage);
+void lyra_rt_cancellable_body_destroy(void* storage);
+void lyra_rt_cancellable_activation_destroy(void* storage);
 void lyra_rt_evaluation_table_destroy(void* storage);
 void lyra_rt_assertion_control_destroy(void* storage);
 void lyra_rt_timer_destroy(void* storage);

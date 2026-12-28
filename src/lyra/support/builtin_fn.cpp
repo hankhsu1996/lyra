@@ -2834,24 +2834,34 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = RuntimeFunction("Disable"),
           .takes_the_runtime_handle = true,
           .takes_the_location = false};
-    case BuiltinFn::kEnterTarget:
+    case BuiltinFn::kDisableEnclosing:
       return {
-          .name = "enter_target",
-          .declaration = RuntimeFunction("EnterCancellationTarget"),
+          .name = "disable_enclosing",
+          .declaration = RuntimeFunction("DisableEnclosing"),
           .takes_the_runtime_handle = true,
           .takes_the_location = false};
-    case BuiltinFn::kLeaveTarget:
+    case BuiltinFn::kDisableInCall:
       return {
-          .name = "leave_target",
-          .declaration = RuntimeFunction("LeaveCancellationTarget"),
+          .name = "disable_in_call",
+          .declaration = RuntimeFunction("DisableInCall"),
           .takes_the_runtime_handle = true,
-          .takes_the_location = false,
-          .can_unwind = false};
+          .takes_the_location = false};
     case BuiltinFn::kRegionLandsEffect:
       return {
           .name = "region_lands_effect",
           .declaration = RuntimeFunction("RegionLandsEffect"),
           .takes_the_runtime_handle = true,
+          .takes_the_location = false};
+    case BuiltinFn::kCancellationTargetPlace:
+      return {
+          .name = "cancellation_target_place",
+          .declaration = Method{"Place"},
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kCancellableActivationEnroll:
+      return {
+          .name = "cancellable_activation_enroll",
+          .declaration = Method{"Enroll"},
           .takes_the_location = false,
           .can_unwind = false};
     case BuiltinFn::kReceiveDeparture:
@@ -4188,6 +4198,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Constructor{},
           .takes_the_location = true,
           .can_unwind = false};
+    case BuiltinFn::kCancellableCallMake:
+      return {
+          .name = "cancellable_call_make",
+          .declaration = Constructor{},
+          .takes_the_location = false};
     case BuiltinFn::kConcatStrings:
       return {
           .name = "concat",

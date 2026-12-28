@@ -206,6 +206,11 @@ class ProcessLowerer {
               [&](const SampledHistoryCell& kept) {
                 kept_histories_.Add(
                     kept.call, kept.kept, binding.home, binding.cell_type);
+              },
+              [&](const CancellableBodyCell&) { cancellable_body_ = binding; },
+              [&](const ProcessPositionCell&) { process_position_ = binding; },
+              [&](const ProcessActivationCell&) {
+                process_activation_ = binding;
               }},
           binding.of);
     }
@@ -482,6 +487,22 @@ class ProcessLowerer {
       const WalkFrame& frame, hir::ControlledAssertionId assertion) const
       -> mir::ExprId;
 
+  // Whether an execution running `stmt`, a statement of this body, can come to
+  // stand inside a named scope that `stmt` holds (LRM 9.6.2).
+  [[nodiscard]] auto EntersNamedScope(hir::StmtId stmt) const -> bool;
+  // The cell a `disable` finds the activations of this body through, of a body
+  // that has a named scope.
+  [[nodiscard]] auto CancellableBody() const -> const StaticCellBinding&;
+  // The cell saying which of its named scopes this body, a static process's
+  // that enters one, stands inside.
+  [[nodiscard]] auto ProcessPosition() const -> const StaticCellBinding&;
+  // The cell holding the activation this body, a static process's, is, where
+  // it enters a named scope.
+  [[nodiscard]] auto ProcessActivation() const
+      -> const std::optional<StaticCellBinding>& {
+    return process_activation_;
+  }
+
   // Where the sampled value functions of this body keep the pieces of their
   // operands (LRM 16.9.3).
   [[nodiscard]] auto Histories() const -> const KeptHistories& {
@@ -643,6 +664,10 @@ class ProcessLowerer {
   std::map<hir::ControlledAssertionId, mir::CallableId> matures_;
   // The cells each sampled value function of the body keeps its pieces in.
   KeptHistories kept_histories_;
+  // What a `disable` of the body's named scopes finds its executions by.
+  std::optional<StaticCellBinding> cancellable_body_;
+  std::optional<StaticCellBinding> process_position_;
+  std::optional<StaticCellBinding> process_activation_;
 
   // The result type of the body being lowered, set before its body walks. It
   // is the call protocol, so every return site reads what its completion

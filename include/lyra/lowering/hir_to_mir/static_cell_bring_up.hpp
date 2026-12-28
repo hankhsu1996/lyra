@@ -12,8 +12,9 @@ namespace lyra::lowering::hir_to_mir {
 
 // Brings up a cell one body keeps past an activation in the phases
 // `StorageBringUp` names: a statement's assertion control, described as it is
-// built and registered for the control tasks to select (LRM 20.11), and what
-// its attempts keep from one tick to the next.
+// built and registered for the control tasks to select (LRM 20.11), what its
+// attempts keep from one tick to the next, and what a `disable` finds the
+// executions standing inside a named block or a task by (LRM 9.6.2).
 void BringUpStaticCell(
     ProcessLowerer& process, const hir::ProceduralBody& body,
     const StorageBringUp& bring_up, const StaticCellBinding& binding);

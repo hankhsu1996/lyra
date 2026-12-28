@@ -111,8 +111,8 @@ void EnterActivation(Activation& leaf);
 void LeaveActivation(Activation& leaf);
 
 // Enters `called` in the thread `caller` runs in, so it reaches the same
-// identity, lineage and disable membership as the body that called it
-// (LRM 9.5).
+// identity and lineage as the body that called it, and a `disable` that
+// reaches that body reaches it (LRM 9.5, 9.6.2).
 void EnterCalledActivation(Activation& called, const Activation& caller);
 
 // The activation was left by a control effect no region claimed, which its

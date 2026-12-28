@@ -61,6 +61,12 @@ void WaitsAt(
   }
 }
 
+[[noreturn]] [[gnu::cold]] [[gnu::noinline]] void HoldsNoStateNow() {
+  throw InternalError(
+      "Reaction::State: what is in force for a reaction is held only while it "
+      "executes -- please report this as a bug");
+}
+
 }  // namespace
 
 ReactionEvaluation::ReactionEvaluation(Runtime& runtime) noexcept
@@ -143,6 +149,10 @@ auto Reaction::AsProcedure() const noexcept -> ProcedureContext {
       .description = definition_->process->description,
       .evaluates_a_clocking_event =
           EvaluatesAClockingEvent(definition_->process->Kind())};
+}
+
+auto Reaction::OwnActivation() const -> CancellableActivation* {
+  return ActivationIn(*definition_->process, scope_);
 }
 
 // Each kind a reference names keeps its tag in the two bits its alignment
@@ -510,10 +520,8 @@ auto Reaction::Evaluation() const -> ReactionEvaluation* {
 
 auto Reaction::State() -> RunningState& {
   ReactionEvaluation* const evaluation = Evaluation();
-  if (evaluation == nullptr) {
-    throw InternalError(
-        "Reaction::State: what is in force for a reaction is held only "
-        "while it executes -- please report this as a bug");
+  if (evaluation == nullptr) [[unlikely]] {
+    HoldsNoStateNow();
   }
   return evaluation->State();
 }
@@ -577,6 +585,9 @@ void Reaction::Land(RuntimeEffects& effects, const Unwound& unwound) {
 void Reaction::ReleaseExecution(RuntimeEffects& effects) {
   Schedulable::Unlink();
   disposition_ = Disposition::kTerminal;
+  if (CancellableActivation* const own = OwnActivation()) {
+    own->execution = nullptr;
+  }
   AsRuntime(effects).Clocked().Forget(*this);
   EndWait();
   // Its process, where made, is released as it ends, and nothing evaluates it

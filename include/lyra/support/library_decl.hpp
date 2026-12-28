@@ -142,6 +142,10 @@ enum class LibraryDecl : std::uint8_t {
   // where the code reporting it was handed none, as an assignment's operator,
   // which takes the two values and nothing more, is not.
   kSourceLocationScope,
+  // For as long as it lives, that what is running is in a call of a body
+  // holding disable targets (LRM 9.6.2), with where the variable is that says
+  // which of them the call stands inside.
+  kCancellableCall,
 
   // The members an enumeration declares, each its whole value at the base
   // type and its name, in declared order, a table the unit states once.
@@ -161,9 +165,14 @@ enum class LibraryDecl : std::uint8_t {
   // naming that scope binds and consumes.
   kControlEffect,
 
-  // LRM 9.6.2 what a scope is named through by `disable`, carrying the
-  // generation an execution captures on entry and `disable` advances.
+  // LRM 9.6.2 what a scope is named through by `disable`, which knows where
+  // the scope is written and carries the generation `disable` advances.
   kCancellationTarget,
+  // The activations of one body holding such scopes, by which a `disable`
+  // finds who stands inside one, and the activation of a static process's
+  // body, which its instance keeps.
+  kCancellableBody,
+  kCancellableActivation,
   // LRM 10.3.3 the one future event a continuous assignment carrying a delay
   // propagates through, armed again whenever its right-hand side changes.
   kTimer,
@@ -387,10 +396,12 @@ struct LaidOutByType {
 };
 // One held by value with nothing to end is copied, moved and written over as
 // its bytes, as C++ copies a trivially copyable object, so it has no entry
-// doing any of those.
+// doing any of those. One lives as `lifetime` says where everything that ever
+// holds one does, and otherwise as long as whatever holds it.
 struct OwnObject {
   std::string_view entries;
   std::optional<ObjectLayout> by_value;
+  std::optional<ObjectLifetime> lifetime = std::nullopt;
 };
 // Storage elsewhere lives as `lifetime` says where the library itself keeps it
 // -- for the whole run, for storage made once for the run -- and otherwise as
@@ -1566,6 +1577,21 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       }();
       return &kSourceLocationScope;
     }
+    // The execution making the call and the body called point at it, so it is
+    // formed where it is held and never moves.
+    case LibraryDecl::kCancellableCall: {
+      static constexpr LibraryDeclData kCancellableCall = [] {
+        LibraryDeclData declaration = kBuiltBy(
+            kPayload(
+                "cancellable call", "cancellable_call", kWordsNeedingEnd(48),
+                "lyra::runtime::CancellableCall",
+                LifetimeCategory::kNotAPointer),
+            LibraryConstructor{.entry = BuiltinFn::kCancellableCallMake});
+        declaration.movability = Movability::kImmovable;
+        return declaration;
+      }();
+      return &kCancellableCall;
+    }
     // A table a unit states as a constant, which outlives every reader, so a
     // member naming one points at it rather than owning a copy.
     case LibraryDecl::kEnumeration: {
@@ -1602,8 +1628,9 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           LifetimeCategory::kPointer);
       return &kWatchedPlace;
     }
-    // A control effect names the target enclosing the code raising it, which
-    // is there until the effect reaches it.
+    // A control effect names the activation it is to land in, which the code
+    // raising it runs in or was called from, so it is there until the effect
+    // reaches it.
     case LibraryDecl::kControlEffect: {
       static constexpr LibraryDeclData kControlEffect = kNamedByAddress(
           "control effect", "lyra::runtime::ControlEffect",
@@ -1611,11 +1638,32 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       return &kControlEffect;
     }
 
+    // A scope's target belongs to what replicates the scope: an instance, a
+    // namespace or a class, each of which lives for the whole run.
     case LibraryDecl::kCancellationTarget: {
-      static constexpr LibraryDeclData kCancellationTarget = kKeptObject(
-          "cancellation target", "cancellation_target",
-          "lyra::runtime::CancellationTarget");
+      static constexpr LibraryDeclData kCancellationTarget = [] {
+        LibraryDeclData declaration = kKeptObject(
+            "cancellation target", "cancellation_target",
+            "lyra::runtime::CancellationTarget");
+        declaration.holding = OwnObject{
+            .entries = "cancellation_target",
+            .by_value = std::nullopt,
+            .lifetime = ObjectLifetime::kStatic};
+        return declaration;
+      }();
       return &kCancellationTarget;
+    }
+    case LibraryDecl::kCancellableBody: {
+      static constexpr LibraryDeclData kCancellableBody = kKeptObject(
+          "cancellable body", "cancellable_body",
+          "lyra::runtime::CancellableBody");
+      return &kCancellableBody;
+    }
+    case LibraryDecl::kCancellableActivation: {
+      static constexpr LibraryDeclData kCancellableActivation = kKeptObject(
+          "cancellable activation", "cancellable_activation",
+          "lyra::runtime::CancellableActivation");
+      return &kCancellableActivation;
     }
     case LibraryDecl::kTimer: {
       static constexpr LibraryDeclData kTimer =

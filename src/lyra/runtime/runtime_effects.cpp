@@ -92,8 +92,7 @@ auto ViolationReportValidity(RuntimeEffects& effects)
 auto AssertionReportValidity(RuntimeEffects& effects)
     -> DeferredReportValidity {
   return DeferredReportValidity{
-      .pass = RunningPass(effects),
-      .targets = effects.Running().targets.ForReport()};
+      .pass = RunningPass(effects), .targets = TargetsForReport(effects)};
 }
 
 // A deferred assertion's action, started once it is due, as an execution of no
@@ -905,7 +904,7 @@ auto RuntimeEffects::Spawn(Coroutine<void> coroutine)
       parent.Context().ForStarted(), std::move(coroutine),
       parent.Generator().Split());
   Activation* const activation = child->Thread().TopActivation();
-  child->RecordStartedInside(parent, Running().targets);
+  child->RecordStartedInside(parent, *RunningExecution());
   parent.Children().Adopt(child);
   Schedule(Now(), child->Context().regions.active, activation);
   return child;
@@ -950,10 +949,10 @@ void RuntimeEffects::StartDetached(
   auto execution = CoroutineProcess::Create(
       context, std::move(coroutine), Running().HandOff());
   Activation* const activation = execution->Thread().TopActivation();
-  // No lineage and no disable membership: the standard makes a process of
-  // neither an update it carries out nor a covergroup's sampling, so nothing
-  // that names processes may find it (LRM 9.6.1, 9.6.3). What keeps it alive
-  // until it ends is therefore the runtime itself.
+  // No lineage and no record of a target it was started inside: the standard
+  // makes a process of neither an update it carries out nor a covergroup's
+  // sampling, so nothing that names processes may find it (LRM 9.6.1, 9.6.3).
+  // What keeps it alive until it ends is therefore the runtime itself.
   rt.AdoptProcess(execution);
   // Reached before the regions have begun -- a static initialization making a
   // covergroup sampled on its event (LRM 19.3) -- it starts with the

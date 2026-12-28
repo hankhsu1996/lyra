@@ -766,6 +766,16 @@ class Runtime final : public RuntimeEffects {
   // The order a pass takes the reactions woken in it in.
   ReactionOrder order_;
   ClockedProcesses clocked_;
+  // What is running: what a randomization call draws from (LRM 18.13,
+  // 18.14), what a DPI-C foreign call reports its scope through (LRM 35.5.3),
+  // and what a stop parks. Atomic, as the current time is, because a run
+  // stopped from outside, or ended by a crash, is asked where it is from a
+  // signal handler, which may read nothing else. Each is stored with release
+  // and read with acquire, so what a handler reads through one was whole before
+  // it was published there, and lives until the one storing it is put back.
+  // Declared before the executions below, since a call in a frame released with
+  // one asks as it ends whether anything runs.
+  std::atomic<Runner*> running_ = nullptr;
   // Every reaction of the run, released after the processes made for them
   // and before the queues above, which one still waiting sits in.
   ReactionTable reactions_;
@@ -776,15 +786,6 @@ class Runtime final : public RuntimeEffects {
   // queues above as the runtime's own are. A map holds each where it was made,
   // which its roots point back at.
   std::map<const Scope*, ProgramThreads> programs_;
-  // What is running: what a randomization call draws from (LRM 18.13,
-  // 18.14), what a DPI-C foreign call reports its scope through (LRM 35.5.3),
-  // and what a stop parks. Atomic, as the current time is, because a run
-  // stopped from outside, or ended by a crash, is asked where it is from a
-  // signal handler, which may read nothing else. Each is stored with release
-  // and read with acquire, so
-  // what a handler reads through one was whole before it was published there,
-  // and lives until the one storing it is put back.
-  std::atomic<Runner*> running_ = nullptr;
   // The innermost evaluation of a reaction going on, none where none is.
   ReactionEvaluation* innermost_evaluation_ = nullptr;
   // What each evaluation of a pass alone holds, one after another for the

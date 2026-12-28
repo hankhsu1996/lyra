@@ -65,8 +65,8 @@ the calls that reach them, name whatever the runtime's own concepts are.
 
 `disable` of a named block or task (LRM 9.6.2) selects its targets by static declaration, in any
 process and regardless of lineage, so it reaches every execution inside the block, including several
-executions of one reentrant task. The library answers it with one value per target and one number on
-it.
+executions of one reentrant task. The library answers it with one value per target and one variable
+per execution of a body holding targets, saying where in the body that execution is.
 
 **A target is one per thing that replicates its block.** It is static state of the declaring scope,
 placed by the rule that places every static ([`lifetime.md`](lifetime.md)): a design element's block
@@ -76,12 +76,19 @@ automatic task "for all concurrent executions of the task". A target the stateme
 scope declares is named by holding it; any other on the design hierarchy is reached by a route, as
 every name that leaves a scope is ([`reference_resolution.md`](reference_resolution.md)).
 
-**Being inside a target is state of the process, and there are two ways to be.** Each target carries
-a generation. An execution _enters_ a target: it captures the generation and joins the list of those
-that entered for as long as it is inside, an entry each time a reentrant task is entered again. The
-entries span a call, because a called task runs inside whatever targets its caller entered. A
-process is _started inside_ a target: it joins the other list as it is made, for every target its
-starter had entered then and every one its starter was itself started inside, because it is an
+**There are two ways to be inside a target.** An execution _stands inside_ one while its code is
+between the scope's beginning and its end, and what says so is the code. Each activation of a body
+that holds targets -- a static process's one execution of its body, a call of a task or a function,
+a branch of a fork or an action where it starts -- has a variable, its _position_, naming the
+innermost target it stands inside. The body assigns the position as it enters a scope and wherever
+it leaves one, as a compiler for Windows links one registration per call that handles structured
+exceptions and then stores the number of the scope the code is in. The scopes around that one are
+those written around it in the same body, which each target states. An activation knows the one that
+called it, and a called body stands inside whatever its callers do. So entering a scope is one store
+however deep it nests, and tells the target nothing.
+
+A process is _started inside_ a target: it joins the target's list as it is made, for every target
+its starter stood inside then and every one its starter was itself started inside, because it is an
 activity enabled within them by where its starter was (LRM 9.6.2) and does not run until its starter
 blocks or ends (LRM 9.3.2), so a `disable` can land while it exists and has run nothing. It stays
 there until it terminates, whatever has become of its starter, and holds one record per target
@@ -89,40 +96,56 @@ however often a thread before it was started there. ([`activation.md`](activatio
 records.)
 
 The two differ in more than what a `disable` does. A target a process was started inside is no scope
-of that process, so a report it has pending is cleared by disabling one it entered and never by
+of that process, so a report it has pending is cleared by disabling one it stood inside and never by
 disabling one of its starter's (LRM 16.4.2, 16.4.4); and a target its starter has since left is
-executed no more, so a `disable` further out ends no execution of that one.
+executed no more, so a `disable` further out ends no execution of that one. A report outlives the
+statement that made it, so it records each target it can be cleared by with that target's
+generation, a count each `disable` advances, and holds only while the two still agree.
 
-**`disable` invalidates and releases; it never inspects.** It bumps the target's generation and
-fires the target's lists, the same act an event trigger performs. One that entered is woken where it
-is blocked; one running or runnable is passed over and reaches the gate on its own; a suspended one
-takes the gate when it is resumed (LRM 9.7). A process started inside has nothing past the target to
+**`disable` has everything inside the target leave it.** Finding who stands inside is its work: a
+target states the body its scope is written in, a body lists its activations, and the `disable`
+reads the position of each. So it costs what that one body has in force, and nothing that enters a
+scope pays for it. Each it finds inside records the outermost target it is to leave, and is woken
+where it is blocked; one running or runnable reaches the gate on its own, and a suspended one takes
+the gate when it is resumed (LRM 9.7). A process started inside has nothing past the target to
 regain control for and runs nothing of the design on its way out, so the `disable` ends it there and
 then, as `kill` ends one process (LRM 9.7), and it reads KILLED once the statement completes. What
 it started is in the same list, so nothing walks its lineage.
 
 **The gate is the question of invariant 5, asked by the runtime where control is regained.** An
-execution must leave when a target it is inside has been disabled since it entered -- its captured
-generation is not the target's current one -- when its process has been terminated and it has yet to
-unwind for that, or when it ended the run; the three are asked together, and are kept on the running
-execution rather than on a process, because code on no thread ends the run too. A departure for a
-disabled target names the outermost one it is inside that was invalidated, since leaving that leaves
-everything nested in it; the other two name no target, which makes them departures no region may
-claim.
+execution must leave when an activation it is in has a target to leave, when its process has been
+terminated and it has yet to unwind for that, or when it ended the run; the three are asked
+together, and are kept on the running execution rather than on a process, because code on no thread
+is disabled and ends the run too. A departure for a disabled target names the outermost activation
+that has one to leave, since leaving that leaves everything called in it; the other two name none,
+which makes them departures no region may claim.
 
-**Where it lands.** The departure stops at the region that names the same target and leaves the
-execution owing nothing more -- not one inside an earlier activation of the same reentrant task,
-which the `disable` also reaches, and not one inside an execution whose termination is due -- as a
-Trio cancel scope steps aside while an enclosing scope's cancellation is still in force. Every
-target is such a region wherever its block stands, since LRM 9.6.2 gives one rule, "Execution shall
-resume at the statement following the block": a named block continues after the block, a task named
-by the `disable` completes normally so its enabling statement resumes, and a process whose own
-statement is the target resumes past it with nothing left -- an `initial` procedure runs out and
-reads FINISHED, an `always` procedure goes round again, a `final` procedure returns to the next. The
-9.6.3 sentence that a disable "terminates a process when applied to the named block or statement
-being executed by the process" stands where the clause contrasts which processes `disable` and
-`disable fork` select, and is read as that selection, since read as a rule for status it would
-contradict 9.6.2's resumption wherever something follows the block.
+**A `disable` written inside the scope it names is a jump.** It leaves the scope its own activation
+stands in, so once the runtime has had everything else leave and finds nothing further out owed, the
+code goes on past the scope without a departure. It runs no end the scope owes a covergroup, since a
+`disable` triggers none (LRM 19.3).
+
+**Written so in a function, it ends the scope for that call alone.** A function never waits, so the
+only others standing inside the scope then are the calls of the same function around this one, and
+LRM 9.6.2 leaves undefined what a disable does to a block that called the function. A call of a
+function comes to one value, whether it is evaluated as a constant or while the design runs (LRM
+13.4.3), and the front end evaluates a constant one with the `disable` leaving the block of the call
+it is written in, as a labeled `break` does in Rust and in Java. What was started inside the scope
+ends and the reports made inside it are cleared as for any `disable`.
+
+**Where it lands.** The departure stops at the region of the target the activation it names is to
+leave, and leaves the execution owing nothing more -- not one inside an earlier activation of the
+same reentrant task, which the `disable` also reaches, and not one inside an execution whose
+termination is due -- as a Trio cancel scope steps aside while an enclosing scope's cancellation is
+still in force. Every target is such a region wherever its block stands, since LRM 9.6.2 gives one
+rule, "Execution shall resume at the statement following the block": a named block continues after
+the block, a task named by the `disable` completes normally so its enabling statement resumes, and a
+process whose own statement is the target resumes past it with nothing left -- an `initial`
+procedure runs out and reads FINISHED, an `always` procedure goes round again, a `final` procedure
+returns to the next. The 9.6.3 sentence that a disable "terminates a process when applied to the
+named block or statement being executed by the process" stands where the clause contrasts which
+processes `disable` and `disable fork` select, and is read as that selection, since read as a rule
+for status it would contradict 9.6.2's resumption wherever something follows the block.
 
 ## Where the effect goes
 
@@ -183,19 +206,19 @@ code does (LRM 35.8), and the departure is taken at the boundary where control c
 exported subroutine reached from outside the call of a `context` import is the error LRM 35.5.3
 makes it, raised inside the entry's own region, which reports it and stops the execution for it.
 
-**The boundary is where the execution leaves.** Whether a departure is due is derived rather than
-stored (invariant 5), so the execution derives it again at the first frame of its own that it
-reaches, which is the call that entered the foreign code. That call is the one place a body states
-the question for itself: every other point at which an execution regains control is a resumption,
-which each target already gates its own way, and a foreign call that consumed no simulation time
-suspended nothing there was a resumption to hang it on. Two boundaries carry this: a `context`
-import's, since only it may reach an export (LRM 35.5.3), and every imported task's, since what it
-returned may itself end the run (LRM 35.9 item b). A plain function's boundary carries nothing, as
-the standard keeps a non-context call free of it. A `$finish` or `$stop` foreign code asks for
-through `vpi_control` is carried out at the same boundary, upon the import's return (LRM 38.4).
-Terminating an execution that holds an unreturned foreign call is a request and not a settlement: it
-is handed control once more, leaves at its own gate once its foreign frames return of their own
-accord, and is settled only then ([`activation.md`](activation.md) invariant 8).
+**The boundary is where the execution leaves.** What it owes stands recorded until a landing takes
+it (invariant 5), so the execution asks again at the first frame of its own that it reaches, which
+is the call that entered the foreign code. That call is the one place a body states the question for
+itself: every other point at which an execution regains control is a resumption, which each target
+already gates its own way, and a foreign call that consumed no simulation time suspended nothing
+there was a resumption to hang it on. Two boundaries carry this: a `context` import's, since only it
+may reach an export (LRM 35.5.3), and every imported task's, since what it returned may itself end
+the run (LRM 35.9 item b). A plain function's boundary carries nothing, as the standard keeps a
+non-context call free of it. A `$finish` or `$stop` foreign code asks for through `vpi_control` is
+carried out at the same boundary, upon the import's return (LRM 38.4). Terminating an execution that
+holds an unreturned foreign call is a request and not a settlement: it is handed control once more,
+leaves at its own gate once its foreign frames return of their own accord, and is settled only then
+([`activation.md`](activation.md) invariant 8).
 
 ## What each layer states
 
@@ -224,10 +247,13 @@ target language.
    suspends and resumes identically whether or not a target encloses it, so a check in its body
    would put cancellation into code that has nothing to do with it._
 
-3. **An extent's two ends are both stated.** Entering a region and leaving it are each an operation
-   the program states. Marking membership with a value whose lifetime is the body's asks the target
-   language to run code at scope exit, which is a facility only some have. _Serves every backend,
-   the execution backend having no scope-exit rule of its own._
+3. **Where an execution stands is stated by its code, at every place it changes.** Entering a scope
+   and each way out of it are assignments of the position, the landing's among them. Where on a way
+   out it changes is part of what the program means: a covergroup sampling the block's end still
+   stands inside the block (LRM 19.3), and a landing decides what it lands only once it stands
+   outside. _Serves LRM 9.6.2, which reaches an execution by where it is, and a scope entered every
+   clock, which pays a store. That the activation is in force lasts exactly as long as its call, so
+   that is a value of the call's own, ended as any local is._
 
 4. **A cleanup runs on every way out, and the ways out are enumerable.** Falling off the end, a
    return, a loop exit, and an effect passing through are all ways out. A layer with scopes gets
@@ -240,20 +266,19 @@ target language.
    unwind; both allow it because their users write that code, where every cleanup here is the
    compiler's own.
 
-5. **Whether a departure is due is derived, never stored; whether to derive it is marked by what
-   makes one due.** The answer is derived when asked from the generation each target carries and the
-   one the execution captured entering it. A region is re-entered under one identity -- a reentrant
-   callable, a loop body -- so a stored answer cannot express "since this entry", and a single
-   "disabled" signal cannot say which target or how far. What makes a departure due -- a `disable`
-   of a target the execution is inside, its termination, its ending the run -- marks the execution
-   it reaches, and a point where control is regained derives the answer only where the mark is set;
-   an answer of none clears it. The mark is a reason to ask and never the answer, so one set where
-   nothing turns out to be owed, or left set past a landing, costs one derivation and never a wrong
-   departure. An execution no `disable` can find, having no membership in the targets it is inside,
-   is marked as it enters each and asks every time while inside one. _Serves LRM 9.6.2 and 9.7,
-   whose requester is not where the execution is, and the cost of a resumption, which asks this
-   every time and finds nothing nearly always, as a SystemC thread process reads one state its
-   requester set once it is resumed._
+5. **What makes a departure due records it on what owes it, and marks the execution to ask.** A
+   `disable` records, on each activation it finds inside the target, the outermost target that is to
+   leave; a termination is the process's to record, and ending the run the execution's. A region is
+   re-entered under one identity -- a reentrant callable, a loop body -- and the record belongs to
+   the activation that stood inside when the `disable` ran, so a later entry never meets it. The
+   landing clears it. The mark is one bit of the execution, read at each point where control is
+   regained: only where it is set is the question asked in full, and an answer of none clears it. It
+   is a reason to ask and never the answer, so one left set past a landing costs one asking and
+   never a wrong departure. What an execution is to leave it still stands inside until it leaves by
+   that departure, since every point where it regains control asks. _Serves LRM 9.6.2 and 9.7, whose
+   requester is not where the execution is, and the cost of a resumption, which asks this every time
+   and finds nothing nearly always, as a SystemC thread process reads one state its requester set
+   once it is resumed._
 
 6. **A departure no region lands settles the activation, rather than returning a value.** Every
    target is a region wherever its block stands -- a process's statement, a block nested in one, a
@@ -278,10 +303,18 @@ target language.
    foreign convention defines. _Serves LRM 35.9, whose protocol gives the foreign side a cleanup of
    its own that an unwound or skipped frame loses._
 
-10. **Which targets an execution is inside is state of its process, recorded where it enters a
-    target and where it is started inside one.** _Serves LRM 9.6.2, which reaches a task called from
-    inside the target and a branch spawned inside one -- neither written inside the block -- and LRM
-    9.3.2, under which a branch can be disabled before it has run a statement._
+10. **Which targets an execution stands inside is read off where its activations are; which it was
+    started inside is state of its process, recorded as it is made.** _Serves LRM 9.6.2, which
+    reaches a task called from inside the target and a branch spawned inside one -- neither written
+    inside the block -- and LRM 9.3.2, under which a branch can be disabled before it has run a
+    statement._
+
+11. **Whatever runs the design's code is an execution.** Code no thread runs -- what building the
+    design evaluates, a static initialization, a deferred body, what an assertion's attempts come to
+    at the run's end -- runs in one of its own, since such code calls functions holding named blocks
+    as any does, and whom it is inside, what it owes and what an error ends are asked of what is
+    running. _Serves LRM 13.4.3, whose constraints on a constant function leave it named blocks and
+    a `disable` of its own._
 
 ## Forbidden shapes
 
@@ -294,28 +327,30 @@ Each names the requirement it fails.
   runtime is naming the runtime's own concepts, which is what a boundary is for.
 - **A region identified by an exception type** fails invariant 1: a type cannot distinguish two
   instances of one declaration, which is what a request names.
-- **An extent held by a value's lifetime** fails invariant 3: it states the entry and leaves the
-  exit to a target language's scope-exit rule, so a target without one cannot realize it, and the
-  ways out that are easy to forget -- a return or a loop exit leaving the body -- are the ones it
-  hides.
-- **A stored "a departure is due" answer, or a resume reason on the activation,** fails invariant 5:
-  read as the answer, it needs a rule for a region re-entered before it was cleared, and it cannot
-  name which target or how far. A mark read only as whether to derive needs neither, since a stale
-  one costs a derivation and nothing else.
+- **Standing inside a scope held by a value's lifetime, or told to the target on entry,** fails
+  invariant 3: the first ends it where the target language ends values, which on a way out is not
+  where the program leaves the scope, and the second makes every entry pay for a `disable` that
+  nearly never comes.
+- **A stored "a departure is due" answer that says neither which activation owes it nor which target
+  it is to leave** fails invariant 5: it needs a rule for a region re-entered before it was cleared,
+  and it cannot say how far to go. A mark read only as whether to ask needs neither, since a stale
+  one costs one asking and nothing else.
 - **A departure threaded across a callable boundary by the program** -- every call handing back
   whether it left, every caller branching on it -- fails invariant 2: no frame between the leaving
   and the region can do anything with the answer but pass it on, since the source language has no
   way to catch one, and calls inside expressions would be forced apart into statements.
 - **A landing reached by an edge the execution layer does not show** fails the execution layer's own
   contract that every transfer is an edge ([`lir.md`](lir.md)).
-- **A `disable` that searches the live executions for those inside its target, or branches on
-  whether each is running, waiting or runnable,** fails [`activation.md`](activation.md) invariant
-  9: a target is a list, fired as an event's is, and the entitlement is reconciled at one gate.
-- **Membership in a target rebuilt from where a body is written** fails invariant 10.
+- **A `disable` that searches the live executions for those inside its target** makes its cost what
+  the design runs, where a target's body lists the activations that can stand inside it. **One that
+  branches on whether each is running, waiting or runnable** fails [`activation.md`](activation.md)
+  invariant 9: the entitlement is reconciled at one gate.
+- **Being inside a target worked out from where a body is written alone** fails invariant 10: it
+  misses a task called from inside the scope and a process started there.
 - **A departure unwound through a foreign frame, or carried across one and raised again on the other
   side,** fails invariant 9 and invariant 5: the first loses the foreign side's cleanup or aborts,
-  and the second needs a place to keep the departure, an owner and a rule for a boundary re-entered
-  before it was consumed.
+  and the second keeps a second copy of what the activations already say is owed, with a rule for a
+  boundary re-entered before it was consumed.
 - **An exported entry reached in the disabled state answering its caller a refusal** fails LRM 35.9:
   its one channel to the caller is the value the protocol already spends, so a breach is reported
   and ends the run instead.
@@ -324,7 +359,24 @@ Each names the requirement it fails.
 
 The current semantic IR spells the three constructs `TryStmt` (the region and its landing),
 `RaiseStmt` (passing a departure outward), and `FinallyStmt` (a body paired with a cleanup). The
-runtime library spells the two values `CancellationTarget` and `ControlEffect`.
+runtime library spells the two values `CancellationTarget` and `ControlEffect`, a body's list of
+activations `CancellableBody`, and an activation `CancellableActivation`, which a static process's
+instance keeps for it and a call holds as a local. A position is an ordinary variable beside it, of
+a pointer to a target, and assigning it an ordinary assignment, so a backend knows nothing of
+either.
+
+A named block of a clocked process, and the two ways a `disable` leaves it:
+
+```text
+always @(posedge clk) begin : b          self->position = &self->b;
+  ...                                    try { ...
+  if (x) disable b;                            if (x) { DisableEnclosing(&self->b, &self->activation);
+                                                        self->position = nullptr; goto after; }
+end                                            self->position = nullptr; }
+                                         catch (effect) { self->position = nullptr;
+                                               if (!lands(effect, &self->activation, &self->b)) raise effect; }
+                                         after:
+```
 
 The C++ backend realizes the region as `try` / `catch`, the raise as `throw`, and the cleanup as a
 scope-exit object declared ahead of the body -- C++ states an extent's exit through a destructor
@@ -408,8 +460,8 @@ out of one scope to it, is the standard answer, and the cost in the lowering is 
 scopes and the tree of what their ways out owe.
 
 Adjacent contracts: [`activation.md`](activation.md) owns what an activation is, which activations
-are cancelled together, and the record of each target a process is inside; [`lir.md`](lir.md) owns
-the control-flow graph the cleanup is emitted into; [`mir.md`](mir.md) owns the semantic layer's
-primitive set; [`scheduling.md`](scheduling.md) owns the engine that resumes an execution at the
-points where it can discover a departure; [`lifetime.md`](lifetime.md) places a target, as it places
-every static.
+are cancelled together, and the record of each target a process was started inside;
+[`lir.md`](lir.md) owns the control-flow graph the cleanup is emitted into; [`mir.md`](mir.md) owns
+the semantic layer's primitive set; [`scheduling.md`](scheduling.md) owns the engine that resumes an
+execution at the points where it can discover a departure; [`lifetime.md`](lifetime.md) places a
+target, as it places every static.

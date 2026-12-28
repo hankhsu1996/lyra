@@ -1,7 +1,6 @@
 #include "lyra/lowering/hir_to_mir/statement/fork_join.hpp"
 
 #include <expected>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -13,7 +12,7 @@
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
-#include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
+#include "lyra/lowering/hir_to_mir/statement/disable.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr_builders.hpp"
@@ -49,43 +48,30 @@ auto DispatchForJoinMode(hir::JoinMode mode) -> JoinDispatch {
   throw InternalError("DispatchForJoinMode: unknown hir::JoinMode");
 }
 
-}  // namespace
-
 // LRM 9.3.2: a fork is a block whose block_item_declarations are variables of
 // the block, initialized at block entry -- in the parent, before any branch
 // spawns -- and named by every branch as any variable of an enclosing scope is.
-// The fork lowers as a plain `BlockStmt` declaring them, whose last statement
-// is the mode's dispatch call. The branches cross as one machine array after
-// the runtime handle, the way every sequence of same-typed operands crosses;
-// each target reads that array in its own spelling -- a fixed-length value on
-// one, a length-and-address pair on the other -- so neither spelling is stated
-// here. Every mode's call yields nothing, so the modes differ only in whether
-// the parent awaits it. In a body that runs as a function call, where only
+// The fork's block declares them, and its last statement is the mode's dispatch
+// call. The branches cross as one machine array after the runtime handle, the
+// way every sequence of same-typed operands crosses; each target reads that
+// array in its own spelling -- a fixed-length value on one, a
+// length-and-address pair on the other -- so neither spelling is stated here.
+// Every mode's call yields nothing, so the modes differ only in whether the
+// parent awaits it. In a body that runs as a function call, where only
 // `join_none` can be written, the block first asks whether the thread calling
 // it may schedule past the call's return (LRM 13.4.4).
-auto LowerForkStmt(
-    ProcessLowerer& process, WalkFrame frame, const hir::ForkStmt& f)
-    -> diag::Result<mir::Stmt> {
+auto LowerForkInto(
+    ProcessLowerer& process, const WalkFrame& scope_frame,
+    const hir::ForkStmt& f) -> diag::Result<void> {
   const hir::ProceduralBody& hir_proc = process.HirBody();
-  mir::Block fork_block;
-  mir::Builder fork_block_builder(fork_block, frame.span);
   // A fork the source named is part of the hierarchical name of everything
   // lexically inside it (LRM 23.9 lists a fork-join block among the constructs
   // that define a scope) -- the block items, which run in this execution
   // context, and every branch, which runs in its own.
-  const DeclaredScope& fork_scope = process.Scopes().Get(f.scope);
   const WalkFrame fork_frame =
-      frame.WithBlock(&fork_block).WithScopeName(fork_scope.name);
+      scope_frame.WithScopeName(process.Scopes().Get(f.scope).name);
+  mir::Builder fork_block_builder = fork_frame.Builder();
   AppendScheduleAfterReturnRequirement(process.Owner(), fork_frame);
-
-  // A fork the source named is a target a `disable` can name (LRM 9.6.2), and
-  // what it must reach is every process executing the block -- the thread that
-  // runs the block items and awaits the join, which resumes past the fork, and
-  // each branch, which takes the target's membership at the spawn and is ended.
-  // The extent brackets the whole fork, so the target is entered before any
-  // branch spawns and all of them are inside it.
-  const std::optional<StaticStorageHome>& disable_target =
-      fork_scope.disable_target;
 
   // A block item named by a branch that can run after the fork's block is
   // left -- a branch of a `join_any` or `join_none` fork, this one or one
@@ -114,7 +100,9 @@ auto LowerForkStmt(
     ClosureBuilder closure(
         process.Owner().Unit(), fork_frame, support::ClosureKind::kFnOnce);
     auto lowered = process.LowerStmt(
-        branch, closure.Frame().WithRunsAsFunctionCall(false));
+        branch, BeginActivationOf(
+                    process, closure.Frame().WithRunsAsFunctionCall(false),
+                    branch_hir_id));
     if (!lowered) {
       return std::unexpected(std::move(lowered.error()));
     }
@@ -144,17 +132,21 @@ auto LowerForkStmt(
   } else {
     fork_block_builder.AppendStmt(mir::ExprStmt{.expr = call_id});
   }
+  return {};
+}
 
-  // The extent sits where the fork sits, not inside it: an execution the
-  // `disable` reached has already left the fork by the time a handler the
-  // extent binds runs, and it resumes after it (LRM 9.6.2).
-  if (disable_target.has_value()) {
-    return mir::Stmt{
-        .data = BuildTargetExtent(
-            process, frame, std::move(fork_block), *disable_target)};
-  }
-  const mir::BlockId scope_id = frame.Builder().AddScope(std::move(fork_block));
-  return mir::Stmt{.data = mir::BlockStmt{.scope = scope_id}};
+}  // namespace
+
+// A fork the source named is one a `disable` can name (LRM 9.6.2), and what
+// that must reach is every process executing it: the thread that runs the block
+// items and awaits the join, which goes on past the fork, and each branch,
+// started while that thread stands inside the fork, which is ended.
+auto LowerForkStmt(
+    ProcessLowerer& process, WalkFrame frame, const hir::ForkStmt& f)
+    -> diag::Result<mir::Stmt> {
+  return BuildScope(process, frame, f.scope, [&](const WalkFrame& inside) {
+    return LowerForkInto(process, inside, f);
+  });
 }
 
 // LRM 9.6.1 `wait fork`: wait for the executing process's immediate children to

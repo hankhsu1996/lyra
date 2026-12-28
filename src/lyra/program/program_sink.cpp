@@ -314,9 +314,13 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_trigger", &lyra_rt_trigger);
   add("lyra_rt_event_occurrences", &lyra_rt_event_occurrences);
   add("lyra_rt_event_reports_to", &lyra_rt_event_reports_to);
-  add("lyra_rt_enter_target", &lyra_rt_enter_target);
-  add("lyra_rt_leave_target", &lyra_rt_leave_target);
+  add("lyra_rt_cancellation_target_place", &lyra_rt_cancellation_target_place);
+  add("lyra_rt_cancellable_activation_enroll",
+      &lyra_rt_cancellable_activation_enroll);
+  add("lyra_rt_cancellable_call_make", &lyra_rt_cancellable_call_make);
   add("lyra_rt_disable", &lyra_rt_disable);
+  add("lyra_rt_disable_enclosing", &lyra_rt_disable_enclosing);
+  add("lyra_rt_disable_in_call", &lyra_rt_disable_in_call);
   add("lyra_rt_region_lands_effect", &lyra_rt_region_lands_effect);
   add("lyra_rt_receive_departure", &lyra_rt_receive_departure);
   add("lyra_rt_decline_departure", &lyra_rt_decline_departure);
@@ -1062,6 +1066,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_memory_words_destroy", &lyra_rt_memory_words_destroy);
   add("lyra_rt_source_location_scope_destroy",
       &lyra_rt_source_location_scope_destroy);
+  add("lyra_rt_cancellable_call_destroy", &lyra_rt_cancellable_call_destroy);
   add("lyra_rt_channel_cancellation_destroy",
       &lyra_rt_channel_cancellation_destroy);
   add("lyra_rt_shared_pointer_destroy", &lyra_rt_shared_pointer_destroy);
@@ -1675,6 +1680,10 @@ void BindStorageEntries(const auto& add) {
       &lyra_rt_managedref_sampled_history_construct);
   add("lyra_rt_cancellation_target_construct",
       &lyra_rt_cancellation_target_construct);
+  add("lyra_rt_cancellable_body_construct",
+      &lyra_rt_cancellable_body_construct);
+  add("lyra_rt_cancellable_activation_construct",
+      &lyra_rt_cancellable_activation_construct);
   add("lyra_rt_timer_construct", &lyra_rt_timer_construct);
   add("lyra_rt_sampled_histories_construct",
       &lyra_rt_sampled_histories_construct);
@@ -1727,6 +1736,9 @@ void BindStorageEntries(const auto& add) {
       &lyra_rt_managedref_sampled_history_destroy);
   add("lyra_rt_cancellation_target_destroy",
       &lyra_rt_cancellation_target_destroy);
+  add("lyra_rt_cancellable_body_destroy", &lyra_rt_cancellable_body_destroy);
+  add("lyra_rt_cancellable_activation_destroy",
+      &lyra_rt_cancellable_activation_destroy);
   add("lyra_rt_timer_destroy", &lyra_rt_timer_destroy);
   add("lyra_rt_sampled_histories_destroy", &lyra_rt_sampled_histories_destroy);
   add("lyra_rt_evaluation_table_destroy", &lyra_rt_evaluation_table_destroy);

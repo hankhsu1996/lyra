@@ -649,15 +649,15 @@ was made.** A `$strobe`'s arguments, a tick of a concurrent assertion in procedu
 settling of a clocking block's output at the end of a pass, and a covergroup sampled under `strobe`
 run code of the design once their region runs them, with no process running, and that code asks what
 a process's code asks: which generator it draws from, whether its thread may schedule past a
-function's return, which disable targets it is inside, which foreign calls. The standard names no
-thread for any of them, so each runs on no thread, as a static initializer does (LRM 18.14.1): no
-initial or always procedure created it, it belongs to no program, `process::self()` answers null and
-`disable fork` ends nothing. What it runs in -- the procedure, the seeds and the region set an
-execution of no lineage started where it was made would take, and a generator what made it hands
-over -- is taken there and captured by the body, as an asynchronous runtime's callback captures the
-context it was scheduled in and runs inside it, and the body opens by entering it until the effect
-running it returns. A nonblocking update applies values already evaluated and takes none of this, so
-no effect grows.
+function's return, which calls it is in, which a `disable` finds it by, which foreign calls. The
+standard names no thread for any of them, so each runs on no thread, as a static initializer does
+(LRM 18.14.1): no initial or always procedure created it, it belongs to no program,
+`process::self()` answers null and `disable fork` ends nothing. What it runs in -- the procedure,
+the seeds and the region set an execution of no lineage started where it was made would take, and a
+generator what made it hands over -- is taken there and captured by the body, as an asynchronous
+runtime's callback captures the context it was scheduled in and runs inside it, and the body opens
+by entering it until the effect running it returns. A nonblocking update applies values already
+evaluated and takes none of this, so no effect grows.
 
 What is handed over to run where no thread runs it -- this body, and the executions of no lineage
 below, the wait of an update due on an event and a deferred or concurrent assertion's action --

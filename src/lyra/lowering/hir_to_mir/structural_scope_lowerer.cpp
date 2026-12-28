@@ -1139,11 +1139,13 @@ auto StartedBody(
 }
 
 // A static process on the scope's class: the body it runs, a method of the
-// class, and the summary of what it accesses, from which the run reads what it
-// writes, where the run is told that ahead.
+// class, the summary of what it accesses, from which the run reads what it
+// writes, where the run is told that ahead, and the member of the scope a
+// `disable` finds it by, where it enters what one can name (LRM 9.6.2).
 struct ProcessCallables {
   mir::CallableId body;
   std::optional<mir::ConstantId> summary;
+  std::optional<mir::ClassFieldTarget> activation;
 };
 
 // Adds the code of a static process to `owner` as a method of it.
@@ -1152,7 +1154,8 @@ auto AddProcessCallables(
     -> ProcessCallables {
   return ProcessCallables{
       .body = unit.AddClassCallable(owner, std::nullopt, std::move(code.body)),
-      .summary = code.summary};
+      .summary = code.summary,
+      .activation = code.activation};
 }
 
 // The unit's record of what the source writes a procedure as. It is a value,
@@ -1219,14 +1222,15 @@ auto DescriptionOf(const hir::ClockingBlockDecl& clocking)
 constexpr std::string_view kClockingEvent = "clocking event";
 
 // The unit's record of a static process it starts: what kind of process it
-// is, the summary of what it accesses, where the source writes it,
-// `written_at`, unless a bind directive wrote it apart for each object (LRM
-// 23.11), and what it writes it as. It is a value, which every instance
-// starting the process shares, so nothing tells one object's process from
-// another's by it.
+// is, the summary of what it accesses, the member of its object that a
+// `disable` finds it by, where the source writes it, `written_at`, unless a
+// bind directive wrote it apart for each object (LRM 23.11), and what it writes
+// it as. It is a value, which every instance starting the process shares, so
+// nothing tells one object's process from another's by it.
 auto InternProcessDefinition(
     UnitLowerer& unit_lowerer, support::StartKind kind,
-    std::optional<mir::ConstantId> summary, source::SpanId written_at,
+    std::optional<mir::ConstantId> summary,
+    std::optional<mir::ClassFieldTarget> activation, source::SpanId written_at,
     const ProcedureDescription& described) -> mir::ConstantId {
   using Record = abi::ProcessDefinition;
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
@@ -1250,6 +1254,14 @@ auto InternProcessDefinition(
       &Record::description, mir::AddressConstant(
                                 mir::ConstantRef{.constant = description},
                                 unit.constants.Get(description).type));
+  record.Set(
+      &Record::has_activation,
+      mir::NumberConstant(activation.has_value() ? 1 : 0));
+  record.Set(
+      &Record::activation_offset,
+      activation.has_value()
+          ? mir::ConstantValue{mir::OffsetOfValue{.member = *activation}}
+          : mir::NumberConstant(0));
   return std::move(record).Intern();
 }
 
@@ -1276,8 +1288,8 @@ void AppendRegistration(
                    mir::BuildConstantAddress(
                        unit,
                        InternProcessDefinition(
-                           unit_lowerer, kind, process.summary, written_at,
-                           described),
+                           unit_lowerer, kind, process.summary,
+                           process.activation, written_at, described),
                        block),
                    BuildSourceLocationIn(unit, activate_frame, written_at),
                    StartedBody(unit_lowerer, activate_frame, process.body)},
@@ -1343,8 +1355,9 @@ void AppendProcessRegistration(
     const ProcedureDescription& described) {
   AppendProcessRegistration(
       unit_lowerer, activate_frame,
-      ProcessCallables{.body = body, .summary = std::nullopt}, kind, written_at,
-      described);
+      ProcessCallables{
+          .body = body, .summary = std::nullopt, .activation = std::nullopt},
+      kind, written_at, described);
 }
 
 // Registers what watches the conditions one concurrent assertion tests between
@@ -2833,7 +2846,8 @@ void AppendDesignRootProcessRegistration(
                        InternProcessDefinition(
                            unit_lowerer,
                            support::StartKind::kClockingEventEvaluator,
-                           std::nullopt, written_at, Unnamed(kClockingEvent)),
+                           std::nullopt, std::nullopt, written_at,
+                           Unnamed(kClockingEvent)),
                        block),
                    BuildSourceLocationIn(unit, activate_frame, written_at),
                    block.Add(
@@ -3634,9 +3648,9 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   for (const hir::ProcessId id : hir_scope.processes.Ids()) {
     const hir::Process& process = hir_scope.processes.Get(id);
     const diag::FailureContext at(process.span);
-    process_statics.push_back(BindBodyCells(
+    process_statics.push_back(BindProcessCells(
         unit_lowerer, hir_scope.procedural_scopes,
-        InstanceStorage{.owner = class_id_, .shape = &shape}, process.body));
+        InstanceStorage{.owner = class_id_, .shape = &shape}, process));
   }
   process_static_bindings_ = {
       hir_scope.processes.size(), std::move(process_statics)};

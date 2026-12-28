@@ -14,11 +14,13 @@
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_scope.hpp"
+#include "lyra/hir/process.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/attempts_layout.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
+#include "lyra/lowering/hir_to_mir/named_scope.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/enclosing_hops.hpp"
@@ -205,14 +207,37 @@ struct SampledHistoryCell {
   KeptPiece kept;
 };
 
+// Where a `disable` of one of `scopes`, the named scopes of the body, finds the
+// activations that may stand inside it (LRM 9.6.2). A body with no named scope
+// keeps none.
+struct CancellableBodyCell {
+  std::vector<NamedScope> scopes;
+};
+
+// Which named scope of its body a static process stands inside, the innermost,
+// null outside every one. Each instance runs the process once at a time, so
+// each keeps one.
+struct ProcessPositionCell {};
+
+// The type of the variable saying which named scope an execution of a body
+// stands inside: the address of that scope's target.
+[[nodiscard]] auto ActivationPositionType(const mir::TypePool& types)
+    -> mir::TypeId;
+
+// What a `disable` finds that process by, which stands as long as its instance.
+struct ProcessActivationCell {};
+
 // The cell one statement's assertion control, part of one concurrent
-// assertion's attempts, or one kept piece of a sampled value function's operand
-// became -- what a body keeps past an activation that the source declared no
-// variable for. `cell_type` is the type the home was declared with, settled
-// once here so no reader recomputes it. `scope` is the scope holding what it is
-// for.
+// assertion's attempts, one kept piece of a sampled value function's operand,
+// or part of what a `disable` finds an execution of the body by became -- what
+// a body keeps past an activation that the source declared no variable for.
+// `cell_type` is the type the home was declared with, settled once here so no
+// reader recomputes it. `scope` is the scope holding what it is for.
 struct StaticCellBinding {
-  std::variant<AssertionControlCell, AttemptsTableCell, SampledHistoryCell> of;
+  std::variant<
+      AssertionControlCell, AttemptsTableCell, SampledHistoryCell,
+      CancellableBodyCell, ProcessPositionCell, ProcessActivationCell>
+      of;
   hir::ProceduralScopeId scope;
   StaticStorageHome home;
   mir::TypeId cell_type;
@@ -285,14 +310,25 @@ void KeepAttemptsCells(
     -> StaticStorageHome;
 
 // Gives every statement of one body the assertion control tasks select, what
-// the check of each keeps of its attempts, and every piece its sampled value
-// functions keep, its cell in `owner`. The walk descends the body's scope tree
-// because that is where the statements are -- a scope lists what it holds.
+// the check of each keeps of its attempts, every piece its sampled value
+// functions keep, and what a `disable` of its named scopes looks through, its
+// cell in `owner`. The walk descends the body's scope tree because that is
+// where the statements are -- a scope lists what it holds.
 auto BindBodyCells(
     const UnitLowerer& unit_lowerer,
     const base::Registry<hir::ProceduralScopeDecl, hir::ProceduralScopeId>&
         scopes,
     const StaticStorageOwner& owner, const hir::ProceduralBody& body)
+    -> StaticCellBindings;
+
+// The same for the body of `process`, with where the process stands among its
+// named scopes, where it enters any. A final procedure is a function the run
+// calls (LRM 9.2.3), so it keeps that for itself, as any call does.
+auto BindProcessCells(
+    const UnitLowerer& unit_lowerer,
+    const base::Registry<hir::ProceduralScopeDecl, hir::ProceduralScopeId>&
+        scopes,
+    const StaticStorageOwner& owner, const hir::Process& process)
     -> StaticCellBindings;
 
 // The same for the body of a concurrent assertion the scope declares.
