@@ -104,6 +104,14 @@ auto MakeEnumConstantExpr(
     const slang::ast::Symbol& sym, const slang::ast::Type& type,
     source::Span span) -> diag::Result<hir::Expr>;
 
+// What a parameter holding `$` reads as where an expression names it as a
+// value. Evaluating one is illegal (LRM 6.20.2.1), so the front end admits it
+// only in an operand or a branch it takes as unevaluated, and what stands there
+// is any value of `int`, the type the operators over it take it at.
+auto MakeUnevaluatedUnboundedExpr(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame, source::Span span)
+    -> hir::Expr;
+
 // True when `expr` is the `this` keyword (LRM 8.11) -- the handle to the object
 // the subroutine it appears in was invoked on. The front end spells it as an
 // ordinary variable reference, so a consumer that treats every variable

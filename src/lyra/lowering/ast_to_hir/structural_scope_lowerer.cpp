@@ -56,6 +56,7 @@
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/clocking_block.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
+#include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 #include "lyra/lowering/ast_to_hir/hierarchy_override.hpp"
 #include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
@@ -688,12 +689,14 @@ void StructuralScopeLowerer::DeclareDifferingParameters(
 // earlier parameter reads the value this object holds. One that is not valid
 // here is one no instance of this unit is left to, since what makes it invalid
 // -- a type, a value something compiled holds -- is part of which unit it is.
+// A default of `$` is no value to hand an object (LRM 6.20.2.1), and an
+// instance left to it is of another unit, one handed nothing here.
 auto StructuralScopeLowerer::SuppliedDeclarationOf(
     const slang::ast::ParameterSymbol& parameter, WalkFrame frame)
     -> diag::Result<hir::StructuralDataObjectKind> {
   if (parameter.isFromGenvar()) return hir::StructuralConstructionValueDecl{};
   const slang::ast::Expression* declared = ValueWrittenAtDeclaration(parameter);
-  if (declared == nullptr) {
+  if (declared == nullptr || IsUnbounded(*declared)) {
     return hir::StructuralParameterDecl{.default_value = std::nullopt};
   }
   auto lowered = LowerExpr(*declared, frame);
@@ -1755,15 +1758,24 @@ auto StructuralScopeLowerer::DescribedConstantOf(
     std::optional<hir::ProceduralScopeId> lexical_scope, WalkFrame frame)
     -> diag::Result<std::optional<hir::DescribedDataObject>> {
   const auto span = frontend::PointSpanOf(value.location);
-  auto typespec = TypespecOf(*owner_, value.getType(), span);
+  // A parameter given `$` and declared with no type has no type VPI describes,
+  // so it is described with the one an operator over it takes it at.
+  const slang::ast::Type& declared =
+      value.getType().isUnbounded()
+          ? value.getParentScope()->getCompilation().getIntType()
+          : value.getType();
+  auto typespec = TypespecOf(*owner_, declared, span);
   if (!typespec) return std::unexpected(std::move(typespec.error()));
   if (!typespec->has_value()) return std::nullopt;
   // A reader finds the constant whatever type VPI describes it with; only a
   // read of the value of one of a type no constant is formed of yet goes
   // unanswered.
-  std::optional<hir::ConstantValue> held;
-  if (auto formed =
-          MakeConstantValue(settled, value.getType(), frame.InternSpan(span))) {
+  std::optional<hir::SettledValue> held;
+  if (settled.isUnbounded()) {
+    held = hir::UnboundedValue{};
+  } else if (
+      auto formed =
+          MakeConstantValue(settled, declared, frame.InternSpan(span))) {
     held = *std::move(formed);
   }
   return hir::DescribedDataObject{

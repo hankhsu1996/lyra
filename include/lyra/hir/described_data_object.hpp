@@ -15,16 +15,25 @@
 
 namespace lyra::hir {
 
+// What a parameter given `$` holds, which represents no value (LRM 6.20.2.1).
+struct UnboundedValue {
+  auto operator==(const UnboundedValue&) const -> bool = default;
+};
+
+// What elaboration settled a parameter to.
+using SettledValue = std::variant<ConstantValue, UnboundedValue>;
+
 // A parameter whose value elaboration fixed for every object built from the
 // scope's body (LRM 37.28 detail 1), so nothing of an object holds it: the
 // identifier it is declared under, its type as the source declared it, the
 // block, task or function it is written in, none for one written in the scope
-// itself, and the value, none for one of a type no constant is yet formed of.
+// itself, and what it holds, none for one of a type no constant is yet formed
+// of.
 struct DescribedConstant {
   std::string identifier;
   TypespecId typespec;
   std::optional<ProceduralScopeId> lexical_scope;
-  std::optional<ConstantValue> value;
+  std::optional<SettledValue> value;
 
   auto operator==(const DescribedConstant&) const -> bool = default;
 };

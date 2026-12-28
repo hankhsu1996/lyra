@@ -422,6 +422,9 @@ auto MakeParameterConstantExpr(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
     const slang::ast::Symbol& sym, const slang::ast::Type& type,
     source::Span span) -> diag::Result<hir::Expr> {
+  if (type.isUnbounded()) {
+    return MakeUnevaluatedUnboundedExpr(unit_lowerer, frame, span);
+  }
   auto type_id = unit_lowerer.InternType(type, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
   auto value = unit_lowerer.ParameterValueOf(
@@ -432,6 +435,13 @@ auto MakeParameterConstantExpr(
 }
 
 }  // namespace
+
+auto MakeUnevaluatedUnboundedExpr(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame, source::Span span)
+    -> hir::Expr {
+  return hir::MakeIntLiteral(
+      0, unit_lowerer.Unit().builtins.int_type, frame.InternSpan(span));
+}
 
 auto MakeEnumConstantExpr(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,

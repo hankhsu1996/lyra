@@ -1159,6 +1159,7 @@ class MirDumper {
               [](const FixedText& text) {
                 return std::format(" value=\"{}\"", text.text);
               },
+              [](const UnboundedValue&) { return std::string{" value=$"}; },
               [](const NoValue&) { return std::string{" value=none"}; }},
           object.value);
     }

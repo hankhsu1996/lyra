@@ -208,11 +208,15 @@ auto ParametersOf(const slang::ast::InstanceSymbol& inst)
   // parent leaving every parameter to its default does. A top a value was given
   // to elsewhere has nothing to hand it that value, so its values are compiled
   // in; the front end gives such a top a body of its own, so no instance the
-  // source instantiates lowers with it.
+  // source instantiates lowers with it. A parameter holding `$` holds no value
+  // an object could be handed, and one written from it is `$` as a whole, so
+  // none is worked out either (LRM 6.20.2.1): the code is compiled for its
+  // being unbounded.
   ParametersOfInstance out;
   const auto supplied_here = [&](const slang::ast::ParameterSymbol& param) {
     return param.isFromGenvar() ||
-           (CanBeSupplied(param) && !IsBuiltByTheRoot(inst));
+           (CanBeSupplied(param) && !IsBuiltByTheRoot(inst) &&
+            !as_handed(param)->getValue().isUnbounded());
   };
   for (const slang::ast::ParameterSymbolBase* base : declared) {
     const auto* param = base->symbol.as_if<slang::ast::ParameterSymbol>();
