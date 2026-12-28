@@ -103,7 +103,7 @@ template <typename Capture, typename Apply>
   requires DeferredEffectPlan<Capture, Apply>
 auto BuildDeferredEffect(
     ProcessLowerer& process, WalkFrame frame,
-    const std::optional<hir::DelayOrEventControl>& control, Capture capture,
+    const std::optional<hir::NonBlockingControl>& control, Capture capture,
     Apply apply) -> diag::Result<mir::Expr> {
   AppendScheduleAfterReturnRequirement(process.Owner(), frame);
   const auto effect = [&]() -> diag::Result<mir::Expr> {
@@ -131,12 +131,19 @@ auto BuildDeferredEffect(
   if (!control.has_value()) return keep_in_region(std::nullopt);
   return std::visit(
       Overloaded{
-          [&](const hir::DelayControl& delay) { return keep_in_region(delay); },
-          [&](const hir::EventControl& event) {
-            return submit_once_due(event, std::nullopt);
-          },
-          [&](const hir::RepeatedEventControl& repeated) {
-            return submit_once_due(repeated.event, repeated.count);
+          [&](const hir::DelayOrEventControl& written) {
+            return std::visit(
+                Overloaded{
+                    [&](const hir::DelayControl& delay) {
+                      return keep_in_region(delay);
+                    },
+                    [&](const hir::EventControl& event) {
+                      return submit_once_due(event, std::nullopt);
+                    },
+                    [&](const hir::RepeatedEventControl& repeated) {
+                      return submit_once_due(repeated.event, repeated.count);
+                    }},
+                written);
           },
           [&](const hir::ClockingDriveControl& drive)
               -> diag::Result<mir::Expr> {

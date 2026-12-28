@@ -145,16 +145,7 @@ auto BuildDueWaitStmt(
       unit_lowerer, outer_frame, due,
       BuildRepeatTripCount(
           unit, outer_frame, outer_frame.Builder().Add(*std::move(count))));
-  mir::Block each;
-  mir::Builder each_block = body.Into(each);
-  auto wait = BuildEventWaitStmt(
-      process, due_frame.WithBlock(&each), each_block, event);
-  if (!wait) return std::unexpected(std::move(wait.error()));
-  each_block.AppendStmt(*std::move(wait));
-  return BuildRepeatLoopStmt(
-      unit, due_frame, trip_count,
-      due_frame.bindings->DeclareAnonymous(unit.builtins.machine_int64),
-      body.AddScope(std::move(each)));
+  return BuildRepeatedEventWaitStmt(process, due_frame, trip_count, event);
 }
 
 }  // namespace

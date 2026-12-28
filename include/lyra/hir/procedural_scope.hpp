@@ -82,11 +82,10 @@ using ProceduralScopeId = base::Id<ProceduralScopeIdTag>;
 // (`initial #7 f();`), which is what keeps the root a plain id rather than an
 // optional every consumer has to branch on. It is never a child of anything.
 // `kImplicit` is a scope no construct of the source wrote: one the compiler
-// opens for declarations of its own -- the temporary an intra-assignment timing
-// control holds, a body made to evaluate an expression -- the statements a
-// body lists without a `begin ... end` around them, and a block the source
-// neither named nor declared anything in, all of which declare nothing a name
-// can reach.
+// opens for a body made to evaluate an expression, for the statements a body
+// lists without a `begin ... end` around them, or for a block the source
+// neither named nor declared anything in, none of which declares anything a
+// name can reach.
 //
 // Whether the source named the scope is not a kind: a `begin ... end` is one
 // construct whether or not a `block_identifier` follows it. The name it was

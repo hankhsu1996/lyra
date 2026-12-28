@@ -134,7 +134,7 @@ auto FreezeShareInto(
 // 10.4.2).
 auto BuildDeferredStores(
     ProcessLowerer& process, WalkFrame frame,
-    const std::optional<hir::DelayOrEventControl>& control,
+    const std::optional<hir::NonBlockingControl>& control,
     std::span<const Share> shares) -> diag::Result<mir::Expr> {
   return BuildDeferredEffect(
       process, frame, control,

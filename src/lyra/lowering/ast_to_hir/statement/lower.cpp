@@ -92,12 +92,11 @@ auto LowerExpressionStmt(
   }
   // LRM 9.4.5: an intra-assignment timing control on a blocking assignment
   // suspends the procedure between reading the right-hand side and making the
-  // assignment, and a suspension is a statement. It is the statement position
-  // the grammar puts such an assignment in, so this is where it is expanded.
+  // assignment, which only a statement does.
   if (es.expr.kind == slang::ast::ExpressionKind::Assignment) {
     const auto& as = es.expr.as<slang::ast::AssignmentExpression>();
     if (as.timingControl != nullptr && !as.isNonBlocking()) {
-      return LowerIntraAssignmentStmt(proc, frame, as, span);
+      return LowerDelayedAssignStmt(proc, frame, as, span);
     }
     // LRM 14.16: a nonblocking assignment to a clockvar is a synchronous
     // drive, whose update its clocking block times.

@@ -1232,6 +1232,17 @@ class HirDumper {
                   "RepeatedEventControl count=Expr[{}] event={}", r.count.value,
                   FormatEventControl(r.event));
             },
+        },
+        control);
+  }
+
+  [[nodiscard]] static auto FormatNonBlockingControl(
+      const NonBlockingControl& control) -> std::string {
+    return std::visit(
+        Overloaded{
+            [](const DelayOrEventControl& c) {
+              return FormatDelayOrEventControl(c);
+            },
             [&](const ClockingDriveControl& c) -> std::string {
               return std::format(
                   "ClockingDriveControl cycles={} landing={}",
@@ -1290,7 +1301,7 @@ class HirDumper {
               return nb.control.has_value()
                          ? std::format(
                                "nonblocking control={}",
-                               FormatDelayOrEventControl(*nb.control))
+                               FormatNonBlockingControl(*nb.control))
                          : std::string{"nonblocking"};
             }},
         timing);
@@ -4367,6 +4378,22 @@ class HirDumper {
               }
             },
             [&](const TimedStmt& t) { DumpTimedStmtNode(p, id, t); },
+            [&](const DelayedAssignStmt& a) {
+              Line(
+                  std::format(
+                      "Stmt[{}] DelayedAssignStmt lhs=Expr[{}] rhs=Expr[{}] "
+                      "control={}",
+                      id.value, a.lhs.value, a.rhs.value,
+                      FormatDelayOrEventControl(a.control)));
+              Indent();
+              Line(
+                  std::format(
+                      "Expr[{}] {}", a.lhs.value, FormatProcExpr(p, a.lhs)));
+              Line(
+                  std::format(
+                      "Expr[{}] {}", a.rhs.value, FormatProcExpr(p, a.rhs)));
+              Dedent();
+            },
             [&](const EventTriggerStmt& et) {
               Line(
                   std::format(

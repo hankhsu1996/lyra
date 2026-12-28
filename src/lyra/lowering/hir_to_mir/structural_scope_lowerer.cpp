@@ -1452,6 +1452,7 @@ auto OpensWaitingForAChange(const hir::ProceduralBody& body, hir::StmtId stmt)
           [](const hir::BreakStmt&) { return false; },
           [](const hir::ContinueStmt&) { return false; },
           [](const hir::ReturnStmt&) { return false; },
+          [](const hir::DelayedAssignStmt&) { return false; },
           [](const hir::EventTriggerStmt&) { return false; },
           [](const hir::WaitStmt&) { return false; },
           [](const hir::WaitForkStmt&) { return false; },

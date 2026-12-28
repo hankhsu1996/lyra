@@ -171,6 +171,16 @@ void ReachDelayOrEventControl(
           [&](const RepeatedEventControl& c) {
             reach(c.count, OperandSlot::kOperand);
             ReachEventControl(c.event, OperandSlot::kOperand, reach);
+          }},
+      control);
+}
+
+void ReachNonBlockingControl(
+    const NonBlockingControl& control, const auto& reach) {
+  std::visit(
+      Overloaded{
+          [&](const DelayOrEventControl& c) {
+            ReachDelayOrEventControl(c, reach);
           },
           [&](const ClockingDriveControl& c) {
             if (c.cycles.has_value()) reach(*c.cycles, OperandSlot::kOperand);
@@ -185,7 +195,7 @@ void ReachEffectTiming(const EffectTiming& timing, const auto& reach) {
           [](const ImmediateEffect&) {},
           [&](const NonBlockingEffect& deferred) {
             if (deferred.control.has_value()) {
-              ReachDelayOrEventControl(*deferred.control, reach);
+              ReachNonBlockingControl(*deferred.control, reach);
             }
           }},
       timing);
@@ -594,6 +604,11 @@ void ForEachExpr(const StmtData& data, const auto& reach) {
             }
           },
           [&](const TimedStmt& s) { ReachTimingControl(s.timing, reach); },
+          [&](const DelayedAssignStmt& s) {
+            operand(s.lhs);
+            ReachDelayOrEventControl(s.control, reach);
+            operand(s.rhs);
+          },
           [&](const EventTriggerStmt& s) {
             operand(s.event);
             ReachEffectTiming(s.timing, reach);
@@ -714,6 +729,7 @@ void ForEachChildStmt(
           [](const ContinueStmt&) {},
           [](const ReturnStmt&) {},
           [&](const TimedStmt& s) { enter(s.stmt); },
+          [](const DelayedAssignStmt&) {},
           [](const EventTriggerStmt&) {},
           [&](const WaitStmt& s) { enter(s.body); },
           [](const WaitForkStmt&) {},

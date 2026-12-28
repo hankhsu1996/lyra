@@ -401,6 +401,19 @@ struct TimedStmt {
   auto operator==(const TimedStmt&) const -> bool = default;
 };
 
+// LRM 9.4.5 `lhs = delay_or_event_control rhs;`: `rhs` is evaluated where the
+// statement is reached and its value kept while the procedure waits, and `lhs`
+// is evaluated and written once the wait ends (LRM 10.4.1). It is a statement,
+// since only a statement stops the procedure. `lhs` is an lvalue as an
+// assignment's is.
+struct DelayedAssignStmt {
+  ExprId lhs;
+  DelayOrEventControl control;
+  ExprId rhs;
+
+  auto operator==(const DelayedAssignStmt&) const -> bool = default;
+};
+
 // LRM 15.5.1 `-> e;` and `->> [ delay_or_event_control ] e;`. The `event`
 // ExprId names the event variable. `timing` says when the trigger happens: `->`
 // triggers where the statement is reached, and `->>` makes it a nonblocking
@@ -484,9 +497,9 @@ using StmtData = std::variant<
     PatternCaseStmt, RandCaseStmt, AssertStmt, CoverStmt, ConcurrentAssertStmt,
     ConcurrentCoverStmt, ExpectStmt, ForStmt, ForeachStmt, WhileStmt,
     RepeatStmt, DoWhileStmt, ForeverStmt, BreakStmt, ContinueStmt, ReturnStmt,
-    TimedStmt, EventTriggerStmt, WaitStmt, WaitForkStmt, DisableForkStmt,
-    DisableStmt, ProceduralContinuousAssignStmt, ProceduralContinuousEndStmt,
-    ConstraintStmt>;
+    TimedStmt, DelayedAssignStmt, EventTriggerStmt, WaitStmt, WaitForkStmt,
+    DisableForkStmt, DisableStmt, ProceduralContinuousAssignStmt,
+    ProceduralContinuousEndStmt, ConstraintStmt>;
 
 struct Stmt {
   StmtData data;

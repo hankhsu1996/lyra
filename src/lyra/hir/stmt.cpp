@@ -105,6 +105,9 @@ auto ConcurrentAssertionOf(const StmtData& data)
           [](const TimedStmt&) -> std::optional<ConcurrentAssertion> {
             return std::nullopt;
           },
+          [](const DelayedAssignStmt&) -> std::optional<ConcurrentAssertion> {
+            return std::nullopt;
+          },
           [](const EventTriggerStmt&) -> std::optional<ConcurrentAssertion> {
             return std::nullopt;
           },

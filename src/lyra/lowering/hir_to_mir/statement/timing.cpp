@@ -29,6 +29,7 @@
 #include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
@@ -1094,6 +1095,82 @@ auto LowerTimedStmt(
                 }},
             t.timing);
       });
+}
+
+auto BuildRepeatedEventWaitStmt(
+    ProcessLowerer& process, const WalkFrame& frame, mir::ExprId trip_count,
+    const hir::EventControl& event) -> diag::Result<mir::Stmt> {
+  const mir::CompilationUnit& unit = process.Owner().Unit();
+  mir::Builder block = frame.Builder();
+  mir::Block each;
+  mir::Builder each_block = block.Into(each);
+  auto wait = BuildEventWaitStmt(
+      process, frame.WithLoopPreheader(&block.Body()).WithBlock(&each),
+      each_block, event);
+  if (!wait) return std::unexpected(std::move(wait.error()));
+  each_block.AppendStmt(*std::move(wait));
+  return BuildRepeatLoopStmt(
+      unit, frame, trip_count,
+      frame.bindings->DeclareAnonymous(unit.builtins.machine_int64),
+      block.AddScope(std::move(each)));
+}
+
+namespace {
+
+// The wait `control` puts between evaluating a value and assigning it (LRM
+// 9.4.5), as a statement of `frame`'s block. A repeat count is read once,
+// where the wait is reached.
+auto BuildDelayOrEventWaitStmt(
+    ProcessLowerer& process, const WalkFrame& frame,
+    const hir::DelayOrEventControl& control) -> diag::Result<mir::Stmt> {
+  mir::Builder block = frame.Builder();
+  return std::visit(
+      Overloaded{
+          [&](const hir::DelayControl& delay) {
+            return BuildDelayWaitStmt(process, frame, block, delay);
+          },
+          [&](const hir::EventControl& event) {
+            return BuildEventWaitStmt(process, frame, block, event);
+          },
+          [&](const hir::RepeatedEventControl& repeated)
+              -> diag::Result<mir::Stmt> {
+            auto count = LowerAndAddOperand(process, frame, repeated.count);
+            if (!count) return std::unexpected(std::move(count.error()));
+            return BuildRepeatedEventWaitStmt(
+                process, frame,
+                BuildRepeatTripCount(process.Owner().Unit(), frame, *count),
+                repeated.event);
+          }},
+      control);
+}
+
+}  // namespace
+
+// Table 9-3's `begin temp = rhs; #n lhs = temp; end`, the value being held at
+// the type it has here, which for a stream is one the source has no name for.
+// Its evaluation is a block of its own, so whatever that holds -- an object it
+// read through -- is let go before the wait.
+auto LowerDelayedAssignStmt(
+    ProcessLowerer& process, WalkFrame frame, const hir::DelayedAssignStmt& a)
+    -> diag::Result<mir::Stmt> {
+  const hir::ProceduralBody& hir_proc = process.HirBody();
+  BlockBuilder steps(frame);
+  const WalkFrame& at = steps.Frame();
+  BlockBuilder evaluation(at);
+  auto value = LowerAndAddOperand(process, evaluation.Frame(), a.rhs);
+  if (!value) return std::unexpected(std::move(value.error()));
+  const mir::ExprId held =
+      MaterializedTemporary(at, steps.Body().Add(evaluation.Build(*value)));
+
+  auto wait = BuildDelayOrEventWaitStmt(process, at, a.control);
+  if (!wait) return std::unexpected(std::move(wait.error()));
+  steps.Body().AppendStmt(*std::move(wait));
+
+  auto target = LowerLvalue(process, hir_proc.exprs.Get(a.lhs), at);
+  if (!target) return std::unexpected(std::move(target.error()));
+  auto stored = AppendStores(process.Owner(), at, *target, held);
+  if (!stored) return std::unexpected(std::move(stored.error()));
+  return steps.BuildStatement();
 }
 
 // LRM 15.5.1 `-> e;` and `->> [ delay_or_event_control ] e;`. The nonblocking

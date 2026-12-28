@@ -101,12 +101,14 @@ that identity is the suspect, not the analysis.
    _Source-faithful consequence: SV's compilation-unit boundary is where a key becomes an id, and
    nowhere else._
 3. HIR preserves LRM-level constructs without flattening them into lower-level primitives. Loops are
-   loops, assertions are assertions, classes are classes; a packed type is its declared nest and not
-   a width, and the streaming operator is itself -- its operands, the `with` range of each, and its
-   block size, zero for `>>`, which performs no re-ordering (LRM 11.4.14.2) -- with no type of its
-   own, since the stream between packing and unpacking is never visible (LRM 11.4.14), and no
-   direction, since where it stands says which it is. _Source-faithful consequence: the abstraction
-   level is the language the user wrote; flattening into a generic vocabulary is MIR's job._
+   loops, assertions are assertions, classes are classes; a blocking assignment that waits before it
+   writes (LRM 9.4.5) is one statement and not the temporary, wait and assignment it amounts to; a
+   packed type is its declared nest and not a width, and the streaming operator is itself -- its
+   operands, the `with` range of each, and its block size, zero for `>>`, which performs no
+   re-ordering (LRM 11.4.14.2) -- with no type of its own, since the stream between packing and
+   unpacking is never visible (LRM 11.4.14), and no direction, since where it stands says which it
+   is. _Source-faithful consequence: the abstraction level is the language the user wrote;
+   flattening into a generic vocabulary is MIR's job._
 4. Each compilation unit is self-contained: resolving any intra-unit reference requires no data
    outside that unit. _Source-faithful consequence: independent compilation is preserved at the
    layer where SV's unit boundary lives._
