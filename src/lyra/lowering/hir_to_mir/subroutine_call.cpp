@@ -1269,27 +1269,22 @@ template <ExprLowerer Lowerer>
 auto LowerCallInItsOwnScope(
     Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
     const SubroutineCallee& plan) -> diag::Result<mir::Expr> {
-  // A task is enabled only by a statement (LRM 13.3), which awaits it and
-  // writes back in the statement's own steps, so none reaches an expression
-  // with steps to take.
-  if (plan.kind == hir::SubroutineKind::kTask) {
+  // A call that settles no value, a task's or a void function's, is a statement
+  // (LRM 13.5), whose own steps await it and write back, so none reaches an
+  // expression with steps to take.
+  if (!plan.result_type.has_value()) {
     throw InternalError(
-        "LowerCallInItsOwnScope: a task enable with steps of its own is a "
-        "statement, never an operand -- please report this as a bug");
+        "LowerCallInItsOwnScope: a call with steps of its own that settles no "
+        "value is a statement, never an operand -- please report this as a "
+        "bug");
   }
 
-  // A function's completion is bound and written back here and now, so the
-  // steps are one block expression and the call stays where it was written.
-  // It yields the function's result, or, for one settling none -- a loop's
-  // step may be such a call (LRM 12.7.1) -- the completion itself, as such a
-  // call standing on its own does.
+  // The completion is bound and written back here and now, so the steps are one
+  // block expression, which yields the function's result, and the call stays
+  // where it was written.
   BlockBuilder steps(frame);
   auto bound = EmitCallSteps(lowerer, steps.Frame(), call, plan);
   if (!bound) return std::unexpected(std::move(bound.error()));
-  if (!plan.result_type.has_value()) {
-    return steps.Build(
-        steps.Body().ReadLocal(bound->completion, bound->payload_type));
-  }
   return steps.Build(ProjectCompletionComponent(
       steps.Body(), bound->completion, bound->payload_type, kCompletionResult,
       *plan.result_type));

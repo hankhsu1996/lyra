@@ -486,8 +486,7 @@ class HeldWriteReader {
       return;
     }
     if (std::holds_alternative<mir::ClosureExpr>(expr.data) ||
-        std::holds_alternative<mir::AwaitExpr>(expr.data) ||
-        std::holds_alternative<mir::WaitExpr>(expr.data)) {
+        mir::IsSuspension(expr.data)) {
       readable_ = false;
       return;
     }

@@ -1398,7 +1398,11 @@ it in. A **search** that stops at the first condition settling it -- the tests o
 each try one condition while the answer is open. A `foreach` is one loop per dimension it iterates,
 outermost first: a dynamically sized dimension samples its count once on entry to its level, so a
 jagged array needs no case of its own, an associative dimension walks by key, and the outermost loop
-carries the label a `break` in the body names (LRM 12.7.3, 12.8).
+carries the label a `break` in the body names (LRM 12.7.3, 12.8). A step of a `for` is lowered as
+the statement the same call or assignment makes anywhere else (LRM 12.7.1). The steps are the loop's
+own where each is one expression, as C++'s is; where one takes statements, such as a task that
+waits, each pass is the body and then the steps, and the body is a block a `continue` leaves by a
+break naming it.
 
 Text and an unpacked array of bytes of any kind stand for each other through the array's bit stream,
 which is its characters in order (LRM 6.24.3): text assigned to one -- the characters of text or of

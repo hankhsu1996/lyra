@@ -312,6 +312,12 @@ struct WalkFrame {
   // stack, and it is null outside any loop of this body.
   BreakTarget* break_leaves = nullptr;
 
+  // The block a `continue` lowered here leaves, where the innermost loop has
+  // statements of its own to run once the source's body of it ends (LRM 12.8).
+  // Null where a `continue` is the loop's own, and outside any loop of this
+  // body.
+  BreakTarget* continue_leaves = nullptr;
+
   // The innermost loop's preheader: the block holding that loop, where what
   // each pass would otherwise build again is built once, ahead of the loop.
   // Null outside any loop of this body.
@@ -623,7 +629,16 @@ struct WalkFrame {
   [[nodiscard]] auto WithBreakLeaving(BreakTarget& loop) const -> WalkFrame {
     WalkFrame next = WithLoopPreheader(current_block);
     next.break_leaves = &loop;
+    next.continue_leaves = nullptr;
     next.loop_normal_cleanups = normal_cleanups;
+    return next;
+  }
+
+  // Enters `body`, the source's body of the loop entered last, which a
+  // `continue` there leaves by naming it.
+  [[nodiscard]] auto WithContinueLeaving(BreakTarget& body) const -> WalkFrame {
+    WalkFrame next = *this;
+    next.continue_leaves = &body;
     return next;
   }
 
@@ -677,6 +692,7 @@ struct WalkFrame {
     // body holding it, so a body of its own starts outside any evaluation, and
     // whoever makes one run within one says so.
     next.break_leaves = nullptr;
+    next.continue_leaves = nullptr;
     next.loop_preheader = nullptr;
     next.normal_cleanups = nullptr;
     next.loop_normal_cleanups = nullptr;

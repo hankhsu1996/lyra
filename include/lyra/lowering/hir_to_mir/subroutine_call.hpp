@@ -160,9 +160,7 @@ auto LowerSubroutineCall(
 // settles no value -- a task enable, awaited where it stands (LRM 13.3), or a
 // void function: the steps and the call are the whole of what it does, so
 // what the source wrote lowers to a sequence of statements. Returns nullopt
-// for every other call, which the expression form lowers, as it lowers a
-// function settling no value standing anywhere else one may -- a loop's step
-// (LRM 12.7.1).
+// for every other call, which the expression form lowers.
 auto LowerSubroutineCallStmtForm(
     ProcessLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     mir::TypeId result_type) -> std::optional<diag::Result<mir::Stmt>>;

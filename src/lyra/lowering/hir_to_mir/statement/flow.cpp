@@ -174,6 +174,10 @@ auto LowerBreakStmt(const WalkFrame& frame) -> diag::Result<mir::Stmt> {
 
 auto LowerContinueStmt(const WalkFrame& frame) -> diag::Result<mir::Stmt> {
   EmitNormalCleanups(frame, frame.loop_normal_cleanups);
+  if (frame.continue_leaves != nullptr) {
+    return mir::Stmt{
+        .data = mir::BreakStmt{.target = frame.continue_leaves->Name()}};
+  }
   return mir::Stmt{.data = mir::ContinueStmt{}};
 }
 

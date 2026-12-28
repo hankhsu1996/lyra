@@ -63,9 +63,8 @@ auto LowerSFormatSystemSubroutineCall(
     -> diag::Result<mir::Expr> {
   if (info.has_output_arg) {
     throw InternalError(
-        "LowerSFormatSystemSubroutineCall: $sformat / $swrite reached "
-        "expression-position lowering; slang's task binding should reject "
-        "them outside statement position");
+        "LowerSFormatSystemSubroutineCall: a task that writes its output "
+        "argument is lowered for a value -- please report this as a bug");
   }
   // LRM 21.3.3: `$sformatf` returns the text as a string, which holds no
   // zero character (LRM 6.16).

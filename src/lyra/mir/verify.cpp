@@ -3406,8 +3406,7 @@ void VerifyCannotUnwind(const Stmt& stmt, const auto& describe) {
 
 void VerifyCannotUnwind(
     const CompilationUnit& unit, const Expr& expr, const auto& describe) {
-  if (std::holds_alternative<AwaitExpr>(expr.data) ||
-      std::holds_alternative<WaitExpr>(expr.data)) {
+  if (IsSuspension(expr.data)) {
     RefuseUnwinding("waits", describe);
   }
   if (const auto* made = std::get_if<NewExpr>(&expr.data);
