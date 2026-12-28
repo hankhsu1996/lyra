@@ -181,7 +181,7 @@ auto DumpedRangeOf(const abi::Typespec& type) -> std::optional<support::Range> {
     const std::int64_t span = outermost->left > outermost->right
                                   ? outermost->left - outermost->right + 1
                                   : outermost->right - outermost->left + 1;
-    if (span == static_cast<std::int64_t>(type.width)) {
+    if (std::cmp_equal(span, type.width)) {
       return outermost;
     }
     return support::Range{

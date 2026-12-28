@@ -150,10 +150,10 @@ class ArmedObservation {
 class Observation {
  public:
   Observation();
-  Observation(const Observation&) noexcept;
-  auto operator=(const Observation&) noexcept -> Observation&;
-  Observation(Observation&&) noexcept;
-  auto operator=(Observation&&) noexcept -> Observation&;
+  Observation(const Observation& other) noexcept;
+  auto operator=(const Observation& other) noexcept -> Observation&;
+  Observation(Observation&& other) noexcept;
+  auto operator=(Observation&& other) noexcept -> Observation&;
   ~Observation();
 
   // Being reached is the whole condition, so there is nothing armed to hold.

@@ -196,8 +196,8 @@ void AccessReport::SettleAsImplicitList() {
         // read's part lies in.
         const bool holds_read =
             entry_depth < read_depth && entry_run.has_value() &&
-            static_cast<std::uint64_t>(entry_run->first) <=
-                read_path.Steps()[entry_depth] &&
+            std::cmp_less_equal(
+                entry_run->first, read_path.Steps()[entry_depth]) &&
             read_path.Steps()[entry_depth] -
                     static_cast<std::uint64_t>(entry_run->first) <
                 static_cast<std::uint64_t>(entry_run->count);

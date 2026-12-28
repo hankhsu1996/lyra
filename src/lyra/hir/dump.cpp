@@ -3321,7 +3321,7 @@ class HirDumper {
   void DumpProceduralDeclarations(
       const ProceduralBody& body,
       const base::Registry<ProceduralScopeDecl, ProceduralScopeId>& scopes) {
-    if (body.procedural_vars.size() != 0) {
+    if (!body.procedural_vars.empty()) {
       Line("ProceduralVars:");
       Indent();
       for (const ProceduralVarId id : body.procedural_vars.Ids()) {
@@ -3337,19 +3337,19 @@ class HirDumper {
       }
       Dedent();
     }
-    if (body.controlled_assertions.size() != 0) {
+    if (!body.controlled_assertions.empty()) {
       Line("ControlledAssertions:");
       Indent();
       DumpControlledAssertions(body);
       Dedent();
     }
-    if (body.sequence_instantiations.size() != 0) {
+    if (!body.sequence_instantiations.empty()) {
       Line("SequenceInstantiations:");
       Indent();
       DumpSequenceInstantiations(body);
       Dedent();
     }
-    if (body.property_instantiations.size() != 0) {
+    if (!body.property_instantiations.empty()) {
       Line("PropertyInstantiations:");
       Indent();
       DumpPropertyInstantiations(body);
