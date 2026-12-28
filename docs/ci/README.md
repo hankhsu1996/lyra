@@ -277,7 +277,7 @@ leaves out of each one whatever it is still wrong the same way without, and prin
 they have in common:
 
 ```bash
-bazel build //:lyra //tests:search_randomize
+bazel build //tests:search_randomize
 ./bazel-bin/tests/search_randomize 439 1 1   # first number, how many, programs at once
 ```
 

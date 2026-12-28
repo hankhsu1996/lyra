@@ -16,5 +16,5 @@ release artifact that someone outside the project could alter.
 ## Reporting one
 
 Report it privately, through the repository's **Security** tab and **Report a vulnerability**, not
-in a public issue. Say which commit you used, how to reproduce it, and what an attacker gains. You
-will get an answer in the advisory, and the fix and the advisory are published together.
+in a public issue. Say what `lyra --version` prints, how to reproduce it, and what an attacker
+gains. You will get an answer in the advisory, and the fix and the advisory are published together.

@@ -180,7 +180,7 @@ auto main(int argc, char** argv) -> int {
     }
   }
   const std::vector<Found> found =
-      Search(runfiles->Rlocation("_main/lyra"), first, count, width);
+      Search(runfiles->Rlocation("_main/lyra_unstamped"), first, count, width);
   Report(found);
   const auto not_run = std::ranges::count_if(found, [](const Found& one) {
     return std::holds_alternative<DidNotRun>(one.what);

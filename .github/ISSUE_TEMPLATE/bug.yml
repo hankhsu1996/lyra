@@ -21,7 +21,7 @@ body:
     id: version
     attributes:
       label: Lyra version
-      description: The commit you built Lyra from (`git rev-parse HEAD` in your Lyra checkout).
+      description: What `lyra --version` prints.
     validations:
       required: true
   - type: dropdown

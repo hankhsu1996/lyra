@@ -1059,7 +1059,7 @@ parallel_cc_test(
     srcs = ["cli_test.cpp"],
     compiles_at_once = _COMPILES_AT_ONCE,
     copts = LYRA_COPTS,
-    data = ["//:lyra"],
+    data = ["//:lyra_unstamped"],
     shard_count = 50,
     deps = [
         ":framework",
@@ -1078,7 +1078,7 @@ parallel_cc_test(
 # as well build several files at once, so each target says how many.
 CLI_PATH_DATA = [
     "coalesced_comb_updates/main.sv",
-    "//:lyra",
+    "//:lyra_unstamped",
 ]
 
 CLI_PATH_DEPS = [
@@ -1116,6 +1116,23 @@ parallel_cc_test(
     deps = CLI_PATH_DEPS,
 )
 
+# The one test that runs the `lyra` a person builds, whose commit it reads, so
+# it runs again at every commit.
+cc_test(
+    name = "version_test",
+    size = "small",
+    srcs = ["version_test.cpp"],
+    copts = LYRA_COPTS,
+    data = [
+        "//:lyra",
+        "//:lyra_unstamped",
+    ],
+    deps = [
+        ":framework",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # The command a reader types names no backend, so each example is built as a
 # reader's would be and linked by whichever host compiler the executing machine
 # has. It is one build per shipped example, seconds each, so it gates.
@@ -1126,7 +1143,7 @@ cc_test(
     copts = LYRA_COPTS,
     data = [
         "//:examples",
-        "//:lyra",
+        "//:lyra_unstamped",
     ],
     deps = [
         ":framework",
@@ -1145,7 +1162,7 @@ cc_test(
     size = "medium",
     srcs = ["growth_test.cpp"],
     copts = LYRA_COPTS,
-    data = ["//:lyra"] + glob([
+    data = ["//:lyra_unstamped"] + glob([
         "growth/*.sv",
         "growth/*.yaml",
         "paths/*.growth.yaml",
@@ -1171,7 +1188,7 @@ cc_test(
     size = "medium",
     srcs = ["incremental_test.cpp"],
     copts = LYRA_COPTS,
-    data = ["//:lyra"] + glob([
+    data = ["//:lyra_unstamped"] + glob([
         "incremental/**/*.sv",
         "paths/*.incremental.yaml",
     ]),
@@ -1195,7 +1212,7 @@ parallel_cc_test(
     srcs = ["design_run_test.cpp"],
     compiles_at_once = _COMPILES_AT_ONCE,
     copts = LYRA_COPTS,
-    data = ["//:lyra"],
+    data = ["//:lyra_unstamped"],
     tags = ["cost"],
     deps = [
         ":framework",
@@ -1246,7 +1263,7 @@ parallel_cc_test(
     copts = LYRA_COPTS,
     data = [
         ":external_design_inputs",
-        "//:lyra",
+        "//:lyra_unstamped",
     ],
     tags = [
         "manual",
@@ -1286,7 +1303,7 @@ cc_test(
     size = "medium",
     srcs = ["compile_stack_test.cpp"],
     copts = LYRA_COPTS,
-    data = ["//:lyra"],
+    data = ["//:lyra_unstamped"],
     tags = ["cost"],
     deps = [
         ":framework",
@@ -1303,7 +1320,7 @@ cc_test(
     size = "medium",
     srcs = ["values_off_the_stack_llvm_test.cpp"],
     copts = LYRA_COPTS,
-    data = ["//:lyra"],
+    data = ["//:lyra_unstamped"],
     tags = ["cost"],
     deps = [
         ":framework",
@@ -1317,7 +1334,7 @@ cc_test(
     srcs = ["values_off_the_stack_cpp_test.cpp"],
     copts = LYRA_COPTS,
     data = [
-        "//:lyra",
+        "//:lyra_unstamped",
         "@llvm//:builtin_resource_dir",
         "@llvm//tools:clang++",
     ],
@@ -1337,7 +1354,7 @@ cc_test(
     size = "medium",
     srcs = ["assertion_verdicts_test.cpp"],
     copts = LYRA_COPTS,
-    data = ["//:lyra"],
+    data = ["//:lyra_unstamped"],
     shard_count = 10,
     deps = [
         ":framework",
@@ -1357,7 +1374,7 @@ cc_test(
     copts = LYRA_COPTS,
     data = [
         "paths/llvm.randomize.yaml",
-        "//:lyra",
+        "//:lyra_unstamped",
     ],
     shard_count = 27,
     deps = [
@@ -1372,7 +1389,7 @@ cc_binary(
     name = "search_randomize",
     srcs = ["search_randomize.cpp"],
     copts = LYRA_COPTS,
-    data = ["//:lyra"],
+    data = ["//:lyra_unstamped"],
     deps = [
         ":framework",
         "@bazel_tools//tools/cpp/runfiles",
@@ -1388,7 +1405,7 @@ cc_test(
     size = "medium",
     srcs = ["out_of_memory_test.cpp"],
     copts = LYRA_COPTS,
-    data = ["//:lyra"],
+    data = ["//:lyra_unstamped"],
     tags = ["cost"],
     deps = [
         ":framework",
@@ -1404,7 +1421,7 @@ cc_test(
     size = "medium",
     srcs = ["run_memory_test.cpp"],
     copts = LYRA_COPTS,
-    data = ["//:lyra"],
+    data = ["//:lyra_unstamped"],
     tags = ["cost"],
     deps = [
         ":framework",
@@ -1426,7 +1443,7 @@ parallel_cc_test(
     srcs = ["emitted_project_test.cpp"],
     compiles_at_once = _COMPILES_AT_ONCE,
     copts = LYRA_COPTS,
-    data = ["//:lyra"],
+    data = ["//:lyra_unstamped"],
     shard_count = 50,
     # The cases asking what each compiler makes of an optimized link compile
     # the runtime beside the design, under the clang and the GCC a machine has
@@ -1454,7 +1471,7 @@ cc_test(
     # a prepared header and which flags it takes are its own: the clang of the
     # release Lyra links, which it is handed, and the executing machine's GCC.
     data = [
-        "//:lyra",
+        "//:lyra_unstamped",
         "@llvm//:builtin_resource_dir",
         "@llvm//tools:clang++",
     ],
@@ -1477,7 +1494,7 @@ cc_test(
     # reads what each object defines and asks for, and what each of its
     # sections refers to, with that release's symbol lister and object dumper.
     data = [
-        "//:lyra",
+        "//:lyra_unstamped",
         "@llvm//:builtin_resource_dir",
         "@llvm//tools:clang++",
         "@llvm//tools:llvm-nm",
@@ -1501,7 +1518,7 @@ cc_test(
 # module is then executed does not change which programs it accepts. Each target
 # reads the same corpus and the record of what its own path currently refuses.
 CONFORMANCE_DATA = [
-    "//:lyra",
+    "//:lyra_unstamped",
 ] + glob(
     [
         "choices/**/*.c",

@@ -8,6 +8,7 @@ load("//tools/bazel:embed.bzl", "embedded_text")
 load("//tools/bazel:notices.bzl", "notices")
 load("//tools/bazel:ports.bzl", "port_store")
 load("//tools/bazel:shipped.bzl", "sanitizer_runtime", "shipped_artifact", "shipped_headers", "shipped_sources")
+load("//tools/bazel:source_commit.bzl", "source_commit")
 
 # Compile every declared header once on its own, so a header that only builds
 # because some source happened to include its dependency first fails here
@@ -797,9 +798,26 @@ cc_library(
     ],
 )
 
-cc_binary(
-    name = "lyra",
-    srcs = ["src/lyra/cli/main.cpp"],
+source_commit(
+    name = "lyra_commit",
+    recorded = True,
+)
+
+source_commit(
+    name = "lyra_unstamped_commit",
+    recorded = False,
+)
+
+# `lyra` is the compiler a person builds, and `lyra_unstamped` the same one
+# recording no commit, which is the one a test runs. A test takes the binary as
+# an input, so one naming its commit would run every test again at each commit,
+# whatever the commit changed.
+[cc_binary(
+    name = name,
+    srcs = [
+        "src/lyra/cli/main.cpp",
+        commit,
+    ],
     copts = LYRA_COPTS,
     data = [
         ":address_sanitizer_runtime",
@@ -826,7 +844,11 @@ cc_binary(
         ":driver",
         ":frontend",
         ":status",
+        "@fmt",
         "@llvm-project//llvm:Support",
         "@slang",
     ],
-)
+) for name, commit in [
+    ("lyra", ":lyra_commit"),
+    ("lyra_unstamped", ":lyra_unstamped_commit"),
+]]

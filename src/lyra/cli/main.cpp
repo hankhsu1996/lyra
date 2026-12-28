@@ -8,14 +8,17 @@
 #include <unistd.h>
 #include <utility>
 
+#include <fmt/format.h>
 #include <llvm/Support/ErrorHandling.h>
 #include <slang/driver/Driver.h>
 
 #include "lyra/base/memory_watch.hpp"
 #include "lyra/base/stack_thread.hpp"
+#include "lyra/base/version.hpp"
 #include "lyra/base/write_all.hpp"
 #include "lyra/cli/command_line.hpp"
 #include "lyra/cli/commands.hpp"
+#include "lyra/cli/source_commit.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/diag/render.hpp"
@@ -53,6 +56,12 @@ auto RunLyra(int argc, char** argv) -> int {
   const std::string program_path =
       raw_args.empty() ? std::string{} : std::string(raw_args.front());
   auto argv_split = lyra::cli::SplitAtSeparator(raw_args);
+  if (lyra::cli::WantsVersion(argv_split.lyra)) {
+    fmt::print(
+        "lyra {} ({})\n", lyra::base::LyraVersion(),
+        lyra::cli::SourceCommit().value_or("no commit recorded"));
+    return 0;
+  }
   auto command = lyra::cli::TakeCommandWords(argv_split.lyra);
   const std::optional<lyra::cli::CommandKind> named =
       command ? std::optional{*command} : std::nullopt;
