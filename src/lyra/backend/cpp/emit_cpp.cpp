@@ -505,7 +505,7 @@ auto RenderHostMain(const mir::CompilationUnit& root, std::string_view notices)
   }
   out.text += ");\n";
   out.text += "}\n";
-  return std::move(out).Into("main.cpp");
+  return std::move(out).Into(std::string(kEntryFile));
 }
 
 // `namespace sv_unit_Top { namespace sv_body_Top { extern const T sv_data_0_3

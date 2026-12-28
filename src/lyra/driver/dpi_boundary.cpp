@@ -192,15 +192,6 @@ auto Classify(const DpiLinkRequest& request) -> diag::Result<DpiLinkInput> {
   return ClassifyCompiled(request.path);
 }
 
-// The file the user handed over.
-auto DpiInputPath(const DpiLinkInput& input) -> const std::filesystem::path& {
-  return std::visit(
-      [](const auto& kind) -> const std::filesystem::path& {
-        return kind.path;
-      },
-      input);
-}
-
 // Whether the dynamic loader looks for `library` along the program's run path.
 // It opens any other by the path the program records for it: the soname where
 // that holds a '/', and the library's own path where it declares none.
@@ -324,6 +315,14 @@ auto CheckEachLibraryIsFoundFirst(std::span<const DpiLinkInput> inputs)
 }
 
 }  // namespace
+
+auto DpiInputPath(const DpiLinkInput& input) -> const std::filesystem::path& {
+  return std::visit(
+      [](const auto& kind) -> const std::filesystem::path& {
+        return kind.path;
+      },
+      input);
+}
 
 auto GatheredNameOf(const DpiLinkInput& input) -> std::string {
   return std::visit(
