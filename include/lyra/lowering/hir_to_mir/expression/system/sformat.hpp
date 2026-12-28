@@ -11,11 +11,9 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-// LRM 21.3.3 expression-position entry. Only `$sformatf` reaches here
-// legitimately (a function returning a `value::String`); `$sformat` /
-// `$swrite*` are tasks and slang rejects them as expressions, so a call
-// arriving with `info.has_output_arg == true` is an upstream invariant
-// violation and raises `InternalError`.
+// The value a call yields (LRM 21.3.3), which `$sformatf` alone has: `$sformat`
+// and the `$swrite` tasks write an output argument and yield nothing, so a call
+// of one is lowered only as a statement.
 template <ExprLowerer Lowerer>
 auto LowerSFormatSystemSubroutineCall(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,

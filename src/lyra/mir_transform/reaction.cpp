@@ -103,18 +103,13 @@ auto BuiltForAReaction(const mir::Block& block, const mir::LocalDeclStmt& decl)
       .has_value();
 }
 
-auto Stops(const mir::ExprData& data) -> bool {
-  return std::holds_alternative<mir::WaitExpr>(data) ||
-         std::holds_alternative<mir::AwaitExpr>(data);
-}
-
 // Whether anything in `block`, at any depth, stops the execution running it,
 // other than `allowed`, one of `block`'s own expressions.
 auto StopsWithin(const mir::Block& block, std::optional<mir::ExprId> allowed)
     -> bool {
   return mir::AnyExpr(
       block, [&](const mir::Block& in, mir::ExprId id, const mir::Expr& expr) {
-        return Stops(expr.data) && (&in != &block || allowed != id);
+        return mir::IsSuspension(expr.data) && (&in != &block || allowed != id);
       });
 }
 
@@ -354,8 +349,9 @@ auto MatchReaction(
 
   // Every expression of the body's own block belongs to a statement before the
   // loop, which has none, or to the bare return.
-  if (std::ranges::any_of(
-          body.exprs, [](const mir::Expr& expr) { return Stops(expr.data); })) {
+  if (std::ranges::any_of(body.exprs, [](const mir::Expr& expr) {
+        return mir::IsSuspension(expr.data);
+      })) {
     return std::nullopt;
   }
   for (const mir::BlockId child : body.child_scopes.Ids()) {

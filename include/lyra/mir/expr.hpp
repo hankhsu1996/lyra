@@ -800,6 +800,14 @@ struct Expr {
 // value.
 [[nodiscard]] auto IsPlace(const ExprData& data) -> bool;
 
+// Whether `data` suspends the execution evaluating it: awaiting another
+// execution, or stopping at a wait. Such a node stands only at the top of a
+// statement.
+[[nodiscard]] inline auto IsSuspension(const ExprData& data) -> bool {
+  return std::holds_alternative<AwaitExpr>(data) ||
+         std::holds_alternative<WaitExpr>(data);
+}
+
 // Whether `data` is a constant: a value the same wherever and whenever it is
 // evaluated, which is what its kind is -- a literal, or a reference to a value
 // the unit states once, such as an integral constant, an enumeration's table

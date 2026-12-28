@@ -319,8 +319,8 @@ class ProcessLowerer {
     return LowerAsPlace(HirExprs().Get(id), std::move(frame));
   }
 
-  // The same expression where nothing reads its value: a statement, a loop's
-  // initializer or step. A write is then the write alone.
+  // The same expression where nothing reads its value: a statement or a loop's
+  // initializer. A write is then the write alone.
   auto LowerIgnoredExpr(const hir::Expr& expr, WalkFrame frame)
       -> diag::Result<mir::Expr>;
 

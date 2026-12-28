@@ -1,12 +1,15 @@
 #include "lyra/lowering/hir_to_mir/statement/loops.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <limits>
 #include <optional>
+#include <span>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/hir/expr_id.hpp"
@@ -21,6 +24,7 @@
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/real_literal.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
+#include "lyra/lowering/hir_to_mir/statement/assignment.hpp"
 #include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
@@ -44,46 +48,56 @@ namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
-// An expression a loop evaluates once per iteration -- its condition, its step
-// -- lowered through steps of its own. Whatever lowering it binds is then bound
-// each time it is evaluated: a statement placed in the block the loop stands in
-// would run once, ahead of the loop, however many iterations follow. `lower`
-// builds the value the steps yield, in their block.
-template <typename Lower>
-auto LowerPerIteration(const WalkFrame& frame, const Lower& lower)
-    -> diag::Result<mir::Expr> {
-  BlockBuilder steps(frame);
-  auto value = lower(steps.Frame());
-  if (!value) return std::unexpected(std::move(value.error()));
-  return steps.Build(*value);
-}
-
-// A loop's condition, as the machine boolean the loop tests.
+// A loop's condition, as the machine boolean the loop tests, lowered through
+// steps of its own. Whatever lowering it binds is then bound each time it is
+// evaluated: a statement placed in the block the loop stands in would run once,
+// ahead of the loop, however many passes follow.
 auto LowerLoopCondition(
     ProcessLowerer& process, const WalkFrame& frame, hir::ExprId condition)
     -> diag::Result<mir::Expr> {
-  return LowerPerIteration(
-      frame, [&](const WalkFrame& at) -> diag::Result<mir::ExprId> {
-        auto lowered =
-            process.LowerExpr(process.HirBody().exprs.Get(condition), at);
-        if (!lowered) return std::unexpected(std::move(lowered.error()));
-        mir::Builder body = at.Builder();
-        return ReduceToCondition(
-            process.Owner().Unit(), body, body.Add(*std::move(lowered)));
-      });
+  BlockBuilder steps(frame);
+  auto lowered =
+      process.LowerExpr(process.HirBody().exprs.Get(condition), steps.Frame());
+  if (!lowered) return std::unexpected(std::move(lowered.error()));
+  mir::Builder body = steps.Body();
+  return steps.Build(ReduceToCondition(
+      process.Owner().Unit(), body, body.Add(*std::move(lowered))));
 }
 
-// A loop's step, evaluated for its effect.
+// A step of a `for` (LRM 12.7.1), as the statement it makes. `block` holds its
+// nodes and what runs ahead of it, so whatever lowering it binds is bound on
+// each pass, and it belongs to no other block yet.
+struct LoopStep {
+  mir::Block block;
+  mir::Stmt stmt;
+};
+
 auto LowerLoopStep(
     ProcessLowerer& process, const WalkFrame& frame, hir::ExprId step)
-    -> diag::Result<mir::Expr> {
-  return LowerPerIteration(
-      frame, [&](const WalkFrame& at) -> diag::Result<mir::ExprId> {
-        auto lowered =
-            process.LowerIgnoredExpr(process.HirBody().exprs.Get(step), at);
-        if (!lowered) return std::unexpected(std::move(lowered.error()));
-        return at.Builder().Add(*std::move(lowered));
-      });
+    -> diag::Result<LoopStep> {
+  mir::Block block;
+  auto stmt = LowerExprStmt(
+      process, frame.WithBlock(&block), hir::ExprStmt{.expr = step});
+  if (!stmt) return std::unexpected(std::move(stmt.error()));
+  return LoopStep{.block = std::move(block), .stmt = *std::move(stmt)};
+}
+
+// The expression each of `steps` is the whole of, or nothing where one is more
+// than an expression. A suspension is more, since it stands only as a
+// statement.
+auto WholeExprs(std::span<const LoopStep> steps)
+    -> std::optional<std::vector<mir::ExprId>> {
+  std::vector<mir::ExprId> exprs;
+  exprs.reserve(steps.size());
+  for (const LoopStep& step : steps) {
+    const auto* evaluated = std::get_if<mir::ExprStmt>(&step.stmt.data);
+    if (evaluated == nullptr ||
+        mir::IsSuspension(step.block.exprs.Get(evaluated->expr).data)) {
+      return std::nullopt;
+    }
+    exprs.push_back(evaluated->expr);
+  }
+  return exprs;
 }
 
 // The body of a loop built as one loop, which a `break` written in it leaves
@@ -92,6 +106,31 @@ auto LowerLoopBody(
     ProcessLowerer& process, const WalkFrame& frame, hir::StmtId body,
     BreakTarget& leaves) -> diag::Result<mir::Block> {
   return LowerStmtIntoChildScope(process, frame.WithBreakLeaving(leaves), body);
+}
+
+// One pass of a `for` whose steps are statements: the body, and then the
+// steps, which a `continue` in the body reaches by leaving the body (LRM 12.8).
+auto LowerPassWithSteps(
+    ProcessLowerer& process, const WalkFrame& frame, hir::StmtId body,
+    std::vector<LoopStep> steps, BreakTarget& leaves)
+    -> diag::Result<mir::Block> {
+  mir::Block pass;
+  mir::Builder statements(pass, frame.span);
+  BreakTarget body_leaves(*frame.bindings);
+  auto lowered = LowerStmtIntoChildScope(
+      process, frame.WithBreakLeaving(leaves).WithContinueLeaving(body_leaves),
+      body);
+  if (!lowered) return std::unexpected(std::move(lowered.error()));
+  statements.AppendStmt(
+      mir::BlockStmt{
+          .scope = statements.AddScope(*std::move(lowered)),
+          .break_label = body_leaves.Label()});
+  for (LoopStep& step : steps) {
+    mir::Builder(step.block, frame.span).AppendStmt(std::move(step.stmt));
+    statements.AppendStmt(
+        mir::BlockStmt{.scope = statements.AddScope(std::move(step.block))});
+  }
+  return pass;
 }
 
 }  // namespace
@@ -120,18 +159,39 @@ auto LowerForStmt(
     cond_id = block.Add(*std::move(cond_or));
   }
 
+  std::vector<LoopStep> steps;
+  steps.reserve(f.step.size());
+  for (const hir::ExprId step : f.step) {
+    auto lowered = LowerLoopStep(process, frame, step);
+    if (!lowered) return std::unexpected(std::move(lowered.error()));
+    steps.push_back(*std::move(lowered));
+  }
+
+  // The loop holds its steps as expressions, as C++'s does, so where one is
+  // more than an expression they all run as statements at the end of each pass.
+  const std::optional<std::vector<mir::ExprId>> values = WholeExprs(steps);
   std::vector<mir::ExprId> step_ids;
-  step_ids.reserve(f.step.size());
-  for (const hir::ExprId step_hid : f.step) {
-    auto step_or = LowerLoopStep(process, frame, step_hid);
-    if (!step_or) {
-      return std::unexpected(std::move(step_or.error()));
+  if (values.has_value()) {
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+      mir::Block& held = steps[i].block;
+      const mir::ExprId value =
+          mir::Builder(held, frame.span)
+              .AsValue(process.Owner().Unit().types, (*values)[i]);
+      const mir::TypeId type = held.exprs.Get(value).type;
+      step_ids.push_back(block.Add(
+          mir::Expr{
+              .data =
+                  mir::BlockExpr{
+                      .scope = block.AddScope(std::move(held)), .value = value},
+              .type = type}));
     }
-    step_ids.push_back(block.Add(*std::move(step_or)));
   }
 
   BreakTarget leaves(*frame.bindings);
-  auto body_or = LowerLoopBody(process, frame, f.body, leaves);
+  auto body_or = values.has_value()
+                     ? LowerLoopBody(process, frame, f.body, leaves)
+                     : LowerPassWithSteps(
+                           process, frame, f.body, std::move(steps), leaves);
   if (!body_or) {
     return std::unexpected(std::move(body_or.error()));
   }

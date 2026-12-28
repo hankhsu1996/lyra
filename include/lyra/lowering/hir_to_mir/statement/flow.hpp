@@ -2,7 +2,7 @@
 
 // Lowering of variable-declaration and flow-control statements: declarations
 // of a body's automatic variables (LRM 6.21), `return` (LRM 13.4.1), `break` /
-// `continue` (LRM 12.7).
+// `continue` (LRM 12.8).
 
 #include <functional>
 #include <optional>
@@ -63,6 +63,9 @@ auto LowerReturnStmt(
 // loop of the nest it is built as.
 auto LowerBreakStmt(const WalkFrame& frame) -> diag::Result<mir::Stmt>;
 
+// A `continue` goes to the end of the innermost loop the source wrote around it
+// (LRM 12.8): the loop's own next pass, or, where the frame names the block the
+// loop's body is, what the loop runs after that block.
 auto LowerContinueStmt(const WalkFrame& frame) -> diag::Result<mir::Stmt>;
 
 }  // namespace lyra::lowering::hir_to_mir

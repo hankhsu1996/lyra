@@ -1526,10 +1526,8 @@ auto PopulateForeignImportSteps(
   return result;
 }
 
-// That call as an expression. One returning nothing yields the empty product,
-// as a call of any subroutine completing with no value does, since a place that
-// takes an expression, the step of a `for` loop (LRM 12.7.1), takes a call of
-// a void function too.
+// That call as an expression, which yields what the function returns. A call of
+// one returning nothing is a statement (LRM 13.5).
 template <ExprLowerer Lowerer>
 auto LowerForeignImportSequenced(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
@@ -1539,11 +1537,12 @@ auto LowerForeignImportSequenced(
   auto result =
       PopulateForeignImportSteps(lowerer, steps, c, import, ref, result_type);
   if (!result) return std::unexpected(std::move(result.error()));
-  if (result->has_value()) return steps.Build(**result);
-  return steps.Build(steps.Body().Add(
-      mir::Expr{
-          .data = mir::CompositeExpr{.parts = {}},
-          .type = CompletionPayloadType(lowerer.Owner().Unit(), {})}));
+  if (!result->has_value()) {
+    throw InternalError(
+        "LowerForeignImportSequenced: a call of an import that returns nothing "
+        "is a statement, never an operand -- please report this as a bug");
+  }
+  return steps.Build(**result);
 }
 
 // The task import call (LRM 35.5.2): a task has no SV return, so the call
