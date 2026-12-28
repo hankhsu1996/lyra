@@ -28,6 +28,8 @@ module Top;
   ints_t arr;
   int keys [4];
   ints_t seeds;
+  logic [15:0] seed_upper;
+  logic [15:0] seed_lower [4];
   int map [int];
   Holder held;
   ints_t converted;
@@ -106,6 +108,12 @@ module Top;
     counts["the seed of $random"] = calls;
 
     calls = 0;
+    seed_upper = 0;
+    seed_lower[2] = 7;
+    drawn = $dist_uniform({seed_upper, seed_lower[counted(2)]}, 0, 9);
+    counts["a member of a distribution's seed"] = calls;
+
+    calls = 0;
     matched = $value$plusargs("DEST=%d", converted[counted(2)]);
     counts["the variable of $value$plusargs"] = calls;
 
@@ -139,8 +147,8 @@ module Top;
     foreach (counts[what])
       if (counts[what] !== 1)
         $fatal(1, "%s was evaluated %0d times, expected 1", what, counts[what]);
-    if (counts.num() !== 10)
-      $fatal(1, "%0d evaluations were counted, expected 10", counts.num());
+    if (counts.num() !== 11)
+      $fatal(1, "%0d evaluations were counted, expected 11", counts.num());
 
     if (arr != ints_t'{5, 15, 6, 5})
       $fatal(1, "the subroutines left arr at %p, expected '{5, 15, 6, 5}", arr);

@@ -140,16 +140,11 @@ auto LowerDistributionSystemSubroutineCall(
   mir::Builder body = steps.Body();
   const WalkFrame& step_frame = steps.Frame();
 
-  // LRM 20.14.1 / 20.14.2 make the seed an integral variable the draw reads and
+  // LRM 20.14.1 / 20.14.2 make the seed an integral value the draw reads and
   // advances. It keeps the type the design declared, so the advanced value is
   // stored back in that type, which is what the design reads next.
-  const hir::Expr& hir_seed = hir_exprs.Get(operands[0]);
-  if (IsJoin(lowerer, hir_seed)) {
-    return diag::Fail(
-        hir_seed.span, diag::DiagCode::kUnsupportedSubroutineArgument,
-        "a seed that joins several variables is not yet supported");
-  }
-  auto seed_place_or = LowerLvalue(lowerer, hir_seed, step_frame);
+  auto seed_place_or =
+      LowerLvalue(lowerer, hir_exprs.Get(operands[0]), step_frame);
   if (!seed_place_or) {
     return std::unexpected(std::move(seed_place_or.error()));
   }
