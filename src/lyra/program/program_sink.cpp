@@ -65,6 +65,7 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_file_gets", &lyra_rt_file_gets);
   add("lyra_rt_file_scan", &lyra_rt_file_scan);
   add("lyra_rt_file_error", &lyra_rt_file_error);
+  add("lyra_rt_describe_file_error", &lyra_rt_describe_file_error);
   add("lyra_rt_file_read", &lyra_rt_file_read);
   add("lyra_rt_file_read_words", &lyra_rt_file_read_words);
   add("lyra_rt_file_ungetc", &lyra_rt_file_ungetc);
@@ -969,6 +970,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_string_value_cell_load", &lyra_rt_string_value_cell_load);
   add("lyra_rt_assert", &lyra_rt_assert);
   add("lyra_rt_string_from_bits", &lyra_rt_string_from_bits);
+  add("lyra_rt_string_from_literal_text", &lyra_rt_string_from_literal_text);
   add("lyra_rt_string_as_text", &lyra_rt_string_as_text);
   add("lyra_rt_string_count_bits", &lyra_rt_string_count_bits);
   add("lyra_rt_string_view", &lyra_rt_string_view);
@@ -994,6 +996,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_scan_string", &lyra_rt_scan_string);
   add("lyra_rt_byte_string_of_characters", &lyra_rt_byte_string_of_characters);
   add("lyra_rt_byte_string_to_bit_vec", &lyra_rt_byte_string_to_bit_vec);
+  add("lyra_rt_byte_string_len", &lyra_rt_byte_string_len);
   add("lyra_rt_string_add", &lyra_rt_string_add);
   add("lyra_rt_replicate_string", &lyra_rt_replicate_string);
   add("lyra_rt_string_concat", &lyra_rt_string_concat);

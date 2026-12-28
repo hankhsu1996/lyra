@@ -14,11 +14,13 @@
 namespace lyra::value {
 
 // Text of any byte, a zero one included, as Rust's `ByteString` is: what a
-// format writes (LRM 21.2.1), and what a scan reads -- a field of a file, or
-// the characters of a string, of an integral value or of an array of bytes (LRM
-// 21.3.4.3). It is no value of the design. It reaches one only by the rules for
-// assigning a string literal to a variable (LRM 5.9), which say for each kind
-// of destination what of the text is kept, and reaches a file whole.
+// format writes (LRM 21.2.1), a line read from a file (LRM 21.3.4.2), the
+// description of a file error (LRM 21.3.7), and what a scan reads -- a field of
+// a file, or the characters of a string, of an integral value or of an array of
+// bytes (LRM 21.3.4.3). It is no value of the design. It reaches one only by
+// the rules for assigning a string literal to a variable (LRM 5.9), which say
+// for each kind of destination what of the text is kept, and reaches a file
+// whole.
 class ByteString {
  public:
   ByteString() = default;
@@ -44,6 +46,12 @@ class ByteString {
     BitVec run = BitVec::Zeros(8 * std::uint64_t{bytes_.size()});
     FromBytes(run.MutableView(), std::span<const char>(bytes_));
     return run;
+  }
+
+  // How many characters the text is, a zero one included, as the `int` a
+  // function reading them answers (LRM 21.3.4.2).
+  [[nodiscard]] auto Len() const -> Int {
+    return Int::FromInt(static_cast<std::int64_t>(bytes_.size()));
   }
 
   [[nodiscard]] auto View() const -> std::string_view {

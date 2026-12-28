@@ -100,6 +100,13 @@ auto ToString(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId operand,
     mir::TypeId destination) -> mir::Expr {
   const mir::Type& source = unit.types.Get(block.Get(operand).type);
+  // LRM 5.9: text taken as a string literal is, every zero character dropped
+  // (LRM 6.16).
+  if (source.IsDeclaredBy(support::LibraryDecl::kByteString)) {
+    return mir::MakeCallExpr(
+        mir::Direct{.target = support::BuiltinFn::kStringFromLiteralText},
+        {operand}, destination);
+  }
   // An unpacked array of bytes read as the string its characters make, which
   // holds no zero character (LRM 21.3.3, 6.16).
   if (IsArrayOfBytes(unit, block.Get(operand).type)) {

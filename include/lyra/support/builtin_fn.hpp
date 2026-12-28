@@ -950,11 +950,11 @@ enum class BuiltinFn : std::uint16_t {
   kScanString,
   kByteStringOfCharacters,
   kStringAsText,
-  // LRM 21.3 file-IO subsystem methods on the `files` broker. Each is a
-  // FileTable instance method whose receiver is `runtime.Files()`; the
-  // descriptor / FD operands are SV-typed packed values, so the lowered
-  // call carries the same shapes the user wrote. `Open` returns the
-  // descriptor value (LRM 21.3.1); the read family yields byte counts;
+  // LRM 21.3 file-IO subsystem methods on the `files` broker. Each but the
+  // description of an error code, a free function, is a FileTable instance
+  // method whose receiver is `runtime.Files()`, and is handed a descriptor as a
+  // machine integer. `Open` returns the descriptor value (LRM 21.3.1); a line
+  // read yields its text, and a binary read a byte count and what it filled;
   // `Close` / `Flush` are void. The `kFile` prefix disambiguates from
   // string's `kGetc` (LRM 6.16) which targets a different receiver.
   //
@@ -980,6 +980,7 @@ enum class BuiltinFn : std::uint16_t {
   kFileTell,
   kFileEof,
   kFileError,
+  kDescribeFileError,
   kFileFlush,
   kFileFlushAll,
   // LRM 21.7 value dumps. Free functions on `lyra::runtime` that take the
@@ -1965,12 +1966,17 @@ enum class BuiltinFn : std::uint16_t {
   // A string out of an integral value's bytes (LRM 6.16).
   kStringFromBits,
   // Text reaching a destination under the rules for assigning a string literal
-  // to a variable (LRM 5.9, 21.3.3): an integral destination takes the text
-  // right-justified, every byte kept, and is as wide as the type the call
-  // answers with; and an unpacked array of bytes takes the run of bits its
-  // characters are, every one kept.
+  // to a variable (LRM 5.9, 21.3.3): a string takes the text with every NUL
+  // dropped (LRM 6.16); an integral destination takes the text right-justified,
+  // every byte kept, and is as wide as the type the call answers with; and an
+  // unpacked array of bytes takes the run of bits its characters are, every one
+  // kept.
+  kStringFromLiteralText,
   kIntegralFromText,
   kByteStringToBitVec,
+  // How many characters text is, every one counted whatever a destination
+  // keeps of it (LRM 21.3.4.2).
+  kByteStringLen,
   // LRM 7.6: an unpacked array made from the elements of an array of another
   // kind, one entry per destination kind. The elements cross as they are, so
   // the call answers at a type whose element type is the source's, and a

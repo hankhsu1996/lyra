@@ -1358,9 +1358,7 @@ void EmplacePlusargValue(
 }
 
 // A completion the runtime already assembled as a pair, laid out component by
-// component. Which two values they are is the entry's own business -- the
-// value drawn and the seed it advanced (LRM 20.14.2), a byte count and the text
-// or memory those bytes filled (LRM 21.3.4.2, 21.3.4.4, 21.3.7).
+// component, such as the value drawn and the seed it advanced (LRM 20.14.2).
 template <typename First, typename Second>
 auto EmplaceBoth(
     void* out, const value::TupleType& type,
@@ -1874,10 +1872,9 @@ auto lyra_rt_file_getc(void* files, std::int64_t fd, void* out) -> void* {
 }
 
 auto lyra_rt_file_gets(
-    void* files, std::int64_t fd, const void* answer_type, void* out) -> void* {
-  return lyra::runtime::EmplaceBoth(
-      out, lyra::runtime::TupleTypeAt(answer_type),
-      static_cast<FileTable*>(files)->Gets(fd));
+    void* files, std::int64_t fd, std::int64_t max_characters, void* out)
+    -> void* {
+  return Emplace(out, static_cast<FileTable*>(files)->Gets(fd, max_characters));
 }
 
 auto lyra_rt_file_scan(
@@ -1893,11 +1890,12 @@ auto lyra_rt_file_scan(
       SourceLocationAt(location));
 }
 
-auto lyra_rt_file_error(
-    void* files, std::int64_t fd, const void* answer_type, void* out) -> void* {
-  return lyra::runtime::EmplaceBoth(
-      out, lyra::runtime::TupleTypeAt(answer_type),
-      static_cast<FileTable*>(files)->Error(fd));
+auto lyra_rt_file_error(void* files, std::int64_t fd, void* out) -> void* {
+  return Emplace(out, static_cast<FileTable*>(files)->Error(fd));
+}
+
+auto lyra_rt_describe_file_error(std::int64_t code, void* out) -> void* {
+  return Emplace(out, lyra::runtime::DescribeFileError(code));
 }
 
 auto lyra_rt_file_read(
@@ -5307,6 +5305,10 @@ auto lyra_rt_string_from_bits(
   return Emplace(out, String::FromIntegral(words.View()));
 }
 
+auto lyra_rt_string_from_literal_text(const void* text, void* out) -> void* {
+  return Emplace(out, String::FromLiteralText(Read<ByteString>(text)));
+}
+
 auto lyra_rt_string_as_text(const void* value, void* out) -> void* {
   return Emplace(out, Read<String>(value).AsText());
 }
@@ -5450,6 +5452,10 @@ auto lyra_rt_byte_string_of_characters(const void* run, void* out) -> void* {
 
 auto lyra_rt_byte_string_to_bit_vec(const void* text, void* out) -> void* {
   return Emplace(out, Read<ByteString>(text).ToBitVec());
+}
+
+auto lyra_rt_byte_string_len(const void* text, void* out) -> void* {
+  return Emplace(out, Read<ByteString>(text).Len());
 }
 
 auto lyra_rt_string_add(const void* lhs, const void* rhs, void* out) -> void* {

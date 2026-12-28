@@ -87,8 +87,7 @@ auto MakeInt(std::int32_t v) -> value::Int {
   return value::Int::FromInt(v);
 }
 
-// An error the table itself finds, spelled as the system's error of that
-// number.
+// The system's error of that number.
 auto ErrorCodeOf(int code) -> std::error_code {
   return {code, std::system_category()};
 }
@@ -528,29 +527,21 @@ auto FileTable::Ungetc(std::int64_t c, std::int64_t fd) -> value::Int {
   return MakeInt(0);
 }
 
-auto FileTable::Gets(std::int64_t fd) -> TextRead {
-  const auto read_nothing = [] {
-    return TextRead{{{MakeInt(0)}, {value::String{}}}};
-  };
+auto FileTable::Gets(std::int64_t fd, std::int64_t max_characters)
+    -> value::ByteString {
   Sentry sentry(*this, fd);
   File* file = ReadableFile(sentry);
-  if (file == nullptr) return read_nothing();
+  if (file == nullptr) return {};
   // LRM 21.3.4.2 + 21.3.4.1: byte by byte, so a pushed-back byte is the first
   // of the line.
   std::string line;
-  while (true) {
+  while (std::cmp_less(line.size(), max_characters)) {
     const int c = file->Take();
     if (c == File::kEndOfFile) break;
     line.push_back(static_cast<char>(c));
     if (c == '\n') break;
   }
-  if (line.empty()) return read_nothing();
-  // Every byte read is a character read, a zero one included, and the string
-  // the line is delivered into drops a zero one, as it drops one assigned to
-  // it (LRM 6.16).
-  return TextRead{
-      {{MakeInt(static_cast<std::int32_t>(line.size()))},
-       {value::String::FromLiteralText(value::ByteString(std::move(line)))}}};
+  return value::ByteString(std::move(line));
 }
 
 namespace {
@@ -675,11 +666,9 @@ auto FileTable::Eof(std::int64_t fd_value) -> value::Int {
   return MakeInt(at_end ? 1 : 0);
 }
 
-auto FileTable::Error(std::int64_t fd) -> TextRead {
+auto FileTable::Error(std::int64_t fd) -> value::Int {
   const auto it = met_by_descriptor_.find(AsInt32(fd));
-  if (it == met_by_descriptor_.end()) {
-    return TextRead{{{MakeInt(0)}, {value::String{}}}};
-  }
+  if (it == met_by_descriptor_.end()) return MakeInt(0);
   const File::Refusal& met = it->second;
   // Answered a refusal that lost output, the design is told the files `fd`
   // names lost some.
@@ -689,9 +678,12 @@ auto FileTable::Error(std::int64_t fd) -> TextRead {
       return closed.asked_by == AsInt32(fd);
     });
   }
-  return TextRead{
-      {{MakeInt(met.code.value())},
-       {value::String::FromLiteralText(met.code.message())}}};
+  return MakeInt(met.code.value());
+}
+
+auto DescribeFileError(std::int64_t code) -> value::ByteString {
+  const std::error_code met = ErrorCodeOf(AsInt32(code));
+  return met ? value::ByteString(met.message()) : value::ByteString{};
 }
 
 auto FileTable::Finish() -> std::vector<LostOutput> {

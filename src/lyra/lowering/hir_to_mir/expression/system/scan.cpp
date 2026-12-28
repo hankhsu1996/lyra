@@ -142,15 +142,12 @@ auto LowerScanSystemSubroutineCall(
   // Each conversion parses into the type its output is read at, and the store
   // converts that to the output's own: an unpacked array of bytes takes the
   // text a %s reads, as an assignment of it would (LRM 5.9).
-  std::vector<mir::TypeId> output_types;
   std::vector<mir::TypeId> target_types;
-  output_types.reserve(operands.size() - 2);
   target_types.reserve(operands.size() - 2);
   for (std::size_t i = 2; i < operands.size(); ++i) {
     const auto& hir_arg = hir_proc.exprs.Get(operands[i]);
-    const mir::TypeId mir_type = unit_lowerer.TranslateType(hir_arg.type);
-    output_types.push_back(mir_type);
-    target_types.push_back(TypeReadInto(unit, mir_type));
+    target_types.push_back(
+        TypeReadInto(unit, unit_lowerer.TranslateType(hir_arg.type)));
   }
 
   // LRM 21.3.4.3 returns a count of input items and writes the parsed values
@@ -290,14 +287,11 @@ auto LowerScanSystemSubroutineCall(
     auto lvalue_or =
         LowerLvalue(process, hir_proc.exprs.Get(operands[k + 2]), then_frame);
     if (!lvalue_or) return std::unexpected(std::move(lvalue_or.error()));
-    const mir::ExprId parsed_id = ConvertToType(
-        unit, then_frame.Builder(),
+    auto stored = AppendStores(
+        process.Owner(), then_frame, *lvalue_or,
         ProjectCompletionComponent(
             then_frame.Builder(), completion, payload_type, ScanParsedValue(k),
-            target_types[k]),
-        output_types[k]);
-    auto stored =
-        AppendStores(process.Owner(), then_frame, *lvalue_or, parsed_id);
+            target_types[k]));
     if (!stored) return std::unexpected(std::move(stored.error()));
 
     const mir::ExprId matched =

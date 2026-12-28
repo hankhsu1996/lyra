@@ -144,7 +144,6 @@ auto LowerDistributionSystemSubroutineCall(
   // advances. It keeps the type the design declared, so the advanced value is
   // stored back in that type, which is what the design reads next.
   const hir::Expr& hir_seed = hir_exprs.Get(operands[0]);
-  const mir::TypeId seed_type = unit_lowerer.TranslateType(hir_seed.type);
   if (IsJoin(lowerer, hir_seed)) {
     return diag::Fail(
         hir_seed.span, diag::DiagCode::kUnsupportedSubroutineArgument,
@@ -193,12 +192,10 @@ auto LowerDistributionSystemSubroutineCall(
           std::move(arguments), payload_type));
   const mir::LocalId completion = DeclareLocal(step_frame, draw_call);
 
-  const mir::ExprId advanced = ConvertToType(
-      unit, body,
+  auto stored = AppendStores(
+      unit_lowerer, step_frame, seed->lvalue,
       ProjectCompletionComponent(
-          body, completion, payload_type, kAdvancedSeed, int_type),
-      seed_type);
-  auto stored = AppendStores(unit_lowerer, step_frame, seed->lvalue, advanced);
+          body, completion, payload_type, kAdvancedSeed, int_type));
   if (!stored) return std::unexpected(std::move(stored.error()));
 
   return steps.Build(ProjectCompletionComponent(

@@ -1,13 +1,10 @@
 #pragma once
 
-#include <string_view>
-
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/expr.hpp"
-#include "lyra/source/span_id.hpp"
 #include "lyra/support/system_subroutine.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -20,7 +17,6 @@ namespace lyra::lowering::hir_to_mir {
 // wherever the source wrote it.
 auto LowerFileIOSystemSubroutineCall(
     ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
-    std::string_view name, const support::FileIOSystemSubroutineInfo& info,
-    source::SpanId span) -> diag::Result<mir::Expr>;
+    const support::FileIOSystemSubroutineInfo& info) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

@@ -104,6 +104,7 @@ auto DistributeUnpacked(
     -> diag::Result<void> {
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = frame.Builder();
+  value = AtType(unit, block, value, lvalue.type);
   // Each operand's share is taken where it lies in what is distributed; a
   // value that lies nowhere is held in a local first, as a place is needed to
   // step into.

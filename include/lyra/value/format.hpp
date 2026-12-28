@@ -454,9 +454,9 @@ class PrintItem {
 
 // The string each of the two makes of the text it writes, as a string literal
 // assigned to a string variable is, every NUL dropped (LRM 21.3.3, 6.16): what
-// `$sformatf` returns, what reaches a string `$sformat` writes, and a piece of
-// an assignment pattern's text. The string takes the text over where it is
-// written, as Rust's `format!` writes its `String`.
+// `$sformatf` returns, and a piece of an assignment pattern's text. The string
+// takes the text over where it is written, as Rust's `format!` writes its
+// `String`.
 [[nodiscard]] auto FormatAsString(
     std::span<const PrintItem> items, const TimeFormat& time_format,
     base::SourceLocation at) -> String;
