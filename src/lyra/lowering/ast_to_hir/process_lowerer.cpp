@@ -172,11 +172,13 @@ auto ProcessLowerer::RunConcurrentAssertion(
   body.root_scope = parent_frame.SealScope(std::move(root));
   if (!assertion.has_value()) return std::nullopt;
 
+  const hir::ProceduralScopeId standing_scope =
+      labelled_id.value_or(body.root_scope);
   return hir::ConcurrentAssertionDecl{
       .span = declared_at,
       .assertion = *std::move(assertion),
       .action = std::move(body),
-      .standing_scope = labelled_id.value_or(body.root_scope)};
+      .standing_scope = standing_scope};
 }
 
 auto ProcessLowerer::DeclareProceduralVar(

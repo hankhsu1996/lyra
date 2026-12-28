@@ -1025,9 +1025,8 @@ auto FunctionLowerer::LowerBlockExpr(const mir::Block& scope, mir::ExprId value)
   // A value lent by storage it lies in is copied out before the block ends,
   // as a C++ `return` makes its result, whichever storage lent it.
   if (IsConsumedByCopy(carried)) {
-    carried = Emit(
-        lir::OperandType(fn_, carried),
-        ConsumeIntoTransient(std::move(carried)));
+    const lir::TypeId type = lir::OperandType(fn_, carried);
+    carried = Emit(type, ConsumeIntoTransient(std::move(carried)));
   }
   auto closed = CloseExtentYielding(depth, carried);
   if (!closed) {
