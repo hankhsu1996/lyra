@@ -245,20 +245,20 @@ inline constexpr IntegralEntryArgument kArgumentAt =
 // says it belongs.
 template <std::size_t row, std::size_t at>
 void Take(Handed& handed, ArgumentCppType<row, at> argument) {
-  if constexpr (constexpr const auto* operand =
+  if constexpr (constexpr const auto* kOperand =
                     std::get_if<OperandArgument>(&kArgumentAt<row, at>);
-                operand != nullptr) {
-    handed.operands.at(operand->operand).Hold(argument);
-  } else if constexpr (constexpr const auto* operand_type =
+                kOperand != nullptr) {
+    handed.operands.at(kOperand->operand).Hold(argument);
+  } else if constexpr (constexpr const auto* kOperandType =
                            std::get_if<OperandTypeArgument>(
                                &kArgumentAt<row, at>);
-                       operand_type != nullptr) {
-    Tell(handed.told.at(operand_type->operand), operand_type->fact, argument);
-  } else if constexpr (constexpr const auto* answer_type =
+                       kOperandType != nullptr) {
+    Tell(handed.told.at(kOperandType->operand), kOperandType->fact, argument);
+  } else if constexpr (constexpr const auto* kAnswerType =
                            std::get_if<AnswerTypeArgument>(
                                &kArgumentAt<row, at>);
-                       answer_type != nullptr) {
-    Tell(handed.answer_told, answer_type->fact, argument);
+                       kAnswerType != nullptr) {
+    Tell(handed.answer_told, kAnswerType->fact, argument);
   } else {
     static_assert(
         std::holds_alternative<AnswerStorageArgument>(kArgumentAt<row, at>));

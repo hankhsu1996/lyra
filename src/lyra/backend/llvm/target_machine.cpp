@@ -20,7 +20,7 @@ namespace lyra::backend::llvm_backend {
 auto ProcessTarget() -> const CompileTarget& {
   // A function-local static is initialized exactly once however many compiles
   // reach it at the same moment.
-  static const CompileTarget host = [] {
+  static const CompileTarget kHost = [] {
     llvm::InitializeNativeTarget();
     llvm::InitializeNativeTargetAsmPrinter();
     // Reading the symbol table of bitcode that holds inline assembly parses it.
@@ -38,7 +38,7 @@ auto ProcessTarget() -> const CompileTarget& {
     }
     return CompileTarget{.triple = std::move(triple), .target = target};
   }();
-  return host;
+  return kHost;
 }
 
 auto CodeGenLevelOf(llvm::OptimizationLevel level) -> llvm::CodeGenOptLevel {

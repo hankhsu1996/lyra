@@ -224,7 +224,7 @@ using TakePositionsWitness = void (*)(
     const std::int64_t* first, const std::int64_t* count, void* out);
 
 // The tables of the witnesses `W` states: a static member for each entry, a
-// function or a lambda taking and answering what the entry does, and, for a
+// function taking and answering what the entry does, and, for a
 // type's table, `W::kSteps` for the parts a path's steps name and
 // `W::kAssignment` for being assigned, each null where it states none. Every
 // such table the library states for its own kinds is made this way, so a

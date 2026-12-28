@@ -14,7 +14,7 @@ namespace lyra::runtime {
     -> PLI_INT32;
 [[nodiscard]] auto VpiGetStr(VpiMode mode, PLI_INT32 property, vpiHandle object)
     -> PLI_BYTE8*;
-[[nodiscard]] auto VpiIterate(VpiMode mode, PLI_INT32 type, vpiHandle refHandle)
+[[nodiscard]] auto VpiIterate(VpiMode mode, PLI_INT32 type, vpiHandle reference)
     -> vpiHandle;
 
 }  // namespace lyra::runtime
