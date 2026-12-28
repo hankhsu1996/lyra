@@ -215,6 +215,18 @@ at no declaration either, and the C name is the one the `import` writes, which a
 design finds. Foreign code may leave a name of its own undefined too, so the note on giving C code
 is said of an import's name and not of every name.
 
+**A shared library needing a version of a library that the link does not have is told as that, and
+before the design is read.** Foreign code compiled by a newer compiler names a version of the C++
+library that an older compiler's lacks, and the name it is reported under is one of that library's
+internals. What the link lacks is no fact of the design, so the build first links the shared
+libraries alone, a link of milliseconds, and refuses a missing version there. The host's linker
+answers it, by the search the program's own link makes, so nothing the link would accept is refused:
+no definition in the design carries a version, while every other name the trial finds missing may be
+one the design defines and is passed over. A build taking what an earlier one read of the design
+skips the trial, since nothing long follows it. What the trial does not see -- lld stops at its
+limit of errors, and mold checks no version -- is left to the program's link, whose report says it
+the same way.
+
 **A name that is a DPI-C import of the package `uvm_pkg` adds a note pointing at the UVM Lyra
 ships**, which carries the C code defining every DPI-C import of that package
 ([project_model.md](project_model.md)). Such a design reads UVM from its own sources without that

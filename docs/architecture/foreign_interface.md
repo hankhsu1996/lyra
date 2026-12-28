@@ -95,11 +95,13 @@ the program starts, and an export it calls needs nothing more.
 - **Lyra decides only what the linker and the loader cannot decide for it.** A source is told by its
   extension, as clang's driver tells one; anything else is read by its contents, so `libfoo.so.1` is
   a shared library whatever it is called. Whether a file suits the machine, whether the linker can
-  read it and whether the loader finds what it needs are theirs to say. What Lyra refuses is what
-  would break a promise of its own: a file the linker would read as a script, or a thin archive,
-  brings files into the program that neither the kept program's key nor an emitted project's copies
-  would know of; and two inputs known by one name would stand for each other where they are gathered
-  into one directory.
+  read it and whether the loader finds what it needs are theirs to say, and a shared library needing
+  a version the link lacks is asked of the linker before the design is read
+  ([building_a_program.md](building_a_program.md)). What Lyra refuses itself is what would break a
+  promise of its own: a file the linker would read as a script, or a thin archive, brings files into
+  the program that neither the kept program's key nor an emitted project's copies would know of; and
+  two inputs known by one name would stand for each other where they are gathered into one
+  directory.
 - **The program is linked against the very file it was handed**, by its path, never found by a
   search across directories, where one input's directory could shadow another. A library declaring
   no soname is recorded by that path, and one declaring a soname by it. The loader opens what is
