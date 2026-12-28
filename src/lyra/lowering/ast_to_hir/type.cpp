@@ -65,22 +65,6 @@ namespace lyra::lowering::ast_to_hir {
 
 namespace {
 
-// An enum nested in an imported library class (LRM 9.7 `process::state`) is a
-// value the runtime returns and the program compares, with no unit-emitted enum
-// declaration behind it. It lowers to its underlying integral type.
-auto EnumBelongsToImportedLibraryClass(const slang::ast::EnumType& enum_type)
-    -> bool {
-  const slang::ast::Scope* scope = enum_type.getParentScope();
-  if (scope == nullptr) {
-    return false;
-  }
-  const slang::ast::Symbol& owner = scope->asSymbol();
-  if (owner.kind != slang::ast::SymbolKind::ClassType) {
-    return false;
-  }
-  return ImportedLibraryClassOf(owner.as<slang::ast::ClassType>()).has_value();
-}
-
 auto LowerScalarAtom(slang::ast::ScalarType::Kind k) -> hir::BitAtom {
   switch (k) {
     case slang::ast::ScalarType::Bit:
@@ -466,11 +450,8 @@ auto TranslateType(
       return hir::Type{*std::move(pa)};
     }
     case slang::ast::SymbolKind::EnumType: {
-      const auto& enum_type = canonical.as<slang::ast::EnumType>();
-      if (EnumBelongsToImportedLibraryClass(enum_type)) {
-        return TranslateType(unit_lowerer, enum_type.baseType, decl_span);
-      }
-      auto e = LowerEnum(enum_type, decl_span, unit_lowerer);
+      auto e = LowerEnum(
+          canonical.as<slang::ast::EnumType>(), decl_span, unit_lowerer);
       if (!e.has_value()) {
         return std::unexpected(std::move(e.error()));
       }

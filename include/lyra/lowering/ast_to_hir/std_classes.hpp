@@ -2,8 +2,10 @@
 
 #include <optional>
 #include <unordered_map>
+#include <vector>
 
 #include <slang/ast/Compilation.h>
+#include <slang/ast/Symbol.h>
 #include <slang/ast/symbols/ClassSymbols.h>
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
 #include <slang/ast/symbols/SubroutineSymbols.h>
@@ -24,6 +26,13 @@ namespace lyra::lowering::ast_to_hir {
 // The runtime library class `cls` is, where it is one.
 auto ImportedLibraryClassOf(const slang::ast::ClassType& cls)
     -> std::optional<support::ImportedLibraryClass>;
+
+// The runtime library's classes whose own declarations `unit` holds: every one,
+// where `unit` is Lyra's definitions of `std`, and none otherwise. What such a
+// class does is the library's, but a type it declares (LRM 9.7
+// `process::state`) is one a design names, and `std` is the unit declaring it.
+auto LibraryClassesHeldBy(const slang::ast::Symbol& unit)
+    -> std::vector<const slang::ast::ClassType*>;
 
 // The library entry carrying out `method`, a method the front end declares in
 // `std`, where the runtime carries it out rather than Lyra's definitions.
