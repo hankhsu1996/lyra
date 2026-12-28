@@ -532,17 +532,19 @@ a library.
   -- which of its variables the values held leave tied together, what an ordering names, what a
   function waits for, whether a cycle's constraints changed -- at the cost of the terms that say it.
   Which groups there are is read before that, off the text the call told (below). Variables no
-  constraint ties together are solved apart, so a call of many such groups costs their sum. What is
-  chosen is put into the terms as constants before anything more is asked, and a variable an
-  ordering cuts is stated as its parts joined, so whatever is chosen at once is a whole value. That
-  a value is one of some numbers, as `inside` a list and a variable of an enumerated type both say,
-  is one term however many the numbers are, as a constraint library's domain constraint takes its
-  set whole, so solving with it costs the ranges the numbers fall into. A list is walked where the
-  constraint is stated and each element named to one membership, which keeps the numbers as a set
-  and states a comparison only for an element no number stands for: one the call chooses, one that
-  not every answer holds, or one wider than a word. Comparisons of one value the source joins by
-  `||` are gathered into the same term, as clang's optimizer reads a run of them as one set of
-  cases.
+  constraint ties together are solved apart, so a call of many such groups costs the sum of what the
+  different ones take: groups that say the same of the same numbers, as each element of an array
+  constrained alike does, are worked out and paid for once, and each is then drawn for itself. What
+  a group is found to come to names its variables by their places in it for that. What is chosen is
+  put into the terms as constants before anything more is asked, and a variable an ordering cuts is
+  stated as its parts joined, so whatever is chosen at once is a whole value. That a value is one of
+  some numbers, as `inside` a list and a variable of an enumerated type both say, is one term
+  however many the numbers are, as a constraint library's domain constraint takes its set whole, so
+  solving with it costs the ranges the numbers fall into. A list is walked where the constraint is
+  stated and each element named to one membership, which keeps the numbers as a set and states a
+  comparison only for an element no number stands for: one the call chooses, one that not every
+  answer holds, or one wider than a word. Comparisons of one value the source joins by `||` are
+  gathered into the same term, as clang's optimizer reads a run of them as one set of cases.
 - **What is described is a text apart from the values it reads, and what follows from the two is
   worked out once for the whole run.** A program calls `randomize()` many times over the same few
   constraints, and what those constraints allow follows from what the call was told and from nothing
@@ -572,6 +574,19 @@ a library.
   let go past a bound on what is kept. Candidates asked about together, the items of a distribution
   say, are first tried over whole values, a few numbers each, and those that does not settle are
   asked of one satisfiability solver, told the conditions once.
+- **What no constraint ties together is a question of its own, so a call works out only the parts no
+  earlier call did.** A testbench changes some state between calls, which makes a new question of
+  the whole though most of what it asks is as before. So a draw first settles what the constraints
+  leave one number, which is where state that decides nothing falls out, and each part then left is
+  stated by itself -- its relations, what its values may be, and which of them are asked for -- and
+  asked as any other question is. Several parts that say the same are one question. A part is stated
+  before anything is spent on it, so finding that it was asked before costs its size and not its
+  solutions. The work an answer took is spent wherever it is met, once for a question that holds it
+  several times, so what a call spends does not show which parts were known.
+- **How many values there are is asked apart from a draw of one.** Which of several distributions
+  waits for another can turn on whether two counts are equal, and one that is not known makes it
+  wait. A draw is answered without a count wherever that is cheaper, so a count read off a draw's
+  answer would be there or not by how the draw was made, and what is weighed first with it.
 - **A division costs what its divisor can be.** Where a divisor has at most one bit set whatever is
   chosen, by its own text or because a condition of the same question lists what it may be, the
   remainder is the dividend's bits below that bit and the quotient those from it up, and a question
@@ -598,17 +613,27 @@ a library.
   and adding the counts up (search with component analysis and caching; Bayardo and Pehoushek, AAAI
   2000; Sang et al., SAT 2004). Numbers nothing tells apart are counted once, and a part is known
   again under other names of its values, which is what keeps "all differ" and a table read at a
-  chosen position small (symmetric components; van Bremen et al., AAAI 2021). Each method is first
-  given little work and then geometrically more, since which is cheap is learned only by trying;
-  where values are only compared, fixing goes first, because a diagram keeps apart every set of
-  numbers already taken. Everything a count does is taken from what it is given, as work and never
-  as time, so a count that is given up is given up on every machine alike. The count is kept as it
-  was found and a draw reads it down without working anything out (Sharma et al., LPAR-22, 2018), so
-  neither what a draw costs nor whether it stops depends on what was asked before.
-- **What costs too much to count is drawn and checked.** The relations of a part that draws are
-  found to break most are counted, the others left out, and a draw from that count is kept only
-  where the whole part holds, which gives every solution an equal chance still. It is tried before a
-  large count is, and used at once where draws are kept often. Failing both, the part is drawn over
+  chosen position small (symmetric components; van Bremen et al., AAAI 2021). Where values are only
+  compared, fixing goes before a diagram, because a diagram keeps apart every set of numbers already
+  taken. Everything a count does is taken from what it is given, as work and never as time, so a
+  count that is given up is given up on every machine alike. The count is kept as it was found and a
+  draw reads it down without working anything out (Sharma et al., LPAR-22, 2018), so neither what a
+  draw costs nor whether it stops depends on what was asked before.
+- **A draw is also had without counting the whole, by checking.** The relations of a part that draws
+  are found to break most are counted, the others left out, and a draw from that count is kept only
+  where the whole part holds, which gives every solution an equal chance still, however seldom one
+  is kept.
+- **Counting and checking take turns, each within little work and then within geometrically more.**
+  Either may cost any number of times what the other does, and nothing short of trying tells which:
+  a handful of tied values can take a count hundreds of times the work that a few checked draws do,
+  and values that must all differ are counted at once and hardly ever drawn. So neither is given
+  more than some times what the other has just failed within, and a new answer costs some times what
+  the cheaper way needs (as CaDiCaL takes turns between its two ways of searching, by the work each
+  does). Checking goes first, within less than a count is worth trying in. A turn ends in an answer
+  as soon as one draw is kept, and how often draws would be kept is not estimated: the few draws
+  made to choose the relations keep none in most parts that checking answers well. What later draws
+  of the same question pay is bounded by that turn too, on average about what finding the one that
+  was kept took, where draws read off a count are nearly free. Failing both, the part is drawn over
   its bits.
 - **Where no way of giving every solution an equal chance is within reach, a call gives a solution
   all the same and says so.** Counting solutions is harder than finding one, so there are

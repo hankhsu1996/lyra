@@ -39,6 +39,18 @@ struct AskDistribution {
 
   auto operator==(const AskDistribution&) const -> bool = default;
 };
+// The same of one part of such a question, worked out without asking about
+// parts of its own. Each term is at most a word wide.
+struct AskPartDistribution {
+  QuestionBudget budget;
+
+  auto operator==(const AskPartDistribution&) const -> bool = default;
+};
+struct AskCount {
+  QuestionBudget budget;
+
+  auto operator==(const AskCount&) const -> bool = default;
+};
 struct AskValues {
   std::size_t limit;
 
@@ -53,28 +65,29 @@ struct AskKept {
 struct AskLargest {
   auto operator==(const AskLargest&) const -> bool = default;
 };
-using Ask =
-    std::variant<AskDistribution, AskValues, AskPossible, AskKept, AskLargest>;
+using Ask = std::variant<
+    AskDistribution, AskPartDistribution, AskCount, AskValues, AskPossible,
+    AskKept, AskLargest>;
 
 struct Question {
-  // The conditions, then what is asked about.
-  NumberedTerms text;
-  std::size_t conditions;
+  ConditionedTerms stated;
   Ask ask;
 
   auto operator==(const Question&) const -> bool = default;
 
   struct Hash {
     auto operator()(const Question& question) const -> std::size_t {
-      std::size_t seed = NumberedTerms::Hash{}(question.text);
-      base::HashCombine(seed, question.conditions);
+      std::size_t seed = ConditionedTerms::Hash{}(question.stated);
       base::HashCombine(seed, question.ask.index());
+      const auto combine = [&](const QuestionBudget& budget) {
+        base::HashCombine(seed, budget.nodes);
+        base::HashCombine(seed, budget.work);
+      };
       std::visit(
           Overloaded{
-              [&](const AskDistribution& of) {
-                base::HashCombine(seed, of.budget.nodes);
-                base::HashCombine(seed, of.budget.work);
-              },
+              [&](const AskDistribution& of) { combine(of.budget); },
+              [&](const AskPartDistribution& of) { combine(of.budget); },
+              [&](const AskCount& of) { combine(of.budget); },
               [&](const AskValues& of) { base::HashCombine(seed, of.limit); },
               [](const AskPossible&) {}, [](const AskKept&) {},
               [](const AskLargest&) {}},
@@ -158,6 +171,9 @@ class AskedBits {
 struct DistributionAnswer {
   CountedSolutions solutions;
 };
+struct CountAnswer {
+  std::optional<Natural> count;
+};
 struct ValuesAnswer {
   std::optional<std::vector<std::vector<TermValue>>> values;
 };
@@ -171,8 +187,16 @@ struct LargestAnswer {
   std::optional<std::vector<std::uint64_t>> largest;
 };
 using Answer = std::variant<
-    DistributionAnswer, ValuesAnswer, PossibleAnswer, KeptAnswer,
+    DistributionAnswer, CountAnswer, ValuesAnswer, PossibleAnswer, KeptAnswer,
     LargestAnswer>;
+
+// The solutions a distribution holds, which live as long as the answer does.
+auto SolutionsOf(std::shared_ptr<const Answer> answer)
+    -> std::shared_ptr<const CountedSolutions> {
+  const CountedSolutions& solutions =
+      std::get<DistributionAnswer>(*answer).solutions;
+  return {std::move(answer), &solutions};
+}
 
 auto BytesOf(const std::vector<TermValue>& values) -> std::size_t {
   std::size_t bytes = sizeof(std::vector<TermValue>);
@@ -188,6 +212,9 @@ auto BytesOf(const Answer& answer) -> std::size_t {
              Overloaded{
                  [](const DistributionAnswer& of) {
                    return of.solutions.HeldBytes();
+                 },
+                 [](const CountAnswer& of) {
+                   return of.count.has_value() ? of.count->HeldBytes() : 0;
                  },
                  [](const ValuesAnswer& of) {
                    std::size_t bytes = 0;
@@ -213,7 +240,7 @@ auto BytesOf(const Answer& answer) -> std::size_t {
 }
 
 auto BytesOf(const Question& question) -> std::size_t {
-  return sizeof(Question) + question.text.HeldBytes();
+  return sizeof(Question) + question.stated.text.HeldBytes();
 }
 
 // The bits of a question's terms, and a search over them where its conditions
@@ -223,12 +250,12 @@ struct QuestionInBits {
   std::vector<CircuitLiteral> conditions;
   std::vector<CircuitBits> asked;
 
-  QuestionInBits(const Question& question, RandomizeWork& work) {
-    const std::vector<CircuitBits> bits = BitsOf(question.text.list, circuit);
+  QuestionInBits(const ConditionedTerms& stated, RandomizeWork& work) {
+    const std::vector<CircuitBits> bits = BitsOf(stated.text.list, circuit);
     work.Spend(circuit.CostOfMaking());
-    for (std::size_t i = 0; i < question.text.roots.size(); ++i) {
-      const CircuitBits& root = bits[question.text.roots[i].at];
-      if (i < question.conditions) {
+    for (std::size_t i = 0; i < stated.text.roots.size(); ++i) {
+      const CircuitBits& root = bits[stated.text.roots[i].at];
+      if (i < stated.conditions) {
         conditions.push_back(root.front());
       } else {
         asked.push_back(root);
@@ -243,22 +270,32 @@ struct QuestionInBits {
   }
 };
 
-// The answer to `asked`, which follows from its text alone, and so does what
+// The answer to `question`, each part of a distribution being what `parts`
+// answers. It follows from the text of the question alone, and so does what
 // working it out spends of `work`.
-auto ComputeAnswer(const Question& asked, RandomizeWork& work) -> Answer {
-  const Question question{
-      .text = DivisionsSimplified(asked.text, asked.conditions, work),
-      .conditions = asked.conditions,
-      .ask = asked.ask};
+auto ComputeAnswer(
+    const Question& question, const PartAnswers& parts, RandomizeWork& work)
+    -> Answer {
+  const ConditionedTerms stated{
+      .text = DivisionsSimplified(
+          question.stated.text, question.stated.conditions, work),
+      .conditions = question.stated.conditions};
   return std::visit(
       Overloaded{
           [&](const AskDistribution& of) -> Answer {
             return DistributionAnswer{
-                .solutions = CountedSolutions(
-                    question.text, question.conditions, of.budget, work)};
+                .solutions = CountedSolutions(stated, of.budget, parts, work)};
+          },
+          [&](const AskPartDistribution& of) -> Answer {
+            return DistributionAnswer{
+                .solutions = CountedSolutions(stated, of.budget, work)};
+          },
+          [&](const AskCount& of) -> Answer {
+            return CountAnswer{
+                .count = CountWithinBudget(stated, of.budget, work)};
           },
           [&](const AskValues& of) -> Answer {
-            QuestionInBits in_bits(question, work);
+            QuestionInBits in_bits(stated, work);
             const AskedBits inputs(in_bits.circuit, in_bits.asked);
             ConstraintSat sat(in_bits.circuit, work);
             in_bits.RequireConditions(sat);
@@ -276,11 +313,10 @@ auto ComputeAnswer(const Question& asked, RandomizeWork& work) -> Answer {
             return ValuesAnswer{.values = std::move(values)};
           },
           [&](const AskPossible&) -> Answer {
-            if (auto found = PossibleBySearch(
-                    question.text, question.conditions, work)) {
+            if (auto found = PossibleBySearch(stated, work)) {
               return PossibleAnswer{.possible = *std::move(found)};
             }
-            const QuestionInBits in_bits(question, work);
+            const QuestionInBits in_bits(stated, work);
             ConstraintSat sat(in_bits.circuit, work);
             in_bits.RequireConditions(sat);
             std::vector<bool> possible;
@@ -291,11 +327,10 @@ auto ComputeAnswer(const Question& asked, RandomizeWork& work) -> Answer {
             return PossibleAnswer{.possible = std::move(possible)};
           },
           [&](const AskKept&) -> Answer {
-            if (auto found =
-                    KeptBySearch(question.text, question.conditions, work)) {
+            if (auto found = KeptBySearch(stated, work)) {
               return KeptAnswer{.kept = std::move(found->each)};
             }
-            const QuestionInBits in_bits(question, work);
+            const QuestionInBits in_bits(stated, work);
             ConstraintSat sat(in_bits.circuit, work);
             in_bits.RequireConditions(sat);
             if (!sat.Satisfiable({})) {
@@ -312,11 +347,10 @@ auto ComputeAnswer(const Question& asked, RandomizeWork& work) -> Answer {
             return KeptAnswer{.kept = std::move(kept)};
           },
           [&](const AskLargest&) -> Answer {
-            if (auto found =
-                    LargestBySearch(question.text, question.conditions, work)) {
+            if (auto found = LargestBySearch(stated, work)) {
               return LargestAnswer{.largest = std::move(found->each)};
             }
-            const QuestionInBits in_bits(question, work);
+            const QuestionInBits in_bits(stated, work);
             ConstraintSat sat(in_bits.circuit, work);
             in_bits.RequireConditions(sat);
             if (!sat.Satisfiable({})) {
@@ -360,7 +394,15 @@ class AnswerStore {
       }
     }
     const std::size_t before = work.Spent();
-    auto answer = std::make_shared<const Answer>(ComputeAnswer(question, work));
+    // A part is a question of its own, so that one that stands in many is
+    // worked out once.
+    const PartAnswers parts = [&](const ConditionedTerms& part,
+                                  const QuestionBudget& budget) {
+      return SolutionsOf(
+          Find({.stated = part, .ask = AskPartDistribution{budget}}, work));
+    };
+    auto answer =
+        std::make_shared<const Answer>(ComputeAnswer(question, parts, work));
     const std::size_t cost = work.Spent() - before;
     const std::size_t bytes = BytesOf(question) + BytesOf(*answer);
     const std::scoped_lock lock(mutex_);
@@ -415,8 +457,9 @@ auto AnswerTo(
   const std::size_t stated = roots.size();
   roots.insert(roots.end(), asked.begin(), asked.end());
   Question question{
-      .text = terms.Numbered(roots), .conditions = stated, .ask = ask};
-  work.Spend(1 + question.text.list.terms.size());
+      .stated = {.text = terms.Numbered(roots), .conditions = stated},
+      .ask = ask};
+  work.Spend(1 + question.stated.text.list.terms.size());
   return store.Find(std::move(question), work);
 }
 
@@ -424,13 +467,10 @@ auto AnswerTo(
 
 ValuesToDraw::ValuesToDraw(
     ConstraintTerms& terms, std::span<const TermId> conditions,
-    std::span<const TermId> asked, RandomizeWork& work) {
-  const std::shared_ptr<const Answer> answer = AnswerTo(
-      terms, conditions, asked, AskDistribution{.budget = work.NextQuestion()},
-      work);
-  // The answer is kept as long as what it says of the solutions is.
-  solutions_ = std::shared_ptr<const CountedSolutions>(
-      answer, &std::get<DistributionAnswer>(*answer).solutions);
+    std::span<const TermId> asked, RandomizeWork& work)
+    : solutions_(SolutionsOf(AnswerTo(
+          terms, conditions, asked,
+          AskDistribution{.budget = work.NextQuestion()}, work))) {
 }
 
 auto ValuesToDraw::Draw(DrawRng& rng, RandomizeWork& work) const
@@ -452,9 +492,8 @@ auto CountValues(
     std::span<const TermId> asked, RandomizeWork& work)
     -> std::optional<Natural> {
   const std::shared_ptr<const Answer> answer = AnswerTo(
-      terms, conditions, asked, AskDistribution{.budget = work.NextQuestion()},
-      work);
-  return std::get<DistributionAnswer>(*answer).solutions.Count();
+      terms, conditions, asked, AskCount{.budget = work.NextQuestion()}, work);
+  return std::get<CountAnswer>(*answer).count;
 }
 
 auto ValuesUpTo(

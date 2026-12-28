@@ -317,6 +317,61 @@ TEST(RandomizeCallTest, ACallTheRunCannotDrawUniformlyGivesASolution) {
   }
 }
 
+// What a call takes follows from the different questions it asks and not from
+// how many of its variables ask the same one, so a call of many like products
+// is drawn as evenly as a call of one, within the same work. Every fourth holds
+// another number, which is a question of its own. What came before a call
+// changes nothing it draws (LRM 18.14).
+TEST(RandomizeCallTest, VariablesConstrainedAlikeAreWorkedOutOnce) {
+  constexpr std::size_t kProducts = 60;
+  using Drawn = std::vector<std::int64_t>;
+  const auto draw = [](lyra::runtime::Runtime& run, std::size_t products) {
+    DrawRng rng{RandomSeed{43}};
+    std::vector<BitVector<64>> a(products, BitVector<64>::FromInt(0));
+    std::vector<BitVector<64>> b(products, BitVector<64>::FromInt(0));
+    std::vector<BitVector<64>> c(products, BitVector<64>::FromInt(0));
+    BitVector<64> some = BitVector<64>::FromInt(100);
+    BitVector<64> more = BitVector<64>::FromInt(1000);
+    RandomizeCall problem(
+        run, rng, lyra::value::ObjectRef{}, false, kWrittenAt);
+    for (std::size_t i = 0; i < products; ++i) {
+      const std::int64_t ta = TermOf(problem, a[i], kRand);
+      const std::int64_t tb = TermOf(problem, b[i], kRand);
+      const std::int64_t tc = TermOf(problem, c[i], kRand);
+      BitVector<64>& least = i % 4 == 3 ? more : some;
+      problem.Require(problem.Equal(tc, problem.Multiply(ta, tb)));
+      problem.Require(problem.Less(
+          problem.Named(Lent(least), &least, TypeOf<BitVector<64>>()), tc,
+          false));
+      problem.Require(problem.Less(ta, tb, false));
+    }
+    EXPECT_TRUE(Answers(problem));
+    problem.Commit();
+    Drawn drawn;
+    for (std::size_t i = 0; i < products; ++i) {
+      const auto ua = static_cast<std::uint64_t>(a[i].ToInt64());
+      const auto ub = static_cast<std::uint64_t>(b[i].ToInt64());
+      const auto uc = static_cast<std::uint64_t>(c[i].ToInt64());
+      EXPECT_EQ(uc, ua * ub);
+      EXPECT_LT(ua, ub);
+      EXPECT_GT(uc, i % 4 == 3 ? 1000U : 100U);
+      drawn.push_back(a[i].ToInt64());
+      drawn.push_back(b[i].ToInt64());
+    }
+    return drawn;
+  };
+  const auto uniform_only = [] {
+    return lyra::runtime::Runtime{lyra::runtime::RuntimeOptions{
+        .command_line = {"program", "+lyra+randomize+uniform"}}};
+  };
+  lyra::runtime::Runtime fresh = uniform_only();
+  const Drawn first = draw(fresh, kProducts);
+  EXPECT_EQ(draw(fresh, kProducts), first);
+  lyra::runtime::Runtime asked_before = uniform_only();
+  std::ignore = draw(asked_before, 1);
+  EXPECT_EQ(draw(asked_before, kProducts), first);
+}
+
 // LRM 18.5.9: `s -> d == 0` unordered makes s = 1 one draw in about 257; with
 // `solve s before d` s is 1 half the time.
 TEST(RandomizeCallTest, AnOrderingWeighsTheEarlierVariableOnItsOwn) {

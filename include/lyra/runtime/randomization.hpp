@@ -33,8 +33,7 @@ class RandomizeSettings {
  public:
   // How many nodes each decision diagram of a constraint's solutions may make
   // before a call leaves the constraints that do not fit out of it and checks
-  // them on each draw instead, unless the command line says otherwise. A call
-  // that comes to need another way has first spent what this allows, and few
+  // them on each draw instead, unless the command line says otherwise. Few
   // problems are counted within some times as much that are not within this.
   static constexpr std::size_t kDefaultNodeBudget = std::size_t{1} << 18U;
 
