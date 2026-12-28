@@ -17,9 +17,16 @@ namespace lyra::lowering::hir_to_mir {
 // A thread a fork starts and an action an assertion runs later are executions
 // of their own, so what is around the statement that started one is around none
 // of what it runs.
+//
+// `outermost_of_process` is whether it is the outermost scope of the process
+// executing it, whose disable clears what that process has pending (LRM 16.4.4,
+// 16.14.6.4): no scope is around it there, one the source left unnamed
+// included. A scope of a subroutine never is, since the process calling the
+// subroutine only passes through it.
 struct NamedScope {
   hir::ProceduralScopeId scope;
   std::optional<hir::ProceduralScopeId> outer;
+  bool outermost_of_process = false;
 };
 
 // The named scopes of `body` an execution can stand inside, each after the one

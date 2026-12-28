@@ -821,7 +821,8 @@ void lyra_rt_submit_at_trace_end(void* runtime, void* closure);
 // set for it (LRM 20.11) and what an immediate cover records on it.
 // `describe` states, where its storage is constructed, that it is the control
 // of a statement of Table 20-6 `type` stating Table 20-7 `directive`, 0 where
-// it states none, written at `written_at`. `register_in` and `register`
+// it states none, whose label's disable target is `label`, null where it has
+// none, written at `written_at`. `register_in` and `register`
 // make it one the tasks select under the run's `effects`, held by the instance
 // `scope` or by none; `register_within` makes it one a task naming `block`
 // selects under the same `effects`. `allowed` is what an execution beginning
@@ -834,7 +835,7 @@ void lyra_rt_submit_at_trace_end(void* runtime, void* closure);
 // 16.3).
 void lyra_rt_assertion_control_describe(
     void* control, std::uint64_t type, std::uint64_t directive,
-    const void* written_at);
+    const void* label, const void* written_at);
 void lyra_rt_assertion_control_register_in(
     void* control, void* runtime, void* scope);
 void lyra_rt_assertion_control_register(void* control, void* runtime);
@@ -1198,7 +1199,7 @@ auto lyra_rt_event_reports_to(const void* event) -> void*;
 // that target and no other, and the generated code jumps out of it; the one for
 // a function call ends the target for that call alone.
 void lyra_rt_cancellation_target_place(
-    void* target, void* body, void* outer) noexcept;
+    void* target, void* body, void* outer, bool outermost_of_process) noexcept;
 void lyra_rt_cancellable_activation_enroll(
     void* activation, void* body, void* position) noexcept;
 auto lyra_rt_cancellable_call_make(void* body, void* position, void* out)

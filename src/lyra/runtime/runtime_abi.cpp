@@ -3075,9 +3075,10 @@ void lyra_rt_assertion_control_commit(const void* control, void* made) {
 
 void lyra_rt_assertion_control_describe(
     void* control, std::uint64_t type, std::uint64_t directive,
-    const void* written_at) {
+    const void* label, const void* written_at) {
   static_cast<AssertionControl*>(control)->Describe(
-      type, directive, SourceLocationAt(written_at));
+      type, directive, static_cast<const CancellationTarget*>(label),
+      SourceLocationAt(written_at));
 }
 
 void lyra_rt_assertion_control_register_in(
@@ -3608,10 +3609,10 @@ void lyra_rt_settle_departure(void* promise, void* landing) {
 }
 
 void lyra_rt_cancellation_target_place(
-    void* target, void* body, void* outer) noexcept {
+    void* target, void* body, void* outer, bool outermost_of_process) noexcept {
   static_cast<CancellationTarget*>(target)->Place(
       static_cast<CancellableBody*>(body),
-      static_cast<CancellationTarget*>(outer));
+      static_cast<CancellationTarget*>(outer), outermost_of_process);
 }
 
 void lyra_rt_cancellable_activation_enroll(

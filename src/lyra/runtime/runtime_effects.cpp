@@ -81,18 +81,19 @@ auto RunningPass(RuntimeEffects& effects)
 // more, which is the whole of the flush-point set LRM 12.4.2.1 lists.
 auto ViolationReportValidity(RuntimeEffects& effects)
     -> DeferredReportValidity {
-  return DeferredReportValidity{
-      .pass = RunningPass(effects), .targets = std::nullopt};
+  return DeferredReportValidity{.pass = RunningPass(effects), .targets = {}};
 }
 
-// What a deferred assertion report records: the same pass, and in addition the
-// disable targets that can withdraw it on their own (LRM 16.4.2, 16.4.4). The
-// two constructs differ in what they record and in nothing else; both act only
-// if everything they recorded still stands.
-auto AssertionReportValidity(RuntimeEffects& effects)
+// What a report of the assertion `control` is of records: the same pass, and in
+// addition the disable targets that can withdraw it on their own (LRM 16.4.2,
+// 16.4.4). The two constructs differ in what they record and in nothing else;
+// both act only if everything they recorded still stands.
+auto AssertionReportValidity(
+    RuntimeEffects& effects, const AssertionControl& control)
     -> DeferredReportValidity {
   return DeferredReportValidity{
-      .pass = RunningPass(effects), .targets = TargetsForReport(effects)};
+      .pass = RunningPass(effects),
+      .targets = TargetsForReport(effects, control.Label())};
 }
 
 // A deferred assertion's action, started once it is due, as an execution of no
@@ -374,8 +375,8 @@ void RuntimeEffects::KeepPendingInstance(
   // Maturing tests every source once and drops the record, so what the
   // instance then starts is beyond any later flush or `disable` (LRM
   // 16.14.6.4).
-  observed.Emplace([validity = AssertionReportValidity(*this), queued_under,
-                    instance = observed.Take(made)] {
+  observed.Emplace([validity = AssertionReportValidity(*this, control),
+                    queued_under, instance = observed.Take(made)] {
     if (validity.Holds() && queued_under.Holds()) instance.Call();
   });
 }
@@ -389,7 +390,7 @@ void RuntimeEffects::SubmitDeferredObserved(
   // beyond the reach of any later flush, `disable` or Kill.
   Submit(
       Now(), support::Region::kObserved,
-      [this, validity = AssertionReportValidity(*this),
+      [this, validity = AssertionReportValidity(*this, control),
        queued_under =
            CapturedControl{
                .control = &control, .generation = control.Generation()},
@@ -417,7 +418,7 @@ void RuntimeEffects::SubmitDeferredFinal(
   // maturing and running are the one region.
   Submit(
       Now(), support::Region::kPostponed,
-      [validity = AssertionReportValidity(*this), queued_under,
+      [validity = AssertionReportValidity(*this, control), queued_under,
        action = std::move(action)]() mutable {
         if (validity.Holds() && queued_under.Holds()) action();
       });
@@ -434,7 +435,7 @@ void RuntimeEffects::KeepDeferredObserved(
   // As a body that can stop is queued, matured in Observed and run in
   // Reactive (LRM 16.4.1).
   matures_in.Emplace(
-      [this, validity = AssertionReportValidity(*this), queued_under,
+      [this, validity = AssertionReportValidity(*this, control), queued_under,
        action = CallWhenDue(*this, std::move(action))]() mutable {
         if (!validity.Holds() || !queued_under.Holds()) return;
         Submit(Now(), support::Region::kReactive, std::move(action));
@@ -452,8 +453,8 @@ void RuntimeEffects::KeepDeferredFinal(
   }
   const CapturedControl queued_under{
       .control = &control, .generation = control.Generation()};
-  matures_in.Emplace([validity = AssertionReportValidity(*this), queued_under,
-                      action = std::move(action)]() mutable {
+  matures_in.Emplace([validity = AssertionReportValidity(*this, control),
+                      queued_under, action = std::move(action)]() mutable {
     if (validity.Holds() && queued_under.Holds()) action();
   });
 }

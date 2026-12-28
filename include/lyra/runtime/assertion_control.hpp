@@ -58,9 +58,11 @@ class AssertionControl {
   // `directive` (a `support::AssertionDirectiveType`, 0 for a statement that
   // is no assertion), written at `written_at`. The type and directive are what
   // the tasks select it by and what decide which kind of pending work it keeps.
+  // `label` is the block the statement's label makes around it (LRM 9.3.5),
+  // null where it has none.
   void Describe(
       std::uint64_t type, std::uint64_t directive,
-      base::SourceLocation written_at);
+      const CancellationTarget* label, base::SourceLocation written_at);
   // Makes it one the tasks select, held by the instance `in`.
   void RegisterIn(RuntimeEffects& effects, Scope* in);
   // The same for one no instance holds -- one a class method or a package
@@ -95,6 +97,12 @@ class AssertionControl {
     return written_at_;
   }
 
+  // What a `disable` naming this one assertion names, whose disable cancels
+  // what it has pending (LRM 16.4.4, 16.14.6.4), null where nothing names it.
+  [[nodiscard]] auto Label() const -> const CancellationTarget* {
+    return label_;
+  }
+
   // Whether it is an immediate cover's, a coverage goal the run reports at its
   // end (LRM 16.3).
   [[nodiscard]] auto IsImmediateCover() const -> bool;
@@ -111,8 +119,9 @@ class AssertionControl {
   // are is the construct's: a violation report is flushed by its process's
   // flush points (LRM 12.4.2.1), and a deferred assertion's action that cannot
   // stop and a procedural concurrent assertion's pending instance also by a
-  // `disable` of a block that can name it (LRM 16.4.4, 16.14.6.2, 16.14.6.4);
-  // each is withdrawn by a Kill of this control (LRM 20.11).
+  // `disable` of its label or of its process's outermost scope (LRM 16.4.4,
+  // 16.14.6.2, 16.14.6.4); each is withdrawn by a Kill of this control (LRM
+  // 20.11).
   [[nodiscard]] auto Allocate(std::size_t size, std::size_t alignment) -> void*;
   void Commit(void* made) const;
 
@@ -130,6 +139,7 @@ class AssertionControl {
 
   support::AssertionType type_ = support::AssertionType::kConcurrent;
   std::uint64_t directive_ = 0;
+  const CancellationTarget* label_ = nullptr;
   base::SourceLocation written_at_;
   std::uint64_t evaluated_ = 0;
   std::uint64_t succeeded_ = 0;

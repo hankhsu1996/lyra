@@ -270,6 +270,8 @@ void PlaceCancellationTargets(
         CancellationTargetType(unit), mir::EnclosingHops{}));
     const mir::ExprId written_in = CancellableBodyAddress(process, frame);
     const mir::ExprId outer = PositionIn(process, frame, named.outer);
+    const mir::ExprId outermost_of_process =
+        BuildMachineBool(unit, block, named.outermost_of_process);
     block.AppendStmt(
         mir::ExprStmt{
             .expr = block.Add(
@@ -278,7 +280,8 @@ void PlaceCancellationTargets(
                     mir::Direct{
                         .target = support::BuiltinFn::kCancellationTargetPlace,
                         .receiver = target},
-                    {written_in, outer}, unit.builtins.void_type))});
+                    {written_in, outer, outermost_of_process},
+                    unit.builtins.void_type))});
   }
 }
 

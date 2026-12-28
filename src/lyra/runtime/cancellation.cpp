@@ -76,9 +76,11 @@ auto OutermostLeaving(Runner& running) -> CancellableActivation* {
 }  // namespace
 
 void CancellationTarget::Place(
-    CancellableBody* body, CancellationTarget* outer) noexcept {
+    CancellableBody* body, CancellationTarget* outer,
+    bool outermost_of_process) noexcept {
   body_ = body;
   outer_ = outer;
+  outermost_of_process_ = outermost_of_process;
 }
 
 auto CancellationTarget::IsWithin(const CancellationTarget& around) const
@@ -184,15 +186,15 @@ CancellableCall::~CancellableCall() {
   }
 }
 
-auto TargetsForReport(RuntimeEffects& effects) -> std::optional<ReportTargets> {
-  std::optional<ReportTargets> targets;
+auto TargetsForReport(RuntimeEffects& effects, const CancellationTarget* label)
+    -> ReportTargets {
+  const auto as_it_stands = [](const CancellationTarget& target) {
+    return CapturedTarget{.target = &target, .generation = target.Generation()};
+  };
+  ReportTargets targets;
+  if (label != nullptr) targets.label = as_it_stands(*label);
   auto record = [&](CancellationTarget& target) {
-    const CapturedTarget now{
-        .target = &target, .generation = target.Generation()};
-    if (!targets.has_value()) {
-      targets = ReportTargets{.outermost = now, .innermost = now};
-    }
-    targets->outermost = now;
+    if (target.IsOutermostOfProcess()) targets.outermost = as_it_stands(target);
   };
   if (Runner* const running = effects.RunningExecution(); running != nullptr) {
     ForEachTargetAround(
