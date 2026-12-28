@@ -4,6 +4,7 @@
 
 namespace lyra::lir {
 
-using ClosureId = base::Id<struct ClosureIdTag>;
+struct ClosureIdTag {};
+using ClosureId = base::Id<ClosureIdTag>;
 
 }  // namespace lyra::lir

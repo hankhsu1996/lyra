@@ -29,9 +29,11 @@ struct CompilationUnit;
 
 // A local of a body: an argument, a transient an assignment defines, or a place
 // naming storage.
-using LocalId = base::Id<struct LocalIdTag>;
+struct LocalIdTag {};
+using LocalId = base::Id<LocalIdTag>;
 
-using BlockId = base::Id<struct BlockIdTag>;
+struct BlockIdTag {};
+using BlockId = base::Id<BlockIdTag>;
 
 // How a local is realized. A value local stands for the one value it is bound
 // to, by the assignment defining it or, for an argument, by the call. A place

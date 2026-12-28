@@ -4,6 +4,7 @@
 
 namespace lyra::mir {
 
-using ExprId = base::Id<struct ExprIdTag>;
+struct ExprIdTag {};
+using ExprId = base::Id<ExprIdTag>;
 
 }  // namespace lyra::mir

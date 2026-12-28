@@ -8,6 +8,7 @@ namespace lyra::mir {
 // (LRM 7.2, 7.3). Unit-wide like `ClassId`, in its own registry. A record is a
 // value, not a nominal object: it has no base and no dispatch, and its members
 // are reached by position. A closure is a separate category (`ClosureId`).
-using RecordId = base::Id<struct RecordIdTag>;
+struct RecordIdTag {};
+using RecordId = base::Id<RecordIdTag>;
 
 }  // namespace lyra::mir
