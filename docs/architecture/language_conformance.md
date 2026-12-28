@@ -785,6 +785,22 @@ right-justified in a fixed-width field", which states where a decimal field puts
 the front end there. The example writes `[5     ][a   ][000001]`. A string the front end formats
 while it elaborates the design reads the same, so the two never disagree.
 
+#### A concatenation as the seed of `$random`
+
+```systemverilog
+logic [15:0] a, b;
+r = $random({a, b});
+```
+
+20.14.1: "The seed argument shall be an integral variable." A concatenation of variables is not one.
+Forbidden.
+
+The front end accepts it with no diagnostic. The nearest text the standard allows is the same
+concatenation as the seed of a distribution function: 20.14.2 makes that seed an `inout` argument
+and says only that it "should be an integral variable". So the draw reads the variables as one value
+and writes the advanced seed back across them, and gives the numbers it gives from one variable
+holding that value. Write the seed as one variable.
+
 #### An input port of a 2-state or non-integral type with no port kind
 
 ```systemverilog
