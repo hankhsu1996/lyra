@@ -129,11 +129,11 @@ auto Decode(D& decoder) -> std::optional<T> {
     if (!*present) {
       return T{};
     }
-    auto value = Decode<typename T::value_type>(decoder);
+    T value = Decode<typename T::value_type>(decoder);
     if (!value.has_value()) {
       return std::nullopt;
     }
-    return T{*std::move(value)};
+    return std::optional<T>(std::in_place, std::move(value));
   } else if constexpr (kIsVector<T>) {
     const std::optional<std::size_t> count = Decode<std::size_t>(decoder);
     if (!count.has_value()) {
