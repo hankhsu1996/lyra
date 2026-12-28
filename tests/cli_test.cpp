@@ -7459,7 +7459,7 @@ TEST(LyraCommandLine, WritesAgainWhatAnEarlierRunWrote) {
   WriteFile(program, "notes\n");
   const auto over_notes = RunLyraFrom(lyra, *tmp_or, command);
   EXPECT_THAT(over_notes, ExitedWithCode(1));
-  EXPECT_EQ(ReadWholeFile(program), "notes\n");
+  EXPECT_TRUE(ReadWholeFile(program) == "notes\n");
 }
 
 // How many operations of arrays the unit `Test` of a design has built for it.
