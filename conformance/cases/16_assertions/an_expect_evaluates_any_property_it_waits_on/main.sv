@@ -27,7 +27,7 @@ module Top;
 
   function automatic void check(string what, answer_e answer, time at,
                                 answer_e want, time want_at);
-    if (answer != want || at != want_at)
+    if (answer !== want || at !== want_at)
       $fatal(1, "%s: %s at %0t, expected %s at %0t", what, answer.name(), at,
              want.name(), want_at);
   endfunction

@@ -92,7 +92,7 @@ module Top;
     $fwrite(fd, "0a 0b 0c\n");
     $fclose(fd);
     $readmemh("three.hex", loaded[2:5], 1, 3);
-    if (loaded != bytes_t'{0, 0, 0, 8'h0a, 8'h0b, 8'h0c})
+    if (loaded !== bytes_t'{0, 0, 0, 8'h0a, 8'h0b, 8'h0c})
       $fatal(1, "a slice of a queue loaded from its own address 1 left %p", loaded);
     $display("All checks passed");
   end

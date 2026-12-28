@@ -75,7 +75,7 @@ module Top;
     if (by_reference_seen != 2)
       $fatal(1, "a wait on a variable a ref formal wrote saw %0d, expected 2",
              by_reference_seen);
-    if (wide_whole_seen != {1'b1, 254'b0, 1'b1})
+    if (wide_whole_seen !== {1'b1, 254'b0, 1'b1})
       $fatal(1, "a wait on a whole wide variable saw %h", wide_whole_seen);
     if (element_seen != 4)
       $fatal(1, "a wait on an element saw %0d, expected 4", element_seen);
