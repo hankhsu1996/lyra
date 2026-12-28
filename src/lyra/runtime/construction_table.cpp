@@ -47,7 +47,7 @@ auto ElaborationConstant(const abi::ConstructionTable* table, std::int64_t at)
 }
 
 auto SuppliedPositions(const abi::ConstructionTable* table) -> const void* {
-  return table->supplied_positions.Entries().data();
+  return static_cast<const void*>(table->supplied_positions.Entries().data());
 }
 
 }  // namespace lyra::runtime
