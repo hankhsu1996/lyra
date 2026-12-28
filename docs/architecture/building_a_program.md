@@ -43,6 +43,17 @@ unless `-o` names the program, rather than choosing one of the tops. A directory
 missing is made, for every one of these; a file's place that holds a directory is refused, since
 writing the file there would replace a tree the request never named.
 
+**A file is replaced only by one of its own kind.** An option that takes a file takes the word after
+it, so `--time-trace design.sv` names the design where the user forgot the trace, and writing it
+would lose the source. The program therefore replaces only a program, the trace and the statistics
+only a JSON file, and each of them an empty file, settled as the file is claimed, as `llvm-ar`
+refuses to add to a file that is no archive. rustc and GCC compare an output with their inputs
+instead, which here would miss the case that matters: the source an option took is a source the
+design is missing, so the command never reads it and has nothing to compare. Foreign code is the
+exception, since a shared library handed over is a file of the program's own kind, so it is told
+apart by being that very file. So is a source handed over under the name an emitted project gives
+its entry, `main.cpp`, where the project is emitted into the source's own directory.
+
 **What the process holds, it gives up on every ending it can act in.** The process keeps a list of
 what it would have to remove -- the directories it builds in, the claims it has not finished -- and
 of the tools it has started; returning and throwing unwind them. A request to end is answered by one

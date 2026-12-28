@@ -794,6 +794,7 @@ cc_library(
         ":support",
         ":toml_file",
         "@fmt",
+        "@llvm-project//llvm:BinaryFormat",
         "@slang",
     ],
 )

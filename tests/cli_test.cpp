@@ -4312,8 +4312,13 @@ TEST(LyraEmit, AConstructNotYetSupportedIsRefusedBeforeAnythingIsWritten) {
     EXPECT_NE(
         emitted.stderr_text.find("is not yet supported"), std::string::npos)
         << position.name << ": " << emitted.stderr_text;
-    EXPECT_FALSE(std::filesystem::exists(*tmp_or / out / "Test.cpp"))
-        << position.name << ": the refused unit was written anyway";
+    for (const auto& file :
+         std::filesystem::directory_iterator(*tmp_or / out)) {
+      EXPECT_THAT(
+          file.path().filename().string(),
+          testing::Not(testing::HasSubstr("Test")))
+          << position.name << ": the refused unit was written anyway";
+    }
 
     const auto ran = RunLyraFrom(
         lyra, *tmp_or, std::format("run --backend llvm --top Test {}", source));
@@ -7307,6 +7312,154 @@ TEST(LyraCommandLine, RefusesAPlaceItCannotWriteBeforeReadingTheDesign) {
   EXPECT_FALSE(ReadJson(made / "numbers" / "stats.json").is_discarded());
   EXPECT_EQ(CountEntries(made), 3U)
       << "something besides the three files named was left beside them";
+}
+
+// A command never writes over a file that holds something other than what it
+// writes there, whichever option names the file. An option that takes a file
+// takes the word after it, so a source written there is what is at stake, and
+// the command may then read no design, or a wrong one the source is missing
+// from.
+TEST(LyraCommandLine, ReplacesNoFileOfAnotherKind) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+
+  // Each command, and what its refusal says, where `{0}` is the directory the
+  // files lie in: an option's file is named by the path it resolves to.
+  const std::string build = "build --cache-dir store ";
+  const std::vector<std::pair<std::string, std::string>> refused = {
+      {build + "-o design.sv", "no input files"},
+      {build + "-o design.sv design.sv",
+       "'-o' would write over '{0}/design.sv'"},
+      {build + "-o missing.sv broken.sv",
+       "'-o' would write over '{0}/missing.sv'"},
+      {build + "-o ./inc.svh design.sv", "'-o' would write over '{0}/inc.svh'"},
+      {build + "-o link.sv design.sv", "'-o' would write over '{0}/design.sv'"},
+      {build + "-o design.sv link.sv", "'-o' would write over '{0}/design.sv'"},
+      {build + "-o main.cpp --dpi-link main.cpp design.sv",
+       "'-o' would write over '{0}/main.cpp'"},
+      {build + "-o foreign.h --dpi-link main.cpp design.sv",
+       "'-o' would write over '{0}/foreign.h'"},
+      {build + "-o files.f -f files.f", "'-o' would write over '{0}/files.f'"},
+      {build + "--config project/lyra.toml -o project/lyra.toml",
+       "'-o' would write over '{0}/project/lyra.toml'"},
+      {build + "--time-trace design.sv",
+       "'--time-trace' would write over '{0}/design.sv'"},
+      {build + "--stats-file design.sv",
+       "'--stats-file' would write over '{0}/design.sv'"},
+      {build + "--stats-file inc.svh design.sv",
+       "'--stats-file' would write over '{0}/inc.svh'"},
+      {build + "--stats-file files.f -f files.f",
+       "'--stats-file' would write over '{0}/files.f'"},
+      {build + "--stats-file foreign.h --dpi-link main.cpp design.sv",
+       "'--stats-file' would write over '{0}/foreign.h'"},
+      {"run --cache-dir store --time-trace link.sv design.sv",
+       "'--time-trace' would write over '{0}/design.sv'"},
+      {"check --time-trace missing.sv broken.sv",
+       "'--time-trace' would write over '{0}/missing.sv'"},
+      {"check --stats-file project/lyra.toml --config project/lyra.toml",
+       "'--stats-file' would write over '{0}/project/lyra.toml'"},
+      {"dump hir --stats-file design.sv design.sv absent.sv",
+       "'--stats-file' would write over '{0}/design.sv'"},
+      {build + "Top",
+       "the program, named after the design, would write over 'Top'"},
+      {"emit cpp -o . --dpi-link main.cpp design.sv", "over '{0}/main.cpp'"}};
+  for (const auto& [command, says] : refused) {
+    auto tmp_or = MakeScratchDir();
+    ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+    const std::string design =
+        "module Top;\n  `include \"inc.svh\"\n  initial $display(x);\n"
+        "endmodule\n";
+    const std::map<std::string, std::string> files = {
+        {"design.sv", design},
+        {"Top", design},
+        {"broken.sv",
+         "module Top;\n  `include \"inc.svh\"\n  Missing u ();\nendmodule\n"},
+        {"missing.sv", "module Missing;\nendmodule\n"},
+        {"inc.svh", "int x;\n"},
+        {"files.f", "design.sv\n"},
+        {"foreign.h", "extern \"C\" int foreign();\n"},
+        {"main.cpp", "#include \"foreign.h\"\nint foreign() { return 7; }\n"},
+        {"project/lyra.toml",
+         "[library]\nname = \"p\"\nfiles = [\"../design.sv\"]\n"}};
+    for (const auto& [name, text] : files) {
+      WriteFile(*tmp_or / name, text);
+    }
+    std::filesystem::create_symlink("design.sv", *tmp_or / "link.sv");
+    const std::size_t entries = CountEntries(*tmp_or);
+
+    const auto ran = RunLyraFrom(lyra, *tmp_or, command);
+    EXPECT_THAT(ran, ExitedWithCode(1)) << command;
+    const std::string dir = tmp_or->string();
+    EXPECT_THAT(
+        ran.stderr_text,
+        testing::HasSubstr(std::vformat(says, std::make_format_args(dir))))
+        << command;
+    EXPECT_EQ(ran.stdout_text, "") << command;
+    // Compared here and not by the matcher, which would print the program
+    // written over the file.
+    for (const auto& [name, text] : files) {
+      EXPECT_TRUE(ReadWholeFile(*tmp_or / name) == text)
+          << command << ": '" << name << "' was written over";
+    }
+    EXPECT_TRUE(std::filesystem::is_symlink(*tmp_or / "link.sv")) << command;
+    std::filesystem::remove_all(*tmp_or / "store");
+    EXPECT_EQ(CountEntries(*tmp_or), entries)
+        << command << ": something was left beside the files";
+  }
+}
+
+// What an earlier run wrote is written again, by a build that reads the design
+// and by one that takes what an earlier build read. The second kind holds its
+// program's place to the same rule, and foreign code of the program's own kind
+// is not replaced either.
+TEST(LyraCommandLine, WritesAgainWhatAnEarlierRunWrote) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteTrivialSource(*tmp_or / "test.sv");
+  const std::string command =
+      "build --cache-dir store --time-trace trace.json --stats-file stats.json "
+      "test.sv";
+  const auto program = *tmp_or / "Test";
+  // The first build finds the empty files a script made for it, the second
+  // what the first wrote, its program grown by a byte so that writing it again
+  // shows.
+  WriteFile(program, "");
+  WriteFile(*tmp_or / "trace.json", "");
+  WriteFile(*tmp_or / "stats.json", "");
+  for (const bool built : {false, true}) {
+    const std::string_view build = built ? "second" : "first";
+    const std::string held = ReadWholeFile(program) + "\n";
+    if (built) {
+      WriteFile(program, held);
+    }
+    const auto ran = RunLyraFrom(lyra, *tmp_or, command);
+    EXPECT_THAT(ran, ExitedWithCode(0)) << build << ": " << ran.stderr_text;
+    EXPECT_TRUE(ReadJson(*tmp_or / "trace.json").contains("traceEvents"))
+        << build;
+    EXPECT_EQ(DesignCacheOf(*tmp_or / "stats.json").value("hit", !built), built)
+        << build;
+    EXPECT_FALSE(ReadWholeFile(program).empty()) << build;
+    EXPECT_TRUE(ReadWholeFile(program) != held) << build;
+  }
+
+  const auto library = *tmp_or / "libforeign.so";
+  std::filesystem::rename(program, library);
+  const std::string foreign = ReadWholeFile(library);
+  const auto over_foreign = RunLyraFrom(
+      lyra, *tmp_or,
+      "build --cache-dir store -o libforeign.so --dpi-link libforeign.so "
+      "test.sv");
+  EXPECT_THAT(over_foreign, ExitedWithCode(1));
+  EXPECT_THAT(
+      over_foreign.stderr_text, testing::HasSubstr("which the program links"));
+  EXPECT_TRUE(ReadWholeFile(library) == foreign);
+
+  WriteFile(program, "notes\n");
+  const auto over_notes = RunLyraFrom(lyra, *tmp_or, command);
+  EXPECT_THAT(over_notes, ExitedWithCode(1));
+  EXPECT_EQ(ReadWholeFile(program), "notes\n");
 }
 
 // How many operations of arrays the unit `Test` of a design has built for it.

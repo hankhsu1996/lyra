@@ -38,6 +38,9 @@ namespace lyra::backend::cpp {
 // collide with one the design declares.
 inline constexpr std::string_view kMintedPrefix = "sv_";
 
+// The file an emitted project defines the program's entry function in.
+inline constexpr std::string_view kEntryFile = "main.cpp";
+
 // Words C++ does not accept as a name: keywords, the alternative operator
 // spellings, and identifiers with a special meaning ([lex.key], [lex.name]
 // table 4). SystemVerilog reserves none of them, so a design may declare any.

@@ -56,9 +56,9 @@ struct SelfReport {
 };
 
 // Whether the run records where its cost went is settled before the command
-// starts, so the record covers all of it and a file that cannot be written is
-// refused before the work it would have described. What was recorded is written
-// once the command is done.
+// starts, so the record covers all of it and a file that cannot be written, or
+// holds something no run wrote about itself, is refused before the work it
+// would have described. What was recorded is written once the command is done.
 auto StartSelfReport(const CliOptions& options) -> diag::Result<SelfReport>;
 auto WriteSelfReport(SelfReport& report) -> diag::Result<void>;
 

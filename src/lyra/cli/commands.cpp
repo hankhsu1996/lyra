@@ -1,12 +1,16 @@
 #include "lyra/cli/commands.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <iterator>
@@ -21,6 +25,7 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <llvm/BinaryFormat/Magic.h>
 #include <slang/ast/ASTSerializer.h>
 #include <slang/ast/Compilation.h>
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
@@ -31,6 +36,7 @@
 #include <slang/text/Json.h>
 #include <slang/text/SourceManager.h>
 
+#include "lyra/backend/cpp/naming.hpp"
 #include "lyra/backend/cpp/type_operation_bodies.hpp"
 #include "lyra/backend/llvm/emit.hpp"
 #include "lyra/backend/llvm/link_time_optimization.hpp"
@@ -1165,43 +1171,28 @@ auto DefaultProgramPath(
   return std::nullopt;
 }
 
-// Links the design's program into the place claimed for it. A program the
-// request named is claimed before the design is read; one that takes the
-// design's name is claimed here, which is the first moment that name is known.
-//
-// The program is the user's once it is placed, so the store keeps no copy,
-// which would push out objects that take longer to make again.
+// Links the design's program into the place claimed for it. The program is the
+// user's once it is placed, so the store keeps no copy, which would push out
+// objects that take longer to make again.
 auto RunBuild(
     const CommandContext& ctx, const ProgramToLink& program,
-    std::optional<driver::ClaimedFile> named) -> int {
-  if (!named) {
-    const auto destination = DefaultProgramPath(ctx, program.read->tops);
-    if (!destination) {
-      return 1;
-    }
-    auto claimed = driver::ClaimedFile::Claim(*destination);
-    if (!claimed) {
-      ctx.sink->Report(std::move(claimed.error()));
-      return 1;
-    }
-    named = *std::move(claimed);
-  }
+    driver::ClaimedFile place) -> int {
   auto link = LinkActionOf(ctx, program);
   if (!link) {
     return 1;
   }
   const std::filesystem::path linked = program.scratch / "program";
   auto copied = link->step(linked).and_then(
-      [&] { return driver::CopyOut(linked, named->WorkingPath()); });
+      [&] { return driver::CopyOut(linked, place.WorkingPath()); });
   if (!copied) {
     ctx.sink->Report(std::move(copied.error()));
     return 1;
   }
-  if (auto placed = named->Finish(); !placed) {
+  if (auto placed = place.Finish(); !placed) {
     ctx.sink->Report(std::move(placed.error()));
     return 1;
   }
-  fmt::print("built: {}\n", named->Destination().string());
+  fmt::print("built: {}\n", place.Destination().string());
   return 0;
 }
 
@@ -1380,6 +1371,89 @@ auto ResolveRequest(const Invocation& invocation) -> std::optional<Request> {
       .root_dir = root_dir,
       .lock = std::move(lock),
       .declaration_warnings = std::move(declaration_warnings)};
+}
+
+// Whether the file at `path` is foreign code handed over for the link, by
+// whatever name each is reached.
+auto IsForeignInput(const Request& request, const std::filesystem::path& path)
+    -> bool {
+  return std::ranges::any_of(
+      request.dpi_inputs, [&](const driver::DpiLinkInput& input) {
+        std::error_code ec;
+        return std::filesystem::equivalent(
+            driver::DpiInputPath(input), path, ec);
+      });
+}
+
+// What a file a run writes holds.
+enum class OutputKind : std::uint8_t { kProgram, kJson };
+
+auto HoldsProgram(std::string_view start) -> bool {
+  const llvm::file_magic magic = llvm::identify_magic(start);
+  return magic == llvm::file_magic::elf_executable ||
+         magic == llvm::file_magic::elf_shared_object;
+}
+
+// Claims `path` for an output of `kind`, which `writer` names in a message. A
+// file already there is replaced only where it holds the same kind of thing,
+// as an earlier run's output does, or nothing. One that holds anything else is
+// most often a source an option took by mistake, and what this run reads
+// cannot tell: the source is then missing from what the run was given.
+auto ClaimOutput(
+    std::string_view writer, const std::filesystem::path& path, OutputKind kind)
+    -> diag::Result<driver::ClaimedFile> {
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(path, ec)) {
+    return driver::ClaimedFile::Claim(path);
+  }
+  std::ifstream held(path);
+  const bool readable = held.is_open();
+  held >> std::ws;
+  // As much as tells one kind of file from another.
+  std::array<char, 64> bytes{};
+  held.read(bytes.data(), bytes.size());
+  const std::string_view start(
+      bytes.data(), static_cast<std::size_t>(held.gcount()));
+  if (readable && start.empty()) {
+    return driver::ClaimedFile::Claim(path);
+  }
+  const auto refused = [&](std::string_view what) {
+    return std::unexpected(
+        diag::Make(
+            diag::DiagCode::kHostInvalidCliArgs,
+            "{} would write over '{}', which is not {}", writer, path.string(),
+            what)
+            .WithNote("name another file, or remove this one"));
+  };
+  switch (kind) {
+    case OutputKind::kProgram:
+      if (!HoldsProgram(start)) {
+        return refused("a program");
+      }
+      break;
+    case OutputKind::kJson:
+      if (!start.starts_with('{')) {
+        return refused("a JSON file");
+      }
+      break;
+  }
+  return driver::ClaimedFile::Claim(path);
+}
+
+// Claims `path` for the program. Foreign code handed over compiled can be of
+// the program's own kind, so it is told apart by being that file.
+auto ClaimProgram(
+    std::string_view writer, const std::filesystem::path& path,
+    const Request& request) -> diag::Result<driver::ClaimedFile> {
+  if (IsForeignInput(request, path)) {
+    return std::unexpected(
+        diag::Make(
+            diag::DiagCode::kHostInvalidCliArgs,
+            "{} would write over '{}', which the program links", writer,
+            path.string())
+            .WithNote("name another file"));
+  }
+  return ClaimOutput(writer, path, OutputKind::kProgram);
 }
 
 // Elaborates the design resolving the request handed the front end, and
@@ -1580,13 +1654,26 @@ void KeepDesignRead(
   statistics::RecordCacheStored();
 }
 
+// Links the design's program into the place settled for it.
+using LinkCommand =
+    std::move_only_function<int(const CommandContext&, const ProgramToLink&)>;
+
+// What a command that builds the program does with it: given the design's tops,
+// settles where the program goes and answers with the link that puts it there,
+// or reports why it can go nowhere.
+using ProgramCommand = std::move_only_function<std::optional<LinkCommand>(
+    const CommandContext&, std::span<const std::string>)>;
+
 // Reads the design and makes its objects, with what the link reads of the
-// design and what reading it showed.
+// design and what reading it showed. `settle_place` is asked, with the design's
+// tops, whether the program has a place to go, once the design is read and
+// before any of it is lowered, so a refusal costs no compile.
 auto ReadDesign(
     const Invocation& invocation, const Request& request,
     const CommandContext& ctx, const driver::HostBuild& host,
     const driver::RuntimeLocation& runtime,
-    const std::filesystem::path& scratch, driver::ActionCache& actions)
+    const std::filesystem::path& scratch, driver::ActionCache& actions,
+    std::move_only_function<bool(std::span<const std::string>)> settle_place)
     -> std::optional<DesignRead> {
   auto elaborated = Elaborate(invocation, request);
   if (!elaborated) {
@@ -1595,6 +1682,9 @@ auto ReadDesign(
   // Read before the design is lowered, which takes the front end's account of
   // it.
   std::vector<std::string> tops = TopNames(*elaborated->compilation);
+  if (!settle_place(tops)) {
+    return std::nullopt;
+  }
   std::vector<std::string> uvm_names =
       UvmForeignNames(*elaborated->compilation);
   auto design = ProgramObjectsFor(
@@ -1609,11 +1699,6 @@ auto ReadDesign(
       .uvm_names = std::move(uvm_names),
       .shown = invocation.report->Shown()};
 }
-
-// What a command that builds the program does with it once it is ready to be
-// linked: links it and places it.
-using ProgramCommand =
-    std::move_only_function<int(const CommandContext&, const ProgramToLink&)>;
 
 // Where a build of the program works: the store it keeps what it builds in,
 // and the directory of this invocation's own.
@@ -1678,8 +1763,16 @@ auto BuildProgram(
         std::optional<std::expected<
             std::vector<observed::ObservedInput>, statistics::InputModified>>
             observed_inputs;
+        std::optional<LinkCommand> link;
+        const auto settle_place = [&](std::span<const std::string> tops) {
+          link = command(ctx, tops);
+          return link.has_value();
+        };
         if (read) {
           invocation.report->ShowAgain(read->shown);
+          if (!settle_place(read->tops)) {
+            return 1;
+          }
         } else {
           // No design changes what the link's own libraries hold, so what a
           // shared library lacks of them is said before one is read.
@@ -1690,14 +1783,15 @@ auto BuildProgram(
             return 1;
           }
           read = ReadDesign(
-              invocation, request, ctx, *host, *runtime, scratch, actions);
+              invocation, request, ctx, *host, *runtime, scratch, actions,
+              settle_place);
           if (!read) {
             return 1;
           }
           observed_inputs =
               inputs.Settled(WrittenBy(invocation, request, place));
         }
-        const int placed = command(
+        const int placed = (*link)(
             ctx, ProgramToLink{
                      .read = &*read,
                      .host = &*host,
@@ -1758,6 +1852,29 @@ auto RunWithBuildPlace(
       *request, BuildPlace{.store = *store, .scratch = scratch->Path()});
 }
 
+// The place `build` writes the program: the one claimed as `named`, or, where
+// the request named none, the design's own name, which is known only now and is
+// claimed here.
+auto ClaimProgramPlace(
+    const Request& request, const CommandContext& ctx,
+    std::span<const std::string> tops, std::optional<driver::ClaimedFile> named)
+    -> std::optional<driver::ClaimedFile> {
+  if (named) {
+    return named;
+  }
+  const auto destination = DefaultProgramPath(ctx, tops);
+  if (!destination) {
+    return std::nullopt;
+  }
+  auto claimed = ClaimProgram(
+      "the program, named after the design,", *destination, request);
+  if (!claimed) {
+    ctx.sink->Report(std::move(claimed.error()));
+    return std::nullopt;
+  }
+  return *std::move(claimed);
+}
+
 // The program a build was asked to write is claimed before the design is read,
 // so a place that cannot be written costs no compile.
 auto RunBuildCommand(const Invocation& invocation) -> int {
@@ -1765,7 +1882,7 @@ auto RunBuildCommand(const Invocation& invocation) -> int {
       invocation, [&](const Request& request, const BuildPlace& place) {
         std::optional<driver::ClaimedFile> named;
         if (request.args.out) {
-          auto claimed = driver::ClaimedFile::Claim(*request.args.out);
+          auto claimed = ClaimProgram("'-o'", *request.args.out, request);
           if (!claimed) {
             (*invocation.report)(std::move(claimed.error()));
             return 1;
@@ -1774,10 +1891,18 @@ auto RunBuildCommand(const Invocation& invocation) -> int {
         }
         return BuildProgram(
             invocation, request, place,
-            [named = std::move(named)](
-                const CommandContext& ctx,
-                const ProgramToLink& program) mutable {
-              return RunBuild(ctx, program, std::move(named));
+            [&, named = std::move(named)](
+                const CommandContext& settling,
+                std::span<const std::string> tops) mutable {
+              return ClaimProgramPlace(
+                         request, settling, tops, std::move(named))
+                  .transform([](driver::ClaimedFile claimed) -> LinkCommand {
+                    return [claimed = std::move(claimed)](
+                               const CommandContext& ctx,
+                               const ProgramToLink& program) mutable {
+                      return RunBuild(ctx, program, std::move(claimed));
+                    };
+                  });
             });
       });
 }
@@ -1793,29 +1918,33 @@ auto RunRunCommand(const Invocation& invocation) -> int {
   return RunWithBuildPlace(
       invocation, [&](const Request& request, const BuildPlace& place) {
         std::optional<driver::ProcessRequest> to_run;
+        const auto link_to_run = [&](const CommandContext& ctx,
+                                     const ProgramToLink& program) {
+          auto link = LinkActionOf(ctx, program);
+          if (!link) {
+            return 1;
+          }
+          std::filesystem::path copy = place.scratch / "run";
+          auto copied =
+              program.actions->Execute(link->action, std::move(link->step))
+                  .and_then([&](const driver::ActionResult& kept) {
+                    return driver::CopyOut(kept.path, copy);
+                  });
+          if (!copied) {
+            ctx.sink->Report(std::move(copied.error()));
+            return 1;
+          }
+          to_run = driver::ProcessRequest{
+              .exe = std::move(copy),
+              .args = ctx.args->simulation_args,
+              .environment = ProgramEnvironment(ctx, *program.runtime),
+              .working_directory = std::nullopt};
+          return 0;
+        };
         const int built = BuildProgram(
             invocation, request, place,
-            [&](const CommandContext& ctx, const ProgramToLink& program) {
-              auto link = LinkActionOf(ctx, program);
-              if (!link) {
-                return 1;
-              }
-              std::filesystem::path copy = place.scratch / "run";
-              auto copied =
-                  program.actions->Execute(link->action, std::move(link->step))
-                      .and_then([&](const driver::ActionResult& kept) {
-                        return driver::CopyOut(kept.path, copy);
-                      });
-              if (!copied) {
-                ctx.sink->Report(std::move(copied.error()));
-                return 1;
-              }
-              to_run = driver::ProcessRequest{
-                  .exe = std::move(copy),
-                  .args = ctx.args->simulation_args,
-                  .environment = ProgramEnvironment(ctx, *program.runtime),
-                  .working_directory = std::nullopt};
-              return 0;
+            [&](const CommandContext&, std::span<const std::string>) {
+              return std::optional<LinkCommand>(link_to_run);
             });
         if (!to_run || built != 0) {
           return built;
@@ -1830,14 +1959,26 @@ auto RunRunCommand(const Invocation& invocation) -> int {
       });
 }
 
-// The directory a project is emitted into is made before the design is read,
-// for the same reason.
+// The directory a project is emitted into is made before the design is read, so
+// a place that cannot be written costs no compile.
 auto RunEmitCommand(const Invocation& invocation) -> int {
   const auto request = ResolveRequest(invocation);
   if (!request) {
     return 1;
   }
   const std::filesystem::path& dir = *request->args.out;
+  // Every other file of a project has a name no foreign source is given.
+  const std::filesystem::path entry = dir / backend::cpp::kEntryFile;
+  if (IsForeignInput(*request, entry)) {
+    (*invocation.report)(
+        diag::Make(
+            diag::DiagCode::kHostInvalidCliArgs,
+            "the project would write its '{}' over '{}', which the program "
+            "links",
+            backend::cpp::kEntryFile, entry.string())
+            .WithNote("name another directory with '-o'"));
+    return 1;
+  }
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);
   if (ec) {
@@ -2040,7 +2181,8 @@ auto StartSelfReport(const CliOptions& options) -> diag::Result<SelfReport> {
           "'{}' given to '--time-trace-granularity' is not a duration",
           granularity);
     }
-    auto claimed = driver::ClaimedFile::Claim(*options.time_trace);
+    auto claimed =
+        ClaimOutput("'--time-trace'", *options.time_trace, OutputKind::kJson);
     if (!claimed) {
       return std::unexpected(std::move(claimed.error()));
     }
@@ -2048,7 +2190,8 @@ auto StartSelfReport(const CliOptions& options) -> diag::Result<SelfReport> {
     profiling::TimeTraceStart(static_cast<unsigned>(granularity));
   }
   if (options.stats_file) {
-    auto claimed = driver::ClaimedFile::Claim(*options.stats_file);
+    auto claimed =
+        ClaimOutput("'--stats-file'", *options.stats_file, OutputKind::kJson);
     if (!claimed) {
       return std::unexpected(std::move(claimed.error()));
     }

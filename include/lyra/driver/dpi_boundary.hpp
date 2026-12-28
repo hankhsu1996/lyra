@@ -79,6 +79,9 @@ using DpiLinked = std::variant<DpiCompiledCode, DpiSharedLibrary>;
 auto ValidateDpiLinkInputs(std::span<const DpiLinkRequest> inputs)
     -> diag::Result<std::vector<DpiLinkInput>>;
 
+// The file the user handed over.
+auto DpiInputPath(const DpiLinkInput& input) -> const std::filesystem::path&;
+
 // The file name an input is known by beside the others wherever they are
 // gathered into one directory: what is made from a source and the copy an
 // emitted project carries are named after it. A shared library is known by the
