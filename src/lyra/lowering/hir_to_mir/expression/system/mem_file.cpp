@@ -26,6 +26,7 @@
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
+#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/enum_table.hpp"
@@ -171,20 +172,27 @@ auto LoadTask(bool windowed, bool enumerated) -> support::BuiltinFn {
 
 }  // namespace
 
+template <ExprLowerer Lowerer>
 auto NameMemory(
-    ProcessLowerer& process, const WalkFrame& frame, const hir::Expr& memory)
+    Lowerer& lowerer, const WalkFrame& frame, const hir::Expr& memory)
     -> diag::Result<NamedMemory> {
-  UnitLowerer& unit_lowerer = process.Owner();
+  UnitLowerer& unit_lowerer = lowerer.Owner();
   const auto* sel = std::get_if<hir::RangeSelectExpr>(&memory.data);
   if (sel != nullptr &&
       unit_lowerer.Hir().types.Get(memory.type).Is<hir::UnpackedArrayType>()) {
     return LowerHirArraySliceWithIndices(
-        process, frame, *sel, unit_lowerer.TranslateType(memory.type));
+        lowerer, frame, *sel, unit_lowerer.TranslateType(memory.type));
   }
-  auto path = process.LowerAccessPath(memory, frame);
+  auto path = lowerer.LowerAccessPath(memory, frame);
   if (!path) return std::unexpected(std::move(path.error()));
   return NamedMemory{.path = *std::move(path), .slice = std::nullopt};
 }
+
+template auto NameMemory(ProcessLowerer&, const WalkFrame&, const hir::Expr&)
+    -> diag::Result<NamedMemory>;
+template auto NameMemory(
+    const StructuralScopeLowerer&, const WalkFrame&, const hir::Expr&)
+    -> diag::Result<NamedMemory>;
 
 auto MemoryWriteTarget(
     const UnitLowerer& unit_lowerer, AccessPath path, const hir::Expr& memory)

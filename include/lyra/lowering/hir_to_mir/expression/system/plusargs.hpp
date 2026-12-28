@@ -14,9 +14,6 @@ namespace lyra::lowering::hir_to_mir {
 // value converted at the variable's type, and store that value into the
 // variable only where one matched. The test form has no output and lowers to
 // a direct call against the runtime handle. Both yield the SV `int` return.
-// Neither reads anything a process body owns, so one template serves both pass
-// classes; the value form's output argument keeps it out of a structural
-// context, which the frontend rejects there.
 template <ExprLowerer Lowerer>
 auto LowerPlusargsSystemSubroutineCall(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,

@@ -15,7 +15,6 @@
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/operands.hpp"
 #include "lyra/hir/primary.hpp"
-#include "lyra/hir/procedural_body.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
@@ -24,9 +23,10 @@
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
+#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/builder.hpp"
@@ -72,16 +72,17 @@ auto ScanCompletionComponents(
 // The format argument the scan binds. A literal is its characters, a zero one
 // among them, which `$sscanf` counts as white space (LRM 5.9, 21.3.4.3(a)); any
 // other argument is the value it evaluates to.
+template <ExprLowerer Lowerer>
 auto LowerFormatArgument(
-    ProcessLowerer& process, const WalkFrame& frame, hir::ExprId argument)
+    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId argument)
     -> diag::Result<mir::Expr> {
-  const auto& exprs = process.HirBody().exprs;
+  const auto& exprs = lowerer.HirExprs();
   if (const hir::StringLiteral* literal =
           hir::AsStringLiteral(exprs, argument)) {
     return BuildTextExpr(
-        process.Owner().Unit(), frame.Builder(), literal->value);
+        lowerer.Owner().Unit(), frame.Builder(), literal->value);
   }
-  return process.LowerExpr(exprs.Get(argument), frame);
+  return lowerer.LowerExpr(exprs.Get(argument), frame);
 }
 
 // The text the scan reads the format `format` as. LRM 21.3.4.3 permits a string
@@ -119,8 +120,9 @@ auto EmitScanOperandsKnown(
 
 }  // namespace
 
+template <ExprLowerer Lowerer>
 auto LowerScanSystemSubroutineCall(
-    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
+    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::ScanSystemSubroutineInfo& info) -> diag::Result<mir::Expr> {
   // $fscanf(fd, format, target...) / $sscanf(str, format, target...) --
   // LRM 21.3.4.3. Source and format, then one output per conversion that
@@ -132,8 +134,8 @@ auto LowerScanSystemSubroutineCall(
         "lowering");
   }
 
-  const auto& hir_proc = process.HirBody();
-  auto& unit_lowerer = process.Owner();
+  const auto& hir_exprs = lowerer.HirExprs();
+  auto& unit_lowerer = lowerer.Owner();
   auto& unit = unit_lowerer.Unit();
   const mir::TypeId integer_t = unit.builtins.integer;
   const mir::TypeId bit_t = unit.builtins.bit1;
@@ -145,7 +147,7 @@ auto LowerScanSystemSubroutineCall(
   std::vector<mir::TypeId> target_types;
   target_types.reserve(operands.size() - 2);
   for (std::size_t i = 2; i < operands.size(); ++i) {
-    const auto& hir_arg = hir_proc.exprs.Get(operands[i]);
+    const auto& hir_arg = hir_exprs.Get(operands[i]);
     target_types.push_back(
         TypeReadInto(unit, unit_lowerer.TranslateType(hir_arg.type)));
   }
@@ -161,7 +163,7 @@ auto LowerScanSystemSubroutineCall(
   // written, and bound -- so the unknown-operand rule and the conversion behind
   // it both read the value that was evaluated rather than evaluating again.
   auto raw_source_or =
-      process.LowerExpr(hir_proc.exprs.Get(operands[0]), step_frame);
+      lowerer.LowerExpr(hir_exprs.Get(operands[0]), step_frame);
   if (!raw_source_or) {
     return std::unexpected(std::move(raw_source_or.error()));
   }
@@ -169,7 +171,7 @@ auto LowerScanSystemSubroutineCall(
   const mir::LocalId source_var =
       DeclareLocal(step_frame, body.Add(*std::move(raw_source_or)));
 
-  auto format_or = LowerFormatArgument(process, step_frame, operands[1]);
+  auto format_or = LowerFormatArgument(lowerer, step_frame, operands[1]);
   if (!format_or) return std::unexpected(std::move(format_or.error()));
   const mir::TypeId format_type = format_or->type;
   const mir::LocalId format_var =
@@ -243,7 +245,7 @@ auto LowerScanSystemSubroutineCall(
       BuildTimeFormatExpr(unit, scan_body_builder);
   const mir::ExprId time_unit_power = mir::BuildMachineIntLiteral(
       unit, scan_body_builder,
-      static_cast<std::int64_t>(process.Resolution().unit_power));
+      static_cast<std::int64_t>(lowerer.Resolution().unit_power));
 
   const mir::TypeId payload_type = CompletionPayloadType(
       unit, ScanCompletionComponents(integer_t, target_types));
@@ -285,10 +287,10 @@ auto LowerScanSystemSubroutineCall(
     mir::Block then_body;
     const WalkFrame then_frame = scan_frame.WithBlock(&then_body);
     auto lvalue_or =
-        LowerLvalue(process, hir_proc.exprs.Get(operands[k + 2]), then_frame);
+        LowerLvalue(lowerer, hir_exprs.Get(operands[k + 2]), then_frame);
     if (!lvalue_or) return std::unexpected(std::move(lvalue_or.error()));
     auto stored = AppendStores(
-        process.Owner(), then_frame, *lvalue_or,
+        lowerer.Owner(), then_frame, *lvalue_or,
         ProjectCompletionComponent(
             then_frame.Builder(), completion, payload_type, ScanParsedValue(k),
             target_types[k]));
@@ -305,5 +307,12 @@ auto LowerScanSystemSubroutineCall(
   const mir::ExprId count_id = body.LocalPlace(count_var, integer_t);
   return steps.Build(count_id);
 }
+
+template auto LowerScanSystemSubroutineCall(
+    ProcessLowerer&, WalkFrame, const hir::CallExpr&,
+    const support::ScanSystemSubroutineInfo&) -> diag::Result<mir::Expr>;
+template auto LowerScanSystemSubroutineCall(
+    const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&,
+    const support::ScanSystemSubroutineInfo&) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

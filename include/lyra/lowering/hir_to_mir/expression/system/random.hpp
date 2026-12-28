@@ -15,8 +15,7 @@ namespace lyra::lowering::hir_to_mir {
 // argument makes `$urandom` the re-seeding entry, and an omitted low bound
 // makes `$urandom_range` carry the zero the standard defines it to be. The
 // generator itself is the calling process's and the runtime reaches it
-// ambiently, so it is never an operand. A random read is a pure value query
-// with no statement sequencing, so one template serves both pass classes.
+// ambiently, so it is never an operand.
 template <ExprLowerer Lowerer>
 auto LowerRandomSystemSubroutineCall(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,

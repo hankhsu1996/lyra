@@ -1593,6 +1593,25 @@ The front end accepts it and evaluates it as `==`, and Lyra keeps that reading. 
 holds an instance or null and never an x or a z, so the two operators answer alike on every value.
 Write `==` or `!=`, which every reading allows.
 
+#### An initializer calling a function that writes its arguments
+
+```systemverilog
+int value;
+int matched = $sscanf("42", "%d", value);
+```
+
+13.4: "It shall be illegal to call a function with output, inout, or ref arguments in an event
+expression, in an expression within a procedural continuous assignment, or in an expression that is
+not within a procedural statement." 10.5 calls the initializer of a variable "a special case of
+procedural assignment", and says it is "not a continuous assignment". An initializer outside a
+procedure is written in no statement, and no clause says whether 13.4 reaches it.
+
+The front end accepts the call in an initializer and refuses it in a continuous assignment. Lyra
+evaluates it as it evaluates any initializer, once and before any procedure starts, and what the
+function writes is written then. No clause orders two initializers, so a variable the call writes
+should have no initializer of its own. Write the call in an `initial` procedure, which every reading
+allows.
+
 #### A part of an integral random variable named by an ordering or a disable
 
 ```systemverilog
