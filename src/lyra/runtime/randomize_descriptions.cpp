@@ -26,13 +26,17 @@ namespace lyra::runtime {
 
 namespace {
 
-auto BytesOf(const TextPart& part) -> std::size_t {
-  std::size_t bytes = (part.places.size() * sizeof(Place)) +
-                      (part.input_at.size() * sizeof(std::uint32_t));
-  for (const Told& told : part.text) {
+auto BytesOf(std::span<const Told> text) -> std::size_t {
+  std::size_t bytes = 0;
+  for (const Told& told : text) {
     bytes += BytesOf(told);
   }
   return bytes;
+}
+
+auto BytesOf(const TextPart& part) -> std::size_t {
+  return (part.places.size() * sizeof(Place)) +
+         (part.input_at.size() * sizeof(std::uint32_t)) + BytesOf(part.text);
 }
 
 // What a table holds an entry found by `inputs` in, beside what it finds.
@@ -356,32 +360,18 @@ void RenameToWhole(StatementOutcome& outcome, std::span<const Place> whole) {
       outcome);
 }
 
-void RenameToWhole(IndependentDraws& draws, std::span<const Place> whole) {
-  for (BitsDrawnTogether& together : draws.draws) {
-    together.first = whole[together.first.at];
-    for (auto& [variable, bits] : together.bits) {
-      variable = whole[variable.at];
-    }
-  }
-  for (ChosenBits& settled : draws.settled) {
-    settled.variable = whole[settled.variable.at];
-  }
-}
-
 auto PreparedFrom(
-    const TextPart& part, std::span<const std::uint64_t> inputs,
+    std::span<const Told> text, std::span<const std::uint64_t> inputs,
     const RandomizeWork& work) -> PreparedPart {
-  ConstraintProblem problem(part.text, inputs, work);
+  ConstraintProblem problem(text, inputs, work);
   SettledStatement settled = problem.Settle();
   const std::size_t spent = problem.Spent();
   return std::visit(
       Overloaded{
           [&](StatementOutcome& outcome) {
-            RenameToWhole(outcome, part.places);
             return PreparedPart{.comes_to = std::move(outcome), .spent = spent};
           },
           [&](IndependentDraws& draws) {
-            RenameToWhole(draws, part.places);
             return PreparedPart{.comes_to = std::move(draws), .spent = spent};
           },
           [&](DependentDraws& draws) {
@@ -498,11 +488,11 @@ auto RandomizeStatement::Links() -> TextLinks& {
   return *links_;
 }
 
-void RandomizeStatement::KeyOf(const TextPart& part) {
+void RandomizeStatement::KeyOf(std::span<const std::uint32_t> input_at) {
   key_.words.clear();
-  // A group's key adds the two numbers of a budget.
-  key_.words.reserve(part.input_at.size() + 2);
-  for (const std::uint32_t input : part.input_at) {
+  // A group's key adds what it says or the two numbers of a budget.
+  key_.words.reserve(input_at.size() + 2);
+  for (const std::uint32_t input : input_at) {
     key_.words.push_back(inputs_[input]);
   }
 }
@@ -519,7 +509,7 @@ auto RandomizeStatement::Ask(
         .answers = {}});
     texts_->Count(sizeof(KnownAnswers) + BytesOf(asked->part));
   }
-  KeyOf(asked->part);
+  KeyOf(asked->part.input_at);
   if (const auto it = asked->answers.find(key_); it != asked->answers.end()) {
     return it->second;
   }
@@ -540,16 +530,36 @@ auto RandomizeStatement::Ended() -> EndedText& {
   }
   auto ended = std::make_unique<EndedText>();
   TextLinks& links = Links();
+  std::unordered_multimap<std::size_t, std::size_t> said;
   for (std::vector<Place>& places : links.Groups()) {
     const auto first = std::ranges::find_if(
         places, [&](Place place) { return IsChosenVariable(links[place]); });
-    TextGroup group{
-        .part = {},
-        .first = first == places.end() ? Place{} : *first,
-        .prepared = {}};
-    group.part = PartOf(links.Text(), input_at_, std::move(places));
-    texts_->Count(sizeof(TextGroup) + BytesOf(group.part));
-    ended->groups.push_back(std::move(group));
+    const Place drawn_at = first == places.end() ? Place{} : *first;
+    TextPart part = PartOf(links.Text(), input_at_, std::move(places));
+    std::size_t hash = part.text.size();
+    for (const Told& told : part.text) {
+      base::HashCombine(hash, HashOf(told));
+    }
+    const auto [begin, end] = said.equal_range(hash);
+    const auto same = std::find_if(begin, end, [&](const auto& one) {
+      return ended->texts[one.second].text == part.text;
+    });
+    std::size_t says = ended->texts.size();
+    if (same != end) {
+      says = same->second;
+    } else {
+      said.emplace(hash, says);
+      texts_->Count(sizeof(GroupText) + BytesOf(part.text));
+      ended->texts.push_back({.text = std::move(part.text), .prepared = {}});
+    }
+    texts_->Count(
+        sizeof(TextGroup) + (part.places.size() * sizeof(Place)) +
+        (part.input_at.size() * sizeof(std::uint32_t)));
+    ended->groups.push_back(
+        {.says = says,
+         .places = std::move(part.places),
+         .input_at = std::move(part.input_at),
+         .first = drawn_at});
   }
   for (const Told* told : links.Text()) {
     if (const auto* variable = std::get_if<TellVariable>(told)) {
@@ -575,35 +585,51 @@ auto RandomizeStatement::Prepare(RandomizeWork& work) -> PreparedStatement {
   PreparedStatement statement;
   EndedText& ended = Ended();
   statement.groups_.reserve(ended.groups.size());
-  for (TextGroup& group : ended.groups) {
-    const QuestionBudget planned = work.NextQuestion();
-    KeyOf(group.part);
-    key_.words.push_back(planned.nodes);
-    key_.words.push_back(planned.work);
-    auto it = group.prepared.find(key_);
-    if (it == group.prepared.end()) {
-      it = group.prepared
-               .emplace(
-                   key_,
-                   PreparedFrom(
-                       group.part,
-                       std::span(key_.words).first(group.part.input_at.size()),
-                       work.EachPlanning(planned)))
-               .first;
-      texts_->Count(BytesOf(key_) + BytesOf(it->second));
+  // What this call has worked out, by what was asked. Groups that say the same
+  // of the same numbers ask one thing, which is worked out and paid for once.
+  std::unordered_map<InputWords, const PreparedPart*, InputWords::Hash> known;
+  for (const TextGroup& group : ended.groups) {
+    KeyOf(group.input_at);
+    key_.words.push_back(group.says);
+    const auto [entry, added] = known.try_emplace(key_);
+    if (added) {
+      key_.words.pop_back();
+      GroupText& says = ended.texts[group.says];
+      entry->second = &Prepared(says, work);
+      work.Spend(entry->second->spent);
     }
-    const PreparedPart& prepared = it->second;
-    work.Spend(prepared.spent);
+    const PreparedPart& prepared = *entry->second;
     statement.groups_.push_back({.of = &group, .prepared = &prepared});
-    if (const auto* outcome =
+    if (const auto* comes_to =
             std::get_if<StatementOutcome>(&prepared.comes_to)) {
+      StatementOutcome outcome = *comes_to;
+      RenameToWhole(outcome, group.places);
       statement.settled_ =
           statement.settled_.has_value()
-              ? Together(*std::move(statement.settled_), *outcome)
-              : *outcome;
+              ? Together(*std::move(statement.settled_), outcome)
+              : std::move(outcome);
     }
   }
   return statement;
+}
+
+auto RandomizeStatement::Prepared(GroupText& says, const RandomizeWork& work)
+    -> const PreparedPart& {
+  const std::size_t inputs = key_.words.size();
+  const QuestionBudget planned = work.NextQuestion();
+  key_.words.push_back(planned.nodes);
+  key_.words.push_back(planned.work);
+  auto it = says.prepared.find(key_);
+  if (it == says.prepared.end()) {
+    it = says.prepared
+             .emplace(
+                 key_, PreparedFrom(
+                           says.text, std::span(key_.words).first(inputs),
+                           work.EachPlanning(planned)))
+             .first;
+    texts_->Count(BytesOf(key_) + BytesOf(it->second));
+  }
+  return it->second;
 }
 
 auto PreparedStatement::CycleSignatures() const
@@ -613,7 +639,7 @@ auto PreparedStatement::CycleSignatures() const
     if (const auto* stated =
             std::get_if<StatedDraws>(&group.prepared->comes_to)) {
       for (const auto& [variable, signature] : stated->cycle_signatures) {
-        signatures.emplace_back(group.of->part.places[variable.at], signature);
+        signatures.emplace_back(group.of->places[variable.at], signature);
       }
     }
   }
@@ -636,12 +662,18 @@ auto PreparedStatement::Draw(
   for (const Group& group : groups_) {
     if (const auto* apart =
             std::get_if<IndependentDraws>(&group.prepared->comes_to)) {
+      const std::span<const Place> whole = group.of->places;
       for (const BitsDrawnTogether& together : apart->draws) {
         in_order.push_back(
-            {.first = together.first, .group = &group, .together = &together});
+            {.first = whole[together.first.at],
+             .group = &group,
+             .together = &together});
         drawn_apart += together.bits.size();
       }
-      std::ranges::copy(apart->settled, std::back_inserter(answer.values.bits));
+      for (const ChosenBits& settled : apart->settled) {
+        answer.values.bits.push_back(settled);
+        answer.values.bits.back().variable = whole[settled.variable.at];
+      }
     } else {
       in_order.push_back(
           {.first = group.of->first, .group = &group, .together = nullptr});
@@ -652,6 +684,7 @@ auto PreparedStatement::Draw(
   answer.values.bits.reserve(answer.values.bits.size() + drawn_apart);
 
   for (const OneDraw& draw : in_order) {
+    const std::span<const Place> whole = draw.group->of->places;
     if (draw.together != nullptr) {
       std::optional<DrawnValues> drawn =
           draw.together->values.Draw(draws.Generator(), draws.Work());
@@ -664,14 +697,13 @@ auto PreparedStatement::Draw(
       for (std::size_t i = 0; i < drawn->values.size(); ++i) {
         const auto& [variable, bits] = draw.together->bits[i];
         answer.values.bits.push_back(
-            {.variable = variable,
+            {.variable = whole[variable.at],
              .bits = bits,
              .value = std::move(drawn->values[i])});
       }
       continue;
     }
     const auto& stated = std::get<StatedDraws>(draw.group->prepared->comes_to);
-    const std::span<const Place> whole = draw.group->of->part.places;
     CyclesByPlace own;
     for (const auto& [variable, signature] : stated.cycle_signatures) {
       const auto cycle = std::ranges::find(

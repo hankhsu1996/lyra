@@ -11,10 +11,12 @@
 #include <span>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/component_key.hpp"
@@ -63,13 +65,17 @@ constexpr std::size_t kVisitsToANode = 3;
 constexpr std::size_t kCopiesToAVisit = 8;
 constexpr std::size_t kBytesToAVisit = 32;
 
-// A part of the problem is counted within a small budget first and within one
-// some times as large each time that does not do, so that what it costs follows
-// the cheapest way to count it and not the largest that may be tried. The
-// diagram tried of a whole component may have as many nodes as the budget
-// names, and one tried once values are fixed few enough to try often.
+// A part of the problem is answered within a small budget first and within one
+// some times as large each time that does not do, by a count and then by draws
+// that are checked, so that what it costs follows the cheaper of the two and
+// not the largest budget. Checks are tried once before the first count, within
+// little: a budget too small for a count of most problems is already enough for
+// draws of many. The diagram tried of a whole component may have as many nodes
+// as the budget names, and one tried once values are fixed few enough to try
+// often.
+constexpr std::size_t kNodesBeforeCounting = std::size_t{1} << 11U;
 constexpr std::size_t kFirstNodes = std::size_t{1} << 14U;
-constexpr std::size_t kTimesMoreNodes = 8;
+constexpr std::size_t kTimesMoreNodes = 4;
 constexpr std::size_t kMostNodesLater = 2048;
 // One part in how many of what a count costs may be diagrams that did not fit.
 constexpr std::size_t kMostInVain = 5;
@@ -77,12 +83,21 @@ constexpr std::size_t kMostInVain = 5;
 // that, reading them costs more than the diagram could save.
 constexpr std::size_t kGatesToANode = 2;
 
-// What a part that is not counted may take of the work planned, one part in how
-// many: finding which of its relations to count, so that draws hold the others
-// often; the first draw that is kept, where they do not; and one draw by steps.
-// All of them together, with the diagrams tried, come to about what is planned.
+// The work planned beside each node of a round's budget smaller than the
+// question's: about what a count within as many nodes may take, and as much
+// again for draws to check.
+constexpr std::size_t kWorkToANodeOfARound = 6;
+// What finding which relations to count, before draws are checked against the
+// rest, may take of a budget's work, one part in how many.
 constexpr std::size_t kShareToCover = 4;
-constexpr std::size_t kShareToOneKept = 32;
+// What each set of draws that shows which relations are broken most may take of
+// it. It is a part of the one above, the counts those draws ask for being the
+// rest.
+constexpr std::size_t kShareToTry = 24;
+// What a part that is neither counted nor drawn and checked may take of the
+// work planned, one part in how many: stating it over its bits, and one draw by
+// steps.
+constexpr std::size_t kShareToState = 32;
 constexpr std::size_t kShareToADraw = 8;
 // The nodes one step may count within, as a part of the work planned. A draw
 // takes many steps, and trying how large they may be takes some tens more.
@@ -347,6 +362,23 @@ struct AskedTerm {
   std::vector<AskedPart> parts;
 };
 
+// A part of the problem answered by itself, and the values here that it was
+// asked about, in turn.
+struct AnsweredPart {
+  std::shared_ptr<const CountedSolutions> solutions;
+  std::vector<LeafId> asked;
+};
+
+struct CountedProblem {
+  std::vector<AskedTerm> asked;
+  // None where nothing makes the conditions hold.
+  std::optional<ProductOfParts> product;
+  std::vector<DrawableComponent> components;
+  // What no relation ties to the values of `product` but that these tell some
+  // of them.
+  std::vector<AnsweredPart> answered;
+};
+
 // A number of `set`, each as likely as any other.
 auto DrawNumber(const ValueSet& set, DrawRng& rng) -> std::uint64_t {
   const Natural place = Natural::DrawBelow(rng, set.Count());
@@ -366,7 +398,29 @@ class SolutionDraw {
 
   // Whether there is one.
   auto Draw(const ProductOfParts& product) -> bool {
+    return DrawSince(drawn_.size(), product);
+  }
+
+  // The same of a problem that has a solution of each part answered by itself.
+  auto Draw(const CountedProblem& problem) -> bool {
     const std::size_t first = drawn_.size();
+    for (const AnsweredPart& part : problem.answered) {
+      if (!part.solutions->DrawNumbers(part.asked, *rng_, *work_, drawn_)) {
+        return false;
+      }
+    }
+    return problem.product.has_value() && DrawSince(first, *problem.product);
+  }
+
+  // The values drawn and the number of each, by the values.
+  [[nodiscard]] auto InOrder() && -> DrawnNumbers {
+    std::ranges::sort(drawn_, {}, &std::pair<LeafId, std::uint64_t>::first);
+    return std::move(drawn_);
+  }
+
+ private:
+  // Draws `product`, some values of which those drawn from `first` on may tell.
+  auto DrawSince(std::size_t first, const ProductOfParts& product) -> bool {
     drawn_.insert(drawn_.end(), product.fixed.begin(), product.fixed.end());
     for (const auto& [leaf, numbers] : product.free) {
       drawn_.emplace_back(leaf, DrawNumber(numbers, *rng_));
@@ -390,13 +444,6 @@ class SolutionDraw {
     return true;
   }
 
-  // The values drawn and the number of each, by the values.
-  [[nodiscard]] auto InOrder() && -> DrawnNumbers {
-    std::ranges::sort(drawn_, {}, &std::pair<LeafId, std::uint64_t>::first);
-    return std::move(drawn_);
-  }
-
- private:
   auto Draw(const DrawablePart& part) -> bool {
     const DrawableComponent& component = components_[part.node];
     const std::size_t first = drawn_.size();
@@ -517,50 +564,68 @@ class SolutionDraw {
   DrawnNumbers drawn_;
 };
 
-// Counts one problem.
+// Works out one problem: its solutions, to draw from, or how many there are.
 class SolutionCounter {
  public:
   SolutionCounter(const NumberedTerms& text, RandomizeWork& work)
       : terms_(text.list), facts_(terms_), work_(&work) {
   }
 
-  struct CountedProblem {
-    std::vector<AskedTerm> asked;
-    // None where nothing makes the conditions hold.
-    std::optional<ProductOfParts> product;
-    std::vector<DrawableComponent> components;
-  };
-
-  auto Count(
+  // The solutions of the problem, each part of them being what `parts` answers,
+  // or worked out here where there is none.
+  auto Solutions(
       std::span<const TermId> roots, std::size_t conditions,
-      const QuestionBudget& budget) && -> CountedProblem {
+      const QuestionBudget& budget,
+      const PartAnswers* parts) && -> CountedProblem {
     budget_ = budget;
-    begun_at_ = work_->Spent();
-    const std::vector<TermId> stated = InParts(roots);
     CountedProblem out;
-    std::vector<TermId> relations(
-        stated.begin(),
-        stated.begin() + static_cast<std::ptrdiff_t>(conditions));
-    for (const TermId term : std::span(stated).subspan(conditions)) {
-      AskedTerm& asked = out.asked.emplace_back();
-      asked.width = terms_.WidthOf(term);
-      AddParts(term, asked.parts, relations);
-    }
-    // A value read by no relation but asked for is one of its own.
-    std::vector<TermId> read = relations;
-    for (const LeafId leaf : asked_leaves_) {
-      read.push_back(terms_.TermOf(leaf));
-    }
-    Component all = AnyValuesOf(read);
-    for (const LeafId leaf : asked_leaves_) {
-      is_asked_[leaf.at] = true;
-    }
-    if (AddConjuncts(relations, all.relations)) {
-      out.product = CountAll(std::move(all));
+    if (auto all = WholeProblem(roots, conditions, out.asked)) {
+      AddSolutions(*std::move(all), parts, out);
     }
     SpendDone();
     out.components = std::move(components_);
     return out;
+  }
+
+  // How many solutions the problem has; none where the budget does not count
+  // them.
+  auto Count(
+      std::span<const TermId> roots, std::size_t conditions,
+      const QuestionBudget& budget) -> std::optional<Natural> {
+    budget_ = budget;
+    std::vector<AskedTerm> asked;
+    std::optional<Component> all = WholeProblem(roots, conditions, asked);
+    if (!all.has_value()) {
+      return Natural{};
+    }
+    std::vector<bool> changed(all->leaves.size(), true);
+    ProductOfParts product;
+    if (!Settle(*all, std::move(changed), product)) {
+      return Natural{};
+    }
+    const std::size_t begun_at = SpentOfTheCall();
+    Natural count{1};
+    for (Component& part : Split(*std::move(all))) {
+      if (AddFree(part, product)) {
+        continue;
+      }
+      std::optional<DrawablePart> counted;
+      for (const QuestionBudget& round :
+           RoundsWithin(BudgetOfNextPart(begun_at))) {
+        counted = CountWithin(round.nodes, part);
+        if (counted.has_value()) {
+          break;
+        }
+      }
+      if (!counted.has_value()) {
+        return std::nullopt;
+      }
+      count = count * *components_[counted->node].count;
+    }
+    for (const auto& [leaf, numbers] : product.free) {
+      count = count * numbers.Count();
+    }
+    return count;
   }
 
   // Draws the values of `walk` asked for at the places `block` names again,
@@ -799,6 +864,35 @@ class SolutionCounter {
     // those parts any more.
     Hold(held, std::move(joined.parts));
     return joined.holds;
+  }
+
+  // The values and the relations of the problem, `asked` then saying what each
+  // term asked for is made of; none where some condition is false.
+  auto WholeProblem(
+      std::span<const TermId> roots, std::size_t conditions,
+      std::vector<AskedTerm>& asked) -> std::optional<Component> {
+    const std::vector<TermId> stated = InParts(roots);
+    std::vector<TermId> relations(
+        stated.begin(),
+        stated.begin() + static_cast<std::ptrdiff_t>(conditions));
+    for (const TermId term : std::span(stated).subspan(conditions)) {
+      AskedTerm& of = asked.emplace_back();
+      of.width = terms_.WidthOf(term);
+      AddParts(term, of.parts, relations);
+    }
+    // A value read by no relation but asked for is one of its own.
+    std::vector<TermId> read = relations;
+    for (const LeafId leaf : asked_leaves_) {
+      read.push_back(terms_.TermOf(leaf));
+    }
+    Component all = AnyValuesOf(read);
+    for (const LeafId leaf : asked_leaves_) {
+      is_asked_[leaf.at] = true;
+    }
+    if (!AddConjuncts(relations, all.relations)) {
+      return std::nullopt;
+    }
+    return all;
   }
 
   // The values `roots` read, each any number its width holds, none asked for.
@@ -1288,6 +1382,13 @@ class SolutionCounter {
     int depth = 0;
   };
 
+  // What the call has spent of its work by now, all that was done here with it.
+  // What a step takes is read off this alone, since what was done before the
+  // step and not yet spent would be taken for the step's.
+  [[nodiscard]] auto SpentOfTheCall() -> std::size_t {
+    SpendDone();
+    return work_->Spent();
+  }
   // What was done here and is not yet spent of the call's work.
   [[nodiscard]] auto DoneHere() const -> std::size_t {
     return spent_ + (terms_.Visited() - visited_before_);
@@ -1311,80 +1412,133 @@ class SolutionCounter {
     return size;
   }
 
-  // The whole problem, each part of it that costs too much to count drawn some
-  // other way.
-  auto CountAll(Component all) -> std::optional<ProductOfParts> {
+  // Adds the solutions of `all` to `out`, which has no product where there are
+  // none.
+  void AddSolutions(
+      Component all, const PartAnswers* parts, CountedProblem& out) {
+    const std::size_t begun_at = SpentOfTheCall();
     ProductOfParts product;
+    std::vector<AnsweredPart> answered;
     std::vector<bool> changed(all.leaves.size(), true);
     if (!Settle(all, std::move(changed), product)) {
-      return std::nullopt;
+      return;
     }
+    KnownParts known;
     for (Component& part : Split(std::move(all))) {
       if (AddFree(part, product)) {
         continue;
       }
-      DrawablePart counted = DistributionOf(part);
-      const std::optional<Natural>& count = components_[counted.node].count;
-      if (count.has_value() && count->IsZero()) {
-        return std::nullopt;
+      if (parts != nullptr) {
+        answered.push_back(AnswerOf(part, *parts, begun_at, known));
+        if (answered.back().solutions->Empty()) {
+          return;
+        }
+        continue;
       }
-      product.parts.push_back(std::move(counted));
+      DrawablePart found = DistributionOf(part);
+      const std::optional<Natural>& count = components_[found.node].count;
+      if (count.has_value() && count->IsZero()) {
+        return;
+      }
+      product.parts.push_back(std::move(found));
     }
-    return product;
+    out.product = std::move(product);
+    out.answered = std::move(answered);
+  }
+
+  // The parts of the problem answered so far, by what they say.
+  using KnownParts = std::unordered_map<
+      ConditionedTerms, std::shared_ptr<const CountedSolutions>,
+      ConditionedTerms::Hash>;
+
+  // What a part of the problem may plan on, the first of them having been begun
+  // at `begun_at`: once those before it have taken half of what the question
+  // plans on, little, so that every part is come to.
+  auto BudgetOfNextPart(std::size_t begun_at) -> QuestionBudget {
+    if (SpentOfTheCall() - begun_at <= budget_.work / 2) {
+      return budget_;
+    }
+    return {
+        .nodes = std::min(kFirstNodes, budget_.nodes),
+        .work = budget_.work / kShareLate};
+  }
+
+  // What `answers` gives for `part`, stated by itself: its relations, then what
+  // each value may be, and then the values asked for.
+  auto AnswerOf(
+      const Component& part, const PartAnswers& answers, std::size_t begun_at,
+      KnownParts& known) -> AnsweredPart {
+    std::vector<TermId> roots = part.relations;
+    std::vector<TermId> values;
+    std::vector<LeafId> asked;
+    for (std::size_t i = 0; i < part.leaves.size(); ++i) {
+      const TermId value = terms_.TermOf(part.leaves[i]);
+      if (part.domains[i] != ValueSet::All(terms_.WidthOf(value))) {
+        roots.push_back(terms_.IsAmong(value, part.domains[i]));
+      }
+      if (IsAsked(part.leaves[i])) {
+        values.push_back(value);
+        asked.push_back(part.leaves[i]);
+      }
+    }
+    const std::size_t conditions = roots.size();
+    roots.insert(roots.end(), values.begin(), values.end());
+    ConditionedTerms stated{
+        .text = terms_.Numbered(roots), .conditions = conditions};
+    spent_ += 1 + stated.text.list.terms.size();
+    const auto [found, added] = known.try_emplace(std::move(stated));
+    if (added) {
+      found->second = answers(found->first, BudgetOfNextPart(begun_at));
+    }
+    return {.solutions = found->second, .asked = std::move(asked)};
+  }
+
+  // A budget of `nodes`, no larger than `most`.
+  static auto BudgetWithin(const QuestionBudget& most, std::size_t nodes)
+      -> QuestionBudget {
+    return {
+        .nodes = std::min(nodes, most.nodes),
+        .work = std::min(nodes * kWorkToANodeOfARound, most.work)};
+  }
+
+  // The budgets a part that may plan on `most` is worked out within, in turn,
+  // the last of them `most` itself.
+  static auto RoundsWithin(const QuestionBudget& most)
+      -> std::vector<QuestionBudget> {
+    std::vector<QuestionBudget> rounds;
+    for (std::size_t nodes = kFirstNodes; nodes < most.nodes;
+         nodes *= kTimesMoreNodes) {
+      rounds.push_back(BudgetWithin(most, nodes));
+    }
+    rounds.push_back(most);
+    return rounds;
   }
 
   // The solutions of a part of the problem, each as likely as any other where
-  // the budget of the question allows. A small count is tried before draws that
-  // are checked, and those before a large one, since each finds many problems
-  // cheap that the next finds dear. Once the parts before have taken half of
-  // what the question plans on, only what is cheap is tried of the others, so
-  // that every part is drawn.
+  // the budget of the question allows. What a way that does not answer it made
+  // is let go of, since what is left here is kept with the answer.
   auto DistributionOf(const Component& part) -> DrawablePart {
-    SpendDone();
-    const bool cheaply = work_->Spent() - begun_at_ > budget_.work / 2;
-    const QuestionBudget budget =
-        cheaply ? QuestionBudget{
-                      .nodes = std::min(kFirstNodes, budget_.nodes),
-                      .work = budget_.work / kShareLate}
-                : budget_;
-    const std::size_t small =
-        std::min(kFirstNodes * kTimesMoreNodes, budget.nodes);
+    BitsOfComponent bits = BitsOfValues(part);
     const std::size_t first = components_.size();
-    for (std::size_t nodes = std::min(kFirstNodes, budget.nodes);;
-         nodes = std::min(nodes * kTimesMoreNodes, small)) {
-      if (auto counted = CountWithin(nodes, part)) {
-        return *std::move(counted);
-      }
-      if (nodes == small) {
-        break;
-      }
+    if (auto checked = DrawnAndChecked(
+            part, bits, BudgetWithin(budget_, kNodesBeforeCounting))) {
+      return *std::move(checked);
     }
     Forget(first);
-    BitsOfComponent bits = BitsOfValues(part);
-    if (cheaply) {
-      return Walked(part, std::move(bits), budget);
-    }
-    std::optional<CheckedPart> checked = DrawnAndChecked(part, bits, budget);
-    if (checked.has_value() && checked->often) {
-      return std::move(checked->part);
-    }
-    if (!checked.has_value()) {
-      Forget(first);
-    }
-    if (budget.nodes > small) {
-      const std::size_t beside = components_.size();
-      if (auto counted = CountWithin(budget.nodes, part)) {
+    for (const QuestionBudget& round : RoundsWithin(budget_)) {
+      if (auto counted = CountWithin(round.nodes, part)) {
         return *std::move(counted);
       }
-      Forget(beside);
+      Forget(first);
+      if (auto checked = DrawnAndChecked(part, bits, round)) {
+        return *std::move(checked);
+      }
+      Forget(first);
     }
-    if (checked.has_value()) {
-      return std::move(checked->part);
-    }
-    if (auto drawn = DrawnOverBits(bits, budget)) {
+    if (auto drawn = DrawnOverBits(bits)) {
       return *std::move(drawn);
     }
-    return Walked(part, std::move(bits), budget);
+    return Walked(part, std::move(bits));
   }
 
   // The solutions of a part of the problem, counted within what `nodes` allows;
@@ -1395,9 +1549,8 @@ class SolutionCounter {
     return CountComponent(part, Progress{});
   }
   void BeginWithin(std::size_t nodes) {
-    SpendDone();
     nodes_ = nodes;
-    work_before_ = work_->Spent();
+    work_before_ = SpentOfTheCall();
     spent_in_vain_ = 0;
   }
 
@@ -1532,7 +1685,7 @@ class SolutionCounter {
     const bool only_compared = std::ranges::all_of(
         key.sort_of,
         [](const std::optional<Sort>& sort) { return sort.has_value(); });
-    if (only_compared && nodes_ == kFirstNodes && nodes_ < budget_.nodes) {
+    if (only_compared && nodes_ <= kFirstNodes && nodes_ < budget_.nodes) {
       return CountByFixing(component, asked, key, so_far);
     }
     if (!so_far.bits_when_tried.has_value()) {
@@ -1758,11 +1911,6 @@ class SolutionCounter {
             .sampler = std::move(sampler), .leaves = std::move(leaves)}};
   }
 
-  // A component whose draws are checked, and whether they are kept often.
-  struct CheckedPart {
-    DrawablePart part;
-    bool often = false;
-  };
   // Of some draws checked, how many were kept, and how many broke each
   // relation.
   struct ChecksMade {
@@ -1771,22 +1919,25 @@ class SolutionCounter {
   };
 
   // `component` drawn where only some of its relations hold and checked against
-  // the others; none where no such draw was seen to be kept. Which relations
-  // are counted is found by drawing: starting from those that cannot be checked
-  // on a draw, the ones that draws break most often are added while what they
-  // make together is still cheap to count.
+  // the others; none where finding one that is kept takes more than `budget`.
+  // Which relations are counted is found by drawing: starting from those that
+  // cannot be checked on a draw, the ones that draws break most often are added
+  // while what they make together is still cheap to count.
+  //
+  // How seldom a draw is kept is never judged from the few made to find these,
+  // which often keep none where one in a hundred is: one that is kept within
+  // the budget is what shows that draws answer the component.
   auto DrawnAndChecked(
       const Component& component, const BitsOfComponent& bits,
-      const QuestionBudget& budget) -> std::optional<CheckedPart> {
-    // Enough draws to tell which relations are broken most, fewer where each
-    // costs much, and the fewest that still tell a component whose draws are
-    // kept once in so many. Past that, counting all of it is worth trying
-    // first.
+      const QuestionBudget& budget) -> std::optional<DrawablePart> {
+    // Enough draws to tell which relations are broken most, and the fewest that
+    // still tell where each costs much.
     constexpr std::size_t kMostDraws = 256;
     constexpr std::size_t kFewestDraws = 16;
+    // Draws kept once in so many need no further relation counted.
     constexpr std::size_t kDrawsToOneKept = 4;
-    SpendDone();
-    const std::size_t begun = work_->Spent();
+    const std::size_t begun = SpentOfTheCall();
+    const std::size_t to_cover = budget.work / kShareToCover;
     std::vector<bool> counted;
     for (const TermId relation : component.relations) {
       counted.push_back(!std::ranges::all_of(
@@ -1794,13 +1945,15 @@ class SolutionCounter {
           [&](LeafId leaf) { return IsAsked(leaf); }));
     }
     CheckedDraws draws = ChecksOf(bits, counted);
-    const std::size_t draws_made =
-        std::min(kMostDraws, budget.work / kShareToCover / draws.CostOfADraw());
-    if (draws_made < kFewestDraws) {
+    if (to_cover / draws.CostOfADraw() < kFewestDraws) {
       return std::nullopt;
     }
+    const std::size_t draws_made = std::clamp(
+        budget.work / kShareToTry / draws.CostOfADraw(), kFewestDraws,
+        kMostDraws);
     std::vector<bool> refused(counted.size(), false);
-    std::optional<CountedProduct> covering = CountSome(component, counted);
+    std::optional<CountedProduct> covering =
+        CountSome(component, counted, budget.nodes);
     if (!covering.has_value()) {
       return std::nullopt;
     }
@@ -1821,25 +1974,24 @@ class SolutionCounter {
     };
     while (true) {
       if (covering->count.IsZero()) {
-        return CheckedPart{.part = Unsolvable(), .often = true};
+        return Unsolvable();
       }
       checks = {.kept = 0, .broke = std::vector<std::size_t>(counted.size())};
       for (std::size_t i = 0; i < draws_made; ++i) {
         check_one();
       }
-      SpendDone();
       if (checks.kept * kDrawsToOneKept >= draws_made) {
         break;
       }
       std::optional<CountedProduct> larger;
       std::vector<std::size_t> next = MostBroken(checks, counted, refused);
       while (!larger.has_value() && !next.empty() &&
-             work_->Spent() - begun < budget.work / kShareToCover) {
+             SpentOfTheCall() - begun < to_cover) {
         std::vector<bool> more = counted;
         for (const std::size_t i : next) {
           more[i] = true;
         }
-        larger = CountSome(component, more);
+        larger = CountSome(component, more, budget.nodes);
         if (larger.has_value()) {
           counted = std::move(more);
         } else if (next.size() == 1) {
@@ -1854,24 +2006,20 @@ class SolutionCounter {
       }
       covering = std::move(larger);
     }
-    const bool often = checks.kept * kDrawsToOneKept >= draws_made;
-    for (const std::size_t before = work_->Spent(); checks.kept == 0;) {
-      if (work_->Spent() - before > budget.work / kShareToOneKept) {
+    for (const std::size_t before = SpentOfTheCall(); checks.kept == 0;) {
+      if (SpentOfTheCall() - before >= budget.nodes) {
         return std::nullopt;
       }
       check_one();
-      SpendDone();
     }
     draws.covering = std::move(covering->product);
-    return CheckedPart{
-        .part =
-            {.node = Add(
-                 {.count = std::nullopt,
-                  .numbers = {},
-                  .sorts = {},
-                  .drawn_by = std::move(draws)}),
-             .named = std::nullopt},
-        .often = often};
+    return DrawablePart{
+        .node = Add(
+            {.count = std::nullopt,
+             .numbers = {},
+             .sorts = {},
+             .drawn_by = std::move(draws)}),
+        .named = std::nullopt};
   }
 
   // The relations of the component `bits` are of, to be checked on draws of its
@@ -1899,10 +2047,12 @@ class SolutionCounter {
   }
 
   // The solutions of `component` where only the relations `which` names must
-  // hold; none, leaving nothing behind, where counting them costs too much.
-  auto CountSome(const Component& component, const std::vector<bool>& which)
-      -> std::optional<CountedProduct> {
-    BeginWithin(std::min(2 * kFirstNodes, budget_.nodes));
+  // hold; none, leaving nothing behind, where counting them costs more than
+  // `nodes` allows.
+  auto CountSome(
+      const Component& component, const std::vector<bool>& which,
+      std::size_t nodes) -> std::optional<CountedProduct> {
+    BeginWithin(nodes);
     Component some{
         .leaves = component.leaves,
         .domains = component.domains,
@@ -1951,14 +2101,14 @@ class SolutionCounter {
 
   // The component `bits` are of drawn over them; none where no draw is seen to
   // be kept.
-  auto DrawnOverBits(const BitsOfComponent& bits, const QuestionBudget& budget)
+  auto DrawnOverBits(const BitsOfComponent& bits)
       -> std::optional<DrawablePart> {
     // Taking them apart reads them more than once before a draw is tried.
-    if (bits.circuit.CostOfMaking() > budget.work / kShareToOneKept) {
+    if (bits.circuit.CostOfMaking() > budget_.work / kShareToState) {
       return std::nullopt;
     }
     auto sampler = ConstraintSampler::Of(
-        bits.circuit, bits.condition, bits.inputs, budget, *work_);
+        bits.circuit, bits.condition, bits.inputs, budget_, *work_);
     if (!sampler.has_value()) {
       return std::nullopt;
     }
@@ -1969,9 +2119,8 @@ class SolutionCounter {
 
   // `component` drawn by steps from a solution found at random. Each step draws
   // as many of its values as it can afford to count.
-  auto Walked(
-      const Component& component, BitsOfComponent bits,
-      const QuestionBudget& budget) -> DrawablePart {
+  auto Walked(const Component& component, BitsOfComponent bits)
+      -> DrawablePart {
     std::vector<TermId> roots;
     std::vector<std::size_t> asked;
     for (std::size_t i = 0; i < component.leaves.size(); ++i) {
@@ -1990,9 +2139,9 @@ class SolutionCounter {
         .condition = bits.condition,
         .inputs = std::move(bits.inputs),
         .leaves = std::move(bits.asked),
-        .nodes_of_a_step = budget.work / kWorkToANodeOfAStep};
+        .nodes_of_a_step = budget_.work / kWorkToANodeOfAStep};
     SpendDone();
-    if (!PlanSteps(walk, budget.work / kShareToADraw, *work_)) {
+    if (!PlanSteps(walk, budget_.work / kShareToADraw, *work_)) {
       return Unsolvable();
     }
     return {
@@ -2131,9 +2280,8 @@ class SolutionCounter {
   ConstraintTerms terms_;
   TermFacts facts_;
   RandomizeWork* work_;
-  // What the question plans on, and what the call had spent before it.
+  // What the question plans on.
   QuestionBudget budget_;
-  std::size_t begun_at_ = 0;
   // The values the terms asked for are made of, and by value.
   std::vector<LeafId> asked_leaves_;
   std::vector<bool> is_asked_;
@@ -2231,17 +2379,37 @@ auto PlanSteps(
 
 }  // namespace
 
+auto ConditionedTerms::Hash::operator()(const ConditionedTerms& stated) const
+    -> std::size_t {
+  std::size_t seed = NumberedTerms::Hash{}(stated.text);
+  base::HashCombine(seed, stated.conditions);
+  return seed;
+}
+
 struct CountedSolutions::Counted {
-  SolutionCounter::CountedProblem whole;
+  CountedProblem whole;
 };
 
 CountedSolutions::CountedSolutions(
-    const NumberedTerms& text, std::size_t conditions,
-    const QuestionBudget& budget, RandomizeWork& work)
+    const ConditionedTerms& stated, const QuestionBudget& budget,
+    const PartAnswers& parts, RandomizeWork& work)
     : counted_(
           std::make_unique<const Counted>(Counted{
-              .whole = SolutionCounter(text, work)
-                           .Count(text.roots, conditions, budget)})) {
+              .whole = SolutionCounter(stated.text, work)
+                           .Solutions(
+                               stated.text.roots, stated.conditions, budget,
+                               &parts)})) {
+}
+
+CountedSolutions::CountedSolutions(
+    const ConditionedTerms& stated, const QuestionBudget& budget,
+    RandomizeWork& work)
+    : counted_(
+          std::make_unique<const Counted>(Counted{
+              .whole = SolutionCounter(stated.text, work)
+                           .Solutions(
+                               stated.text.roots, stated.conditions, budget,
+                               nullptr)})) {
 }
 
 CountedSolutions::CountedSolutions(CountedSolutions&&) noexcept = default;
@@ -2249,102 +2417,138 @@ auto CountedSolutions::operator=(CountedSolutions&&) noexcept
     -> CountedSolutions& = default;
 CountedSolutions::~CountedSolutions() = default;
 
-auto LargestBySearch(
-    const NumberedTerms& text, std::size_t conditions, RandomizeWork& work)
+auto CountWithinBudget(
+    const ConditionedTerms& stated, const QuestionBudget& budget,
+    RandomizeWork& work) -> std::optional<Natural> {
+  SolutionCounter counter(stated.text, work);
+  auto found = counter.Count(stated.text.roots, stated.conditions, budget);
+  counter.SpendDone();
+  return found;
+}
+
+auto LargestBySearch(const ConditionedTerms& stated, RandomizeWork& work)
     -> std::optional<LargestNumbers> {
-  SolutionCounter counter(text, work);
-  auto found = counter.Largest(text.roots, conditions);
+  SolutionCounter counter(stated.text, work);
+  auto found = counter.Largest(stated.text.roots, stated.conditions);
   counter.SpendDone();
   return found;
 }
 
-auto PossibleBySearch(
-    const NumberedTerms& text, std::size_t conditions, RandomizeWork& work)
+auto PossibleBySearch(const ConditionedTerms& stated, RandomizeWork& work)
     -> std::optional<std::vector<bool>> {
-  SolutionCounter counter(text, work);
-  auto found = counter.Possible(text.roots, conditions);
+  SolutionCounter counter(stated.text, work);
+  auto found = counter.Possible(stated.text.roots, stated.conditions);
   counter.SpendDone();
   return found;
 }
 
-auto KeptBySearch(
-    const NumberedTerms& text, std::size_t conditions, RandomizeWork& work)
+auto KeptBySearch(const ConditionedTerms& stated, RandomizeWork& work)
     -> std::optional<KeptConditions> {
-  SolutionCounter counter(text, work);
-  auto found = counter.Kept(text.roots, conditions);
+  SolutionCounter counter(stated.text, work);
+  auto found = counter.Kept(stated.text.roots, stated.conditions);
   counter.SpendDone();
   return found;
 }
+
+namespace {
+
+// The number of each value of a solution of `problem`, by the values; none
+// where it has none.
+auto DrawnOf(const CountedProblem& problem, DrawRng& rng, RandomizeWork& work)
+    -> std::optional<DrawnNumbers> {
+  SolutionDraw draw(problem.components, rng, work, problem.asked.size());
+  if (!draw.Draw(problem)) {
+    return std::nullopt;
+  }
+  return std::move(draw).InOrder();
+}
+
+// Sets `words`, which are zero, to what `term` is where the values are `drawn`.
+void ReadTerm(
+    const AskedTerm& term, const DrawnNumbers& drawn,
+    std::span<std::uint64_t> words) {
+  std::uint32_t first = 0;
+  for (const AskedPart& part : term.parts) {
+    const std::uint64_t number = std::visit(
+        Overloaded{
+            [](std::uint64_t held) { return held; },
+            [&](LeafId leaf) {
+              return std::ranges::lower_bound(
+                         drawn, leaf, {},
+                         &std::pair<LeafId, std::uint64_t>::first)
+                  ->second;
+            }},
+        part.of);
+    const std::uint32_t shift = first % kWordBits;
+    words[first / kWordBits] |= number << shift;
+    if (shift + part.width > kWordBits) {
+      words[(first / kWordBits) + 1] |= number >> (kWordBits - shift);
+    }
+    first += part.width;
+  }
+}
+
+}  // namespace
 
 auto CountedSolutions::Draw(DrawRng& rng, RandomizeWork& work) const
     -> std::optional<std::vector<TermValue>> {
-  const auto& [asked, product, components] = counted_->whole;
-  if (!product.has_value()) {
+  const std::optional<DrawnNumbers> drawn = DrawnOf(counted_->whole, rng, work);
+  if (!drawn.has_value()) {
     return std::nullopt;
   }
-  SolutionDraw draw(components, rng, work, asked.size());
-  if (!draw.Draw(*product)) {
-    return std::nullopt;
-  }
-  const DrawnNumbers drawn = std::move(draw).InOrder();
-  const auto number_of = [&](LeafId leaf) {
-    return std::ranges::lower_bound(
-               drawn, leaf, {}, &std::pair<LeafId, std::uint64_t>::first)
-        ->second;
-  };
   std::vector<TermValue> values;
-  values.reserve(asked.size());
-  for (const AskedTerm& term : asked) {
-    TermValue& words =
-        values.emplace_back(value::WordCountForBits(term.width), 0);
-    std::uint32_t first = 0;
-    for (const AskedPart& part : term.parts) {
-      const std::uint64_t number = std::visit(
-          Overloaded{
-              [](std::uint64_t held) { return held; },
-              [&](LeafId leaf) { return number_of(leaf); }},
-          part.of);
-      const std::uint32_t shift = first % kWordBits;
-      words[first / kWordBits] |= number << shift;
-      if (shift + part.width > kWordBits) {
-        words[(first / kWordBits) + 1] |= number >> (kWordBits - shift);
-      }
-      first += part.width;
-    }
+  values.reserve(counted_->whole.asked.size());
+  for (const AskedTerm& term : counted_->whole.asked) {
+    ReadTerm(
+        term, *drawn,
+        values.emplace_back(value::WordCountForBits(term.width), 0));
   }
   return values;
 }
 
-auto CountedSolutions::Uniform() const -> bool {
-  const auto& [asked, product, components] = counted_->whole;
-  return !product.has_value() ||
-         std::ranges::all_of(product->parts, [&](const DrawablePart& part) {
-           return components[part.node].Uniform();
-         });
+auto CountedSolutions::DrawNumbers(
+    std::span<const LeafId> named, DrawRng& rng, RandomizeWork& work,
+    std::vector<std::pair<LeafId, std::uint64_t>>& drawn) const -> bool {
+  const std::optional<DrawnNumbers> own = DrawnOf(counted_->whole, rng, work);
+  if (!own.has_value()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < named.size(); ++i) {
+    std::uint64_t number = 0;
+    ReadTerm(counted_->whole.asked[i], *own, std::span(&number, 1));
+    drawn.emplace_back(named[i], number);
+  }
+  return true;
 }
 
-auto CountedSolutions::Count() const -> std::optional<Natural> {
-  const auto& [asked, product, components] = counted_->whole;
-  if (!product.has_value()) {
-    return Natural{};
-  }
-  Natural count{1};
-  for (const auto& [leaf, numbers] : product->free) {
-    count = count * numbers.Count();
-  }
-  for (const DrawablePart& part : product->parts) {
-    const std::optional<Natural>& of_part = components[part.node].count;
-    if (!of_part.has_value()) {
-      return std::nullopt;
-    }
-    count = count * *of_part;
-  }
-  return count;
+auto CountedSolutions::Empty() const -> bool {
+  return !counted_->whole.product.has_value();
+}
+
+auto CountedSolutions::Uniform() const -> bool {
+  const auto& [asked, product, components, answered] = counted_->whole;
+  return !product.has_value() ||
+         (std::ranges::all_of(
+              product->parts,
+              [&](const DrawablePart& part) {
+                return components[part.node].Uniform();
+              }) &&
+          std::ranges::all_of(answered, [](const AnsweredPart& part) {
+            return part.solutions->Uniform();
+          }));
 }
 
 auto CountedSolutions::HeldBytes() const -> std::size_t {
-  const auto& [asked, product, components] = counted_->whole;
+  const auto& [asked, product, components, answered] = counted_->whole;
   std::size_t bytes = sizeof(Counted);
+  // Parts that say the same hold one answer.
+  std::unordered_set<const CountedSolutions*> met;
+  for (const AnsweredPart& part : answered) {
+    bytes += sizeof(AnsweredPart) + (part.asked.size() * sizeof(LeafId));
+    if (met.insert(part.solutions.get()).second) {
+      bytes += part.solutions->HeldBytes();
+    }
+  }
   for (const AskedTerm& term : asked) {
     bytes += sizeof(AskedTerm) + (term.parts.size() * sizeof(AskedPart));
   }

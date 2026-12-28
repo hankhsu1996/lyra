@@ -6636,7 +6636,7 @@ TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
       "  class Ranged;\n"
       "    rand bit [7:0] a;\n"
       "    rand bit [3:0] b;\n"
-      "    constraint c { a < 100; b != a[3:0]; }\n"
+      "    constraint c { a < 100; a[7:4] * b == 45; }\n"
       "  endclass\n"
       "  class Weighed;\n"
       "    rand bit [2:0] a, b;\n"
@@ -6734,8 +6734,9 @@ TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
     } else {
       EXPECT_EQ(stated, expected.calls) << at->dump(2);
     }
-    // The first call on a class builds the diagram its answers are drawn from,
-    // and the ones after it, asking the same, draw from that.
+    // Values picked freely hardly ever meet this class's constraint, so the
+    // first call on it builds the diagram its answers are drawn from, and the
+    // ones after it, asking the same, draw from that.
     if (expected.line == 31) {
       EXPECT_GT(at->value("diagrams_built", -1), 0) << at->dump(2);
     } else if (expected.line == 32 || expected.line == 19) {

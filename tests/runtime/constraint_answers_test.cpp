@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <functional>
 #include <gtest/gtest.h>
 #include <limits>
@@ -39,6 +40,7 @@ using lyra::runtime::LeafId;
 using lyra::runtime::LeafTerms;
 using lyra::runtime::Natural;
 using lyra::runtime::PossibleAmong;
+using lyra::runtime::QuestionBudget;
 using lyra::runtime::RandomizeWork;
 using lyra::runtime::RandomSeed;
 using lyra::runtime::TermId;
@@ -1367,6 +1369,218 @@ TEST(ConstraintAnswersTest, AKeptAnswerSpendsWhatWorkingItOutDid) {
   RandomizeWork again = EndlessWork(kRoomy);
   EXPECT_EQ(CountValues(terms, conditions, asked, again), count);
   EXPECT_EQ(again.Spent(), first.Spent());
+}
+
+// Slots of a table, each of which may take its bound from an earlier one it
+// names and hold a number below that bound, so that every slot is tied to every
+// other: too many solutions to count within little, of which draws that leave
+// out the bounds are kept often enough.
+struct TiedSlots {
+  // The width of a bound, a number below one taking half as many bits.
+  std::uint32_t bound_width = 12;
+  // The width of the name of an earlier slot. The more of its numbers name one,
+  // the more often a draw that leaves out the bounds breaks one.
+  std::uint32_t name_width = 3;
+  // Whether each slot may hold a number.
+  std::vector<bool> may_hold;
+
+  // States a table of its own in `terms`.
+  void AddTo(
+      ConstraintTerms& terms, std::vector<TermId>& conditions,
+      std::vector<TermId>& asked) const {
+    const std::uint32_t number_width = bound_width / 2;
+    const auto implies = [&](TermId a, TermId b) {
+      conditions.push_back(terms.Or(terms.Not(a), b));
+    };
+    std::vector<TermId> bounds;
+    for (const bool may : may_hold) {
+      const TermId linked = terms.TermOf(terms.Leaf(1));
+      const TermId named = terms.TermOf(terms.Leaf(name_width));
+      const TermId bound = terms.TermOf(terms.Leaf(bound_width));
+      const TermId holds = terms.TermOf(terms.Leaf(1));
+      const TermId number = terms.TermOf(terms.Leaf(number_width));
+      if (!may) {
+        conditions.push_back(terms.Not(holds));
+      }
+      implies(terms.Not(holds), terms.Not(terms.AnyBit(number)));
+      implies(
+          holds, terms.Binary(
+                     BinaryOperator::kLess,
+                     terms.ZeroExtend(number, bound_width), bound));
+      const std::size_t named_at_most =
+          std::min(bounds.size(), std::size_t{1} << name_width);
+      for (std::size_t earlier = 0; earlier < named_at_most; ++earlier) {
+        implies(
+            terms.And(
+                linked, terms.Equal(named, terms.Number(earlier, name_width))),
+            terms.Equal(bound, bounds[earlier]));
+      }
+      bounds.push_back(bound);
+      asked.insert(asked.end(), {linked, named, bound, holds, number});
+    }
+  }
+};
+
+// The work of drawing once from `tables`, all stated in one question.
+auto WorkToDraw(std::span<const TiedSlots> tables) -> std::size_t {
+  ConstraintTerms terms;
+  std::vector<TermId> conditions;
+  std::vector<TermId> asked;
+  for (const TiedSlots& table : tables) {
+    table.AddTo(terms, conditions, asked);
+  }
+  RandomizeWork work = EndlessWork(std::size_t{1} << 18U);
+  DrawRng rng{RandomSeed{20}};
+  EXPECT_TRUE(DrawUniformly(terms, conditions, asked, work, rng).has_value());
+  return work.Spent();
+}
+
+// A question draws can answer at once costs about what drawing does, and none
+// of what counting its solutions would.
+TEST(ConstraintAnswersTest, AQuestionDrawsAnswerIsNotCountedFirst) {
+  // Counting even one of these takes some hundreds of thousands.
+  constexpr std::size_t kFewVisits = 60'000;
+  for (const std::size_t slots : {4U, 6U, 8U}) {
+    SCOPED_TRACE(std::to_string(slots) + " slots");
+    const std::array table{
+        TiedSlots{.may_hold = std::vector<bool>(slots, true)}};
+    EXPECT_LT(WorkToDraw(table), kFewVisits);
+  }
+}
+
+// A question of which one draw in some hundreds is kept is answered by drawing
+// that long, however much was spent before on counts that were given up.
+TEST(ConstraintAnswersTest, DrawsSeldomKeptStillAnswerAQuestion) {
+  // Going on to the question's whole budget takes four times as many.
+  constexpr std::size_t kMostVisits = 1'000'000;
+  for (const std::size_t slots : {17U, 18U}) {
+    for (std::size_t none = 0; none < slots; none += 3) {
+      SCOPED_TRACE(std::format("{} slots, none in {}", slots, none));
+      TiedSlots table{
+          .name_width = 4, .may_hold = std::vector<bool>(slots, true)};
+      table.may_hold[none] = false;
+      EXPECT_LT(WorkToDraw(std::array{table}), kMostVisits);
+    }
+  }
+}
+
+// A question no values answer is told so without drawing the parts that some
+// do.
+TEST(ConstraintAnswersTest, APartWithNoSolutionLeavesTheOthersUndrawn) {
+  ConstraintTerms terms;
+  std::vector<TermId> conditions;
+  std::vector<TermId> asked;
+  TiedSlots{.may_hold = {true, true, false, true}}.AddTo(
+      terms, conditions, asked);
+  // Four values that differ, of three numbers.
+  std::vector<TermId> crowded;
+  for (int i = 0; i < 4; ++i) {
+    const TermId value = terms.TermOf(terms.Leaf(2));
+    conditions.push_back(
+        terms.Binary(BinaryOperator::kLess, value, terms.Number(3, 2)));
+    for (const TermId before : crowded) {
+      conditions.push_back(terms.Not(terms.Equal(value, before)));
+    }
+    crowded.push_back(value);
+  }
+  asked.insert(asked.end(), crowded.begin(), crowded.end());
+  RandomizeWork work = EndlessWork(kRoomy);
+  const ValuesToDraw values(terms, conditions, asked, work);
+  const std::size_t before = work.Spent();
+  DrawRng rng{RandomSeed{23}};
+  EXPECT_FALSE(values.Draw(rng, work).has_value());
+  EXPECT_EQ(work.Spent(), before);
+}
+
+// Parts of a question that say the same are worked out once, whatever stands
+// between them, and parts that differ cost their sum.
+TEST(ConstraintAnswersTest, PartsThatSayTheSameAreWorkedOutOnce) {
+  const TiedSlots one{.may_hold = {true, false, true, true, true, true}};
+  const TiedSlots other{.may_hold = {true, true, false, true, true, true}};
+  const std::size_t of_one = WorkToDraw(std::array{one});
+  const std::size_t of_other = WorkToDraw(std::array{other});
+  EXPECT_LT(
+      WorkToDraw(std::array{one, other, one, one, other, one, other, one}),
+      // Stating a part and drawing from it is paid each time it stands there.
+      3 * (of_one + of_other));
+}
+
+// Draws of a question are the same, and spend and stop the same, whether its
+// parts were worked out for it or for others that stand in other questions.
+TEST(ConstraintAnswersTest, APartWorkedOutForAnotherQuestionChangesNoDraw) {
+  const lyra::base::SourceLocationScope written(lyra::test::kWrittenAt);
+  // Of a width no other case asks about, so that none was worked out before.
+  const TiedSlots watched{
+      .bound_width = 14, .may_hold = {true, true, false, true}};
+  const TiedSlots beside{
+      .bound_width = 14, .may_hold = {true, false, true, true}};
+  struct Drawn {
+    std::vector<std::vector<TermValue>> values;
+    std::size_t spent = 0;
+    auto operator==(const Drawn&) const -> bool = default;
+  };
+  // Of a problem whose other values are stated `idle` ways.
+  const auto drawn = [&](std::uint64_t idle, std::size_t limit) {
+    ConstraintTerms terms;
+    std::vector<TermId> conditions;
+    std::vector<TermId> asked;
+    watched.AddTo(terms, conditions, asked);
+    beside.AddTo(terms, conditions, asked);
+    const TermId state = terms.TermOf(terms.Leaf(8));
+    conditions.push_back(terms.Equal(state, terms.Number(idle, 8)));
+    const QuestionBudget planned{
+        .nodes = std::size_t{1} << 18U, .work = kWorkOfAQuestion};
+    RandomizeWork work = RandomizeWork(planned, limit).EachPlanning(planned);
+    DrawRng rng{RandomSeed{21}};
+    Drawn out;
+    for (int i = 0; i < 10; ++i) {
+      out.values.push_back(
+          DrawUniformly(terms, conditions, asked, work, rng).value());
+    }
+    out.spent = work.Spent();
+    return out;
+  };
+  constexpr std::size_t kEndless = std::numeric_limits<std::size_t>::max();
+  // The first works the parts out, and the others meet them again.
+  const Drawn first = drawn(1, kEndless);
+  for (const std::uint64_t idle : {2U, 3U, 1U}) {
+    EXPECT_TRUE(drawn(idle, kEndless) == first) << idle;
+  }
+  EXPECT_NO_THROW(drawn(4, first.spent));
+  EXPECT_THROW(drawn(5, first.spent - 1), lyra::SimulationError);
+}
+
+// Every solution of a question draws answer is given as often as any other,
+// however few of the draws that reach it are kept.
+TEST(ConstraintAnswersTest, SolutionsThatDrawsAnswerAreEquallyLikely) {
+  constexpr std::size_t kDrawsOfEach = 40;
+  constexpr std::size_t kMostListed = 2000;
+  const TiedSlots table{.bound_width = 2, .may_hold = {true, true}};
+  ConstraintTerms terms;
+  std::vector<TermId> conditions;
+  std::vector<TermId> asked;
+  table.AddTo(terms, conditions, asked);
+  RandomizeWork work = EndlessWork(kRoomy);
+  // One name for each slot, so that few enough solutions are left to list.
+  conditions.push_back(terms.Not(terms.AnyBit(asked[1])));
+  conditions.push_back(terms.Not(terms.AnyBit(asked[6])));
+  const auto listed =
+      ValuesUpTo(terms, conditions, asked, kMostListed, work).value();
+  std::map<std::vector<TermValue>, Cell> times;
+  for (const std::vector<TermValue>& values : listed) {
+    times.emplace(values, Cell{.expected = kDrawsOfEach});
+  }
+  DrawRng rng{RandomSeed{22}};
+  for (std::size_t i = 0; i < kDrawsOfEach * listed.size(); ++i) {
+    times.at(DrawUniformly(terms, conditions, asked, work, rng).value()).seen +=
+        1;
+  }
+  std::vector<Cell> cells;
+  for (const auto& [values, cell] : times) {
+    cells.push_back(cell);
+  }
+  EXPECT_GT(cells.size(), 50U);
+  EXPECT_LT(ChiSquaredDeviate(cells), 4.0);
 }
 
 }  // namespace

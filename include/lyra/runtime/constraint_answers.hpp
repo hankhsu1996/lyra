@@ -48,7 +48,7 @@ class ValuesToDraw {
   // One of them; none where nothing makes the conditions hold.
   [[nodiscard]] auto Draw(DrawRng& rng, RandomizeWork& work) const
       -> std::optional<DrawnValues>;
-  // About how many bytes it holds, which others asking the same share.
+  // About how many bytes it holds, which other questions may share.
   [[nodiscard]] auto HeldBytes() const -> std::size_t;
 
  private:

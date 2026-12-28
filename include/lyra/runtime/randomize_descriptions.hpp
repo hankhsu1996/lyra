@@ -52,27 +52,38 @@ struct StatedDraws {
   ConstraintProblem problem;
   std::vector<std::pair<Place, std::size_t>> cycle_signatures;
 };
-// What a part of a statement comes to before anything is drawn, and the work it
-// took, which every call answered by it spends, so that whether a call stops
-// for want of work does not depend on what was stated before it.
+// What a part of a statement comes to before anything is drawn, its variables
+// and arrays named by their places in the part, and the work it took. Every
+// call answered by it spends that, so that whether a call stops for want of
+// work does not depend on what was stated before it.
 struct PreparedPart {
   std::variant<StatementOutcome, IndependentDraws, StatedDraws> comes_to;
   std::size_t spent = 0;
 };
 
-// Constraints and variables of a text that the text ties together, worked out
-// apart from the rest of it. The values of its inputs may leave less tied,
-// never more. What is prepared is kept for each value of its inputs and each
-// plan its questions may be worked out by.
-struct TextGroup {
-  TextPart part;
-  // The first variable it chooses, which its draws are ordered by.
-  Place first;
+// What some groups of a text all say, and what it comes to for each value of
+// its inputs and each plan its questions may be worked out by.
+struct GroupText {
+  std::vector<Told> text;
   std::unordered_map<InputWords, PreparedPart, InputWords::Hash> prepared;
 };
-// A text where a statement ended: its groups, and how many bits it leaves the
-// call to choose.
+// Constraints and variables of a text that the text ties together, worked out
+// apart from the rest of it. The values of its inputs may leave less tied,
+// never more.
+struct TextGroup {
+  // Which of the texts of the groups it says.
+  std::size_t says = 0;
+  // Where in the whole each place of that is, and which words of the whole's
+  // inputs are its own.
+  std::vector<Place> places;
+  std::vector<std::uint32_t> input_at;
+  // The first variable it chooses, which its draws are ordered by.
+  Place first;
+};
+// A text where a statement ended: its groups, each different thing they say,
+// and how many bits it leaves the call to choose.
 struct EndedText {
+  std::vector<GroupText> texts;
   std::vector<TextGroup> groups;
   std::uint64_t open_bits = 0;
 };
@@ -184,8 +195,12 @@ class RandomizeStatement {
   // How the text stated so far hangs together, asked only where something is
   // not found.
   [[nodiscard]] auto Links() -> TextLinks&;
-  // Makes `key_` the words `part`'s inputs hold.
-  void KeyOf(const TextPart& part);
+  // Makes `key_` the words of the inputs at `input_at`.
+  void KeyOf(std::span<const std::uint32_t> input_at);
+  // What `says` comes to where its inputs hold the words of `key_`, as `work`
+  // plans its next question, which is not spent of it.
+  [[nodiscard]] auto Prepared(GroupText& says, const RandomizeWork& work)
+      -> const PreparedPart&;
 
   std::shared_ptr<StatedTexts> texts_;
   StatedTexts::After* at_;
