@@ -2362,7 +2362,8 @@ class UnitLowerer {
       -> const ScopePublicationRecord&;
 
   // Hands `visit` every declaration outside a body this unit holds, each before
-  // anything inside it: its home and what the home declares.
+  // anything inside it: its home, what the home declares, and what a runtime
+  // library class it holds declares.
   template <typename Visit>
   auto WalkOwnDeclarations(Visit& visit)
       -> std::invoke_result_t<Visit&, const slang::ast::Symbol&>;
@@ -2518,6 +2519,16 @@ auto UnitLowerer::WalkOwnDeclarations(Visit& visit)
     visit(home_->asSymbol());
   } else {
     if (auto r = visit(home_->asSymbol()); !r) return r;
+  }
+  for (const slang::ast::ClassType* cls :
+       LibraryClassesHeldBy(home_->asSymbol())) {
+    if constexpr (std::is_void_v<Result>) {
+      WalkDeclarationScopes(*cls, visit, name_of, enters);
+    } else {
+      if (auto r = WalkDeclarationScopes(*cls, visit, name_of, enters); !r) {
+        return r;
+      }
+    }
   }
   return WalkDeclarationScopes(*home_, owned, name_of, enters);
 }

@@ -9,6 +9,7 @@
 #include <slang/ast/ASTContext.h>
 #include <slang/ast/Compilation.h>
 #include <slang/ast/Scope.h>
+#include <slang/ast/Symbol.h>
 #include <slang/ast/symbols/AttributeSymbol.h>
 #include <slang/ast/symbols/ClassSymbols.h>
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
@@ -107,6 +108,18 @@ auto ImportedLibraryClassOf(const slang::ast::ClassType& cls)
     return std::nullopt;
   }
   return support::ImportedLibraryClassNamed(cls.name);
+}
+
+auto LibraryClassesHeldBy(const slang::ast::Symbol& unit)
+    -> std::vector<const slang::ast::ClassType*> {
+  const auto* text = unit.as_if<slang::ast::CompilationUnitSymbol>();
+  if (text == nullptr || !IsStdDefinitions(*text)) return {};
+  std::vector<const slang::ast::ClassType*> held;
+  for (const auto& cls : MembersOfType<slang::ast::ClassType>(
+           text->getCompilation().getStdPackage())) {
+    if (ImportedLibraryClassOf(cls).has_value()) held.push_back(&cls);
+  }
+  return held;
 }
 
 auto RuntimeCarriedMethodOf(const slang::ast::SubroutineSymbol& method)
