@@ -4,6 +4,7 @@
 
 namespace lyra::hir {
 
-using TypeId = base::Id<struct TypeIdTag>;
+struct TypeIdTag {};
+using TypeId = base::Id<TypeIdTag>;
 
 }  // namespace lyra::hir

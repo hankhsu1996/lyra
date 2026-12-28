@@ -4,6 +4,7 @@
 
 namespace lyra::lir {
 
-using RecordId = base::Id<struct RecordIdTag>;
+struct RecordIdTag {};
+using RecordId = base::Id<RecordIdTag>;
 
 }  // namespace lyra::lir

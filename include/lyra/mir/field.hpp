@@ -12,7 +12,8 @@
 
 namespace lyra::mir {
 
-using FieldId = base::Id<struct FieldIdTag>;
+struct FieldIdTag {};
+using FieldId = base::Id<FieldIdTag>;
 
 // A field carries no name. Its identity is the position its declaration sits
 // at, which is already what every access to it names; being reachable by an

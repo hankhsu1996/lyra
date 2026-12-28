@@ -10,6 +10,7 @@ namespace lyra::mir {
 // Distinct per closure site: two closures of the same signature but different
 // captures are different `ClosureId`s. A closure is not a nominal object and
 // not a plain struct; it is its own callable-value category.
-using ClosureId = base::Id<struct ClosureIdTag>;
+struct ClosureIdTag {};
+using ClosureId = base::Id<ClosureIdTag>;
 
 }  // namespace lyra::mir

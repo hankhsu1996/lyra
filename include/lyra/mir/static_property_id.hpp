@@ -8,6 +8,7 @@ namespace lyra::mir {
 // type-associated storage cell the class owns, shared by every instance.
 // Scoped to the class that declares it; the type-associated counterpart of an
 // instance member's `FieldId`.
-using StaticPropertyId = base::Id<struct StaticPropertyIdTag>;
+struct StaticPropertyIdTag {};
+using StaticPropertyId = base::Id<StaticPropertyIdTag>;
 
 }  // namespace lyra::mir

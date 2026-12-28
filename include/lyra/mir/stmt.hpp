@@ -18,7 +18,8 @@ namespace lyra::mir {
 struct Stmt;
 struct Block;
 
-using StmtId = base::Id<struct StmtIdTag>;
+struct StmtIdTag {};
+using StmtId = base::Id<StmtIdTag>;
 
 // Names a statement a `break` leaves: a loop, or a block, whose continuation
 // is the statement after it, as a Rust label names a loop or a block. The C++

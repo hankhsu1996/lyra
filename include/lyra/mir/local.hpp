@@ -10,7 +10,8 @@
 
 namespace lyra::mir {
 
-using LocalId = base::Id<struct LocalIdTag>;
+struct LocalIdTag {};
+using LocalId = base::Id<LocalIdTag>;
 
 // It carries no name. A body's own storage is reached by the position it sits
 // at and by nothing else -- no name outside the body resolves to a local, which

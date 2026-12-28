@@ -11,6 +11,7 @@ namespace lyra::mir {
 // arena ids (an expression, a statement, a member), this id is unit-wide: it
 // resolves without holding the class's container, since a class can be named
 // from a position that does not enclose it.
-using ClassId = base::Id<struct ClassIdTag>;
+struct ClassIdTag {};
+using ClassId = base::Id<ClassIdTag>;
 
 }  // namespace lyra::mir
