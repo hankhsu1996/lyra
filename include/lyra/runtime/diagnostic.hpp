@@ -54,12 +54,6 @@ void PrintReport(
     std::string_view body, const std::optional<ContextNote>& context,
     std::span<const std::string_view> notes);
 
-// The option of a run's command line, `+lyra+warning+repeat+limit=<count>`,
-// saying how many times each warning of the tool's is written. Where it is not
-// given, or gives 0, every warning is written, as the standard asks of each.
-inline constexpr std::string_view kWarningRepeatLimitOption =
-    "lyra+warning+repeat+limit=";
-
 // The reports of a run, and who makes each. The design's own code makes one by
 // calling a severity task, and every call prints its report (LRM 20.10). The
 // tool makes the rest -- about an operation of the design, or in its own

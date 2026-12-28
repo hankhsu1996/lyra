@@ -31,6 +31,7 @@
 #include "lyra/runtime/randomization.hpp"
 #include "lyra/runtime/randomize_text.hpp"
 #include "lyra/runtime/rng.hpp"
+#include "lyra/runtime/run_options.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/value/integral_words.hpp"
 
@@ -163,7 +164,7 @@ void CallDraws::ReportUnequalChances() {
           "may be rare or never chosen"),
       base::DiagMessage(
           "to stop here instead, run with '+{}'",
-          RandomizeSettings::kUniformOnlyOption)};
+          SpellingOf(RunOption::kRandomizeUniform))};
   runtime_->Diagnostic().ReportOnce(
       Severity::kWarning,
       base::DiagMessage(

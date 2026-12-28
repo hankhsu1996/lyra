@@ -41,6 +41,7 @@
 #include "lyra/runtime/program_threads.hpp"
 #include "lyra/runtime/randomize_descriptions.hpp"
 #include "lyra/runtime/reaction_order.hpp"
+#include "lyra/runtime/run_options.hpp"
 #include "lyra/runtime/run_queue.hpp"
 #include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/runtime_process.hpp"
@@ -49,6 +50,7 @@
 #include "lyra/runtime/timer.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/vpi_callbacks.hpp"
+#include "lyra/runtime/vpi_object.hpp"
 #include "lyra/runtime/vpi_variable.hpp"
 #include "lyra/support/file_descriptor.hpp"
 #include "lyra/support/scope_execution.hpp"
@@ -208,10 +210,10 @@ Runtime::Runtime() : Runtime(RuntimeOptions{}) {
 
 Runtime::Runtime(RuntimeOptions options)
     : command_line_(std::move(options.command_line)),
-      warning_repeat_limit_given_(
-          ReadCountOption(command_line_.Plusargs(), kWarningRepeatLimitOption)),
+      warning_repeat_limit_given_(ReadCountOption(
+          command_line_.Plusargs(), RunOption::kWarningRepeatLimit)),
       event_limit_given_(
-          ReadCountOption(command_line_.Plusargs(), kEventLimitOption)),
+          ReadCountOption(command_line_.Plusargs(), RunOption::kEventLimit)),
       event_limit_(EventLimitOf(event_limit_given_)),
       dumps_(command_line_.Plusargs()),
       randomize_settings_(command_line_.Plusargs()),
@@ -299,30 +301,7 @@ void Runtime::WalkActivate(Scope& scope) {
 auto Runtime::Run() -> int {
   EnsureReadyToRun();
   ResolveGlobalTimePrecision();
-  for (const std::string& word : optimizations_.Unrecognized()) {
-    // An option of the run's own command line, which no statement wrote.
-    diagnostic_.Report(
-        base::kNoSourceLocation, Severity::kWarning,
-        base::DiagMessage(
-            "'{}' given to '+lyra+optimize=' turns no optimization of the run "
-            "on or off; it is ignored",
-            word));
-  }
-  for (const auto& [option, unread] :
-       {std::pair{
-            kWarningRepeatLimitOption, warning_repeat_limit_given_.unread},
-        std::pair{kEventLimitOption, event_limit_given_.unread},
-        std::pair{
-            RandomizeSettings::kNodeBudgetOption,
-            randomize_settings_.UnreadNodeBudget()}}) {
-    if (unread.has_value()) {
-      diagnostic_.Report(
-          base::kNoSourceLocation, Severity::kWarning,
-          base::DiagMessage(
-              "'{}' given to '+{}' is not a count; it is ignored", *unread,
-              option));
-    }
-  }
+  ReportIgnoredOptions();
   dumps_.Begin(*this, design_->Root(), global_precision_power_);
   RunSimulation();
   // The dump file is complete once the run is: what it recorded is written
@@ -651,7 +630,58 @@ void Runtime::ReportUnsettledSlot() {
       std::format(
           "note: if this time step would end, raise the limit with "
           "'+{}<count>'; 0 removes it",
-          kEventLimitOption));
+          SpellingOf(RunOption::kEventLimit)));
+}
+
+void Runtime::ReportIgnoredOptions() {
+  // No statement of the design wrote the command line.
+  const auto warn = [&](const base::DiagMessage& message) {
+    diagnostic_.Report(base::kNoSourceLocation, Severity::kWarning, message);
+  };
+  for (const base::DiagMessage& message :
+       MiswrittenRunOptions(command_line_.Plusargs())) {
+    warn(message);
+  }
+  for (const std::string& word : optimizations_.Unrecognized()) {
+    warn(
+        base::DiagMessage(
+            "'{}' given to '+{}' turns no optimization of the run on or off; "
+            "it is ignored",
+            word, SpellingOf(RunOption::kOptimize)));
+  }
+  for (const auto& [option, unread] :
+       {std::pair{
+            RunOption::kWarningRepeatLimit, warning_repeat_limit_given_.unread},
+        std::pair{RunOption::kEventLimit, event_limit_given_.unread},
+        std::pair{
+            RunOption::kRandomizeNodes,
+            randomize_settings_.UnreadNodeBudget()}}) {
+    if (unread.has_value()) {
+      warn(
+          base::DiagMessage(
+              "'{}' given to '+{}' is not a count; it is ignored", *unread,
+              SpellingOf(option)));
+    }
+  }
+  for (const std::string& plusarg : command_line_.Plusargs()) {
+    const std::optional<std::string_view> version =
+        GivenTo(plusarg, RunOption::kVpiCompatibility);
+    if (version.has_value() && !VpiModeNamed(*version).has_value()) {
+      warn(
+          base::DiagMessage(
+              "'{}' given to '+{}' names no version of the standard; it is "
+              "ignored",
+              *version, SpellingOf(RunOption::kVpiCompatibility)));
+    }
+  }
+  if (!kKeepsStatistics &&
+      IsGiven(command_line_.Plusargs(), RunOption::kStatistics)) {
+    warn(
+        base::DiagMessage(
+            "'+{}' is given to a program built without "
+            "'--runtime-statistics'; it is ignored",
+            SpellingOf(RunOption::kStatistics)));
+  }
 }
 
 void Runtime::WriteStatistics() {

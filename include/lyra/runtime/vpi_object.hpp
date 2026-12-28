@@ -71,6 +71,12 @@ enum class VpiMode : std::uint8_t {
   k1800v2012,
 };
 
+// The mode an application written against the version `name` runs in, by the
+// suffix that version's compiler symbol carries (LRM 36.12.2.1); none where it
+// names no version of the standard.
+[[nodiscard]] auto VpiModeNamed(std::string_view name)
+    -> std::optional<VpiMode>;
+
 // One step into the packed value a variable's selection reaches (LRM 37.17,
 // 37.18, 37.26): into a member of a packed structure or union, by the
 // member's index among the members, or to the index the source would write --

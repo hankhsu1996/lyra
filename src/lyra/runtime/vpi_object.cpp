@@ -1,5 +1,6 @@
 #include "lyra/runtime/vpi_object.hpp"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -27,6 +28,25 @@
 #include "vpi_user.h"
 
 namespace lyra::runtime {
+
+auto VpiModeNamed(std::string_view name) -> std::optional<VpiMode> {
+  constexpr std::array<std::pair<std::string_view, VpiMode>, 8> kVersions = {{
+      {"1364v1995", VpiMode::k1364v1995},
+      {"1364v2001", VpiMode::k1364v2001},
+      {"1364v2005", VpiMode::k1364v2005},
+      {"1800v2005", VpiMode::k1800v2005},
+      {"1800v2009", VpiMode::k1800v2009},
+      {"1800v2012", VpiMode::k1800v2012},
+      {"1800v2017", VpiMode::k1800v2012},
+      {"1800v2023", VpiMode::k1800v2012},
+  }};
+  for (const auto& [version, mode] : kVersions) {
+    if (name == version) {
+      return mode;
+    }
+  }
+  return std::nullopt;
+}
 
 auto VpiNotYet(std::string_view what) -> std::unexpected<std::string> {
   return std::unexpected(std::string(what) + " is not yet supported");

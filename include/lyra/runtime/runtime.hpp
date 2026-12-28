@@ -42,7 +42,6 @@
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/owned_processes.hpp"
-#include "lyra/runtime/plusargs.hpp"
 #include "lyra/runtime/program_threads.hpp"
 #include "lyra/runtime/randomization.hpp"
 #include "lyra/runtime/reaction.hpp"
@@ -50,6 +49,7 @@
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/run_optimizations.hpp"
+#include "lyra/runtime/run_options.hpp"
 #include "lyra/runtime/run_queue.hpp"
 #include "lyra/runtime/run_time_class.hpp"
 #include "lyra/runtime/running_state.hpp"
@@ -492,19 +492,17 @@ class Runtime final : public RuntimeEffects {
     events_before_checking_ = 1;
   }
 
-  // The option of a run's command line, `+lyra+event+limit=<count>`, saying how
-  // many events one slot may hold before the run is stopped, 0 setting no
-  // limit. An event is a process run or an update scheduled (LRM 4.3), and a
-  // pass of a region is one as well, which foreign code alone can keep coming.
-  static constexpr std::string_view kEventLimitOption = "lyra+event+limit=";
-  // The limit where that option is not given. A slot runs until it is empty
-  // (LRM 4.5), and nothing tells one that will never be from one with much left
-  // to do, so the limit is how long a user would wait to be told, and how much
-  // memory it may take: the updates a clock of no period schedules all wait in
-  // the slot, since a `#0` runs ahead of them (LRM 4.4.2.3).
+  // How many events one slot may hold before the run is stopped, where its
+  // command line does not say. An event is a process run or an update scheduled
+  // (LRM 4.3), and a pass of a region is one as well, which foreign code alone
+  // can keep coming. A slot runs until it is empty (LRM 4.5), and nothing tells
+  // one that will never be from one with much left to do, so the limit is how
+  // long a user would wait to be told, and how much memory it may take: the
+  // updates a clock of no period schedules all wait in the slot, since a `#0`
+  // runs ahead of them (LRM 4.4.2.3).
   static constexpr std::uint64_t kDefaultEventLimit = 10'000'000;
-  // The limit that option gives: every event a count can hold where it removes
-  // the limit, so that a slot meets the same test whatever was given.
+  // The limit the command line gives: every event a count can hold where 0
+  // removes the limit, so that a slot meets the same test whatever was given.
   static auto EventLimitOf(const CountOption& given) -> std::uint64_t {
     const std::uint64_t limit = given.count.value_or(kDefaultEventLimit);
     return limit == 0 ? std::numeric_limits<std::uint64_t>::max() : limit;
@@ -566,6 +564,10 @@ class Runtime final : public RuntimeEffects {
   auto AdvanceToNextSlot() -> bool;
 
   void EnsureReadyToRun();
+  // Warns of each option on the command line that is the run's own and that it
+  // does nothing with, save a dump option's value, which is read against the
+  // design as the dump starts.
+  void ReportIgnoredOptions();
   // LRM 3.14.3: the design-global tick is the minimum precision the tree's
   // scopes and the registered namespaces declare.
   void ResolveGlobalTimePrecision();
