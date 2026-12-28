@@ -57,6 +57,9 @@ build --copt=-D_FORTIFY_SOURCE=1
 # LLVM compresses, so the one zlib in a link is the dump's.
 build --@llvm-project//third-party:llvm_enable_zlib=false
 
+# What says which commit `//:lyra` records.
+build --workspace_status_command=tools/bazel/workspace_status.sh
+
 build --incompatible_strict_action_env
 build --verbose_failures
 

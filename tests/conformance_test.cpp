@@ -222,7 +222,7 @@ auto main(int argc, char** argv) -> int {
     return 1;
   }
   static const Corpus kCorpus{
-      .lyra_exe = runfiles->Rlocation("_main/lyra"),
+      .lyra_exe = runfiles->Rlocation("_main/lyra_unstamped"),
       .cases_root = runfiles->Rlocation("_main/conformance/cases"),
       .selftest_root = runfiles->Rlocation("_main/conformance/selftest"),
       .harness = runfiles->Rlocation("_main/conformance/harness"),

@@ -947,6 +947,10 @@ auto WantsHelp(std::span<char* const> words) -> bool {
   });
 }
 
+auto WantsVersion(std::span<char* const> words) -> bool {
+  return words.size() > 1 && std::string_view(words[1]) == "--version";
+}
+
 void PrintHelp(slang::CommandLine& cmd, std::optional<CommandKind> command) {
   // The usage line is rendered from the program name, so naming the program
   // after the command is what puts the command words where a reader expects
@@ -974,6 +978,9 @@ void PrintHelp(slang::CommandLine& cmd, std::optional<CommandKind> command) {
   if (!command) {
     paragraphs.emplace_back("lyra -- a SystemVerilog simulator");
     paragraphs.push_back(std::format("commands: {}", CommandList()));
+    paragraphs.emplace_back(
+        "`lyra --version` prints the version and the commit of the checkout "
+        "it was\nbuilt in.");
   }
   if (!command || FindCommand(*command).takes_simulation_args) {
     paragraphs.emplace_back(kSimulationArgs);

@@ -59,7 +59,7 @@ auto ResolveOnPath(std::string_view executable) -> std::filesystem::path {
 }  // namespace
 
 auto ResolveLyra() -> std::filesystem::path {
-  return ResolveDeclaredInput("lyra");
+  return ResolveDeclaredInput("lyra_unstamped");
 }
 
 auto ResolveShippedExamples() -> std::filesystem::path {

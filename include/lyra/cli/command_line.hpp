@@ -164,6 +164,10 @@ auto SplitAtSeparator(std::span<char* const> raw) -> SplitArgv;
 
 auto WantsHelp(std::span<char* const> words) -> bool;
 
+// Whether the line asks which build this is: whether `--version` stands where
+// a command would.
+auto WantsVersion(std::span<char* const> words) -> bool;
+
 // Reads the command words, which come first, and removes them from `words`,
 // leaving the options and operands for the command's own line.
 auto TakeCommandWords(std::vector<char*>& words) -> diag::Result<CommandKind>;

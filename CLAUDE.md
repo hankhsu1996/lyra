@@ -65,6 +65,7 @@ lyra cache clear                      # Empty the build cache
 lyra cache show                       # Say how much the build cache holds, and its limit
 lyra cache limit <size>               # Set that limit, such as 50GiB
 lyra update [libraries...]            # Move the lock to each named library's latest port, or all
+lyra --version                        # Print the version and the commit of the checkout it was built in
 ```
 
 A design is named by `--top` and the files on the command line, or by a `lyra.toml` found by walking
