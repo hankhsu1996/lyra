@@ -52,7 +52,24 @@ jobs:
       - name: Generate compile_commands.json
         run: bazel run //:refresh_compile_commands
 
+      # The database holds a command for each configuration a source is built
+      # in, the sanitizer's and the link-time-optimized one among them, and
+      # clang-tidy analyzes a source once for every command it finds. One is
+      # kept, the build's own where there is one: a configuration reached
+      # through a transition names its output directory with `-ST-`.
+      - name: Keep one compile command for each source
+        run: |
+          mkdir -p tidy
+          jq '[.[] | select(.file | startswith("src/"))]
+              | group_by(.file)
+              | map(min_by(.arguments | any(contains("-ST-"))))' \
+            compile_commands.json > tidy/compile_commands.json
+
+      # The limit is below the six hours GitHub gives a job, since a step that
+      # reaches its own limit fails, and a job that reaches GitHub's is only
+      # cancelled, which reads as a night with nothing to report.
       - name: Run clang-tidy
+        timeout-minutes: 300
         run: |
           # `-system-headers` is what makes this see our own headers at all:
           # the generated database reaches them through `-isystem include`, so
@@ -62,7 +79,7 @@ jobs:
           # A source that does not compile makes clang-tidy exit nonzero; the
           # step after this one reads that from the log instead.
           find src -name '*.cpp' -print0 \
-            | xargs -0 -P "$(nproc)" -n 1 clang-tidy -p . -quiet \
+            | xargs -0 -P "$(nproc)" -n 1 clang-tidy -p tidy -quiet \
                 -header-filter='^.*(src|include)/lyra/.*' \
                 -system-headers > tidy.log 2>&1 || true
 
@@ -75,14 +92,16 @@ jobs:
             exit 1
           fi
 
+      # A finding in a header is printed for every source that includes it, and
+      # is one finding.
       - name: Summarize findings
         if: always()
         run: |
+          grep -E '(warning|error): .*\[[A-Za-z0-9.,-]+\]$' tidy.log | sort -u > findings.txt || true
           echo "### clang-tidy" >> $GITHUB_STEP_SUMMARY
-          TOTAL=$(grep -c 'warning:\|error:' tidy.log || true)
-          echo "Total findings: ${TOTAL}" >> $GITHUB_STEP_SUMMARY
+          echo "Total findings: $(wc -l < findings.txt)" >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
-          grep -o '\[[a-z0-9-]*-[a-z0-9-]*\]$' tidy.log | sort | uniq -c | sort -rn >> $GITHUB_STEP_SUMMARY || true
+          grep -oE '\[[A-Za-z0-9.,-]+\]$' findings.txt | sort | uniq -c | sort -rn >> $GITHUB_STEP_SUMMARY || true
           echo '```' >> $GITHUB_STEP_SUMMARY
 
       - name: Upload full log
