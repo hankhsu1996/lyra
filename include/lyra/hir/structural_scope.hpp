@@ -630,20 +630,16 @@ struct PortConnection {
   auto operator==(const PortConnection&) const -> bool = default;
 };
 
-// One side of a join: the part of a net each of its operands names -- the net
-// whole, or a constant select of it -- most significant first. A side naming
-// one whole net has one operand, and a concatenation names each of its
-// operands (LRM 10.11 `net_lvalue`). A select's index may be a value each
-// construction is given, so a part is stated as the select rather than as the
-// positions one construction settles it to, and every position of it takes
-// part, as many as its type numbers (LRM 6.7.1).
-using NetSide = std::vector<ExprId>;
-
 // The sides one construct states are the same physical nets (LRM 23.3.3.7,
-// 10.11), each named once, in the order the source lists them. Every side
-// covers the same number of positions, and the sides are laid over each other
-// position-wise from the most significant end, so which positions of one net
-// meet which of another follows from the sides.
+// 10.11), each named once, in the order the source lists them. A side is a
+// `net_lvalue`: a net, a constant select of one, or a concatenation or an
+// assignment pattern of these (LRM 10.11). A select's index may be a value each
+// construction is given, so a side is the expression rather than the positions
+// one construction settles it to, and every position of it takes part, as many
+// as its type numbers (LRM 6.7.1). Every side covers the same number of
+// positions, and the sides are laid over each other position-wise from the most
+// significant end, so which positions of one net meet which of another follows
+// from the sides.
 //
 // Nothing is driven, read, or waited on: a port connection merging the nets on
 // its two sides, the actual and the port (LRM 23.3.3.7) -- an `inout`, or an
@@ -653,7 +649,7 @@ using NetSide = std::vector<ExprId>;
 // spelling covers both.
 struct NetJoin {
   source::SpanId span;
-  std::vector<NetSide> sides;
+  std::vector<ExprId> sides;
 
   auto operator==(const NetJoin&) const -> bool = default;
 };

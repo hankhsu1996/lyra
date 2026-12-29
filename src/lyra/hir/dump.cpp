@@ -3093,14 +3093,9 @@ class HirDumper {
     }
     for (const NetJoin& join : s.net_joins) {
       std::string sides;
-      for (const NetSide& side : join.sides) {
+      for (const ExprId side : join.sides) {
         if (!sides.empty()) sides += " = ";
-        std::string operands;
-        for (const ExprId operand : side) {
-          if (!operands.empty()) operands += ", ";
-          operands += std::format("Expr[{}]", operand.value);
-        }
-        sides += std::format("{{{}}}", operands);
+        sides += std::format("Expr[{}]", side.value);
       }
       Line(std::format("NetJoin {}", sides));
     }

@@ -7,6 +7,7 @@
 #include <expected>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -89,7 +90,6 @@
 #include "lyra/lowering/hir_to_mir/design_root_inputs.hpp"
 #include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/expression/dpi_call.hpp"
-#include "lyra/lowering/hir_to_mir/expression/view_names.hpp"
 #include "lyra/lowering/hir_to_mir/extern_binding.hpp"
 #include "lyra/lowering/hir_to_mir/gate_instance.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
@@ -1605,79 +1605,87 @@ auto InstallInterfacePortConnection(
   return {};
 }
 
-// What one operand of a join's side names: the part of a net the source wrote,
-// as a path that evaluates nothing, and how many positions it has. Positions
-// that meet several of the side beside them, or that stand between two sides,
-// are named at each place they meet one, which a path that evaluates nothing
-// may be.
-struct JoinedPart {
-  AccessPath part;
+// A run of `width` positions of a join's side, as the parts of nets that have
+// them, each a path that evaluates nothing. It is one part, or, for a select of
+// a name a modport joins nets under (LRM 25.5.4), the select counted in each of
+// those nets, of which each position lies in one and outside every other.
+// Positions that meet several of the side beside them, or that stand between
+// two sides, are named at each place they meet one, which a path that evaluates
+// nothing may be.
+struct JoinedRun {
+  std::vector<AccessPath> parts;
   std::uint32_t width = 0;
 };
 
-// The parts of nets `operand` names, most significant first: one, or each a
-// modport joins under the name it is (LRM 25.5.4).
-auto NetPartsOf(
-    ExprLowerer lowerer, WalkFrame resolve_frame, const hir::Expr& operand)
-    -> diag::Result<std::vector<AccessPath>> {
-  const std::optional<ViewNameUse> view = ViewNameUseOf(lowerer, operand);
-  if (!view.has_value() || !IsViewJoin(lowerer.Owner(), *view)) {
-    auto named = lowerer.LowerAccessPath(operand, resolve_frame);
-    if (!named) return std::unexpected(std::move(named.error()));
-    return std::vector{*std::move(named)};
-  }
-  auto joined = LowerViewNameParts(lowerer, resolve_frame, *view);
-  if (!joined) return std::unexpected(std::move(joined.error()));
-  std::vector<AccessPath> parts;
-  parts.reserve(joined->size());
-  for (ViewPart& part : *joined) parts.push_back(std::move(part.place));
-  return parts;
-}
-
-// The parts one side of a join names, operand by operand, each counted and
-// with what reaching it computes evaluated in the frame's block, once.
-auto JoinedSideOf(
-    const StructuralScopeLowerer& lowerer, WalkFrame resolve_frame,
-    const hir::NetSide& side) -> diag::Result<std::vector<JoinedPart>> {
-  std::vector<JoinedPart> joined;
-  joined.reserve(side.size());
-  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  for (const hir::ExprId operand : side) {
-    auto named = NetPartsOf(
-        lowerer.Expressions(), resolve_frame,
-        lowerer.HirScope().code.exprs.Get(operand));
-    if (!named) return std::unexpected(std::move(named.error()));
-    for (AccessPath& path : *named) {
-      AccessPath part = Settled(unit, resolve_frame, std::move(path));
+// The runs of positions `lvalue` names, most significant first, with what
+// reaching each computes evaluated in the frame's block, once.
+auto LowerJoinedRuns(
+    const mir::CompilationUnit& unit, const WalkFrame& resolve_frame,
+    const Lvalue& lvalue) -> diag::Result<std::vector<JoinedRun>> {
+  using Runs = diag::Result<std::vector<JoinedRun>>;
+  mir::Builder block = resolve_frame.Builder();
+  const auto one_run = [&](std::vector<AccessPath> parts) -> Runs {
+    for (AccessPath& part : parts) {
+      part = Settled(unit, resolve_frame, std::move(part));
       // A net no net type resolves holds its value whole rather than as
       // positions a resolution folds, so a connection or an alias reaching one
       // is not yet carried out (LRM 6.6.7).
-      if (!unit.types.Get(resolve_frame.Builder().Get(OwnerPlace(part)).type)
+      if (!unit.types.Get(block.Get(OwnerPlace(part)).type)
                .Defines(support::BuiltinFn::kNetJoin)) {
         return diag::Fail(
-            resolve_frame.Builder().CurrentSpan(),
-            diag::DiagCode::kUnsupportedPortConnectionForm,
+            block.CurrentSpan(), diag::DiagCode::kUnsupportedPortConnectionForm,
             "a connection or an alias reaching a net whose data type no net "
             "type resolves is not yet supported");
       }
-      // Every position of the part takes part, as many as its type numbers
-      // (LRM 6.7.1).
-      const auto width = static_cast<std::uint32_t>(mir::PositionCountOf(
-          unit, PathValueType(unit, resolve_frame.Builder().Body(), part)));
-      joined.push_back(JoinedPart{.part = std::move(part), .width = width});
     }
-  }
-  return joined;
+    // Every position takes part, as many as the type numbers (LRM 6.7.1).
+    const auto width = static_cast<std::uint32_t>(mir::PositionCountOf(
+        unit, PathValueType(unit, block.Body(), parts.front())));
+    return std::vector{JoinedRun{.parts = std::move(parts), .width = width}};
+  };
+  return std::visit(
+      Overloaded{
+          [&](const AccessPath& place) { return one_run({place}); },
+          [&](const LvalueJoin& join) -> Runs {
+            const auto each = [&](const auto& operands) -> Runs {
+              std::vector<JoinedRun> runs;
+              for (const Lvalue& operand : operands) {
+                auto named = LowerJoinedRuns(unit, resolve_frame, operand);
+                if (!named) return named;
+                std::ranges::move(*named, std::back_inserter(runs));
+              }
+              return runs;
+            };
+            // The first operand of a concatenation is the most significant
+            // (LRM 11.4.12), and the first element or member of an unpacked
+            // value is numbered from its first position.
+            return std::visit(
+                Overloaded{
+                    [&](const PackedJoin&) { return each(join.operands); },
+                    [&](const UnpackedJoin&) {
+                      return each(std::views::reverse(join.operands));
+                    }},
+                join.kind);
+          },
+          [&](const LvalueSlice& slice) {
+            return one_run(SelectedParts(unit, block, slice, lvalue.type));
+          },
+          [](const StreamTarget&) -> Runs {
+            throw InternalError(
+                "a streaming concatenation is no net lvalue, so the front end "
+                "refuses one where nets are joined -- please report this as a "
+                "bug");
+          }},
+      lvalue.form);
 }
 
 // One side of a coupling: the position within its net that lies `offset`
-// positions into the part `operand` names, and the run of the part the net
-// has.
+// positions into `part`, and the run of the part the net has.
 auto JoinSideAt(
-    mir::CompilationUnit& unit, const WalkFrame& frame,
-    const JoinedPart& operand, std::uint32_t offset) -> mir::NetJoinSide {
+    mir::CompilationUnit& unit, const WalkFrame& frame, const AccessPath& part,
+    std::uint32_t offset) -> mir::NetJoinSide {
   mir::Builder block = frame.Builder();
-  const PositionsOfPart within = PositionsWithinNet(unit, frame, operand.part);
+  const PositionsOfPart within = PositionsWithinNet(unit, frame, part);
   return mir::NetJoinSide{
       .position = mir::BuildMachineIntBinary(
           unit, block, mir::BinaryOp::kAdd, within.first,
@@ -1686,13 +1694,13 @@ auto JoinSideAt(
       .reached_count = within.reached_count};
 }
 
-// Equally many positions of two operands that one construct places in the same
-// resolution: where the shared positions start in the part each operand names,
-// and how many there are.
+// Equally many positions of two runs that one construct places in the same
+// resolution: where the shared positions start in each run, and how many there
+// are.
 struct Coupling {
-  const JoinedPart* here = nullptr;
+  const JoinedRun* here = nullptr;
   std::uint32_t here_offset = 0;
-  const JoinedPart* there = nullptr;
+  const JoinedRun* there = nullptr;
   std::uint32_t there_offset = 0;
   std::uint32_t width = 0;
 };
@@ -1700,11 +1708,11 @@ struct Coupling {
 // What two sides of one construct say about each other. LRM 10.11 gives an
 // overlay the bit overlay rules of a packed union with the same member types,
 // so correspondence goes position-wise from the most significant end. The two
-// sides' operands need not fall at the same boundaries, so each coupling is as
-// wide as the shorter of the two operands it stands between, and whichever side
-// it exhausts advances. The two sides cover equally many positions.
+// sides' runs need not fall at the same boundaries, so each coupling is as wide
+// as the shorter of the two runs it stands between, and whichever side it
+// exhausts advances. The two sides cover equally many positions.
 auto CoupleSides(
-    std::span<const JoinedPart> left, std::span<const JoinedPart> right)
+    std::span<const JoinedRun> left, std::span<const JoinedRun> right)
     -> std::vector<Coupling> {
   std::vector<Coupling> couplings;
   std::size_t at_left = 0;
@@ -1712,8 +1720,8 @@ auto CoupleSides(
   std::uint32_t taken_left = 0;
   std::uint32_t taken_right = 0;
   while (at_left < left.size() && at_right < right.size()) {
-    const JoinedPart& here = left[at_left];
-    const JoinedPart& there = right[at_right];
+    const JoinedRun& here = left[at_left];
+    const JoinedRun& there = right[at_right];
     const std::uint32_t width =
         std::min(here.width - taken_left, there.width - taken_right);
     couplings.push_back(
@@ -1737,13 +1745,12 @@ auto CoupleSides(
   return couplings;
 }
 
-// Whether `coupling` joins two whole nets of one type: each operand names its
-// whole net, and the coupling covers every position of the two.
+// Whether `coupling` joins `here` and `there`, two whole nets of one type: each
+// part names its whole net, and the coupling covers every position of the two.
 auto JoinsWholeNetsOfOneType(
     const mir::CompilationUnit& unit, const mir::Builder& block,
-    const Coupling& coupling) -> bool {
-  const AccessPath& here = coupling.here->part;
-  const AccessPath& there = coupling.there->part;
+    const Coupling& coupling, const AccessPath& here, const AccessPath& there)
+    -> bool {
   return NamesTheWhole(unit, block.Body(), here) &&
          NamesTheWhole(unit, block.Body(), there) &&
          block.Get(OwnerPlace(here)).type ==
@@ -1751,23 +1758,25 @@ auto JoinsWholeNetsOfOneType(
          coupling.width == coupling.here->width;
 }
 
-// The statement of one coupling. Both nets are named whole and the positions
-// say which of them the coupling reached, so what a backend meets is one call
-// with every operand stated. A coupling of two whole nets of one type states
-// that alone, which is all a join of the two needs.
+// The statement of what one coupling joins of `here_part` and `there_part`, one
+// part of each of its runs. Both nets are named whole and the positions say
+// which of them the coupling reached, so what a backend meets is one call with
+// every operand stated. A coupling of two whole nets of one type states that
+// alone, which is all a join of the two needs.
 auto BuildNetJoinStmt(
     mir::CompilationUnit& unit, const WalkFrame& frame,
-    const Coupling& coupling) -> mir::Stmt {
+    const Coupling& coupling, const AccessPath& here_part,
+    const AccessPath& there_part) -> mir::Stmt {
   mir::Builder block = frame.Builder();
-  const mir::ExprId other = OwnerPlace(coupling.there->part);
+  const mir::ExprId other = OwnerPlace(there_part);
   const mir::TypeId net_ptr_type = unit.types.Intern(
       mir::Type{mir::PointerType{
           .pointee = block.Get(other).type,
           .ownership = mir::PointerOwnership::kBorrowed}});
-  const mir::ExprId here = OwnerPlace(coupling.here->part);
+  const mir::ExprId here = OwnerPlace(here_part);
   const mir::ExprId there =
       block.Add(mir::MakeAddressOfExpr(other, net_ptr_type));
-  if (JoinsWholeNetsOfOneType(unit, block, coupling)) {
+  if (JoinsWholeNetsOfOneType(unit, block, coupling, here_part, there_part)) {
     return mir::Stmt{
         .data = mir::ExprStmt{
             .expr = block.Add(
@@ -1775,9 +1784,9 @@ auto BuildNetJoinStmt(
                     here, there, unit.builtins.void_type))}};
   }
   const mir::NetJoinSide here_side =
-      JoinSideAt(unit, frame, *coupling.here, coupling.here_offset);
+      JoinSideAt(unit, frame, here_part, coupling.here_offset);
   const mir::NetJoinSide there_side =
-      JoinSideAt(unit, frame, *coupling.there, coupling.there_offset);
+      JoinSideAt(unit, frame, there_part, coupling.there_offset);
   const mir::ExprId width =
       mir::BuildMachineIntLiteral(unit, block, coupling.width);
   return mir::Stmt{
@@ -1877,23 +1886,27 @@ auto InstallNetJoin(
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   const WalkFrame joined = resolve_frame.WithSpan(join.span);
   mir::Builder block = joined.Builder();
-  std::vector<std::vector<JoinedPart>> sides;
+  std::vector<std::vector<JoinedRun>> sides;
   sides.reserve(join.sides.size());
-  for (const hir::NetSide& side : join.sides) {
-    auto operands = JoinedSideOf(lowerer, joined, side);
-    if (!operands) return std::unexpected(std::move(operands.error()));
-    sides.push_back(*std::move(operands));
+  for (const hir::ExprId side : join.sides) {
+    ExprLowerer expressions = lowerer.Expressions();
+    auto named = LowerLvalue(
+        expressions, lowerer.HirScope().code.exprs.Get(side), joined);
+    if (!named) return std::unexpected(std::move(named.error()));
+    auto runs = LowerJoinedRuns(unit, joined, *named);
+    if (!runs) return std::unexpected(std::move(runs.error()));
+    sides.push_back(*std::move(runs));
   }
   // Every member of an alias is the same size (LRM 10.11), which the front
   // end checks; an inout port may be connected to a net of another width
   // (LRM 23.3.3.3), and the positions past the shorter side are not yet
   // carried out.
-  const auto position_count = [](std::span<const JoinedPart> side) {
+  const auto position_count = [](std::span<const JoinedRun> side) {
     std::uint64_t count = 0;
-    for (const JoinedPart& operand : side) count += operand.width;
+    for (const JoinedRun& run : side) count += run.width;
     return count;
   };
-  for (const std::vector<JoinedPart>& side : sides) {
+  for (const std::vector<JoinedRun>& side : sides) {
     if (position_count(side) != position_count(sides.front())) {
       return diag::Fail(
           block.CurrentSpan(), diag::DiagCode::kUnsupportedPortConnectionForm,
@@ -1903,7 +1916,12 @@ auto InstallNetJoin(
   }
   for (std::size_t next = 1; next < sides.size(); ++next) {
     for (const Coupling& coupling : CoupleSides(sides[next - 1], sides[next])) {
-      block.AppendStmt(BuildNetJoinStmt(unit, joined, coupling));
+      for (const AccessPath& here : coupling.here->parts) {
+        for (const AccessPath& there : coupling.there->parts) {
+          block.AppendStmt(
+              BuildNetJoinStmt(unit, joined, coupling, here, there));
+        }
+      }
     }
   }
   return {};
