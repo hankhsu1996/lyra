@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -25,15 +26,18 @@
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/var.hpp"
 #include "lyra/support/random_qualifier.hpp"
+#include "lyra/value/any_value.hpp"
 #include "lyra/value/container_core.hpp"
 #include "lyra/value/dynamic_array_type.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_value_type.hpp"
+#include "lyra/value/integral_words.hpp"
 #include "lyra/value/library_value_types.hpp"
 #include "lyra/value/object_ref.hpp"
 #include "lyra/value/queue_type.hpp"
 #include "lyra/value/string.hpp"
 #include "lyra/value/value_type.hpp"
+#include "lyra/value/value_type_kind.hpp"
 
 namespace lyra::runtime {
 
