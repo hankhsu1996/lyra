@@ -50,13 +50,13 @@ struct ObjectDefinition;
 struct ConstructionTable;
 
 // What a definition is, as every scope of the run that comes from it answers
-// (LRM 37.10): what kind of definition, its name, the library it was read
-// from (LRM 33.3) and its cell name (LRM 33.2.1), its time unit
-// and precision as powers of ten (LRM Table 20-2) -- its own timescale, the
-// one it inherits, or the default where the source states none (LRM
-// 3.14.2.3) -- and whether the source stated them, since only a stated one
-// takes part in the design's global precision (LRM 3.14.3), and the
-// directives in force where it was written: whether `celldefine marks it
+// (LRM 37.10): what kind of definition, its name as a hierarchical name writes
+// it (LRM 23.6), the library it was read from (LRM 33.3) and its cell name
+// (LRM 33.2.1), its time unit and precision as powers of ten (LRM Table 20-2)
+// -- its own timescale, the one it inherits, or the default where the source
+// states none (LRM 3.14.2.3) -- and whether the source stated them, since only
+// a stated one takes part in the design's global precision (LRM 3.14.3), and
+// the directives in force where it was written: whether `celldefine marks it
 // (LRM 22.10), the net type of an implicit net (LRM 22.8), the pull of an
 // unconnected input (LRM 22.9), and whether its subroutines are automatic
 // (LRM 23.2.1). A generate block's class answers its definition's. Each
@@ -228,10 +228,10 @@ struct Typespec {
 };
 
 // A member of a structure or a union a typespec lists (LRM 37.25, 37.26), as a
-// constant of the unit: its identifier, its own typespec, and how it is
-// declared random.
+// constant of the unit: its name as a hierarchical name writes it (LRM 23.6),
+// its own typespec, and how it is declared random.
 struct TypespecMember {
-  const char* identifier = nullptr;
+  const char* name = nullptr;
   const Typespec* typespec = nullptr;
   std::uint8_t random = 0;
 
@@ -281,20 +281,20 @@ struct DataObjectOperations {
 // compilation unit's scope declares that a reader reaching the design by name
 // finds -- a variable, a net, a named event (LRM 21.7.1.2), or a parameter, a
 // localparam or a specparam (LRM 37.28) -- as a constant of its unit, the same
-// for every instance: its name, the named block, task or function it lies in,
-// if any, the net type it is declared with, none for a variable, which
-// declaration of a constant it is and whether it takes its range from its
-// value, none for what is not one, its type, whether
-// it is a variable declared `const` (LRM 6.20.6), whether it is the name a
-// `ref` port gives the variable connected to it (LRM 37.15), and where its
-// value is found: in its storage, through the bodies reaching storage of its
-// type and where that storage lies -- for a constant each object holds, the
+// for every instance: its name as a hierarchical name writes it (LRM 23.6), the
+// named block, task or function it lies in, if any, the net type it is declared
+// with, none for a variable, which declaration of a constant it is and whether
+// it takes its range from its value, none for what is not one, its type,
+// whether it is a variable declared `const` (LRM 6.20.6), whether it is the
+// name a `ref` port gives the variable connected to it (LRM 37.15), and where
+// its value is found: in its storage, through the bodies reaching storage of
+// its type and where that storage lies -- for a constant each object holds, the
 // reading body alone, the rest none -- or, for a constant every object of the
 // body holds alike, in `fixed_text` -- binary digits from the most significant,
 // without the 0 digits leading them, or a text -- or `fixed_real`. Each
 // enumeration is held as the number a constant record writes.
 struct DataObjectRecord {
-  const char* identifier = nullptr;
+  const char* name = nullptr;
   const LexicalScopeRecord* enclosing = nullptr;
   const Typespec* typespec = nullptr;
   std::uint8_t net_type = 0;
@@ -338,12 +338,13 @@ struct DataObjectRecord {
 
 // A type parameter a scope of the design hierarchy, a package or the
 // compilation unit's scope declares (LRM 6.20.3, 37.28), as a constant of its
-// unit: its name, the named block, task or function it lies in, if any, the
-// type it settled to with its typedef aliases kept (detail 2), none for a
-// covergroup's, which no typespec describes, the type its declaration defaults
-// to, none where it states none (detail 3), and whether it is local.
+// unit: its name as a hierarchical name writes it (LRM 23.6), the named block,
+// task or function it lies in, if any, the type it settled to with its typedef
+// aliases kept (detail 2), none for a covergroup's, which no typespec
+// describes, the type its declaration defaults to, none where it states none
+// (detail 3), and whether it is local.
 struct TypeParameterRecord {
-  const char* identifier = nullptr;
+  const char* name = nullptr;
   const LexicalScopeRecord* enclosing = nullptr;
   const Typespec* typespec = nullptr;
   const Typespec* default_typespec = nullptr;
@@ -392,10 +393,10 @@ struct ParamAssignRecord {
 };
 
 // One port of a scope of the design hierarchy that connects a data object the
-// scope declares (LRM 23.2.2), as a constant of its unit: the port's name, the
-// position among the scope's data objects of the one it connects, and the
-// direction data flows across it. Two ports connecting one object are two of
-// these.
+// scope declares (LRM 23.2.2), as a constant of its unit: the port's name as a
+// hierarchical name writes it (LRM 23.6), the position among the scope's data
+// objects of the one it connects, and the direction data flows across it. Two
+// ports connecting one object are two of these.
 struct DescribedPort {
   const char* name = nullptr;
   std::uint32_t connects = 0;
@@ -915,8 +916,8 @@ constexpr void ForEachField(const Typespec& record, const Visit& visit) {
 
 template <typename Visit>
 constexpr void ForEachField(const TypespecMember& record, const Visit& visit) {
-  const auto& [identifier, typespec, random] = record;
-  visit(identifier);
+  const auto& [name, typespec, random] = record;
+  visit(name);
   visit(typespec);
   visit(random);
 }
@@ -924,9 +925,9 @@ constexpr void ForEachField(const TypespecMember& record, const Visit& visit) {
 template <typename Visit>
 constexpr void ForEachField(
     const DataObjectRecord& record, const Visit& visit) {
-  const auto& [identifier, enclosing, typespec, net_type, has_net_type, parameter, has_parameter, range_from_value, constant, reference, value, operations, location, fixed_text, fixed_real] =
+  const auto& [name, enclosing, typespec, net_type, has_net_type, parameter, has_parameter, range_from_value, constant, reference, value, operations, location, fixed_text, fixed_real] =
       record;
-  visit(identifier);
+  visit(name);
   visit(enclosing);
   visit(typespec);
   visit(net_type);
@@ -946,9 +947,8 @@ constexpr void ForEachField(
 template <typename Visit>
 constexpr void ForEachField(
     const TypeParameterRecord& record, const Visit& visit) {
-  const auto& [identifier, enclosing, typespec, default_typespec, local] =
-      record;
-  visit(identifier);
+  const auto& [name, enclosing, typespec, default_typespec, local] = record;
+  visit(name);
   visit(enclosing);
   visit(typespec);
   visit(default_typespec);

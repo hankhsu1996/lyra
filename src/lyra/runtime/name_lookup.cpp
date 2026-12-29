@@ -45,7 +45,7 @@ auto NamedDeclarationsOf(const abi::ScopeDeclarations& records)
 auto MemberIdentifiersOf(const abi::Typespec& typespec) {
   return [members = typespec.members.Entries()](
              std::uint32_t position) -> std::string_view {
-    return members[position]->identifier;
+    return IdentifierOf(members[position]->name);
   };
 }
 
@@ -76,8 +76,6 @@ NameLookup::DeclarationTable::DeclarationTable(
       }) {
 }
 
-// A scope's name is recorded as a hierarchical name writes it, and a data
-// object's and a type parameter's as the bare identifier.
 auto NameLookup::DeclarationTable::NameAt(std::uint32_t position) const
     -> DeclaredName {
   return std::visit(
@@ -95,12 +93,13 @@ auto NameLookup::DeclarationTable::NameAt(std::uint32_t position) const
             const auto* object = records_->data_objects.Entries()[row.value];
             return DeclaredName{
                 .enclosing = object->enclosing,
-                .identifier = object->identifier};
+                .identifier = IdentifierOf(object->name)};
           },
           [&](TypeParameterRow row) {
             const auto* type = records_->type_parameters.Entries()[row.value];
             return DeclaredName{
-                .enclosing = type->enclosing, .identifier = type->identifier};
+                .enclosing = type->enclosing,
+                .identifier = IdentifierOf(type->name)};
           }},
       declarations_[position]);
 }

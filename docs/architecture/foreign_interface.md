@@ -506,12 +506,14 @@ accepted to wait silently.
   name, with or without the `::` that ends it, where no instance has that name.
 - **Names and scopes.** A scope the source did not name answers no name and no full name, but a
   scope named inside one answers, as its full name, what `%m` prints inside it, though no
-  hierarchical name reaches it (LRM 9.3.4, 37.10 detail 5). `vpiInternalScope` from an instance or a
-  generate scope answers every scope directly inside it, each element of an array or a loop on its
-  own and no array itself. A package is reached by its name as `svGetScopeFromName` reaches it. The
-  built-in package `std` is no object, its classes being Lyra's own definitions. A compilation
-  unit's scope answers `wire` as its net type and no default lifetime, and one that declares nothing
-  is no object.
+  hierarchical name reaches it (LRM 9.3.4, 37.10 detail 5). A scope, a package, a data object, a
+  member and a parameter each answer a name declared escaped as a hierarchical name writes it (LRM
+  23.6), so a full name reaches its object again. A typedef and an enumeration's constant answer the
+  bare identifier. `vpiInternalScope` from an instance or a generate scope answers every scope
+  directly inside it, each element of an array or a loop on its own and no array itself. A package
+  is reached by its name as `svGetScopeFromName` reaches it. The built-in package `std` is no
+  object, its classes being Lyra's own definitions. A compilation unit's scope answers `wire` as its
+  net type and no default lifetime, and one that declares nothing is no object.
 - **Definitions.** The delay mode and decay time directives are informative (Annex E), so a
   definition answers no delay mode and an undefined decay time. Lyra reads no configuration (LRM
   33.4), so a definition answers none, the name of its design element as its cell (a module declared

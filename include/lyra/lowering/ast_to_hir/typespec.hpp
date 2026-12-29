@@ -2,6 +2,7 @@
 
 #include <optional>
 
+#include <slang/ast/symbols/ValueSymbol.h>
 #include <slang/ast/types/Type.h>
 
 #include "lyra/diag/diagnostic.hpp"
@@ -20,5 +21,11 @@ class UnitLowerer;
 auto TypespecOf(
     UnitLowerer& owner, const slang::ast::Type& declared, source::Span span)
     -> diag::Result<std::optional<hir::TypespecId>>;
+
+// What a reader reaching the design by name finds `value` as, none where its
+// type has no typespec.
+auto TypedNameOf(
+    UnitLowerer& owner, const slang::ast::ValueSymbol& value, source::Span span)
+    -> diag::Result<std::optional<hir::TypedName>>;
 
 }  // namespace lyra::lowering::ast_to_hir

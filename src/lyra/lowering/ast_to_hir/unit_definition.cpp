@@ -1,7 +1,9 @@
 #include "lyra/lowering/ast_to_hir/unit_definition.hpp"
 
 #include <string>
+#include <string_view>
 
+#include <slang/ast/Scope.h>
 #include <slang/ast/SemanticFacts.h>
 #include <slang/ast/Symbol.h>
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
@@ -12,6 +14,7 @@
 #include "lyra/frontend/library_texts.hpp"
 #include "lyra/hir/unit_definition.hpp"
 #include "lyra/lowering/ast_to_hir/library_cell.hpp"
+#include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/support/scope_kind.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -117,11 +120,16 @@ auto DesignElementKindOf(slang::ast::DefinitionKind kind)
 }
 
 auto UnitDefinitionOf(
-    const slang::ast::Symbol& home, const slang::ast::Symbol& text_scope)
-    -> hir::UnitDefinition {
+    const slang::ast::Symbol& home, const slang::ast::Scope& text_scope,
+    std::string_view source_name) -> hir::UnitDefinition {
+  // `$unit` and the name of a text of Lyra's are no identifiers the source
+  // declares, so neither is escaped.
+  const bool declared = home.kind != slang::ast::SymbolKind::CompilationUnit;
   return hir::UnitDefinition{
+      .name = declared ? NameInAPath(source_name, text_scope.getCompilation())
+                       : std::string{source_name},
       .library = std::string{LibraryOf(home)},
-      .cell = std::string{CellOf(text_scope)},
+      .cell = std::string{CellOf(text_scope.asSymbol())},
       .form = FormOf(home)};
 }
 

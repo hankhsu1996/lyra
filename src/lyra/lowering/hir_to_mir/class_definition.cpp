@@ -375,7 +375,7 @@ auto DataObjectRecordConstant(
     std::span<const mir::ConstantId> lexical) -> mir::ConstantId {
   using abi::DataObjectRecord;
   mir::LibraryRecordBuilder<DataObjectRecord> record(unit);
-  record.Set(&DataObjectRecord::identifier, Name(object.identifier));
+  record.Set(&DataObjectRecord::name, Name(object.name));
   record.Set(
       &DataObjectRecord::enclosing,
       object.enclosing.has_value()
@@ -465,7 +465,7 @@ auto TypeParameterRecordConstant(
     std::span<const mir::ConstantId> lexical) -> mir::ConstantId {
   using abi::TypeParameterRecord;
   mir::LibraryRecordBuilder<TypeParameterRecord> record(unit);
-  record.Set(&TypeParameterRecord::identifier, Name(type.identifier));
+  record.Set(&TypeParameterRecord::name, Name(type.name));
   record.Set(
       &TypeParameterRecord::enclosing,
       type.enclosing.has_value()
@@ -1086,63 +1086,47 @@ class TypespecRecords {
         Data(element));
   }
 
-  auto Member(
-      std::string_view identifier, hir::TypespecId typespec,
-      support::RandomQualifier random) -> mir::ConstantId {
+  auto Member(const hir::TypedName& member, support::RandomQualifier random)
+      -> mir::ConstantId {
     mir::LibraryRecordBuilder<abi::TypespecMember> record(*unit_);
-    record.Set(&abi::TypespecMember::identifier, Name(identifier));
+    record.Set(&abi::TypespecMember::name, Name(member.name));
     record.Set(
-        &abi::TypespecMember::typespec, mir::ConstantValue{Of(typespec)});
+        &abi::TypespecMember::typespec,
+        mir::ConstantValue{Of(member.typespec)});
     record.Set(
         &abi::TypespecMember::random,
         mir::NumberConstant(static_cast<std::uint8_t>(random)));
     return std::move(record).Intern();
   }
 
-  // A member as its type declares it: its identifier, and how it is declared
-  // random, which a member of a packed aggregate never is (LRM 18.4).
-  struct DeclaredMember {
-    std::string_view identifier;
-    support::RandomQualifier random = support::RandomQualifier::kNone;
-  };
-  static auto DeclaredOf(const std::vector<hir::UnpackedAggregateField>& fields)
-      -> std::vector<DeclaredMember> {
-    std::vector<DeclaredMember> declared;
-    declared.reserve(fields.size());
-    for (const hir::UnpackedAggregateField& field : fields) {
-      declared.push_back({.identifier = field.name, .random = field.random});
+  // The members of a packed structure or union, none of which is declared
+  // random (LRM 18.4).
+  auto MembersOf(const std::vector<hir::TypedName>& written)
+      -> std::vector<mir::ConstantId> {
+    std::vector<mir::ConstantId> members;
+    members.reserve(written.size());
+    for (const hir::TypedName& member : written) {
+      members.push_back(Member(member, support::RandomQualifier::kNone));
     }
-    return declared;
-  }
-  static auto DeclaredOf(const std::vector<hir::PackedAggregateField>& fields)
-      -> std::vector<DeclaredMember> {
-    std::vector<DeclaredMember> declared;
-    declared.reserve(fields.size());
-    for (const hir::PackedAggregateField& field : fields) {
-      declared.push_back(
-          {.identifier = field.name,
-           .random = support::RandomQualifier::kNone});
-    }
-    return declared;
+    return members;
   }
 
-  // The members a type declares, each with the typespec the declaration wrote
-  // it with, in the order the type states them.
+  // The members of an unpacked structure or union, each declared random as the
+  // field of its type at its position is.
   auto MembersOf(
-      const std::vector<DeclaredMember>& declared,
-      const std::vector<hir::TypespecId>& written)
+      const std::vector<hir::UnpackedAggregateField>& fields,
+      const std::vector<hir::TypedName>& written)
       -> std::vector<mir::ConstantId> {
-    if (declared.size() != written.size()) {
+    if (fields.size() != written.size()) {
       throw InternalError(
           "TypespecRecords: a structure's or a union's typespec writes another "
           "number of members than its type declares -- please report this as "
           "a bug");
     }
     std::vector<mir::ConstantId> members;
-    members.reserve(declared.size());
-    for (std::size_t at = 0; at < declared.size(); ++at) {
-      members.push_back(
-          Member(declared[at].identifier, written[at], declared[at].random));
+    members.reserve(written.size());
+    for (std::size_t at = 0; at < written.size(); ++at) {
+      members.push_back(Member(written[at], fields[at].random));
     }
     return members;
   }
@@ -1184,21 +1168,16 @@ class TypespecRecords {
               TypespecFields built =
                   plain(support::TypespecKind::kPackedStruct);
               built.is_signed = aggregate.is_signed;
-              built.members = MembersOf(
-                  DeclaredOf(hir_->types.Get(aggregate.type)
-                                 .Get<hir::PackedStructType>()
-                                 .fields),
-                  aggregate.members);
+              built.members = MembersOf(aggregate.members);
               return built;
             },
             [&](const hir::PackedUnionTypespec& aggregate) {
-              const auto& type =
-                  hir_->types.Get(aggregate.type).Get<hir::PackedUnionType>();
               TypespecFields built = plain(support::TypespecKind::kPackedUnion);
               built.is_signed = aggregate.is_signed;
-              built.members =
-                  MembersOf(DeclaredOf(type.fields), aggregate.members);
-              built.tagged = type.tagged;
+              built.members = MembersOf(aggregate.members);
+              built.tagged = hir_->types.Get(aggregate.type)
+                                 .Get<hir::PackedUnionType>()
+                                 .tagged;
               built.soft = aggregate.soft;
               return built;
             },
@@ -1224,16 +1203,14 @@ class TypespecRecords {
                 TypespecFields built =
                     plain(support::TypespecKind::kUnpackedStruct);
                 built.members = MembersOf(
-                    DeclaredOf(hir_->DefinitionOf(*structure).fields),
-                    aggregate.members);
+                    hir_->DefinitionOf(*structure).fields, aggregate.members);
                 return built;
               }
               const auto& definition =
                   hir_->DefinitionOf(type.Get<hir::UnpackedUnionType>());
               TypespecFields built =
                   plain(support::TypespecKind::kUnpackedUnion);
-              built.members =
-                  MembersOf(DeclaredOf(definition.fields), aggregate.members);
+              built.members = MembersOf(definition.fields, aggregate.members);
               built.tagged = definition.tagged;
               return built;
             },
@@ -1301,7 +1278,7 @@ auto DefinitionRecordConstant(
   const hir::UnitDefinition& definition = hir.definition;
   const TimeResolution& time = hir.root_scope.time_resolution;
   mir::LibraryRecordBuilder<DefinitionRecord> record(unit);
-  record.Set(&DefinitionRecord::name, Name(hir.source_name));
+  record.Set(&DefinitionRecord::name, Name(definition.name));
   record.Set(&DefinitionRecord::library, Name(definition.library));
   record.Set(&DefinitionRecord::cell, Name(definition.cell));
   record.Set(

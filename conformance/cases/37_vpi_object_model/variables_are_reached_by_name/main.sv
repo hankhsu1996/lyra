@@ -8,13 +8,24 @@
 // variable. A variable a generate block, a named block or a package declares
 // is named through them. A full name may begin with `$root` (LRM 23.6), and an
 // escaped identifier in one is written as the source writes it (LRM 5.6.1), so
-// one spelled like an element or like a package's variable is neither. A name
+// one spelled like an element or like a package's variable is neither, and the
+// full name such a variable or member answers, one of an escaped package or
+// block included, reaches it again. A name
 // is answered again once a handle to it was released, and already while the
 // design's variables are initialized, when every instance stands (LRM 3.12,
 // 10.5). A name whose index lies outside the dimension it selects in names
 // nothing (LRM 38.19), and so does a member no structure declares.
 package P;
   int counter = 7;
+endpackage
+
+package \\P ;
+  int counter = 8;
+endpackage
+
+package \odd.pkg ;
+  int plain;
+  int \odd.name ;
 endpackage
 
 module Top;
@@ -41,6 +52,28 @@ module Top;
   struct {
     int \odd.member ;
   } held = '{12};
+  struct packed {
+    logic [3:0] \odd.bits ;
+    logic rest;
+  } packed_held;
+  int \odd.row [0:1];
+  // A keyword is an identifier only while it is escaped (LRM 5.6.2).
+  int \begin ;
+  union {
+    int \odd.arm ;
+    int other;
+  } either;
+  union packed {
+    logic [3:0] \odd.bits ;
+    logic [3:0] rest;
+  } packed_either;
+
+  if (1) begin : \odd.block
+    int \odd.name ;
+  end
+  initial begin : \odd.named
+    static int \odd.name = 0;
+  end
 
   for (genvar i = 0; i < 2; i++) begin : g
     int in_block = i;

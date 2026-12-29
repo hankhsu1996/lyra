@@ -1596,10 +1596,7 @@ HIR_TEXT_FIELDS = {
     ("covergroup.hpp", "Cross", "name"): SPELLING,
     ("covergroup_ref.hpp", "CovergroupKey", "unit_name"): SPELLING,
     ("covergroup_ref.hpp", "CovergroupKey", "path"): SPELLING,
-    ("described_data_object.hpp", "DescribedConstant", "identifier"):
-        SPELLING,
-    ("described_data_object.hpp", "DescribedTypeParameter", "identifier"):
-        SPELLING,
+    ("described_data_object.hpp", "DescribedTypeParameter", "name"): SPELLING,
     ("described_data_object.hpp", "DescribedDefParam", "target"):
         FOUND_AT_RUN_TIME,
     ("described_data_object.hpp", "DescribedParamAssign", "parameter"):
@@ -1659,7 +1656,9 @@ HIR_TEXT_FIELDS = {
     ("type_definition.hpp", "EnumMember", "name"): SPELLING,
     ("type_definition.hpp", "UnpackedAggregateField", "name"): SPELLING,
     ("typespec.hpp", "ClassTypespec", "name"): SPELLING,
+    ("typespec.hpp", "TypedName", "name"): SPELLING,
     ("typespec.hpp", "TypedefTypespec", "name"): SPELLING,
+    ("unit_definition.hpp", "UnitDefinition", "name"): SPELLING,
     ("unit_definition.hpp", "UnitDefinition", "library"): SPELLING,
     ("unit_definition.hpp", "UnitDefinition", "cell"): SPELLING,
     ("unit_signature.hpp", "PortDecl", "name"): SPELLING,

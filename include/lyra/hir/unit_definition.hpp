@@ -69,11 +69,13 @@ using DefinitionForm = std::variant<
     ClassSpecialization, ToolText, DesignRoot>;
 
 // What the source states of the definition a unit is lowered from, which
-// every scope of the run that comes from it answers (LRM 37.10): the library
-// it was read from (LRM 33.3) and its name as a cell of it (LRM 33.2.1), which
-// together are what a `%l` written anywhere in it prints (LRM 33.7), and
-// what kind of definition it is. Its name is the unit's source name.
+// every scope of the run that comes from it answers (LRM 37.10): its name as a
+// hierarchical name writes it (LRM 23.6), `$unit` for a compilation unit's
+// scope (LRM 3.12.1); the library it was read from (LRM 33.3) and its name as
+// a cell of it (LRM 33.2.1), which together are what a `%l` written anywhere
+// in it prints (LRM 33.7); and what kind of definition it is.
 struct UnitDefinition {
+  std::string name;
   std::string library;
   std::string cell;
   DefinitionForm form;

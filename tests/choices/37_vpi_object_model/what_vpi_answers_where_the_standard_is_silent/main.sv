@@ -14,10 +14,15 @@
 //   configuration, the name of its design element as its cell, as `%l` prints
 //   it (LRM 33.7), and `work`, the library of what the command line names, as
 //   its library.
-// - A scope whose identifier is escaped answers its name as a hierarchical
+// - An object whose identifier is escaped answers its name as a hierarchical
 //   name writes it, the backslash and the space ending it included (LRM
-//   5.6.1, 23.6), a subroutine imported from C and a clocking block as much
-//   as an instance.
+//   5.6.1, 23.6): a subroutine imported from C and a clocking block as much
+//   as an instance, and a variable, a member, a parameter and a package as
+//   much as a scope; so does an instance its definition's name, which a
+//   hierarchical name may start with (LRM 23.8). A typedef and an
+//   enumeration's constant answer the bare identifier: no hierarchical name
+//   may reach a type (LRM 6.18), and the constant's is the text `name()`
+//   returns (LRM 6.19.5.6).
 // - A package is reached by its name alone, as no module shares it.
 // - The built-in package `std` is no object: its classes are Lyra's own
 //   definitions of what the front end declares.
@@ -32,7 +37,13 @@
 package P;
 endpackage
 
+package \pk+ ;
+endpackage
+
 module Leaf;
+endmodule
+
+module \Def+ ;
 endmodule
 
 module Outer;
@@ -47,6 +58,16 @@ module Top;
 
   parameter int OPEN = $;
   parameter UNTYPED_OPEN = $;
+  parameter int \P+ = 3;
+  parameter type \T+ = int;
+  int \v+ [0:1];
+  int \begin ;
+  struct {
+    int \m+ ;
+  } s;
+  typedef enum {\RED+ } \paint+ ;
+  \paint+ painted;
+  \Def+ odd ();
 
   Leaf one ();
   Outer outer ();

@@ -36,10 +36,10 @@ auto PathOf(const std::string& name) -> std::string {
 // A declaration as a dump declares it, a vector declared `[width-1:0]` where
 // `ranged`.
 auto Declared(
-    const char* identifier, DumpVarKind kind, std::uint32_t width, bool ranged)
+    const char* name, DumpVarKind kind, std::uint32_t width, bool ranged)
     -> DumpVarDeclaration {
   DumpVarDeclaration variable{
-      .identifier = identifier,
+      .name = name,
       .kind = kind,
       .width = width,
       .range = std::nullopt,

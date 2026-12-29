@@ -1,5 +1,8 @@
 #pragma once
 
+#include <string_view>
+
+#include <slang/ast/Scope.h>
 #include <slang/ast/SemanticFacts.h>
 #include <slang/ast/Symbol.h>
 
@@ -19,9 +22,9 @@ namespace lyra::lowering::ast_to_hir {
 // What the source states of the definition the unit at `home` is lowered
 // from: a design element's body, a package, a `$unit` scope, or a
 // specialization of a parameterized class lowered on its own, whose text lies
-// in the scope `text_scope`.
+// in the scope `text_scope`, and which the source names `source_name`.
 [[nodiscard]] auto UnitDefinitionOf(
-    const slang::ast::Symbol& home, const slang::ast::Symbol& text_scope)
-    -> hir::UnitDefinition;
+    const slang::ast::Symbol& home, const slang::ast::Scope& text_scope,
+    std::string_view source_name) -> hir::UnitDefinition;
 
 }  // namespace lyra::lowering::ast_to_hir

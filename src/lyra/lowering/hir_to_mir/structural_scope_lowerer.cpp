@@ -2700,16 +2700,15 @@ auto LowerGenerateAsStmt(
       declared.counting);
 }
 
-// What a data object's declaration states of it: the identifier it is declared
-// under, the net type it is declared with, none for a variable, whether it is
-// the name a `ref` port gives the variable connected to it (LRM 23.3.3.2,
-// 37.15), its type as the source declared it, and the block, task or function
-// it is written in, none for one written in the scope itself.
+// What a data object's declaration states of it: what a reader finds it as, the
+// net type it is declared with, none for a variable, whether it is the name a
+// `ref` port gives the variable connected to it (LRM 23.3.3.2, 37.15), and the
+// block, task or function it is written in, none for one written in the scope
+// itself.
 struct DeclaredDataObject {
-  std::string_view identifier;
+  hir::TypedName typed_name;
   std::optional<support::NetType> net_type;
   bool reference;
-  hir::TypespecId typespec;
   std::optional<hir::ProceduralScopeId> lexical_scope;
 };
 
@@ -2728,14 +2727,13 @@ auto DeclaredDescribed(
     const hir::StructuralDataObjectDecl& decl,
     std::optional<support::NetType> net_type, bool reference)
     -> DeclaredDataObject {
-  if (!decl.typespec.has_value()) {
+  if (!decl.typed_name.has_value()) {
     RefuseUndescribed();
   }
   return DeclaredDataObject{
-      .identifier = decl.name,
+      .typed_name = *decl.typed_name,
       .net_type = net_type,
       .reference = reference,
-      .typespec = *decl.typespec,
       .lexical_scope = decl.lexical_scope};
 }
 
@@ -2999,24 +2997,25 @@ void DescribeScope(
                                 .operations = DataObjectOperationsOf(
                                     owner, stored.type, cell.storage)}};
                   return mir::DescribedDataObject{
-                      .identifier = std::string{declared.identifier},
+                      .name = declared.typed_name.name,
                       .net_type = declared.net_type,
                       .parameter = object.parameter,
                       .constant = stored.constant,
                       .reference = declared.reference,
-                      .typespec = typespec_address(declared.typespec),
+                      .typespec =
+                          typespec_address(declared.typed_name.typespec),
                       .ports = stored.ports,
                       .enclosing = enclosing(declared.lexical_scope),
                       .value = value};
                 },
                 [&](const hir::DescribedConstant& fixed) {
                   return mir::DescribedDataObject{
-                      .identifier = fixed.identifier,
+                      .name = fixed.typed_name.name,
                       .net_type = std::nullopt,
                       .parameter = object.parameter,
                       .constant = false,
                       .reference = false,
-                      .typespec = typespec_address(fixed.typespec),
+                      .typespec = typespec_address(fixed.typed_name.typespec),
                       .ports = {},
                       .enclosing = enclosing(fixed.lexical_scope),
                       .value = fixed.value.has_value()
@@ -3029,7 +3028,7 @@ void DescribeScope(
        scope.described_type_parameters) {
     declarations.type_parameters.push_back(
         mir::DescribedTypeParameter{
-            .identifier = type.identifier,
+            .name = type.name,
             .enclosing = enclosing(type.lexical_scope),
             .typespec = type.typespec.transform(typespec_address),
             .default_typespec =

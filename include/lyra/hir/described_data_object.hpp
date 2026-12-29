@@ -24,14 +24,12 @@ struct UnboundedValue {
 using SettledValue = std::variant<ConstantValue, UnboundedValue>;
 
 // A parameter whose value elaboration fixed for every object built from the
-// scope's body (LRM 37.28 detail 1), so nothing of an object holds it: the
-// identifier it is declared under, its type as the source declared it, the
-// block, task or function it is written in, none for one written in the scope
-// itself, and what it holds, none for one of a type no constant is yet formed
-// of.
+// scope's body (LRM 37.28 detail 1), so nothing of an object holds it: what
+// a reader finds it as, the block, task or function it is written in, none for
+// one written in the scope itself, and what it holds, none for one of a type no
+// constant is yet formed of.
 struct DescribedConstant {
-  std::string identifier;
-  TypespecId typespec;
+  TypedName typed_name;
   std::optional<ProceduralScopeId> lexical_scope;
   std::optional<SettledValue> value;
 
@@ -66,14 +64,15 @@ struct DescribedDataObject {
   auto operator==(const DescribedDataObject&) const -> bool = default;
 };
 
-// A type parameter a scope declares (LRM 6.20.3, 37.28): the identifier it is
-// declared under, the block, task or function it is written in, none for one
-// written in the scope itself, the type it settled to as the source wrote that
-// type, typedef aliases kept (detail 2), none for a covergroup's, which no
-// typespec describes, the type its declaration defaults to, none where it
-// states none (detail 3), and whether it is local.
+// A type parameter a scope declares (LRM 6.20.3, 37.28): the name it is
+// declared under as a hierarchical name writes it (LRM 23.6), the block, task
+// or function it is written in, none for one written in the scope itself, the
+// type it settled to as the source wrote that type, typedef aliases kept
+// (detail 2), none for a covergroup's, which no typespec describes, the type
+// its declaration defaults to, none where it states none (detail 3), and
+// whether it is local.
 struct DescribedTypeParameter {
-  std::string identifier;
+  std::string name;
   std::optional<ProceduralScopeId> lexical_scope;
   std::optional<TypespecId> typespec;
   std::optional<TypespecId> default_typespec;

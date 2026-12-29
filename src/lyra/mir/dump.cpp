@@ -1137,7 +1137,7 @@ class MirDumper {
     for (const DescribedDataObject& object : declarations.data_objects) {
       if (!data_objects.empty()) data_objects += ", ";
       data_objects += std::format(
-          "{} {} typespec={}", object.identifier,
+          "{} {} typespec={}", object.name,
           object.net_type.has_value()
               ? support::NetTypeKeyword(*object.net_type)
               : "variable",
@@ -1192,7 +1192,7 @@ class MirDumper {
     std::string type_parameters;
     for (const DescribedTypeParameter& type : declarations.type_parameters) {
       if (!type_parameters.empty()) type_parameters += ", ";
-      type_parameters += type.identifier;
+      type_parameters += type.name;
       if (type.typespec.has_value()) {
         type_parameters += std::format(
             " typespec={}", FormatReferenceTarget(type.typespec->to));

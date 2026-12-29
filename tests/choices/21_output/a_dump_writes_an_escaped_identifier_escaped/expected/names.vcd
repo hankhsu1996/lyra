@@ -1,0 +1,25 @@
+$timescale 1ns $end
+$scope package \pk+ $end
+$var reg 1 P held $end
+$upscope $end
+$scope module Top $end
+$scope module leaf $end
+$var wire 1 I \in+ $end
+$var reg 1 B \row[2] $end
+$var reg 4 R row [3:0] $end
+$scope begin \block+ $end
+$var reg 2 K \begin [1:0] $end
+$upscope $end
+$upscope $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpvars
+0P
+0I
+1B
+b0000 R
+b10 K
+$end
+#1
+1I

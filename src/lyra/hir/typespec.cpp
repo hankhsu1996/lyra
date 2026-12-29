@@ -11,9 +11,10 @@ namespace lyra::hir {
 
 namespace {
 
-void HashMembers(std::size_t& seed, const std::vector<TypespecId>& members) {
-  for (const TypespecId member : members) {
-    base::HashField(seed, member);
+void HashMembers(std::size_t& seed, const std::vector<TypedName>& members) {
+  for (const TypedName& member : members) {
+    base::HashField(seed, member.name);
+    base::HashField(seed, member.typespec);
   }
 }
 

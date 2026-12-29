@@ -216,9 +216,9 @@ UnitLowerer::UnitLowerer(
       environment_(std::move(environment)),
       unit_{std::move(names.unit), {}},
       lowering_(std::move(names.lowering)) {
-  unit_.definition = UnitDefinitionOf(home, scope_->asSymbol());
-  unit_.force_targets = facts_.ForceTargets();
   unit_.source_name = SourceNameOf(home);
+  unit_.definition = UnitDefinitionOf(home, *scope_, unit_.source_name);
+  unit_.force_targets = facts_.ForceTargets();
   unit_.fixed_name = FixedNameOf(*scope_);
   signature_.unit_name = unit_.name;
 }
