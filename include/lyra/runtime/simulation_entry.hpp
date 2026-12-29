@@ -14,7 +14,7 @@ namespace lyra::runtime {
 // structural identity it carries. Both are the host's to supply, so an emitted
 // program names the entry alone and never composes a runtime value of it.
 // Services are reached from the constructed root (and every child it builds)
-// through the thread-local `current_runtime()` the owning Runtime has already
+// through the thread-local `CurrentRuntime()` the owning Runtime has already
 // published on this thread, so nothing about the runtime crosses here.
 using RootFactory = std::function<OwnedObject<Scope>(Scope*, HierarchySegment)>;
 

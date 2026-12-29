@@ -152,7 +152,7 @@ class CaptureSerializer final : public ValueSerializer {
  private:
   void Event(const value::ObjectRef& event) {
     referent_ = event;
-    switch (EventTriggered(event, current_runtime(), nullptr).Truth()) {
+    switch (EventTriggered(event, CurrentRuntime(), nullptr).Truth()) {
       case value::Truthiness::kKnownNonzero:
         into_->Triggered(code_);
         return;
@@ -1016,7 +1016,7 @@ void ValueDump::Begin(SimTime now) {
 
 void ValueDump::Changed(DumpWatch& watch) {
   changed_.push_back(&watch);
-  RuntimeEffects& runtime = current_runtime();
+  RuntimeEffects& runtime = CurrentRuntime();
   const SimTime now = runtime.Now();
   if (step_submitted_for_ == now) {
     return;

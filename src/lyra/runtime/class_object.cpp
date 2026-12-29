@@ -18,7 +18,7 @@
 namespace lyra::runtime {
 
 ClassObject::ClassObject()
-    : generator_(current_runtime().Running().ObjectGenerator()) {
+    : generator_(CurrentRuntime().Running().ObjectGenerator()) {
 }
 
 ClassObject::ClassObject(

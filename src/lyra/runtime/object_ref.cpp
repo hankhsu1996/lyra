@@ -138,7 +138,7 @@ auto GcObject::Watched() const -> bool {
 
 void GcObject::PublishToWatchers() {
   if (watchers_->properties.HasEnrolled()) {
-    current_runtime().WakeParkedOn(
+    CurrentRuntime().WakeParkedOn(
         watchers_->properties, PartPath{}, Change::Whole());
   }
 }
@@ -159,7 +159,7 @@ void GcObject::BeforeWrite() {
   if (!Samples()) {
     return;
   }
-  const SimTime now = current_runtime().Now();
+  const SimTime now = CurrentRuntime().Now();
   for (const auto& property : *watchers_->sampled) {
     property->BeforeModify(PartPath{}, now);
   }
@@ -178,7 +178,7 @@ void GcObject::KeepSampled(const void* property, const value::ValueType& type) {
     return;
   }
   kept.push_back(
-      PreponedSnapshot::Make(type, property, current_runtime().Now()));
+      PreponedSnapshot::Make(type, property, CurrentRuntime().Now()));
 }
 
 auto GcObject::Preponed(const void* storage, SimTime now) const -> const void* {

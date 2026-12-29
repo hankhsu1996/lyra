@@ -2568,7 +2568,7 @@ def run_self_tests() -> bool:
         "A015 free function is not a type")
     ok &= expect(
         not RUNTIME_TYPE_LITERAL_PATTERN.search(
-            '"lyra::runtime::current_runtime()"'),
+            '"lyra::runtime::CurrentRuntime()"'),
         "A015 free function false-pos")
     ok &= expect(
         not RUNTIME_TYPE_LITERAL_PATTERN.search(

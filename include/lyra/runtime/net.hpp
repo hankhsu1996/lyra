@@ -460,7 +460,7 @@ class NetShowing {
   // name of the one simulated net it is part of. No driver has given yet, so
   // both show what the one net type they state contributes.
   void ShowAnotherName(const ErasedReference& other) {
-    current_runtime().Bound().Bind(shown_, other);
+    CurrentRuntime().Bound().Bind(shown_, other);
   }
 
   // The net's own value takes the value lying at `bytes`, of the net's type,
@@ -1040,7 +1040,7 @@ template <value::LyraValue T>
 template <class Source>
 void VariableRef<T>::DriveFrom(Source* source, base::SourceLocation at) {
   const base::SourceLocationScope bound(at);
-  current_runtime().Bound().DriveFrom(
+  CurrentRuntime().Bound().DriveFrom(
       erased_, CarriedObjectOf(source), kOwnValue<T>);
 }
 
@@ -1358,7 +1358,7 @@ class PositionalNet : public ConnectableNet {
       std::int64_t level, std::int64_t first, std::int64_t count,
       base::SourceLocation at) -> std::int64_t {
     const base::SourceLocationScope bound(at);
-    current_runtime().Carried().Unshare(Member());
+    CurrentRuntime().Carried().Unshare(Member());
     return std::int64_t{this->Name().BeginTakeover(
         TakeoverLevelOf(level), PositionsNamed(first, count))};
   }
@@ -1374,7 +1374,7 @@ class PositionalNet : public ConnectableNet {
         !name->EndTakeover(TakeoverLevelOf(level), released)) {
       return;
     }
-    name->Reresolve(current_runtime(), released);
+    name->Reresolve(CurrentRuntime(), released);
   }
 
   // Fixes, once, what the net's declared net type states, one entry per
@@ -1439,7 +1439,7 @@ class PositionalNet : public ConnectableNet {
       base::SourceLocation at) {
     const ContributionId contribution =
         AttachDriverOfWhole(strength0, strength1, at).contribution;
-    current_runtime().Carried().Add(
+    CurrentRuntime().Carried().Add(
         driven_, showing_.Member(),
         [this, contribution](RuntimeEffects& runtime, const void* bytes) {
           GiveWhole(runtime, contribution.value, bytes);
@@ -1463,7 +1463,7 @@ class PositionalNet : public ConnectableNet {
     if (!spans.has_value()) {
       return false;
     }
-    name.Reresolve(current_runtime(), *spans);
+    name.Reresolve(CurrentRuntime(), *spans);
     return true;
   }
 
@@ -1531,7 +1531,7 @@ class PositionalNet : public ConnectableNet {
       net_->Give(contribution.value, given, skip);
     }
     void GiveWhole(ContributionId contribution, const void* bytes) override {
-      net_->GiveWhole(current_runtime(), contribution.value, bytes);
+      net_->GiveWhole(CurrentRuntime(), contribution.value, bytes);
     }
     void GiveThreeState(
         ContributionId contribution, const value::ConstIntegralView& given,
@@ -1613,7 +1613,7 @@ class PositionalNet : public ConnectableNet {
   static void ArmOwnSampling(Observable& net) {
     auto& self = static_cast<Self&>(static_cast<PositionalNet&>(net));
     const value::ValueType& type = self.held_.Type();
-    if (current_runtime().Now() != 0) {
+    if (CurrentRuntime().Now() != 0) {
       self.Observable::ArmSampling(type, self.held_.Bytes());
       return;
     }
@@ -1715,14 +1715,14 @@ class PositionalNet : public ConnectableNet {
       std::uint32_t skip) {
     if (NetName* const name = this->MadeName(); name != nullptr) {
       value::Extract(name->PositionsOf(index).MutableView(), given, skip);
-      name->Gave(current_runtime(), index);
+      name->Gave(CurrentRuntime(), index);
       return;
     }
     UntoldChange untold;
     LayPositions(
         given, -std::int64_t{skip}, {.lsb = 0, .width = this->Count()}, untold);
     if (untold.change.has_value()) {
-      current_runtime().WakeParkedOn(*this, PartPath{}, *untold.change);
+      CurrentRuntime().WakeParkedOn(*this, PartPath{}, *untold.change);
     }
   }
 
@@ -2072,7 +2072,7 @@ class UnresolvedNet : public Observable {
       base::SourceLocation at, TakePositionsOf<T> take_positions = {})
       -> std::int64_t {
     const base::SourceLocationScope bound(at);
-    current_runtime().Carried().Unshare(Member());
+    CurrentRuntime().Carried().Unshare(Member());
     StartKeepingContribution();
     if (takeovers_ == nullptr) {
       takeovers_ = std::make_unique<Takeovers<T>>(take_positions);
@@ -2091,7 +2091,7 @@ class UnresolvedNet : public Observable {
             TakeoverLevelOf(level), TakeoverGenerationOf(generation), value)) {
       return false;
     }
-    Reresolve(current_runtime());
+    Reresolve(CurrentRuntime());
     return true;
   }
   auto DriveTakeoverBytes(
@@ -2110,7 +2110,7 @@ class UnresolvedNet : public Observable {
             TakeoverLevelOf(level), PositionsNamed(first, count))) {
       return;
     }
-    Reresolve(current_runtime());
+    Reresolve(CurrentRuntime());
   }
 
   // Attaches the net's one driver and answers it, which its source keeps. Its
@@ -2126,7 +2126,7 @@ class UnresolvedNet : public Observable {
   void DriveFrom(Source* source, base::SourceLocation at) {
     const base::SourceLocationScope bound(at);
     AttachOneDriver();
-    current_runtime().Carried().Add(
+    CurrentRuntime().Carried().Add(
         connected_part_, showing_.Member(),
         [this](RuntimeEffects& runtime, const void* bytes) {
           GiveWhole(runtime, bytes);
@@ -2169,7 +2169,7 @@ class UnresolvedNet : public Observable {
       NetHasNoResolution();
     }
     driven_.emplace(nondriving_);
-    driven_from_program_ = current_runtime().ResolvingProgramScope();
+    driven_from_program_ = CurrentRuntime().ResolvingProgramScope();
   }
 
   // The one driver gives the whole of the value lying at `bytes`, of the net's
@@ -2315,7 +2315,7 @@ class UnresolvedNet : public Observable {
       .tell =
           [](void* net, const PartPath& part, const Change& change, bool) {
             static_cast<UnresolvedNet*>(net)->DriverWrote(
-                current_runtime(), part, change);
+                CurrentRuntime(), part, change);
           },
       .watched_inside =
           [](void* net, const PartPath& part) {
@@ -2343,7 +2343,7 @@ class UnresolvedNet : public Observable {
     auto& self = static_cast<UnresolvedNet&>(net);
     self.StartKeepingContribution();
     const value::ValueType& type = self.held_.Type();
-    if (current_runtime().Now() != 0) {
+    if (CurrentRuntime().Now() != 0) {
       self.Observable::ArmSampling(type, self.held_.Bytes());
       return;
     }
@@ -2587,14 +2587,14 @@ class UnresolvedNetDriver {
   // through a handle reaches whatever that handle addresses, and what this one
   // addresses is a driver's value.
   void Set(const T& value) const {
-    Driven().SetDriver(current_runtime(), value);
+    Driven().SetDriver(CurrentRuntime(), value);
   }
 
   // The same of a value handed as its bytes, laid out as the driver's value is.
   void SetBytes(const void* bytes) const
     requires value::TakesBytesInPlace<T>
   {
-    Driven().SetDriverBytes(current_runtime(), bytes);
+    Driven().SetDriverBytes(CurrentRuntime(), bytes);
   }
 
   // This driver's own value as it currently stands, of a type the net holds as

@@ -647,7 +647,7 @@ auto CalledProcess::Process() -> RuntimeProcess* {
         RuntimeProcess::Create(*this, generator_);
     made_ = made.get();
     state_.generator.DrawFrom(made_->Generator());
-    AsRuntime(current_runtime()).AdoptProcess(std::move(made));
+    AsRuntime(CurrentRuntime()).AdoptProcess(std::move(made));
   }
   return made_;
 }

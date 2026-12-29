@@ -198,7 +198,7 @@ auto ConnectableNet::Declare(
     value::NetResolution fold, NetCharge charge, std::uint32_t count)
     -> NetPositions {
   count_ = count;
-  current_runtime().RegisterNet(*this);
+  CurrentRuntime().RegisterNet(*this);
   // A net type contributing at high impedance takes no part in a resolution
   // (LRM 28.12.1), and one that retains no charge holds nothing its drivers
   // decided (LRM 6.6.4), so a net of such a type leaves its one driver's value
@@ -236,7 +236,7 @@ auto ConnectableNet::AttachDriverOfPositions(
     std::int64_t reached_first, std::int64_t reached_count,
     base::SourceLocation at) -> AttachedPositionsDriver {
   const base::SourceLocationScope bound(at);
-  driven_from_program_ |= current_runtime().ResolvingProgramScope();
+  driven_from_program_ |= CurrentRuntime().ResolvingProgramScope();
   const PositionRun driven = DrivenRun(reached_first, reached_count);
   const support::DriveStrength strength = DriveStrengthOf(strength0, strength1);
   if (KeepsNoName(driven, strength)) {
@@ -271,7 +271,7 @@ auto ConnectableNet::AttachThreeStateDriverOfPositions(
     std::int64_t reached_first, std::int64_t reached_count,
     base::SourceLocation at) -> AttachedPositionsDriver {
   const base::SourceLocationScope bound(at);
-  driven_from_program_ |= current_runtime().ResolvingProgramScope();
+  driven_from_program_ |= CurrentRuntime().ResolvingProgramScope();
   const PositionRun driven = DrivenRun(reached_first, reached_count);
   return Issued(
       Name().Attach(

@@ -715,7 +715,7 @@ void MemberDriveFrom(
     const OwnValueAccess& access, void* member, Source* source,
     base::SourceLocation at) {
   const base::SourceLocationScope bound(at);
-  current_runtime().Bound().DriveFrom(
+  CurrentRuntime().Bound().DriveFrom(
       *static_cast<ErasedReference*>(member), CarriedObjectOf(source), access);
 }
 
@@ -1644,9 +1644,9 @@ using lyra::runtime::Compared;
 using lyra::runtime::ContinuousAwaiter;
 using lyra::runtime::ControlEffect;
 using lyra::runtime::Coroutine;
-using lyra::runtime::current_runtime;
 using lyra::runtime::CurrentExportScope;
 using lyra::runtime::CurrentForeignThread;
+using lyra::runtime::CurrentRuntime;
 using lyra::runtime::DeferredEffects;
 using lyra::runtime::Delay;
 using lyra::runtime::DelayAwaiter;
@@ -1848,7 +1848,7 @@ using lyra::value::UnmanagedRef;
 extern "C" {
 
 auto lyra_rt_current_runtime() noexcept -> void* {
-  return &lyra::runtime::current_runtime();
+  return &lyra::runtime::CurrentRuntime();
 }
 
 auto lyra_rt_files(void* runtime) -> void* {
@@ -4577,21 +4577,21 @@ auto lyra_rt_leased_reference(const void* leased, void* out) -> void* {
 }
 
 void lyra_rt_bind_own_value(void* member, const void* own) {
-  lyra::runtime::current_runtime().Bound().Own(
+  lyra::runtime::CurrentRuntime().Bound().Own(
       *static_cast<ErasedReference*>(member), ErasedAt(own));
 }
 
 void lyra_rt_unshare(const void* reference) {
-  lyra::runtime::current_runtime().Carried().Unshare(ErasedAt(reference));
+  lyra::runtime::CurrentRuntime().Carried().Unshare(ErasedAt(reference));
 }
 
 auto lyra_rt_pin(const void* reference, void* out) -> void* {
   return BuildReference(
-      out, lyra::runtime::current_runtime().Carried().Pin(ErasedAt(reference)));
+      out, lyra::runtime::CurrentRuntime().Carried().Pin(ErasedAt(reference)));
 }
 
 void lyra_rt_bind_alias(void* alias, const void* bound) {
-  lyra::runtime::current_runtime().Bound().Alias(
+  lyra::runtime::CurrentRuntime().Bound().Alias(
       *static_cast<ErasedReference*>(alias), ErasedAt(bound));
 }
 

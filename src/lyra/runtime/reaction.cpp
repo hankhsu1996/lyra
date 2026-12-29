@@ -44,7 +44,7 @@ namespace {
 void WaitsAt(
     void* reaction, ReactionWait construct, WritesTold told,
     std::span<const Trigger> triggers) {
-  Runtime& runtime = AsRuntime(current_runtime());
+  Runtime& runtime = AsRuntime(CurrentRuntime());
   Reaction& waiting = *static_cast<Reaction*>(reaction);
   const std::span<WaitMembership> watched =
       runtime.ReactionMemberships(triggers.size());
@@ -510,7 +510,7 @@ auto Reaction::Generator() -> DrawRng& {
 auto Reaction::Evaluation() const -> ReactionEvaluation* {
   switch (disposition_) {
     case Disposition::kExecuting:
-      return AsRuntime(current_runtime()).EvaluationOf(*this);
+      return AsRuntime(CurrentRuntime()).EvaluationOf(*this);
     case Disposition::kBlocked:
     case Disposition::kRunnable:
     case Disposition::kSuspendedBlocked:
@@ -536,7 +536,7 @@ auto Reaction::MakeProcess() -> std::shared_ptr<RuntimeProcess> {
         "before it ends -- please report this as a bug");
   }
   // What holds its process may stop it or ask how it stands at any time.
-  Runtime& runtime = AsRuntime(current_runtime());
+  Runtime& runtime = AsRuntime(CurrentRuntime());
   runtime.Clocked().Release(runtime, *this);
   // The process takes over the generator, drawn from or not.
   std::shared_ptr<RuntimeProcess> made =
@@ -561,7 +561,7 @@ auto Reaction::Process() -> RuntimeProcess* {
         "process -- please report this as a bug");
   }
   if (ProcessIfMade() == nullptr) {
-    AsRuntime(current_runtime()).AdoptProcess(MakeProcess());
+    AsRuntime(CurrentRuntime()).AdoptProcess(MakeProcess());
   }
   return ProcessIfMade();
 }

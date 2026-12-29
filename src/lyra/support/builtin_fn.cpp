@@ -1445,7 +1445,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
     case BuiltinFn::kCurrentRuntime:
       return {
           .name = "current_runtime",
-          .declaration = RuntimeFunction("current_runtime"),
+          .declaration = RuntimeFunction("CurrentRuntime"),
           .takes_the_location = false,
           .can_unwind = false};
     case BuiltinFn::kNbaEffects:

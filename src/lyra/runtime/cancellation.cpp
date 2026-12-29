@@ -167,7 +167,7 @@ namespace {
 
 CancellableCall::CancellableCall(
     CancellableBody* body, CancellationTarget** at) {
-  Runner* const running = current_runtime().RunningExecution();
+  Runner* const running = CurrentRuntime().RunningExecution();
   if (running == nullptr) [[unlikely]] {
     CalledWithNothingRunning();
   }
@@ -181,7 +181,7 @@ CancellableCall::~CancellableCall() {
   // nothing of the design executing: the frame of an execution still suspended
   // when the run ends is released where it stands. What the execution was in is
   // gone by then, with nothing left to consult it.
-  if (RunningState* const running = current_runtime().TryRunning();
+  if (RunningState* const running = CurrentRuntime().TryRunning();
       running != nullptr && running->innermost == this) {
     running->innermost = caller;
   }
@@ -363,7 +363,7 @@ auto ReceiveDeparture() -> ControlEffect {
   } catch (const ControlEffect& effect) {
     return effect;
   } catch (const std::exception&) {
-    SettleRaised(current_runtime(), std::current_exception());
+    SettleRaised(CurrentRuntime(), std::current_exception());
     return ControlEffect{.landing = nullptr};
   }
 }

@@ -51,7 +51,7 @@ void CarryPreponed(const ErasedReference& from, const ErasedReference& into) {
     return;
   }
   into.ArmSampling();
-  into.ReportsTo()->AnswerPreponed(from.Preponed(), current_runtime().Now());
+  into.ReportsTo()->AnswerPreponed(from.Preponed(), CurrentRuntime().Now());
 }
 
 }  // namespace
@@ -155,8 +155,8 @@ void Fanout::Unshare(ConnectedName& name) {
     // nobody is told of a change nobody could see.
     const ErasedReference& own = name.object->Own();
     CarryPreponed(left, own);
-    name.driver(current_runtime(), left.storage);
-    current_runtime().Bound().MoveTo({left.member}, left, own);
+    name.driver(CurrentRuntime(), left.storage);
+    CurrentRuntime().Bound().MoveTo({left.member}, left, own);
     Fanout& given_by = *name.source->fanout;
     given_by.unshared_.push_back(&name);
     given_by.SettleWhatIsWritten();
@@ -213,7 +213,7 @@ void Fanout::MoveSharers(
       }
     }
   }
-  current_runtime().Bound().MoveTo(std::move(sharers), left, to);
+  CurrentRuntime().Bound().MoveTo(std::move(sharers), left, to);
 }
 
 auto Fanout::MayShareAgain(ConnectedName& name, SimTime now) const -> bool {
@@ -262,7 +262,7 @@ void Fanout::Share(ConnectedName& target) {
     return;
   }
   CarryPreponed(own, shared);
-  current_runtime().Bound().MoveTo({target.reference->member}, own, shared);
+  CurrentRuntime().Bound().MoveTo({target.reference->member}, own, shared);
   target.unshared = false;
 }
 

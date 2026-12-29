@@ -432,7 +432,7 @@ void Observable::WakeReachedAlone() {
 // first, each ahead of what the queue holds, and what is left once it meets a
 // reaction is reactions, pushed onto the queue's back one after another.
 void Observable::PlaceEach(IntrusiveHList<WaitMembership>& enrolled) {
-  RuntimeEffects& effects = current_runtime();
+  RuntimeEffects& effects = CurrentRuntime();
   WaitMembership* const first_reaction =
       enrolled.ForEachWhile([&](WaitMembership& membership) {
         auto* const update = membership.observer.GetIf<Fanout>();
@@ -871,7 +871,7 @@ auto Observable::StopShowingPreponed() -> PreponedSnapshot* {
 }
 
 auto Observable::KeepOriginals(const PartPath& at, CopyOriginal copy) -> bool {
-  RuntimeEffects& effects = current_runtime();
+  RuntimeEffects& effects = CurrentRuntime();
   if (PreponedSnapshot* const preponed = StopShowingPreponed()) {
     preponed->BeforeModify(at, effects.Now());
   }
@@ -886,7 +886,7 @@ auto Observable::KeepOriginals(const PartPath& at, CopyOriginal copy) -> bool {
 }
 
 void Observable::KeepPreponed(const PartPath& at) {
-  StopShowingPreponed()->BeforeModify(at, current_runtime().Now());
+  StopShowingPreponed()->BeforeModify(at, CurrentRuntime().Now());
 }
 
 auto Observable::BeforeModifyBits(
@@ -895,7 +895,7 @@ auto Observable::BeforeModifyBits(
   if (!KeepsOriginals()) {
     return false;
   }
-  RuntimeEffects& effects = current_runtime();
+  RuntimeEffects& effects = CurrentRuntime();
   if (PreponedSnapshot* const preponed = StopShowingPreponed()) {
     preponed->BeforeModifyBits(at, bits, effects.Now());
   }
@@ -927,7 +927,7 @@ void Observable::ArmSampling(
   }
   const value::KeptCopy shown(type, live);
   show_default();
-  record.preponed = PreponedSnapshot::Make(type, live, current_runtime().Now());
+  record.preponed = PreponedSnapshot::Make(type, live, CurrentRuntime().Now());
   type.Assign(live, shown.Bytes());
 }
 
@@ -947,7 +947,7 @@ namespace {
   // value is what its declaration assigns (LRM 16.5.1), which the cell holds
   // once that declaration has run, as any other read during initialization
   // finds it (LRM 10.5).
-  if (!current_runtime().RegionsHaveBegun()) {
+  if (!CurrentRuntime().RegionsHaveBegun()) {
     return live;
   }
   throw InternalError(
@@ -965,7 +965,7 @@ auto Observable::Preponed(const void* live) -> const void* {
     return PreponedBeforeArming(live);
   }
   const PreponedSnapshot& kept = *observers_.Record().preponed;
-  const SimTime now = current_runtime().Now();
+  const SimTime now = CurrentRuntime().Now();
   observers_.SetShowsPreponed(!kept.AnswersFor(now));
   return kept.Preponed(live, now);
 }

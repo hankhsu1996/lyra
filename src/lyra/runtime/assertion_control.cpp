@@ -137,11 +137,11 @@ void AssertionControl::Apply(support::AssertionControlType control) {
 }
 
 void AssertionControl::SubmitObserved(Coroutine<void> body) const {
-  current_runtime().SubmitDeferredObserved(std::move(body), *this);
+  CurrentRuntime().SubmitDeferredObserved(std::move(body), *this);
 }
 
 void AssertionControl::SubmitFinal(Coroutine<void> body) const {
-  current_runtime().SubmitDeferredFinal(std::move(body), *this);
+  CurrentRuntime().SubmitDeferredFinal(std::move(body), *this);
 }
 
 void AssertionControl::RecordCoverage(bool succeeded) {
@@ -173,13 +173,13 @@ auto AssertionControl::KeptIn() const -> DeferredEffects* {
   switch (type_) {
     case support::AssertionType::kConcurrent:
     case support::AssertionType::kObservedDeferredImmediate:
-      return current_runtime().ObservedEffects();
+      return CurrentRuntime().ObservedEffects();
     case support::AssertionType::kFinalDeferredImmediate:
-      return current_runtime().PostponedEffects();
+      return CurrentRuntime().PostponedEffects();
     case support::AssertionType::kUnique:
     case support::AssertionType::kUnique0:
     case support::AssertionType::kPriority:
-      return current_runtime().ViolationReportEffects();
+      return CurrentRuntime().ViolationReportEffects();
     case support::AssertionType::kSimpleImmediate:
     case support::AssertionType::kExpect:
       break;
@@ -204,18 +204,18 @@ void AssertionControl::Commit(void* made) const {
   }
   switch (type_) {
     case support::AssertionType::kConcurrent:
-      current_runtime().KeepPendingInstance(made, kept_in, *this);
+      CurrentRuntime().KeepPendingInstance(made, kept_in, *this);
       return;
     case support::AssertionType::kObservedDeferredImmediate:
-      current_runtime().KeepDeferredObserved(made, kept_in, *this);
+      CurrentRuntime().KeepDeferredObserved(made, kept_in, *this);
       return;
     case support::AssertionType::kFinalDeferredImmediate:
-      current_runtime().KeepDeferredFinal(made, kept_in, *this);
+      CurrentRuntime().KeepDeferredFinal(made, kept_in, *this);
       return;
     case support::AssertionType::kUnique:
     case support::AssertionType::kUnique0:
     case support::AssertionType::kPriority:
-      current_runtime().KeepViolationReport(made, kept_in, *this);
+      CurrentRuntime().KeepViolationReport(made, kept_in, *this);
       return;
     case support::AssertionType::kSimpleImmediate:
     case support::AssertionType::kExpect:

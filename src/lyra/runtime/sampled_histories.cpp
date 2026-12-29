@@ -73,7 +73,7 @@ void SampledHistories::Keep(
 // A tick is a time step its event occurs in (LRM 16.5), so an event occurring
 // twice in one records it over.
 void SampledHistories::Push() {
-  const SimTime now = current_runtime().Now();
+  const SimTime now = CurrentRuntime().Now();
   if (settled_in_ != now) {
     newest_ = (newest_ + 1) % (static_cast<std::size_t>(depth_) + 1);
     settled_in_ = now;
@@ -121,7 +121,7 @@ auto SampledHistories::EntryOf(const Kept& kept, std::int64_t back) const
   }
   const auto reached = static_cast<std::size_t>(back);
   const std::size_t offset =
-      settled_in_ == current_runtime().Now() ? reached : reached - 1;
+      settled_in_ == CurrentRuntime().Now() ? reached : reached - 1;
   const std::size_t size = kept.entries.size();
   return kept.entries[(newest_ + size - offset) % size];
 }

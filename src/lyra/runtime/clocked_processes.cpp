@@ -151,7 +151,7 @@ void MarkThoseSharingATarget(
 }  // namespace
 
 void ClockedProcess::RunLate() {
-  waits_with->RunLate(AsRuntime(current_runtime()), *this);
+  waits_with->RunLate(AsRuntime(CurrentRuntime()), *this);
 }
 
 // Those told leave the list first, so a place acted on over and over tells
@@ -261,7 +261,7 @@ auto ClockedEdge::RunQueued(RuntimeEffects& effects) -> bool {
 auto ClockedEdge::LeaveMarker(RuntimeEffects& effects) -> std::uint64_t {
   held_.emplace_back(*storage_);
   effects.EffectsAt(effects.Now(), kActiveRegionSet.nba).Emplace([this] {
-    ReachMarker(AsRuntime(current_runtime()));
+    ReachMarker(AsRuntime(CurrentRuntime()));
   });
   return first_held_ + held_.size() - 1;
 }

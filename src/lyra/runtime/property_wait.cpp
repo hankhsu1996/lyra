@@ -127,7 +127,7 @@ void PropertyEvaluationAwaiter::StepInThisSlot() {
 }
 
 void PropertyEvaluationAwaiter::StepAtNextSlot() {
-  Runtime& run = AsRuntime(current_runtime());
+  Runtime& run = AsRuntime(CurrentRuntime());
   if (next_slot_pending_ ||
       !run.CanSchedule(run.Now() + 1, support::Region::kPreActive)) {
     return;

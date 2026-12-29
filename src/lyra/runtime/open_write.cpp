@@ -101,13 +101,13 @@ void OpenWrite::KeepWhereItLands(CopyOriginal copy) {
     Announce(PartPath{}, copy);
   }
   if (Tells() && consulting_->original == nullptr) {
-    consulting_->original = copy(current_runtime().StorageForEffects());
+    consulting_->original = copy(CurrentRuntime().StorageForEffects());
   }
 }
 
 void OpenWrite::KeepWhereWatchedInside(CopyOriginal copy) {
   if (WatchedInside()) {
-    consulting_->original = copy(current_runtime().StorageForEffects());
+    consulting_->original = copy(CurrentRuntime().StorageForEffects());
   }
 }
 

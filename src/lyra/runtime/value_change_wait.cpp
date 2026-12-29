@@ -39,12 +39,12 @@ void BeginStandingWait(
 
 void BeginPerIntervalWait(
     std::span<const WaitMembership> watched, bool reached, Stopping& stopping) {
-  current_runtime().EndInterval();
+  CurrentRuntime().EndInterval();
   BeginStandingWait(watched, reached, stopping);
 }
 
 void SuspendPerIntervalWait() {
-  current_runtime().EndInterval();
+  CurrentRuntime().EndInterval();
 }
 
 void BeginContinuousWait(
@@ -225,21 +225,21 @@ auto WaitUntil(std::span<const Trigger> triggers) -> StandingConditionAwaiter {
 // in the dialect the wait states.
 auto WaitPerChangeOnImplicitList(const AccessReport* report)
     -> StandingAwaiter {
-  current_runtime().RunningThread().SetCombinationalUpdates(
+  CurrentRuntime().RunningThread().SetCombinationalUpdates(
       support::CombinationalUpdates::kPerChange);
   return StandingAwaiter{report->ImplicitList()};
 }
 
 auto WaitPerIntervalOnImplicitList(const AccessReport* report)
     -> PerIntervalAwaiter {
-  current_runtime().RunningThread().SetCombinationalUpdates(
+  CurrentRuntime().RunningThread().SetCombinationalUpdates(
       support::CombinationalUpdates::kPerInterval);
   return PerIntervalAwaiter{report->ImplicitList()};
 }
 
 auto WaitContinuouslyOn(std::span<const Trigger> triggers)
     -> ContinuousAwaiter {
-  return ContinuousAwaiter{current_runtime().RunningThread(), triggers};
+  return ContinuousAwaiter{CurrentRuntime().RunningThread(), triggers};
 }
 
 auto WaitRecollectingEvent() -> RecollectingEventAwaiter {

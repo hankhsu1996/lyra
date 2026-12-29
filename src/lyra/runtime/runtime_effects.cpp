@@ -151,12 +151,12 @@ void RequireObservedRegionsAhead(
 // that the call pays nothing for building the error it almost never raises.
 [[noreturn]] [[gnu::cold]] [[gnu::noinline]] void NoRuntimeAttached() {
   throw InternalError(
-      "current_runtime(): called on a thread with no attached Runtime");
+      "CurrentRuntime(): called on a thread with no attached Runtime");
 }
 
 }  // namespace
 
-auto current_runtime() -> RuntimeEffects& {
+auto CurrentRuntime() -> RuntimeEffects& {
   RuntimeEffects* handle = CurrentRuntimeSlot();
   if (handle == nullptr) [[unlikely]] {
     NoRuntimeAttached();
@@ -1052,7 +1052,7 @@ auto TakeNoThreadContext(RuntimeEffects& effects) -> NoThreadContext {
 }
 
 void NoThreadContext::Enter() const {
-  AsRuntime(current_runtime()).EnterNoThread(*this);
+  AsRuntime(CurrentRuntime()).EnterNoThread(*this);
 }
 
 auto RuntimeEffects::TryRunning() -> RunningState* {

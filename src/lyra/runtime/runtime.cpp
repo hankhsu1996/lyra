@@ -1594,7 +1594,7 @@ void RegisterCoroutine(
     Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
     const abi::ProcessDefinition* definition, base::SourceLocation written_at,
     Coroutine<void> coroutine) {
-  Runtime& rt = AsRuntime(current_runtime());
+  Runtime& rt = AsRuntime(CurrentRuntime());
   const ExecutionContext context = StaticContextOf(
       rt, *definition, written_at, owning_scope, unit_instance, runs_as);
   auto process = CoroutineProcess::Create(
@@ -1620,7 +1620,7 @@ void RegisterCoroutine(
 void RegisterReaction(
     Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
     base::SourceLocation written_at, const abi::ReactionDefinition* reaction) {
-  Runtime& rt = AsRuntime(current_runtime());
+  Runtime& rt = AsRuntime(CurrentRuntime());
   const support::StartKind kind = reaction->process->Kind();
   ProgramThreads* const program = ProgramRootedIn(rt, kind, *unit_instance);
   Reaction& made = rt.AdoptReaction(
@@ -1664,7 +1664,7 @@ void RegisterFinalProcedure(
     OwnedClosure<support::EffectSignature> call,
     base::SourceLocation written_at,
     const abi::ProcedureDescription* description) {
-  Runtime& rt = AsRuntime(current_runtime());
+  Runtime& rt = AsRuntime(CurrentRuntime());
   rt.RegisterFinal(
       RegisteredFinal{
           .context = ContextIn(
@@ -1743,7 +1743,7 @@ void StartAssertionAction(
     Scope* owning_scope, Scope* unit_instance, Coroutine<void> coroutine,
     base::SourceLocation written_at,
     const abi::ProcedureDescription* description) {
-  Runtime& rt = AsRuntime(current_runtime());
+  Runtime& rt = AsRuntime(CurrentRuntime());
   const ActionStart start =
       ActionStartIn(rt, owning_scope, unit_instance, written_at, description);
   rt.StartAction(start.context, std::move(coroutine), start.generator);
@@ -1754,7 +1754,7 @@ void CallAssertionAction(
     base::FunctionRef<support::EffectSignature> body,
     base::SourceLocation written_at,
     const abi::ProcedureDescription* description) {
-  Runtime& rt = AsRuntime(current_runtime());
+  Runtime& rt = AsRuntime(CurrentRuntime());
   const ActionStart start =
       ActionStartIn(rt, owning_scope, unit_instance, written_at, description);
   rt.CallAction(start.context, body, start.generator);
