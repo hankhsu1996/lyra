@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -30,10 +31,12 @@
 #include "lyra/runtime/linear_relation.hpp"
 #include "lyra/runtime/natural.hpp"
 #include "lyra/runtime/randomize_work.hpp"
+#include "lyra/runtime/relation_tree.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/term_facts.hpp"
 #include "lyra/runtime/value_offsets.hpp"
 #include "lyra/runtime/value_set.hpp"
+#include "lyra/runtime/ways_by_number.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::runtime {
@@ -58,12 +61,14 @@ constexpr int kMostRoundsOfBounds = 16;
 constexpr int kDeepest = 512;
 // How the budget is spent. Everything a count does is taken from it, each as
 // the visits of a term that take about as long: values and relations copied,
-// gates made, bytes of tables kept, and what its diagrams and its searches
-// spend of the call's work. A budget is named by how many nodes one diagram may
-// make, and allows as much work as making this many times that.
+// gates made, bytes of tables kept, words of counts read, and what its diagrams
+// and its searches spend of the call's work. A budget is named by how many
+// nodes one diagram may make, and allows as much work as making this many times
+// that.
 constexpr std::size_t kVisitsToANode = 3;
 constexpr std::size_t kCopiesToAVisit = 8;
 constexpr std::size_t kBytesToAVisit = 32;
+constexpr std::size_t kWordsReadToAVisit = 32;
 
 // A part of the problem is answered within a small budget first and within one
 // some times as large each time that does not do, by a count and then by draws
@@ -259,7 +264,7 @@ struct DrawableComponent {
   NumbersInOrder numbers;
   std::vector<std::pair<LeafId, Sort>> sorts;
   std::variant<
-      NothingDrawn, PartialSums, DrawnBits, FixedValue, CheckedDraws,
+      NothingDrawn, RelationTree, DrawnBits, FixedValue, CheckedDraws,
       BlockedWalk>
       drawn_by;
 
@@ -268,7 +273,7 @@ struct DrawableComponent {
     return std::visit(
         Overloaded{
             [](const NothingDrawn&) { return true; },
-            [](const PartialSums&) { return true; },
+            [](const RelationTree&) { return true; },
             [](const DrawnBits&) { return true; },
             [](const FixedValue&) { return true; },
             [](const CheckedDraws&) { return true; },
@@ -315,7 +320,7 @@ auto BytesOf(const DrawableComponent& component) -> std::size_t {
          std::visit(
              Overloaded{
                  [](const NothingDrawn&) { return std::size_t{0}; },
-                 [](const PartialSums& sums) { return sums.HeldBytes(); },
+                 [](const RelationTree& tree) { return tree.HeldBytes(); },
                  [](const DrawnBits& bits) {
                    return bits.sampler.HeldBytes() +
                           (bits.leaves.size() * sizeof(LeafOfBits));
@@ -379,12 +384,6 @@ struct CountedProblem {
   std::vector<AnsweredPart> answered;
 };
 
-// A number of `set`, each as likely as any other.
-auto DrawNumber(const ValueSet& set, DrawRng& rng) -> std::uint64_t {
-  const Natural place = Natural::DrawBelow(rng, set.Count());
-  return set.At(place.IsZero() ? 0 : place.Words().front());
-}
-
 // Follows what a count found down to one solution.
 class SolutionDraw {
  public:
@@ -423,7 +422,7 @@ class SolutionDraw {
   auto DrawSince(std::size_t first, const ProductOfParts& product) -> bool {
     drawn_.insert(drawn_.end(), product.fixed.begin(), product.fixed.end());
     for (const auto& [leaf, numbers] : product.free) {
-      drawn_.emplace_back(leaf, DrawNumber(numbers, *rng_));
+      drawn_.emplace_back(leaf, numbers.Draw(*rng_));
     }
     for (const DrawablePart& part : product.parts) {
       if (!Draw(part)) {
@@ -476,8 +475,8 @@ class SolutionDraw {
     return std::visit(
         Overloaded{
             [](const NothingDrawn&) { return true; },
-            [&](const PartialSums& sums) {
-              sums.Draw(*rng_, drawn_);
+            [&](const RelationTree& tree) {
+              tree.Draw(*rng_, drawn_);
               return true;
             },
             [&](const DrawnBits& bits) {
@@ -551,8 +550,7 @@ class SolutionDraw {
               const NumbersInOrder::Alike& alike = numbers.alike[of_alike.at];
               drawn_.back().second = alike.numbers.Least();
               exchange(
-                  alike.sort, alike.numbers.Least(),
-                  DrawNumber(alike.numbers, *rng_));
+                  alike.sort, alike.numbers.Least(), alike.numbers.Draw(*rng_));
             }},
         branch->numbers);
     return true;
@@ -871,17 +869,33 @@ class SolutionCounter {
   auto WholeProblem(
       std::span<const TermId> roots, std::size_t conditions,
       std::vector<AskedTerm>& asked) -> std::optional<Component> {
-    const std::vector<TermId> stated = InParts(roots);
-    std::vector<TermId> relations(
-        stated.begin(),
-        stated.begin() + static_cast<std::ptrdiff_t>(conditions));
+    std::vector<TermId> stated = InParts(roots);
+    std::vector<TermId> relations;
+    if (!AddConjuncts(std::span(stated).first(conditions), relations)) {
+      return std::nullopt;
+    }
+    if (const LeafTerms told = ValuesOfKnownBits(relations); !told.empty()) {
+      stated = StatedByParts(stated, told);
+      relations.clear();
+      if (!AddConjuncts(std::span(stated).first(conditions), relations)) {
+        return std::nullopt;
+      }
+    }
+    std::vector<TermId> of_asked;
     for (const TermId term : std::span(stated).subspan(conditions)) {
       AskedTerm& of = asked.emplace_back();
       of.width = terms_.WidthOf(term);
-      AddParts(term, of.parts, relations);
+      AddParts(term, of.parts, of_asked);
     }
-    // A value read by no relation but asked for is one of its own.
-    std::vector<TermId> read = relations;
+    if (!AddConjuncts(of_asked, relations)) {
+      return std::nullopt;
+    }
+    // A value asked for is one of the problem's wherever it is read, by a
+    // condition that holds however it is or by none.
+    std::vector<TermId> read(
+        stated.begin(),
+        stated.begin() + static_cast<std::ptrdiff_t>(conditions));
+    read.insert(read.end(), of_asked.begin(), of_asked.end());
     for (const LeafId leaf : asked_leaves_) {
       read.push_back(terms_.TermOf(leaf));
     }
@@ -889,9 +903,7 @@ class SolutionCounter {
     for (const LeafId leaf : asked_leaves_) {
       is_asked_[leaf.at] = true;
     }
-    if (!AddConjuncts(relations, all.relations)) {
-      return std::nullopt;
-    }
+    all.relations = std::move(relations);
     return all;
   }
 
@@ -940,6 +952,91 @@ class SolutionCounter {
     return joined.empty() ? stated : StatedByParts(stated, joined);
   }
 
+  // What each value is some bits of which `relations` say outright: those bits
+  // joined to a value of the others, all there is to choose, so that a multiple
+  // of four is four times any number. A value of few numbers is left whole,
+  // since each of those is tried, and what it is compared with reads it whole.
+  auto ValuesOfKnownBits(std::span<const TermId> relations) -> LeafTerms {
+    // By the first of them, the bits of each value that are told.
+    std::map<LeafId, std::map<std::uint32_t, TermId>> told;
+    const auto tell = [&](TermId bits, TermId number) {
+      const auto* slice = std::get_if<SliceTerm>(&terms_[bits]);
+      const auto* leaf = slice == nullptr
+                             ? nullptr
+                             : std::get_if<LeafTerm>(&terms_[slice->of]);
+      if (leaf == nullptr || !terms_.ConstantOf(number).has_value()) {
+        return;
+      }
+      auto& of_leaf = told[leaf->leaf];
+      const auto after = of_leaf.lower_bound(slice->first);
+      const bool apart_above =
+          after == of_leaf.end() ||
+          slice->first + terms_.WidthOf(bits) <= after->first;
+      const bool apart_below =
+          after == of_leaf.begin() ||
+          std::prev(after)->first + terms_.WidthOf(std::prev(after)->second) <=
+              slice->first;
+      if (apart_above && apart_below) {
+        of_leaf.emplace(slice->first, number);
+      }
+    };
+    for (const TermId relation : relations) {
+      const Term term = terms_[relation];
+      if (const auto* compared = std::get_if<BinaryTerm>(&term);
+          compared != nullptr && compared->op == BinaryOperator::kEqual) {
+        tell(compared->a, compared->b);
+        tell(compared->b, compared->a);
+      } else if (const auto* negated = std::get_if<UnaryTerm>(&term);
+                 negated != nullptr && negated->op == UnaryOperator::kNot) {
+        tell(negated->a, terms_.Bool(false));
+      } else {
+        tell(relation, terms_.Bool(true));
+      }
+    }
+
+    // The numbers the relations on each of those values alone leave it, as far
+    // as they are known without trying any.
+    std::map<LeafId, ValueSet> numbers;
+    for (const auto& [leaf, bits] : told) {
+      numbers.emplace(leaf, ValueSet::All(terms_.WidthOf(terms_.TermOf(leaf))));
+    }
+    for (const TermId relation : relations) {
+      if (numbers.empty()) {
+        break;
+      }
+      const auto only = facts_.OnlyLeafOf(relation);
+      const auto of = only.has_value() ? numbers.find(*only) : numbers.end();
+      if (of == numbers.end()) {
+        continue;
+      }
+      if (const auto& holds = facts_.NumbersWhere(relation)) {
+        of->second = of->second & *holds;
+      }
+    }
+
+    LeafTerms out;
+    for (const auto& [leaf, bits] : told) {
+      if (numbers.at(leaf).CountUpTo(kMostTried) <= kMostTried) {
+        continue;
+      }
+      std::vector<TermId> parts;
+      std::uint32_t first = 0;
+      const auto chosen_until = [&](std::uint32_t end) {
+        if (first < end) {
+          parts.push_back(terms_.TermOf(terms_.Leaf(end - first)));
+        }
+      };
+      for (const auto& [at, number] : bits) {
+        chosen_until(at);
+        parts.push_back(number);
+        first = at + terms_.WidthOf(number);
+      }
+      chosen_until(terms_.WidthOf(terms_.TermOf(leaf)));
+      out.emplace(leaf, terms_.Join(parts));
+    }
+    return out;
+  }
+
   // `roots` with each value `by` names replaced, each comparison stated as one
   // of each part, and what a held bit decides decided.
   auto StatedByParts(std::span<const TermId> roots, const LeafTerms& by)
@@ -964,10 +1061,22 @@ class SolutionCounter {
         if (of_bits && op == BinaryOperator::kOr) {
           return terms_.Or(a, b);
         }
+        if (op == BinaryOperator::kAnd || op == BinaryOperator::kOr) {
+          const bool deciding = op == BinaryOperator::kOr;
+          if (terms_.ConstantOf(b).has_value()) {
+            return Masked(a, b, deciding);
+          }
+          if (terms_.ConstantOf(a).has_value()) {
+            return Masked(b, a, deciding);
+          }
+        }
       }
       if (const auto* of = std::get_if<UnaryTerm>(&terms_[restated]);
           of != nullptr && of->op == UnaryOperator::kAnyBit) {
         const TermId a = of->a;
+        if (!WordsAreApart(a)) {
+          return restated;
+        }
         TermId any = terms_.Bool(false);
         ForEachWord(terms_.WidthOf(a), [&](std::uint32_t first, auto width) {
           any = terms_.Or(any, terms_.AnyBit(terms_.Slice(a, first, width)));
@@ -978,9 +1087,44 @@ class SolutionCounter {
     });
   }
 
+  // `of` where the constant `mask` has no bit that is `deciding`, and that bit
+  // where it has one: each run of bits alike a part.
+  auto Masked(TermId of, TermId mask, bool deciding) -> TermId {
+    const std::uint32_t width = terms_.WidthOf(of);
+    const std::span<const std::uint64_t> constant = *terms_.ConstantOf(mask);
+    const std::vector<std::uint64_t> words(constant.begin(), constant.end());
+    const auto decided = [&](std::uint32_t bit) {
+      return value::BitAt(std::span(words), bit) == deciding;
+    };
+    std::vector<TermId> parts;
+    for (std::uint32_t first = 0; first < width;) {
+      std::uint32_t end = first + 1;
+      while (end < width && decided(end) == decided(first)) {
+        ++end;
+      }
+      parts.push_back(
+          decided(first) ? terms_.Slice(mask, first, end - first)
+                         : terms_.Slice(of, first, end - first));
+      first = end;
+    }
+    return terms_.Join(parts);
+  }
+
+  // Whether a word of `a` can be read without the rest, which no word of what
+  // arithmetic gives can.
+  auto WordsAreApart(TermId a) -> bool {
+    if (terms_.WidthOf(a) <= kWordBits) {
+      return true;
+    }
+    const TermId word = terms_.Slice(a, 0, kWordBits);
+    const auto* slice = std::get_if<SliceTerm>(&terms_[word]);
+    return slice == nullptr ||
+           std::holds_alternative<LeafTerm>(terms_[slice->of]);
+  }
+
   // Whether `a` and `b` are equal, asked of each part both are joined from and
-  // each word alone, so that a value extended before it is compared is compared
-  // itself.
+  // of each word that is apart from the others, so that a value extended before
+  // it is compared is compared itself, and a sum is compared once.
   auto EqualByParts(TermId a, TermId b) -> TermId {
     const auto low_width = [&](TermId term) -> std::uint32_t {
       const auto* joined = std::get_if<BinaryTerm>(&terms_[term]);
@@ -999,6 +1143,9 @@ class SolutionCounter {
       return terms_.And(
           high_equal,
           EqualByParts(terms_.Slice(a, 0, low), terms_.Slice(b, 0, low)));
+    }
+    if (!WordsAreApart(a) || !WordsAreApart(b)) {
+      return terms_.Equal(a, b);
     }
     TermId equal = terms_.Bool(true);
     ForEachWord(width, [&](std::uint32_t first, auto of_word) {
@@ -1189,11 +1336,11 @@ class SolutionCounter {
     std::vector<TermId> others;
     for (const TermId relation : component.relations) {
       const auto* compared = std::get_if<BinaryTerm>(&terms_[relation]);
-      const auto equality = compared != nullptr &&
-                                    compared->op == BinaryOperator::kEqual &&
-                                    facts_.ShapeOf(relation).leaves.size() == 2
-                                ? LinearRelationOf(terms_, component, relation)
-                                : std::nullopt;
+      const auto equality =
+          compared != nullptr && compared->op == BinaryOperator::kEqual &&
+                  facts_.ShapeOf(relation).leaves.size() == 2
+              ? LinearRelationOf(terms_, facts_, component, relation)
+              : std::nullopt;
       if (!equality.has_value() || !ValueOffsets::IsOffset(*equality)) {
         others.push_back(relation);
         continue;
@@ -1320,10 +1467,12 @@ class SolutionCounter {
                    : Outcome::kCannotHold;
       }
     }
-    if (!by_bounds) {
+    // While each of two values may be several numbers, that they differ takes
+    // none from either.
+    if (!by_bounds || OnlySaysTwoDiffer(relation)) {
       return Outcome::kStands;
     }
-    const auto linear = LinearRelationOf(terms_, component, relation);
+    const auto linear = LinearRelationOf(terms_, facts_, component, relation);
     if (!linear.has_value()) {
       return Outcome::kStands;
     }
@@ -1340,6 +1489,13 @@ class SolutionCounter {
       }
     }
     return Outcome::kStands;
+  }
+
+  auto OnlySaysTwoDiffer(TermId relation) -> bool {
+    const auto* negated = std::get_if<UnaryTerm>(&terms_[relation]);
+    const std::vector<ComparedPair>& pairs = facts_.ShapeOf(relation).pairs;
+    return negated != nullptr && negated->op == UnaryOperator::kNot &&
+           pairs.size() == 1 && pairs.front().comparison == negated->a;
   }
 
   // `component` as components no relation ties to each other, by their least
@@ -1670,10 +1826,8 @@ class SolutionCounter {
           .sorts = {},
           .drawn_by = NothingDrawn{}};
     }
-    if (component.relations.size() == 1) {
-      if (auto sums = SumsOf(component, asked)) {
-        return sums;
-      }
+    if (auto tree = TreeOf(component, asked)) {
+      return tree;
     }
     std::uint64_t bits = 0;
     for (const ValueSet& domain : component.domains) {
@@ -1708,27 +1862,23 @@ class SolutionCounter {
     return CountByFixing(component, asked, key, so_far);
   }
 
-  auto SumsOf(const Component& component, const std::vector<bool>& asked)
+  auto TreeOf(const Component& component, const std::vector<bool>& asked)
       -> std::optional<DrawableComponent> {
-    const auto linear =
-        LinearRelationOf(terms_, component, component.relations.front());
-    // A value the relation names and its sum does not is one it leaves free,
-    // which the sums do not count.
-    if (!linear.has_value() ||
-        linear->addends.size() != component.leaves.size()) {
+    const std::size_t to_read = Left() * kWordsReadToAVisit;
+    CountingBudget budget{
+        .kept = Left() * kBytesToAVisit / sizeof(std::uint64_t),
+        .read = to_read};
+    auto tree = RelationTree::Of(terms_, facts_, component, asked, budget);
+    spent_ += (to_read - budget.read) / kWordsReadToAVisit;
+    if (!tree.has_value()) {
       return std::nullopt;
     }
-    auto sums = PartialSums::Of(
-        *linear, asked, Left() * kBytesToAVisit / sizeof(std::uint64_t));
-    if (!sums.has_value()) {
-      return std::nullopt;
-    }
-    Natural count = sums->Count();
+    Natural count = tree->Count();
     return DrawableComponent{
         .count = std::move(count),
         .numbers = {},
         .sorts = {},
-        .drawn_by = *std::move(sums)};
+        .drawn_by = *std::move(tree)};
   }
 
   // The bits of a component: what holds in it, its relations first and then
@@ -1993,6 +2143,21 @@ class SolutionCounter {
         }
         larger = CountSome(component, more, budget.nodes);
         if (larger.has_value()) {
+          if (next.size() == 1 && checks.broke[next.front()] == draws_made) {
+            std::vector<std::size_t> others = MostBroken(checks, more, refused);
+            std::erase_if(others, [&](std::size_t i) {
+              return checks.broke[i] < draws_made;
+            });
+            for (const std::size_t i : others) {
+              if (SpentOfTheCall() - begun >= to_cover) {
+                break;
+              }
+              std::vector<bool> instead = counted;
+              instead[i] = true;
+              TakeIfFewer(
+                  component, std::move(instead), budget.nodes, more, *larger);
+            }
+          }
           counted = std::move(more);
         } else if (next.size() == 1) {
           refused[next.front()] = true;
@@ -2068,6 +2233,20 @@ class SolutionCounter {
       Forget(first);
     }
     return counted;
+  }
+
+  // Counts the relations `instead` names in place of those `which` does, whose
+  // solutions `counted` are, where that leaves fewer of them. Of two relations
+  // every draw breaks, draws do not tell which it is better to count; the one
+  // of fewer solutions is, since more of its draws keep the other.
+  void TakeIfFewer(
+      const Component& component, std::vector<bool> instead, std::size_t nodes,
+      std::vector<bool>& which, CountedProduct& counted) {
+    auto other = CountSome(component, instead, nodes);
+    if (other.has_value() && other->count < counted.count) {
+      counted = *std::move(other);
+      which = std::move(instead);
+    }
   }
 
   // The relations neither counted nor refused that draws broke at least half as

@@ -1,58 +1,73 @@
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/runtime/constraint_component.hpp"
 #include "lyra/runtime/constraint_term.hpp"
-#include "lyra/runtime/natural.hpp"
-#include "lyra/runtime/rng.hpp"
+#include "lyra/runtime/integer_range.hpp"
+#include "lyra/runtime/term_facts.hpp"
 #include "lyra/runtime/value_set.hpp"
 
 namespace lyra::runtime {
 
-// Every integer from `low` up to `high`, both among them.
-struct IntegerRange {
-  std::int64_t low = 0;
-  std::int64_t high = 0;
+// The integers a value may be, in increasing order: the numbers it may hold,
+// each read as two's complement or as unsigned. What the relation does with the
+// value says which, and where that is the same either way, it is the one whose
+// integers lie closer together.
+struct AsInteger {
+  std::vector<IntegerRange> integers;
+  bool is_signed = false;
+
+  auto operator==(const AsInteger&) const -> bool = default;
+};
+// One where the value is one of `ones` and zero where it is one of `zeros`,
+// which are together what it may be, neither of them empty.
+struct AsMembership {
+  ValueSet ones;
+  ValueSet zeros;
+
+  auto operator==(const AsMembership&) const -> bool = default;
 };
 
-// What a sum must be for its relation to hold.
-enum class SumMustBe : std::uint8_t {
-  kZero,
-  kNotZero,
-  kNegative,
-  kNotNegative,
-};
+// The numbers of `width` bits `integers` are, read either way.
+[[nodiscard]] auto NumbersOf(
+    std::span<const IntegerRange> integers, std::uint32_t width) -> ValueSet;
 
-// A value of a sum of integers, times how much, with the integers it may be, in
-// increasing order: the numbers it may hold, each read as unsigned or as two's
-// complement, whichever lies closer together.
+// What a value adds to a sum of integers, times how much.
 struct Addend {
   LeafId leaf;
   std::uint32_t width = 0;
-  std::int64_t coefficient = 0;
-  std::vector<IntegerRange> values;
+  Integer coefficient = 0;
+  std::variant<AsInteger, AsMembership> adds;
+
+  // The least and the greatest it adds.
+  [[nodiscard]] auto Bounds() const -> IntegerRange;
+
+  auto operator==(const Addend&) const -> bool = default;
 };
 
 // A relation over bit vectors that is, wherever each value is one it may be,
-// what the exact sum of some integers must be: nothing in it wraps, or
-// everything that does wraps alike.
+// what the exact sum of some integers must be: where the arithmetic it is
+// written in wraps, the sum may be each number that wraps to one allowed.
 struct LinearRelation {
-  // Each value once, in increasing order, none times zero.
+  // In increasing order of the values, none times zero, the first times more
+  // than zero and no number dividing how much each is times, so that relations
+  // of one sum have the same.
   std::vector<Addend> addends;
-  std::int64_t constant = 0;
-  SumMustBe must_be = SumMustBe::kZero;
+  // What the sum may be, in increasing order, of what it can be.
+  std::vector<IntegerRange> sums;
 };
 
 // The relation `relation` of `component` as a linear one, or none where it is
 // not one or its numbers are too large to be sure.
 [[nodiscard]] auto LinearRelationOf(
-    const ConstraintTerms& terms, const Component& component, TermId relation)
-    -> std::optional<LinearRelation>;
+    const ConstraintTerms& terms, TermFacts& facts, const Component& component,
+    TermId relation) -> std::optional<LinearRelation>;
 
 // What the bounds of a linear relation's sum say.
 struct BoundsOfSum {
@@ -64,68 +79,5 @@ struct BoundsOfSum {
   std::vector<std::pair<LeafId, ValueSet>> narrowed;
 };
 [[nodiscard]] auto BoundsOf(const LinearRelation& relation) -> BoundsOfSum;
-
-// How many ways each partial sum of a linear relation can be completed, one
-// value added at a time (dynamic programming over a linear constraint; Trick,
-// Annals of Operations Research, 2003). A sum whose outcome no completion
-// changes is not kept, so what is kept follows how far apart the sums still in
-// question lie, times how many values are added.
-class PartialSums {
- public:
-  // Those of `relation`'s addends that `asked` names, by their places among
-  // them, are counted and drawn, and the others only have to complete them.
-  // None where more than `most_words` words of counts would be kept.
-  [[nodiscard]] static auto Of(
-      const LinearRelation& relation, const std::vector<bool>& asked,
-      std::size_t most_words) -> std::optional<PartialSums>;
-
-  [[nodiscard]] auto Count() const -> Natural {
-    return WaysOver(0, {.low = start_, .high = start_});
-  }
-  // Adds to `drawn` a number for each value asked for, all of them together
-  // uniform among those that can be completed, of which there is one.
-  void Draw(
-      DrawRng& rng, std::vector<std::pair<LeafId, std::uint64_t>>& drawn) const;
-
-  [[nodiscard]] auto HeldBytes() const -> std::size_t;
-
- private:
-  // A value added, and the sums before it is.
-  struct Step {
-    Addend addend;
-    bool asked = false;
-  };
-  // The sums reached before a step, or after the last: those from `first` to
-  // `last` are in question, one below or above them completed by everything or
-  // by nothing.
-  struct Sums {
-    std::int64_t first = 0;
-    std::int64_t last = -1;
-    // How many ways there are where nothing can go wrong any more.
-    Natural all;
-    bool below_holds = false;
-    bool above_holds = false;
-    // How many words each count takes.
-    std::size_t words = 1;
-    // For each sum in question the ways to complete it and every one as many
-    // whole strides below it, a stride being what one more of the value added
-    // before adds.
-    std::vector<std::uint64_t> running;
-  };
-
-  // How far apart one more of the value added before step `at` puts two sums.
-  [[nodiscard]] auto StrideAt(std::size_t at) const -> std::int64_t;
-  // How many ways there are to complete, from before step `at`, each of the
-  // sums from `sums.low` to `sums.high`, a stride apart.
-  [[nodiscard]] auto WaysOver(std::size_t at, IntegerRange sums) const
-      -> Natural;
-  // Those of adding each integer of `values` at step `at` to `sum`.
-  [[nodiscard]] auto WaysAdding(
-      std::size_t at, std::int64_t sum, IntegerRange values) const -> Natural;
-
-  std::int64_t start_ = 0;
-  std::vector<Step> steps_;
-  std::vector<Sums> sums_;
-};
 
 }  // namespace lyra::runtime

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "lyra/runtime/constraint_term.hpp"
+#include "lyra/runtime/integer_range.hpp"
 #include "lyra/runtime/linear_relation.hpp"
 #include "lyra/runtime/value_set.hpp"
 
@@ -34,17 +35,17 @@ class ValueOffsets {
     kStands,
   };
 
-  // Joins the two addends of `equality`, whose sum must be zero, `asked`
+  // Joins the two addends of `equality`, which are a number apart, `asked`
   // telling which of the values are asked for: one that is asked for is never
   // told by one that is not, which would leave the count to the latter.
   template <class IsAsked>
   auto Join(const LinearRelation& equality, const IsAsked& asked) -> Joined {
     const Addend& first = equality.addends.front();
     const Addend& second = equality.addends.back();
-    return Join(
-        MemberOf(first, asked(first.leaf)),
-        MemberOf(second, asked(second.leaf)),
-        first.coefficient < 0 ? equality.constant : -equality.constant);
+    const bool alike = AddMember(first, asked(first.leaf)) &&
+                       AddMember(second, asked(second.leaf));
+    return alike ? Join(first.leaf, second.leaf, equality.sums.front().low)
+                 : Joined::kStands;
   }
 
   [[nodiscard]] auto Empty() const -> bool {
@@ -65,16 +66,18 @@ class ValueOffsets {
     std::uint32_t width = 0;
     bool asked = false;
     // What it may be, for each value told by it to be what that may be.
-    std::vector<IntegerRange> values;
+    AsInteger values;
   };
   struct Distance {
     LeafId from;
-    std::int64_t plus = 0;
+    Integer plus = 0;
   };
 
-  auto MemberOf(const Addend& addend, bool asked) -> LeafId;
+  // Takes in the value of `addend`, answering whether it is read here as it was
+  // wherever else, since a distance is one between integers.
+  auto AddMember(const Addend& addend, bool asked) -> bool;
   // Joins `a` and `b`, where `a` is `b` plus `plus`.
-  auto Join(LeafId a, LeafId b, std::int64_t plus) -> Joined;
+  auto Join(LeafId a, LeafId b, Integer plus) -> Joined;
   // The value `leaf` is told by, itself where it is told by none. The way there
   // is shortened, so that a long chain is walked once.
   auto DistanceOf(LeafId leaf) -> Distance;

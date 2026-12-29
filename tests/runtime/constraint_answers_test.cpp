@@ -7,9 +7,11 @@
 #include <format>
 #include <functional>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
+#include <random>
 #include <set>
 #include <span>
 #include <string>
@@ -612,6 +614,651 @@ TEST(ConstraintAnswersTest, ASumBesideValuesThatDifferIsCounted) {
     }
     EXPECT_EQ(total, 10000U);
     EXPECT_EQ(names.size(), kNames);
+  }
+}
+
+// Values tied by a tree of relations, each way of tying them made of any number
+// of values of any width, and which numbers it allows them.
+struct TiedValues {
+  std::vector<TermId> values;
+  std::vector<TermId> conditions;
+};
+using Tie = std::function<TiedValues(
+    ConstraintTerms& terms, std::uint64_t count, std::uint32_t width)>;
+
+auto Ties() -> std::map<std::string, Tie> {
+  // What a sum of any of the values is worked out in.
+  constexpr std::uint32_t kSumWidth = 80;
+  const auto less = [](ConstraintTerms& terms, TermId a, TermId b) {
+    return terms.Binary(BinaryOperator::kLess, a, b);
+  };
+  const auto at_most = [=](ConstraintTerms& terms, TermId a, TermId b) {
+    return terms.Not(less(terms, b, a));
+  };
+  const auto values = [](ConstraintTerms& terms, std::uint64_t count,
+                         std::uint32_t width) {
+    TiedValues of;
+    for (std::uint64_t i = 0; i < count; ++i) {
+      of.values.push_back(terms.TermOf(terms.Leaf(width)));
+    }
+    return of;
+  };
+  const auto sum_of = [](ConstraintTerms& terms, std::span<const TermId> of,
+                         std::uint64_t weight_step) {
+    TermId sum = terms.Number(0, kSumWidth);
+    for (std::size_t i = 0; i < of.size(); ++i) {
+      sum = terms.Binary(
+          BinaryOperator::kAdd, sum,
+          terms.Binary(
+              BinaryOperator::kMultiply, terms.ZeroExtend(of[i], kSumWidth),
+              terms.Number(1 + (i * weight_step), kSumWidth)));
+    }
+    return sum;
+  };
+  // Each value and the one after it in `relation`.
+  const auto chain = [=](const auto& relation) -> Tie {
+    return
+        [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+          TiedValues of = values(terms, count, width);
+          for (std::uint64_t i = 1; i < count; ++i) {
+            of.conditions.push_back(
+                relation(terms, of.values[i - 1], of.values[i]));
+          }
+          return of;
+        };
+  };
+  // The sum of the values in `relation` to forty for each.
+  const auto total = [=](std::uint64_t weight_step,
+                         const auto& relation) -> Tie {
+    return
+        [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+          TiedValues of = values(terms, count, width);
+          of.conditions.push_back(relation(
+              terms, sum_of(terms, of.values, weight_step),
+              terms.Number(40 * count, kSumWidth)));
+          return of;
+        };
+  };
+  return {
+      {"in order", chain(less)},
+      {"in order or equal", chain(at_most)},
+      {"steps apart", chain([=](ConstraintTerms& terms, TermId a, TermId b) {
+         const TermId step = terms.Binary(
+             BinaryOperator::kSubtract, terms.ZeroExtend(b, kSumWidth),
+             terms.ZeroExtend(a, kSumWidth));
+         return terms.And(
+             at_most(terms, terms.Number(1, kSumWidth), step),
+             at_most(terms, step, terms.Number(6, kSumWidth)));
+       })},
+      {"multiples in order",
+       [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+         TiedValues of = chain(less)(terms, count, width);
+         for (const TermId value : of.values) {
+           of.conditions.push_back(
+               terms.Equal(terms.Slice(value, 0, 2), terms.Number(1, 2)));
+         }
+         return of;
+       }},
+      {"below the first",
+       [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+         TiedValues of = values(terms, count, width);
+         for (std::uint64_t i = 1; i < count; ++i) {
+           of.conditions.push_back(
+               less(terms, of.values[i], of.values.front()));
+         }
+         return of;
+       }},
+      {"at most a total", total(0, at_most)},
+      {"a total", total(
+                      0, [](ConstraintTerms& terms, TermId a,
+                            TermId b) { return terms.Equal(a, b); })},
+      {"not a total",
+       total(
+           0, [](ConstraintTerms& terms, TermId a,
+                 TermId b) { return terms.Not(terms.Equal(a, b)); })},
+      {"at least a total",
+       total(
+           0, [=](ConstraintTerms& terms, TermId a,
+                  TermId b) { return at_most(terms, b, a); })},
+      {"at most a weighted total", total(3, at_most)},
+      {"at most a total of multiples",
+       [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+         TiedValues of = total(0, at_most)(terms, count, width);
+         for (const TermId value : of.values) {
+           of.conditions.push_back(terms.Equal(
+               terms.Binary(
+                   BinaryOperator::kAnd, value, terms.Number(6, width)),
+               terms.Number(2, width)));
+         }
+         return of;
+       }},
+      {"at most a total of numbers apart",
+       [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+         TiedValues of = total(0, at_most)(terms, count, width);
+         for (const TermId value : of.values) {
+           of.conditions.push_back(terms.IsAmong(
+               value, ValueSet{
+                          {{.low = 0, .high = 1},
+                           {.low = 5, .high = 5},
+                           {.low = 9, .high = 12},
+                           {.low = 14, .high = 14}}}));
+         }
+         return of;
+       }},
+      {"half of them small",
+       [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+         TiedValues of = values(terms, count, width);
+         TermId small = terms.Number(0, 32);
+         for (const TermId value : of.values) {
+           small = terms.Binary(
+               BinaryOperator::kAdd, small,
+               terms.ZeroExtend(
+                   less(terms, value, terms.Number(10, width)), 32));
+         }
+         of.conditions.push_back(
+             terms.Equal(small, terms.Number(count / 2, 32)));
+         return of;
+       }},
+      // The even ones are where regions begin and the odd ones how long each
+      // is.
+      {"regions in order",
+       [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+         TiedValues of = values(terms, count, width);
+         const auto end_of = [&](std::uint64_t region) {
+           return terms.Binary(
+               BinaryOperator::kAdd,
+               terms.ZeroExtend(of.values[2 * region], kSumWidth),
+               terms.ZeroExtend(of.values[(2 * region) + 1], kSumWidth));
+         };
+         for (std::uint64_t i = 0; i < count / 2; ++i) {
+           of.conditions.push_back(terms.IsAmong(
+               of.values[(2 * i) + 1], ValueSet::Of({.low = 1, .high = 5})));
+           of.conditions.push_back(at_most(
+               terms, end_of(i),
+               2 * (i + 1) < count
+                   ? terms.ZeroExtend(of.values[2 * (i + 1)], kSumWidth)
+                   : terms.Number(
+                         ~std::uint64_t{0} >> (64 - width), kSumWidth)));
+         }
+         return of;
+       }},
+  };
+}
+
+// Whether every condition on the values holds where each is what `held` gives.
+auto Holds(
+    ConstraintTerms& terms, const TiedValues& of,
+    std::span<const std::uint64_t> held, std::uint32_t width) -> bool {
+  LeafTerms by;
+  for (std::size_t i = 0; i < held.size(); ++i) {
+    by.emplace(
+        terms.LeavesRead(std::span(&of.values[i], 1)).front(),
+        terms.Number(held[i], width));
+  }
+  std::vector<TermId> settled = of.conditions;
+  std::vector<TermId*> places;
+  for (TermId& term : settled) {
+    places.push_back(&term);
+  }
+  terms.Substitute(places, by);
+  return std::ranges::all_of(
+      settled, [&](TermId term) { return terms.IsHeld(term, true); });
+}
+
+// However the values are tied, and whichever of them are asked for, the count
+// is how many ways trying each finds, and every one of those is drawn.
+TEST(ConstraintAnswersTest, ValuesTiedByATreeAreCountedAsTryingEachDoes) {
+  constexpr std::uint64_t kCount = 4;
+  constexpr std::uint32_t kWidth = 4;
+  constexpr std::uint64_t kAssignments = std::uint64_t{1} << (kCount * kWidth);
+  for (const auto& [name, tie] : Ties()) {
+    ConstraintTerms terms;
+    const TiedValues of = tie(terms, kCount, kWidth);
+    std::vector<std::vector<std::uint64_t>> legal;
+    for (std::uint64_t at = 0; at < kAssignments; ++at) {
+      std::vector<std::uint64_t> held;
+      for (std::uint64_t i = 0; i < kCount; ++i) {
+        held.push_back((at >> (i * kWidth)) & 15U);
+      }
+      if (Holds(terms, of, held, kWidth)) {
+        legal.push_back(std::move(held));
+      }
+    }
+    for (std::uint64_t which = 1; which < (1U << kCount); ++which) {
+      SCOPED_TRACE(name + ", asked " + std::to_string(which));
+      std::vector<TermId> asked;
+      for (std::uint64_t i = 0; i < kCount; ++i) {
+        if (((which >> i) & 1U) != 0) {
+          asked.push_back(of.values[i]);
+        }
+      }
+      std::set<std::vector<TermValue>> values;
+      for (const std::vector<std::uint64_t>& held : legal) {
+        std::vector<TermValue> each;
+        for (std::uint64_t i = 0; i < kCount; ++i) {
+          if (((which >> i) & 1U) != 0) {
+            each.push_back({held[i]});
+          }
+        }
+        values.insert(std::move(each));
+      }
+      RandomizeWork work = EndlessWork(kRoomy);
+      EXPECT_EQ(
+          CountValues(terms, of.conditions, asked, work),
+          Natural{values.size()});
+      DrawRng rng{RandomSeed{21}};
+      for (int i = 0; i < 100; ++i) {
+        const auto drawn =
+            DrawUniformly(terms, of.conditions, asked, work, rng);
+        ASSERT_EQ(drawn.has_value(), !values.empty());
+        EXPECT_TRUE(!drawn.has_value() || values.contains(*drawn));
+      }
+    }
+  }
+}
+
+// The same of values tied at random: a few of up to four bits, read as signed
+// or not, each of a set of its own, in sums of any multiples of them that wrap
+// or do not, compared in any way with a number.
+TEST(ConstraintAnswersTest, ValuesTiedAtRandomAreCountedAsTryingEachDoes) {
+  constexpr int kProblems = 400;
+  DrawRng choice{RandomSeed{23}};
+  const auto below = [&](std::uint64_t bound) {
+    return DrawBelow(choice, bound);
+  };
+  struct Value {
+    TermId term;
+    std::uint32_t width = 0;
+    bool is_signed = false;
+    std::vector<std::uint64_t> numbers;
+  };
+  const auto low_bits = [](std::uint64_t number, std::uint32_t width) {
+    return number & (~std::uint64_t{0} >> (64 - width));
+  };
+  const auto as_signed = [&](std::uint64_t number, std::uint32_t width) {
+    const std::uint64_t top = std::uint64_t{1} << (width - 1);
+    return (low_bits(number, width) ^ top) - top;
+  };
+  for (int problem = 0; problem < kProblems; ++problem) {
+    SCOPED_TRACE(problem);
+    ConstraintTerms terms;
+    std::vector<Value> values;
+    std::vector<TermId> conditions;
+    // Whether each condition holds of a number for each value.
+    std::vector<std::function<bool(std::span<const std::uint64_t>)>> holds;
+    const auto add_value = [&] {
+      Value value{
+          .term = {},
+          .width = 1 + static_cast<std::uint32_t>(below(4)),
+          .is_signed = below(2) == 0,
+          .numbers = {}};
+      value.term = terms.TermOf(terms.Leaf(value.width));
+      const std::uint64_t kept_of_four = 1 + below(4);
+      ValueSet numbers;
+      for (std::uint64_t i = 0; i < (1U << value.width); ++i) {
+        if (below(4) < kept_of_four) {
+          value.numbers.push_back(i);
+          numbers = numbers | ValueSet::Of(i);
+        }
+      }
+      conditions.push_back(terms.IsAmong(value.term, numbers));
+      values.push_back(std::move(value));
+    };
+    add_value();
+    for (std::uint64_t relations = 1 + below(3); relations > 0; --relations) {
+      std::vector<std::size_t> read{below(values.size())};
+      for (std::uint64_t more = 1 + below(2); more > 0; --more) {
+        read.push_back(values.size());
+        add_value();
+      }
+      const auto width = 4 + static_cast<std::uint32_t>(below(6));
+      TermId sum = terms.Number(0, width);
+      std::vector<std::uint64_t> times;
+      for (const std::size_t i : read) {
+        times.push_back(low_bits(below(3) == 0 ? below(9) - 4 : 1, width));
+        const TermId term = values[i].term;
+        TermId whole = term;
+        if (values[i].width != width) {
+          whole = values[i].is_signed ? terms.SignExtend(term, width)
+                                      : terms.ZeroExtend(term, width);
+        }
+        sum = terms.Binary(
+            BinaryOperator::kAdd, sum,
+            terms.Binary(
+                BinaryOperator::kMultiply, whole,
+                terms.Number(times.back(), width)));
+      }
+      const std::uint64_t to = low_bits(below(28) - 6, width);
+      const TermId bound = terms.Number(to, width);
+      const std::array comparisons{
+          terms.Equal(sum, bound), terms.Not(terms.Equal(sum, bound)),
+          terms.Binary(BinaryOperator::kLess, sum, bound),
+          terms.Binary(BinaryOperator::kLessSigned, sum, bound)};
+      const std::size_t which = below(comparisons.size());
+      conditions.push_back(comparisons.at(which));
+      holds.emplace_back([=, &values](std::span<const std::uint64_t> held) {
+        std::uint64_t of = 0;
+        for (std::size_t i = 0; i < read.size(); ++i) {
+          const Value& value = values[read[i]];
+          const std::uint64_t number = held[read[i]];
+          of += times[i] *
+                (value.is_signed ? as_signed(number, value.width) : number);
+        }
+        of = low_bits(of, width);
+        const std::array results{
+            of == to, of != to, of < to,
+            static_cast<std::int64_t>(as_signed(of, width)) <
+                static_cast<std::int64_t>(as_signed(to, width))};
+        return results.at(which);
+      });
+    }
+    std::vector<TermId> asked;
+    std::vector<std::size_t> asked_at;
+    for (std::size_t i = 0; i < values.size(); ++i) {
+      if (i == 0 || below(5) != 0) {
+        asked.push_back(values[i].term);
+        asked_at.push_back(i);
+      }
+    }
+    std::set<std::vector<TermValue>> legal;
+    std::vector<std::uint64_t> held;
+    const std::function<void()> try_each = [&] {
+      if (held.size() < values.size()) {
+        for (const std::uint64_t number : values[held.size()].numbers) {
+          held.push_back(number);
+          try_each();
+          held.pop_back();
+        }
+        return;
+      }
+      if (std::ranges::all_of(
+              holds, [&](const auto& each) { return each(held); })) {
+        std::vector<TermValue> found;
+        for (const std::size_t i : asked_at) {
+          found.push_back({held[i]});
+        }
+        legal.insert(std::move(found));
+      }
+    };
+    try_each();
+    RandomizeWork work = EndlessWork(kRoomy);
+    EXPECT_EQ(
+        CountValues(terms, conditions, asked, work), Natural{legal.size()});
+    DrawRng rng{RandomSeed{24}};
+    for (int i = 0; i < 10; ++i) {
+      const auto drawn = DrawUniformly(terms, conditions, asked, work, rng);
+      ASSERT_EQ(drawn.has_value(), !legal.empty());
+      EXPECT_TRUE(!drawn.has_value() || legal.contains(*drawn));
+    }
+  }
+}
+
+// Two sums of the same values that no count takes together: draws are made
+// where the one of fewer solutions holds, whichever is written first, so that
+// most of them hold for the other too.
+TEST(ConstraintAnswersTest, OfTwoSumsTheOneOfFewerSolutionsIsCounted) {
+  constexpr std::uint64_t kCount = 20;
+  constexpr std::uint32_t kWidth = 24;
+  constexpr std::size_t kLittle = 512;
+  for (const bool fewer_last : {false, true}) {
+    SCOPED_TRACE(fewer_last ? "fewer last" : "fewer first");
+    ConstraintTerms terms;
+    std::vector<TermId> values;
+    std::vector<TermId> conditions;
+    TermId sum = terms.Number(0, kWidth);
+    TermId weighted = terms.Number(0, kWidth);
+    for (std::uint64_t i = 0; i < kCount; ++i) {
+      values.push_back(terms.TermOf(terms.Leaf(8)));
+      conditions.push_back(
+          terms.IsAmong(values.back(), ValueSet::Of({.low = 1, .high = 200})));
+      const TermId whole = terms.ZeroExtend(values.back(), kWidth);
+      sum = terms.Binary(BinaryOperator::kAdd, sum, whole);
+      weighted = terms.Binary(
+          BinaryOperator::kAdd, weighted,
+          terms.Binary(
+              BinaryOperator::kMultiply, whole, terms.Number(i + 1, kWidth)));
+    }
+    std::array sums{
+        terms.Binary(
+            BinaryOperator::kLess, weighted,
+            terms.Number(10 * kCount * (kCount + 1), kWidth)),
+        terms.Binary(
+            BinaryOperator::kLess, sum, terms.Number(50 * kCount, kWidth))};
+    if (fewer_last) {
+      std::ranges::reverse(sums);
+    }
+    conditions.insert(conditions.end(), sums.begin(), sums.end());
+    RandomizeWork work = EndlessWork(std::size_t{1} << 18U);
+    DrawRng rng{RandomSeed{25}};
+    constexpr std::size_t kDraws = 20;
+    ValuesToDraw to_draw(terms, conditions, values, work);
+    const std::size_t found = work.Spent();
+    for (std::size_t i = 0; i < kDraws; ++i) {
+      const auto drawn = to_draw.Draw(rng, work);
+      ASSERT_TRUE(drawn.has_value());
+      EXPECT_TRUE(drawn->uniform);
+    }
+    EXPECT_LT((work.Spent() - found) / kDraws, kLittle);
+  }
+}
+
+// Conditions on some bits of a value leave it one value beside the others it is
+// compared with: evens and any number that all differ are a choice of evens and
+// one of what those leave, and evens between any numbers in order are counted
+// by the ways past each.
+TEST(ConstraintAnswersTest, ValuesSomeBitsOfWhichAreToldAreComparedWhole) {
+  constexpr std::uint64_t kCount = 32;
+  constexpr std::uint32_t kWidth = 8;
+  constexpr std::size_t kLittle = std::size_t{1} << 14U;
+  const auto evens_among = [](ConstraintTerms& terms) {
+    TiedValues of;
+    for (std::uint64_t i = 0; i < kCount; ++i) {
+      of.values.push_back(terms.TermOf(terms.Leaf(kWidth)));
+      if (i % 2 == 0) {
+        of.conditions.push_back(terms.Equal(
+            terms.Slice(of.values.back(), 0, 1), terms.Number(0, 1)));
+      }
+    }
+    return of;
+  };
+  const auto below = [](ConstraintTerms& terms, TermId a, TermId b) {
+    return terms.Binary(BinaryOperator::kLess, a, b);
+  };
+  {
+    constexpr std::uint64_t kNumbers = kCount + 2;
+    ConstraintTerms terms;
+    TiedValues of = evens_among(terms);
+    for (std::uint64_t i = 0; i < kCount; ++i) {
+      of.conditions.push_back(
+          below(terms, of.values[i], terms.Number(kNumbers, kWidth)));
+      for (std::uint64_t j = 0; j < i; ++j) {
+        of.conditions.push_back(
+            terms.Not(terms.Equal(of.values[i], of.values[j])));
+      }
+    }
+    Natural expected{1};
+    for (std::uint64_t i = 0; i < kCount / 2; ++i) {
+      expected = expected * Natural{(kNumbers / 2) - i} *
+                 Natural{kNumbers - (kCount / 2) - i};
+    }
+    RandomizeWork work = EndlessWork(kLittle);
+    EXPECT_EQ(CountValues(terms, of.conditions, of.values, work), expected);
+  }
+  ConstraintTerms terms;
+  TiedValues of = evens_among(terms);
+  for (std::uint64_t i = 1; i < kCount; ++i) {
+    of.conditions.push_back(below(terms, of.values[i - 1], of.values[i]));
+  }
+  // The ways to go on from each number, the last value first.
+  std::vector<Natural> ways(std::size_t{1} << kWidth, Natural{1});
+  Natural expected;
+  for (std::uint64_t i = kCount; i-- > 0;) {
+    Natural sum;
+    for (std::size_t number = ways.size(); number-- > 0;) {
+      const Natural past = sum;
+      if (i % 2 != 0 || number % 2 == 0) {
+        sum = sum + ways[number];
+      }
+      ways[number] = past;
+    }
+    expected = sum;
+  }
+  RandomizeWork work = EndlessWork(kLittle);
+  EXPECT_EQ(CountValues(terms, of.conditions, of.values, work), expected);
+}
+
+// Of values that are each a number of a long list, only the sums they come to
+// are looked at, however wide the numbers are and however often a sum wraps.
+TEST(ConstraintAnswersTest, ASumOfListedNumbersIsCountedInLittleWork) {
+  constexpr std::size_t kListed = 1000;
+  constexpr std::uint32_t kWidth = 32;
+  constexpr std::uint64_t kHeld = std::uint64_t{1} << kWidth;
+  constexpr std::size_t kLittle = std::size_t{1} << 14U;
+  std::mt19937_64 numbers(1);
+  std::set<std::uint64_t> listed;
+  while (listed.size() < kListed) {
+    listed.insert(numbers() % kHeld);
+  }
+  std::vector<lyra::runtime::ValueRange> ranges;
+  for (const std::uint64_t number : listed) {
+    AddNumber(ranges, number);
+  }
+  const std::uint64_t sum = (*listed.begin() + *listed.rbegin() +
+                             *std::next(listed.begin(), kListed / 2)) %
+                            kHeld;
+
+  ConstraintTerms terms;
+  TiedValues of;
+  TermId added = terms.Number(0, kWidth);
+  for (int i = 0; i < 3; ++i) {
+    of.values.push_back(terms.TermOf(terms.Leaf(kWidth)));
+    of.conditions.push_back(terms.IsAmong(of.values.back(), ValueSet(ranges)));
+    added = terms.Binary(BinaryOperator::kAdd, added, of.values.back());
+  }
+  of.conditions.push_back(terms.Equal(added, terms.Number(sum, kWidth)));
+
+  std::uint64_t expected = 0;
+  for (const std::uint64_t a : listed) {
+    for (const std::uint64_t b : listed) {
+      expected += listed.count((sum - a - b) % kHeld);
+    }
+  }
+  RandomizeWork work = EndlessWork(kLittle);
+  EXPECT_EQ(
+      CountValues(terms, of.conditions, of.values, work), Natural{expected});
+}
+
+// A value the others decide, as an address is by a row, a place in it and what
+// is taken off, leaves them as free as they were, however long a row is.
+TEST(ConstraintAnswersTest, AnAddressIsCountedAsWhatItIsMadeOf) {
+  constexpr std::uint32_t kWidth = 32;
+  constexpr std::size_t kFewVisits = 1500;
+  constexpr std::uint64_t kRows = 2000;
+  for (const std::uint64_t row_length : {3U, 64U, 4096U}) {
+    for (const bool address_first : {true, false}) {
+      SCOPED_TRACE(std::format("rows of {}, {}", row_length, address_first));
+      ConstraintTerms terms;
+      const auto value = [&](std::uint32_t width) {
+        return terms.TermOf(terms.Leaf(width));
+      };
+      TiedValues of;
+      const TermId first = value(address_first ? kWidth : 11);
+      const TermId second = value(address_first ? 11 : kWidth);
+      const TermId address = address_first ? first : second;
+      const TermId row = address_first ? second : first;
+      const TermId place = value(6);
+      const TermId taken_off = value(2);
+      of.values = {address, row, place, taken_off};
+      const auto extended = [&](TermId term) {
+        return terms.ZeroExtend(term, kWidth);
+      };
+      const TermId start = terms.Binary(
+          BinaryOperator::kAdd, terms.Number(0x40000000, kWidth),
+          terms.Binary(
+              BinaryOperator::kMultiply, extended(row),
+              terms.Number(row_length, kWidth)));
+      of.conditions = {
+          terms.Binary(BinaryOperator::kLess, row, terms.Number(kRows, 11)),
+          terms.Equal(
+              address,
+              terms.Binary(
+                  BinaryOperator::kSubtract,
+                  terms.Binary(BinaryOperator::kAdd, start, extended(place)),
+                  extended(taken_off)))};
+      RandomizeWork work = EndlessWork(kRoomy);
+      EXPECT_EQ(
+          CountValues(terms, of.conditions, of.values, work),
+          Natural{kRows * 64 * 4});
+      EXPECT_LT(work.Spent(), kFewVisits);
+      DrawRng rng{RandomSeed{25}};
+      for (int i = 0; i < 20; ++i) {
+        const auto drawn =
+            DrawUniformly(terms, of.conditions, of.values, work, rng);
+        ASSERT_TRUE(drawn.has_value());
+        const auto held = [&](std::size_t at) { return drawn->at(at).front(); };
+        EXPECT_LT(held(1), kRows);
+        EXPECT_EQ(
+            held(0), 0x40000000 + (held(1) * row_length) + held(2) - held(3));
+      }
+    }
+  }
+}
+
+// What it takes to count values tied by a tree of relations follows how many
+// they are and not how many numbers each may be.
+TEST(ConstraintAnswersTest, ATreeOfWideValuesIsCountedInLittleWork) {
+  constexpr std::size_t kLittle = std::size_t{1} << 14U;
+  constexpr std::uint64_t kCount = 32;
+  for (const auto& [name, tie] : Ties()) {
+    for (const std::uint32_t width : {8U, 16U, 64U}) {
+      SCOPED_TRACE(name + ", width " + std::to_string(width));
+      ConstraintTerms terms;
+      const TiedValues of = tie(terms, kCount, width);
+      RandomizeWork work = EndlessWork(kLittle);
+      const auto count = CountValues(terms, of.conditions, of.values, work);
+      if (!count.has_value()) {
+        ADD_FAILURE() << "not counted";
+        continue;
+      }
+      const Natural numbers = Natural{1}.ShiftedLeft(width);
+      const Natural most{40 * kCount};
+      // What some ties leave is as many ways as to take `taken` things of `of`.
+      struct Taken {
+        Natural of;
+        std::uint64_t taken;
+      };
+      std::map<std::string, Taken> known{
+          {"in order", {.of = numbers, .taken = kCount}},
+          {"in order or equal",
+           {.of = numbers + Natural{kCount - 1}, .taken = kCount}}};
+      if (most < numbers) {
+        known.insert(
+            {{"at most a total",
+              {.of = most + Natural{kCount}, .taken = kCount}},
+             {"a total",
+              {.of = most + Natural{kCount - 1}, .taken = kCount - 1}}});
+      }
+      if (const auto found = known.find(name); found != known.end()) {
+        Natural expected{1};
+        Natural orders{1};
+        for (std::uint64_t i = 0; i < found->second.taken; ++i) {
+          expected = expected * (found->second.of - Natural{i});
+          orders = orders * Natural{i + 1};
+        }
+        EXPECT_EQ(*count * orders, expected);
+      }
+      DrawRng rng{RandomSeed{22}};
+      for (int i = 0; i < 5; ++i) {
+        const auto drawn =
+            DrawUniformly(terms, of.conditions, of.values, work, rng);
+        ASSERT_TRUE(drawn.has_value());
+        std::vector<std::uint64_t> held;
+        for (const TermValue& value : *drawn) {
+          held.push_back(value.front());
+        }
+        EXPECT_TRUE(Holds(terms, of, held, width));
+      }
+    }
   }
 }
 
