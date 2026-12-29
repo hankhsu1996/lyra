@@ -15,7 +15,6 @@
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
-#include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
@@ -31,6 +30,7 @@
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/value_operations.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {

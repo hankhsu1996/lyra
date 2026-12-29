@@ -8,15 +8,10 @@
 #include "lyra/mir/type_id.hpp"
 
 namespace lyra::mir {
-struct Block;
-}  // namespace lyra::mir
-
-namespace lyra::lowering::hir_to_mir {
 
 // The machine boolean `value`, appended to `block`.
 [[nodiscard]] auto BuildMachineBool(
-    const mir::CompilationUnit& unit, mir::Builder block, bool value)
-    -> mir::ExprId;
+    const CompilationUnit& unit, Builder block, bool value) -> ExprId;
 
 // Reduces a lowered expression consumed as a condition to a stated boolean
 // predicate, appending that predicate to `block` and returning its id. Every
@@ -26,39 +21,35 @@ namespace lyra::lowering::hir_to_mir {
 // true when the expression is nonzero, and false when it is zero, x, or z). An
 // expression that already is a predicate is its own reduction.
 [[nodiscard]] auto ReduceToCondition(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId cond)
-    -> mir::ExprId;
+    const CompilationUnit& unit, Builder block, ExprId cond) -> ExprId;
 
 // The condition that holds exactly where `condition`, a reduced predicate, does
 // not.
 [[nodiscard]] auto BuildConditionNot(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId condition)
-    -> mir::ExprId;
+    const CompilationUnit& unit, Builder block, ExprId condition) -> ExprId;
 
 // Whether the address `address` is no address, as a machine boolean.
 [[nodiscard]] auto BuildIsNull(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId address)
-    -> mir::ExprId;
+    const CompilationUnit& unit, Builder block, ExprId address) -> ExprId;
 
 // Whether `value` holds as a condition, as a one-bit value: 1 where the
 // condition is true and 0 where it is false, x or z, so never unknown.
 [[nodiscard]] auto ConditionAsBit(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value)
-    -> mir::ExprId;
+    const CompilationUnit& unit, Builder block, ExprId value) -> ExprId;
 
 // One arm of a chain of selections: the condition that selects it and what the
 // chain answers where it does.
 struct SelectedValue {
-  mir::ExprId selected;
-  mir::ExprId value;
+  ExprId selected;
+  ExprId value;
 };
 
 // `s0 ? v0 : s1 ? v1 : ... : otherwise`, at `type`, appended to `block`. Each
 // selection after the first stands as the third operand of the one before it,
 // so the chain is as deep as it has arms, and one of no arms is `otherwise`.
 [[nodiscard]] auto BuildSelectionChain(
-    mir::Builder block, std::span<const SelectedValue> arms,
-    mir::ExprId otherwise, mir::TypeId type) -> mir::ExprId;
+    Builder block, std::span<const SelectedValue> arms, ExprId otherwise,
+    TypeId type) -> ExprId;
 
 // Whether every one of `conditions` holds, and whether any does, tested in
 // order and each only when the ones before it have not already settled the
@@ -70,10 +61,10 @@ struct SelectedValue {
 // this is for the few conditions one construct composes; a list as long as
 // the source makes it is a run of steps, each assigning the answer in turn.
 [[nodiscard]] auto AllHold(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    std::span<const mir::ExprId> conditions) -> mir::ExprId;
+    const CompilationUnit& unit, Builder block,
+    std::span<const ExprId> conditions) -> ExprId;
 [[nodiscard]] auto AnyHolds(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    std::span<const mir::ExprId> conditions) -> mir::ExprId;
+    const CompilationUnit& unit, Builder block,
+    std::span<const ExprId> conditions) -> ExprId;
 
-}  // namespace lyra::lowering::hir_to_mir
+}  // namespace lyra::mir

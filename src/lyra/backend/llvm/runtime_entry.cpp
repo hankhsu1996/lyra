@@ -276,6 +276,14 @@ auto RuntimeSymbol(
           support::RuntimeEntryOf(fn).name, support::OwnObjectEntries(source)));
 }
 
+auto RuntimeSymbol(support::LibraryDecl wrapper, support::BuiltinFn fn)
+    -> std::string {
+  return Symbol(
+      std::format(
+          "{}_{}", support::OwnObjectEntries(wrapper),
+          support::RuntimeEntryOf(fn).name));
+}
+
 auto OperandReadingsOf(RuntimeOp op) -> support::OperandReadings {
   using enum support::OperandReading;
   switch (op) {

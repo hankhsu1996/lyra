@@ -138,6 +138,13 @@ struct NamedByWrapper {
   std::span<const ThroughWrapper> realized;
 };
 
+// The operation likewise acts on the capability wrapper an argument reaches,
+// and is told the type of the part it acts on, so one realization serves every
+// value a wrapper of that kind holds: which kind of wrapper it is names it.
+struct NamedByWrapperKind {
+  std::span<const support::LibraryDecl> wrappers;
+};
+
 // The domains one capability wrapper may be given the value of another in, told
 // the same thing. A pair no row states is one no program joins: the type the
 // two hold decides which kind of net either is.
@@ -192,7 +199,7 @@ struct NotRealized {
 };
 
 using EntryNaming = std::variant<
-    NamedAlone, NamedByValue, NamedByResult, NamedByWrapper,
+    NamedAlone, NamedByValue, NamedByResult, NamedByWrapper, NamedByWrapperKind,
     NamedByWrapperAndSource, NamedByStorageDomain, NamedByConversion,
     OverIntegralValues, NotRealized>;
 

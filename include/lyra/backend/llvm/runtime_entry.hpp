@@ -208,6 +208,10 @@ auto RuntimeSymbol(
 auto RuntimeSymbol(
     support::ValueDomain domain, support::LibraryDecl wrapper,
     support::BuiltinFn fn, support::LibraryDecl source) -> std::string;
+// An access one realization of which serves every value a kind of wrapper holds
+// carries the wrapper's declaration alone.
+auto RuntimeSymbol(support::LibraryDecl wrapper, support::BuiltinFn fn)
+    -> std::string;
 auto RuntimeSymbol(
     support::ValueDomain destination, support::BuiltinFn fn,
     support::ValueDomain source) -> std::string;

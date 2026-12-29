@@ -255,7 +255,7 @@ void TypeOperationCollector::VisitCall(
           [&](const OrdinaryCall&) {
             VisitAbi(lowering.FnAbiOf(call, result_type));
           },
-          [](const ForwardedOperand&) {}, [](const ContentsWhereUnwatched&) {},
+          [](const ForwardedOperand&) {}, [](const ContentsWhereUnmarked&) {},
           [](const GenerationElementAddress&) {}, [](const NoElementAnswer&) {},
           // The record a core is told is of its element type, which states
           // what an element of that type is made with.

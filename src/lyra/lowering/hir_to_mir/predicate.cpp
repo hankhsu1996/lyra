@@ -14,23 +14,23 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
-#include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/pattern.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/condition.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/mir/value_operations.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
@@ -82,7 +82,7 @@ auto BuildCombinedArms(
   const mir::TypeId answer_type = mir::OneBitAnswerType(unit, compared);
   const mir::ExprId equal = block.Add(BuildMirBinaryExpr(
       unit, block, hir::BinaryOp::kEquality, lhs, rhs, answer_type));
-  const std::array shared{SelectedValue{
+  const std::array shared{mir::SelectedValue{
       .selected = ReduceToCondition(unit, block, equal),
       .value = block.ReadLocal(one, result_type)}};
   const mir::ExprId otherwise =
@@ -98,7 +98,7 @@ auto BuildDecidedSelection(
     std::span<const SelectionArm> arms, const Evaluation& otherwise,
     mir::TypeId result_type) -> diag::Result<mir::ExprId> {
   mir::Builder block = frame.Builder();
-  std::vector<SelectedValue> reached;
+  std::vector<mir::SelectedValue> reached;
   reached.reserve(arms.size());
   for (const SelectionArm& arm : arms) {
     // The first predicate is evaluated wherever the selection is; each one
@@ -161,7 +161,7 @@ auto BuildMergingSelection(
     const mir::LocalId held = DeclareLocal(at, *value_or);
     const mir::ExprId combined =
         BuildCombinedArms(unit, block, answer, held, result_type);
-    const std::array merged{SelectedValue{
+    const std::array merged{mir::SelectedValue{
         .selected = block.ReadLocal(answered, boolean), .value = combined}};
     const mir::ExprId held_value = block.ReadLocal(held, result_type);
     AssignLocal(

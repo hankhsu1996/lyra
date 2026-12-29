@@ -19,7 +19,6 @@
 #include "lyra/lowering/hir_to_mir/bitstream.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/concatenation.hpp"
-#include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/container_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
@@ -33,6 +32,7 @@
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/condition.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/local.hpp"
@@ -42,6 +42,7 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"
+#include "lyra/mir/value_operations.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
@@ -51,21 +52,6 @@
 #include "lyra/support/value_operation.hpp"
 
 namespace lyra::lowering::hir_to_mir {
-
-auto OwnOperationTarget(
-    const mir::CompilationUnit& unit, mir::TypeId type,
-    support::ValueOperation answers) -> std::optional<mir::DirectTarget> {
-  const std::optional<mir::TypeInterface> interface =
-      mir::TypeInterfaceOf(unit, type);
-  if (!interface.has_value() || !mir::Declares(*interface, answers)) {
-    return std::nullopt;
-  }
-  if (const mir::RecordId* record = mir::RecordOf(unit.types.Get(type))) {
-    return mir::CallableTarget{
-        .callable = mir::RecordMethodOf(unit, *record, answers)};
-  }
-  return mir::TypeOperationTarget{.type = type, .answers = answers};
-}
 
 namespace {
 
@@ -1405,14 +1391,6 @@ auto ReferenceTo(const mir::CompilationUnit& unit, mir::TypeId type)
           .referent = type, .mutability = support::Mutability::kReadOnly}});
 }
 
-auto BuildBitIdentity(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId lhs,
-    mir::ExprId rhs) -> mir::ExprId {
-  return BuildValueOperation(
-      unit, block, support::ChangeTestItem::kBitIdentical, lhs, {rhs},
-      unit.builtins.machine_bool);
-}
-
 auto RecordMethodBodies(
     UnitLowerer& lowerer, const hir::UnpackedStructDefinition* structure,
     mir::RecordId record, mir::TypeId type) -> std::vector<RecordMethodBody> {
@@ -1511,35 +1489,6 @@ auto BuildFromPositions(
           ConvertToType(
               unit, block, positions, mir::PositionsTypeOf(unit, type)))},
       type);
-}
-
-auto BuildValueOperation(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    support::LibraryAnsweredItem item, std::optional<mir::ExprId> receiver,
-    std::vector<mir::ExprId> operands, mir::TypeId result) -> mir::ExprId {
-  const mir::TypeId deciding =
-      receiver.has_value() ? block.Get(*receiver).type : result;
-  if (std::optional<mir::DirectTarget> own =
-          OwnOperationTarget(unit, deciding, item)) {
-    return OwnOperationCall(
-        unit, block, deciding, *std::move(own), item, receiver,
-        std::move(operands), result);
-  }
-  return BuildLibraryCall(
-      unit, block, support::LibraryEntryOf(item), receiver, std::move(operands),
-      result);
-}
-
-auto BuildLibraryCall(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    support::BuiltinFn entry, std::optional<mir::ExprId> receiver,
-    std::vector<mir::ExprId> operands, mir::TypeId result) -> mir::ExprId {
-  for (mir::ExprId& operand : operands) {
-    operand = block.AsValue(unit.types, operand);
-  }
-  return block.Add(
-      mir::MakeBuiltinCall(
-          unit, block.Body(), entry, receiver, std::move(operands), result));
 }
 
 auto BuildEquality(

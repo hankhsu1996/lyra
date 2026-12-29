@@ -27,7 +27,6 @@
 #include "lyra/lowering/hir_to_mir/attempts_table.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
-#include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/saved_values.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
@@ -48,6 +47,7 @@
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/builder.hpp"
+#include "lyra/mir/condition.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/support/assertion_control.hpp"
@@ -850,7 +850,7 @@ auto TakeStep(
         DeclareLocal(frame, AllHold(unit, block, taken_now));
     const std::array either{
         block.ReadLocal(ticks, bool_type), block.ReadLocal(already, bool_type)};
-    const std::array stays{SelectedValue{
+    const std::array stays{mir::SelectedValue{
         .selected = AnyHolds(unit, block, either),
         .value = mir::BuildMachineWord(unit, block, kTickTaken)}};
     KeepWord(

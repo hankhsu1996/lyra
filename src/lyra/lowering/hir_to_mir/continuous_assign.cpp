@@ -28,7 +28,6 @@
 #include "lyra/lowering/hir_to_mir/access_summary.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
-#include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
@@ -44,6 +43,7 @@
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/class.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/condition.hpp"
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
@@ -52,6 +52,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/unary_op.hpp"
+#include "lyra/mir/value_operations.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/mir/whole_select.hpp"
 #include "lyra/support/builtin_fn.hpp"
@@ -145,7 +146,7 @@ auto DrivenAtHighImpedance(
   const mir::TypeId type = block.Get(given.value).type;
   const mir::ExprId value = EvaluatedOnce(frame, given.value);
   if (!given.enable.has_value()) {
-    const std::array arms{SelectedValue{
+    const std::array arms{mir::SelectedValue{
         .selected = IsBit(unit, block, value, bit),
         .value = BuildFilledValue(
             unit, block, type, value::FourStateBit::kHighImpedance)}};
@@ -156,18 +157,18 @@ auto DrivenAtHighImpedance(
   }
   const mir::ExprId enable = *given.enable;
   const std::array enable_arms{
-      SelectedValue{
+      mir::SelectedValue{
           .selected = IsBit(unit, block, enable, value::FourStateBit::kZero),
           .value = enable},
-      SelectedValue{
+      mir::SelectedValue{
           .selected = IsBit(unit, block, value, bit),
           .value =
               BuildFilledValue(unit, block, type, value::FourStateBit::kZero)},
-      SelectedValue{
+      mir::SelectedValue{
           .selected = IsBit(unit, block, value, value::FourStateBit::kUnknown),
           .value = BuildFilledValue(
               unit, block, type, value::FourStateBit::kUnknown)}};
-  const std::array value_arms{SelectedValue{
+  const std::array value_arms{mir::SelectedValue{
       .selected = IsBit(unit, block, value, value::FourStateBit::kUnknown),
       .value = BuildFilledValue(unit, block, type, other)}};
   return ValueAndEnable{
@@ -208,11 +209,11 @@ auto OutputValue(
   if (!given.enable.has_value()) return given.value;
   const mir::TypeId type = block.Get(given.value).type;
   const std::array arms{
-      SelectedValue{
+      mir::SelectedValue{
           .selected =
               IsBit(unit, block, *given.enable, value::FourStateBit::kOne),
           .value = given.value},
-      SelectedValue{
+      mir::SelectedValue{
           .selected =
               IsBit(unit, block, *given.enable, value::FourStateBit::kZero),
           .value = BuildFilledValue(
@@ -240,10 +241,10 @@ auto CanonicalForm(
   const mir::ExprId disabled = EvaluatedOnce(
       frame, IsBit(unit, block, *given.enable, value::FourStateBit::kZero));
   const std::array value_arms{
-      SelectedValue{.selected = disabled, .value = zero}};
+      mir::SelectedValue{.selected = disabled, .value = zero}};
   const std::array enable_arms{
-      SelectedValue{.selected = disabled, .value = zero},
-      SelectedValue{
+      mir::SelectedValue{.selected = disabled, .value = zero},
+      mir::SelectedValue{
           .selected =
               IsBit(unit, block, given.value, value::FourStateBit::kUnknown),
           .value =
@@ -526,7 +527,7 @@ auto PropagationDelayOf(
             if (!rise) return std::unexpected(std::move(rise.error()));
             auto fall = HeldDelayTicksOf(lowerer, frame, d.fall);
             if (!fall) return std::unexpected(std::move(fall.error()));
-            const std::array rise_if_lesser{SelectedValue{
+            const std::array rise_if_lesser{mir::SelectedValue{
                 .selected = block.Add(
                     mir::MakeBinary(
                         unit, block.Body(), mir::BinaryOp::kLessThan, *rise,

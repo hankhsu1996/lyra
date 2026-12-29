@@ -1769,20 +1769,21 @@ auto CodeGenFunction::LowerCall(
             return builder_.getInt64(
                 module_->Types().LayoutOf(alignment.type).layout.align);
           },
-          [&](const ContentsWhereUnwatched& contents) -> Lowered {
+          [&](const ContentsWhereUnmarked& contents) -> Lowered {
             return LowerOperand(call.args.at(0))
                 .transform([&](llvm::Value* variable) -> llvm::Value* {
-                  llvm::PointerType* const ptr = module_->Types().Ptr();
                   llvm::Value* const observers = builder_.CreateLoad(
-                      ptr, builder_.CreateConstInBoundsGEP1_64(
-                               builder_.getInt8Ty(), variable,
-                               runtime::CellObserversOffset()));
+                      builder_.getInt64Ty(),
+                      builder_.CreateConstInBoundsGEP1_64(
+                          builder_.getInt8Ty(), variable,
+                          runtime::CellObserversOffset()));
                   return builder_.CreateSelect(
-                      builder_.CreateIsNull(observers),
+                      builder_.CreateIsNull(
+                          builder_.CreateAnd(observers, contents.marks)),
                       ContentsOf(
                           contents.domain, support::LibraryDecl::kCell,
                           variable),
-                      llvm::ConstantPointerNull::get(ptr));
+                      llvm::ConstantPointerNull::get(module_->Types().Ptr()));
                 });
           }},
       lowering_.CallFormOf(call, TypeOf(destination)));

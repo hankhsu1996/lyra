@@ -64,37 +64,6 @@ struct RecordMethodBody {
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId positions,
     mir::TypeId type) -> mir::Expr;
 
-// The body answering `answers` for a value of `type`, where its interface
-// declares the operation as the type's own: the method of the structure or
-// the union it is, or the operation of the fixed-size array, the tuple or the
-// run-time-sized container it is. A type that has no such operation answers
-// through the library.
-[[nodiscard]] auto OwnOperationTarget(
-    const mir::CompilationUnit& unit, mir::TypeId type,
-    support::ValueOperation answers) -> std::optional<mir::DirectTarget>;
-
-// An item of a trait asked of a value, with `operands` after the value it is
-// asked of: the body the type deciding it implements it with, where that type
-// is one the compiler builds operations of -- `receiver`'s, or for a question
-// asked of a type rather than of a value, the result's -- and the library's
-// entry naming the item for every other type. The operands are the same either
-// way, since such a type answers the question with the parameters any value
-// does. Each is handed as it stands, a place or a value: the body borrows a
-// place where it lies, as clang settles an operand's conversion once overload
-// resolution chose the callee, and the library's entry takes each operand's
-// value.
-[[nodiscard]] auto BuildValueOperation(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    support::LibraryAnsweredItem item, std::optional<mir::ExprId> receiver,
-    std::vector<mir::ExprId> operands, mir::TypeId result) -> mir::ExprId;
-
-// The library's entry `entry` called on `receiver` with `operands`, each taken
-// as its value, where no type's own body answers it.
-[[nodiscard]] auto BuildLibraryCall(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    support::BuiltinFn entry, std::optional<mir::ExprId> receiver,
-    std::vector<mir::ExprId> operands, mir::TypeId result) -> mir::ExprId;
-
 // LRM 11.4.5 `==`, `!=` or `===` on `lhs` and `rhs`, answering at `result`:
 // the operand type's own body where it has one, which takes each operand
 // where it lies, and otherwise the operator on the two values, or the
@@ -103,13 +72,6 @@ struct RecordMethodBody {
     const mir::CompilationUnit& unit, mir::Builder block,
     support::EqualityItem item, mir::ExprId lhs, mir::ExprId rhs,
     mir::TypeId result) -> mir::ExprId;
-
-// Whether two values of one type are the same bits, unknown bits included, as
-// a machine boolean: the type's own comparison, whether it asks if a value
-// changed or if two keys are one value.
-[[nodiscard]] auto BuildBitIdentity(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId lhs,
-    mir::ExprId rhs) -> mir::ExprId;
 
 // LRM 11.4.5 `===`, a known bit.
 [[nodiscard]] auto BuildCaseEquality(

@@ -411,11 +411,14 @@ told may lie elsewhere, and most writes of a large design give a variable the va
 holds, so what reads less comes first: a value that lies in the variable at a bounded size is
 compared, and an equal write ends having read the variable alone; a value held as words of a
 run-time width, or laid out by its type, whose compare costs its size, is compared only once someone
-is known to be told. A write of a part asks what observes the variable as it opens, since what a
-sampled read or a per-interval observer is answered from has to be kept before the part is modified.
-The test stands where the write is made, so each target has the library's answer to it written there
-rather than called: the C++ backend by the library's own templates, the execution backend by the
-library's entries, which an optimized build with the library's bodies in reach inlines.
+is known to be told. A write that gives a value to a part of a watched variable compares the two
+where the part lies, which costs what storing the value would, and an equal one ends there with no
+write opened. One that changes the part, or that cannot say what the part will hold until it is
+made, asks what observes the variable before it modifies the part, since what a sampled read or a
+per-interval observer is answered from has to be kept first. The test of the word stands where the
+write is made, so each target has the library's answer to it written there rather than called: the
+C++ backend by the library's own templates, the execution backend by the library's entries, which an
+optimized build with the library's bodies in reach inlines.
 
 The update stands first in the list, as it runs first, so the walk places it ahead in the queue,
 then links the reactions it wakes onto the back one after another and closes the queue once, at its
@@ -1063,8 +1066,9 @@ process, as a page whose writes are tracked is protected only until its first wr
 together the processes waiting for one edge that use the place, and tells them once until one of
 them has run again. That edge then runs every one of them, so telling grows with the runs it brings
 back and with nothing else. An edge visits the processes that are not idle. A process that uses a
-place uses all of it, and a write of part of a place is an act before it is known to change
-anything, so a process may run where it need not have, which costs a run and changes no answer.
+place uses all of it, so a change of a part it does not read runs it, and so does a write that is
+made before it is known to change anything ([`storage.md`](storage.md) invariant 13), which costs a
+run and changes no answer.
 
 Telling costs more than a small run does, and is of no use to a process every edge runs. So a
 process that edge after edge finds acted on is run at the next few with nothing told, and then told

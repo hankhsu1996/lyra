@@ -1061,19 +1061,22 @@ discipline in general).
   position made from it would hold each index at two widths, and LLVM's code generation then
   searches the whole body once for each write in it. The function asks once whether anything watches
   the variable, writes the part where it lies when nothing does, as Rust's `Rc::get_mut` hands out
-  plain access where nobody else shares the value, and otherwise calls a second function that opens
-  the write and tells it each step. That second one is stated never to be inlined, as rustc keeps
-  the rare path of `Vec::reserve` in a function of its own, since a target folding it back would
-  give each body again what the first took out. One function that opens the write is all there is
-  for what answers no such question, a net's driver or an object, and for a write that keeps a
-  tagged union's member while its value is worked out, which lies at no address of its own that
-  could be kept instead. And a process body that stops only at the head of its loop -- a continuous
-  assignment, an `always_comb`, an `always_ff` (LRM 4.9.1, 9.2.2, 10.3) -- becomes two plain bodies
-  the run calls, a setup and a pass, and one that never stops becomes a setup alone, each handed
-  over as a reaction ([scheduling.md](scheduling.md)), which keeps one kind of process in every
-  layer above and asks nothing of the language: that a process is a coroutine is this compiler's
-  representation. A rewrite that changes a body's signature applies only to a body nothing outside
-  the unit names, as LLVM rewrites a signature only under local linkage.
+  plain access where nobody else shares the value, and otherwise calls a second function. A write of
+  the value already there is no event (LRM 4.3), so where the write gives one part that is there one
+  value, and nothing ever overrode the variable, the second compares that value with what the part
+  holds and replaces the part only where they differ. Every other write it leaves to a third, which
+  opens the write and tells it each step. Each function past the first is stated never to be
+  inlined, as rustc keeps the rare path of `Vec::reserve` in a function of its own, since a target
+  folding it back would give each body again what the first took out. One function that opens the
+  write is all there is for what answers no such question, a net's driver or an object, and for a
+  write that keeps a tagged union's member while its value is worked out, which lies at no address
+  of its own that could be kept instead. And a process body that stops only at the head of its loop
+  -- a continuous assignment, an `always_comb`, an `always_ff` (LRM 4.9.1, 9.2.2, 10.3) -- becomes
+  two plain bodies the run calls, a setup and a pass, and one that never stops becomes a setup
+  alone, each handed over as a reaction ([scheduling.md](scheduling.md)), which keeps one kind of
+  process in every layer above and asks nothing of the language: that a process is a coroutine is
+  this compiler's representation. A rewrite that changes a body's signature applies only to a body
+  nothing outside the unit names, as LLVM rewrites a signature only under local linkage.
 - The verification asks of a unit what its phase requires; it is verified once, as it leaves the
   rewrites, since that is the form every consumer reads, or, where a build asks, as lowered, on
   reaching each phase and after each optional rewrite; a dump, which a person reads rather than a

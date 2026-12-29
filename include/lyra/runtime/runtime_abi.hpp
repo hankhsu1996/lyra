@@ -1562,6 +1562,31 @@ void lyra_rt_drives_continuously(const void* reference);
 // Where the storage `reference` names lies, for a write that then only stores
 // there, or null where whatever holds the storage has to hear of the write.
 auto lyra_rt_unwatched_contents(const void* reference) noexcept -> void*;
+// The same for a write that compares before it changes anything, or null where
+// a write of the value already there is not nothing (LRM 10.6.2).
+auto lyra_rt_unoverridden_contents(const void* reference) noexcept -> void*;
+
+// Replaces the part of a variable that `steps` lead to -- an element's ordinal
+// or a member's index each -- by the value at `value`, which it does not equal,
+// and tells whatever watches the variable (LRM 4.3). The part, of
+// `value_type`, lies at `part`, and the variable is reached as itself or
+// through what a reference names.
+void lyra_rt_cell_replace_part(
+    void* cell, void* part, const void* value, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_ref_replace_part(
+    const void* reference, void* part, const void* value, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+// The same of the bits from `first` of the integral part at `part`, as many as
+// `bits` has.
+void lyra_rt_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
 
 auto lyra_rt_string_cell_refer(void* cell, void* out) -> void*;
 auto lyra_rt_real_cell_refer(void* cell, void* out) -> void*;

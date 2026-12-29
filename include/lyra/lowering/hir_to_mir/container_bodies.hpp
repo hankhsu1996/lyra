@@ -92,13 +92,6 @@ void AppendRandomWalkCalls(
     const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId structure,
     base::ComponentIndex member) -> std::vector<RandomWalkCall>;
 
-// How many elements the array of `type` lying at `array` holds, an array whose
-// elements a position names, as a machine count: its type's count for a
-// fixed-size array, and what its core holds for a run-time-sized one.
-[[nodiscard]] auto ElementCount(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type,
-    mir::ExprId array) -> mir::ExprId;
-
 // The element at the machine index `index` of the array `array` lies in, an
 // array of elements of `element`, reached at `mutability`, as Rust's
 // `<[T]>::get_unchecked` and `get_unchecked_mut` reach one: the index counts

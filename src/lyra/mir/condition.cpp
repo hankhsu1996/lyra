@@ -1,4 +1,4 @@
-#include "lyra/lowering/hir_to_mir/condition.hpp"
+#include "lyra/mir/condition.hpp"
 
 #include <optional>
 #include <ranges>
@@ -15,74 +15,67 @@
 #include "lyra/mir/unary_op.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
-namespace lyra::lowering::hir_to_mir {
+namespace lyra::mir {
 
-auto BuildMachineBool(
-    const mir::CompilationUnit& unit, mir::Builder block, bool value)
-    -> mir::ExprId {
+auto BuildMachineBool(const CompilationUnit& unit, Builder block, bool value)
+    -> ExprId {
   return block.Add(
-      mir::Expr{
-          .data = mir::MachineBoolLiteral{.value = value},
+      Expr{
+          .data = MachineBoolLiteral{.value = value},
           .type = unit.builtins.machine_bool});
 }
 
-auto ReduceToCondition(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId cond)
-    -> mir::ExprId {
+auto ReduceToCondition(const CompilationUnit& unit, Builder block, ExprId cond)
+    -> ExprId {
   cond = block.AsValue(unit.types, cond);
   if (block.Get(cond).type == unit.builtins.machine_bool) {
     return cond;
   }
   return block.Add(
-      mir::Expr{
-          .data = mir::CastExpr{.operand = cond},
+      Expr{
+          .data = CastExpr{.operand = cond},
           .type = unit.builtins.machine_bool});
 }
 
 auto BuildConditionNot(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId condition)
-    -> mir::ExprId {
-  return block.Add(
-      mir::MakeUnary(
-          unit, block.Body(), mir::UnaryOp::kLogicalNot, condition,
-          unit.builtins.machine_bool));
+    const CompilationUnit& unit, Builder block, ExprId condition) -> ExprId {
+  return block.Add(MakeUnary(
+      unit, block.Body(), UnaryOp::kLogicalNot, condition,
+      unit.builtins.machine_bool));
 }
 
-auto BuildIsNull(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId address)
-    -> mir::ExprId {
+auto BuildIsNull(const CompilationUnit& unit, Builder block, ExprId address)
+    -> ExprId {
   return block.Add(
-      mir::Expr{
+      Expr{
           .data =
-              mir::BinaryExpr{
-                  .op = mir::BinaryOp::kEquality,
+              BinaryExpr{
+                  .op = BinaryOp::kEquality,
                   .lhs = address,
                   .rhs = block.Add(
-                      mir::Expr{
-                          .data = mir::NullLiteral{},
+                      Expr{
+                          .data = NullLiteral{},
                           .type = block.Get(address).type})},
           .type = unit.builtins.machine_bool});
 }
 
-auto ConditionAsBit(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value)
-    -> mir::ExprId {
-  const mir::ExprId condition = ReduceToCondition(unit, block, value);
-  return block.Add(
-      mir::MakeBuiltinCall(
-          unit, block.Body(), support::BuiltinFn::kFromBool, std::nullopt,
-          {condition}, unit.builtins.bit1));
+auto ConditionAsBit(const CompilationUnit& unit, Builder block, ExprId value)
+    -> ExprId {
+  const ExprId condition = ReduceToCondition(unit, block, value);
+  return block.Add(MakeBuiltinCall(
+      unit, block.Body(), support::BuiltinFn::kFromBool, std::nullopt,
+      {condition}, unit.builtins.bit1));
 }
 
 auto BuildSelectionChain(
-    mir::Builder block, std::span<const SelectedValue> arms,
-    mir::ExprId otherwise, mir::TypeId type) -> mir::ExprId {
-  mir::ExprId rest = otherwise;
+    Builder block, std::span<const SelectedValue> arms, ExprId otherwise,
+    TypeId type) -> ExprId {
+  ExprId rest = otherwise;
   for (const SelectedValue& arm : arms | std::views::reverse) {
     rest = block.Add(
-        mir::Expr{
+        Expr{
             .data =
-                mir::ConditionalExpr{
+                ConditionalExpr{
                     .condition = arm.selected,
                     .then_value = arm.value,
                     .else_value = rest},
@@ -101,24 +94,24 @@ namespace {
 //   any:  c0 ? true : c1 ? true : ... : last
 //   all:  c0 ? (c1 ? ... last ... : false) : false
 auto Search(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    std::span<const mir::ExprId> conditions, bool settles) -> mir::ExprId {
+    const CompilationUnit& unit, Builder block,
+    std::span<const ExprId> conditions, bool settles) -> ExprId {
   if (conditions.empty()) {
     return BuildMachineBool(unit, block, !settles);
   }
-  std::vector<mir::ExprId> held;
+  std::vector<ExprId> held;
   held.reserve(conditions.size());
-  for (const mir::ExprId condition : conditions) {
+  for (const ExprId condition : conditions) {
     held.push_back(ReduceToCondition(unit, block, condition));
   }
-  mir::ExprId rest = held.back();
-  for (const mir::ExprId holds :
+  ExprId rest = held.back();
+  for (const ExprId holds :
        std::span(held).first(held.size() - 1) | std::views::reverse) {
-    const mir::ExprId settled = BuildMachineBool(unit, block, settles);
+    const ExprId settled = BuildMachineBool(unit, block, settles);
     rest = block.Add(
-        mir::Expr{
+        Expr{
             .data =
-                mir::ConditionalExpr{
+                ConditionalExpr{
                     .condition = holds,
                     .then_value = settles ? settled : rest,
                     .else_value = settles ? rest : settled},
@@ -130,15 +123,15 @@ auto Search(
 }  // namespace
 
 auto AllHold(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    std::span<const mir::ExprId> conditions) -> mir::ExprId {
+    const CompilationUnit& unit, Builder block,
+    std::span<const ExprId> conditions) -> ExprId {
   return Search(unit, block, conditions, false);
 }
 
 auto AnyHolds(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    std::span<const mir::ExprId> conditions) -> mir::ExprId {
+    const CompilationUnit& unit, Builder block,
+    std::span<const ExprId> conditions) -> ExprId {
   return Search(unit, block, conditions, true);
 }
 
-}  // namespace lyra::lowering::hir_to_mir
+}  // namespace lyra::mir

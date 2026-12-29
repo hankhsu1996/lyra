@@ -105,14 +105,19 @@ auto TakesCallerLocation(
 
 namespace {
 
-// The value `expr` stores whole, for a write of a place or of a variable
-// through what holds it.
-auto StoredExpr(const Expr& expr) -> std::optional<ExprId> {
+// The value `expr`, a node of `block`, stores whole, for a write of a place, or
+// of a variable or a part of one through what holds it.
+auto StoredExpr(const Block& block, const Expr& expr) -> std::optional<ExprId> {
   if (const auto* assign = std::get_if<AssignExpr>(&expr.data)) {
     return assign->value;
   }
   if (const CallExpr* set = BuiltinCallOf(expr, support::BuiltinFn::kSet)) {
     return set->arguments.front();
+  }
+  if (const CallExpr* replaced =
+          BuiltinCallOf(expr, support::BuiltinFn::kReplacePart)) {
+    return std::get<BorrowExpr>(block.exprs.Get(replaced->arguments.at(1)).data)
+        .operand;
   }
   return std::nullopt;
 }
@@ -121,7 +126,7 @@ auto StoredExpr(const Expr& expr) -> std::optional<ExprId> {
 
 auto StoreMayDropElements(
     const CompilationUnit& unit, const Block& block, const Expr& expr) -> bool {
-  const std::optional<ExprId> stored = StoredExpr(expr);
+  const std::optional<ExprId> stored = StoredExpr(block, expr);
   return stored.has_value() &&
          HasQueueDimension(unit.types, block.exprs.Get(*stored).type);
 }
@@ -138,7 +143,8 @@ auto ReportSpan(
     return expr.span;
   }
   if (StoreMayDropElements(unit, block, expr)) {
-    const source::SpanId stored = block.exprs.Get(*StoredExpr(expr)).span;
+    const source::SpanId stored =
+        block.exprs.Get(*StoredExpr(block, expr)).span;
     return stored.IsValid() ? stored : expr.span;
   }
   return std::nullopt;

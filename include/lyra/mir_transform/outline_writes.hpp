@@ -16,15 +16,33 @@ namespace lyra::mir_transform {
 //
 //   fn write_part(variable, i, v):
 //       held = variable.unwatched_contents()
-//       if held is null: { write_part_told(variable, i, v); return }
+//       if held is null: return write_part_compared(variable, i, v)
 //       (*held)[i] = v
+//
+//   #[inline(never)] fn write_part_compared(variable, i, v):
+//       place = variable.unoverridden_contents()
+//       if place is not null and i names an element of *place:
+//           if (*place)[i] is v: return
+//           variable.replace_part(&(*place)[i], v, [i])
+//           return
+//       write_part_told(variable, i, v)
 //
 //   #[inline(never)] fn write_part_told(variable, i, v):
 //       *designate_element(designate_whole(open_for_write(variable)), i) = v
 //
-// The first is small, so a target may repeat it where it is called. A write
-// opened on something that does not answer whether anything watches -- a net's
-// driver, an object -- is one function, opening it as the second does.
+// The first is small enough to be repeated wherever a write stands, and takes
+// no storage of its own, so a process that waits beside its writes keeps
+// nothing for them.
+//
+// A write of the value a part already holds is no event for anything waiting on
+// the variable (LRM 4.3), so the second compares before the write is opened,
+// which is all such a write then costs. It compares where that is the whole of
+// the question: the write gives one part one value, and the part is there. A
+// write that works its value out of the part, or makes the part, has no second
+// function and is told whole, as is one of a variable an override was ever
+// begun over, beneath which an equal write is kept (LRM 10.6.2). A write opened
+// on something that does not answer whether anything watches -- a net's driver,
+// an object -- is one function, opening it as the last does.
 auto OutlineWrites(mir::CompilationUnit unit) -> mir::CompilationUnit;
 
 }  // namespace lyra::mir_transform

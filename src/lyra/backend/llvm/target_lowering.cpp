@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -160,14 +162,19 @@ auto TargetLowering::CallFormOf(
                   ? PlaceAccess::kRead
                   : PlaceAccess::kWrite)};
     }
-    if (builtin->fn == support::BuiltinFn::kUnwatchedContents) {
+    if (builtin->fn == support::BuiltinFn::kUnwatchedContents ||
+        builtin->fn == support::BuiltinFn::kUnoverriddenContents) {
       // A reference names storage something else keeps, so the library asks
       // whichever that is.
       const auto wrapper = WrapperOf(StorageReached(OperandType(call.args[0])));
       if (wrapper.has_value() &&
           wrapper->first == support::LibraryDecl::kCell) {
         if (const auto domain = RealizedDomainOf(*unit_, wrapper->second)) {
-          return ContentsWhereUnwatched{.domain = *domain};
+          return ContentsWhereUnmarked{
+              .domain = *domain,
+              .marks = builtin->fn == support::BuiltinFn::kUnwatchedContents
+                           ? std::numeric_limits<std::uint64_t>::max()
+                           : runtime::CellTakenOverMark()};
         }
       }
     }
@@ -568,6 +575,11 @@ auto TargetLowering::EntryOf(
                 .realization = Realization{
                     .told = ToldOf(*domain, declared, target.fn), .of = held}};
           },
+          [&](const NamedByWrapperKind&) -> Named {
+            return LibraryEntry{
+                .symbol = RuntimeSymbol(wrapper_at(0).first, target.fn),
+                .realization = std::nullopt};
+          },
           [&](const NamedByWrapperAndSource&) -> Named {
             const auto [declared, held] = wrapper_at(0);
             const support::LibraryDecl source = wrapper_at(1).first;
@@ -820,6 +832,11 @@ auto TargetLowering::ConstructorEntryOf(
             throw InternalError(
                 "llvm codegen: a constructor is named by the storage a wrapper "
                 "stands for -- please report this as a bug");
+          },
+          [&](const NamedByWrapperKind&) -> Built {
+            throw InternalError(
+                "llvm codegen: a constructor is named by the kind of wrapper "
+                "it acts on -- please report this as a bug");
           },
           [&](const NamedByWrapperAndSource&) -> Built {
             throw InternalError(

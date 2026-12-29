@@ -25,7 +25,6 @@
 #include "lyra/lowering/hir_to_mir/bitstream.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/concatenation.hpp"
-#include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/operation_bodies.hpp"
@@ -39,6 +38,7 @@
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/condition.hpp"
 #include "lyra/mir/enum_table.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
@@ -51,6 +51,7 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"
+#include "lyra/mir/value_operations.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
@@ -4612,39 +4613,6 @@ auto ArrayBodies::OperationBodyOf(support::BuiltinFn name) const
 }
 
 }  // namespace
-
-auto ElementCount(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type,
-    mir::ExprId array) -> mir::ExprId {
-  return std::visit(
-      Overloaded{
-          [&](const FixedSizeKind& fixed) {
-            return mir::BuildMachineIntLiteral(unit, block, fixed.size);
-          },
-          [&](const DynamicArrayKind&) {
-            return block.Add(
-                mir::Expr{
-                    .data =
-                        mir::CastExpr{
-                            .operand = block.Read(
-                                mir::LibraryRecordMemberPlace(
-                                    unit, block, array,
-                                    &value::DynamicArrayCore::count))},
-                    .type = unit.builtins.machine_int64});
-          },
-          [&](const QueueKind&) {
-            return block.Add(
-                mir::Expr{
-                    .data =
-                        mir::CastExpr{
-                            .operand = block.Read(
-                                mir::LibraryRecordMemberPlace(
-                                    unit, block, array,
-                                    &value::QueueCore::count))},
-                    .type = unit.builtins.machine_int64});
-          }},
-      KindOf(unit, type));
-}
 
 auto BuildDynamicArrayNew(
     const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type,

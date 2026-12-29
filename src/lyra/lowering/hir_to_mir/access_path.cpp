@@ -1,7 +1,6 @@
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -16,13 +15,13 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
-#include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/object_change.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/mir/builder.hpp"
+#include "lyra/mir/condition.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/object_operand.hpp"
@@ -31,6 +30,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_interface.hpp"
+#include "lyra/mir/value_operations.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/mir/verify.hpp"
 #include "lyra/mir/whole_select.hpp"
@@ -185,24 +185,6 @@ void RequireSettled(
 }
 
 }  // namespace
-
-auto BuildPositionWithin(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId position,
-    mir::ExprId low, mir::ExprId end) -> mir::ExprId {
-  const std::array within{
-      BuildConditionNot(
-          unit, block,
-          BuildValueOperation(
-              unit, block, support::UnknownItem::kHasUnknown, position, {},
-              unit.builtins.machine_bool)),
-      mir::BuildMachineIntComparison(
-          unit, block, mir::BinaryOp::kGreaterEqual,
-          BuildToInt64Call(unit, block, position), low),
-      mir::BuildMachineIntComparison(
-          unit, block, mir::BinaryOp::kLessThan,
-          BuildToInt64Call(unit, block, position), end)};
-  return AllHold(unit, block, within);
-}
 
 auto PositionOfStep(
     const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId within,
