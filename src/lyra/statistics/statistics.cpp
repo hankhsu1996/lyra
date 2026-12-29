@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -12,13 +11,11 @@
 #include <iterator>
 #include <malloc.h>
 #include <map>
-#include <memory>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -26,6 +23,7 @@
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/base/peak_memory.hpp"
 #include "lyra/base/work_counter.hpp"
 
 namespace lyra::statistics {
@@ -100,31 +98,6 @@ auto ResetPeakResidentSize() -> bool {
   clear << "5";
   clear.flush();
   return clear.good();
-}
-
-auto PeakResidentSize() -> std::optional<std::uint64_t> {
-  std::ifstream status("/proc/self/status");
-  std::string line;
-  while (std::getline(status, line)) {
-    constexpr std::string_view kField = "VmHWM:";
-    if (!line.starts_with(kField)) {
-      continue;
-    }
-    const std::string_view value = std::string_view(line).substr(kField.size());
-    const std::size_t start = value.find_first_not_of(" \t");
-    if (start == std::string_view::npos) {
-      return std::nullopt;
-    }
-    const std::string_view digits = value.substr(start);
-    std::uint64_t kib = 0;
-    if (std::from_chars(
-            std::to_address(digits.begin()), std::to_address(digits.end()), kib)
-            .ec != std::errc{}) {
-      return std::nullopt;
-    }
-    return kib * 1024;
-  }
-  return std::nullopt;
 }
 
 // The bytes the C library's heap has handed out and not had back, as LLVM's
@@ -283,7 +256,7 @@ StageMemory::~StageMemory() {
   // figure starts from what the process held as it started it, which the
   // process's own peak already covers, so the larger of the two is the stage's.
   const std::optional<std::uint64_t> own =
-      recording_->mark_lowered ? PeakResidentSize() : std::nullopt;
+      recording_->mark_lowered ? base::PeakResidentSize() : std::nullopt;
   const std::uint64_t heap_at_end = MallocUsage();
   State& state = TheState();
   const std::scoped_lock lock(state.lock);

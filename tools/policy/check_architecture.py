@@ -2198,7 +2198,7 @@ READS_AROUND_THE_RECORDER = {
     ("src/lyra/driver/runtime_export.cpp", "CopyFile"): COPIED_INTO_A_PROJECT,
     ("src/lyra/driver/runtime_export.cpp", "recursive_directory_iterator"):
         COPIED_INTO_A_PROJECT,
-    ("src/lyra/statistics/statistics.cpp", "ifstream"): NOT_AN_INPUT,
+    ("src/lyra/base/peak_memory.cpp", "ifstream"): NOT_AN_INPUT,
     ("src/lyra/cli/commands.cpp", "getenv"): NOT_AN_INPUT,
     ("src/lyra/cli/commands.cpp", "equivalent"): ASKED_BY_EVERY_BUILD,
     ("src/lyra/cli/commands.cpp", "is_regular_file"): REPLACED_BY_AN_OUTPUT,

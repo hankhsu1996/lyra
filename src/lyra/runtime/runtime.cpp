@@ -26,6 +26,7 @@
 #include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/base/peak_memory.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/base/time.hpp"
@@ -60,8 +61,7 @@ namespace lyra::runtime {
 
 namespace {
 
-// What the run has cost the processor so far, which is the statistic LRM 20.2
-// Table 20-1's most verbose level asks a tool to report.
+// What the run has cost the processor so far.
 auto ProcessorSeconds() -> double {
   return static_cast<double>(std::clock()) /
          static_cast<double>(CLOCKS_PER_SEC);
@@ -499,8 +499,15 @@ void Runtime::ReportSimulationControl(
   std::string line = std::format(
       "{}: note: '{}' at time {}",
       SourceLocationText(base::BoundSourceLocation(task)), task, now_.load());
+  // The most verbose number asks for statistics of the memory and the processor
+  // time the run has used (LRM 20.2, Table 20-1).
   if (selected == 2) {
     line += std::format(", {:.3f}s of processor time", ProcessorSeconds());
+    if (const std::optional<std::uint64_t> peak = base::PeakResidentSize()) {
+      line += std::format(
+          ", {:.1f} MiB of peak memory",
+          static_cast<double>(*peak) / (1024 * 1024));
+    }
   }
   diagnostic_.Line(line);
 }
