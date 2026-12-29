@@ -271,12 +271,19 @@ auto BuildMirBinaryExpr(
       return at_result_type(case_equality());
     case hir::BinaryOp::kCaseInequality:
       return at_result_type(BuildLogicalNot(unit, block, case_equality()));
+    // Only an integral value has bits a wildcard could match, so over any other
+    // operand the comparison is `==` (LRM 11.4.6, 11.4.13).
     case hir::BinaryOp::kWildcardEquality:
-      return at_result_type(wildcard_equality());
+      return unit.types.Get(lhs_type).IsIntegral()
+                 ? at_result_type(wildcard_equality())
+                 : logical_equality(support::EqualityItem::kEqual);
     // SV spells `!=?` as an operator of its own, answering with the negation of
     // the comparison beside it (LRM 11.4.6).
     case hir::BinaryOp::kWildcardInequality:
-      return at_result_type(BuildLogicalNot(unit, block, wildcard_equality()));
+      return unit.types.Get(lhs_type).IsIntegral()
+                 ? at_result_type(
+                       BuildLogicalNot(unit, block, wildcard_equality()))
+                 : logical_equality(support::EqualityItem::kNotEqual);
     case hir::BinaryOp::kPower:
       return library(support::BuiltinFn::kPow);
     case hir::BinaryOp::kLogicalShiftLeft:

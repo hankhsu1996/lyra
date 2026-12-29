@@ -35,13 +35,15 @@ auto IsNull(const hir::TypePool& types, hir::TypeId type) -> bool {
   return types.Get(type).Is<hir::NullType>();
 }
 
-// Whether `op` compares its operands for equality, the comparisons LRM 8.4,
-// 6.14 and 25.9 admit `null` to.
+// Whether `op` compares its operands for equality, the comparisons LRM 6.14,
+// 8.4, 11.4.6 and 25.9 admit `null` to.
 auto ComparesForEquality(slang::ast::BinaryOperator op) -> bool {
   using slang::ast::BinaryOperator;
   return op == BinaryOperator::Equality || op == BinaryOperator::Inequality ||
          op == BinaryOperator::CaseEquality ||
-         op == BinaryOperator::CaseInequality;
+         op == BinaryOperator::CaseInequality ||
+         op == BinaryOperator::WildcardEquality ||
+         op == BinaryOperator::WildcardInequality;
 }
 
 }  // namespace

@@ -11,8 +11,15 @@
 // identity is not a property of the type a name reaches it through, since a
 // class is singly inherited (LRM 8.13). A `process` handle is an object handle
 // too (LRM 9.7), so the same comparisons hold of one.
+//
+// The wildcard equality operators are equivalent to the logical ones where
+// their operands are class handles, interface class handles or null (LRM
+// 11.4.6), so ==? and !=? answer as == and != do.
 module Top;
-  class Base;
+  interface class Named;
+  endclass
+
+  class Base implements Named;
     int held;
   endclass
 
@@ -24,6 +31,7 @@ module Top;
   Base second;
   Derived derived;
   Base empty;
+  Named named;
   process runner;
 
   int held_is_null;
@@ -105,6 +113,25 @@ module Top;
 
     process_is_null = (runner == null);
     process_case_is_null = (runner === null);
+
+    named = second;
+    if (!(second !=? null)) $fatal(1, "a held handle is not !=? null");
+    if (second ==? null) $fatal(1, "a held handle is ==? null");
+    if (!(null ==? empty)) $fatal(1, "null is not ==? an empty handle");
+    if (null !=? empty) $fatal(1, "null is !=? an empty handle");
+    if (!(first ==? derived))
+      $fatal(1, "two views of one object are not ==?");
+    if (first !=? derived) $fatal(1, "two views of one object are !=?");
+    if (first ==? second) $fatal(1, "two objects are ==?");
+    if (!(first !=? second)) $fatal(1, "two objects are not !=?");
+    if (!(named ==? second))
+      $fatal(1, "an interface class handle is not ==? its object");
+    if (named !=? second)
+      $fatal(1, "an interface class handle is !=? its object");
+    if (named ==? null)
+      $fatal(1, "a held interface class handle is ==? null");
+    if (!(null ==? null)) $fatal(1, "null is not ==? null");
+    if (null !=? null) $fatal(1, "null is !=? null");
   end
 
   final begin

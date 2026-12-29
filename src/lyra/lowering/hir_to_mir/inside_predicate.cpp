@@ -46,12 +46,11 @@ namespace lyra::lowering::hir_to_mir {
 namespace {
 
 // Whether `left` matches the single value `value`, both evaluated where
-// `domain` stands (LRM 11.4.13): by wildcard equality where the comparison is
-// of integral values, so an x or z bit of `value` is a do-not-care and one of
-// `left` is not, and by equality where it is not. The front end brings the
-// left operand and every member that is no array to the type the comparison is
-// made at; an element of an array is reached only as it is evaluated, so it is
-// brought there here.
+// `domain` stands (LRM 11.4.13): by wildcard equality, so an x or z bit of an
+// integral `value` is a do-not-care and one of `left` is not. The front end
+// brings the left operand and every member that is no array to the type the
+// comparison is made at; an element of an array is reached only as it is
+// evaluated, so it is brought there here.
 template <typename Domain>
 auto MatchesSingleValue(
     const mir::CompilationUnit& unit, const Domain& domain,
@@ -59,16 +58,14 @@ auto MatchesSingleValue(
     -> diag::Result<typename Domain::Operand> {
   const mir::TypeId compared_at = domain.TypeOf(left);
   const mir::Type& type = unit.types.Get(compared_at);
-  const bool integral = type.IsIntegral();
-  if (integral || type.Is<mir::RealType>() ||
+  if (type.IsIntegral() || type.Is<mir::RealType>() ||
       type.IsDeclaredBy(support::LibraryDecl::kString)) {
     auto converted = domain.AtType(value, compared_at);
     if (!converted) return std::unexpected(std::move(converted.error()));
     value = *converted;
   }
   auto matched = domain.Binary(
-      integral ? hir::BinaryOp::kWildcardEquality : hir::BinaryOp::kEquality,
-      left, value,
+      hir::BinaryOp::kWildcardEquality, left, value,
       mir::OneBitAnswerType(
           unit, std::array{compared_at, domain.TypeOf(value)}));
   if (!matched) return std::unexpected(std::move(matched.error()));
