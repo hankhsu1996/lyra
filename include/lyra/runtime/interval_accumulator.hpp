@@ -185,7 +185,7 @@ struct BitsOriginalAt {
 // something. Each list is ordered by its paths, a path before every path
 // inside it, holds no part lying in another, and keeps its room once emptied,
 // so keeping originals again asks for no storage once it has.
-struct IntervalAccumulator : IntrusiveListNode<IntervalAccumulator> {
+struct IntervalAccumulator : IntrusiveListNode {
   std::vector<PartOriginalAt> parts;
   // The originals of bits of integral values, none lying in a part
   // `parts` holds.

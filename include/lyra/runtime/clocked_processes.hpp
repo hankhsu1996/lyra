@@ -33,7 +33,7 @@ struct Trigger;
 
 // One place one clocked process uses, among those using it for as long as the
 // process waits with its clock.
-struct PlaceUse : IntrusiveListNode<PlaceUse> {
+struct PlaceUse : IntrusiveListNode {
   ClockedProcess* process = nullptr;
   PlaceUsers* users = nullptr;
 };
@@ -118,7 +118,7 @@ using UsedPlaces = std::unordered_map<Observable*, UsedPlace>;
 // run at the next few with nothing told, as many as the stretch so far has
 // earned, and then told again: it runs at most about twice as often as it has
 // to, and a steady one is told once in eight runs.
-struct ClockedProcess : IntrusiveListNode<ClockedProcess> {
+struct ClockedProcess : IntrusiveListNode {
   // Something is about to act on a place it uses, which still holds what it
   // held. Where it was idle, it runs now for each edge since then whose updates
   // have not begun to land, which each found it doing again what it did last:

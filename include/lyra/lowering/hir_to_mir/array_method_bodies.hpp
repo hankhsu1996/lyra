@@ -22,6 +22,7 @@
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/callable_id.hpp"
+#include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/condition.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
@@ -73,8 +74,6 @@ enum class WalkFrom : std::uint8_t { kFirst, kLast };
 template <typename Bodies>
 class ArrayMethodBodies : public OperationBodies {
  public:
-  using OperationBodies::OperationBodies;
-
   // `value` as an element of an array of this type held to the bounds
   // `bounds(block)` names, at those they give each element (LRM 7.10.5). An
   // array whose elements hold no queue is not asked for its bounds, so a walk
@@ -622,6 +621,16 @@ class ArrayMethodBodies : public OperationBodies {
           block.AppendStmt(
               mir::ReturnStmt{.value = AnsweredLocal(block, found, result)});
         });
+  }
+
+ private:
+  // Only `Bodies` builds this, so nothing is taken for a kind it is not.
+  friend Bodies;
+
+  ArrayMethodBodies(
+      const mir::CompilationUnit& unit, mir::TypeId whole,
+      std::vector<mir::TypeId> members, OwnTarget own)
+      : OperationBodies(unit, whole, std::move(members), std::move(own)) {
   }
 };
 

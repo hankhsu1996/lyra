@@ -14,7 +14,7 @@ class RuntimeProcess;
 // A process's place among those its owner reaches. Until the process ends the
 // place holds it there; from then on only what else refers to it does, and the
 // place goes with it.
-struct OwnedPlace : IntrusiveListNode<OwnedPlace> {
+struct OwnedPlace : IntrusiveListNode {
   explicit OwnedPlace(RuntimeProcess& process) : process(&process) {
   }
 

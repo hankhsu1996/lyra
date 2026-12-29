@@ -38,7 +38,7 @@ enum class SchedulableKind : std::uint8_t {
 // one sits in every coroutine frame and stands for every static process, so it
 // states which it is in a byte rather than through a table of functions, as an
 // LLVM value states its subclass; each entry below is a switch over that byte.
-class Schedulable : public IntrusiveListNode<Schedulable> {
+class Schedulable : public IntrusiveListNode {
  public:
   Schedulable(const Schedulable&) = delete;
   auto operator=(const Schedulable&) -> Schedulable& = delete;

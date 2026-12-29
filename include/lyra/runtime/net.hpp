@@ -1448,8 +1448,6 @@ class PositionalNet : public ConnectableNet {
   }
 
  protected:
-  PositionalNet() : ConnectableNet(driven_) {
-  }
   ~PositionalNet() = default;
 
   // Has the takeover at `level` of `generation` record `forced`, the positions
@@ -1478,6 +1476,12 @@ class PositionalNet : public ConnectableNet {
   }
 
  private:
+  // Only `Self` builds this, so nothing is taken for a net it is not.
+  friend Self;
+
+  PositionalNet() : ConnectableNet(driven_) {
+  }
+
   // This net as the physical nets it reaches see it, made only once the net
   // needs a resolution. It is apart from the net rather than something the net
   // is, so the net stays the one thing a wait registers on, at the address its
