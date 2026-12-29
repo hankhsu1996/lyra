@@ -401,14 +401,19 @@ auto LowerBuiltinMethodCall(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     const hir::BuiltinMethodRef& b, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
-  // What a triggered state was at an earlier tick is sampled in the Postponed
-  // region of that tick (LRM 16.5.1), which no history takes.
-  if (b.method == support::BuiltinFn::kTriggered &&
-      !frame.prior_ticks.empty()) {
-    return diag::Fail(
-        frame.span, diag::DiagCode::kUnsupportedExpressionForm,
-        "a value at an earlier tick of an event's or a sequence's triggered "
-        "state is not yet supported");
+  if (b.method == support::BuiltinFn::kTriggered) {
+    // A history keeps the state of an event it can name at every tick, and
+    // answers before the walk reaches here.
+    if (!frame.prior_ticks.empty()) {
+      return diag::Fail(
+          frame.span, diag::DiagCode::kUnsupportedExpressionForm,
+          "a past value of 'triggered' on an event chosen by an automatic "
+          "variable, a function call, a constant cast, another sampled value "
+          "or a virtual interface is not yet supported");
+    }
+    // The sampled value of the state is its current value, that of the event
+    // the call is written on now (LRM 16.5.1).
+    frame = frame.WithReadsAsOf(ReadsAsOf::kNow);
   }
   const support::RuntimeEntry entry = support::RuntimeEntryOf(b.method);
   // LRM 7.9.4 -- 7.9.7 traversal answers with two values and has to place one

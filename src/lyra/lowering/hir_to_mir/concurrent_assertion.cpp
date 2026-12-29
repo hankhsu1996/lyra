@@ -304,26 +304,6 @@ auto ArmOf(const AttemptCode& code, std::uint64_t outcome) -> const ActionArm& {
   return outcome == support::kAssertionFails ? code.fail : code.pass;
 }
 
-// Keeps what `lower` writes for the region whose effects `effects` answers,
-// where it runs as an execution of its own (LRM 16.14.1).
-auto KeepForRegion(
-    ProcessLowerer& action, const WalkFrame& frame, support::BuiltinFn effects,
-    const std::function<diag::Result<void>(const WalkFrame&)>& lower)
-    -> diag::Result<void> {
-  mir::CompilationUnit& unit = action.Owner().Unit();
-  ClosureBuilder kept(unit, frame, support::ClosureKind::kFn);
-  RunDeferredBodyOnNoThread(action.Owner(), frame, kept);
-  auto lowered = lower(kept.Frame());
-  if (!lowered) return lowered;
-  mir::Builder block = frame.Builder();
-  mir::Expr keeper = BuildRegionEffectsCallExpr(action.Owner(), block, effects);
-  block.AppendStmt(
-      mir::ExprStmt{
-          .expr = block.Add(BuildEmplacedClosure(
-              unit, frame, std::move(keeper), kept.BuildVoid()))});
-  return {};
-}
-
 // One item attached to a sequence's match, run where `frame` stands as the
 // match ends (LRM 16.10, 16.11): an assignment or an increment of a local
 // variable made there, or a subroutine call, what it is passed by value
@@ -350,7 +330,7 @@ auto LowerMatchItemInto(
   const ArgumentsEvaluatedEarlier arguments{
       .operands = operands, .statement = &frame};
   return KeepForRegion(
-      action, frame, support::BuiltinFn::kReactiveEffects,
+      action.Owner(), frame, support::BuiltinFn::kReactiveEffects,
       [&](const WalkFrame& reactive) -> diag::Result<void> {
         ClosureBuilder execution(
             unit, reactive, ActionClosureKind(item.can_stop));
@@ -496,7 +476,7 @@ auto KeepActionForReactive(
     ProcessLowerer& action, const WalkFrame& frame, const ActionArm& arm,
     const AttemptCode& code) -> diag::Result<void> {
   return KeepForRegion(
-      action, frame, support::BuiltinFn::kReactiveEffects,
+      action.Owner(), frame, support::BuiltinFn::kReactiveEffects,
       [&](const WalkFrame& reactive) {
         return LowerActionInto(
             action, reactive, arm, code.written_at, code.described);
@@ -973,7 +953,7 @@ class StepsOfAttempts {
   [[nodiscard]] auto RequestAtNextStep(const WalkFrame& frame) const
       -> diag::Result<void> {
     return KeepForRegion(
-        *action_, frame, support::BuiltinFn::kNextObservedEffects,
+        action_->Owner(), frame, support::BuiltinFn::kNextObservedEffects,
         [&](const WalkFrame& later) -> diag::Result<void> {
           Request(later);
           return {};
@@ -1008,7 +988,7 @@ class StepsOfAttempts {
         *unit_, first, *cells_->step_due,
         mir::BuildMachineWord(*unit_, first.Builder(), 1));
     auto kept = KeepForRegion(
-        *action_, first, support::BuiltinFn::kPassEndEffects,
+        action_->Owner(), first, support::BuiltinFn::kPassEndEffects,
         [&](const WalkFrame& after) -> diag::Result<void> {
           CallOwnFunction(*unit_, after, step_);
           return {};

@@ -1,11 +1,13 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/time.hpp"
+#include "lyra/diag/diagnostic.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -168,6 +170,15 @@ struct DelayRead {
     const UnitLowerer& unit_lowerer, mir::Builder block,
     support::BuiltinFn entry, std::vector<mir::ExprId> arguments = {})
     -> mir::Expr;
+
+// Appends to the block `frame` builds into the statement leaving what `lower`
+// writes for the region whose effects `effects` answers, where it runs on no
+// thread.
+[[nodiscard]] auto KeepForRegion(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    support::BuiltinFn effects,
+    const std::function<diag::Result<void>(const WalkFrame&)>& lower)
+    -> diag::Result<void>;
 
 // Builds the diagnostic broker expression `current_runtime().Diagnostic()`:
 // a `Diagnostic` method call on the engine handle, typed as the unit's

@@ -69,7 +69,11 @@ auto LowerConversionExpr(
     Lowerer& lowerer, WalkFrame frame,
     const slang::ast::ConversionExpression& conv, source::Span span)
     -> diag::Result<hir::Expr> {
-  auto operand_or = lowerer.LowerExpr(conv.operand(), frame);
+  const hir::ConversionKind kind = LowerConversionKind(conv);
+  auto operand_or = lowerer.LowerExpr(
+      conv.operand(), kind == hir::ConversionKind::kConstCast
+                          ? frame.ReadingCurrentValues()
+                          : frame);
   if (!operand_or) return std::unexpected(std::move(operand_or.error()));
   const hir::ExprId operand_id = frame.Exprs().Add(*std::move(operand_or));
   auto type_id = lowerer.Owner().InternExpressionType(conv, span);
@@ -78,7 +82,7 @@ auto LowerConversionExpr(
       .type = *type_id,
       .data =
           hir::ConversionExpr{
-              .kind = LowerConversionKind(conv),
+              .kind = kind,
               .operand = operand_id,
           },
       .span = frame.InternSpan(span),

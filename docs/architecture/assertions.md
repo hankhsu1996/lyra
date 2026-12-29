@@ -30,12 +30,13 @@ taken before its reader existed and kept until it asks; `$past` keeps several.
 **A sampled value belongs to the variable or the net.** LRM 16.5.1 defines the sampled value of a
 variable as its value in the Preponed region and that of an expression recursively over its
 operands, a call being made on the sampled values of its arguments. A net is sampled the same way,
-its default sampled value being its type's default (LRM 6.8, Table 6-7). Three things answer with
-their current value instead -- an automatic variable, an assertion local variable and a `const'`
-cast -- and the exceptions are stated on the variable or the cast, so an expression mixing them is
-composed over each part's own answer: `$past(b[i])` is the past `b` at the current `i`. A constant
-(LRM 6.20) has one value throughout, so its sampled value is that value and none is kept. The
-signature of the unit declaring it says a name is one, so a read from another unit asks nothing.
+its default sampled value being its type's default (LRM 6.8, Table 6-7). Four things answer with
+their current value instead -- an automatic variable, an assertion local variable, a `const'` cast
+and the triggered state of an event -- and the exceptions are stated on each, so an expression
+mixing them is composed over each part's own answer: `$past(b[i])` is the past `b` at the current
+`i`. A constant (LRM 6.20) has one value throughout, so its sampled value is that value and none is
+kept. The signature of the unit declaring it says a name is one, so a read from another unit asks
+nothing.
 
 **It is kept as a copy the next changing slot brings up to date.** Armed storage keeps, from the
 moment it is armed, a copy of its whole value and the time slot that copy answers for. The first
@@ -104,23 +105,34 @@ refused with the diagnostic the standard requires, never sampled against a guess
 **A history is kept by the process of its clocking event.** A history has to record every tick
 whether or not anything was waiting when it happened, which an observation armed by a reader does
 not. So what each sampled value function keeps is recorded by the process the instance its body
-belongs to has for the function's clock (Where it runs, below), which at each tick records the
-sampled value of each piece. The value is the same wherever in the step it is taken, since it is the
-one the step began with. `$past(e, k)` reads the kth strictly prior tick (LRM 16.9.3), and a tick is
-prior to the time steps after its own, whichever region asks. So a history knows the time step its
-newest entry was recorded in, and a read in that same step passes over it. Every reader of the step
-then agrees, whether it ran before the process or after it, in the Observed region, the Reactive one
-or the Postponed one.
+belongs to has for the function's clock (Where it runs, below), which at each tick records each
+piece. A sampled value is the same wherever in the step it is taken, since it is the one the step
+began with; the triggered state of an event is taken as the step ends (below). `$past(e, k)` reads
+the kth strictly prior tick (LRM 16.9.3), and a tick is prior to the time steps after its own,
+whichever region asks. So a history knows the time step its newest entry was recorded in, and a read
+in that same step passes over it. Every reader of the step then agrees, whether it ran before the
+process or after it, in the Observed region, the Reactive one or the Postponed one.
 
 **What is kept is each piece of the operand that has a past.** `$past(e)` is `e` evaluated where the
 call stands as of the tick it names: every static variable it reads as of that tick, every
 automatic, constant cast and value a procedural assertion saved as it is now. So a value per tick is
 kept for each largest piece of `e` that reads a sampled variable and nothing read as now, and makes
-no call: operators and selects compute the same over a tick's values whenever they run.
-`$past(mem[addr])` with a static `addr` keeps one element per tick, `$past(mem[i])` with an
-automatic `i` keeps `mem`, `$past(const'(x))` keeps nothing. A piece read inside another sampled
-value function of the operand is kept as that function's history holds it, at each tick of the outer
-function's clock, so functions nest across clocks with every history of a fixed depth.
+no call, the triggered state of an event apart: operators and selects compute the same over a tick's
+values whenever they run. `$past(mem[addr])` with a static `addr` keeps one element per tick,
+`$past(mem[i])` with an automatic `i` keeps `mem`, `$past(const'(x))` keeps nothing. A piece read
+inside another sampled value function of the operand is kept as that function's history holds it, at
+each tick of the outer function's clock, so functions nest across clocks with every history of a
+fixed depth.
+
+**The triggered state of an event is kept as each tick's time step ends.** Its sampled value is its
+current value, and its past one is what it was in the Postponed region of the past tick (LRM
+16.5.1), so an event triggered anywhere in the step counts, in the Reactive region too. The state,
+the event it is asked of included, is therefore a piece of its own, `a` and `ev.triggered` two of
+them in `$past(a & ev.triggered)`: at each tick the clock's process leaves a record to be made in
+the Postponed region. No read needs to know which has run, since none in the step looks at that
+tick. The default is false whatever an initializer triggered. The state of an event chosen by an
+automatic variable, a call, a constant cast, another sampled value or a virtual interface is not yet
+kept, and a past value of one is refused.
 
 A call in `e` is part of the value too: `$past(f(x))` at one tick is what `f(x)` answered at the
 earlier one (LRM 16.9.3, F.6.2), and only a call handed something read as it is now has to wait for

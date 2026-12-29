@@ -694,6 +694,13 @@ auto DumpsPortsOfTheCallingModule(const slang::ast::CallExpression& call)
              });
 }
 
+// Whether `call` reads the triggered state of an event (LRM 15.5.3), whose one
+// argument is the event.
+auto IsTriggeredStateOfEvent(const slang::ast::CallExpression& call) -> bool {
+  return call.isSystemCall() && call.getSubroutineName() == "triggered" &&
+         call.arguments().size() == 1 && call.arguments()[0]->type->isEvent();
+}
+
 // A call to a system task or function (LRM 20, 21), or to a method the
 // language defines on a value of a built-in type, which the front end spells
 // as a system call on that value. `receiver_type` is the type of the first
@@ -757,10 +764,7 @@ auto LowerSystemCall(
     }
   }
 
-  if (receiver_type.has_value() &&
-      types.Get(*receiver_type).Is<hir::EventType>() && name == "triggered") {
-    // LRM 15.5.3: `e.triggered` returns true for the duration of the time
-    // slot in which the event was last triggered.
+  if (IsTriggeredStateOfEvent(call)) {
     auto type_id = unit_lowerer.InternExpressionType(call, span);
     if (!type_id) return std::unexpected(std::move(type_id.error()));
     return hir::Expr{
@@ -1654,9 +1658,13 @@ auto LowerCallExpr(
               : std::nullopt);
       continue;
     }
-    auto arg_or = lowerer.LowerExpr(
-        *arg,
-        reads_sampled_operand && i == 0 ? frame.ReadingSampledValues() : frame);
+    WalkFrame arg_frame = frame;
+    if (reads_sampled_operand && i == 0) {
+      arg_frame = frame.ReadingSampledValues();
+    } else if (IsTriggeredStateOfEvent(call)) {
+      arg_frame = frame.ReadingCurrentValues();
+    }
+    auto arg_or = lowerer.LowerExpr(*arg, arg_frame);
     if (!arg_or) return std::unexpected(std::move(arg_or.error()));
     if (i == 0) {
       receiver_type = arg_or->type;

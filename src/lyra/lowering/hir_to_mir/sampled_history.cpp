@@ -20,6 +20,7 @@
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
@@ -30,6 +31,7 @@
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -183,12 +185,18 @@ auto PriorTickRead(
                 std::move(arguments), read_only(value))),
         value);
   };
+  const auto value_at_tick = [&] {
+    return at(
+        support::BuiltinFn::kSampledHistoryAt,
+        unit.types.Get(block.Get(cell).type).ValueType(), {back});
+  };
   return std::visit(
       Overloaded{
           [&](const KeptAsValue&) -> diag::Result<mir::Expr> {
-            return at(
-                support::BuiltinFn::kSampledHistoryAt,
-                unit.types.Get(block.Get(cell).type).ValueType(), {back});
+            return value_at_tick();
+          },
+          [&](const KeptAsTriggeredState&) -> diag::Result<mir::Expr> {
+            return value_at_tick();
           },
           // The member the read names now, as the reference a history of
           // variables finds it by.
@@ -243,6 +251,22 @@ void AppendHistoryCall(
                   std::move(arguments), unit.builtins.void_type))});
 }
 
+// Records in the history of `call`, in `frame`'s block, what `piece` is there.
+template <ExprLowerer Lowerer>
+auto AppendRecord(
+    Lowerer& reader, const WalkFrame& frame, hir::ExprId call,
+    const KeptPiece& piece) -> diag::Result<void> {
+  mir::CompilationUnit& unit = reader.Owner().Unit();
+  mir::Builder block = frame.Builder();
+  const mir::ExprId cell =
+      block.Add(reader.Histories().CellOf(unit, frame, call, piece));
+  auto value_or = KeptValue(reader, frame, piece);
+  if (!value_or) return std::unexpected(std::move(value_or.error()));
+  AppendHistoryCall(
+      unit, block, support::BuiltinFn::kSampledHistoryPush, cell, {*value_or});
+  return {};
+}
+
 // Has each tick of the clock of the sampled value function `id` record what
 // the function keeps, whether or not anything reads it there. A history owes
 // nothing before the first tick, since it starts out full of the default
@@ -258,21 +282,26 @@ auto RecordAtEachTick(
   const WalkFrame tick = tick_or->WithSpan(call.span);
   mir::Builder ticked = tick.Builder();
   for (const KeptPiece& piece : reader.Histories().PiecesOf(id)) {
-    const mir::ExprId cell =
-        ticked.Add(reader.Histories().CellOf(unit, tick, id, piece));
     auto recorded = std::visit(
         Overloaded{
-            [&](const KeptAsValue&) -> diag::Result<void> {
-              auto settled_or = KeptValue(reader, tick, piece);
-              if (!settled_or) {
-                return std::unexpected(std::move(settled_or.error()));
+            [&](const KeptAsValue&) {
+              return AppendRecord(reader, tick, id, piece);
+            },
+            // What a history inside holds of a state is of a tick whose step
+            // is over.
+            [&](const KeptAsTriggeredState&) {
+              if (!piece.through.empty()) {
+                return AppendRecord(reader, tick, id, piece);
               }
-              AppendHistoryCall(
-                  unit, ticked, support::BuiltinFn::kSampledHistoryPush, cell,
-                  {*settled_or});
-              return {};
+              return KeepForRegion(
+                  reader.Owner(), tick, support::BuiltinFn::kPostponedEffects,
+                  [&](const WalkFrame& postponed) {
+                    return AppendRecord(reader, postponed, id, piece);
+                  });
             },
             [&](const MemberOfEveryScope&) -> diag::Result<void> {
+              const mir::ExprId cell =
+                  ticked.Add(reader.Histories().CellOf(unit, tick, id, piece));
               AppendHistoryCall(
                   unit, ticked, support::BuiltinFn::kSampledHistoriesPush, cell,
                   {});
@@ -310,13 +339,14 @@ auto InstallVariables(
   return {};
 }
 
-// Fills each piece's history with what the piece is now, which where the
-// design activates is its default sampled value (LRM 16.5.1): the answer the
-// standard requires of a read reaching further back than the ticks that have
-// happened, so a history that starts full has no empty case and keeps no
-// count of them. The members a read through a virtual interface chooses among,
-// one in every scope of its class, are filled the same way, each by the
-// runtime from the member itself, once armed.
+// Fills each piece's history with its default sampled value (LRM 16.5.1): what
+// the piece is where the design activates, and false for the triggered state
+// of an event. That is the answer the standard requires of a read reaching
+// further back than the ticks that have happened, so a history that starts
+// full has no empty case and keeps no count of them. The members a read
+// through a virtual interface chooses among, one in every scope of its class,
+// are filled the same way, each by the runtime from the member itself, once
+// armed.
 template <ExprLowerer Lowerer>
 auto InstallHistory(
     Lowerer& reader, const WalkFrame& activate_frame, hir::ExprId id)
@@ -338,6 +368,18 @@ auto InstallHistory(
               AppendHistoryCall(
                   unit, block, support::BuiltinFn::kSampledHistoryInstall, cell,
                   {*value_or, *depth_or});
+              return {};
+            },
+            // A design can trigger an event before it activates, and the
+            // default sampled value of the state is false all the same (LRM
+            // 16.5.1).
+            [&](const KeptAsTriggeredState&) -> diag::Result<void> {
+              const mir::ExprId untriggered = mir::BuildIntegralLiteral(
+                  unit, block, unit.types.Get(block.Get(cell).type).ValueType(),
+                  mir::IntegralConstant{.value_words = {0}, .state_words = {}});
+              AppendHistoryCall(
+                  unit, block, support::BuiltinFn::kSampledHistoryInstall, cell,
+                  {untriggered, *depth_or});
               return {};
             },
             [&](const MemberOfEveryScope& kept_member) -> diag::Result<void> {
