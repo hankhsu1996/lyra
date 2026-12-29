@@ -1290,20 +1290,6 @@ auto NamedIn(
   return path;
 }
 
-auto ReachesUnionMember(const AccessPath& path) -> bool {
-  const std::optional<StepsWithinValue>& within = path.descent.WithinValue();
-  return within.has_value() &&
-         std::visit(
-             Overloaded{
-                 [](const StepToUnionMember&) { return true; },
-                 [](const StepToBits&) { return false; },
-                 [](const StepToSlice&) { return false; },
-                 [](const StepToQueueSlice&) { return false; },
-                 [](const StepToArrayRange&) { return false; },
-                 [](const StepToCharacter&) { return false; }},
-             within->first);
-}
-
 auto LendableSteps(const AccessPath& path) -> std::size_t {
   const std::span<const StorageStep> storage = path.descent.ToStorage();
   return static_cast<std::size_t>(
@@ -1816,19 +1802,20 @@ auto StoreIntoUnionStorage(
                 unit, block, value, block.Get(reached.place).type));
 }
 
-// A write of `value` into the elements `range` names of `array`, which lies in
-// a union's storage and so is no storage of its own to be written in place (LRM
-// 7.3, 11.4.14.4): the array as it holds when the write lands, with those
-// elements replaced, written over the whole array.
-auto StoreArrayRangeIntoUnionStorage(
+// A write of `value` into the elements `run` names of `array`, which lies
+// within a value -- a member of an untagged union, a slice -- and so is no
+// storage of its own to be written in place (LRM 7.3, 7.4.5, 11.4.14.4): the
+// array as it holds when the write lands, with those elements replaced as the
+// array type's own body `answers`, at `type_arguments`, replaces them, written
+// over the whole array.
+auto StoreRunWithinValue(
     const mir::CompilationUnit& unit, mir::Builder block,
-    const AccessPath& array, const StepToArrayRange& range, mir::ExprId value)
-    -> mir::Expr {
+    const AccessPath& array, support::BuiltinFn answers,
+    std::vector<mir::TypeId> type_arguments, const ElementRun& run,
+    mir::ExprId value) -> mir::Expr {
   const mir::ExprId held = PathValue(unit, block, array);
   const mir::TypeId array_type = block.Get(held).type;
-  std::vector<mir::ExprId> arguments = RunArguments(
-      unit, block,
-      ElementRun{.positions = {range.start}, .count = range.count});
+  std::vector<mir::ExprId> arguments = RunArguments(unit, block, run);
   arguments.push_back(mir::Borrow(unit, block, value));
   const mir::ExprId replaced = block.Add(
       mir::MakeCallExpr(
@@ -1836,33 +1823,86 @@ auto StoreArrayRangeIntoUnionStorage(
               .target =
                   mir::TypeOperationTarget{
                       .type = array_type,
-                      .answers = support::BuiltinFn::kWithArrayRange},
+                      .answers = answers,
+                      .arguments = std::move(type_arguments)},
               .receiver = mir::Borrow(unit, block, held)},
           std::move(arguments), array_type));
-  return StoreIntoUnionStorage(unit, block, array, replaced);
+  return BuildStoreExpr(unit, block, array, replaced);
 }
 
-// The array range `path` ends in, none where it ends in another part.
-auto ArrayRangeAtTheEnd(const AccessPath& path)
-    -> std::optional<StepToArrayRange> {
-  using Range = std::optional<StepToArrayRange>;
-  const DescentStep last = path.descent.Steps().back();
-  return VisitKind(
-      last,
-      Overloaded{
-          [](const StepToArrayRange& range) -> Range { return range; },
-          [](const StepToElement&) -> Range { return std::nullopt; },
-          [](const StepToAssocElement&) -> Range { return std::nullopt; },
-          [](const StepToComponent&) -> Range { return std::nullopt; },
-          [](const StepToTaggedMember&) -> Range { return std::nullopt; },
-          [](const StepToBits&) -> Range { return std::nullopt; },
-          [](const StepToSlice&) -> Range { return std::nullopt; },
-          [](const StepToQueueSlice&) -> Range { return std::nullopt; },
-          [](const StepToCharacter&) -> Range { return std::nullopt; },
-          [](const StepToUnionMember&) -> Range { return std::nullopt; }});
+// The part `path` ends in, where it is a `Kind` of part of a value.
+template <typename Kind>
+auto LastStepAs(const AccessPath& path) -> std::optional<Kind> {
+  const std::vector<DescentStep> steps = path.descent.Steps();
+  if (steps.empty()) return std::nullopt;
+  const auto* within = std::get_if<ValueStepKind>(&steps.back().to);
+  const auto* kind = within == nullptr ? nullptr : std::get_if<Kind>(within);
+  return kind == nullptr ? std::nullopt : std::optional<Kind>(*kind);
+}
+
+// The position in the array of the element at `position` of `slice`, which has
+// `held` elements: -1, which no array has, where the slice has no element
+// there, though the array may (LRM 7.4.5).
+auto PositionOfSliceElement(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    const StepToSlice& slice, std::uint64_t held, mir::ExprId position)
+    -> mir::ExprId {
+  mir::Builder block = frame.Builder();
+  const mir::ExprId within = EvaluatedOnce(frame, position);
+  return PositionFrom(
+      unit, block,
+      mir::BuildMachineIntConditional(
+          unit, block,
+          BuildPositionWithin(
+              unit, block, within, mir::BuildMachineIntLiteral(unit, block, 0),
+              mir::BuildMachineCount(unit, block, held)),
+          BuildToInt64Call(
+              unit, block, BuildPositionSum(unit, block, slice.start, within)),
+          mir::BuildMachineIntLiteral(unit, block, -1)));
+}
+
+// Whether `path` reaches its part through a member of an untagged union, which
+// is a view of the union's storage rather than storage of its own (LRM 7.3):
+// a write below it lands on the storage's positions, found by arithmetic on
+// the operands of the steps after the member.
+auto ReachesUnionMember(const AccessPath& path) -> bool {
+  const std::optional<StepsWithinValue>& within = path.descent.WithinValue();
+  return within.has_value() &&
+         std::visit(
+             Overloaded{
+                 [](const StepToUnionMember&) { return true; },
+                 [](const StepToBits&) { return false; },
+                 [](const StepToSlice&) { return false; },
+                 [](const StepToQueueSlice&) { return false; },
+                 [](const StepToArrayRange&) { return false; },
+                 [](const StepToCharacter&) { return false; }},
+             within->first);
 }
 
 }  // namespace
+
+auto SelectInto(
+    const mir::CompilationUnit& unit, const WalkFrame& frame, AccessPath base,
+    DescentStep step) -> AccessPath {
+  auto* storage = std::get_if<StorageStepKind>(&step.to);
+  auto* element =
+      storage == nullptr ? nullptr : std::get_if<StepToElement>(storage);
+  const std::optional<StepToSlice> slice = LastStepAs<StepToSlice>(base);
+  if (slice.has_value() && element != nullptr) {
+    SplitPath sliced = SplitLastStep(base);
+    element->position = PositionOfSliceElement(
+        unit, frame, *slice, SliceCount(unit, sliced.last.part_type),
+        element->position);
+    base = std::move(sliced.before);
+  }
+  const bool within_a_slice = LastStepAs<StepToSlice>(base).has_value();
+  AccessPath path = DescendInto(std::move(base), step);
+  // A write to such a part reads the operands of its steps more than once.
+  if (within_a_slice || ReachesUnionMember(path)) {
+    return Settled(unit, frame, std::move(path));
+  }
+  return path;
+}
 
 auto AsStepToBits(const DescentStep& step) -> const StepToBits& {
   const auto* kind = std::get_if<ValueStepKind>(&step.to);
@@ -1924,6 +1964,14 @@ auto BuildStoreExpr(
                ? set_on(reached)
                : mir::MakeAssignExpr(unit.builtins, reached, rhs_id);
   }
+  if (const std::optional<StepToArrayRange> range =
+          LastStepAs<StepToArrayRange>(path);
+      range.has_value() && !within->below.empty()) {
+    return StoreRunWithinValue(
+        unit, block, SplitLastStep(path).before,
+        support::BuiltinFn::kWithArrayRange, {},
+        ElementRun{.positions = {range->start}, .count = range->count}, rhs_id);
+  }
   const auto run = [&](support::BuiltinFn answers,
                        std::vector<mir::TypeId> type_arguments,
                        const ElementRun& elements) {
@@ -1943,6 +1991,15 @@ auto BuildStoreExpr(
           },
           // The value's type fixes how many elements the slice takes.
           [&](const StepToSlice& slice) {
+            if (const std::optional<StepToSlice> inner =
+                    LastStepAs<StepToSlice>(path);
+                inner.has_value() && !within->below.empty()) {
+              return StoreRunWithinValue(
+                  unit, block, SplitLastStep(path).before,
+                  support::BuiltinFn::kWithElementSlice,
+                  {block.Get(rhs_id).type},
+                  ElementRun{.positions = {inner->start}}, rhs_id);
+            }
             return run(
                 support::BuiltinFn::kAssignElementSlice,
                 {block.Get(rhs_id).type},
@@ -1963,11 +2020,6 @@ auto BuildStoreExpr(
                 unit, block, path, character, within->below, rhs_id);
           },
           [&](const StepToUnionMember&) {
-            if (const std::optional<StepToArrayRange> range =
-                    ArrayRangeAtTheEnd(path)) {
-              return StoreArrayRangeIntoUnionStorage(
-                  unit, block, SplitLastStep(path).before, *range, rhs_id);
-            }
             return StoreIntoUnionStorage(unit, block, path, rhs_id);
           }},
       within->first);

@@ -515,12 +515,16 @@ constexpr auto kOperationDeclarations = [] {
           BuiltinFn::kAssignQueueSlice,
           Fn(RefMut(kSelf), Ref(kPosition), Ref(kPosition), Ref(Queue(kT)))
               .Returns(kChangedRange)),
-      // LRM 7.4.6: a run of elements read and written as a fixed-size array.
+      // LRM 7.4.6: a run of elements read and written as a fixed-size array,
+      // and written into a copy of the array, which it answers.
       operation(
           BuiltinFn::kElementSlice, Fn(Ref(kSelf), Ref(kPosition)).Returns(kA)),
       operation(
           BuiltinFn::kAssignElementSlice,
           Fn(RefMut(kSelf), Ref(kPosition), Ref(kA)).Returns(kChangedRange)),
+      operation(
+          BuiltinFn::kWithElementSlice,
+          Fn(Ref(kSelf), Ref(kPosition), Ref(kA)).Returns(kSelf)),
       // LRM 11.4.14.4: the elements an array range names, from a position, as
       // many as a machine count says, read as a dynamic array of them, written
       // in place answering the positions it changed, and written into a copy

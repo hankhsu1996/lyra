@@ -45,8 +45,10 @@ enum class BuiltinFn : std::uint16_t {
   // array in a row, one assignment to the whole slice, answering the positions
   // of the elements it changed (LRM 4.3). A slice is several elements rather
   // than one storage, so it is written by the array type's own operation on
-  // the place the array lies in.
+  // the place the array lies in; and, for an array lying in no storage of its
+  // own, the array with them replaced.
   kAssignElementSlice,
+  kWithElementSlice,
   // LRM 7.6, 7.10.1: the same for a queue's slice. It is bounded, as a read of
   // it is, by two positions the running program can move, so the queue clamps
   // them and checks the value holds as many elements as they name.

@@ -81,7 +81,7 @@
 // Then the step is used. A select read as a value takes the step on the place
 // its base names, so nothing on the way to the part is read whole, or on the
 // base's value where it names no storage. A select named as a part -- by a
-// write, a reference, a wait, a join of nets -- adds the step to the path its
+// write, a reference, a wait, a join of nets -- takes the step on the path its
 // base names, so `s.b[1]` is the owner `s` and two steps, and whatever is done
 // with the part is done to that one statement of it.
 //
@@ -951,10 +951,7 @@ auto LowerSelectStep(
 
 // The part `sel` names, on the path its base names. A queue's index may be
 // counted from the queue's own last index (LRM 7.10.1), so the queue is settled
-// before the select's own operands are lowered. A select below a member of an
-// untagged union names positions of the union's storage, which a write reaches
-// by arithmetic on its index (LRM 7.3), so the path is settled where it is
-// named.
+// before the select's own operands are lowered.
 template <typename Select>
 auto LowerSelectExprPath(
     ExprLowerer& lowerer, WalkFrame frame, const Select& sel,
@@ -968,11 +965,8 @@ auto LowerSelectExprPath(
       lowerer, queue.has_value() ? frame.WithSelectedQueue(&*queue) : frame,
       sel, result_type);
   if (!step) return std::unexpected(std::move(step.error()));
-  AccessPath path = DescendInto(*std::move(base), *std::move(step));
-  if (ReachesUnionMember(path)) {
-    return Settled(lowerer.Owner().Unit(), frame, std::move(path));
-  }
-  return path;
+  return SelectInto(
+      lowerer.Owner().Unit(), frame, *std::move(base), *std::move(step));
 }
 
 auto LowerHirElementSelectExprPath(
@@ -1019,8 +1013,8 @@ auto LowerHirArraySliceWithIndices(
         mir::BuildMachineIntLiteral(unit, block, by));
   };
   return NamedMemory{
-      .path = DescendInto(
-          *std::move(base),
+      .path = SelectInto(
+          unit, frame, *std::move(base),
           SliceStepAt(unit, block, map, start.shift, index_id, result_type)),
       .slice =
           SliceIndices{.left = offset(to_left), .right = offset(to_right)}};
