@@ -58,7 +58,8 @@ struct MemoryDescription {
 // The addresses of `memory` a call names, as the one operand the entry moving
 // its words takes them in. Each is an index into the memory (LRM 21.4), so one
 // holding x or z stays unknown, and one past every index a declared or 0-based
-// range can have stays outside it (LRM 7.4.5). An associative array takes the
+// range can have stays outside it (LRM 7.4.5). A real is first converted as to
+// a `longint`, which rounds it (LRM 6.12.1). An associative array takes the
 // bits its index type has (LRM 7.8.4).
 [[nodiscard]] auto BuildMemoryAddresses(
     ExprLowerer& lowerer, const WalkFrame& frame,

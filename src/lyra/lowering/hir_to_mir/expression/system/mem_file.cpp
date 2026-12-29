@@ -183,7 +183,10 @@ auto BuildMemoryAddresses(
   for (const hir::ExprId id : named) {
     auto lowered = lowerer.LowerExpr(lowerer.HirExprs().Get(id), frame);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
-    const mir::ExprId index = block.Add(*std::move(lowered));
+    mir::ExprId index = block.Add(*std::move(lowered));
+    if (!unit.types.Get(block.Get(index).type).IsIntegral()) {
+      index = ConvertToType(unit, block, index, address_type);
+    }
     if (!memory.index_width.has_value()) {
       addresses.push_back(BuildOrdinalPosition(unit, block, index));
       continue;

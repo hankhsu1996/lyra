@@ -2502,6 +2502,26 @@ as for a start outside the memory. An associative array is no exception, whateve
 since the other reading loads a file over entries the design never named. Of an address wider than
 the index type, the bits a cast to it drops are not looked at.
 
+#### Whether an address of a memory task may be a real
+
+```systemverilog
+bit [7:0] grid[4];
+real r = 1.5;
+initial $readmemh("two.hex", grid, r);   // an error, or from 2?
+```
+
+21.4 calls an address "an index into the array that models the memory" and gives `start_addr` no
+type. 6.12 prohibits "Real index expressions of bit-selects or part-selects of vectors", which names
+neither an array nor a system task's argument. 7.8.4 makes the implicit cast of an associative
+array's index "from a real or shortreal data type" illegal. 6.12.1 has a real converted wherever it
+is "assigned to an integer".
+
+Lyra takes such an address, a start or a finish, as the integer it rounds to, converted as to a
+`longint`: a repeat loop takes a real count by the same rounding. An associative array is no
+exception, since 7.8.4 speaks of the index a select writes, and the task's argument is already an
+integer when it is used as one. The four text tasks take a real; `$fread` does not, since the front
+end asks for an integral start and count there.
+
 #### Which operation `$ferror` reports on
 
 ```systemverilog
