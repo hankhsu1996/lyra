@@ -199,26 +199,133 @@ auto RecordedOrMadeHere(
       .type = type};
 }
 
+// What a history of whether each tick happened holds of one.
+auto TickHappenedLiteral(
+    const mir::CompilationUnit& unit, mir::Builder block, bool happened)
+    -> mir::ExprId {
+  return mir::BuildIntegralLiteral(
+      unit, block, unit.builtins.bit1,
+      mir::IntegralConstant{
+          .value_words = {happened ? 1ULL : 0ULL}, .state_words = {}});
+}
+
+// A call of the history entry `entry` on `cell`, as a statement of `block`.
+void AppendHistoryCall(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    support::BuiltinFn entry, mir::ExprId cell,
+    std::vector<mir::ExprId> arguments) {
+  block.AppendStmt(
+      mir::ExprStmt{
+          .expr = block.Add(
+              mir::MakeCallExpr(
+                  mir::Direct{.target = entry, .receiver = cell},
+                  std::move(arguments), unit.builtins.void_type))});
+}
+
+// The default sampled value of a piece (LRM 16.5.1), where no procedure has run
+// yet: what the variables it reads hold there. A sampled value function in the
+// operand answers the default of its own operand before any tick, so a piece
+// read through one has the default it has read alone.
+//
+// No call is made here, where the object or the history a function reaches may
+// not exist yet. A read finds the value a call makes only at a tick that
+// happened, so its history starts out holding any value of the type.
+auto DefaultValue(
+    ExprLowerer& reader, const WalkFrame& frame, const KeptPiece& piece,
+    const KeptAsValue& kept_as) -> diag::Result<mir::ExprId> {
+  const mir::CompilationUnit& unit = reader.Owner().Unit();
+  mir::Builder block = frame.Builder();
+  const hir::Expr& expr = reader.HirExprs().Get(piece.piece);
+  if (kept_as.makes_a_call) {
+    return block.Add(BuildDefaultValueExpr(
+        unit, block, reader.Owner().TranslateType(expr.type)));
+  }
+  auto value_or = reader.LowerExpr(
+      expr, frame.WithReadsAsOf(ReadsAsOf::kPreponed)
+                .WithPriorTicks({})
+                .WithDefaultSampledValue());
+  if (!value_or) return std::unexpected(std::move(value_or.error()));
+  return block.Add(*std::move(value_or));
+}
+
+// Fills the history `call` keeps `piece` in, one entry per tick, with what
+// `piece` is before any tick, in `frame`'s block.
+auto FillWithDefault(
+    ExprLowerer& reader, const WalkFrame& frame, hir::ExprId call,
+    const KeptPiece& piece) -> diag::Result<void> {
+  mir::CompilationUnit& unit = reader.Owner().Unit();
+  mir::Builder block = frame.Builder();
+  auto value_or = std::visit(
+      Overloaded{
+          [&](const KeptAsValue& kept_as) {
+            return DefaultValue(reader, frame, piece, kept_as);
+          },
+          [&](const KeptTick&) -> diag::Result<mir::ExprId> {
+            return TickHappenedLiteral(unit, block, false);
+          },
+          [&](const MemberOfEveryScope&) -> diag::Result<mir::ExprId> {
+            throw InternalError(
+                "FillWithDefault: the runtime fills what it keeps of a member "
+                "of every scope -- please report this as a bug");
+          }},
+      piece.kept_as);
+  if (!value_or) return std::unexpected(std::move(value_or.error()));
+  auto depth_or = TicksBackCount(reader, frame, call);
+  if (!depth_or) return std::unexpected(std::move(depth_or.error()));
+  AppendHistoryCall(
+      unit, block, support::BuiltinFn::kSampledHistoryInstall,
+      block.Add(reader.Histories().CellOf(unit, frame, call, piece)),
+      {*value_or, *depth_or});
+  return {};
+}
+
+// How many ticks back a read of the history `call` keeps `kept` in reaches,
+// the history filled ahead of the count where the read may run before the
+// design activates: in an initializer, or in a function or a constructor one
+// may call (LRM 10.5). No tick has come there, so the read answers the default
+// sampled value (LRM 16.9.3), as the variables then hold it. Activation fills
+// the history again, once every declaration has assigned its value.
+auto TicksBackOfRead(
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId call,
+    const KeptPiece& kept) -> diag::Result<mir::ExprId> {
+  if (!frame.may_run_before_activation) {
+    return TicksBackCount(lowerer, frame, call);
+  }
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  BlockBuilder steps(frame);
+  mir::Builder body = steps.Body();
+  const mir::ExprId started = body.Add(
+      mir::MakeRuntimeCall(
+          unit, body,
+          mir::Direct{.target = support::BuiltinFn::kSimulationStarted}, {},
+          unit.builtins.machine_bool));
+  mir::Block before;
+  if (auto filled = FillWithDefault(
+          lowerer, steps.Frame().WithBlock(&before), call, kept);
+      !filled) {
+    return std::unexpected(std::move(filled.error()));
+  }
+  body.AppendIfThen(
+      mir::BuildConditionNot(unit, body, started), std::move(before));
+  auto back = TicksBackCount(lowerer, steps.Frame(), call);
+  if (!back) return back;
+  return frame.Builder().Add(steps.Build(*back));
+}
+
 // What the history of `call` holds of `kept` at the tick the call names, by the
 // history's `entry` answering a value of type `value`, which finds it by
-// `found_by`, where it has to, and how many ticks back it lies, counting from 1
-// for the most recent (LRM 16.9.3). The history answers with a reference to
-// where it keeps that, so a read of a part of it reaches only that part, as a
-// read of a sampled value does.
+// `arguments`: how many ticks back it lies, counting from 1 for the most recent
+// (LRM 16.9.3), and which variable it is of, where it keeps several. The
+// history answers with a reference to where it keeps that, so a read of a part
+// of it reaches only that part, as a read of a sampled value does.
 auto HistoryAt(
     ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId call,
     const KeptPiece& kept, support::BuiltinFn entry,
-    std::optional<mir::ExprId> found_by, mir::TypeId value)
-    -> diag::Result<mir::Expr> {
+    std::vector<mir::ExprId> arguments, mir::TypeId value) -> mir::Expr {
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const mir::ExprId cell =
       block.Add(lowerer.Histories().CellOf(unit, frame, call, kept));
-  auto back = TicksBackCount(lowerer, frame, call);
-  if (!back) return std::unexpected(std::move(back.error()));
-  std::vector<mir::ExprId> arguments;
-  if (found_by.has_value()) arguments.push_back(*found_by);
-  arguments.push_back(*back);
   const mir::TypeId read_only = unit.types.Intern(
       mir::Type{mir::ReferenceType{
           .referent = value, .mutability = support::Mutability::kReadOnly}});
@@ -235,10 +342,12 @@ auto PriorTickRead(
     ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId call,
     const KeptPiece& kept) -> diag::Result<mir::Expr> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  const auto value_at_tick = [&](mir::TypeId value) {
+  const auto value_at_tick = [&](mir::TypeId value) -> diag::Result<mir::Expr> {
+    auto back = TicksBackOfRead(lowerer, frame, call, kept);
+    if (!back) return std::unexpected(std::move(back.error()));
     return HistoryAt(
         lowerer, frame, call, kept, support::BuiltinFn::kSampledHistoryAt,
-        std::nullopt, value);
+        {*back}, value);
   };
   return std::visit(
       Overloaded{
@@ -280,29 +389,6 @@ auto KeptValue(
   if (!kept_or) return std::unexpected(std::move(kept_or.error()));
   return block.Add(
       block.AsValue(lowerer.Owner().Unit().types, *std::move(kept_or)));
-}
-
-// A call of the history entry `entry` on `cell`, as a statement of `block`.
-void AppendHistoryCall(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    support::BuiltinFn entry, mir::ExprId cell,
-    std::vector<mir::ExprId> arguments) {
-  block.AppendStmt(
-      mir::ExprStmt{
-          .expr = block.Add(
-              mir::MakeCallExpr(
-                  mir::Direct{.target = entry, .receiver = cell},
-                  std::move(arguments), unit.builtins.void_type))});
-}
-
-// What a history of whether each tick happened holds of one.
-auto TickHappenedLiteral(
-    const mir::CompilationUnit& unit, mir::Builder block, bool happened)
-    -> mir::ExprId {
-  return mir::BuildIntegralLiteral(
-      unit, block, unit.builtins.bit1,
-      mir::IntegralConstant{
-          .value_words = {happened ? 1ULL : 0ULL}, .state_words = {}});
 }
 
 // Records in the history of `call`, in `frame`'s block, what `piece` is there.
@@ -404,33 +490,6 @@ auto InstallVariables(
   return {};
 }
 
-// The default sampled value of a piece (LRM 16.5.1), where the design
-// activates: what the variables it reads hold there. A sampled value function
-// in the operand answers the default of its own operand before any tick, so a
-// piece read through one has the default it has read alone.
-//
-// No call is made here, where the object or the history a function reaches may
-// not exist yet. A read finds the value a call makes only at a tick that
-// happened, so its history starts out holding any value of the type.
-auto DefaultValue(
-    ExprLowerer& reader, const WalkFrame& activate_frame,
-    const KeptPiece& piece, const KeptAsValue& kept_as)
-    -> diag::Result<mir::ExprId> {
-  const mir::CompilationUnit& unit = reader.Owner().Unit();
-  mir::Builder block = activate_frame.Builder();
-  const hir::Expr& expr = reader.HirExprs().Get(piece.piece);
-  if (kept_as.makes_a_call) {
-    return block.Add(BuildDefaultValueExpr(
-        unit, block, reader.Owner().TranslateType(expr.type)));
-  }
-  auto value_or = reader.LowerExpr(
-      expr, activate_frame.WithReadsAsOf(ReadsAsOf::kPreponed)
-                .WithPriorTicks({})
-                .WithDefaultSampledValue());
-  if (!value_or) return std::unexpected(std::move(value_or.error()));
-  return block.Add(*std::move(value_or));
-}
-
 // Fills each piece's history with its default sampled value (LRM 16.5.1). That
 // is the answer the standard requires of a read reaching further back than the
 // ticks that have happened, so a history that starts full has no empty case
@@ -443,31 +502,21 @@ auto InstallHistory(
   mir::CompilationUnit& unit = reader.Owner().Unit();
   mir::Builder block = activate_frame.Builder();
   for (const KeptPiece& piece : reader.Histories().PiecesOf(id)) {
-    auto depth_or = TicksBackCount(reader, activate_frame, id);
-    if (!depth_or) return std::unexpected(std::move(depth_or.error()));
-    const mir::ExprId cell =
-        block.Add(reader.Histories().CellOf(unit, activate_frame, id, piece));
-    const auto fill_with = [&](mir::ExprId value) {
-      AppendHistoryCall(
-          unit, block, support::BuiltinFn::kSampledHistoryInstall, cell,
-          {value, *depth_or});
-    };
     auto installed = std::visit(
         Overloaded{
-            [&](const KeptAsValue& kept_as) -> diag::Result<void> {
-              auto value_or =
-                  DefaultValue(reader, activate_frame, piece, kept_as);
-              if (!value_or) {
-                return std::unexpected(std::move(value_or.error()));
-              }
-              fill_with(*value_or);
-              return {};
+            [&](const KeptAsValue&) {
+              return FillWithDefault(reader, activate_frame, id, piece);
             },
-            [&](const KeptTick&) -> diag::Result<void> {
-              fill_with(TickHappenedLiteral(unit, block, false));
-              return {};
+            [&](const KeptTick&) {
+              return FillWithDefault(reader, activate_frame, id, piece);
             },
             [&](const MemberOfEveryScope& kept_member) -> diag::Result<void> {
+              auto depth_or = TicksBackCount(reader, activate_frame, id);
+              if (!depth_or) {
+                return std::unexpected(std::move(depth_or.error()));
+              }
+              const mir::ExprId cell = block.Add(
+                  reader.Histories().CellOf(unit, activate_frame, id, piece));
               auto sized = InstallVariables(
                   reader, activate_frame, piece, cell, *depth_or);
               if (!sized) return sized;
@@ -615,9 +664,11 @@ auto HeldMemberRead(
     const mir::TypeId place_type = place.type;
     const mir::ExprId reference =
         BuildReferenceArg(unit, block, block.Add(std::move(place)), place_type);
+    auto back = TicksBackCount(lowerer, frame, outermost);
+    if (!back) return std::unexpected(std::move(back.error()));
     return HistoryAt(
         lowerer, frame, outermost, kept,
-        support::BuiltinFn::kSampledHistoriesAt, reference,
+        support::BuiltinFn::kSampledHistoriesAt, {reference, *back},
         unit.types.Get(block.Get(reference).type).ValueType());
   }
   throw InternalError(

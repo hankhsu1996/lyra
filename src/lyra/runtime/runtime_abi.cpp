@@ -3087,6 +3087,10 @@ auto lyra_rt_now(void* runtime) -> std::uint64_t {
   return static_cast<const RuntimeEffects*>(runtime)->Now();
 }
 
+auto lyra_rt_simulation_started(void* runtime) noexcept -> bool {
+  return static_cast<const RuntimeEffects*>(runtime)->SimulationStarted();
+}
+
 auto lyra_rt_assertion_control_allocate(
     void* control, std::uint64_t size, std::uint64_t alignment) -> void* {
   return static_cast<AssertionControl*>(control)->Allocate(size, alignment);

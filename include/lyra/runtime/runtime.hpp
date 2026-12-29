@@ -402,11 +402,6 @@ class Runtime final : public RuntimeEffects {
   // then each later one.
   [[nodiscard]] auto TimeQueues() const -> std::vector<SimTime>;
 
-  // Whether the simulation's time-zero cycle has begun (LRM 38.36.3).
-  [[nodiscard]] auto SimulationStarted() const -> bool {
-    return simulation_started_;
-  }
-
   // What owns the process's signals while the run stands, none where nothing
   // does.
   [[nodiscard]] auto Signals() -> SignalWatcher* {

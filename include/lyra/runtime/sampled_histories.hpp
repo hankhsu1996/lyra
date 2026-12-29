@@ -58,6 +58,8 @@ class SampledHistories {
 
   // What the part `reference` names held at the tick `back` ticks before this
   // time slot, counting from 1 for the most recent, laid out as that part is.
+  // Asked before the design activates, by an initializer or what one calls,
+  // it is the part's default sampled value.
   [[nodiscard]] auto At(
       const ErasedReference& reference, std::int64_t back) const -> const void*;
   template <value::LyraValue T>

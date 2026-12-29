@@ -8,7 +8,6 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -51,6 +50,7 @@
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/declared_initial_value.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/lowering/hir_to_mir/object_change.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -269,7 +269,6 @@ auto BaseCopyAssignment(UnitLowerer& unit_lowerer, hir::ClassId base)
 // each is brought up against the body its identity is scoped to.
 struct BodyStatics {
   const hir::ProceduralBody* body;
-  std::string_view name;
   std::span<const StaticCellBinding> statics;
 };
 
@@ -282,18 +281,14 @@ auto BodyStaticsOf(
   std::vector<BodyStatics> bodies;
   bodies.reserve(hir_class.methods.size() + 1);
   for (const hir::MethodId method_id : hir_class.methods.Ids()) {
-    const auto& method = hir_class.methods.Get(method_id);
     bodies.push_back(
         BodyStatics{
-            .body = &method.body,
-            .name = method.name,
+            .body = &hir_class.methods.Get(method_id).body,
             .statics = method_statics.Get(method_id)});
   }
   bodies.push_back(
       BodyStatics{
-          .body = &hir_class.constructor.body,
-          .name = "<ctor>",
-          .statics = ctor_statics});
+          .body = &hir_class.constructor.body, .statics = ctor_statics});
   return bodies;
 }
 
@@ -330,17 +325,17 @@ void InstallStaticProperties(
 // Stores, in the body `frame` lowers, the value the source wrote for each
 // static property that has one, through its cell. They are written in the
 // order the class lists them, because an initializer may read a property
-// declared before it; the default case needs no statement.
+// declared before it; the default case needs no statement. `histories` is
+// where the sampled value functions of the initializers keep their operands.
 auto InitializeStaticProperties(
     UnitLowerer& unit_lowerer, const StructuralScopeLowerer* declaring_scope,
     const hir::ClassDecl& hir_class, hir::ClassId cls, const ClassShape& shape,
-    const DeclaredScopes& scopes, const WalkFrame& frame)
-    -> diag::Result<void> {
+    const DeclaredScopes& scopes, const KeptHistories& histories,
+    const WalkFrame& frame) -> diag::Result<void> {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = frame.Builder();
-  ProcessLowerer lowerer(
-      unit_lowerer, declaring_scope, hir_class.static_init, std::nullopt, frame,
-      scopes, {});
+  ExprLowerer lowerer(
+      unit_lowerer, declaring_scope, hir_class.static_init.code, histories);
   for (const hir::StaticPropertyInit& init : hir_class.static_property_inits) {
     // The initializer is written in the class, or in the block or method of it
     // declaring the variable, whose name a construct in it reports (LRM
@@ -378,14 +373,15 @@ auto InitializeStaticProperties(
 auto LowerStaticStorageInto(
     UnitLowerer& unit_lowerer, const StructuralScopeLowerer* declaring_scope,
     const hir::ClassDecl& hir_class, hir::ClassId cls, const ClassShape& shape,
-    const DeclaredScopes& scopes, std::span<const BodyStatics> body_statics,
-    const StorageBringUp& bring_up) -> diag::Result<void> {
+    const DeclaredScopes& scopes, const KeptHistories& init_histories,
+    std::span<const BodyStatics> body_statics, const StorageBringUp& bring_up)
+    -> diag::Result<void> {
   const WalkFrame& frame = bring_up.value;
   if (!unit_lowerer.Hir().classes.Declaration(cls).of_instances) {
     InstallStaticProperties(unit_lowerer, cls, shape, bring_up.construct);
     if (auto initialized = InitializeStaticProperties(
             unit_lowerer, declaring_scope, hir_class, cls, shape, scopes,
-            frame);
+            init_histories, frame);
         !initialized) {
       return initialized;
     }
@@ -506,8 +502,8 @@ auto ClassDeclLowerer::DeclareShape(ClassShape* declaring_shape)
   // its home is brought up, which a run-time class has no step for.
   if (std::holds_alternative<RunTimeClassStorage>(class_storage)) {
     const auto refuse_kept_piece =
-        [&](const hir::SubroutineDecl& body) -> diag::Result<void> {
-      const hir::ExpressionArenas& code = body.body.code;
+        [&](const hir::ProceduralBody& body) -> diag::Result<void> {
+      const hir::ExpressionArenas& code = body.code;
       for (const hir::ExprId call : SampledValueCalls(code.exprs)) {
         if (KeptPieces(unit_lowerer.Hir().scope_classes, code, call).empty()) {
           continue;
@@ -516,16 +512,20 @@ auto ClassDeclLowerer::DeclareShape(ClassShape* declaring_shape)
             code.exprs.Get(call).span,
             diag::DiagCode::kUnsupportedExpressionForm,
             "a sampled value function reading as of an earlier tick, in a "
-            "method of a package's class specialized by a type an instance "
-            "declares, is not yet supported");
+            "package's class specialized by a type an instance declares, is "
+            "not yet supported");
       }
       return {};
     };
-    if (auto kept = refuse_kept_piece(hir_class.constructor); !kept) {
+    if (auto kept = refuse_kept_piece(hir_class.static_init); !kept) {
+      return std::unexpected(std::move(kept.error()));
+    }
+    if (auto kept = refuse_kept_piece(hir_class.constructor.body); !kept) {
       return std::unexpected(std::move(kept.error()));
     }
     for (const hir::MethodId id : hir_class.methods.Ids()) {
-      if (auto kept = refuse_kept_piece(hir_class.methods.Get(id)); !kept) {
+      if (auto kept = refuse_kept_piece(hir_class.methods.Get(id).body);
+          !kept) {
         return std::unexpected(std::move(kept.error()));
       }
     }
@@ -623,6 +623,8 @@ auto ClassDeclLowerer::DeclareShape(ClassShape* declaring_shape)
   }
   method_statics_ = {hir_class.methods.size(), std::move(method_statics)};
   ctor_static_bindings_ = bind_statics(hir_class.constructor);
+  static_init_histories_ = DeclareScopeHistories(
+      unit_lowerer, class_storage, hir_class.static_init.code);
 
   // A class object is reached by member select rather than by scope name (LRM
   // 23.7), so no hierarchical path reaches a block inside a method through an
@@ -1204,7 +1206,7 @@ auto ClassDeclLowerer::DefineRunTimeClassBodies(
       if (!RunTimeClassKeepsBodyCells()) return {};
       return LowerStaticStorageInto(
           unit_lowerer, declaring_scope_, *hir_class_, hir_class_id_, shape,
-          scopes_,
+          scopes_, static_init_histories_,
           BodyStaticsOf(*hir_class_, method_statics_, ctor_static_bindings_),
           StorageBringUp{.construct = frame, .resolve = frame, .value = frame});
     };
@@ -1220,7 +1222,8 @@ auto ClassDeclLowerer::DefineRunTimeClassBodies(
             [&](const WalkFrame& frame) -> diag::Result<void> {
               if (auto initialized = InitializeStaticProperties(
                       unit_lowerer, declaring_scope_, *hir_class_,
-                      hir_class_id_, shape, scopes_, frame);
+                      hir_class_id_, shape, scopes_, static_init_histories_,
+                      frame);
                   !initialized) {
                 return initialized;
               }
@@ -1555,7 +1558,7 @@ void ClassDeclLowerer::PopulateBodies(
   if (!RunTimeClassKeepsBodyCells()) {
     if (auto r = LowerStaticStorageInto(
             unit_lowerer, declaring_scope_, hir_class, hir_class_id_, shape,
-            scopes_,
+            scopes_, static_init_histories_,
             BodyStaticsOf(hir_class, method_statics_, ctor_static_bindings_),
             owner_bring_up);
         !r) {
@@ -1604,19 +1607,26 @@ auto ClassDeclLowerer::KeepSampledHistories(
     const WalkFrame& activate_frame) const
     -> std::vector<diag::Result<mir::Stmt>> {
   std::vector<diag::Result<mir::Stmt>> fills;
-  const auto keep = [&](const hir::SubroutineDecl& body,
-                        const StaticCellBindings& statics) {
-    ProcessLowerer reader(
-        *owner_, declaring_scope_, body.body, body.root_stmt, ctor_frame,
-        scopes_, statics);
+  const auto keep = [&](ExprLowerer& reader) {
     std::ranges::move(
         hir_to_mir::KeepSampledHistories(reader, processes, activate_frame),
         std::back_inserter(fills));
   };
+  const auto keep_body = [&](const hir::SubroutineDecl& body,
+                             const StaticCellBindings& statics) {
+    ProcessLowerer reader(
+        *owner_, declaring_scope_, body.body, body.root_stmt, ctor_frame,
+        scopes_, statics);
+    keep(reader);
+  };
+  ExprLowerer initializers(
+      *owner_, declaring_scope_, hir_class_->static_init.code,
+      static_init_histories_);
+  keep(initializers);
   for (const hir::MethodId id : hir_class_->methods.Ids()) {
-    keep(hir_class_->methods.Get(id), method_statics_.Get(id));
+    keep_body(hir_class_->methods.Get(id), method_statics_.Get(id));
   }
-  keep(hir_class_->constructor, ctor_static_bindings_);
+  keep_body(hir_class_->constructor, ctor_static_bindings_);
   return fills;
 }
 

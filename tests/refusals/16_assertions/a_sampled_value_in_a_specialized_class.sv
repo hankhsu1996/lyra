@@ -7,7 +7,7 @@ package Shared;
   );
     T unused;
     task earlier(output int seen);
-      seen = $past(n, 1, , @(posedge clk));  // refused: a sampled value function reading as of an earlier tick, in a method of a package's class specialized by a type an instance declares, is not yet supported
+      seen = $past(n, 1, , @(posedge clk));  // refused: a sampled value function reading as of an earlier tick, in a package's class specialized by a type an instance declares, is not yet supported
     endtask
   endclass
 endpackage

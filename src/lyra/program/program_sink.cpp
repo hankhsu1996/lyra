@@ -208,6 +208,7 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_reactive_effects", &lyra_rt_reactive_effects);
   add("lyra_rt_next_observed_effects", &lyra_rt_next_observed_effects);
   add("lyra_rt_now", &lyra_rt_now);
+  add("lyra_rt_simulation_started", &lyra_rt_simulation_started);
   add("lyra_rt_deferred_effects_allocate", &lyra_rt_deferred_effects_allocate);
   add("lyra_rt_deferred_effects_commit", &lyra_rt_deferred_effects_commit);
   add("lyra_rt_assertion_control_allocate",

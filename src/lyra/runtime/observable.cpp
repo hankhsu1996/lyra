@@ -947,7 +947,7 @@ namespace {
   // value is what its declaration assigns (LRM 16.5.1), which the cell holds
   // once that declaration has run, as any other read during initialization
   // finds it (LRM 10.5).
-  if (!CurrentRuntime().RegionsHaveBegun()) {
+  if (!CurrentRuntime().SimulationStarted()) {
     return live;
   }
   throw InternalError(

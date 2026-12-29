@@ -169,6 +169,16 @@ block's scope is not yet carried out from another scope. Where the value is a ha
 keeps references, so sampling extends an object's life by at most the declared depth per history:
 `$past` has to answer with a handle a member can be reached through (LRM 8.4).
 
+**A read before the design activates fills its history first.** `$past` may stand in any expression
+(LRM 16.9.3), the initializer of a static variable among them, and a function or a constructor an
+initializer calls may hold one. No clock has ticked there, so the answer is the operand's default
+sampled value, and the history is filled with it ahead of the read, as activation fills it again
+once every declaration has assigned its value. The standard orders no static initializer against
+another (LRM 10.5), so what the read finds in a variable whose initializer has yet to run is what
+any read finds there. Only an initializer and what one can call, a function or a constructor, asks
+whether the simulation has started. A procedure, a task and an assertion run after activation, and
+their reads carry no such test.
+
 A design that samples nothing pays nothing. No place keeps a sampled value, and no process records
 one.
 

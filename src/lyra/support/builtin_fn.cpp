@@ -1570,6 +1570,13 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"Now"},
           .takes_the_runtime_handle = true,
           .takes_the_location = false};
+    case BuiltinFn::kSimulationStarted:
+      return {
+          .name = "simulation_started",
+          .declaration = Method{"SimulationStarted"},
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false,
+          .can_unwind = false};
     case BuiltinFn::kReactiveEffects:
       return {
           .name = "reactive_effects",

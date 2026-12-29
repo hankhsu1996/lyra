@@ -825,6 +825,9 @@ enum class BuiltinFn : std::uint16_t {
   // The simulation time as the run counts it, in whatever its time step is, so
   // two answers are the same only within one time slot (LRM 4.4).
   kNow,
+  // Whether the time-zero cycle has begun, as a machine boolean: not while an
+  // initializer runs, nor in anything one calls (LRM 10.5).
+  kSimulationStarted,
   // LRM 16.11: the Reactive region's effects of the current slot, where a
   // subroutine call attached to a sequence's match is made.
   kReactiveEffects,

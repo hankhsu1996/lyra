@@ -505,7 +505,8 @@ auto KeepActionForReactive(
 
 // A function of the class `ctor_frame` names an object of, taking a parameter
 // of each of `takes` and returning nothing, whose body is what `write`, handed
-// the parameters, writes.
+// the parameters, writes. Only what checks the assertion calls it, which the
+// design's activation starts.
 auto LowerOwnFunctionOf(
     UnitLowerer& unit_lowerer, const WalkFrame& ctor_frame,
     std::span<const mir::TypeId> takes,
@@ -529,7 +530,8 @@ auto LowerOwnFunctionOf(
   code.result_type = unit.builtins.void_type;
   const WalkFrame frame = ctor_frame.WithBindings(&bindings)
                               .WithBlock(&code.Body())
-                              .WithRunsAsFunctionCall(true);
+                              .WithRunsAsFunctionCall(true)
+                              .WithMayRunBeforeActivation(false);
   auto written = write(frame, params);
   if (!written) return std::unexpected(std::move(written.error()));
   frame.Builder().AppendStmt(mir::ReturnStmt{.value = std::nullopt});
