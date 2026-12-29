@@ -113,43 +113,46 @@ struct ParsedArgs {
 
 // What Lyra's options and its own operands were given. A single-valued option
 // is optional because that is how the parser says "not given", which is a
-// different fact from the default Lyra then chooses.
+// different fact from the default Lyra then chooses. The operands come first,
+// then the options taking a value, then the ones that are on or off.
 struct CliOptions {
   // The supported libraries `update` names, as `cargo update` names packages.
   std::vector<std::string> libraries;
   // The size `cache limit` is given, as every word given for it.
   std::vector<std::string> cache_limit;
-  std::optional<bool> color;
-  std::optional<bool> no_color;
-  std::optional<bool> format;
+
   std::optional<std::string> assertions;
-  std::optional<bool> coalesce_comb_updates;
-  std::optional<bool> no_pch;
   std::optional<std::string> optimization;
-  std::optional<bool> debug_info;
-  std::optional<bool> link_time;
   std::optional<std::string> sanitize;
-  std::optional<bool> runtime_statistics;
   std::optional<std::string> config;
   std::optional<std::string> ports;
-  std::optional<bool> locked;
   std::optional<std::string> cache_dir;
-  std::optional<bool> rebuild;
-  std::optional<bool> verify_cache;
   std::optional<std::string> cxx;
-  std::optional<std::int32_t> jobs;
   std::optional<std::string> out;
   std::optional<std::string> backend;
   std::vector<std::string> dpi_link;
   // Each `-sv_root`, `-sv_lib` and `-sv_liblist`, in the order given.
   std::vector<ObjectCodeSwitch> object_code_switches;
   std::optional<std::string> time_trace;
-  std::optional<std::int32_t> time_trace_granularity;
   std::optional<std::string> stats_file;
   std::optional<std::string> progress;
   std::optional<std::string> mir_enable_passes;
-  std::optional<bool> mir_verify_each;
   std::optional<std::string> process_hints;
+  std::optional<std::int32_t> jobs;
+  std::optional<std::int32_t> time_trace_granularity;
+
+  std::optional<bool> color;
+  std::optional<bool> no_color;
+  std::optional<bool> format;
+  std::optional<bool> coalesce_comb_updates;
+  std::optional<bool> no_pch;
+  std::optional<bool> debug_info;
+  std::optional<bool> link_time;
+  std::optional<bool> runtime_statistics;
+  std::optional<bool> locked;
+  std::optional<bool> rebuild;
+  std::optional<bool> verify_cache;
+  std::optional<bool> mir_verify_each;
 };
 
 // What Lyra parses and what it hands the simulation, told apart by a standalone

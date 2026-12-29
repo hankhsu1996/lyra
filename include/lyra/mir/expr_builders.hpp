@@ -99,9 +99,14 @@ void AppendRunTimeCheck(
 // a machine integer the declaration fixes or the run computes, and the way it
 // runs, which its type alone answers.
 struct DimensionRange {
+  DimensionRange(
+      ExprId left_bound, ExprId right_bound, support::RangeDirection runs)
+      : left(left_bound), right(right_bound), direction(runs) {
+  }
+
   ExprId left;
   ExprId right;
-  support::RangeDirection direction{};
+  support::RangeDirection direction;
 };
 
 // The ranges of an array's unpacked dimensions, outermost first, as the operand

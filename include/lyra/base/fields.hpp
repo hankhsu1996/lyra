@@ -3,12 +3,13 @@
 #include <concepts>
 #include <cstddef>
 #include <type_traits>
+#include <utility>
 
 namespace lyra::base {
 
 // The most data members a type may have and still be taken apart here. A type
-// with more fails to compile, and the answer is to raise this and extend both
-// the initializations counting members and the bindings below to the new count.
+// with more fails to compile, and the answer is to raise this and extend the
+// bindings below to the new count.
 inline constexpr std::size_t kMostFields = 40;
 
 // A type that is not an aggregate -- one with a constructor, or with private
@@ -23,206 +24,31 @@ concept StatesItsFieldCount = requires {
 
 namespace detail {
 
-// How many members an aggregate has: the most initializers it takes, each `{}`
-// value-initializing one member, as many as it has and no more. A member `{}`
-// cannot initialize makes this come out short, and the binding of that count
-// then fails to compile, so a wrong count is never taken silently. A braced
-// initializer cannot be expanded from a pack, which is why each count is
-// written out.
-template <typename T>
+// Stands for the initializer of one member, whatever its type is. Only named
+// where nothing is evaluated, so the conversion has no body.
+template <std::size_t>
+struct AnyInitializer {
+  template <typename Member>
+  explicit(false) operator Member() const;
+};
+
+template <typename T, std::size_t kCount>
+consteval auto TakesInitializers() -> bool {
+  return []<std::size_t... I>(std::index_sequence<I...>) {
+    return requires { T{AnyInitializer<I>{}...}; };
+  }(std::make_index_sequence<kCount>{});
+}
+
+// How many members an aggregate has: the most initializers it takes, `kMost`
+// at most, one a member, as many as it has and no more. A member no such
+// initializer can make has this come out short, and the binding of that count
+// then fails to compile, so a wrong count is never taken silently.
+template <typename T, std::size_t kMost>
 consteval auto CountByInitialization() -> std::size_t {
-  if constexpr (requires {
-                  T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                    {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                    {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                }) {
-    return 41;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 40;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 39;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 38;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 37;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 36;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 35;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 34;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 33;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 32;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 31;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 30;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 29;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 28;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 27;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 26;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 25;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 24;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 23;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 22;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 21;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 20;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 19;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 18;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 17;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 16;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 15;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {},
-                           {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 14;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 13;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 12;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 11;
-  } else if constexpr (requires {
-                         T{{}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-                       }) {
-    return 10;
-  } else if constexpr (requires { T{{}, {}, {}, {}, {}, {}, {}, {}, {}}; }) {
-    return 9;
-  } else if constexpr (requires { T{{}, {}, {}, {}, {}, {}, {}, {}}; }) {
-    return 8;
-  } else if constexpr (requires { T{{}, {}, {}, {}, {}, {}, {}}; }) {
-    return 7;
-  } else if constexpr (requires { T{{}, {}, {}, {}, {}, {}}; }) {
-    return 6;
-  } else if constexpr (requires { T{{}, {}, {}, {}, {}}; }) {
-    return 5;
-  } else if constexpr (requires { T{{}, {}, {}, {}}; }) {
-    return 4;
-  } else if constexpr (requires { T{{}, {}, {}}; }) {
-    return 3;
-  } else if constexpr (requires { T{{}, {}}; }) {
-    return 2;
-  } else if constexpr (requires { T{{}}; }) {
-    return 1;
+  if constexpr (TakesInitializers<T, kMost>()) {
+    return kMost;
   } else {
-    return 0;
+    return CountByInitialization<T, kMost - 1>();
   }
 }
 
@@ -244,7 +70,8 @@ consteval auto FieldCountOf() -> std::size_t {
     static_assert(
         std::is_aggregate_v<T>,
         "a type that is not an aggregate states its kFieldCount");
-    return CountByInitialization<T>();
+    // One past the most taken apart, so a type with more is told from it.
+    return CountByInitialization<T, kMostFields + 1>();
   }
 }
 
@@ -265,7 +92,7 @@ struct FieldAccess {
     static_assert(
         kCount <= kMostFields,
         "a type has more data members than base::kMostFields; raise it and "
-        "extend the counts and the bindings");
+        "extend the bindings");
     if constexpr (kCount == 1) {
       auto& [f0] = value;
       Each(each, f0);

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <format>
 #include <initializer_list>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <random>
@@ -53,10 +54,10 @@ class Choices {
   }
   auto OneOf(std::initializer_list<std::string_view> texts)
       -> std::string_view {
-    return *(texts.begin() + Below(static_cast<int>(texts.size())));
+    return *std::next(texts.begin(), Below(static_cast<int>(texts.size())));
   }
   auto OneOf(std::initializer_list<int> values) -> int {
-    return *(values.begin() + Below(static_cast<int>(values.size())));
+    return *std::next(values.begin(), Below(static_cast<int>(values.size())));
   }
 
  private:

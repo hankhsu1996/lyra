@@ -189,56 +189,52 @@ auto ValueOnly(BuiltDriveValue value) -> BuiltDrive {
   return BuiltDrive{.value = std::move(value), .enable = std::nullopt};
 }
 
-// An output terminal of a gate and what drives it.
-struct DrivenOutput {
-  const hir::GateOutput* output;
+// The output terminals of a gate, and what drives each of them.
+struct GateDrive {
+  std::span<const hir::GateOutput> outputs;
   BuiltDrive source;
 };
 
-// Every output terminal of `gate`, each with what drives it (LRM 28.4 to
-// 28.6, 28.10).
-auto DrivenOutputsOf(
+// The output terminals of `gate` and what drives them (LRM 28.4 to 28.6,
+// 28.10).
+auto DriveOf(
     const StructuralScopeLowerer& lowerer, const hir::GateInstance& gate)
-    -> std::vector<DrivenOutput> {
+    -> GateDrive {
   return std::visit(
       Overloaded{
-          [&](const hir::NInputGate& n) -> std::vector<DrivenOutput> {
-            return {DrivenOutput{
-                .output = &n.output,
+          [&](const hir::NInputGate& n) {
+            return GateDrive{
+                .outputs = std::span(&n.output, 1),
                 .source =
-                    ValueOnly(LogicOver(lowerer, LogicOf(n.type), n.inputs))}};
+                    ValueOnly(LogicOver(lowerer, LogicOf(n.type), n.inputs))};
           },
-          [&](const hir::NOutputGate& n) -> std::vector<DrivenOutput> {
-            std::vector<DrivenOutput> outputs;
-            for (const hir::GateOutput& output : n.outputs) {
-              outputs.push_back(
-                  DrivenOutput{
-                      .output = &output,
-                      .source = ValueOnly(LogicOver(
-                          lowerer, LogicOf(n.type), std::span(&n.input, 1)))});
-            }
-            return outputs;
+          [&](const hir::NOutputGate& n) {
+            return GateDrive{
+                .outputs = n.outputs,
+                .source = ValueOnly(LogicOver(
+                    lowerer, LogicOf(n.type), std::span(&n.input, 1)))};
           },
-          [&](const hir::EnableGate& e) -> std::vector<DrivenOutput> {
+          [&](const hir::EnableGate& e) {
             const EnableLogic logic = LogicOf(e.type);
-            return {DrivenOutput{
-                .output = &e.output,
+            BuiltDriveValue value =
+                LogicOver(lowerer, logic.value, std::span(&e.data, 1));
+            BuiltDriveValue enable =
+                LogicOver(lowerer, logic.enable, std::span(&e.control, 1));
+            return GateDrive{
+                .outputs = std::span(&e.output, 1),
                 .source = BuiltDrive{
-                    .value =
-                        LogicOver(lowerer, logic.value, std::span(&e.data, 1)),
-                    .enable = LogicOver(
-                        lowerer, logic.enable, std::span(&e.control, 1))}}};
+                    .value = std::move(value), .enable = std::move(enable)}};
           },
           // A pull source places its value on every bit of what it is
           // connected to (LRM 28.10), as a pull on an unconnected input does
           // (LRM 22.9), so its value is already at its target's type.
-          [&](const hir::PullGate& p) -> std::vector<DrivenOutput> {
+          [&](const hir::PullGate& p) {
             const mir::TypeId connected = lowerer.Owner().TranslateType(
                 lowerer.HirScope().exprs.Get(p.output.target).type);
-            return {DrivenOutput{
-                .output = &p.output,
+            return GateDrive{
+                .outputs = std::span(&p.output, 1),
                 .source = ValueOnly(
-                    FilledWith(lowerer, connected, PulledBit(p.type)))}};
+                    FilledWith(lowerer, connected, PulledBit(p.type)))};
           }},
       gate.kind);
 }
@@ -251,9 +247,9 @@ auto LowerGateInstance(
     const hir::GateInstance& gate) -> diag::Result<std::vector<LoweredDrive>> {
   const diag::FailureContext at(gate.span);
   std::vector<LoweredDrive> drives;
-  for (const DrivenOutput& driven : DrivenOutputsOf(lowerer, gate)) {
-    const hir::Expr& target =
-        lowerer.HirScope().exprs.Get(driven.output->target);
+  const GateDrive drive = DriveOf(lowerer, gate);
+  for (const hir::GateOutput& output : drive.outputs) {
+    const hir::Expr& target = lowerer.HirScope().exprs.Get(output.target);
     auto code = LowerContinuousDrive(
         lowerer, ctor_frame.WithSpan(gate.span),
         resolve_frame.WithSpan(gate.span), init_frame.WithSpan(gate.span),
@@ -262,12 +258,12 @@ auto LowerGateInstance(
                 [&](const WalkFrame& frame) {
                   return LowerLvalue(lowerer, target, frame);
                 },
-            .source = driven.source,
+            .source = drive.source,
             .strength = gate.strength,
             .transition = TransitionOf::kOutput,
             .delay = gate.delay,
             .sensitivity = gate.sensitivity_list,
-            .writes = std::span<const hir::StaticPrefix>(driven.output->writes),
+            .writes = std::span<const hir::StaticPrefix>(output.writes),
             .evaluated_in =
                 hir::ExecutionOf(lowerer.Owner().Hir().definition)});
     if (!code) return std::unexpected(std::move(code.error()));

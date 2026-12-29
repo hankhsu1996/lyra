@@ -255,7 +255,7 @@ class DecidingAndThrough {
     const ErasedReference* through;
   };
   // What the word is the address of.
-  enum Kind : std::uintptr_t {
+  enum class Kind : std::uintptr_t {
     kThrough = 0,
     kDeciding = 1,
     kBoth = 2,
@@ -264,6 +264,12 @@ class DecidingAndThrough {
 
   [[nodiscard]] auto KindHeld() const noexcept -> Kind {
     return static_cast<Kind>(word_ & kKindBits);
+  }
+  // The word that is the address of `held`, which is of `kind`.
+  template <class T>
+  [[nodiscard]] static auto WordOf(T* held, Kind kind) noexcept
+      -> std::uintptr_t {
+    return std::bit_cast<std::uintptr_t>(held) | std::to_underlying(kind);
   }
   template <class T>
   [[nodiscard]] auto Address() const noexcept -> T* {

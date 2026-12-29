@@ -243,7 +243,7 @@ class DiagFormat {
   template <typename Text>
     requires std::convertible_to<const Text&, std::string_view>
   explicit(false) consteval DiagFormat(const Text& text) : format_(text) {
-    detail::RequireMessageForm(std::string_view{text});
+    detail::RequireMessageForm(format_.get());
   }
 
   [[nodiscard]] constexpr auto Get() const -> std::format_string<Args...> {

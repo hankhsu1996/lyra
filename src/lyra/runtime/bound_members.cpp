@@ -29,34 +29,25 @@
 
 namespace lyra::runtime {
 
-// A member as the drives the run carries reach it. A second driver of a
-// variable is refused (LRM 10.3.2), so the one that gives it alone writes it.
-class BoundMembers::ConnectedPart final : public ConnectedObject {
- public:
-  ConnectedPart(const ErasedReference& own, const OwnValueAccess& access)
-      : own_(&own), access_(&access) {
-  }
+auto BoundMembers::ConnectedPart::WrittenByOneDesignDriver() -> bool {
+  return true;
+}
 
-  auto WrittenByOneDesignDriver() -> bool override {
-    return true;
-  }
-  auto OverridesWrites() -> bool override {
-    return own_->OverridesWrites();
-  }
-  auto Own() -> const ErasedReference& override {
-    return *own_;
-  }
-  auto Type() -> const value::ValueType& override {
-    return access_->type(*own_);
-  }
-  auto MakeSharedValue() -> SharedValue override {
-    return access_->make_shared_value(*own_);
-  }
+auto BoundMembers::ConnectedPart::OverridesWrites() -> bool {
+  return own_->OverridesWrites();
+}
 
- private:
-  const ErasedReference* own_;
-  const OwnValueAccess* access_;
-};
+auto BoundMembers::ConnectedPart::Own() -> const ErasedReference& {
+  return *own_;
+}
+
+auto BoundMembers::ConnectedPart::Type() -> const value::ValueType& {
+  return access_->type(*own_);
+}
+
+auto BoundMembers::ConnectedPart::MakeSharedValue() -> SharedValue {
+  return access_->make_shared_value(*own_);
+}
 
 BoundMembers::BoundMembers() = default;
 BoundMembers::~BoundMembers() = default;

@@ -205,9 +205,7 @@ struct PassHoldings {
 class TimeSlot {
  public:
   explicit TimeSlot(EffectStorage& storage)
-      : regions_(
-            RegionsOver<std::make_index_sequence<support::kRegionCount>>::Make(
-                storage, occupied_)) {
+      : TimeSlot(storage, std::make_index_sequence<support::kRegionCount>{}) {
   }
   TimeSlot(const TimeSlot&) = delete;
   auto operator=(const TimeSlot&) -> TimeSlot& = delete;
@@ -279,16 +277,12 @@ class TimeSlot {
   }
 
  private:
-  // The queue of each region, made in place, each marking its own bit.
-  template <class Indices>
-  struct RegionsOver;
+  // The queue of each of `regions`, made in place, each marking its own bit.
   template <std::size_t... Index>
-  struct RegionsOver<std::index_sequence<Index...>> {
-    static auto Make(EffectStorage& storage, std::uint32_t& occupied)
-        -> std::array<RegionQueue, support::kRegionCount> {
-      return {RegionQueue(storage, occupied, 1U << Index)...};
-    }
-  };
+  TimeSlot(EffectStorage& storage, std::index_sequence<Index...> regions)
+      : regions_{RegionQueue(storage, occupied_, 1U << Index)...} {
+    static_assert(regions.size() == support::kRegionCount);
+  }
 
   // Which regions may hold work, a bit each: set by whatever places work in
   // one, and cleared as a pass of the region begins or once the engine finds

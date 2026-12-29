@@ -1837,13 +1837,11 @@ void VerifyValuesMeetTheirTypes(
   }
   // A whole write hands its storage values of the type it holds: the value,
   // and for a three-state driver the enable beside it.
-  if (const std::optional<support::BuiltinFn> fn =
-          call != nullptr ? DirectBuiltinFn(*call) : std::nullopt;
-      fn == support::BuiltinFn::kSet ||
-      fn == support::BuiltinFn::kSetWithEnable) {
+  if (call != nullptr &&
+      (DirectBuiltinFn(*call) == support::BuiltinFn::kSet ||
+       DirectBuiltinFn(*call) == support::BuiltinFn::kSetWithEnable)) {
     const TypeId held =
-        unit.types.Get(TypeOf(block, *CalleeReceiver(call->callee)))
-            .ValueType();
+        unit.types.Get(TypeOf(block, ReceiverOf(*call))).ValueType();
     for (const ExprId argument : call->arguments) {
       if (TypeOf(block, argument) != held) {
         refuse("a whole write's storage", held, TypeOf(block, argument));

@@ -1281,6 +1281,11 @@ auto LowerSubroutineCall(
   // object it runs on and its invocation mode. The declaring class is the one
   // declaring the method the call runs, an inherited one included.
   if (IsMadeOnAnObject(call, *sym)) {
+    if (declaring == nullptr) {
+      throw InternalError(
+          "AST->HIR call: a method called on an object is declared by no "
+          "class");
+    }
     const auto& declaring_class = *declaring;
     auto receiver = ObjectOfMethodCall(lowerer, frame, call);
     if (!receiver) return std::unexpected(std::move(receiver.error()));

@@ -3,6 +3,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <set>
 #include <string>
@@ -258,6 +259,14 @@ concept WholeNumber =
 
 inline void WriteOne(TargetText& out, std::string_view text) {
   out += text;
+}
+
+// A literal, which a function writing pieces of any type is handed as the array
+// it is.
+template <typename Literal>
+  requires std::is_bounded_array_v<Literal>
+void WriteOne(TargetText& out, const Literal& literal) {
+  out += std::string_view(std::data(literal));
 }
 
 template <WholeNumber Number>

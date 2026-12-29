@@ -54,6 +54,7 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/field_id.hpp"
+#include "lyra/hir/fixed_name.hpp"
 #include "lyra/hir/foreign_import_id.hpp"
 #include "lyra/hir/lowering.hpp"
 #include "lyra/hir/lowering_ref.hpp"
@@ -1825,11 +1826,17 @@ class UnitLowerer {
     const slang::ast::ClassType* cls = nullptr;
     hir::ClassId id;
     const slang::ast::Scope* replicating_scope = nullptr;
+    source::SpanId declared_at;
+    hir::FixedName fixed_name;
+    // The position of every method, each defined as its body lowers.
+    base::Registry<hir::SubroutineDecl, hir::MethodId> methods;
     // Held by pointer because its identity is its address: the procedural
-    // scopes a body may name are minted into `decl->procedural_scopes` in the
-    // declaration half and looked up by the registry they belong to, so the
-    // registry may not move between the two halves.
-    std::unique_ptr<hir::ClassDecl> decl;
+    // scopes a body may name are minted into it in the declaration half and
+    // looked up by the registry they belong to, so it may not move between the
+    // two halves.
+    std::unique_ptr<
+        base::Registry<hir::ProceduralScopeDecl, hir::ProceduralScopeId>>
+        procedural_scopes;
     // Every member of the class holding a method position, kept by the unit's
     // cache of them, which outlives the body.
     const ClassMethods* members = nullptr;

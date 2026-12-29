@@ -504,11 +504,11 @@ class Integral {
       const std::array<std::uint64_t, kUnknownWords>& unknown) -> Integral {
     return Built([&](Integral& out) {
       const auto written = out.MutableView();
-      for (std::size_t i = 0; i < kWords; ++i) {
-        SetWord(written.value, i, value[i]);
+      for (std::size_t i = 0; const std::uint64_t word : value) {
+        SetWord(written.value, i++, word);
       }
-      for (std::size_t i = 0; i < kUnknownWords; ++i) {
-        SetWord(written.unknown, i, unknown[i]);
+      for (std::size_t i = 0; const std::uint64_t word : unknown) {
+        SetWord(written.unknown, i++, word);
       }
     });
   }

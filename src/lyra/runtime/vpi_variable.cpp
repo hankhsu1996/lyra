@@ -298,6 +298,16 @@ auto WithPacked(const VariableObject& object, PackedStep step)
   return stepped;
 }
 
+// The typespec of each element of `array`, an unpacked array of any kind.
+auto ElementOf(const abi::Typespec& array) -> const abi::Typespec& {
+  if (array.element == nullptr) {
+    throw InternalError(
+        "vpi: an array's typespec states no element -- please report this as "
+        "a bug");
+  }
+  return *array.element;
+}
+
 // The typespec one selection step reaches from `at`.
 auto SelectedFrom(const abi::Typespec& at, const Selection::Step& step)
     -> const abi::Typespec& {
@@ -310,7 +320,7 @@ auto SelectedFrom(const abi::Typespec& at, const Selection::Step& step)
     case Shape::kFixedArray:
     case Shape::kSizedArray:
     case Shape::kAssociative:
-      return *at.element;
+      return ElementOf(at);
     case Shape::kIntegral:
     case Shape::kReal:
     case Shape::kText:
@@ -752,7 +762,7 @@ auto ArrayTypeIn(const abi::Typespec& array, VpiMode mode) -> PLI_INT32 {
   const abi::Typespec* leaf = &array;
   std::size_t dimensions = 0;
   while (IsUnpackedArray(FactsOf(*leaf).shape)) {
-    leaf = leaf->element;
+    leaf = &ElementOf(*leaf);
     ++dimensions;
   }
   if (FactsOf(*leaf).shape == Shape::kEvent) return vpiNamedEventArray;
@@ -1195,7 +1205,7 @@ auto RangesOf(const abi::Typespec& typespec) -> std::vector<RangeObject> {
   std::vector<RangeObject> ranges;
   const abi::Typespec* at = &typespec;
   if (IsUnpackedArray(FactsOf(*at).shape)) {
-    for (; IsUnpackedArray(FactsOf(*at).shape); at = at->element) {
+    for (; IsUnpackedArray(FactsOf(*at).shape); at = &ElementOf(*at)) {
       ranges.push_back(RangeObject{.range = at->Range()});
     }
     return ranges;
@@ -1533,7 +1543,7 @@ auto IsOfRelation(
       const abi::Typespec* leaf = record.typespec;
       while (IsUnpackedArray(FactsOf(*leaf).shape)) {
         if (FactsOf(*leaf).shape != Shape::kFixedArray) return false;
-        leaf = leaf->element;
+        leaf = &ElementOf(*leaf);
       }
       return FactsOf(*leaf).variable_type == vpiReg;
     }
@@ -1950,7 +1960,7 @@ auto VariablePartIntegerProperty(
     // value is (LRM 37.17 detail 20).
     const abi::Typespec* valued = typespec;
     while (valued != nullptr && IsUnpackedArray(FactsOf(*valued).shape)) {
-      valued = valued->element;
+      valued = &ElementOf(*valued);
     }
     if (valued != nullptr && valued->base != nullptr) valued = valued->base;
     const bool integral =
@@ -1965,7 +1975,7 @@ auto VariablePartIntegerProperty(
         case vpiLocalParam:
           return truth(IsLocal(parameter->kind));
         case vpiConstType:
-          return ConstTypeOf(record, *typespec);
+          return ConstTypeOf(record, ReachedTypespecOf(*variable));
         case vpiSigned:
         case vpiSize:
           break;
@@ -1996,7 +2006,7 @@ auto VariablePartIntegerProperty(
             // An array of one dimension sized by the run holds as many
             // variables as the size it hands, which needs no entry named.
             if (FactsOf(*typespec).shape != Shape::kFixedArray &&
-                !IsUnpackedArray(FactsOf(*typespec->element).shape)) {
+                !IsUnpackedArray(FactsOf(ElementOf(*typespec)).shape)) {
               const VpiAnswer<std::int64_t> size = SizeOf(*variable);
               if (!size.has_value()) return std::unexpected(size.error());
               return static_cast<PLI_INT64>(*size);

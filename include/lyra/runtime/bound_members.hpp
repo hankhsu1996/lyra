@@ -96,7 +96,24 @@ class BoundMembers {
       const OwnValueAccess& access);
 
  private:
-  class ConnectedPart;
+  // A member as the drives the run carries reach it. A second driver of a
+  // variable is refused (LRM 10.3.2), so the one that gives it alone writes it.
+  class ConnectedPart final : public ConnectedObject {
+   public:
+    ConnectedPart(const ErasedReference& own, const OwnValueAccess& access)
+        : own_(&own), access_(&access) {
+    }
+
+    auto WrittenByOneDesignDriver() -> bool override;
+    auto OverridesWrites() -> bool override;
+    auto Own() -> const ErasedReference& override;
+    auto Type() -> const value::ValueType& override;
+    auto MakeSharedValue() -> SharedValue override;
+
+   private:
+    const ErasedReference* own_;
+    const OwnValueAccess* access_;
+  };
 
   struct Member {
     // The members and the `ref` ports bound from this one.
