@@ -925,6 +925,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kDeleteIndex:
     case support::BuiltinFn::kElementSlice:
     case support::BuiltinFn::kAssignElementSlice:
+    case support::BuiltinFn::kWithElementSlice:
     case support::BuiltinFn::kApplyOrder:
     case support::BuiltinFn::kSort:
     case support::BuiltinFn::kRsort:

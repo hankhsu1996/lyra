@@ -438,6 +438,54 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         });
   }
 
+  // LRM 7.4.6, 7.6: a copy of an array of this type with the elements from a
+  // start, a position, each taking the one at the same place of `run`, for an
+  // array lying within a value -- a slice -- which is no storage of its own to
+  // write in place. An element the run would reach outside the array is
+  // skipped, and a start that names no position names none (LRM 7.4.5).
+  auto WithElementSlice(mir::TypeId run) -> mir::CallableCode {
+    const mir::TypeId position_type = mir::PositionType(Unit().types);
+    const std::uint64_t count =
+        Unit().types.Get(run).Get<mir::UnpackedArrayType>().Size();
+    return Defined(
+        Declaration(support::BuiltinFn::kWithElementSlice, run),
+        [&](mir::CallableCode& code, mir::Builder block,
+            const std::vector<mir::LocalId>& p) {
+          const mir::LocalId copy = Declared(
+              code, block, WholeType(),
+              block.AsValue(Unit().types, Read(block, p[0])));
+          ForEachIndex(
+              code, block, CountLiteral(block, count),
+              [&](mir::Builder body, mir::LocalId index) {
+                const mir::LocalId target = Declared(
+                    code, body, position_type,
+                    PositionSum(
+                        body,
+                        body.AsValue(
+                            Unit().types, Referent(body, p[1], position_type)),
+                        PositionOf(body, index)));
+                Statement(
+                    body,
+                    body.Add(BuildStoreExpr(
+                        Unit(), body,
+                        AccessPath{
+                            .owner = body.LocalPlace(copy, WholeType()),
+                            .descent = {DescentStep{
+                                .to =
+                                    StepToElement{
+                                        .position = body.ReadLocal(
+                                            target, position_type)},
+                                .part_type = ElementType()}}},
+                        body.AsValue(
+                            Unit().types,
+                            GetUnchecked(
+                                body, Referent(body, p[2], run), index)))));
+              });
+          block.AppendStmt(
+              mir::ReturnStmt{.value = block.ReadLocal(copy, WholeType())});
+        });
+  }
+
   // The positions a run write changed, the first to take a different value
   // and the one past the last, both 0 while none has (LRM 4.3). The elements
   // are written in order, so the first to change is the one found while
@@ -918,8 +966,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
 
   // LRM 11.4.14.4: a copy of an array of this type with the elements an array
   // range names written as the in-place write writes them, for an array lying
-  // in a union's storage, which is no storage of its own to write in place
-  // (LRM 7.3).
+  // within a value -- a member of an untagged union, a slice -- which is no
+  // storage of its own to write in place (LRM 7.3, 7.4.5).
   auto WithArrayRange() -> mir::CallableCode {
     const mir::TypeId machine = Unit().builtins.machine_int64;
     const mir::TypeId position_type = mir::PositionType(Unit().types);
@@ -4474,6 +4522,11 @@ struct ArrayOperationBodies {
   static constexpr auto kFixedArrayOwnBodies = std::to_array<OperationBody>({
       kElementSliceBody,
       kAssignElementSliceBody,
+      {.name = support::BuiltinFn::kWithElementSlice,
+       .build =
+           [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
+             return b.WithElementSlice(s.arguments.at(0));
+           }},
       kArrayRangeBody,
       kAssignArrayRangeBody,
       kWithArrayRangeBody,

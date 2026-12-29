@@ -50,15 +50,17 @@ inline constexpr std::array kOrderingMethods{
 };
 
 // A fixed-size array's methods (LRM 7.4): a run of its elements read and
-// written (LRM 7.4.6), the elements an array range names read and written and
-// the array with them replaced (LRM 11.4.14.4) -- the last for one lying in a
-// union's storage, which only a fixed-size array does (LRM 7.3) -- the array
-// taking another's elements (LRM 7.6) and a copy at other bounds (LRM 7.10.5),
-// then its orderings and the methods of every kind.
+// written and the array with them replaced (LRM 7.4.6), the same of the
+// elements an array range names (LRM 11.4.14.4) -- the replacing for an array
+// lying within a value, a member of an untagged union or a slice, which only a
+// fixed-size array does (LRM 7.3, 7.4.5) -- the array taking another's
+// elements (LRM 7.6) and a copy at other bounds (LRM 7.10.5), then its
+// orderings and the methods of every kind.
 inline constexpr auto kFixedArrayMethods = Concatenated(
     std::array{
         support::BuiltinFn::kElementSlice,
         support::BuiltinFn::kAssignElementSlice,
+        support::BuiltinFn::kWithElementSlice,
         support::BuiltinFn::kArrayRange,
         support::BuiltinFn::kAssignArrayRange,
         support::BuiltinFn::kWithArrayRange,

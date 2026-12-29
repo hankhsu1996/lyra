@@ -322,9 +322,7 @@ struct AccessPath {
     const PathOwner& owner) -> mir::TypeId;
 
 // The same path one step deeper, the step joining the half of the descent it
-// belongs to. The source's selects reach a path only through this, so the path
-// gains exactly one step per level of the source's own nesting and the owner
-// is whatever the peel reached that was not a descent.
+// belongs to.
 [[nodiscard]] auto DescendInto(AccessPath base, const DescentStep& step)
     -> AccessPath;
 
@@ -503,11 +501,15 @@ struct SettledPath {
     const mir::CompilationUnit& unit, const SettledPath& settled,
     mir::Builder to) -> AccessPath;
 
-// Whether `path` reaches its part through a member of an untagged union, which
-// is a view of the union's storage rather than storage of its own (LRM 7.3):
-// a write below it lands on the storage's positions, found by arithmetic on
-// the operands of the steps after the member.
-[[nodiscard]] auto ReachesUnionMember(const AccessPath& path) -> bool;
+// The path of the part a select names in what `base` names, `step` being the
+// select's step. An element of a slice is an element of the array, so the path
+// steps to it from the array, at no element where the slice has none (LRM
+// 7.4.5). The path is settled where a write reads the operands of its steps
+// more than once: below a member of an untagged union, and for a part of a
+// slice that is several elements.
+[[nodiscard]] auto SelectInto(
+    const mir::CompilationUnit& unit, const WalkFrame& frame, AccessPath base,
+    DescentStep step) -> AccessPath;
 
 // How many of `path`'s steps, from its owner, a reference a call binds may
 // take: its steps to storage before the first into a member of a tagged union,
@@ -659,7 +661,8 @@ struct StepPosition {
 // a capability wrapper holds acts on the wrapper, a call taking the wrapper as
 // its destination; a write through a character of a string is the string's
 // own put; a slice is written by its container's own slice write, taken on the
-// place the array lies in or on its designation within a write;
+// place the array lies in or on its designation within a write; a slice or an
+// array range of an array lying within a value replaces that whole array;
 // every other write, bits of a value included, is a store into the place the
 // path designates.
 [[nodiscard]] auto BuildStoreExpr(

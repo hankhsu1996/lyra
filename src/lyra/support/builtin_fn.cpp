@@ -190,6 +190,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .mutates_receiver = true,
           .operands = {kMachine, kPosition, kTyped},
           .writes_a_run = WrittenRun{.first_at = 1, .count = RunOfItsType{}}};
+    case BuiltinFn::kWithElementSlice:
+      return {
+          .name = "with_element_slice",
+          .declaration = Method{"WithSlice"},
+          .operands = {kMachine, kPosition, kTyped}};
     case BuiltinFn::kAssignQueueSlice:
       return {
           .name = "queue_assign_element_slice",
