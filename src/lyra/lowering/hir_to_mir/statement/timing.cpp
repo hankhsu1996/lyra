@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "lyra/base/arena.hpp"
+#include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
@@ -35,6 +36,7 @@
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
+#include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
 #include "lyra/lowering/hir_to_mir/statement/loops.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -1334,6 +1336,72 @@ auto LowerWaitStmt(
   return mir::Stmt{
       .data =
           mir::BlockStmt{.scope = frame.Builder().AddScope(std::move(whole))}};
+}
+
+auto LowerWaitOrderStmt(
+    ProcessLowerer& process, WalkFrame frame, const hir::WaitOrderStmt& w)
+    -> diag::Result<mir::Stmt> {
+  const mir::CompilationUnit& unit = process.Owner().Unit();
+  mir::Block scope;
+  const WalkFrame inner = frame.WithBlock(&scope);
+  mir::Builder scope_builder = inner.Builder();
+
+  std::vector<mir::ExprId> events;
+  events.reserve(w.events.size());
+  for (const hir::ExprId event : w.events) {
+    auto value = process.LowerExpr(process.HirBody().exprs.Get(event), inner);
+    if (!value) return std::unexpected(std::move(value.error()));
+    events.push_back(scope_builder.AsValue(
+        unit.types, scope_builder.Add(*std::move(value))));
+  }
+  const mir::TypeId events_type =
+      mir::MachineArrayOf(unit.types, unit.builtins.event, events.size());
+  const mir::ExprId in_order = scope_builder.Add(
+      mir::Expr{
+          .data = mir::CompositeExpr{.parts = std::move(events)},
+          .type = events_type});
+
+  const mir::TypeId wait_type =
+      mir::WaitBuiltBy(unit.types, support::BuiltinFn::kWaitOnEventOrder);
+  const HeldWait wait{
+      .local = DeclareLocal(
+          inner,
+          scope_builder.Add(
+              mir::MakeRuntimeCall(
+                  unit, scope_builder,
+                  mir::Direct{.target = support::BuiltinFn::kWaitOnEventOrder},
+                  {in_order}, wait_type))),
+      .type = wait_type};
+  scope_builder.AppendStmt(BuildParkStmt(process.Owner(), scope_builder, wait));
+
+  diag::Result<mir::Block> pass = mir::Block{};
+  if (w.pass_stmt.has_value()) {
+    pass = LowerStmtIntoChildScope(process, inner, *w.pass_stmt);
+  }
+  if (!pass) return std::unexpected(std::move(pass.error()));
+  diag::Result<mir::Block> fail = mir::Block{};
+  if (w.fail_stmt.has_value()) {
+    fail = LowerStmtIntoChildScope(process, inner, *w.fail_stmt);
+  } else {
+    AppendSeverityTaskStmt(
+        unit, inner.WithBlock(&*fail), support::kErrorReport,
+        base::DiagMessage("wait_order failed"));
+  }
+  if (!fail) return std::unexpected(std::move(fail.error()));
+  const mir::ExprId succeeded = scope_builder.Add(
+      mir::MakeCallExpr(
+          mir::Direct{
+              .target = support::BuiltinFn::kEventOrderSucceeded,
+              .receiver = scope_builder.LocalPlace(wait.local, wait.type)},
+          {}, unit.builtins.machine_bool));
+  scope_builder.AppendStmt(
+      mir::IfStmt{
+          .condition = succeeded,
+          .then_scope = scope_builder.AddScope(*std::move(pass)),
+          .else_scope = scope_builder.AddScope(*std::move(fail))});
+  return mir::Stmt{
+      .data =
+          mir::BlockStmt{.scope = frame.Builder().AddScope(std::move(scope))}};
 }
 
 }  // namespace lyra::lowering::hir_to_mir

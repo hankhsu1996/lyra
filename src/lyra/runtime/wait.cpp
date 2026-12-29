@@ -170,6 +170,10 @@ WatchingAwaiter::WatchingAwaiter(OnResuming on_resuming, std::size_t places)
     : Awaiter(on_resuming), memberships_(places) {
 }
 
+auto WatchingAwaiter::EndsWait(const WaitMembership& membership) -> bool {
+  return ReachingIsAnEvent(membership);
+}
+
 void WatchingAwaiter::EnrolOnLeaf(const Trigger& trigger) {
   EnrolOnLeaf(trigger, WritesTold::kEach);
 }
@@ -256,6 +260,10 @@ void StateAwaiter::Stop(Stopping& stopping) {
   } else {
     stopping.UntilAnOccurrence();
   }
+}
+
+auto StateAwaiter::EndsWait(const WaitMembership& membership) -> bool {
+  return WatchingAwaiter::EndsWait(membership) && Holds();
 }
 
 auto Park(Activation& stopping, Awaiter& waited) -> bool {

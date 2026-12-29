@@ -5,6 +5,7 @@
 //   - TimedStatement (LRM 9.4)
 //   - SignalEventControl and EventListControl (`@e`, `@(...)`)
 //   - WaitStatement (LRM 9.4.3)
+//   - WaitOrderStatement (LRM 15.5.4)
 //   - EventTriggerStatement (LRM 15.5.1)
 //   - a blocking assignment carrying a control (LRM 9.4.5)
 
@@ -22,6 +23,7 @@ class AssignmentExpression;
 class EventTriggerStatement;
 class TimedStatement;
 class TimingControl;
+class WaitOrderStatement;
 class WaitStatement;
 }  // namespace slang::ast
 
@@ -78,5 +80,10 @@ auto LowerEventTriggerStmt(
 auto LowerWaitStmt(
     ProcessLowerer& proc, WalkFrame frame, const slang::ast::WaitStatement& w,
     source::Span span) -> diag::Result<hir::Stmt>;
+
+auto LowerWaitOrderStmt(
+    ProcessLowerer& proc, WalkFrame frame,
+    const slang::ast::WaitOrderStatement& w, source::Span span)
+    -> diag::Result<hir::Stmt>;
 
 }  // namespace lyra::lowering::ast_to_hir

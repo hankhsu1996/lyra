@@ -4279,8 +4279,8 @@ TEST(LyraCheck, RefusesARefArgumentNamedInABranchThatCanOutliveItsCall) {
 // A construct Lyra does not yet carry out is refused by the compiler, in its
 // own words and with one answer whichever backend was asked for, and nothing is
 // written -- rather than a project written as text another compiler rejects, or
-// each backend failing in a vocabulary of its own. Waiting for events in a
-// given order (LRM 15.5.4) is such a construct, in a procedure and in a task
+// each backend failing in a vocabulary of its own. Generating a sequence from
+// a grammar (LRM 18.17) is such a construct, in a procedure and in a task
 // alike.
 TEST(LyraEmit, AConstructNotYetSupportedIsRefusedBeforeAnythingIsWritten) {
   const auto lyra = ResolveLyra();
@@ -4294,9 +4294,11 @@ TEST(LyraEmit, AConstructNotYetSupportedIsRefusedBeforeAnythingIsWritten) {
   };
   static constexpr std::array<Position, 2> kPositions = {
       {{.name = "in-a-procedure",
-        .body = "  event a, b;\n  initial wait_order(a, b);\n"},
+        .body = "  initial randsequence (main) main : { ; }; endsequence\n"},
        {.name = "in-a-task",
-        .body = "  event a, b;\n  task t(); wait_order(a, b); endtask\n"
+        .body = "  task t();\n"
+                "    randsequence (main) main : { ; }; endsequence\n"
+                "  endtask\n"
                 "  initial t();\n"}}};
 
   for (const Position& position : kPositions) {

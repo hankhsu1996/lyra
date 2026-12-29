@@ -162,4 +162,8 @@ auto LowerWaitStmt(
     ProcessLowerer& process, WalkFrame frame, const hir::WaitStmt& w)
     -> diag::Result<mir::Stmt>;
 
+auto LowerWaitOrderStmt(
+    ProcessLowerer& process, WalkFrame frame, const hir::WaitOrderStmt& w)
+    -> diag::Result<mir::Stmt>;
+
 }  // namespace lyra::lowering::hir_to_mir

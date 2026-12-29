@@ -38,6 +38,7 @@
 #include "lyra/runtime/dpi_context.hpp"
 #include "lyra/runtime/erased_value_families.hpp"
 #include "lyra/runtime/evaluation_table.hpp"
+#include "lyra/runtime/event_order.hpp"
 #include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/finish.hpp"
 #include "lyra/runtime/fork.hpp"
@@ -1675,6 +1676,7 @@ using lyra::runtime::ErasedDesignation;
 using lyra::runtime::ErasedObjectWrite;
 using lyra::runtime::ErasedReference;
 using lyra::runtime::EvaluationTable;
+using lyra::runtime::EventOrderAwaiter;
 using lyra::runtime::EventSourceOf;
 using lyra::runtime::FileTable;
 using lyra::runtime::FindExportEntry;
@@ -1804,6 +1806,7 @@ using lyra::runtime::VectorPropagationDelay;
 using lyra::runtime::WaitFork;
 using lyra::runtime::WaitForkAwaiter;
 using lyra::runtime::WaitOn;
+using lyra::runtime::WaitOnEventOrder;
 using lyra::runtime::WaitOnPropertyEvaluation;
 using lyra::runtime::WaitPerChangeOnImplicitList;
 using lyra::runtime::WaitPerIntervalOnImplicitList;
@@ -3378,6 +3381,21 @@ auto lyra_rt_wait_continuously_on(
     return WaitContinuouslyOn(SpanAt<const Trigger>(triggers, triggers_count));
   });
   return out;
+}
+
+auto lyra_rt_wait_on_event_order(
+    void* runtime, void* events, std::uint64_t events_count, void* out)
+    -> void* {
+  BuildWait<EventOrderAwaiter>(out, [&] {
+    return WaitOnEventOrder(
+        *static_cast<RuntimeEffects*>(runtime),
+        SpanAt<const ObjectRef>(events, events_count));
+  });
+  return out;
+}
+
+auto lyra_rt_event_order_succeeded(const void* wait) -> bool {
+  return static_cast<const EventOrderAwaiter*>(wait)->Succeeded();
 }
 
 auto lyra_rt_wait_on_property_evaluation(
@@ -8246,6 +8264,9 @@ void lyra_rt_recollecting_event_wait_destroy(void* object) {
 }
 void lyra_rt_recollecting_condition_wait_destroy(void* object) {
   std::destroy_at(static_cast<RecollectingConditionAwaiter*>(object));
+}
+void lyra_rt_event_order_wait_destroy(void* object) {
+  std::destroy_at(static_cast<EventOrderAwaiter*>(object));
 }
 void lyra_rt_process_termination_wait_destroy(void* object) {
   std::destroy_at(static_cast<ProcessTerminationAwaiter*>(object));

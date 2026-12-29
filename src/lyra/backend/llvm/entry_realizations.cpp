@@ -1369,6 +1369,8 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kWaitPerChangeOnImplicitList:
     case support::BuiltinFn::kWaitPerIntervalOnImplicitList:
     case support::BuiltinFn::kWaitContinuouslyOn:
+    case support::BuiltinFn::kWaitOnEventOrder:
+    case support::BuiltinFn::kEventOrderSucceeded:
     case support::BuiltinFn::kWaitOnPropertyEvaluation:
     case support::BuiltinFn::kPropertyEvaluationTable:
     case support::BuiltinFn::kPropertyEvaluationBindStep:

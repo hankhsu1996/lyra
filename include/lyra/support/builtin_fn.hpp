@@ -1180,6 +1180,11 @@ enum class BuiltinFn : std::uint16_t {
   // expression: a change made while the process executes evaluates it again.
   // Answers the wait.
   kWaitContinuouslyOn,
+  // LRM 15.5.4 the wait of a `wait_order`, on the events of its list, over once
+  // they have been triggered in the list's order or one is triggered ahead of
+  // its turn; and, asked of the wait, whether they were in order.
+  kWaitOnEventOrder,
+  kEventOrderSucceeded,
   // LRM 9.4.2 / 9.4.3 the waits on what an evaluation the process made
   // reached. The process decides these by evaluating again, so an event
   // control resumes on every candidacy and asks its observations, which it

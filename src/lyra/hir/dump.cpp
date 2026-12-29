@@ -4111,6 +4111,28 @@ class HirDumper {
     Dedent();
   }
 
+  void DumpWaitOrderStmtNode(
+      const ProceduralBody& p, StmtId id, const WaitOrderStmt& w) {
+    std::string events;
+    for (const ExprId event : w.events) {
+      events += std::format(" Expr[{}]", event.value);
+    }
+    Line(std::format("Stmt[{}] WaitOrderStmt events:{}", id.value, events));
+    Indent();
+    const auto arm = [&](std::string_view name, std::optional<StmtId> stmt) {
+      if (!stmt.has_value()) {
+        return;
+      }
+      Line(std::format("{}:", name));
+      Indent();
+      DumpStmt(p, *stmt);
+      Dedent();
+    };
+    arm("pass", w.pass_stmt);
+    arm("fail", w.fail_stmt);
+    Dedent();
+  }
+
   void DumpCaseStmtNode(const ProceduralBody& p, StmtId id, const CaseStmt& c) {
     const std::string_view label_test = std::visit(
         Overloaded{
@@ -4412,6 +4434,7 @@ class HirDumper {
               Dedent();
               Dedent();
             },
+            [&](const WaitOrderStmt& w) { DumpWaitOrderStmtNode(p, id, w); },
             [&](const WaitForkStmt&) {
               Line(std::format("Stmt[{}] WaitForkStmt", id.value));
             },
