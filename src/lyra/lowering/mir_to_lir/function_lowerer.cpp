@@ -1455,12 +1455,19 @@ auto FunctionLowerer::LowerForInto(
 
   SetCurrent(step_id);
   for (const mir::ExprId step : stmt.step) {
+    if (Terminated()) {
+      // A step that never returns, such as `$finish`, leaves the ones after it
+      // unreachable.
+      break;
+    }
     auto lowered = LowerDiscardedInto(block, step);
     if (!lowered) {
       return lowered;
     }
   }
-  Terminate(lir::BranchTerm{.target = header_id});
+  if (!Terminated()) {
+    Terminate(lir::BranchTerm{.target = header_id});
+  }
 
   SetCurrent(exit_id);
   return {};

@@ -31,6 +31,13 @@ auto ReduceToCondition(const CompilationUnit& unit, Builder block, ExprId cond)
   if (block.Get(cond).type == unit.builtins.machine_bool) {
     return cond;
   }
+  if (block.Get(cond).type == unit.builtins.string) {
+    // As an integral value a string is its characters, none of which is "\0"
+    // (LRM 6.16), so it is zero exactly where it has none.
+    cond = block.Add(MakeBuiltinCall(
+        unit, block.Body(), support::BuiltinFn::kLen, cond, {},
+        unit.builtins.int_type));
+  }
   return block.Add(
       Expr{
           .data = CastExpr{.operand = cond},

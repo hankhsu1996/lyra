@@ -358,3 +358,7 @@ code, through the VPI, is marked in a C source beside the design, on the line th
 Every refusal Lyra can say is held this way, and a change adding one with no test does not land:
 each text the source writes in the form of a refusal has to be said by a mark there, or by a unit
 test where no design reaches it, such as a target asked for a type it has no form of yet.
+
+A nightly search asks the one question that needs no answer written down: whether any text ends Lyra
+otherwise than with a design or a diagnostic. It makes programs by exchanging pieces of the cases
+above, and what it finds becomes a case with the fix.

@@ -34,6 +34,7 @@
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/dispatch_table.hpp"
+#include "lyra/mir/enclosing_hops.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/expr_id.hpp"
@@ -654,11 +655,15 @@ auto AccessSummaryBuilder::Build() && -> mir::ConstantValue {
   // that compares nothing costs the build no code.
   if (!parts_.compared_reads.empty()) {
     Frame().Builder().AppendStmt(mir::ReturnStmt{.value = std::nullopt});
+    // It names what the body it observes for names, so it goes where that
+    // body's code does: with the scope the code counts from, since the code of
+    // a class a scope declares is kept there and not with the class.
     const WalkFrame& root = restored_.frame;
     const mir::CallableId observe =
         root.current_class.cls != nullptr
             ? unit.AddClassCallable(
-                  root.current_class.id, std::nullopt, std::move(observe_))
+                  root.EnclosingClassAtHops(mir::EnclosingHops{0}).id,
+                  std::nullopt, std::move(observe_))
             : unit.AddNamespaceCallable(std::move(observe_));
     parts_.observe = mir::AddressConstant(
         mir::FunctionRef{.callable = observe},

@@ -435,16 +435,10 @@ class UnitLowerer {
       -> const std::vector<ExternBinding>& {
     return extern_bindings_.at(published);
   }
-  // The MIR type an HIR type is, asked only of one MIR has a type for.
+
+  // The MIR type an HIR type is.
   [[nodiscard]] auto TranslateType(hir::TypeId hir_id) const -> mir::TypeId {
-    const std::optional<mir::TypeId>& translated =
-        type_translations_.Get(hir_id);
-    if (!translated.has_value()) {
-      throw InternalError(
-          "TranslateType: a type MIR has no type for was asked for its MIR "
-          "type -- please report this as a bug");
-    }
-    return *translated;
+    return type_translations_.Get(hir_id);
   }
 
   // The class the covergroup `covergroup` is written as (LRM 19.3): this
@@ -922,9 +916,8 @@ class UnitLowerer {
   // callables.
   auto PublishUnitDeclarations() -> diag::Result<void>;
 
-  // The MIR type an HIR type is, and nothing for one MIR has no type for.
-  [[nodiscard]] auto TranslateType(const hir::Type& type)
-      -> std::optional<mir::Type>;
+  // The MIR type an HIR type is, before it is one of the unit's.
+  [[nodiscard]] auto TranslateType(const hir::Type& type) -> mir::Type;
 
   // The record type a structure or a union is, its record declared here and
   // defined once every type has its translation: its members may be of types
@@ -970,7 +963,7 @@ class UnitLowerer {
   support::CombinationalUpdates combinational_updates_;
   support::ProcessHints process_hints_;
   mir::CompilationUnit unit_;
-  base::Translation<hir::TypeId, std::optional<mir::TypeId>> type_translations_;
+  base::Translation<hir::TypeId, mir::TypeId> type_translations_;
   // The class each class the unit names is, of this unit or another, and the
   // callables beyond its methods each one this unit declares takes.
   base::Translation<hir::ClassId, mir::ClassId> class_identities_;

@@ -254,11 +254,10 @@ void UnitLowerer::DefineRecordMethods(
   }
 }
 
-auto UnitLowerer::TranslateType(const hir::Type& type)
-    -> std::optional<mir::Type> {
+auto UnitLowerer::TranslateType(const hir::Type& type) -> mir::Type {
   return type.Visit(
       Overloaded{
-          [&](const hir::ScalarBitType& src) -> std::optional<mir::Type> {
+          [&](const hir::ScalarBitType& src) -> mir::Type {
             // A bare scalar is a one-bit unsigned vector.
             return mir::Type{mir::IntegralType{
                 .bit_width = 1,
@@ -266,19 +265,19 @@ auto UnitLowerer::TranslateType(const hir::Type& type)
                 .state_kind = StateKindOf(src.atom),
             }};
           },
-          [&](const hir::PackedArrayType& src) -> std::optional<mir::Type> {
+          [&](const hir::PackedArrayType& src) -> mir::Type {
             return mir::Type{IntegralOfPacked(Hir(), type, src.signedness)};
           },
           // A packed aggregate is the vector its members project onto: every
           // value operation runs on that vector, and a member is reached as a
           // part-select of it, placed where the select is lowered.
-          [&](const hir::PackedStructType& src) -> std::optional<mir::Type> {
+          [&](const hir::PackedStructType& src) -> mir::Type {
             return mir::Type{IntegralOfPacked(Hir(), type, src.signedness)};
           },
-          [&](const hir::PackedUnionType& src) -> std::optional<mir::Type> {
+          [&](const hir::PackedUnionType& src) -> mir::Type {
             return mir::Type{IntegralOfPacked(Hir(), type, src.signedness)};
           },
-          [&](const hir::EnumType& declared) -> std::optional<mir::Type> {
+          [&](const hir::EnumType& declared) -> mir::Type {
             // An enumeration keeps a MIR type of its own, carrying its base
             // integral type and its members. A value operation reads the base
             // and so treats the value as that integral; only what an
@@ -288,11 +287,9 @@ auto UnitLowerer::TranslateType(const hir::Type& type)
             // translation: a definition another unit published names types
             // minted after the enumeration naming it.
             const hir::EnumDefinition& src = Hir().DefinitionOf(declared);
-            const std::optional<mir::Type> base_type =
+            const mir::Type base_type =
                 TranslateType(Hir().types.Get(src.base_type));
-            const auto* base = base_type.has_value()
-                                   ? base_type->As<mir::IntegralType>()
-                                   : nullptr;
+            const auto* base = base_type.As<mir::IntegralType>();
             if (base == nullptr) {
               throw InternalError(
                   "TranslateType: enum base did not lower to an integral "
@@ -312,82 +309,80 @@ auto UnitLowerer::TranslateType(const hir::Type& type)
                 .members = std::move(members),
             }};
           },
-          [&](const hir::UnpackedStructType&) -> std::optional<mir::Type> {
+          [&](const hir::UnpackedStructType&) -> mir::Type {
             return mir::Type{DeclareRecord()};
           },
-          [&](const hir::UnpackedUnionType&) -> std::optional<mir::Type> {
+          [&](const hir::UnpackedUnionType&) -> mir::Type {
             return mir::Type{DeclareRecord()};
           },
-          [&](const hir::UnpackedArrayType& src) -> std::optional<mir::Type> {
+          [&](const hir::UnpackedArrayType& src) -> mir::Type {
             return mir::Type{mir::UnpackedArrayType{
                 .element_type = TranslateType(src.element_type),
                 .count = src.dim.ElementCount(),
             }};
           },
-          [&](const hir::DynamicArrayType& src) -> std::optional<mir::Type> {
+          [&](const hir::DynamicArrayType& src) -> mir::Type {
             return unit_.types.Get(
                 mir::DynamicArrayOf(
                     unit_.types, TranslateType(src.element_type)));
           },
-          [&](const hir::QueueType& src) -> std::optional<mir::Type> {
+          [&](const hir::QueueType& src) -> mir::Type {
             return unit_.types.Get(
                 mir::QueueOf(unit_.types, TranslateType(src.element_type)));
           },
-          [&](const hir::AssociativeArrayType& src)
-              -> std::optional<mir::Type> {
+          [&](const hir::AssociativeArrayType& src) -> mir::Type {
             return unit_.types.Get(
                 mir::AssociativeArrayOf(
                     unit_.types, TranslateType(src.key_type),
                     TranslateType(src.element_type)));
           },
-          [](const hir::WildcardIndexType&) -> std::optional<mir::Type> {
+          [](const hir::WildcardIndexType&) -> mir::Type {
             return mir::Type{mir::LibraryType{
                 .decl = support::LibraryDecl::kWildcardIndex, .args = {}}};
           },
-          [](const hir::StringType&) -> std::optional<mir::Type> {
+          [](const hir::StringType&) -> mir::Type {
             return mir::Type{mir::LibraryType{
                 .decl = support::LibraryDecl::kString, .args = {}}};
           },
-          [](const hir::DynamicType&) -> std::optional<mir::Type> {
+          [](const hir::DynamicType&) -> mir::Type {
             return mir::Type{mir::LibraryType{
                 .decl = support::LibraryDecl::kAny, .args = {}}};
           },
           // LRM 6.17: an event is a handle to a synchronization object, so
           // it is held, copied, compared and nulled as a class handle is.
-          [&](const hir::EventType&) -> std::optional<mir::Type> {
+          [&](const hir::EventType&) -> mir::Type {
             return unit_.types.Get(unit_.builtins.event);
           },
           // LRM 6.12: a `real` is a C double and a `shortreal` a C float,
           // and `realtime` is synonymous with `real`.
-          [](const hir::RealType&) -> std::optional<mir::Type> {
+          [](const hir::RealType&) -> mir::Type {
             return mir::Type{mir::RealType{.width = support::FloatWidth::k64}};
           },
-          [](const hir::ShortRealType&) -> std::optional<mir::Type> {
+          [](const hir::ShortRealType&) -> mir::Type {
             return mir::Type{mir::RealType{.width = support::FloatWidth::k32}};
           },
-          [](const hir::RealTimeType&) -> std::optional<mir::Type> {
+          [](const hir::RealTimeType&) -> mir::Type {
             return mir::Type{mir::RealType{.width = support::FloatWidth::k64}};
           },
           // LRM 6.14: a chandle holds a pointer a foreign call handed back,
           // which the simulation never reaches through.
-          [&](const hir::ChandleType&) -> std::optional<mir::Type> {
+          [&](const hir::ChandleType&) -> mir::Type {
             return mir::Type{
                 mir::UnmanagedRefType{.pointee = unit_.builtins.void_type}};
           },
           // A class handle is a managed reference to the class object.
-          [&](const hir::ClassHandleType& src) -> std::optional<mir::Type> {
+          [&](const hir::ClassHandleType& src) -> mir::Type {
             return mir::Type{
                 mir::ManagedRefType{.pointee = ClassPointee(src.class_id)}};
           },
-          [&](const hir::ImportedClassHandleType& src)
-              -> std::optional<mir::Type> {
+          [&](const hir::ImportedClassHandleType& src) -> mir::Type {
             // A handle to an imported library class is the same managed
             // reference, its pointee the runtime-provided object type.
             return mir::Type{mir::ManagedRefType{
                 .pointee = ImportedLibraryObjectType(src.klass)}};
           },
           // A handle held weakly refers to the object the handle names.
-          [&](const hir::WeakHandleType& src) -> std::optional<mir::Type> {
+          [&](const hir::WeakHandleType& src) -> mir::Type {
             const mir::TypeId handle = TranslateType(src.handle);
             return mir::Type{mir::LibraryType{
                 .decl = support::LibraryDecl::kWeakReference,
@@ -398,8 +393,7 @@ auto UnitLowerer::TranslateType(const hir::Type& type)
           // A covergroup instance is an object of the class the covergroup is
           // written as (LRM 19.3), reached through a managed reference as an
           // object of any class is.
-          [&](const hir::CovergroupHandleType& src)
-              -> std::optional<mir::Type> {
+          [&](const hir::CovergroupHandleType& src) -> mir::Type {
             return mir::Type{mir::ManagedRefType{
                 .pointee = CovergroupObjectType(src.covergroup)}};
           },
@@ -408,7 +402,7 @@ auto UnitLowerer::TranslateType(const hir::Type& type)
           // definition is unseen is still a pointer to that class: what this
           // unit depends on that unit for is decided by what it reads, and the
           // name alone reads nothing.
-          [&](const hir::UnitObjectType& src) -> std::optional<mir::Type> {
+          [&](const hir::UnitObjectType& src) -> mir::Type {
             return mir::Type{
                 mir::ObjectType{.of = ScopeClassIdentity(src.scope_class)}};
           },
@@ -419,7 +413,7 @@ auto UnitLowerer::TranslateType(const hir::Type& type)
           // only that there are several. Each is held as the scope every
           // object of the design is, and a step reaching into one views it as
           // the class the reader knows it to be.
-          [&](const hir::UnitObjectsType& src) -> std::optional<mir::Type> {
+          [&](const hir::UnitObjectsType& src) -> mir::Type {
             const mir::TypeId held =
                 mir::LibraryTypeOf(unit_.types, support::LibraryDecl::kScope);
             return unit_.types.Get(
@@ -429,15 +423,18 @@ auto UnitLowerer::TranslateType(const hir::Type& type)
           // it names, or none (LRM 25.9), and the instance lives as long as the
           // simulation, so the reference owns nothing. An access reaches
           // through it to the interface's object.
-          [&](const hir::VirtualInterfaceType& src)
-              -> std::optional<mir::Type> {
+          [&](const hir::VirtualInterfaceType& src) -> mir::Type {
             return mir::Type{mir::UnmanagedRefType{
                 .pointee = UnitObjectType(src.scope_class)}};
           },
-          [](const hir::NullType&) -> std::optional<mir::Type> {
-            return std::nullopt;
+          // Where nothing says which handle a `null` is, it is held as one that
+          // names nothing and is never reached through, as C++ holds a
+          // `std::nullptr_t` as a pointer to `void`.
+          [&](const hir::NullType&) -> mir::Type {
+            return mir::Type{
+                mir::UnmanagedRefType{.pointee = unit_.builtins.void_type}};
           },
-          [](const hir::VoidType&) -> std::optional<mir::Type> {
+          [](const hir::VoidType&) -> mir::Type {
             return mir::Type{mir::VoidType{}};
           },
       });

@@ -1748,6 +1748,62 @@ rand bit low;
 constraint c { v[0] == low; solve low before d; }
 ```
 
+#### A string tested as a condition
+
+```systemverilog
+string name;
+initial if (name) $display("named");
+```
+
+12.4 calls a predicate true where it "has a nonzero known value" and writes `if (expression)` as
+`if (expression != 0)`, and Table 6-9 compares a string only with a string. 16.6 admits an
+expression "cast compatible with an integral type" to an assertion, which a string is (6.16), and
+has it "interpreted the same way as an expression is interpreted in the condition of a procedural if
+statement". No clause says whether the condition itself takes a string.
+
+The front end accepts it and evaluates it as true where the string has a character. Lyra keeps that
+reading, which is what the cast gives too: a string holds no `"\0"` (6.16), so its characters are
+zero as a number only where there are none. Write `name != ""`, which every reading allows.
+
+#### A `null` that meets no handle
+
+```systemverilog
+initial if (!null) $display("null is false");
+```
+
+`null` is a value of an object handle (8.4), a chandle (6.14), an event (15.5.5.2) and a virtual
+interface (25.9), and what it is compared with or assigned to says which. No clause gives a type to
+one that stands by itself as a condition, or among nothing but other `null`s.
+
+The front end accepts it, and Lyra reads it as any of those types reads a `null` alike: it tests
+false and equals another.
+
+#### An empty argument of a computed format
+
+```systemverilog
+format = "[%0d|%s]";
+text = $sformatf(format, 1, );
+```
+
+21.2.1 has an empty argument produce "a single space character in the display", and 21.3.3 gives
+`$sformatf` the list of arguments a display task takes. No clause says what a format specifier
+writes where the argument it meets is empty.
+
+The front end accepts it where the format is no literal. Lyra writes the one space, whatever the
+specifier and its field width are.
+
+#### A scan that names no output
+
+```systemverilog
+void'($fscanf(fd, "header %*d"));
+```
+
+21.3.4.3 has a scan take "a set of arguments specifying where to place the results", and does not
+say whether the set may be empty, as it is of use where a format suppresses every assignment.
+
+The front end accepts it. Lyra scans as C does: it reads what the format matches and returns 0, or
+-1 where the input ends before the first conversion.
+
 ### Given a meaning, but a tool may refuse it, so run with a warning
 
 #### A constant index or part-select outside its vector or array

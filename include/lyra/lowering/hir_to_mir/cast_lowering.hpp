@@ -63,17 +63,6 @@ namespace lyra::lowering::hir_to_mir {
     const mir::CompilationUnit& unit, mir::Builder block,
     mir::ExprId operand_id, mir::TypeId dst_type) -> mir::ExprId;
 
-// Returns `operand_id` at the type a comparison against `compared_with`
-// happens at, which is that type whenever it is a handle and the operand's own
-// otherwise. LRM 8.4 admits `null` as one operand of a handle comparison, and a
-// comparison states no destination, so the front end leaves such an operand at
-// a type of its own; what it is compared at is the handle's. Operands of any
-// other family reach their common type by rules this is not (LRM 11.8.1,
-// 12.5).
-[[nodiscard]] auto OperandAtHandleType(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    mir::ExprId operand_id, mir::TypeId compared_with) -> mir::ExprId;
-
 // Whether `type` is an unpacked array of bytes, of any kind but associative,
 // which stands for text wherever the language reads or writes one (LRM 5.9,
 // 21.2.1.7, 21.3.3, 21.3.4.3, 21.6): its elements eight two-state bits, signed

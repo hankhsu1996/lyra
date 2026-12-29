@@ -948,14 +948,10 @@ auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
   // components, which HIR minted before it, so the answers land one at a time
   // and each one can see the ones before it.
   type_translations_ =
-      base::Translation<hir::TypeId, std::optional<mir::TypeId>>{
-          hir_->types.size()};
+      base::Translation<hir::TypeId, mir::TypeId>{hir_->types.size()};
   for (const hir::TypeId hir_id : hir_->types.Ids()) {
-    type_translations_.Append(TranslateType(hir_->types.Get(hir_id))
-                                  .transform([&](mir::Type translated) {
-                                    return unit_.types.Intern(
-                                        std::move(translated));
-                                  }));
+    type_translations_.Append(
+        unit_.types.Intern(TranslateType(hir_->types.Get(hir_id))));
   }
   // A struct or a union is named before what it holds is settled, since its
   // members may be of types minted after it; each is defined once every type
@@ -969,16 +965,12 @@ auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
   };
   std::vector<NamedRecord> records;
   for (const hir::TypeId hir_id : hir_->types.Ids()) {
-    const std::optional<mir::TypeId>& translated =
-        type_translations_.Get(hir_id);
-    if (!translated.has_value()) continue;
-    const mir::RecordId* id = mir::RecordOf(unit_.types.Get(*translated));
+    const mir::TypeId translated = TranslateType(hir_id);
+    const mir::RecordId* id = mir::RecordOf(unit_.types.Get(translated));
     if (id == nullptr) continue;
     records.push_back(
         NamedRecord{
-            .source = &hir_->types.Get(hir_id),
-            .id = *id,
-            .type = *translated});
+            .source = &hir_->types.Get(hir_id), .id = *id, .type = translated});
   }
   for (const NamedRecord& record : records) {
     DefineRecord(*record.source, record.id);

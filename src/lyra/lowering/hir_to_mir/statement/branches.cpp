@@ -199,8 +199,7 @@ auto LowerComparedCase(
       auto written =
           process.LowerAsPlace(process.HirExprs().Get(label_expr), at);
       if (!written) return std::unexpected(std::move(written.error()));
-      return OperandAtHandleType(
-          unit, block, block.Add(*std::move(written)), subject.type);
+      return block.Add(*std::move(written));
     };
   };
   const auto body_of = [&process](const hir::CaseItem& item) {

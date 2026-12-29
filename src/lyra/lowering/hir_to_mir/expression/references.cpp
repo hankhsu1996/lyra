@@ -382,10 +382,8 @@ auto LowerHirPrimaryExpr(
           [&](const hir::RealLiteral& r) -> mir::Expr {
             return LowerHirRealLiteral(lowerer.Owner(), frame, r, result_type);
           },
-          [](const hir::NullLiteral&) -> mir::Expr {
-            throw InternalError(
-                "hir_to_mir: `null` is lowered apart from the conversion it is "
-                "the operand of -- please report this as a bug");
+          [&](const hir::NullLiteral&) -> mir::Expr {
+            return mir::Expr{.data = mir::NullLiteral{}, .type = result_type};
           },
           [&](const hir::ThisHandle&) -> mir::Expr {
             return BuildThisHandle(frame);

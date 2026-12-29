@@ -55,7 +55,8 @@ struct Predicate {
 // true when a bit of it is known to be 1, false when every bit is known to be
 // 0, and unknown otherwise. Any other value is read the way a condition reads
 // it -- a real is true when it is nonzero (LRM 11.3.1), a handle when it names
-// an object (LRM 8.4) -- and that reading cannot be unknown.
+// an object (LRM 8.4), a string, which the standard leaves open, when it has a
+// character -- and that reading cannot be unknown.
 [[nodiscard]] auto BuildTruth(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value)
     -> mir::ExprId;

@@ -1318,6 +1318,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kNetFormatArgMake:
     case support::BuiltinFn::kCharactersFormatArgMake:
     case support::BuiltinFn::kRecordFormatArgMake:
+    case support::BuiltinFn::kEmptyFormatArgMake:
     case support::BuiltinFn::kTextPrintItemMake:
     case support::BuiltinFn::kScanString:
     case support::BuiltinFn::kWrite:

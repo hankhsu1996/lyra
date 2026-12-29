@@ -21,7 +21,7 @@ bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "slang", version = "12.2")
 git_override(
     module_name = "slang",
-    commit = "c027af51469f1defb9f78ccc100ec6f797cca0af",
+    commit = "40051b0ea811e7168c2011432bc797ae7af2bd2f",
     remote = "https://github.com/hankhsu1996/slang.git",
 )
 

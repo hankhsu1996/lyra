@@ -51,6 +51,12 @@ module Top;
   Successor #(4) op_pick [1:0] (.a(pick ? high_a : high_b), .b(chosen_out));
   Successor #(4) op_two_state [1:0] (
       .a(pick ? two_state_a : two_state_b), .b(two_state_out));
+  // The narrower operand is extended before the result is split (LRM 11.6.1).
+  bit signed [2:0] narrow;
+  bit signed [7:0] signed_byte;
+  wire [7:0] widened_out, signed_out;
+  Successor #(4) op_widened [1:0] (.a(~(pick & high_a)), .b(widened_out));
+  Successor #(4) op_signed [1:0] (.a(narrow + signed_byte), .b(signed_out));
   int from_two [2:5];
   int from_zero [0:3];
   int chosen_array_out [4];
@@ -62,6 +68,8 @@ module Top;
     two_state_a = 8'ha5;
     two_state_b = 8'h5a;
     pick = 1;
+    narrow = -2;
+    signed_byte = 8'sh15;
     for (int i = 2; i <= 5; i++) from_two[i] = i * 10;
     for (int i = 0; i <= 3; i++) from_zero[i] = i;
     packed_in = 12'b0010_0100_0000;
@@ -110,6 +118,9 @@ module Top;
     if (chosen_out !== 8'hb6 || two_state_out !== 8'hb6)
       $fatal(1, "chosen_out and two_state_out were %h %h, expected b6 b6",
              chosen_out, two_state_out);
+    if (widened_out !== 8'h0f || signed_out !== 8'h24)
+      $fatal(1, "widened_out and signed_out were %h %h, expected 0f 24",
+             widened_out, signed_out);
     for (int i = 0; i < 4; i++)
       if (chosen_array_out[i] !== (i + 2) * 10 + 1)
         $fatal(1, "chosen_array_out[%0d] was %0d, expected %0d", i,
