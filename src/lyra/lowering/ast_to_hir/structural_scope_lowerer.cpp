@@ -649,13 +649,13 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
       .scope = std::move(scope), .construction = std::move(construction_)};
 }
 
-// The parameters of this scope each object built from it is handed or works
-// out, each a declaration of the scope. One supplied at construction -- a
-// parameter an instantiation may assign, or the index a loop's block was built
-// at -- is a value the construction fills, and the scope declares them in the
-// order a construction supplies them. One computed from those holds the
-// expression the source wrote for it. Every other parameter is read as the
-// constant this specialization settled it to.
+// The parameters and specparams of this scope each object built from it is
+// handed or works out, each a declaration of the scope. One supplied at
+// construction -- a parameter an instantiation may assign, or the index a
+// loop's block was built at -- is a value the construction fills, and the scope
+// declares them in the order a construction supplies them. One computed from
+// those holds the expression the source wrote for it. Every other one is read
+// as the constant this specialization settled it to.
 //
 // An expression naming the index resolves to the declaration the construction
 // fills, so every block a loop counts out states the same thing whatever index
@@ -663,12 +663,13 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
 void StructuralScopeLowerer::DeclareDifferingParameters(
     hir::StructuralScope& scope, WalkFrame frame) {
   const auto declare =
-      [&](const slang::ast::ParameterSymbol& parameter) -> diag::Result<void> {
+      [&](const slang::ast::ValueSymbol& parameter) -> diag::Result<void> {
     switch (Owner().ValueSourceOf(parameter)) {
       case ParameterValueSource::kSettledAtElaboration:
         return {};
       case ParameterValueSource::kSuppliedAtConstruction: {
-        auto kind = SuppliedDeclarationOf(parameter, frame);
+        auto kind = SuppliedDeclarationOf(
+            parameter.as<slang::ast::ParameterSymbol>(), frame);
         if (!kind) return std::unexpected(std::move(kind.error()));
         return DeclareSettledValue(scope, parameter, *std::move(kind));
       }
@@ -692,13 +693,24 @@ void StructuralScopeLowerer::DeclareDifferingParameters(
     }
     std::unreachable();
   };
-  for (const auto& member : Owner().OwnMembersOf(*slang_scope_)) {
-    const auto* parameter = member.as_if<slang::ast::ParameterSymbol>();
-    if (parameter == nullptr) continue;
-    if (auto declared = declare(*parameter); !declared) {
-      Refuse(std::move(declared.error()));
+  const auto declare_members_of = [&](const auto& self,
+                                      const slang::ast::Scope& within) -> void {
+    for (const auto& member : Owner().OwnMembersOf(within)) {
+      // A specify block opens no scope, so its specparams are this scope's
+      // (LRM 30.3).
+      if (const auto* specify =
+              member.template as_if<slang::ast::SpecifyBlockSymbol>()) {
+        self(self, *specify);
+        continue;
+      }
+      const slang::ast::ValueSymbol* parameter = DeclaredConstant(member);
+      if (parameter == nullptr) continue;
+      if (auto declared = declare(*parameter); !declared) {
+        Refuse(std::move(declared.error()));
+      }
     }
-  }
+  };
+  declare_members_of(declare_members_of, *slang_scope_);
 }
 
 // What a parameter the construction supplies is declared as: a loop's index,
@@ -1735,8 +1747,7 @@ auto StructuralScopeLowerer::PopulateNetAliasMember(
 auto StructuralScopeLowerer::DescribedEntryOf(
     const slang::ast::ValueSymbol& value, const DescribedPorts& ports,
     WalkFrame frame) -> diag::Result<std::optional<hir::DescribedDataObject>> {
-  if (value.as_if<slang::ast::ParameterSymbol>() == nullptr &&
-      !IsStoredObject(value)) {
+  if (DeclaredConstant(value) == nullptr && !IsStoredObject(value)) {
     return std::nullopt;
   }
   const auto span = frontend::PointSpanOf(value.location);
@@ -1775,9 +1786,10 @@ auto StructuralScopeLowerer::DescribedEntryOf(
 }
 
 auto StructuralScopeLowerer::DescribedConstantOf(
-    const slang::ast::ValueSymbol& value, const slang::ConstantValue& settled,
+    const slang::ast::ValueSymbol& value,
     std::optional<hir::ProceduralScopeId> lexical_scope, WalkFrame frame)
     -> diag::Result<std::optional<hir::DescribedDataObject>> {
+  const slang::ConstantValue& settled = SettledValueOf(value);
   const auto span = frontend::PointSpanOf(value.location);
   // A parameter given `$` and declared with no type has no type VPI describes,
   // so it is described with the one an operator over it takes it at.
@@ -1916,17 +1928,12 @@ auto StructuralScopeLowerer::DescribeMember(
     }
     return {};
   }
-  if (const auto* specparam = member.as_if<slang::ast::SpecparamSymbol>()) {
-    return take(DescribedConstantOf(
-        *specparam, specparam->getValue(), lexical_scope, frame));
-  }
-  // A parameter every object of the unit holds alike is read as the constant
-  // it settled to, as the body's own code reads it.
-  if (const auto* parameter = member.as_if<slang::ast::ParameterSymbol>();
+  // A parameter or specparam every object of the unit holds alike is read as
+  // the constant it settled to, as the body's own code reads it.
+  if (const slang::ast::ValueSymbol* parameter = DeclaredConstant(member);
       parameter != nullptr && (!Owner().HeldByEachObject(*parameter) ||
                                Owner().HeldAlike(*parameter))) {
-    return take(DescribedConstantOf(
-        *parameter, parameter->getValue(), lexical_scope, frame));
+    return take(DescribedConstantOf(*parameter, lexical_scope, frame));
   }
   if (member.kind == slang::ast::SymbolKind::Instance ||
       member.kind == slang::ast::SymbolKind::InstanceArray) {

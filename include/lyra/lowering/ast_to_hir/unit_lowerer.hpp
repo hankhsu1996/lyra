@@ -1051,13 +1051,13 @@ class UnitLowerer {
         TypeDefinitionOf(type.declaration));
   }
 
-  // The value the value parameter `param` holds where a name reaching it is
-  // folded. One this unit or another instance declares is the constant the
-  // front end settled it to, and one a namespace or a class specialization
-  // declares is the value that unit published. One it cannot hold is refused
-  // at `span`.
+  // The value the value parameter or specparam `param` holds where a name
+  // reaching it is folded. One this unit or another instance declares is the
+  // constant the front end settled it to, and one a namespace or a class
+  // specialization declares is the value that unit published. One it cannot
+  // hold is refused at `span`.
   [[nodiscard]] auto ParameterValueOf(
-      const slang::ast::ParameterSymbol& param, source::SpanId span) const
+      const slang::ast::ValueSymbol& param, source::SpanId span) const
       -> diag::Result<hir::ConstantValue>;
 
   // The type of `expr`, which is the one way an expression's type is interned.
@@ -1503,18 +1503,18 @@ class UnitLowerer {
     return facts_.Generates();
   }
 
-  // Where the value of a parameter comes from, for the objects built from the
-  // scope declaring it, as this lowering reads it. A parameter another lowering
-  // declares is read as the constant it settled to. Only a design element is
-  // built once per instance, so a package's parameters are all fixed by its
-  // specialization.
-  [[nodiscard]] auto ValueSourceOf(
-      const slang::ast::ParameterSymbol& param) const -> ParameterValueSource;
+  // Where the value of a value parameter or a specparam comes from, for the
+  // objects built from the scope declaring it, as this lowering reads it. One
+  // another lowering declares is read as the constant it settled to. Only a
+  // design element is built once per instance, so a package's parameters are
+  // all fixed by its specialization.
+  [[nodiscard]] auto ValueSourceOf(const slang::ast::ValueSymbol& param) const
+      -> ParameterValueSource;
   // Whether each object built from the scope declaring a parameter holds a
   // value of it: supplied or computed at construction, rather than fixed by the
   // specialization.
   [[nodiscard]] auto HeldByEachObject(
-      const slang::ast::ParameterSymbol& param) const -> bool;
+      const slang::ast::ValueSymbol& param) const -> bool;
 
   // Binds `var` to the data object `local` of the scope declared at
   // `home_frame`, which a walk inside that scope is lowering.
@@ -2016,11 +2016,11 @@ class UnitLowerer {
   // alike, and one of another instance, which this body reads as the constant
   // it settled to.
   [[nodiscard]] auto ReadsParameterFromCell(
-      const slang::ast::ParameterSymbol& param) const -> bool;
+      const slang::ast::ValueSymbol& param) const -> bool;
 
   // Whether `param` is one of this unit's own that every object of the unit
   // holds alike, as far as the body phase has been told.
-  [[nodiscard]] auto HeldAlike(const slang::ast::ParameterSymbol& param) const
+  [[nodiscard]] auto HeldAlike(const slang::ast::ValueSymbol& param) const
       -> bool;
 
   // Where a static class property's cell lives (LRM 8.9). It belongs to the

@@ -2,6 +2,7 @@
 
 #include <slang/ast/Expression.h>
 #include <slang/ast/symbols/ParameterSymbols.h>
+#include <slang/ast/symbols/ValueSymbol.h>
 #include <slang/ast/types/Type.h>
 
 namespace lyra::lowering::ast_to_hir {
@@ -22,9 +23,12 @@ auto ValueWrittenAtInstantiation(const slang::ast::ParameterSymbol& param)
   return param.getInitializer();
 }
 
-auto ValueWrittenAtDeclaration(const slang::ast::ParameterSymbol& param)
+auto ValueWrittenAtDeclaration(const slang::ast::ValueSymbol& param)
     -> const slang::ast::Expression* {
-  const slang::ast::Expression* declared = param.getDefaultValue();
+  const auto* parameter = param.as_if<slang::ast::ParameterSymbol>();
+  const slang::ast::Expression* declared = parameter != nullptr
+                                               ? parameter->getDefaultValue()
+                                               : param.getInitializer();
   if (declared == nullptr || declared->bad() ||
       !declared->type->isMatching(param.getType())) {
     return nullptr;

@@ -38,10 +38,10 @@ namespace lyra::lowering::ast_to_hir {
 // folded operand to one and nothing to subscribe to for another, and a name
 // carrying a verdict would be wrong for one of them.
 enum class Referent {
-  // Values fixed before simulation starts (LRM 6.20, 6.19, 6.20.4).
+  // Values fixed before simulation starts: a value parameter or a specparam
+  // (LRM 6.20.2, 6.20.5), and an enumeration name (LRM 6.19).
   kParameterConstant,
   kEnumConstant,
-  kSpecparam,
   // Declarations with a cell.
   kVariableStorage,
   kNetStorage,

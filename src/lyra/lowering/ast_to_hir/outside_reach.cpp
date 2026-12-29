@@ -22,6 +22,7 @@
 
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/climb.hpp"
+#include "lyra/lowering/ast_to_hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 #include "lyra/lowering/ast_to_hir/pattern_visitor.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
@@ -45,11 +46,10 @@ struct ReachedOutside : PatternVisitor<ReachedOutside> {
   const slang::ast::InstanceBodySymbol* body;
   std::vector<ClimbAnchor> landings;
   std::vector<const slang::ast::Scope*> class_scopes;
-  std::vector<const slang::ast::ParameterSymbol*> foreign_parameters;
+  std::vector<const slang::ast::ValueSymbol*> foreign_parameters;
   std::unordered_set<const slang::ast::ClassType*> classes_noted;
   std::unordered_set<const slang::ast::Scope*> class_scopes_noted;
-  std::unordered_set<const slang::ast::ParameterSymbol*>
-      foreign_parameters_noted;
+  std::unordered_set<const slang::ast::ValueSymbol*> foreign_parameters_noted;
 
   using PatternVisitor::handle;
 
@@ -137,12 +137,12 @@ struct ReachedOutside : PatternVisitor<ReachedOutside> {
     if (landing.has_value()) landings.push_back(*std::move(landing));
   }
 
-  // A parameter another instance declares, and the class a member another
-  // instance's class declares belongs to.
+  // A parameter or specparam another instance declares, and the class a member
+  // another instance's class declares belongs to.
   void NoteDeclaration(const slang::ast::Symbol& found) {
     const slang::ast::Scope* holder = found.getParentScope();
     if (holder == nullptr) return;
-    if (const auto* param = found.as_if<slang::ast::ParameterSymbol>();
+    if (const slang::ast::ValueSymbol* param = DeclaredConstant(found);
         param != nullptr && InAnotherInstance(*holder) &&
         foreign_parameters_noted.insert(param).second) {
       foreign_parameters.push_back(param);

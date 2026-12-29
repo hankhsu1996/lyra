@@ -17,9 +17,9 @@
 
 namespace slang::ast {
 class InstanceSymbol;
-class ParameterSymbol;
 class Scope;
 class Symbol;
+class ValueSymbol;
 }  // namespace slang::ast
 
 namespace lyra::lowering::ast_to_hir {
@@ -29,11 +29,12 @@ namespace lyra::lowering::ast_to_hir {
 // writes them, as a closure's captures are the names it reaches outside itself
 // and not its locals; `class_scopes`, the scope of each class and covergroup
 // another instance declares that a type it states holds; and
-// `foreign_parameters`, each parameter of another instance it reads.
+// `foreign_parameters`, each value parameter and specparam of another instance
+// it reads.
 struct OutsideReach {
   std::vector<ClimbAnchor> landings;
   std::vector<const slang::ast::Scope*> class_scopes;
-  std::vector<const slang::ast::ParameterSymbol*> foreign_parameters;
+  std::vector<const slang::ast::ValueSymbol*> foreign_parameters;
 };
 
 // Where each name leaving an instance lands, by instance: those its own body

@@ -399,7 +399,7 @@ class SelectReader {
       : unit_(&unit),
         frame_(&frame),
         deriving_(&deriving),
-        eval_(ReaderOf(frame)) {
+        eval_(ReaderOf(frame), slang::ast::EvalFlags::SpecparamsAllowed) {
   }
 
   // The select `select` makes of a value of type `receiver`; one whose part no

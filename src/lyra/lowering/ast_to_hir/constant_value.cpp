@@ -5,6 +5,8 @@
 #include <utility>
 #include <vector>
 
+#include <slang/ast/symbols/ParameterSymbols.h>
+#include <slang/ast/symbols/ValueSymbol.h>
 #include <slang/ast/symbols/VariableSymbols.h>
 #include <slang/ast/types/AllTypes.h>
 
@@ -40,6 +42,22 @@ auto PartType(const slang::ast::Type& type, std::size_t index)
 }
 
 }  // namespace
+
+auto DeclaredConstant(const slang::ast::Symbol& symbol)
+    -> const slang::ast::ValueSymbol* {
+  if (const auto* param = symbol.as_if<slang::ast::ParameterSymbol>()) {
+    return param;
+  }
+  return symbol.as_if<slang::ast::SpecparamSymbol>();
+}
+
+auto SettledValueOf(const slang::ast::ValueSymbol& constant)
+    -> const slang::ConstantValue& {
+  if (const auto* specparam = constant.as_if<slang::ast::SpecparamSymbol>()) {
+    return specparam->getValue();
+  }
+  return constant.as<slang::ast::ParameterSymbol>().getValue();
+}
 
 auto MakeConstantValue(
     const slang::ConstantValue& cv, const slang::ast::Type& type,

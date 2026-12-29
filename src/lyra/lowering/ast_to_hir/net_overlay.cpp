@@ -63,7 +63,8 @@ auto NetsOfOperands(
     UnitLowerer& unit_lowerer, const slang::ast::Symbol& eval_scope,
     const slang::ast::Expression& expr)
     -> diag::Result<std::vector<std::optional<hir::StructuralNetDecl>>> {
-  slang::ast::EvalContext eval_context(eval_scope);
+  slang::ast::EvalContext eval_context(
+      eval_scope, slang::ast::EvalFlags::SpecparamsAllowed);
   std::vector<std::optional<hir::StructuralNetDecl>> nets;
   for (const slang::ast::Expression* operand : LeafOperands(expr)) {
     const slang::ast::NetSymbol* net = NetOfPart(eval_context, *operand);
@@ -82,7 +83,8 @@ auto NetSideOfLvalue(
     StructuralScopeLowerer& scope, const slang::ast::Symbol& eval_scope,
     const slang::ast::Expression& expr, source::Span span, diag::DiagCode code,
     WalkFrame frame) -> diag::Result<hir::NetSide> {
-  slang::ast::EvalContext eval_context(eval_scope);
+  slang::ast::EvalContext eval_context(
+      eval_scope, slang::ast::EvalFlags::SpecparamsAllowed);
   hir::NetSide parts;
   for (const slang::ast::Expression* operand : LeafOperands(expr)) {
     if (NetOfPart(eval_context, *operand) == nullptr) {

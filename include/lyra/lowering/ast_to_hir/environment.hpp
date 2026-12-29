@@ -32,9 +32,9 @@ namespace slang::ast {
 class HierarchicalReference;
 class InstanceBodySymbol;
 class InstanceSymbol;
-class ParameterSymbol;
 class Scope;
 class Symbol;
+class ValueSymbol;
 }  // namespace slang::ast
 
 namespace lyra::lowering::ast_to_hir {
@@ -59,7 +59,7 @@ class Environment {
   Environment(
       const slang::ast::InstanceBodySymbol& reader,
       ParametersOfInstance parameters, ClassHomes class_homes,
-      const std::vector<const slang::ast::ParameterSymbol*>& foreign_parameters,
+      const std::vector<const slang::ast::ValueSymbol*>& foreign_parameters,
       PortBindings ports);
 
   // The scope the name `found`, reached by the path `written`, lands in once
@@ -74,10 +74,10 @@ class Environment {
   [[nodiscard]] auto ReachOf(const slang::ast::Scope& scope) const
       -> const std::optional<ReachStart>&;
 
-  // The constant `parameter`, another instance's, settled to.
-  [[nodiscard]] auto SettledValueOf(
-      const slang::ast::ParameterSymbol& parameter) const
-      -> const slang::ConstantValue&;
+  // The constant `parameter`, a value parameter or specparam of another
+  // instance, settled to.
+  [[nodiscard]] auto ForeignValueOf(const slang::ast::ValueSymbol& parameter)
+      const -> const slang::ConstantValue&;
 
   // What the parent bound to the interface port `port`.
   [[nodiscard]] auto BindingOf(const slang::ast::Symbol& port) const
@@ -91,7 +91,7 @@ class Environment {
   const slang::ast::InstanceBodySymbol* reader_ = nullptr;
   ParametersOfInstance parameters_;
   ClassHomes class_homes_;
-  std::unordered_set<const slang::ast::ParameterSymbol*> foreign_parameters_;
+  std::unordered_set<const slang::ast::ValueSymbol*> foreign_parameters_;
   PortBindings ports_;
 };
 

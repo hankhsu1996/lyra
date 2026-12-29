@@ -250,25 +250,25 @@ unequal.
    code. A parameter an instance is handed is a declaration of its unit: the construction hands, in
    the order the unit declares them, whether the instantiation assigned it and the value it
    assigned, and where it assigned none the unit evaluates the default its declaration states in its
-   own scope (LRM 23.10.2.2, 6.20.1). A local parameter written from such a value is worked out when
-   the object is built, and a function it calls runs as the constant function call it is (LRM
-   13.4.3), acting on nothing but its value ([`mir.md`](mir.md)). A parameter given `$` represents
-   no value (LRM 6.20.2.1), so no object is handed it or works it out: that it is `$` is what the
-   code is compiled for, and an instance given `$` and one given a number are of two units. A build
-   optimized above the lowest level also reads, as its value, a parameter every copy of whose
-   declaration holds one value across the unit's lowerings and the blocks of each, as an optimizer
-   propagates an argument every caller passes alike: each lowering compiles its own value, so the
-   unit's lowerings come out as many bodies as before, and the parameter is still declared and
-   handed, so what the unit publishes does not move. The price is that a body then depends on what
-   every instance of its unit is handed, which the lowest level does not pay
-   ([`compiling_a_design.md`](compiling_a_design.md)). A parameter of another instance -- through an
-   interface port, by a hierarchical name, or of the unit enclosing a design element declared inside
-   it (LRM 23.4) -- is no field of this object. A body reads it as the constant elaboration settled
-   it to, wherever it reads it, as a C++ template reads a template argument of another class, so
-   lowerings reaching instances that settled it differently are two bodies, as `M<Bus<3>>` and
-   `M<Bus<5>>` are. Its value is that instance's, computed by that instance's construction, which
-   this object's construction may run before, and whether that instance's objects hold it is its own
-   lowering's choice and never reaches the reader.
+   own scope (LRM 23.10.2.2, 6.20.1). A local parameter written from such a value, or a specparam
+   (LRM 6.20.5), is worked out when the object is built, and a function it calls runs as the
+   constant function call it is (LRM 13.4.3), acting on nothing but its value ([`mir.md`](mir.md)).
+   A parameter given `$` represents no value (LRM 6.20.2.1), so no object is handed it or works it
+   out: that it is `$` is what the code is compiled for, and an instance given `$` and one given a
+   number are of two units. A build optimized above the lowest level also reads, as its value, a
+   parameter every copy of whose declaration holds one value across the unit's lowerings and the
+   blocks of each, as an optimizer propagates an argument every caller passes alike: each lowering
+   compiles its own value, so the unit's lowerings come out as many bodies as before, and the
+   parameter is still declared and handed, so what the unit publishes does not move. The price is
+   that a body then depends on what every instance of its unit is handed, which the lowest level
+   does not pay ([`compiling_a_design.md`](compiling_a_design.md)). A parameter of another instance
+   -- through an interface port, by a hierarchical name, or of the unit enclosing a design element
+   declared inside it (LRM 23.4) -- is no field of this object. A body reads it as the constant
+   elaboration settled it to, wherever it reads it, as a C++ template reads a template argument of
+   another class, so lowerings reaching instances that settled it differently are two bodies, as
+   `M<Bus<3>>` and `M<Bus<5>>` are. Its value is that instance's, computed by that instance's
+   construction, which this object's construction may run before, and whether that instance's
+   objects hold it is its own lowering's choice and never reaches the reader.
 5. **A lowering is one elaborated body the frontend did not share, lowered once for the instance it
    was elaborated for under that instance's environment.** Nothing is worked out before lowering to
    say that two instances may share one lowering: which bodies exist is the frontend's answer, and
