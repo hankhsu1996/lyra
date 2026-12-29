@@ -11,9 +11,12 @@
 
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/lir/class_id.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/constant.hpp"
 #include "lyra/lir/function.hpp"
+#include "lyra/lir/function_id.hpp"
+#include "lyra/lir/function_registry.hpp"
 #include "lyra/lir/member_ref.hpp"
 #include "lyra/lir/operator.hpp"
 #include "lyra/lir/symbol_name.hpp"
@@ -23,6 +26,8 @@
 #include "lyra/lowering/mir_to_lir/cfg.hpp"
 #include "lyra/lowering/mir_to_lir/unit_lowerer.hpp"
 #include "lyra/support/linkage.hpp"
+#include "lyra/support/mutability.hpp"
+#include "lyra/support/value_step.hpp"
 
 namespace lyra::lowering::mir_to_lir {
 

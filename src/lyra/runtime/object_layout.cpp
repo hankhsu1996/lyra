@@ -10,6 +10,7 @@
 #include <type_traits>
 #include <variant>
 
+#include "lyra/abi/records.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/cancellation.hpp"
@@ -32,6 +33,11 @@
 #include "lyra/runtime/tail.hpp"
 #include "lyra/runtime/value_cell.hpp"
 #include "lyra/runtime/var.hpp"
+#include "lyra/support/declared_member_storage.hpp"
+#include "lyra/support/layout.hpp"
+#include "lyra/support/library_decl.hpp"
+#include "lyra/support/runtime_object.hpp"
+#include "lyra/support/value_domain.hpp"
 #include "lyra/value/any.hpp"
 #include "lyra/value/any_value.hpp"
 #include "lyra/value/bit_vec.hpp"

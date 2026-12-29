@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -14,11 +15,13 @@
 #include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/record_id.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/float_width.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/library_type.hpp"
 #include "lyra/support/movability.hpp"
+#include "lyra/support/mutability.hpp"
 #include "lyra/value/integral_fwd.hpp"
 
 namespace lyra::mir {

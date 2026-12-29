@@ -1,5 +1,6 @@
 #include "lyra/backend/llvm/type_operation_collector.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <iterator>
 #include <memory>
@@ -13,13 +14,18 @@
 #include "lyra/backend/llvm/target_lowering.hpp"
 #include "lyra/backend/llvm/witness_tables.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
+#include "lyra/lir/function_id.hpp"
 #include "lyra/lir/place_query.hpp"
+#include "lyra/lir/record_id.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/value_step.hpp"
+#include "lyra/support/library_trait.hpp"
 #include "lyra/support/value_operation.hpp"
+#include "lyra/support/value_step.hpp"
 
 namespace lyra::backend::llvm_backend {
 

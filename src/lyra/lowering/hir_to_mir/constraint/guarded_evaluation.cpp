@@ -10,14 +10,18 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/arena.hpp"
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/case_keyword.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/pattern.hpp"
 #include "lyra/hir/place.hpp"
 #include "lyra/hir/primary.hpp"
+#include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/constraint/constraint_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/constraint/constraint_writer.hpp"

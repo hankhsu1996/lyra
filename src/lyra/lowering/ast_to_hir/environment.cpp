@@ -16,7 +16,9 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/climb.hpp"
+#include "lyra/lowering/ast_to_hir/connected_interface.hpp"
 #include "lyra/lowering/ast_to_hir/outside_reach.hpp"
+#include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 

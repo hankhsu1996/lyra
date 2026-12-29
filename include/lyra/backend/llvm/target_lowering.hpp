@@ -15,6 +15,7 @@
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
 #include "lyra/runtime/object_layout.hpp"
+#include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/declared_member_storage.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/value_domain.hpp"

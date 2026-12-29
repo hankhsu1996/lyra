@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -16,7 +18,9 @@
 #include "lyra/support/float_width.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/library_type.hpp"
+#include "lyra/support/mutability.hpp"
 #include "lyra/support/runtime_object.hpp"
+#include "lyra/value/integral_fwd.hpp"
 #include "lyra/value/scalar.hpp"
 
 namespace lyra::lir {

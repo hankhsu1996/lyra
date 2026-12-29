@@ -16,6 +16,7 @@
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/stmt.hpp"
+#include "lyra/hir/timing.hpp"
 #include "lyra/lowering/hir_to_mir/property_condition.hpp"
 #include "lyra/lowering/hir_to_mir/saved_operands.hpp"
 #include "lyra/support/evaluation_words.hpp"

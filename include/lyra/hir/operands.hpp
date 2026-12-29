@@ -13,16 +13,22 @@
 #include "lyra/base/registry.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/assertion.hpp"
+#include "lyra/hir/clocking_block_id.hpp"
 #include "lyra/hir/constraint.hpp"
+#include "lyra/hir/constraint_id.hpp"
 #include "lyra/hir/conversion.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/interface_member_access.hpp"
 #include "lyra/hir/pattern.hpp"
 #include "lyra/hir/pattern_id.hpp"
 #include "lyra/hir/primary.hpp"
+#include "lyra/hir/published_scope_ref.hpp"
+#include "lyra/hir/range_bounds.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/timing.hpp"
+#include "lyra/hir/value_ref.hpp"
 
 namespace lyra::hir {
 

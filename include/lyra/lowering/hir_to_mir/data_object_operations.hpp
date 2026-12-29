@@ -1,6 +1,7 @@
 #pragma once
 
 #include "lyra/hir/type_id.hpp"
+#include "lyra/mir/callable_id.hpp"
 #include "lyra/mir/class.hpp"
 #include "lyra/mir/type_id.hpp"
 

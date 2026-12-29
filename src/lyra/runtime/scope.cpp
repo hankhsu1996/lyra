@@ -11,6 +11,7 @@
 #include <string_view>
 #include <utility>
 
+#include "lyra/abi/records.hpp"
 #include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/output_stream.hpp"
@@ -18,8 +19,11 @@
 #include "lyra/runtime/hierarchical_name.hpp"
 #include "lyra/runtime/hierarchy_segment.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
+#include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/positions_by_name.hpp"
+#include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/run_work.hpp"
+#include "lyra/value/string.hpp"
 
 namespace lyra::runtime {
 

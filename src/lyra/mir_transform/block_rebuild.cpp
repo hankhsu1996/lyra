@@ -18,6 +18,7 @@
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/operand_use.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/mir/type.hpp"
 #include "lyra/source/span_id.hpp"
 
 namespace lyra::mir_transform {

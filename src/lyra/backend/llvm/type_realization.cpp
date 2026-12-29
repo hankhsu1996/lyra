@@ -7,11 +7,13 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/type.hpp"
+#include "lyra/lir/type_id.hpp"
 #include "lyra/support/declared_member_storage.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/runtime_object.hpp"
 #include "lyra/support/value_domain.hpp"
 #include "lyra/value/integral.hpp"
+#include "lyra/value/integral_words.hpp"
 #include "lyra/value/scalar.hpp"
 
 namespace lyra::backend::llvm_backend {

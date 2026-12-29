@@ -13,6 +13,7 @@
 #include "lyra/frontend/load.hpp"
 #include "lyra/lowering/ast_to_hir/declared_design.hpp"
 #include "lyra/source/source_manager.hpp"
+#include "lyra/support/lowering_policy.hpp"
 
 namespace lyra::compiler {
 

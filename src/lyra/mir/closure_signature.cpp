@@ -19,6 +19,7 @@
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/callable_bounds.hpp"
+#include "lyra/support/mutability.hpp"
 
 namespace lyra::mir {
 

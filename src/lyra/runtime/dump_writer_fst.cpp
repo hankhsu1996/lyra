@@ -14,6 +14,7 @@
 #include "lyra/base/time.hpp"
 #include "lyra/base/version.hpp"
 #include "lyra/runtime/dump_kind.hpp"
+#include "lyra/runtime/dump_scope_kind.hpp"
 #include "lyra/runtime/dump_writer.hpp"
 #include "lyra/value/integral_words.hpp"
 

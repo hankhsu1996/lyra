@@ -21,9 +21,11 @@
 #include "lyra/value/formation.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_value_type.hpp"
+#include "lyra/value/laid_out_value.hpp"
 #include "lyra/value/library_value_types.hpp"
 #include "lyra/value/string.hpp"
 #include "lyra/value/value_type.hpp"
+#include "lyra/value/value_type_kind.hpp"
 #include "tests/base/written_at.hpp"
 
 namespace lyra::value {

@@ -4,9 +4,11 @@
 #include <type_traits>
 
 #include "lyra/abi/records.hpp"
+#include "lyra/base/source_location.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/value/container_core.hpp"
 #include "lyra/value/container_lease.hpp"
+#include "lyra/value/enumeration.hpp"
 
 namespace lyra::abi {
 

@@ -11,6 +11,7 @@
 #include "lyra/base/source_location.hpp"
 #include "lyra/value/byte_string.hpp"
 #include "lyra/value/integral.hpp"
+#include "lyra/value/integral_words.hpp"
 
 namespace lyra::value {
 

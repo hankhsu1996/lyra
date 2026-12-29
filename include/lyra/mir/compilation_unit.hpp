@@ -23,11 +23,13 @@
 #include "lyra/mir/block_body_ordinal.hpp"
 #include "lyra/mir/bring_up_entry.hpp"
 #include "lyra/mir/callable.hpp"
+#include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/callable_id.hpp"
 #include "lyra/mir/callable_ordinal.hpp"
 #include "lyra/mir/callable_table.hpp"
 #include "lyra/mir/class.hpp"
 #include "lyra/mir/class_id.hpp"
+#include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/closure_decl.hpp"
 #include "lyra/mir/closure_id.hpp"
 #include "lyra/mir/constant_value.hpp"
@@ -45,11 +47,14 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_declaration_ref.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
+#include "lyra/support/class_name.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/float_width.hpp"
 #include "lyra/support/layout.hpp"
 #include "lyra/support/library_callback.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/value_operation.hpp"
 
 namespace lyra::mir {
 

@@ -34,6 +34,7 @@
 #include "lyra/support/language_trait.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/library_trait.hpp"
+#include "lyra/support/mutability.hpp"
 #include "lyra/support/value_operation.hpp"
 #include "lyra/support/value_step.hpp"
 

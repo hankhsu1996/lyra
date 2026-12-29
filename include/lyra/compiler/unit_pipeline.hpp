@@ -10,6 +10,7 @@
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/expr.hpp"
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
 #include "lyra/support/combinational_updates.hpp"

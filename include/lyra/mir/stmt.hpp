@@ -9,8 +9,10 @@
 #include "lyra/base/id.hpp"
 #include "lyra/mir/block_id.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
 
 namespace lyra::mir {

@@ -7,11 +7,13 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/runtime/command_line.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
+#include "lyra/value/byte_string.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/scan.hpp"

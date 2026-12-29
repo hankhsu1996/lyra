@@ -17,6 +17,7 @@
 #include <slang/ast/symbols/CoverSymbols.h>
 #include <slang/ast/types/AllTypes.h>
 
+#include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/frontend/library_texts.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"

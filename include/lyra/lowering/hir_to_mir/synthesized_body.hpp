@@ -19,6 +19,7 @@
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {

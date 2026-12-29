@@ -4,8 +4,10 @@
 #include <cstdint>
 #include <optional>
 #include <utility>
+#include <variant>
 #include <vector>
 
+#include "lyra/base/component_index.hpp"
 #include "lyra/base/concatenated.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -19,11 +21,14 @@
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/mir/array_impls.hpp"
 #include "lyra/mir/binary_op.hpp"
+#include "lyra/mir/block_id.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/condition.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
+#include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/library_record_builder.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
@@ -31,10 +36,13 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"
+#include "lyra/mir/unary_op.hpp"
 #include "lyra/mir/value_operations.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/integral_operation.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/mutability.hpp"
 #include "lyra/support/value_operation.hpp"
 #include "lyra/support/value_step.hpp"
 #include "lyra/value/container_core.hpp"

@@ -1,7 +1,9 @@
 #include "lyra/lowering/ast_to_hir/part_positions.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <span>
 #include <utility>
@@ -20,19 +22,28 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/derived_part.hpp"
+#include "lyra/hir/derived_position_id.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/packed_layout.hpp"
 #include "lyra/hir/part_numbering.hpp"
 #include "lyra/hir/position_map.hpp"
 #include "lyra/hir/primary.hpp"
+#include "lyra/hir/published_modport.hpp"
+#include "lyra/hir/published_scope.hpp"
 #include "lyra/hir/published_target.hpp"
 #include "lyra/hir/range_bounds.hpp"
 #include "lyra/hir/structural_scope.hpp"
+#include "lyra/hir/timing.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/support/event_edge.hpp"
 
 namespace lyra::lowering::ast_to_hir {

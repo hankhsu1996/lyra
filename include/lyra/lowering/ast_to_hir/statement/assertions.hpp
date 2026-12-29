@@ -9,6 +9,7 @@
 #include <optional>
 
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"

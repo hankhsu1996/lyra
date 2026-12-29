@@ -6,6 +6,10 @@
 
 #include "lyra/base/overloaded.hpp"
 #include "lyra/hir/class_id.hpp"
+#include "lyra/hir/class_ref.hpp"
+#include "lyra/hir/covergroup_ref.hpp"
+#include "lyra/hir/published_covergroup.hpp"
+#include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
 

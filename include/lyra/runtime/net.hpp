@@ -30,6 +30,7 @@
 #include "lyra/runtime/var.hpp"
 #include "lyra/runtime/waits_reached.hpp"
 #include "lyra/support/strength_level.hpp"
+#include "lyra/support/takeover_level.hpp"
 #include "lyra/value/concepts.hpp"
 #include "lyra/value/element_type.hpp"
 #include "lyra/value/frame_bound.hpp"

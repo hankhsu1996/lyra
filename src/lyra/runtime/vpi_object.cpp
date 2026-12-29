@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <span>
 #include <string>
@@ -13,6 +14,7 @@
 #include "lyra/abi/records.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/base/time.hpp"
 #include "lyra/runtime/hierarchical_name.hpp"
 #include "lyra/runtime/name_lookup.hpp"
 #include "lyra/runtime/runtime.hpp"

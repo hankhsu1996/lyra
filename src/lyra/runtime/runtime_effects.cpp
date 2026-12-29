@@ -1,8 +1,10 @@
 #include "lyra/runtime/runtime_effects.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -17,32 +19,45 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
+#include "lyra/base/time.hpp"
 #include "lyra/runtime/assertion_control.hpp"
+#include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/class_definition.hpp"
 #include "lyra/runtime/clocked_processes.hpp"
 #include "lyra/runtime/closure.hpp"
 #include "lyra/runtime/coroutine.hpp"
+#include "lyra/runtime/deferred_effects.hpp"
 #include "lyra/runtime/delay.hpp"
 #include "lyra/runtime/diagnostic.hpp"
 #include "lyra/runtime/fanout.hpp"
 #include "lyra/runtime/interval_accumulator.hpp"
+#include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/loop_blocks.hpp"
 #include "lyra/runtime/observable.hpp"
+#include "lyra/runtime/owned_call.hpp"
+#include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/program_threads.hpp"
 #include "lyra/runtime/property_wait.hpp"
 #include "lyra/runtime/reaction.hpp"
+#include "lyra/runtime/region.hpp"
 #include "lyra/runtime/run_work.hpp"
+#include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/scope.hpp"
 #include "lyra/runtime/timer.hpp"
+#include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/value_dump.hpp"
 #include "lyra/runtime/vpi_callbacks.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/support/assertion_control.hpp"
+#include "lyra/support/callable_bounds.hpp"
+#include "lyra/support/region.hpp"
 #include "lyra/value/format.hpp"
+#include "lyra/value/integral_words.hpp"
+#include "lyra/value/real.hpp"
 
 namespace lyra::runtime {
 

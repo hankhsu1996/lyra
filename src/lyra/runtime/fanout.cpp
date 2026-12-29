@@ -13,6 +13,7 @@
 #include "lyra/runtime/carried_drives.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/observable.hpp"
+#include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/schedulable.hpp"

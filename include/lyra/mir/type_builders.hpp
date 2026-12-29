@@ -7,7 +7,9 @@
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/mutability.hpp"
 
 namespace lyra::mir {
 

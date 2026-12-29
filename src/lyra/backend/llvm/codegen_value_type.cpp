@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <optional>
 #include <string>
@@ -10,14 +11,19 @@
 #include <variant>
 #include <vector>
 
+#include <llvm/ADT/ArrayRef.h>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
+#include <llvm/IR/GlobalValue.h>
 #include <llvm/IR/GlobalVariable.h>
 #include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Instructions.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
+#include <llvm/Support/Alignment.h>
+#include <llvm/Support/Casting.h>
 
 #include "lyra/backend/llvm/codegen_module.hpp"
 #include "lyra/backend/llvm/codegen_types.hpp"
@@ -28,16 +34,24 @@
 #include "lyra/backend/llvm/witness_tables.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/diagnostic.hpp"
 #include "lyra/lir/compilation_unit.hpp"
+#include "lyra/lir/function.hpp"
+#include "lyra/lir/function_id.hpp"
 #include "lyra/lir/record_id.hpp"
 #include "lyra/lir/symbol_name.hpp"
 #include "lyra/lir/type.hpp"
+#include "lyra/lir/type_id.hpp"
 #include "lyra/lir/value_step.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/layout.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/machine_signature.hpp"
 #include "lyra/support/runtime_object.hpp"
 #include "lyra/support/value_domain.hpp"
 #include "lyra/support/value_operation.hpp"
+#include "lyra/support/value_step.hpp"
 #include "lyra/value/array_type_bodies.hpp"
 #include "lyra/value/associative_array_type.hpp"
 #include "lyra/value/dynamic_array_type.hpp"
@@ -49,6 +63,8 @@
 #include "lyra/value/queue_type.hpp"
 #include "lyra/value/scalar.hpp"
 #include "lyra/value/tuple_type.hpp"
+#include "lyra/value/value_type.hpp"
+#include "lyra/value/value_type_kind.hpp"
 
 namespace lyra::backend::llvm_backend {
 

@@ -6,8 +6,10 @@
 #include <variant>
 
 #include "lyra/base/overloaded.hpp"
+#include "lyra/mir/closure.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/field.hpp"
 #include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
 

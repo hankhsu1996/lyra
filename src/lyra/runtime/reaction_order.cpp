@@ -24,6 +24,7 @@
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/net.hpp"
 #include "lyra/runtime/observable.hpp"
+#include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/running_state.hpp"

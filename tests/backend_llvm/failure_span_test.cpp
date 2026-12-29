@@ -1,5 +1,6 @@
 #include <exception>
 #include <gtest/gtest.h>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -13,7 +14,10 @@
 #include "lyra/diag/sink.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
+#include "lyra/lir/function_registry.hpp"
+#include "lyra/lir/operator.hpp"
 #include "lyra/lir/type.hpp"
+#include "lyra/lir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/sanitizer.hpp"
 

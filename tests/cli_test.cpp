@@ -22,6 +22,7 @@
 #include <fstream>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <ios>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>

@@ -9,6 +9,7 @@
 #include <slang/ast/symbols/CoverSymbols.h>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/hir/covergroup_ref.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 
 namespace lyra::lowering::ast_to_hir {

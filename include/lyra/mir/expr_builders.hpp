@@ -18,12 +18,14 @@
 #include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/unary_op.hpp"
 #include "lyra/source/source_manager.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/mutability.hpp"
 #include "lyra/support/range_direction.hpp"
 
 namespace lyra::mir {

@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "conformance/framework/process.hpp"
 #include "lyra/driver/project_layout.hpp"
 #include "lyra/driver/runtime_export.hpp"
 #include "lyra/driver/subprocess.hpp"

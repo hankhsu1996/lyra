@@ -3,9 +3,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/hir/expr.hpp"
+#include "lyra/hir/integral_constant.hpp"
+#include "lyra/hir/primary.hpp"
+#include "lyra/hir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 

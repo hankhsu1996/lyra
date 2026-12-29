@@ -29,7 +29,9 @@
 
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
+#include "lyra/base/time.hpp"
 #include "lyra/runtime/ambient_run_context.hpp"
+#include "lyra/runtime/application_routine_calls.hpp"
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/command_line.hpp"
 #include "lyra/runtime/dpi_context.hpp"

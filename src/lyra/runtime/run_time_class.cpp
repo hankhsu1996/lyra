@@ -7,11 +7,13 @@
 #include <functional>
 #include <span>
 #include <utility>
+#include <vector>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/object_change.hpp"
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/runtime.hpp"
+#include "lyra/value/object_ref.hpp"
 
 namespace lyra::runtime {
 

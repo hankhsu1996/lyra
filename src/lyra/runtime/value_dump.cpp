@@ -21,6 +21,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/abi/records.hpp"
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/output_stream.hpp"
@@ -40,11 +41,14 @@
 #include "lyra/runtime/signal_watcher.hpp"
 #include "lyra/runtime/synchronization_object.hpp"
 #include "lyra/runtime/thread_progress.hpp"
+#include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/value_dumps.hpp"
+#include "lyra/runtime/wait.hpp"
 #include "lyra/runtime/wakeup.hpp"
 #include "lyra/support/region.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/object_ref.hpp"
+#include "lyra/value/string.hpp"
 
 namespace lyra::runtime {
 

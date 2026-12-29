@@ -4,11 +4,13 @@
 #include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/lowering/hir_to_mir/attempts_layout.hpp"
 #include "lyra/lowering/hir_to_mir/clocking_event_processes.hpp"
+#include "lyra/lowering/hir_to_mir/declared_scope.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/saved_operands.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
@@ -17,6 +19,7 @@
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/callable_id.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 

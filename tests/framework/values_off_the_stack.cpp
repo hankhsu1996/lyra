@@ -1,6 +1,7 @@
 #include "tests/framework/values_off_the_stack.hpp"
 
 #include <array>
+#include <cstddef>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -10,6 +11,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "conformance/framework/process.hpp"

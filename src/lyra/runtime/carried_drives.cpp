@@ -10,6 +10,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/bound_members.hpp"
 #include "lyra/runtime/fanout.hpp"
+#include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/schedulable.hpp"

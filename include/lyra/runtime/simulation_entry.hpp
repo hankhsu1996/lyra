@@ -4,6 +4,7 @@
 #include <string_view>
 
 #include "lyra/runtime/hierarchy_segment.hpp"
+#include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/scope.hpp"
 
 namespace lyra::runtime {

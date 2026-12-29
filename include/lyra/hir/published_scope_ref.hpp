@@ -7,6 +7,7 @@
 #include "lyra/hir/published_member.hpp"
 #include "lyra/hir/published_scope.hpp"
 #include "lyra/hir/scope_class.hpp"
+#include "lyra/hir/scope_class_id.hpp"
 
 namespace lyra::hir {
 

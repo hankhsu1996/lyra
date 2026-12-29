@@ -1,10 +1,12 @@
 #pragma once
 
+#include "lyra/abi/records.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_words.hpp"
+#include "lyra/value/object_ref.hpp"
 #include "lyra/value/string.hpp"
 
 namespace lyra::runtime {

@@ -2,6 +2,8 @@
 
 #include <utility>
 
+#include "lyra/base/source_location.hpp"
+
 namespace lyra::value {
 
 namespace {

@@ -13,12 +13,14 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/abi/records.hpp"
 #include "lyra/base/errno_as_error_code.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/output_stream.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/dump_kind.hpp"
+#include "lyra/runtime/dump_scope_kind.hpp"
 #include "lyra/runtime/file.hpp"
 #include "lyra/runtime/sim_time.hpp"
 #include "lyra/support/data_object.hpp"

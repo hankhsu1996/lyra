@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <slang/ast/Compilation.h>
 #include <slang/ast/Expression.h>
@@ -23,10 +24,14 @@
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
+#include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/primary.hpp"
 #include "lyra/hir/real_bits.hpp"
+#include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/covergroup_access.hpp"
 #include "lyra/lowering/ast_to_hir/expression/aggregates.hpp"
 #include "lyra/lowering/ast_to_hir/expression/assignment.hpp"
@@ -41,6 +46,8 @@
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 #include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::ast_to_hir {

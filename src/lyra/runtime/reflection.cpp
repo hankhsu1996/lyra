@@ -9,6 +9,8 @@
 #include "lyra/abi/records.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/source_location.hpp"
+#include "lyra/runtime/part_path.hpp"
+#include "lyra/runtime/trigger.hpp"
 #include "lyra/value/any_value.hpp"
 #include "lyra/value/bit_vec.hpp"
 #include "lyra/value/integral.hpp"

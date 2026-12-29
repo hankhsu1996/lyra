@@ -16,11 +16,15 @@
 #include "lyra/lowering/mir_to_lir/cleanups.hpp"
 #include "lyra/lowering/mir_to_lir/unit_lowerer.hpp"
 #include "lyra/mir/callable_code.hpp"
+#include "lyra/mir/class_id.hpp"
+#include "lyra/mir/closure.hpp"
 #include "lyra/mir/closure_decl.hpp"
 #include "lyra/mir/closure_id.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::mir_to_lir {

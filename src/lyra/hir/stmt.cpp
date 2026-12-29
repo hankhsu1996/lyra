@@ -4,6 +4,8 @@
 #include <variant>
 
 #include "lyra/base/overloaded.hpp"
+#include "lyra/hir/assertion.hpp"
+#include "lyra/hir/procedural_scope.hpp"
 
 namespace lyra::hir {
 

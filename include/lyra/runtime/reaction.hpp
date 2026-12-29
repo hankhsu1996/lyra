@@ -18,7 +18,9 @@
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/schedulable.hpp"
+#include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/wait.hpp"
+#include "lyra/support/combinational_updates.hpp"
 #include "lyra/support/region.hpp"
 #include "lyra/support/scope_execution.hpp"
 

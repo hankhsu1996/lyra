@@ -6,15 +6,20 @@
 #include <variant>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/mir/binary_op.hpp"
+#include "lyra/mir/closure.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/local.hpp"
 #include "lyra/mir/operand_use.hpp"
 #include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/mir/visit.hpp"
+#include "lyra/mir_transform/node_ref.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::mir_transform {

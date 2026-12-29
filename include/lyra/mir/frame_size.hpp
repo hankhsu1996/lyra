@@ -5,6 +5,7 @@
 
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/type_id.hpp"
 
 namespace lyra::mir {

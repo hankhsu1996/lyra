@@ -6,6 +6,7 @@
 #include <format>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <ios>
 #include <iterator>
 #include <memory>
 #include <nlohmann/json.hpp>

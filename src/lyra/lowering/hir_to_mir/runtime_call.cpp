@@ -1,5 +1,6 @@
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <utility>
@@ -9,6 +10,7 @@
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/base/time.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/fixed_name.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
@@ -20,8 +22,10 @@
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/enclosing_hops.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
+#include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/source/span_id.hpp"

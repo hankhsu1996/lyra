@@ -1,7 +1,10 @@
 #include "lyra/lowering/ast_to_hir/expression/drive_target.hpp"
 
+#include "lyra/diag/diagnostic.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
+#include "lyra/hir/expr.hpp"
 #include "lyra/lowering/ast_to_hir/expression/selects.hpp"
+#include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "slang/ast/expressions/SelectExpressions.h"
 
 namespace lyra::lowering::ast_to_hir {

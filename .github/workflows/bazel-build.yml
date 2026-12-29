@@ -161,7 +161,7 @@ jobs:
           fi
           echo "build --config=rbe" >> .bazelrc.user
           echo "build --remote_header=x-buildbuddy-api-key=$BUILDBUDDY_API_KEY" >> .bazelrc.user
-          python3 tools/tidy/tidy.py --changed-since HEAD^1 --check misc-include-cleaner
+          python3 tools/tidy/tidy.py --changed-since HEAD^1 --missing-includes
 
   build-status:
     name: Build Status

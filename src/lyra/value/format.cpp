@@ -17,6 +17,7 @@
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/value/bit_vec.hpp"
+#include "lyra/value/byte_string.hpp"
 #include "lyra/value/format_parse.hpp"
 #include "lyra/value/integral_format.hpp"
 #include "lyra/value/integral_fwd.hpp"

@@ -11,6 +11,7 @@
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/value/layout.hpp"
 #include "lyra/value/value_type.hpp"
+#include "lyra/value/value_type_kind.hpp"
 
 namespace {
 

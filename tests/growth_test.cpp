@@ -50,6 +50,7 @@
 #include <format>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <ios>
 #include <iterator>
 #include <map>
 #include <memory>

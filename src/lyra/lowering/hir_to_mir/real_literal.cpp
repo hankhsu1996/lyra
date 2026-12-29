@@ -3,7 +3,9 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/type_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 

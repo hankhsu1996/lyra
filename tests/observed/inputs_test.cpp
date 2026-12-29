@@ -9,6 +9,7 @@
 #include <format>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <ios>
 #include <optional>
 #include <string>
 #include <variant>

@@ -4,6 +4,7 @@
 #include <format>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <ios>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -11,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "conformance/framework/process.hpp"
 #include "lyra/driver/action_cache.hpp"
 #include "lyra/driver/cpp_build.hpp"
 #include "lyra/driver/pch.hpp"

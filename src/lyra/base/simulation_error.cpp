@@ -1,6 +1,7 @@
 #include "lyra/base/simulation_error.hpp"
 
 #include <format>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 

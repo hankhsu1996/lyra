@@ -1,12 +1,14 @@
 #pragma once
 
 #include "lyra/runtime/coroutine.hpp"
+#include "lyra/runtime/laid_out_storage.hpp"
 #include "lyra/runtime/net.hpp"
 #include "lyra/runtime/sampled_history.hpp"
 #include "lyra/runtime/takeover.hpp"
 #include "lyra/runtime/value_cell.hpp"
 #include "lyra/runtime/value_storage_core.hpp"
 #include "lyra/runtime/var.hpp"
+#include "lyra/runtime/words_storage.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/laid_out_value.hpp"
 #include "lyra/value/wide.hpp"

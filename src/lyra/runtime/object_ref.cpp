@@ -16,7 +16,9 @@
 #include "lyra/runtime/preponed_snapshot.hpp"
 #include "lyra/runtime/randomization.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
+#include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/wait.hpp"
+#include "lyra/value/object_ref.hpp"
 #include "lyra/value/value_type.hpp"
 
 namespace lyra::runtime {

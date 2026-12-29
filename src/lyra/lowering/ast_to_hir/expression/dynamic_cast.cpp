@@ -1,6 +1,7 @@
 #include "lyra/lowering/ast_to_hir/expression/dynamic_cast.hpp"
 
 #include <expected>
+#include <optional>
 #include <utility>
 
 #include <slang/ast/Expression.h>
@@ -9,11 +10,17 @@
 #include <slang/ast/types/AllTypes.h>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/value_ref.hpp"
+#include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/expression/operators.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 

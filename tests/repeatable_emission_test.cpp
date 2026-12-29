@@ -25,9 +25,11 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <ios>
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -37,13 +39,17 @@
 #include "conformance/framework/case.hpp"
 #include "lyra/backend/cpp/type_operation_bodies.hpp"
 #include "lyra/compiler/compile.hpp"
+#include "lyra/compiler/design_root.hpp"
 #include "lyra/compiler/lower_design.hpp"
 #include "lyra/compiler/unit_pipeline.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/driver/cpp_build.hpp"
+#include "lyra/driver/project_layout.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/expr.hpp"
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/source/source_manager.hpp"
+#include "lyra/support/lowering_policy.hpp"
 #include "tests/compiled_twice.hpp"
 #include "tests/framework/emitted_nesting.hpp"
 

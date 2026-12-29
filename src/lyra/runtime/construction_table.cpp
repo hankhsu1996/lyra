@@ -3,6 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "lyra/abi/records.hpp"
+#include "lyra/value/integral_fwd.hpp"
+
 namespace lyra::runtime {
 
 namespace {

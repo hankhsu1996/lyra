@@ -1,6 +1,8 @@
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 
+#include <cstddef>
 #include <optional>
+#include <string_view>
 
 #include <slang/ast/expressions/AssignmentExpressions.h>
 #include <slang/ast/expressions/CallExpression.h>
@@ -14,6 +16,17 @@
 #include <slang/ast/types/Type.h>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/hir/array_iterator_method.hpp"
+#include "lyra/hir/binary_op.hpp"
+#include "lyra/hir/conversion.hpp"
+#include "lyra/hir/enum_method.hpp"
+#include "lyra/hir/inc_dec_op.hpp"
+#include "lyra/hir/procedural_scope.hpp"
+#include "lyra/hir/randomization_hook.hpp"
+#include "lyra/hir/subroutine_kind.hpp"
+#include "lyra/hir/unary_op.hpp"
+#include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/system_subroutine.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 

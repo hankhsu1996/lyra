@@ -1,10 +1,12 @@
 #include "lyra/lowering/hir_to_mir/attempts_layout.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -16,6 +18,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/id.hpp"
 #include "lyra/base/id_range.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -28,6 +31,8 @@
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/reads_storage_only.hpp"
+#include "lyra/hir/stmt.hpp"
+#include "lyra/hir/timing.hpp"
 #include "lyra/lowering/hir_to_mir/attempts_values.hpp"
 #include "lyra/lowering/hir_to_mir/kept_regions.hpp"
 #include "lyra/lowering/hir_to_mir/property_condition.hpp"

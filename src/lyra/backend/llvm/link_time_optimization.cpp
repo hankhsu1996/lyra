@@ -2,11 +2,13 @@
 
 #include <cstddef>
 #include <deque>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -28,6 +30,7 @@
 #include <llvm/Object/SymbolicFile.h>
 #include <llvm/Passes/OptimizationLevel.h>
 #include <llvm/Support/Caching.h>
+#include <llvm/Support/Casting.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>

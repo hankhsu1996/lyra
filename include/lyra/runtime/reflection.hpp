@@ -5,9 +5,11 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/value/any_value.hpp"
 #include "lyra/value/bit_vec.hpp"
+#include "lyra/value/concepts.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/library_value_types.hpp"
 #include "lyra/value/object_ref.hpp"

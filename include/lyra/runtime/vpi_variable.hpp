@@ -24,6 +24,7 @@
 #include "lyra/abi/records.hpp"
 #include "lyra/runtime/hierarchical_name.hpp"
 #include "lyra/runtime/name_lookup.hpp"
+#include "lyra/runtime/scope_holder.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/vpi_object.hpp"
 #include "lyra/value/bit_vec.hpp"

@@ -13,6 +13,7 @@
 #include "lyra/value/element_policy.hpp"
 #include "lyra/value/formation.hpp"
 #include "lyra/value/library_value_types.hpp"
+#include "lyra/value/value_type.hpp"
 
 // What the C++ realization of every dynamic array, queue and associative array
 // type shares: one class over its core, every operation of the language on it

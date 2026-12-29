@@ -1,6 +1,7 @@
 #include "lyra/lowering/ast_to_hir/expression/calls.hpp"
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <expected>
 #include <optional>
@@ -34,19 +35,32 @@
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
+#include "lyra/hir/array_iterator_method.hpp"
 #include "lyra/hir/callee_interface.hpp"
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/class_registry.hpp"
+#include "lyra/hir/constraint_id.hpp"
+#include "lyra/hir/conversion.hpp"
 #include "lyra/hir/declared_method.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_builders.hpp"
+#include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/namespace.hpp"
+#include "lyra/hir/primary.hpp"
 #include "lyra/hir/published_callable.hpp"
+#include "lyra/hir/published_scope.hpp"
+#include "lyra/hir/randomization_hook.hpp"
 #include "lyra/hir/scope_class.hpp"
+#include "lyra/hir/scope_class_id.hpp"
+#include "lyra/hir/structural_hops.hpp"
+#include "lyra/hir/subroutine_id.hpp"
 #include "lyra/hir/subroutine_prototype.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
+#include "lyra/hir/timing.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/hir/with_clause_depth.hpp"
 #include "lyra/lowering/ast_to_hir/constraint_block.hpp"
 #include "lyra/lowering/ast_to_hir/covergroup_access.hpp"
 #include "lyra/lowering/ast_to_hir/expression/assertion_control_target.hpp"
@@ -67,6 +81,10 @@
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
+#include "lyra/source/span_id.hpp"
+#include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/system_subroutine.hpp"
 
 namespace lyra::lowering::ast_to_hir {

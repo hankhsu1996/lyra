@@ -26,6 +26,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/write_all.hpp"
 #include "lyra/runtime/file.hpp"
+#include "lyra/runtime/mem_file.hpp"
 #include "lyra/runtime/signal_watcher.hpp"
 #include "lyra/support/file_descriptor.hpp"
 #include "lyra/value/byte_string.hpp"

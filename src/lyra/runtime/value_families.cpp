@@ -1,5 +1,18 @@
 #include "lyra/runtime/value_families.hpp"
 
+#include "lyra/runtime/coroutine.hpp"
+#include "lyra/runtime/no_destructor.hpp"
+#include "lyra/runtime/sampled_history.hpp"
+#include "lyra/runtime/takeover.hpp"
+#include "lyra/runtime/value_cell.hpp"
+#include "lyra/runtime/value_storage_core.hpp"
+#include "lyra/runtime/var.hpp"
+#include "lyra/value/object_ref.hpp"
+#include "lyra/value/real.hpp"
+#include "lyra/value/string.hpp"
+#include "lyra/value/tuple.hpp"
+#include "lyra/value/unmanaged_ref.hpp"
+
 namespace lyra::runtime {
 
 template class ValueStorageCore<value::String>;

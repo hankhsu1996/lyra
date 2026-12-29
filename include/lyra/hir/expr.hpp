@@ -8,6 +8,7 @@
 
 #include "lyra/base/component_index.hpp"
 #include "lyra/hir/binary_op.hpp"
+#include "lyra/hir/class_id.hpp"
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/constant_value.hpp"
 #include "lyra/hir/constraint_id.hpp"
@@ -22,6 +23,7 @@
 #include "lyra/hir/range_bounds.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/timing.hpp"
+#include "lyra/hir/type_id.hpp"
 #include "lyra/hir/unary_op.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/source/span_id.hpp"

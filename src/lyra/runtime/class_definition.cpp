@@ -1,8 +1,10 @@
 #include "lyra/runtime/class_definition.hpp"
 
+#include "lyra/abi/records.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/object_change.hpp"
 #include "lyra/runtime/object_ref.hpp"
+#include "lyra/value/object_ref.hpp"
 
 namespace lyra::runtime {
 

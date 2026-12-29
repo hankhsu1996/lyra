@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/param_direction.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"

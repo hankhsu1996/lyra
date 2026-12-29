@@ -20,6 +20,7 @@
 #include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/scope.hpp"
 #include "lyra/runtime/sim_time.hpp"
+#include "lyra/value/byte_string.hpp"
 #include "lyra/value/string.hpp"
 
 namespace lyra::runtime {

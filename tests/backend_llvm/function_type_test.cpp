@@ -10,6 +10,7 @@
 #include <llvm/Passes/OptimizationLevel.h>
 
 #include "lyra/backend/llvm/codegen_module.hpp"
+#include "lyra/backend/llvm/fn_abi.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/lir/compilation_unit.hpp"

@@ -19,6 +19,7 @@
 #include "lyra/compiler/unit_pipeline.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/sink.hpp"
+#include "lyra/dpi/abi_header.hpp"
 #include "lyra/driver/action_cache.hpp"
 #include "lyra/driver/dpi_boundary.hpp"
 #include "lyra/driver/pch.hpp"

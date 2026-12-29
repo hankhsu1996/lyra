@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -24,11 +25,13 @@
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
+#include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/scope.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/value_change_wait.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/support/combinational_updates.hpp"
+#include "lyra/support/scope_execution.hpp"
 #include "lyra/support/start_kind.hpp"
 
 namespace lyra::runtime {

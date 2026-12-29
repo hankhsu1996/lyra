@@ -11,6 +11,7 @@
 #include <fstream>
 #include <future>
 #include <gtest/gtest.h>
+#include <ios>
 #include <iterator>
 #include <memory>
 #include <optional>

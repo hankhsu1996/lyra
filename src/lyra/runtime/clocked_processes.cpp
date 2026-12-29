@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -26,6 +27,7 @@
 #include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/run_work.hpp"
+#include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/schedulable.hpp"

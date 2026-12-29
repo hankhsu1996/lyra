@@ -44,8 +44,10 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/driver/action_cache.hpp"
 #include "lyra/driver/dpi_boundary.hpp"
+#include "lyra/driver/notices.hpp"
 #include "lyra/driver/pch.hpp"
 #include "lyra/driver/project_layout.hpp"
+#include "lyra/driver/runtime_export.hpp"
 #include "lyra/frontend/load.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/mir_transform/pass.hpp"
@@ -54,6 +56,9 @@
 #include "lyra/source/span_table.hpp"
 #include "lyra/status/status.hpp"
 #include "lyra/support/assertion_policy.hpp"
+#include "lyra/support/combinational_updates.hpp"
+#include "lyra/support/process_hints.hpp"
+#include "lyra/support/sanitizer.hpp"
 
 namespace lyra::cli {
 

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <gtest/gtest.h>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -15,10 +16,13 @@
 #include "lyra/base/translation.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
+#include "lyra/lir/class_id.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/constant.hpp"
 #include "lyra/lir/constant_id.hpp"
 #include "lyra/lir/function.hpp"
+#include "lyra/lir/function_id.hpp"
+#include "lyra/lir/function_registry.hpp"
 #include "lyra/lir/operator.hpp"
 #include "lyra/lir/record_id.hpp"
 #include "lyra/lir/referent.hpp"
@@ -28,6 +32,7 @@
 #include "lyra/support/float_width.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/linkage.hpp"
+#include "lyra/support/mutability.hpp"
 #include "lyra/support/value_operation.hpp"
 
 namespace lyra::lir {

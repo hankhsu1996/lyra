@@ -13,6 +13,7 @@
 #include "lyra/hir/published_clocking.hpp"
 #include "lyra/hir/published_member.hpp"
 #include "lyra/hir/published_modport.hpp"
+#include "lyra/hir/published_target.hpp"
 #include "lyra/hir/subroutine_prototype.hpp"
 #include "lyra/support/def_path.hpp"
 

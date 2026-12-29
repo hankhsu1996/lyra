@@ -6,15 +6,18 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "lyra/abi/records.hpp"
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
@@ -30,6 +33,7 @@
 #include "lyra/runtime/scope.hpp"
 #include "lyra/runtime/signal_watcher.hpp"
 #include "lyra/runtime/sim_time.hpp"
+#include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/value_dump.hpp"
 #include "lyra/support/region.hpp"
 #include "lyra/value/string.hpp"

@@ -3,6 +3,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <unordered_set>
 #include <variant>
@@ -11,8 +12,12 @@
 #include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/mir/block_body_ordinal.hpp"
+#include "lyra/mir/expr.hpp"
 #include "lyra/mir/integral_constant.hpp"
+#include "lyra/mir/local_ref.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/support/mutability.hpp"
 
 namespace lyra::mir {
 

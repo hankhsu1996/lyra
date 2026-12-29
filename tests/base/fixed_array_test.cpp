@@ -1,5 +1,6 @@
 #include "lyra/base/fixed_array.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <utility>

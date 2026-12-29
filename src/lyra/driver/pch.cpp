@@ -1,6 +1,7 @@
 #include "lyra/driver/pch.hpp"
 
 #include <cstddef>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/diagnostic.hpp"
 #include "lyra/driver/action_cache.hpp"
 #include "lyra/driver/file_output.hpp"
 #include "lyra/driver/project_layout.hpp"

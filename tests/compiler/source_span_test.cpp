@@ -34,6 +34,7 @@
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/source/source_manager.hpp"
 #include "lyra/source/span_id.hpp"
+#include "lyra/support/lowering_policy.hpp"
 
 namespace {
 

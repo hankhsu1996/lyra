@@ -8,6 +8,8 @@
 #include "lyra/backend/cpp/type_operation_bodies.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/expr.hpp"
+#include "lyra/mir/type_id.hpp"
 
 namespace lyra::backend::cpp {
 
