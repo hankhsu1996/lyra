@@ -444,19 +444,22 @@ auto PartBodyBuilder::Settle() -> mir::CallableCode {
                     const mir::ExprId settler = params.sink.PlaceIn(block);
                     // An entry of an associative array is named by its key,
                     // which a wildcard index keeps none of (LRM 7.8.1).
-                    if (const std::optional<mir::ExprId> key = KeyOf(step);
-                        key.has_value() &&
-                        !owner_->Hir()
-                             .types
-                             .Get(declared.As<hir::AssociativeArrayType>()
-                                      ->key_type)
-                             .Is<hir::WildcardIndexType>()) {
-                      Perform(
-                          block,
-                          CallOn(
-                              block, support::BuiltinFn::kSettleKey, settler,
-                              {params.depth.ReadIn(block), *key},
-                              unit.builtins.void_type));
+                    if (const std::optional<mir::ExprId> key = KeyOf(step)) {
+                      const hir::TypeId key_type =
+                          declared.Get<hir::AssociativeArrayType>().key_type;
+                      if (!owner_->Hir()
+                               .types.Get(key_type)
+                               .Is<hir::WildcardIndexType>()) {
+                        Perform(
+                            block,
+                            CallOn(
+                                block, support::BuiltinFn::kSettleKey, settler,
+                                {params.depth.ReadIn(block),
+                                 ConvertToType(
+                                     unit, block, *key,
+                                     owner_->TranslateType(key_type))},
+                                unit.builtins.void_type));
+                      }
                     }
                     const std::expected<StepPosition, UnnumberedPart> moved =
                         PositionOfStep(

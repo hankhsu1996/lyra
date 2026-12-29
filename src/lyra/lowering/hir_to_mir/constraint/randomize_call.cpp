@@ -34,6 +34,7 @@
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/associative_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
+#include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/constraint/constraint_writer.hpp"
 #include "lyra/lowering/hir_to_mir/constraint/randomization.hpp"
 #include "lyra/lowering/hir_to_mir/container_bodies.hpp"
@@ -195,7 +196,8 @@ auto EnterCallsTo(const ConstraintWriter& w, const AccessPath& at)
             [&](const StepToAssocElement& entry) {
               const mir::TypeId index =
                   unit.types.Get(within).IndexType().value();
-              const mir::LocalId key = w.Bind(entry.key);
+              const mir::LocalId key =
+                  w.Bind(ConvertToType(unit, block, entry.key, index));
               calls.push_back(RandomWalkEnterEntry(
                   unit, block, within,
                   block.Add(

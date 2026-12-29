@@ -44,6 +44,16 @@ namespace lyra::lowering::hir_to_mir {
     UnitLowerer& unit_lowerer, mir::Builder block, hir::TypeId receiver_type,
     mir::ExprId idx_id, mir::TypeId part_type) -> DescentStep;
 
+// The expression an access of an associative array evaluates for `index`,
+// naming one of its entries where `frame` stands: `index` without the cast to a
+// 2-state index type the language puts on one that can hold x or z, since that
+// cast makes either a 0 and an index holding one names no entry (LRM 7.8.4). A
+// cast the source writes is part of the index, and an index the frame holds a
+// value for is that value.
+[[nodiscard]] auto IndexAsWritten(
+    const ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId index)
+    -> hir::ExprId;
+
 // The step `sel` takes from its base, landing on a part of `result_type`, with
 // what it computes evaluated where `frame` stands and the base left to the
 // caller.

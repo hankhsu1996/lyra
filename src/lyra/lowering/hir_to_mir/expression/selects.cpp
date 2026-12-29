@@ -21,6 +21,7 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/interface_member_access.hpp"
+#include "lyra/hir/operands.hpp"
 #include "lyra/hir/packed_layout.hpp"
 #include "lyra/hir/place.hpp"
 #include "lyra/hir/position_map.hpp"
@@ -699,6 +700,27 @@ auto BuildHoldsMember(
       unit_lowerer.Unit(), block, subject, *tag, IntegralCaseEquality(keyword));
 }
 
+auto IndexAsWritten(
+    const ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId index)
+    -> hir::ExprId {
+  const auto& exprs = lowerer.HirExprs();
+  if (frame.Binds(index) ||
+      hir::IgnoreImplicitConversions(exprs, index) == index) {
+    return index;
+  }
+  const hir::CompilationUnit& unit = lowerer.Owner().Hir();
+  const auto type_of = [&](hir::ExprId id) -> const hir::Type& {
+    return unit.types.Get(exprs.Get(id).type);
+  };
+  const hir::ExprId written =
+      std::get<hir::ConversionExpr>(exprs.Get(index).data).operand;
+  const bool loses_unknowns = type_of(index).IsIntegral() &&
+                              type_of(written).IsIntegral() &&
+                              !hir::IsFourState(unit, type_of(index)) &&
+                              hir::IsFourState(unit, type_of(written));
+  return loses_unknowns ? written : index;
+}
+
 auto ElementStep(
     UnitLowerer& unit_lowerer, mir::Builder block, hir::TypeId receiver_type,
     mir::ExprId idx_id, mir::TypeId part_type) -> DescentStep {
@@ -715,7 +737,7 @@ auto ElementStep(
     return DescentStep{
         .to =
             StepToAssocElement{
-                .key = ConvertToType(unit, block, idx_id, index)},
+                .key = AsIndexExpression(unit, block, idx_id, index)},
         .part_type = part_type};
   }
   // A character of a string is named the way `getc` and `putc` take one (LRM
@@ -853,15 +875,11 @@ auto LowerHirElementSelectExpr(
   auto base_or = lowerer.LowerAsPlace(base_expr, frame);
   if (!base_or) return std::unexpected(std::move(base_or.error()));
   const mir::ExprId base_id = block.Add(*std::move(base_or));
-  auto idx_or = lowerer.LowerExpr(exprs.Get(sel.index), frame);
-  if (!idx_or) return std::unexpected(std::move(idx_or.error()));
-  const mir::ExprId idx_id = block.Add(*std::move(idx_or));
+  auto step = LowerSelectStep(lowerer, frame, sel, result_type);
+  if (!step) return std::unexpected(std::move(step.error()));
 
   // The element is named where it lies, and read only where a value is wanted.
-  return StepForRead(
-      unit_lowerer.Unit(), block,
-      ElementStep(unit_lowerer, block, base_expr.type, idx_id, result_type),
-      base_id);
+  return StepForRead(unit_lowerer.Unit(), block, *step, base_id);
 }
 
 auto LowerHirRangeSelectExpr(
@@ -935,11 +953,19 @@ auto LowerSelectStep(
     ExprLowerer& lowerer, WalkFrame frame, const hir::ElementSelectExpr& sel,
     mir::TypeId result_type) -> diag::Result<DescentStep> {
   mir::Builder block = frame.Builder();
-  auto index = lowerer.LowerExpr(lowerer.HirExprs().Get(sel.index), frame);
+  const auto& exprs = lowerer.HirExprs();
+  const hir::TypeId receiver = exprs.Get(sel.base_value).type;
+  const bool names_an_entry =
+      lowerer.Owner().Hir().types.Get(receiver).Is<hir::AssociativeArrayType>();
+  auto index = lowerer.LowerExpr(
+      exprs.Get(
+          names_an_entry ? IndexAsWritten(lowerer, frame, sel.index)
+                         : sel.index),
+      frame);
   if (!index) return std::unexpected(std::move(index.error()));
   return ElementStep(
-      lowerer.Owner(), block, lowerer.HirExprs().Get(sel.base_value).type,
-      block.Add(*std::move(index)), result_type);
+      lowerer.Owner(), block, receiver, block.Add(*std::move(index)),
+      result_type);
 }
 
 auto LowerSelectStep(

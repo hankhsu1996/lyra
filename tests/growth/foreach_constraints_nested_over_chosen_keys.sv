@@ -2,9 +2,9 @@
 // array a random key picks, which may name no entry (LRM 7.9.11, 18.5.7). The
 // keys an array holds are counted as the program runs, and what a body states
 // is one text for all of them and for a key none of them is, so a level adds
-// one loop's own statements, the place it reports from, and that loop's own
-// nesting.
-// @each-adds: bytes, mir.statements 57, mir.static data 1,
+// one loop's own statements, the index the entry is named by among them, the
+// place it reports from, and that loop's own nesting.
+// @each-adds: bytes, mir.statements 58, mir.static data 1,
 // @each-adds: mir.nesting depth 7, deepest nesting along cpp
 // @each-adds: hir.entries walked, mir.entries walked, lir.entries walked,
 // @each-adds: llvm.entries walked, cpp.entries walked,

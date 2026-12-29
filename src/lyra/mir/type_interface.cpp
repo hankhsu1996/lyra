@@ -253,9 +253,11 @@ constexpr auto IsTheTypeArgument(SignatureBase base) -> bool {
 // A type made of the type before it in a signature: one that type has, or one
 // built over it.
 enum class SignatureStep : std::uint8_t {
-  // Its element, and what names one of its elements (LRM 7.8).
+  // Its element, what names one of its elements (LRM 7.8), and what an access
+  // is handed to name one by (LRM 7.8.4).
   kElement,
   kIndex,
+  kIndexExpression,
   // The index the program sees an entry of it by (LRM 7.12.1, 7.12.4).
   kSeenIndex,
   // What a closure of it answers.
@@ -328,6 +330,9 @@ constexpr auto Element(SignatureType of) -> SignatureType {
 }
 constexpr auto Index(SignatureType of) -> SignatureType {
   return of.Then(SignatureStep::kIndex);
+}
+constexpr auto IndexExpression(SignatureType of) -> SignatureType {
+  return of.Then(SignatureStep::kIndexExpression);
 }
 constexpr auto SeenIndex(SignatureType of) -> SignatureType {
   return of.Then(SignatureStep::kSeenIndex);
@@ -451,7 +456,8 @@ constexpr auto kOperationDeclarations = [] {
       operation(BuiltinFn::kSize, Fn(Ref(kSelf)).Returns(kInt)),
       // LRM 7.9.3: 1 where an entry the index names exists, and 0 otherwise.
       operation(
-          BuiltinFn::kExists, Fn(Ref(kSelf), Ref(Index(kSelf))).Returns(kInt)),
+          BuiltinFn::kExists,
+          Fn(Ref(kSelf), Ref(IndexExpression(kSelf))).Returns(kInt)),
       // LRM 7.9.4 -- 7.9.7: where the least, the greatest, the next greater
       // and the next lesser index the array holds lies, or none.
       operation(
@@ -480,7 +486,8 @@ constexpr auto kOperationDeclarations = [] {
       // LRM 7.10.2.
       operation(BuiltinFn::kDeleteIndex, Fn(RefMut(kSelf), Ref(kPosition))),
       operation(
-          BuiltinFn::kAssocDeleteIndex, Fn(RefMut(kSelf), Ref(Index(kSelf)))),
+          BuiltinFn::kAssocDeleteIndex,
+          Fn(RefMut(kSelf), Ref(IndexExpression(kSelf)))),
       operation(BuiltinFn::kInsert, Fn(RefMut(kSelf), Ref(kPosition), Ref(kT))),
       operation(BuiltinFn::kPushBack, Fn(RefMut(kSelf), Ref(kT))),
       operation(BuiltinFn::kPushFront, Fn(RefMut(kSelf), Ref(kT))),
@@ -496,10 +503,10 @@ constexpr auto kOperationDeclarations = [] {
           Fn(RefMut(kSelf), Ref(kPosition)).Returns(PtrMut(kT))),
       operation(
           BuiltinFn::kAssocElement,
-          Fn(Ref(kSelf), Ref(Index(kSelf))).Returns(Ptr(kT))),
+          Fn(Ref(kSelf), Ref(IndexExpression(kSelf))).Returns(Ptr(kT))),
       operation(
           BuiltinFn::kAssocElementMut,
-          Fn(RefMut(kSelf), Ref(Index(kSelf))).Returns(PtrMut(kT))),
+          Fn(RefMut(kSelf), Ref(IndexExpression(kSelf))).Returns(PtrMut(kT))),
       operation(
           BuiltinFn::kQueueElementMut,
           Fn(RefMut(kSelf), Ref(kPosition)).Returns(PtrMut(kT))),
@@ -858,7 +865,7 @@ auto SignatureOf(
                           return Fn(RefMut(kSelf), Ref(kMachineInt))
                               .Returns(RefMut(kT));
                         case support::ElementAccessItem::kElementPlace:
-                          return Fn(RefMut(kSelf), Ref(Index(kSelf)))
+                          return Fn(RefMut(kSelf), Ref(IndexExpression(kSelf)))
                               .Returns(Found(kT));
                       }
                       throw InternalError("mir: unknown element-access item");
@@ -962,6 +969,8 @@ auto StepTaken(
       return types.Get(type).ContainerElementType().value();
     case SignatureStep::kIndex:
       return ElementIndexType(types, type);
+    case SignatureStep::kIndexExpression:
+      return IndexExpressionType(types, ElementIndexType(types, type));
     case SignatureStep::kSeenIndex:
       return SeenIndexType(unit, type);
     case SignatureStep::kOutput:
@@ -1529,6 +1538,16 @@ auto ClosureAnswerType(const CompilationUnit& unit, TypeId closure) -> TypeId {
 
 auto ElementIndexType(const TypePool& types, TypeId array) -> TypeId {
   return types.Get(array).IndexType().value_or(PositionType(types));
+}
+
+auto IndexExpressionType(const TypePool& types, TypeId index) -> TypeId {
+  const Type& stated = types.Get(index);
+  if (!stated.IsIntegral() || IsFourState(stated.Integral().state_kind)) {
+    return index;
+  }
+  IntegralType holding_unknowns = stated.Integral();
+  holding_unknowns.state_kind = IntegralStateKind::kFourState;
+  return types.Intern(Type{holding_unknowns});
 }
 
 auto SeenIndexType(const CompilationUnit& unit, TypeId array) -> TypeId {

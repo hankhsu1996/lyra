@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -99,6 +100,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                   .type = array, .answers = answers};
             }),
         index_(index),
+        index_expression_(mir::IndexExpressionType(unit.types, index)),
         kind_(IndexKindOf(unit, index)) {
   }
 
@@ -225,6 +227,30 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
     return Referent(block, local, index_);
   }
 
+  // The index expression the parameter `local` refers to, as the place it is,
+  // which an access is handed before anything says it names an entry.
+  auto IndexExpressionAt(mir::Builder block, mir::LocalId local)
+      -> mir::ExprId {
+    return Referent(block, local, index_expression_);
+  }
+
+  // What answers, in the block it is handed, the place of the index that
+  // expression is cast to (LRM 7.8.4), once it is known to hold no x or z: a
+  // local declared in `block`, or the expression's own place where it is
+  // already of the index type.
+  auto CastToIndex(
+      mir::CallableCode& code, mir::Builder block, mir::LocalId local)
+      -> std::function<mir::ExprId(mir::Builder)> {
+    if (index_expression_ == index_) {
+      return [this, local](mir::Builder at) { return IndexAt(at, local); };
+    }
+    const mir::LocalId index = Declared(
+        code, block, index_,
+        ConvertToType(Unit(), block, IndexExpressionAt(block, local), index_));
+    return
+        [this, index](mir::Builder at) { return at.LocalPlace(index, index_); };
+  }
+
   // An address owning nothing, to read or to write, of storage holding no
   // known type, and where an element and an index lie.
   [[nodiscard]] auto Address(support::Mutability mutability) const
@@ -297,9 +323,9 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
             index, IndexPointer(support::Mutability::kReadOnly)));
   }
 
-  // Whether the index the place `index` names names an entry at all: one
-  // holding x or z names none (LRM 7.8.6), which only an index type whose
-  // values can hold one asks.
+  // Whether the index expression the place `index` names names an entry at all:
+  // one holding x or z names none (LRM 7.8.4, 7.8.6), which is asked only
+  // where its type can hold one.
   auto Names(mir::Builder block, mir::ExprId index)
       -> std::optional<mir::ExprId> {
     if (kind_ == value::IndexKind::kWildcard) {
@@ -312,7 +338,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                   {block.AsValue(Unit().types, index)},
                   Unit().builtins.machine_bool)));
     }
-    if (!mir::CarriesUnknowns(Unit(), index_)) {
+    if (!mir::CarriesUnknowns(Unit(), index_expression_)) {
       return std::nullopt;
     }
     return BuildConditionNot(
@@ -480,7 +506,9 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
     return at.Deref(
         Unit().types,
         Own(at, support::BuiltinFn::kAssocElement, ArrayOfEntry(at, entry),
-            {at.LocalPlace(entry.index, entry.index_type)},
+            {AsIndexExpression(
+                Unit(), at, at.LocalPlace(entry.index, entry.index_type),
+                index_)},
             ElementPointer(support::Mutability::kReadOnly)),
         ElementType());
   }
@@ -818,7 +846,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
           });
           const mir::LocalId found = Found(
               code, block, [&](mir::Builder at) { return Read(at, p[0]); },
-              [&](mir::Builder at) { return IndexAt(at, p[1]); });
+              CastToIndex(code, block, p[1]));
           block.AppendStmt(
               mir::ReturnStmt{
                   .value = Chosen(
@@ -833,14 +861,14 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
         });
   }
 
-  // `return` of what `answer` builds where the index the parameter `index`
-  // refers to names no entry (LRM 7.8.6), stated where its type can hold x or
-  // z.
+  // `return` of what `answer` builds where the index expression the parameter
+  // `index` refers to names no entry (LRM 7.8.6), stated where its type can
+  // hold x or z.
   template <typename Answer>
   void ReturnWhereNamesNone(
       mir::Builder block, mir::LocalId index, Answer answer) {
     const std::optional<mir::ExprId> names =
-        Names(block, IndexAt(block, index));
+        Names(block, IndexExpressionAt(block, index));
     if (!names.has_value()) {
       return;
     }
@@ -866,7 +894,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
           const mir::TypeId address = Address(support::Mutability::kMutable);
           const mir::LocalId found = Found(
               code, block, [&](mir::Builder at) { return Read(at, p[0]); },
-              [&](mir::Builder at) { return IndexAt(at, p[1]); });
+              CastToIndex(code, block, p[1]));
           ReturnWhere(
               block, IsSome(block, block.ReadLocal(found, address)),
               [&](mir::Builder at) {
@@ -916,9 +944,8 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                 BuildMachineBool(Unit(), at, false));
           });
           const auto array = [&](mir::Builder at) { return Written(at, p[0]); };
-          const mir::LocalId found = Found(
-              code, block, array,
-              [&](mir::Builder at) { return IndexAt(at, p[1]); });
+          const auto index = CastToIndex(code, block, p[1]);
+          const mir::LocalId found = Found(code, block, array, index);
           ReturnWhere(
               block, IsSome(block, block.ReadLocal(found, address)),
               [&](mir::Builder at) {
@@ -931,8 +958,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
           const mir::LocalId absent = Declared(
               code, block, absent_pointer, Absent(code, block, array(block)));
           const mir::LocalId made = Committed(
-              code, block, array,
-              [&](mir::Builder at) { return IndexAt(at, p[1]); },
+              code, block, array, index,
               block.AsValue(
                   Unit().types,
                   block.Deref(
@@ -967,9 +993,9 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
   }
 
   // LRM 21.4.1: an associative memory loaded from the words a memory task
-  // read, each landing on the entry its address names, built at the index type
-  // so it is the entry an ordinary access of that key reaches, and made where
-  // there is none.
+  // read, each landing on the entry its address names, built as an ordinary
+  // access is handed an index so it is the entry that access reaches, and made
+  // where there is none.
   auto LoadWords() -> mir::CallableCode {
     return Defined(
         Declaration(support::BuiltinFn::kLoadWords),
@@ -990,7 +1016,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                   machine),
               [&](mir::Builder body, mir::LocalId k) {
                 const mir::LocalId key = Declared(
-                    code, body, index_,
+                    code, body, index_expression_,
                     body.Add(
                         mir::MakeBuiltinCall(
                             Unit(), body.Body(),
@@ -998,12 +1024,12 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                             {AskWords(
                                 body, p[1], support::BuiltinFn::kMemoryWordsKey,
                                 {CountNow(body, k)}, machine)},
-                            index_)));
+                            index_expression_)));
                 const mir::LocalId found = Declared(
                     code, body, found_type,
                     Own(body, support::ElementAccessItem::kElementPlace,
-                        Written(body, p[0]), {body.LocalPlace(key, index_)},
-                        found_type));
+                        Written(body, p[0]),
+                        {body.LocalPlace(key, index_expression_)}, found_type));
                 const mir::ExprId element = body.Read(body.Add(
                     mir::MakeFieldAccessExpr(
                         body.LocalPlace(found, found_type),
@@ -1114,11 +1140,12 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                           LendableStep{
                               .to =
                                   StepToAssocElement{
-                                      .key = body.AsValue(
-                                          Unit().types,
+                                      .key = AsIndexExpression(
+                                          Unit(), body,
                                           IndexOf(
                                               body, array(body),
-                                              body.ReadLocal(entry, address)))},
+                                              body.ReadLocal(entry, address)),
+                                          index_)},
                               .part_type = ElementType()},
                           reference(body));
                     },
@@ -1143,7 +1170,8 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
           const mir::LocalId found = Declared(
               code, block, found_type,
               Own(block, support::ElementAccessItem::kElementPlace,
-                  Written(block, p[0]), {IndexAt(block, p[1])}, found_type));
+                  Written(block, p[0]), {IndexExpressionAt(block, p[1])},
+                  found_type));
           const auto element = [&](mir::Builder at) {
             return at.Read(at.Add(
                 mir::MakeFieldAccessExpr(
@@ -1184,13 +1212,13 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
             const std::vector<mir::LocalId>& p) {
           const mir::TypeId address = Address(support::Mutability::kMutable);
           const std::optional<mir::ExprId> names =
-              Names(block, IndexAt(block, p[1]));
+              Names(block, IndexExpressionAt(block, p[1]));
           mir::Block named;
           mir::Builder named_builder = block.Into(named);
           const auto array = [&](mir::Builder at) { return Written(at, p[0]); };
           const mir::LocalId found = Found(
               code, named_builder, array,
-              [&](mir::Builder at) { return IndexAt(at, p[1]); });
+              CastToIndex(code, named_builder, p[1]));
           mir::Block removed;
           mir::Builder removed_builder = named_builder.Into(removed);
           CoreStatement(
@@ -1654,6 +1682,8 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
   }
 
   mir::TypeId index_;
+  // The type an access is handed an index at.
+  mir::TypeId index_expression_;
   value::IndexKind kind_;
 };
 

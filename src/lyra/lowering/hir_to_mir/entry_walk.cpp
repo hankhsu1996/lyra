@@ -12,6 +12,7 @@
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
+#include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
@@ -166,7 +167,9 @@ auto StepToVisited(
   return DescentStep{
       .to =
           StepToAssocElement{
-              .key = block.ReadLocal(place.index, place.index_type)},
+              .key = AsIndexExpression(
+                  unit, block, block.ReadLocal(place.index, place.index_type),
+                  place.index_type)},
       .part_type = part_type};
 }
 
