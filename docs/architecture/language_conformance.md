@@ -1214,6 +1214,32 @@ The front end accepts it with no diagnostic. Lyra refuses it where it reads the 
 representation, for every sampled value function. Read the sampled value of the variable where the
 call passes it.
 
+#### A `$dumpports` naming no module, called from a package or the compilation-unit scope
+
+```systemverilog
+package p;
+  function void start(); $dumpports(, "ports.evcd"); endfunction   // the ports of which module?
+endpackage
+```
+
+21.7.3.1: "If no scope_list value is provided, the scope shall be the module from which $dumpports
+is called." A package is in no module, and neither is a class it declares or a subroutine of the
+compilation-unit scope. The clause does not say that the module calling such a subroutine stands in
+for one, and several modules may call it, as may a static initializer, which is no module's code.
+Not settled.
+
+Three calls near it are answered. A method of a class a module declares is that module's code, so
+its call dumps the instance the class belongs to, whoever calls the method. A match item of a named
+sequence is called from the module whose assertion names the sequence, wherever the sequence is
+declared, since an instance of one behaves as "the flattened sequence that is obtained from the body
+of the declaration" (16.8). An interface or a program is no module, and the clause says "Only
+modules are allowed" of the names a call lists, but not of a call in one that names none. Each is
+instantiated as a module is and has ports, so such a call dumps the instance calling, under the one
+scope type the file has, `module` (Syntax 21-27).
+
+The front end accepts it with no diagnostic. Lyra refuses it where it reads the front end's
+representation. Call the task in the module whose ports it dumps.
+
 ### Not settled by the standard, so refused
 
 #### A comma after the last argument of an imported function

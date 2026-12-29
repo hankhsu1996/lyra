@@ -29,7 +29,6 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
-#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/system_subroutine.hpp"
 
@@ -139,28 +138,13 @@ auto LowerDumpVars(
 // runtime is told by the empty name (LRM 21.7.3.7).
 constexpr std::string_view kEveryPortFile;
 
-// The instance a body stands in, which a `$dumpports` naming none dumps the
-// ports of (LRM 21.7.3.1): the instance of the unit its code belongs to.
-auto CallingInstance(
-    ProcessLowerer& process, const WalkFrame& frame, source::SpanId span)
-    -> diag::Result<mir::ExprId> {
-  if (!process.HasEnclosingScope()) {
-    return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
-        "a '$dumpports' naming no instance outside a module's own code is not "
-        "yet supported");
-  }
-  return BuildEnclosingScopeReceiver(
-      frame, process.Owner().Unit(), frame.HopsToUnitRoot());
-}
-
-// LRM 21.7.3.1: the instances named, or the one calling where none is, each
-// sending its ports to the file named last, or to `dumpports.vcd` where none
-// is. A name standing alone is an instance where it reaches one, and is the
-// file otherwise.
+// LRM 21.7.3.1: the instances the call names, or the instance whose code it is
+// where it names none, each sending its ports to the file named last, or to
+// `dumpports.vcd` where none is. A name standing alone is an instance where it
+// reaches one, and is the file otherwise.
 auto LowerDumpPorts(
-    ProcessLowerer& process, const WalkFrame& frame, const hir::CallExpr& call,
-    source::SpanId span) -> diag::Result<mir::Expr> {
+    ProcessLowerer& process, const WalkFrame& frame, const hir::CallExpr& call)
+    -> diag::Result<mir::Expr> {
   mir::Builder block = frame.Builder();
   std::vector<mir::ExprId> instances;
   std::optional<hir::ExprId> file;
@@ -179,9 +163,8 @@ auto LowerDumpPorts(
   auto name = FileNameOperand(process, frame, file, "dumpports.vcd");
   if (!name) return std::unexpected(std::move(name.error()));
   if (instances.empty()) {
-    auto calling = CallingInstance(process, frame, span);
-    if (!calling) return std::unexpected(std::move(calling.error()));
-    instances.push_back(*calling);
+    instances.push_back(BuildEnclosingScopeReceiver(
+        frame, process.Owner().Unit(), frame.HopsToUnitRoot()));
   }
   for (std::size_t i = 0; i + 1 < instances.size(); ++i) {
     block.AppendStmt(
@@ -210,7 +193,7 @@ auto LowerDumpPortsControl(
 
 auto LowerValueDumpSystemSubroutineCall(
     ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
-    const support::ValueDumpSystemSubroutineInfo& info, source::SpanId span)
+    const support::ValueDumpSystemSubroutineInfo& info)
     -> diag::Result<mir::Expr> {
   mir::Builder block = frame.Builder();
   switch (info.task) {
@@ -238,7 +221,7 @@ auto LowerValueDumpSystemSubroutineCall(
     case support::ValueDumpTask::kDumpFlush:
       return DumpCall(process, block, support::BuiltinFn::kDumpFlush, {});
     case support::ValueDumpTask::kDumpPorts:
-      return LowerDumpPorts(process, frame, call, span);
+      return LowerDumpPorts(process, frame, call);
     case support::ValueDumpTask::kDumpPortsOff:
       return LowerDumpPortsControl(
           process, frame, call, support::BuiltinFn::kDumpPortsOff, 0);

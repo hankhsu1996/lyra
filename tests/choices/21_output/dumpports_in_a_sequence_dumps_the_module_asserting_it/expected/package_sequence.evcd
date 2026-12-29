@@ -1,0 +1,11 @@
+$timescale 1ns $end
+$scope module Top.from_package $end
+$var port 1 <0 clk $end
+$upscope $end
+$enddefinitions $end
+#1
+$dumpports
+pU 0 6 <0
+$end
+#2
+pD 6 0 <0

@@ -317,7 +317,7 @@ auto LowerSystemSubroutineCall(
               -> diag::Result<mir::Expr> {
             if constexpr (kProcedural) {
               return LowerValueDumpSystemSubroutineCall(
-                  lowerer, frame, call, dump, span);
+                  lowerer, frame, call, dump);
             } else {
               ThrowTaskCalledForAValue();
             }

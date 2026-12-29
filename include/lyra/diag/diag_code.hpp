@@ -56,6 +56,10 @@ enum class DiagCode : std::uint32_t {
   // variable's or that of an automatic, the value it has now (LRM 13.5.2,
   // 16.5.1).
   kErrorSampledValueOfARefStaticArgument,
+  // The front end accepted a `$dumpports` that names no module in code no
+  // module contains, a package's or the compilation-unit scope's, where the
+  // standard dumps the module the call is made from (LRM 21.7.3.1).
+  kErrorDumpPortsOfNoModule,
 
   kHostInvalidCliArgs,
   kHostInvalidManifest,

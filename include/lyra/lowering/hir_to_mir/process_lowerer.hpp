@@ -401,11 +401,10 @@ class ProcessLowerer {
   // The lowering pass for the structural scope this body sits inside; its
   // registries resolve every reference to an enclosing-scope declaration (a
   // structural variable, a generate loop variable, a cross-unit reference, a
-  // peer subroutine). Absent for a body that sits inside no structural scope
-  // -- a class method or a package callable -- because the source forms
-  // resolved through this pass are meaningless there: a class method reaches
-  // its owner through `self`, and a package callable reaches its peers as
-  // members of its namespace. Reaching this from such a body is a compiler
+  // peer subroutine). Absent for a body of a namespace unit, a method of a
+  // class a package declares among them, because the source forms resolved
+  // through this pass are meaningless there: such a body reaches what its
+  // namespace declares as members of it. Reaching this from one is a compiler
   // bug.
   [[nodiscard]] auto EnclosingScopeLowerer() const
       -> const StructuralScopeLowerer& {

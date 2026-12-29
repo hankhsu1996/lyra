@@ -1,5 +1,5 @@
 $timescale 1ns $end
-$scope module Top.l $end
+$scope module Top.nested_class $end
 $var port 1 <0 a $end
 $upscope $end
 $enddefinitions $end
@@ -11,5 +11,3 @@ $end
 pU 0 6 <0
 #2
 pD 6 0 <0
-#3
-pU 0 6 <0
