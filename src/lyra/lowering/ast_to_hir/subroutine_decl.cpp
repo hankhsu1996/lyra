@@ -164,7 +164,7 @@ auto ClockingLandingName(std::string_view block, std::string_view clockvar)
   return std::format("clocking landing {} {}", block, clockvar);
 }
 
-auto ClockingBlockEventName() -> std::string {
+auto ClockingBlockEventName() -> std::string_view {
   return "clocking block event";
 }
 

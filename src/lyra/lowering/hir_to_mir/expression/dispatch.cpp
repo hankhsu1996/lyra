@@ -82,7 +82,7 @@ auto LowerClassNew(
   if (!n.run_time_class.has_value() &&
       !OmitsAny(lowerer.HirExprs(), n.arguments)) {
     auto actuals = EmitConstructionActuals(
-        lowerer, frame, n.class_id, n.arguments, []() -> mir::ExprId {
+        lowerer, frame, n.class_id, n.arguments, [] -> mir::ExprId {
           throw InternalError(
               "LowerClassNew: a construction omitting nothing evaluates "
               "nothing on its object");
@@ -100,7 +100,7 @@ auto LowerClassNew(
   const WalkFrame& inner = steps.Frame();
   mir::Builder body = steps.Body();
   std::optional<mir::LocalId> created;
-  const auto object = [&]() -> mir::ExprId {
+  const auto object = [&] -> mir::ExprId {
     if (!created.has_value()) {
       created = DeclareLocal(
           inner, body.Add(mir::MakeCreatedObjectExpr(result_type)));
@@ -286,7 +286,7 @@ auto RequireSampledPrimary(
     frame.SampledPlacesOfScope().Require(std::move(cell));
     return {};
   };
-  const auto scope_arms_nothing = []() -> diag::Result<void> { return {}; };
+  const auto scope_arms_nothing = [] -> diag::Result<void> { return {}; };
   return std::visit(
       Overloaded{
           [&](const hir::RoutedValueRef& r) { return require(r); },
@@ -740,7 +740,7 @@ auto LowerAccessPathAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
     return AccessPath{
         .owner = frame.Builder().Add(*std::move(lowered)), .descent = {}};
   };
-  const auto names_no_storage = []() -> diag::Result<AccessPath> {
+  const auto names_no_storage = [] -> diag::Result<AccessPath> {
     throw InternalError(
         "access path lowering: an expression that names no storage was named "
         "as a part");

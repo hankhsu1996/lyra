@@ -1093,7 +1093,7 @@ auto BindFormals(
         std::holds_alternative<hir::CalleeDefaultExpr>(hir_arg.data);
     // What a call writes back to: the actual it wrote, or the place the default
     // of a formal it omitted names (LRM 13.5.3).
-    const auto written_place = [&]() -> diag::Result<Lvalue> {
+    const auto written_place = [&] -> diag::Result<Lvalue> {
       if (!omitted) return LowerLvalue(lowerer, hir_arg, frame);
       auto place = answered(i, held.Before(i));
       if (!place) return std::unexpected(std::move(place.error()));
@@ -1518,7 +1518,7 @@ auto ResolveBodiesEntered(
   const auto function = [&] {
     return FunctionBodiesEntered(lowerer, frame, hir_call, *call);
   };
-  const auto none = []() -> diag::Result<std::vector<ResolvedCallee>> {
+  const auto none = [] -> diag::Result<std::vector<ResolvedCallee>> {
     throw InternalError(
         "ResolveBodiesEntered: a call an implicit list follows names "
         "something other than a function");

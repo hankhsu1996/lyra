@@ -565,10 +565,13 @@ then a change that never touched the file breaks it. `tidy.py --add-includes` ad
 The build does the reading, as an action for each file (`tools/bazel/tidy.bzl`), remotely and kept
 in the shared cache, with the clang-tidy of the release that compiles Lyra. So a change is answered
 within the gate's time: one source is read again in under a minute, and the whole tree, which is
-what a change to a header everything includes comes to, in about three. Two things make that so.
-Each header is read once, on its own, rather than again in every source that includes it; and the
-static analyzer runs in its shallow mode, since at its default depth it took minutes over one source
-where every other check together took seconds.
+what a change to a header everything includes comes to, in about three. What makes that so is the
+static analyzer's shallow mode, since at its default depth it took minutes over one source where
+every other check together took seconds.
+
+A header is read on its own and again with each source that includes it. On its own it answers for
+what it includes itself; what a template in it does is known only where a source uses it. Only
+Lyra's own headers are read so, never the C++ library's or a dependency's.
 
 ## Nightly workflows
 

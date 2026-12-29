@@ -129,7 +129,7 @@ auto LowerEventEntry(
     const slang::ast::SignalEventControl& sig, source::Span span)
     -> diag::Result<hir::EventEntry> {
   using Occurrence = std::variant<hir::ValueChange, hir::NamedEventTrigger>;
-  auto occurrence = [&]() -> diag::Result<Occurrence> {
+  auto occurrence = [&] -> diag::Result<Occurrence> {
     if (sig.expr.type->isEvent()) {
       return LowerNamedEventTrigger(lowerer, frame, sig);
     }

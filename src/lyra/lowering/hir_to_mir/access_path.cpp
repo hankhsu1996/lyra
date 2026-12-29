@@ -440,7 +440,7 @@ auto StoredWrapper(
 auto NamedAgain(
     const mir::CompilationUnit& unit, const mir::Block& from, mir::Builder to,
     mir::ExprId id) -> mir::ExprId {
-  const auto computes = []() -> mir::ExprData {
+  const auto computes = [] -> mir::ExprData {
     throw InternalError(
         "access path: a settled path evaluates nothing, and this one holds a "
         "node that computes");
@@ -1120,7 +1120,7 @@ auto SettledPlace(
   // a local names the same object. Any other value a computation yields names
   // no storage a place could be formed over again, and no path is rooted at
   // one.
-  const auto computed = [&]() -> mir::ExprId {
+  const auto computed = [&] -> mir::ExprId {
     const mir::Type& yielded = unit.types.Get(node.type);
     if (yielded.Is<mir::PointerType>() || yielded.Is<mir::ReferenceType>()) {
       return EvaluatedOnce(frame, place);

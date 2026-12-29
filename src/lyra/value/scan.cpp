@@ -82,7 +82,7 @@ void SkipSourceWhitespace(ScanInput& src) {
   if (ch == kNoByte) return std::nullopt;
 
   std::size_t consumed = 0;
-  auto can_consume = [&]() { return max_width == 0 || consumed < max_width; };
+  auto can_consume = [&] { return max_width == 0 || consumed < max_width; };
 
   if (ch == 'x' || ch == 'X') {
     if (!can_consume()) return std::nullopt;
@@ -330,8 +330,7 @@ auto StrengthFormOf(int first, int second) -> std::optional<StrengthForm> {
 // that cannot is left unread.
 auto OpensStrength(int ch) -> bool {
   return (ch >= '0' && ch <= '7') ||
-         std::string_view("SPLWMH").find(static_cast<char>(ch)) !=
-             std::string_view::npos;
+         std::string_view("SPLWMH").contains(static_cast<char>(ch));
 }
 
 // The value a strength's third character names, as the 4-state value a
@@ -633,7 +632,7 @@ void StoreIntoIntegral(const ScanField& field, const IntegralView& out) {
       SkipSourceWhitespace(src);
     }
     const std::size_t read_before_field = src.CharsRead();
-    const std::optional<ScanField> field = [&]() -> std::optional<ScanField> {
+    const std::optional<ScanField> field = [&] -> std::optional<ScanField> {
       switch (letter) {
         case 'd':
           return ReadNumberField(src, NumberBase::kDecimal, max_width);
@@ -766,7 +765,8 @@ auto StringScanInput::ConsumeByte() -> int {
 }
 
 void StringScanInput::UngetByte(int byte) {
-  if (next_ == 0 || static_cast<unsigned char>(text_[next_ - 1]) != byte) {
+  if (next_ == 0 ||
+      std::cmp_not_equal(static_cast<unsigned char>(text_[next_ - 1]), byte)) {
     throw InternalError("a scan ungot a byte it had not just consumed");
   }
   --next_;

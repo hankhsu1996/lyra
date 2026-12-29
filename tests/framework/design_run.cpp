@@ -72,10 +72,10 @@ auto EndOf(
     DesignStep step, const ProcessOutcome& outcome,
     const std::string& written = {}) -> std::optional<CaseEnd> {
   const std::string said = outcome.stdout_text + outcome.stderr_text + written;
-  const auto stopped = [&]() -> std::optional<CaseEnd> {
+  const auto stopped = [&] -> std::optional<CaseEnd> {
     return DesignStop{.at = step, .said = said};
   };
-  const auto late = [&]() -> std::optional<CaseEnd> {
+  const auto late = [&] -> std::optional<CaseEnd> {
     return OutOfTime{
         .at = step, .said = std::format("{}\n{}", Describe(outcome.end), said)};
   };

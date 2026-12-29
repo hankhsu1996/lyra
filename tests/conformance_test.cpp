@@ -382,7 +382,7 @@ auto main(int argc, char** argv) -> int {
     runs->Register(filter.group + "." + filter.name, c);
     testing::RegisterTest(
         filter.group.c_str(), filter.name.c_str(), nullptr, nullptr, __FILE__,
-        __LINE__, [&c, runs]() -> testing::Test* {
+        __LINE__, [&c, runs] -> testing::Test* {
           return std::make_unique<ConformanceTest>(c, runs).release();
         });
   }
@@ -399,7 +399,7 @@ auto main(int argc, char** argv) -> int {
     const std::string name = filter.group + "." + filter.name;
     testing::RegisterTest(
         "Parked", name.c_str(), nullptr, nullptr, __FILE__, __LINE__,
-        [&c]() -> testing::Test* {
+        [&c] -> testing::Test* {
           return std::make_unique<ParkedCaseTest>(c, &kCorpus.lyra_exe)
               .release();
         });

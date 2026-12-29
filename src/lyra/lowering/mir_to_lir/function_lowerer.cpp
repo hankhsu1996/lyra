@@ -1924,7 +1924,7 @@ auto FunctionLowerer::ReferenceValue(
     const mir::ReferenceTarget& target, mir::TypeId type)
     -> diag::Result<lir::Operand> {
   // What names storage is read by a read, which reads its place.
-  const auto storage = []() -> diag::Result<lir::Operand> {
+  const auto storage = [] -> diag::Result<lir::Operand> {
     throw InternalError(
         "mir_to_lir: a name of storage stands as a value outside a read -- "
         "please report this as a bug");
@@ -1994,7 +1994,7 @@ auto FunctionLowerer::ReferencePlace(
                 .to = unit_->ReferentOf(target, type)}},
             .type = address});
   };
-  const auto read_only_address = [&]() -> lir::TypeId {
+  const auto read_only_address = [&] -> lir::TypeId {
     return unit_->Types().Intern(
         lir::Type{lir::PointerType{
             .pointee = unit_->TranslateType(type),
@@ -2305,7 +2305,7 @@ auto FunctionLowerer::LowerCallOperands(
   // read is handed on by its address.
   if (const std::optional<mir::ExprId> receiver =
           mir::CalleeReceiver(call.callee)) {
-    const auto by_address = [&]() -> diag::Result<lir::Operand> {
+    const auto by_address = [&] -> diag::Result<lir::Operand> {
       auto place = LowerPlace(block, *receiver);
       if (!place) {
         return std::unexpected(std::move(place.error()));
@@ -2314,7 +2314,7 @@ auto FunctionLowerer::LowerCallOperands(
           *std::move(place),
           unit_->TranslateType(block.exprs.Get(*receiver).type));
     };
-    auto lowered = [&]() -> diag::Result<lir::Operand> {
+    auto lowered = [&] -> diag::Result<lir::Operand> {
       if (TakesItsReceiverByAddress(call.callee)) {
         return by_address();
       }
@@ -3276,7 +3276,7 @@ auto FunctionLowerer::LowerExpr(const mir::Block& block, mir::ExprId id)
   const mir::TypeId type = expr.type;
   using Lowered = diag::Result<lir::Operand>;
   // A form computed by one step of its own computes it into a transient.
-  const auto computed = [&]() -> Lowered {
+  const auto computed = [&] -> Lowered {
     auto value = LowerRvalue(block, id);
     if (!value) {
       return std::unexpected(std::move(value.error()));
@@ -3284,7 +3284,7 @@ auto FunctionLowerer::LowerExpr(const mir::Block& block, mir::ExprId id)
     return Emit(value->type, std::move(value->value));
   };
   // A place stands as a value only under a read, which is where it is read.
-  const auto placed = [&]() -> Lowered {
+  const auto placed = [&] -> Lowered {
     throw InternalError(
         "mir_to_lir: a place stands as a value outside a read -- please "
         "report this as a bug");
@@ -3473,7 +3473,7 @@ auto FunctionLowerer::LowerRvalue(const mir::Block& block, mir::ExprId id)
   // A form this answers by a value it reads or makes elsewhere is that value
   // moved, or copied where it is only lent, as rustc's `as_rvalue` answers
   // `Rvalue::Use` of an operand.
-  const auto used = [&]() -> Lowered {
+  const auto used = [&] -> Lowered {
     auto value = LowerExpr(block, id);
     if (!value) {
       return std::unexpected(std::move(value.error()));
@@ -3650,7 +3650,7 @@ auto FunctionLowerer::LowerExprInto(
   // rustc's `expr_into_dest` assigns what `as_rvalue` answers. A step that
   // reads a value rather than making one puts it in storage only as a value of
   // the storage's own, copied or moved in.
-  const auto assigned = [&]() -> Lowered {
+  const auto assigned = [&] -> Lowered {
     auto value = LowerRvalue(block, id);
     if (!value) {
       return std::unexpected(std::move(value.error()));

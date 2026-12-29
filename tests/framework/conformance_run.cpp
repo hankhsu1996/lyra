@@ -277,7 +277,7 @@ auto RunConformanceCase(
   };
   const std::string written = WrittenBy(seen);
   const auto mentions = [&](std::string_view text) {
-    return written.find(text) != std::string::npos;
+    return written.contains(text);
   };
 
   // A compiler bug is not a limitation and not a wrong answer, so it is neither

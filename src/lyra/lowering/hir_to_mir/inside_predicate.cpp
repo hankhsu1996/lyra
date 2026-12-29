@@ -2,7 +2,6 @@
 
 #include <array>
 #include <expected>
-#include <initializer_list>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -165,7 +164,7 @@ auto SetMemberTest(
   const hir::Expr& written = lowerer.HirExprs().Get(member);
 
   if (!std::holds_alternative<hir::ValueRangeExpr>(written.data)) {
-    auto matched = [&]() -> diag::Result<Operand> {
+    auto matched = [&] -> diag::Result<Operand> {
       if (lowerer.Owner()
               .Hir()
               .types.Get(written.type)

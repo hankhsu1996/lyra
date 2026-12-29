@@ -270,7 +270,7 @@ auto AddOwnSourceLocation(const CompilationUnit& unit, Builder block)
       unit,
       source::SpanId{
           .owner = source::OwnerId{0}, .local_id = source::LocalSpanId{1}},
-      []() -> ExprId {
+      [] -> ExprId {
         throw InternalError("the unit holds no text a bind directive wrote");
       },
       block);

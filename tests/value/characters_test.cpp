@@ -32,9 +32,9 @@ auto CharactersIn(const BitVec& run) -> std::string {
 }
 
 auto TimeFormatOfNone() -> const TimeFormat& {
-  static const TimeFormat none{
+  static const TimeFormat kNone{
       .units_power = 0, .precision = 0, .suffix = "", .min_width = 0};
-  return none;
+  return kNone;
 }
 
 auto SpecOf(FormatKind kind, std::int32_t width) -> FormatSpec {

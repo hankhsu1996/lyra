@@ -100,12 +100,12 @@ class TaggedUnion {
 
  public:
   template <std::size_t I>
-  using Member = typename Storage::template Member<I>;
+  using Member = Storage::template Member<I>;
 
   // LRM 11.9 leaves an uninitialized tagged union undefined, tag included; it
   // holds its first member at that member's default.
   TaggedUnion()
-      : TaggedUnion(kMemberIndex<0>, []() -> const Member<0>& {
+      : TaggedUnion(kMemberIndex<0>, [] -> const Member<0>& {
           return DefaultOf<Member<0>>();
         }) {
   }
@@ -139,17 +139,16 @@ class TaggedUnion {
   TaggedUnion(const TaggedUnion& other)
     requires(!kOwnsNothing)
       : storage_(other.storage_), tag_(other.tag_) {
-    WithTag([&]<std::size_t I>() {
-      storage_.template Build<I>([&]() -> const Member<I>& {
-        return other.storage_.template At<I>();
-      });
+    WithTag([&]<std::size_t I> {
+      storage_.template Build<I>(
+          [&] -> const Member<I>& { return other.storage_.template At<I>(); });
     });
   }
   TaggedUnion(TaggedUnion&& other) noexcept
     requires(!kOwnsNothing)
       : storage_(other.storage_), tag_(other.tag_) {
-    WithTag([&]<std::size_t I>() {
-      storage_.template Build<I>([&]() -> Member<I>&& {
+    WithTag([&]<std::size_t I> {
+      storage_.template Build<I>([&] -> Member<I>&& {
         return std::move(other.storage_.template At<I>());
       });
     });
@@ -196,7 +195,7 @@ class TaggedUnion {
  private:
   void End() {
     WithTag(
-        [&]<std::size_t I>() { std::destroy_at(&storage_.template At<I>()); });
+        [&]<std::size_t I> { std::destroy_at(&storage_.template At<I>()); });
   }
 
   // `f` called with the member the tag names, through a table indexed by the

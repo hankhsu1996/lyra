@@ -680,9 +680,8 @@ class OrderedEntries final : public OrderedIndices {
 
   // Where the entry `entry` lies in the order, which a step from it reads
   // without building its key again.
-  [[nodiscard]] auto Where(const void* entry) const ->
-      typename std::unordered_map<
-          const void*, typename Map::iterator>::const_iterator {
+  [[nodiscard]] auto Where(const void* entry) const -> std::unordered_map<
+      const void*, typename Map::iterator>::const_iterator {
     const auto found = where_.find(entry);
     if (found == where_.end()) {
       throw InternalError(

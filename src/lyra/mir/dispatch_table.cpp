@@ -162,7 +162,7 @@ auto IntroducedBehaviors(const CompilationUnit& unit, ClassId cls)
 auto DispatchNameOf(const CompilationUnit& unit, CallableId method)
     -> DispatchName {
   const Class& cls = unit.GetClass(DeclaringClassOf(unit, method));
-  const auto own_name = [&]() -> DispatchName {
+  const auto own_name = [&] -> DispatchName {
     const std::optional<std::string_view> name =
         NameOf(cls.named_callables, method);
     if (!name.has_value()) {

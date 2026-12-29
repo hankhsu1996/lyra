@@ -107,7 +107,7 @@ auto LowerHirTaggedUnionExpr(
   // MIR primitive carry a payload for every tag, so nothing downstream has to
   // answer for an absent one.
   if (!payload.has_value()) {
-    const mir::TypeId component = TaggedComponentType(
+    const mir::TypeId component = mir::TaggedComponentType(
         lowerer.Owner().Unit(), result_type, t.member_index);
     payload = block.Add(
         BuildDefaultValueExpr(lowerer.Owner().Unit(), block, component));

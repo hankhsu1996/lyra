@@ -10,7 +10,6 @@
 #include <llvm/ADT/STLFunctionalExtras.h>
 #include <llvm/IR/IRBuilder.h>
 
-#include "lyra/base/internal_error.hpp"
 #include "lyra/support/integral_operation.hpp"
 #include "lyra/value/frame_bound.hpp"
 #include "lyra/value/integral.hpp"

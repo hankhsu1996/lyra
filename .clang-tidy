@@ -38,7 +38,7 @@ CheckOptions:
   #   - a POSIX name declared in a header of the C standard, which is included
   #     by its C++ name, as modernize-deprecated-headers asks.
   - key: misc-include-cleaner.IgnoreHeaders
-    value: "slang/.*;fmt/.*;spdlog/.*;toml\\+\\+/.*;yaml-cpp/.*;nlohmann/json_fwd\\.hpp;bits/.*;sys/.*;fcntl\\.h;signal\\.h;stdio\\.h;stdlib\\.h;time\\.h"
+    value: "slang/.*;fmt/.*;spdlog/.*;toml\\+\\+/.*;yaml-cpp/.*;nlohmann/json_fwd\\.hpp;bits/.*;sys/.*;fcntl\\.h;pthread\\.h;signal\\.h;stdio\\.h;stdlib\\.h;time\\.h"
 
   # A function states its result after its parameters. A lambda states one only
   # where it cannot be deduced.
@@ -86,8 +86,9 @@ CheckOptions:
   # give their parameters included: each spelling is fixed by an ABI someone
   # else's code calls, the same kind of external contract as the coroutine
   # hooks. So are the member types a standard container, iterator or comparator
-  # is asked for by name, and the namespace a forward declaration of the CaDiCaL
-  # solver reopens. Spell the classes out --
+  # is asked for by name, the one GoogleTest finds a matcher by, and the
+  # namespace a forward declaration of the CaDiCaL solver reopens. Spell the
+  # classes out --
   # clang-tidy matches this with llvm::Regex, which has no `\w`, and silently
   # ignores a pattern using it.
   - key: readability-identifier-naming.FunctionIgnoredRegexp
@@ -127,7 +128,7 @@ CheckOptions:
   - key: readability-identifier-naming.TypeAliasCase
     value: CamelCase
   - key: readability-identifier-naming.TypeAliasIgnoredRegexp
-    value: "^(owner|value_type|difference_type|is_transparent)$"
+    value: "^(owner|value_type|difference_type|is_transparent|is_gtest_matcher)$"
   - key: readability-identifier-naming.TypedefCase
     value: CamelCase
   - key: readability-identifier-naming.VariableCase

@@ -114,11 +114,10 @@ auto Taking(
     case mir::OperandMadeIn::kWhereTaken:
       break;
   }
-  if (const auto* call = std::get_if<mir::CallExpr>(&node.data)) {
-    if (mir::EntersACompiledBody(unit, *call, node.type) &&
-        std::ranges::find(call->arguments, operand) != call->arguments.end()) {
-      return TakenAs::kHandedOver;
-    }
+  if (const auto* call = std::get_if<mir::CallExpr>(&node.data);
+      call != nullptr && mir::EntersACompiledBody(unit, *call, node.type) &&
+      std::ranges::find(call->arguments, operand) != call->arguments.end()) {
+    return TakenAs::kHandedOver;
   }
   switch (use) {
     case mir::OperandUse::kValue:

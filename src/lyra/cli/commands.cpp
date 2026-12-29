@@ -742,7 +742,7 @@ auto CppProgramRecipe(
   if (!foreign) {
     return std::nullopt;
   }
-  auto recipe = [&]() -> diag::Result<ProgramRecipe> {
+  auto recipe = [&] -> diag::Result<ProgramRecipe> {
     if (const auto form = HostLinkTimeForm(host, actions)) {
       return LinkTimeOptimizedCppRecipe(
           *form, design.objects, *foreign, runtime, host, scratch, actions);
@@ -1750,7 +1750,7 @@ auto BuildProgram(
   diag::DiagnosticSink sink = SinkFor(invocation);
   const CommandContext ctx = ContextFor(invocation, request, sink);
   const int exit_code = Attempt(
-      [&]() -> int {
+      [&] -> int {
         auto host = ResolveHostBuild(ctx, request.args.backend);
         if (!host) {
           return 1;

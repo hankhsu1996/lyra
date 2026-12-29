@@ -26,7 +26,7 @@ auto FieldOf(std::string_view user_string) -> value::ScanField {
 
 // A refusal is the design's failure, reported where the call is written.
 class PlusargRefusal : public testing::Test {
- protected:
+ private:
   base::SourceLocationScope bound_{test::kWrittenAt};
 };
 

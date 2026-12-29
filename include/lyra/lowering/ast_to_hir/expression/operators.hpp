@@ -3,9 +3,6 @@
 // Lowering of unary, binary, conditional, and conversion expressions
 // (LRM 11.4 operators).
 
-#include <span>
-
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"

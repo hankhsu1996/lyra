@@ -536,8 +536,9 @@ void ForEachOperand(const ExprData& data, const auto& reach) {
       if (clause.pattern.has_value()) reach.ThroughPattern(*clause.pattern);
     }
   }
-  if (const auto* randomize = std::get_if<RandomizeExpr>(&data)) {
-    if (randomize->with.has_value()) reach.ThroughConstraint(*randomize->with);
+  if (const auto* randomize = std::get_if<RandomizeExpr>(&data);
+      randomize != nullptr && randomize->with.has_value()) {
+    reach.ThroughConstraint(*randomize->with);
   }
 }
 

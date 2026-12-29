@@ -491,7 +491,7 @@ auto ClassDeclLowerer::DeclareShape(ClassShape* declaring_shape)
                          : unit_lowerer.Unit().DeclareClass();
   }
   base::Arena<mir::FieldDecl, mir::FieldId> kept_by_run_time_class;
-  const StaticStorageOwner class_storage = [&]() -> StaticStorageOwner {
+  const StaticStorageOwner class_storage = [&] -> StaticStorageOwner {
     if (declaring_shape != nullptr) {
       return InstanceStorage{
           .owner = declaring_scope_->ClassId(), .shape = declaring_shape};

@@ -662,7 +662,7 @@ void vpi_get_value(vpiHandle expr, p_vpi_value value_p) {
       ObjectOf(context->ObjectHandles(), expr, "vpi_get_value");
   if (!object.has_value()) return;
   ReportFailure(
-      *context, "vpi_get_value", [&]() -> lyra::runtime::VpiAnswer<void> {
+      *context, "vpi_get_value", [&] -> lyra::runtime::VpiAnswer<void> {
         const lyra::runtime::VpiAnswer<lyra::runtime::ValueShape> shape =
             lyra::runtime::ValueShapeOf(*object);
         if (!shape.has_value()) return std::unexpected(shape.error());
@@ -697,7 +697,7 @@ auto vpi_put_value(
     return nullptr;
   }
   ReportFailure(
-      *context, "vpi_put_value", [&]() -> lyra::runtime::VpiAnswer<void> {
+      *context, "vpi_put_value", [&] -> lyra::runtime::VpiAnswer<void> {
         // The flags name one delay mode, beside the bits asking for an event
         // handed back and how values are handed (LRM 38.34, Annex K). A
         // cancel is handed no value, and no object reached here is a scheduled
@@ -787,7 +787,7 @@ auto vpi_compare_objects(vpiHandle object1, vpiHandle object2) -> PLI_INT32 {
   if (a == nullptr || b == nullptr) return object1 == object2 ? 1 : 0;
   return Answered(
       *context, "vpi_compare_objects", PLI_INT32{0},
-      [&]() -> lyra::runtime::VpiAnswer<PLI_INT32> {
+      [&] -> lyra::runtime::VpiAnswer<PLI_INT32> {
         return lyra::runtime::SameVariablePart(*a, *b) ? 1 : 0;
       });
 }
@@ -821,7 +821,7 @@ auto vpi_register_cb(p_cb_data cb_data_p) -> vpiHandle {
   }
   return HandOut(
       *context, "vpi_register_cb",
-      [&]() -> lyra::runtime::VpiAnswer<std::optional<VpiObject>> {
+      [&] -> lyra::runtime::VpiAnswer<std::optional<VpiObject>> {
         const lyra::runtime::VpiAnswer<lyra::runtime::CallbackObject>
             registered = lyra::runtime::AsRuntime(context->Effects())
                              .Callbacks()
@@ -878,7 +878,7 @@ void vpi_get_time(vpiHandle object, p_vpi_time time_p) {
       Resolve(context->ObjectHandles(), object, "vpi_get_time");
   if (!of.has_value()) return;
   ReportFailure(
-      *context, "vpi_get_time", [&]() -> lyra::runtime::VpiAnswer<void> {
+      *context, "vpi_get_time", [&] -> lyra::runtime::VpiAnswer<void> {
         lyra::runtime::RuntimeEffects& run = context->Effects();
         const lyra::runtime::VpiAnswer<std::int8_t> unit =
             lyra::runtime::TimeUnitOf(run, *of);

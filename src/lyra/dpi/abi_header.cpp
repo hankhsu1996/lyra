@@ -110,7 +110,7 @@ class CDeclarations {
   // reaching here is a boundary the lowering should have rejected.
   auto Declarator(mir::TypeId id, std::string declarator, bool read_only)
       -> std::optional<std::string> {
-    const auto crosses_no_boundary = []() -> std::optional<std::string> {
+    const auto crosses_no_boundary = [] -> std::optional<std::string> {
       throw InternalError(
           "CDeclarations: this type does not cross the DPI-C boundary -- "
           "please report this as a bug");

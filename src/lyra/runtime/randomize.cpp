@@ -195,7 +195,7 @@ auto ResizeOf(const ErasedReference& whole, const value::ValueType& type)
                   [&](void* out) { resized_into(whole.storage, count, out); });
               WriteLaidOutThrough(whole, type, resized.Bytes());
             },
-        .snapshot = [whole, &type]() -> std::function<void()> {
+        .snapshot = [whole, &type] -> std::function<void()> {
           auto now = std::make_shared<value::AnyValue>(
               value::AnyValue::CopyOf(type, whole.storage));
           return [whole, &type, now] {

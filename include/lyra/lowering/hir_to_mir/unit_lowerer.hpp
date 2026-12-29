@@ -793,7 +793,7 @@ class UnitLowerer {
   // asks for it, as clang emits a function on its first use.
   template <typename Known, typename Build>
   auto GetOrCreateCallable(
-      Known& known, const typename Known::key_type& key, Build build)
+      Known& known, const Known::key_type& key, Build build)
       -> mir::CallableId {
     if (const auto found = known.find(key); found != known.end()) {
       return found->second;

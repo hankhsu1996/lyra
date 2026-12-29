@@ -177,7 +177,7 @@ auto DumpedPortOf(const abi::DescribedPort& described, std::uint32_t position)
 // spanning all its bits, since those dimensions are collapsed into one. The
 // type as declared stays the row's, which a reader of the design by name asks.
 auto DumpedRangeOf(const abi::Typespec& type) -> std::optional<support::Range> {
-  const auto collapsed = [&]() -> std::optional<support::Range> {
+  const auto collapsed = [&] -> std::optional<support::Range> {
     const std::optional<support::Range> outermost = type.Range();
     if (!outermost.has_value()) {
       return std::nullopt;
@@ -234,7 +234,7 @@ auto DumpVarDeclarationOf(const abi::DataObjectRecord& object)
     return std::nullopt;
   }
   const DumpVarKind kind = *keyword;
-  const auto width = [&]() -> std::uint32_t {
+  const auto width = [&] -> std::uint32_t {
     switch (DumpValueFormOf(kind)) {
       case DumpValueForm::kTriggered:
         return 1;

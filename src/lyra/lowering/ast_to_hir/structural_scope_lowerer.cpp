@@ -1412,7 +1412,7 @@ auto StructuralScopeLowerer::PopulateClockingMember(
   const DeclaredClocking& declared = owner_->DeclaredClockingOf(block);
   hir::StructuralScope& scope = *frame.current_structural_scope;
   DefineBlockVariable(
-      scope, declared.block_event, ClockingBlockEventName(),
+      scope, declared.block_event, std::string(ClockingBlockEventName()),
       owner_->Unit().types.Intern(hir::Type{hir::EventType{}}), {});
   auto event = LowerEventControl(*this, frame, block.getEvent(), span);
   if (!event) return std::unexpected(std::move(event.error()));

@@ -134,7 +134,7 @@ template <value::LyraValue T>
                                 base::SourceLocation{});
             WriteLaidOutThrough(whole, type, &resized);
           },
-      .snapshot = [whole, &type]() -> std::function<void()> {
+      .snapshot = [whole, &type] -> std::function<void()> {
         auto now = std::make_shared<T>(*static_cast<const T*>(whole.storage));
         return [whole, &type, now] {
           WriteLaidOutThrough(whole, type, now.get());

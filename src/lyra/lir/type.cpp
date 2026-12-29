@@ -181,7 +181,7 @@ auto Type::KindName() const -> std::string_view {
 
 auto Type::Declaration() const -> std::optional<TypeDeclaration> {
   using Declared = std::optional<TypeDeclaration>;
-  const auto names_none = []() -> Declared { return std::nullopt; };
+  const auto names_none = [] -> Declared { return std::nullopt; };
   return Visit(
       Overloaded{
           // Member-bearing storage, whose members are reached through its

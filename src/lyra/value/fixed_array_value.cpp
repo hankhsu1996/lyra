@@ -4,7 +4,6 @@
 #include <span>
 
 #include "lyra/base/simulation_error.hpp"
-#include "lyra/value/any_value.hpp"
 #include "lyra/value/fixed_array_type.hpp"
 #include "lyra/value/laid_out_value.hpp"
 #include "lyra/value/value_type.hpp"

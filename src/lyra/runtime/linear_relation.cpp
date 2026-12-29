@@ -665,7 +665,7 @@ auto PartialSums::WaysOver(std::size_t at, IntegerRange sums) const -> Natural {
     // From the first of them past the last sum in question.
     const std::int64_t from =
         low > here.last ? low
-                        : low + (((here.last - low) / stride + 1) * stride);
+                        : low + ((((here.last - low) / stride) + 1) * stride);
     if (here.above_holds) {
       outside(from, high);
     }

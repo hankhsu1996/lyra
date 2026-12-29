@@ -64,7 +64,7 @@ template <support::IntegralOp op>
     }
     return domain;
   };
-  const auto first = [&]() -> const IntegralExtent& {
+  const auto first = [&] -> const IntegralExtent& {
     if (operands.empty()) {
       MisappliedIntegralOperation(
           op, "answers at its first operand's type and is handed none");

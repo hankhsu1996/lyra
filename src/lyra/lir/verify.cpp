@@ -552,7 +552,7 @@ void VerifyRvalue(
                 unit, fn, call.target, call.args, result_type);
           },
           [&](const AggregateInstr& built) {
-            const auto positions = [&]() -> std::optional<std::uint64_t> {
+            const auto positions = [&] -> std::optional<std::uint64_t> {
               if (const auto* array =
                       unit.types.Get(result_type).As<ArrayType>()) {
                 return array->size;
@@ -1098,10 +1098,9 @@ class StorageCheck {
               assign->destination,
               LocalHolding(unit, fn, assign->destination, assign->value));
         }
-        if (const auto* storage = std::get_if<StorageInstr>(&instr.data)) {
-          if (storage->op == StorageInstr::Op::kLive) {
-            Follow(storage->of);
-          }
+        if (const auto* storage = std::get_if<StorageInstr>(&instr.data);
+            storage != nullptr && storage->op == StorageInstr::Op::kLive) {
+          Follow(storage->of);
         }
         if (const auto* begun = std::get_if<BeginStorageInstr>(&instr.data)) {
           if (const std::optional<LocalId> local = WholeLocal(begun->place)) {

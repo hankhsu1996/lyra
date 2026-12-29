@@ -190,7 +190,7 @@ TEST(OutOfMemory, TheCompilerSaysItInWordsWhereverItWasRefused) {
   const auto starts_under = [&](int limit) {
     const auto ran = RunUnderAddressLimit(lyra, version, limit);
     return ExitCodeOf(ran) == 0 ||
-           ran.stderr_text.find(kCompilerSaidInWords) != std::string::npos;
+           ran.stderr_text.contains(kCompilerSaidInWords);
   };
   int lowest = kStartStepKib;
   while (lowest < kHighestKib && !starts_under(lowest)) {

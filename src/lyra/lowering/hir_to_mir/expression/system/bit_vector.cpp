@@ -149,7 +149,7 @@ auto LowerBitVectorSystemSubroutineCall(
     return std::unexpected(std::move(value.error()));
   }
   const auto domain = lowerer.DomainAt(frame);
-  const auto ones = [&]() -> Operand {
+  const auto ones = [&] -> Operand {
     return domain.CountBits(*value, BitValues::Of(true, false));
   };
   const auto ones_against_one =

@@ -98,7 +98,7 @@ auto CanonicalTypeUpToBounds(UnitLowerer& unit_lowerer, hir::TypeId type)
     return type;
   }
   const hir::TypeId element = CanonicalTypeUpToBounds(unit_lowerer, *dimension);
-  const auto without_bounds = [&]() -> hir::Type {
+  const auto without_bounds = [&] -> hir::Type {
     if (stated.Is<hir::QueueType>()) {
       return hir::Type{
           hir::QueueType{.element_type = element, .max_bound = std::nullopt}};

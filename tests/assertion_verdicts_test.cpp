@@ -780,7 +780,7 @@ auto Booleans() -> const std::vector<NamedBoolean>& {
     return NamedBoolean{
         .text = std::move(text), .b = OverTrace(holds), .reads = 0};
   };
-  static const std::vector<NamedBoolean> booleans{
+  static const std::vector<NamedBoolean> kBooleans{
       over_trace("a", [](std::uint8_t v) { return Bit(v, 0); }),
       over_trace("b", [](std::uint8_t v) { return Bit(v, 1); }),
       over_trace("c", [](std::uint8_t v) { return Bit(v, 2); }),
@@ -818,11 +818,11 @@ auto Booleans() -> const std::vector<NamedBoolean>& {
           }},
           .reads = static_cast<Locals>(Only(0) | Only(1))},
   };
-  return booleans;
+  return kBooleans;
 }
 
 auto AssignedValues() -> const std::vector<NamedValue>& {
-  static const std::vector<NamedValue> values{
+  static const std::vector<NamedValue> kValues{
       NamedValue{
           .text = "{c, b, a}",
           .value = [](std::uint8_t v, const Context&) { return v; },
@@ -849,7 +849,7 @@ auto AssignedValues() -> const std::vector<NamedValue>& {
               },
           .reads = static_cast<Locals>(Only(0) | Only(1))},
   };
-  return values;
+  return kValues;
 }
 
 // `{b, a} === 2'b01` and `{b, a} === 2'b10`.
@@ -913,7 +913,7 @@ class Draw {
       return {.text = leaf.text, .core = Bool(leaf.b)};
     }
     const std::array<std::function<DrawnSequence()>, 14> forms{
-        [&]() -> DrawnSequence {
+        [&] -> DrawnSequence {
           const DrawnSequence lhs = AnySequence(depth - 1, in);
           const DrawnSequence rhs =
               AnySequence(depth - 1, FlowFrom(in, *lhs.core));
@@ -922,7 +922,7 @@ class Draw {
               .text = std::format("({} ##{} {})", lhs.text, k, rhs.text),
               .core = Delay(lhs.core, k, k, rhs.core)};
         },
-        [&]() -> DrawnSequence {
+        [&] -> DrawnSequence {
           const DrawnSequence lhs = AnySequence(depth - 1, in);
           const DrawnSequence rhs =
               AnySequence(depth - 1, FlowFrom(in, *lhs.core));
@@ -933,7 +933,7 @@ class Draw {
                   "({} ##[{}] {})", lhs.text, Spell(m, n), rhs.text),
               .core = Delay(lhs.core, m, n, rhs.core)};
         },
-        [&]() -> DrawnSequence {
+        [&] -> DrawnSequence {
           const DrawnSequence operand = AnySequence(depth - 1, in);
           const int m = Below(4);
           const Bound n = UpTo(m);
@@ -941,7 +941,7 @@ class Draw {
               .text = std::format("(##[{}] {})", Spell(m, n), operand.text),
               .core = Cat(Repeat(Bool(One()), m, n), operand.core)};
         },
-        [&]() -> DrawnSequence {
+        [&] -> DrawnSequence {
           const DrawnSequence lhs = AnySequence(depth - 1, in);
           const DrawnSequence rhs = AnySequence(depth - 1, in);
           return {
@@ -949,7 +949,7 @@ class Draw {
               .core = MakeSequence(
                   SequenceOrForm{.lhs = lhs.core, .rhs = rhs.core})};
         },
-        [&]() -> DrawnSequence {
+        [&] -> DrawnSequence {
           const DrawnSequence lhs = AnySequence(depth - 1, in);
           const DrawnSequence rhs = AnySequence(depth - 1, in);
           const SequenceRef pad = AnyLength();
@@ -964,7 +964,7 @@ class Draw {
                           IntersectForm{
                               .lhs = lhs.core, .rhs = Cat(rhs.core, pad)})})};
         },
-        [&]() -> DrawnSequence {
+        [&] -> DrawnSequence {
           const DrawnSequence lhs = AnySequence(depth - 1, in);
           const DrawnSequence rhs = AnySequence(depth - 1, in);
           return {
@@ -972,13 +972,13 @@ class Draw {
               .core = MakeSequence(
                   IntersectForm{.lhs = lhs.core, .rhs = rhs.core})};
         },
-        [&]() -> DrawnSequence {
+        [&] -> DrawnSequence {
           const DrawnSequence operand = AnySequence(depth - 1, in);
           return {
               .text = std::format("first_match({})", operand.text),
               .core = MakeSequence(FirstMatchForm{.operand = operand.core})};
         },
-        [&]() -> DrawnSequence {
+        [&] -> DrawnSequence {
           const NamedBoolean& b = Reading(Booleans(), in);
           const DrawnSequence operand = AnySequence(depth - 1, in);
           return {
@@ -988,7 +988,7 @@ class Draw {
                       .lhs = Repeat(Bool(b.b), 0, std::nullopt),
                       .rhs = operand.core})};
         },
-        [&]() -> DrawnSequence {
+        [&] -> DrawnSequence {
           const DrawnSequence lhs = AnySequence(depth - 1, in);
           const DrawnSequence rhs = AnySequence(depth - 1, in);
           const SequenceRef pad = AnyLength();
@@ -998,7 +998,7 @@ class Draw {
                   IntersectForm{
                       .lhs = Cat(Cat(pad, lhs.core), pad), .rhs = rhs.core})};
         },
-        [&]() -> DrawnSequence {
+        [&] -> DrawnSequence {
           // A later iteration reads what an earlier one leaves flowing, so
           // the operand keeps every local that flows into it.
           DrawnSequence operand = AnySequence(depth - 1, in);
@@ -1011,7 +1011,7 @@ class Draw {
               .text = std::format("({})[*{}]", operand.text, Spell(m, n)),
               .core = Repeat(operand.core, m, n)};
         },
-        [&]() -> DrawnSequence {
+        [&] -> DrawnSequence {
           const NamedBoolean& b = Variable();
           const int m = 1 + Below(2);
           const Bound n = UpTo(m);
@@ -1019,7 +1019,7 @@ class Draw {
               .text = std::format("{}[->{}]", b.text, Spell(m, n)),
               .core = Goto(b.b, m, n)};
         },
-        [&]() -> DrawnSequence {
+        [&] -> DrawnSequence {
           const NamedBoolean& b = Variable();
           const int m = 1 + Below(2);
           const Bound n = UpTo(m);
@@ -1088,16 +1088,16 @@ class Draw {
   auto SequenceProperty(int depth, Locals in) -> DrawnProperty {
     const DrawnSequence sequence = PropertySequence(depth, in);
     const std::array<std::function<DrawnProperty()>, 3> strengths{
-        [&]() -> DrawnProperty {
+        [&] -> DrawnProperty {
           return {.text = sequence.text, .core = Weak(sequence.core)};
         },
-        [&]() -> DrawnProperty {
+        [&] -> DrawnProperty {
           return {
               .text = std::format("strong({})", sequence.text),
               .core =
                   MakeProperty(StrongSequenceForm{.sequence = sequence.core})};
         },
-        [&]() -> DrawnProperty {
+        [&] -> DrawnProperty {
           return {
               .text = std::format("weak({})", sequence.text),
               .core = Weak(sequence.core)};
@@ -1178,14 +1178,14 @@ class Draw {
                 return Not(nonoverlapping(r, Not(p)));
               });
         },
-        [&]() -> DrawnProperty {
+        [&] -> DrawnProperty {
           const NamedBoolean& b = Reading(Booleans(), in);
           const DrawnProperty then = AnyProperty(depth - 1, in);
           return {
               .text = std::format("(if ({}) {})", b.text, then.text),
               .core = Implies(Bool(b.b), then.core)};
         },
-        [&]() -> DrawnProperty {
+        [&] -> DrawnProperty {
           const NamedBoolean& b = Reading(Booleans(), in);
           const DrawnProperty then = AnyProperty(depth - 1, in);
           const DrawnProperty otherwise = AnyProperty(depth - 1, in);
@@ -1194,7 +1194,7 @@ class Draw {
                   "(if ({}) {} else {})", b.text, then.text, otherwise.text),
               .core = IfElse(b.b, then.core, otherwise.core)};
         },
-        [&]() -> DrawnProperty {
+        [&] -> DrawnProperty {
           const DrawnProperty first = AnyProperty(depth - 1, in);
           const DrawnProperty second = AnyProperty(depth - 1, in);
           const DrawnProperty rest = AnyProperty(depth - 1, in);
@@ -1276,7 +1276,7 @@ class Draw {
               });
         },
         // An abort condition reads no local variable (LRM 16.12.14).
-        [&]() -> DrawnProperty {
+        [&] -> DrawnProperty {
           const NamedBoolean& b = Reading(Booleans(), 0);
           const DrawnProperty operand = AnyProperty(depth - 1, in);
           return {
@@ -1285,7 +1285,7 @@ class Draw {
               .core = MakeProperty(
                   AbortForm{.condition = b.b, .operand = operand.core})};
         },
-        [&]() -> DrawnProperty {
+        [&] -> DrawnProperty {
           const NamedBoolean& b = Reading(Booleans(), 0);
           const DrawnProperty operand = AnyProperty(depth - 1, in);
           return {

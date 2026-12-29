@@ -45,9 +45,9 @@ auto BuildDefault(void* out) -> void* {
 template <typename T>
 auto ElementTypeOf() -> const ElementType& {
   static ElementScratch scratch;
-  static const ElementType element(
+  static const ElementType kElement(
       LibraryTypeOf<T>(), BuildDefault<T>, scratch);
-  return element;
+  return kElement;
 }
 
 // An operation no test here asks of a type stated below.
@@ -59,8 +59,11 @@ auto ElementTypeOf() -> const ElementType& {
 // fails the test. The witnesses below state how their values are copied, moved,
 // assigned and ended, answer what their tests ask, and take the rest from here.
 struct NothingAsked {
-  static constexpr auto BitIdentical = [](const ValueType&, const void*,
-                                          const void*) -> bool { Unused(); };
+  static auto BitIdentical(
+      [[maybe_unused]] const ValueType& type, [[maybe_unused]] const void* lhs,
+      [[maybe_unused]] const void* rhs) -> bool {
+    Unused();
+  }
   static constexpr const StepWitnessTable* kSteps = nullptr;
   static constexpr const AssignmentWitnessTable* kAssignment = nullptr;
 };
@@ -222,16 +225,21 @@ class CountedElementType {
 // A copy and an ending are counted, a relocation and an assignment are the
 // byte's own, and nothing else is asked of an element here.
 struct CountedWitnesses : NothingAsked {
-  static constexpr auto Copy = &CountedElementType::Copy;
-  static constexpr auto Destroy = &CountedElementType::Destroy;
-  static constexpr auto Relocate = [](const ValueType&, void* value,
-                                      void* out) noexcept {
+  static void Copy(const ValueType& type, const void* value, void* out) {
+    CountedElementType::Copy(type, value, out);
+  }
+  static void Destroy(const ValueType& type, void* value) noexcept {
+    CountedElementType::Destroy(type, value);
+  }
+  static void Relocate(
+      [[maybe_unused]] const ValueType& type, void* value, void* out) noexcept {
     IntegralValueType::Of<Element>().Type().Relocate(value, out);
-  };
-  static constexpr auto Assign = [](const ValueType&, void* storage,
-                                    const void* value) {
+  }
+  static void Assign(
+      [[maybe_unused]] const ValueType& type, void* storage,
+      const void* value) {
     IntegralValueType::Of<Element>().Type().Assign(storage, value);
-  };
+  }
 };
 
 CountedElementType::CountedElementType(Lifecycle& counts)

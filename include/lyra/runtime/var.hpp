@@ -309,7 +309,7 @@ class VariableCell : public Observable {
 template <class HeldAs>
 class CellTakeovers final : public VariableTakeovers {
  public:
-  using Owned = typename HeldAs::Owned;
+  using Owned = HeldAs::Owned;
 
   CellTakeovers(Cell<HeldAs>& cell, TakePositionsOf<Owned> take_positions)
       : cell_(&cell), takeovers_(take_positions) {
@@ -444,7 +444,7 @@ class Cell : public VariableCell {
  public:
   // A value of the cell's type that the cell keeps for itself: what an
   // overridden write lands in, what a takeover holds.
-  using Owned = typename HeldAs::Owned;
+  using Owned = HeldAs::Owned;
 
   Cell(const Cell&) = delete;
   auto operator=(const Cell&) -> Cell& = delete;
@@ -1394,7 +1394,7 @@ auto WholeReference(Cell<HeldAs>& variable) -> ErasedReference {
 template <class HeldAs>
 class OverriddenVariableWrite final : public OverriddenWrite {
  public:
-  using Owned = typename HeldAs::Owned;
+  using Owned = HeldAs::Owned;
 
   explicit OverriddenVariableWrite(Cell<HeldAs>& variable)
       : variable_(&variable), beneath_(variable.OverriddenWriteStorage()) {
@@ -2192,7 +2192,7 @@ class DesignatedBits {
 template <class Sink>
 class ScopedMutation {
  public:
-  using ValueType = typename Sink::ValueType;
+  using ValueType = Sink::ValueType;
 
   // Opening and ending the write are where a write with nothing to consult
   // tests and does nothing more, so both stand where the write is made.

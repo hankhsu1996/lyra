@@ -1206,10 +1206,10 @@ TEST(IntegralTest, TextIsBytesFromTheLeastSignificantEnd) {
 
 // A constant states its planes as words.
 TEST(IntegralTest, AConstantIsItsWords) {
-  constexpr auto constant = Logic8::FromWords(
+  constexpr auto kConstant = Logic8::FromWords(
       std::array<std::uint64_t, 1>{0x05}, std::array<std::uint64_t, 1>{0xf0});
-  EXPECT_EQ(ValueBits(constant), 0x05U);
-  EXPECT_EQ(UnknownBits(constant), 0xF0U);
+  EXPECT_EQ(ValueBits(kConstant), 0x05U);
+  EXPECT_EQ(UnknownBits(kConstant), 0xF0U);
 }
 
 // Code compiled once for every integral type reads a value through its planes,

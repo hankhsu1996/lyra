@@ -48,6 +48,9 @@ FINDING = re.compile(
     re.MULTILINE | re.VERBOSE,
 )
 STARTS = re.compile(r"^  - DiagnosticName:", re.MULTILINE)
+# The directory an action runs in, remotely or here, which a path it reports may
+# begin with.
+BUILD_DIRECTORY = re.compile(r"^(?:/.*/execroot/_main/|/buildbuddy-execroot/)?(?:\./)?")
 # How the include check opens what it says of a missing include. It reports one
 # that looks unused as well.
 MISSING = "no header providing "
@@ -82,8 +85,9 @@ def wanted_files(paths: list[str], since: str | None) -> list[str]:
     return [f for f in listed.splitlines() if f.endswith(SUFFIXES)]
 
 
-def reports() -> dict[str, list[Path]]:
-    """The reports on each file, one from each target that compiles it."""
+def reports() -> dict[Path, str]:
+    """The reports the build makes, each with the file it was made reading. A
+    file that several targets compile has one from each."""
     subprocess.run(
         [
             "bazel",
@@ -96,13 +100,12 @@ def reports() -> dict[str, list[Path]]:
         cwd=REPO,
         check=True,
     )
-    made: dict[str, list[Path]] = {}
+    made = {}
     for directory, _, names in os.walk(run("bazel", "info", "bazel-bin").strip()):
         _, found, file_directory = directory.partition(".tidy/")
         if found:
             for name in names:
-                file = f"{file_directory}/{name}".removesuffix(".yaml")
-                made.setdefault(file, []).append(Path(directory, name))
+                made[Path(directory, name)] = f"{file_directory}/{name}".removesuffix(".yaml")
     return made
 
 
@@ -119,26 +122,23 @@ def unquoted(scalar: str) -> str:
     return scalar.strip('"')
 
 
-def findings(file: str, report: Path) -> set[Finding]:
+def findings(report: Path) -> list[tuple[str, Finding]]:
+    """What a report finds and the file each is in, which is the file read or a
+    header it includes."""
     text = report.read_text()
     matches = list(FINDING.finditer(text))
     if len(matches) != len(STARTS.findall(text)):
         sys.exit(f"{report}: a finding is written in a form this script cannot read")
-    found = set()
+    found = []
     for m in matches:
-        # A header that is not a system header may be reported on beside the
-        # file read, and is read on its own if it is Lyra's.
-        if m["path"] != file and not m["path"].endswith(f"/{file}"):
-            continue
         header = ADDED_INCLUDE.search(m["rest"])
-        found.add(
-            Finding(
-                int(m["offset"]),
-                m["check"],
-                unquoted(m["message"]),
-                header and spelled(header[1]),
-            )
+        finding = Finding(
+            int(m["offset"]),
+            m["check"],
+            unquoted(m["message"]),
+            header and spelled(header[1]),
         )
+        found.append((BUILD_DIRECTORY.sub("", m["path"]), finding))
     return found
 
 
@@ -178,12 +178,16 @@ def main() -> int:
         return 0
 
     made = reports()
+    by_file: dict[str, set[Finding]] = {}
+    for report in made:
+        for file, finding in findings(report):
+            by_file.setdefault(file, set()).add(finding)
+
     count = 0
     changed = []
     for file in files:
         found = sorted(
-            set().union(*(findings(file, r) for r in made.get(file, []))),
-            key=lambda f: (f.offset, f.check, f.message),
+            by_file.get(file, ()), key=lambda f: (f.offset, f.check, f.message)
         )
         if args.add_includes:
             headers = {f.header for f in found if f.header}
@@ -199,8 +203,9 @@ def main() -> int:
                 needs = f" (include {f.header})" if f.header else ""
                 print(f"{file}:{line}: {f.message}{needs} [{f.check}]")
 
+    read = set(made.values())
     for file in files:
-        if file not in made:
+        if file not in read:
             print(f"{file}: not read, since no target of the build compiles it")
     if args.add_includes:
         print("\n".join(changed))

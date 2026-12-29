@@ -15,7 +15,6 @@
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Type.h>
 #include <llvm/IR/Value.h>
-#include <llvm/Support/Alignment.h>
 #include <llvm/Support/Casting.h>
 
 #include "lyra/backend/llvm/codegen_function.hpp"

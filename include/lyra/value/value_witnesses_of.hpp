@@ -125,7 +125,7 @@ struct ValueWitnessesOf {
     return Of(lhs).IsBitIdentical(Of(rhs));
   }
   static constexpr const StepWitnessTable* kSteps =
-      []() -> const StepWitnessTable* {
+      [] -> const StepWitnessTable* {
     if constexpr (AnswersPartsAtSteps<T>) {
       return &kStepWitnessTableOf<T>;
     } else {
@@ -133,7 +133,7 @@ struct ValueWitnessesOf {
     }
   }();
   static constexpr const AssignmentWitnessTable* kAssignment =
-      []() -> const AssignmentWitnessTable* {
+      [] -> const AssignmentWitnessTable* {
     if constexpr (AnswersWhatItAdmits<T>) {
       return &kAssignmentWitnessTableOf<T>;
     } else {

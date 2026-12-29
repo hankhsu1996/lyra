@@ -338,8 +338,7 @@ auto Parse(std::string_view text) -> std::expected<Dump, std::string> {
       }
       at += 3;
     } else if (
-        std::string_view{"01xXzZ"}.find(token[0]) != std::string_view::npos &&
-        token.size() > 1) {
+        std::string_view{"01xXzZ"}.contains(token[0]) && token.size() > 1) {
       std::string value(
           1, static_cast<char>(
                  std::tolower(static_cast<unsigned char>(token[0]))));

@@ -5,7 +5,6 @@
 
 #include "lyra/value/any_value.hpp"
 #include "lyra/value/concepts.hpp"
-#include "lyra/value/integral_words.hpp"
 #include "lyra/value/value_type.hpp"
 
 namespace lyra::value {

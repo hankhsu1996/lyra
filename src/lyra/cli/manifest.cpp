@@ -738,7 +738,7 @@ auto ReadStrings(
 // source order undefined, and source order is significant.
 auto IsPattern(std::string_view path) -> bool {
   return path.find_first_of("*?[") != std::string_view::npos ||
-         path.find("...") != std::string_view::npos;
+         path.contains("...");
 }
 
 // A path is resolved here rather than where it is used, because the base is the
@@ -1092,7 +1092,7 @@ auto ReadFrontEndOptions(
       out.push_back(std::move(statement));
       return {};
     };
-    const auto read_one_string = [&]() -> diag::Result<void> {
+    const auto read_one_string = [&] -> diag::Result<void> {
       std::optional<std::string> value;
       if (auto read = ReadString(file, where, node, value); !read) {
         return std::unexpected(std::move(read.error()));

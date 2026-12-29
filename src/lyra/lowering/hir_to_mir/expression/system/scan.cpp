@@ -38,7 +38,6 @@
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
-#include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/value_operations.hpp"
 #include "lyra/mir/value_parts.hpp"
@@ -223,7 +222,7 @@ auto LowerScanSystemSubroutineCall(
         .target = support::BuiltinFn::kFileScan,
         .receiver = files_id,
         .type_arguments = target_types};
-    source_id = BuildToInt64Call(
+    source_id = mir::BuildToInt64Call(
         unit, scan_body_builder,
         scan_body_builder.ReadLocal(source_var, raw_source_type));
   } else {
@@ -303,11 +302,11 @@ auto LowerScanSystemSubroutineCall(
     if (!stored) return std::unexpected(std::move(stored.error()));
 
     const mir::ExprId matched =
-        ReduceToCondition(unit, scan_body_builder, cond_id);
+        mir::ReduceToCondition(unit, scan_body_builder, cond_id);
     scan_body_builder.AppendIfThen(matched, std::move(then_body));
   }
 
-  const mir::ExprId all_known = ReduceToCondition(unit, body, known_id);
+  const mir::ExprId all_known = mir::ReduceToCondition(unit, body, known_id);
   body.AppendIfThen(all_known, std::move(scan_body));
 
   const mir::ExprId count_id = body.LocalPlace(count_var, integer_t);

@@ -14,7 +14,6 @@
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/IRBuilder.h>
-#include <llvm/IR/LLVMContext.h>
 #include <llvm/Support/Alignment.h>
 #include <llvm/Support/Casting.h>
 
@@ -477,7 +476,7 @@ auto CodeGenTypes::PromiseLayoutOf(std::optional<lir::TypeId> answer)
 }
 
 auto CodeGenTypes::FieldsOf(lir::TypeId laid_out) -> FieldsShape {
-  const auto placed_by_nothing = []() -> FieldsShape {
+  const auto placed_by_nothing = [] -> FieldsShape {
     throw InternalError(
         "llvm codegen: how parts are placed asked of a type not laid out by "
         "its type -- please report this as a bug");
@@ -534,12 +533,12 @@ auto CodeGenTypes::MachineDataLayout(lir::TypeId type)
   };
   // A raw pointer, a C string and a code address are each an address, and end
   // nothing they point at.
-  const auto address = []() -> Laid {
+  const auto address = [] -> Laid {
     return Laid{
         .layout = {.size = sizeof(void*), .align = alignof(void*)},
         .needs_end = false};
   };
-  const auto not_owned = [&]() -> Laid {
+  const auto not_owned = [&] -> Laid {
     throw InternalError(
         std::format(
             "llvm codegen: storage asked of a {}, whose values are not owned "

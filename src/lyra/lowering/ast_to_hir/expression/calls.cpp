@@ -1455,7 +1455,7 @@ auto LowerRandomizationCall(
       std::get<slang::ast::CallExpression::SystemCallInfo>(call.subroutine);
   const auto known = info.subroutine->knownNameId;
   auto& unit_lowerer = lowerer.Owner();
-  const auto result_type = [&]() {
+  const auto result_type = [&] {
     return unit_lowerer.InternExpressionType(call, span);
   };
   const auto place = [&](const slang::ast::Expression& arg,

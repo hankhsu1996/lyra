@@ -743,8 +743,9 @@ void DeclareClockingStorage(
   DeclaredClocking declared{
       .home_frame = into.frame,
       .id = decls.clocking_blocks.Declare(),
-      .block_event =
-          variable(ClockingBlockEventName(), hir::EventType{}, nullptr, within),
+      .block_event = variable(
+          std::string(ClockingBlockEventName()), hir::EventType{}, nullptr,
+          within),
       .clockvars = {}};
   std::uint32_t position = 0;
   for (const auto& clockvar :

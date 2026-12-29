@@ -3067,7 +3067,7 @@ void DescribeScope(
 
 auto DescriptionOf(const hir::ControlledAssertionDecl& assertion)
     -> ProcedureDescription {
-  const auto construct = [&]() -> std::string_view {
+  const auto construct = [&] -> std::string_view {
     switch (assertion.type) {
       case support::AssertionType::kConcurrent:
         break;
@@ -3991,12 +3991,12 @@ void StructuralScopeLowerer::PopulateBodies() {
   const WalkFrame activate_frame = scope_frame.WithBlock(&activate_block.Body())
                                        .WithBindings(&activate_bindings);
 
-  const auto self_object = [&]() -> mir::ExprId {
+  const auto self_object = [&] -> mir::ExprId {
     return BuildObjectDeref(
         unit_lowerer.Unit(), ctor_block,
         ctor_block.Add(MakeSelfRefExpr(ctor_frame)));
   };
-  const auto init_self_object = [&]() -> mir::ExprId {
+  const auto init_self_object = [&] -> mir::ExprId {
     return BuildObjectDeref(
         unit_lowerer.Unit(), initialize_block_builder,
         initialize_block_builder.Add(MakeSelfRefExpr(init_frame)));

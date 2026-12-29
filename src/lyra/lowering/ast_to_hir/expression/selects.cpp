@@ -167,7 +167,7 @@ auto LowerRangeBounds(
   auto left = index(range.left());
   if (!left) return std::unexpected(std::move(left.error()));
   // A width counts elements and names none (LRM 11.5.1).
-  const auto lower_width = [&]() -> diag::Result<hir::ExprId> {
+  const auto lower_width = [&] -> diag::Result<hir::ExprId> {
     auto width = lowerer.LowerExpr(range.right(), WithinSelectOf(frame, base));
     if (!width) return std::unexpected(std::move(width.error()));
     return frame.Exprs().Add(*std::move(width));

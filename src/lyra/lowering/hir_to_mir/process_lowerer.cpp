@@ -709,7 +709,7 @@ auto ProcessLowerer::LowerSubroutine(
     // A variable every call shares (LRM 13.3.2) is assigned what the call hands
     // in as the body begins; an output there takes nothing in and keeps what
     // the last call left.
-    const auto shared = [&]() -> std::optional<mir::LocalId> {
+    const auto shared = [&] -> std::optional<mir::LocalId> {
       if (!param_type.has_value()) return std::nullopt;
       if (by_reference) {
         throw InternalError(

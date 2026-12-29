@@ -660,7 +660,7 @@ auto TargetLowering::ConstructionOf(
         .realization = Realization{.told = ToldOf(domain, op), .of = of},
         .answer_told = AnswerToldOf(op)};
   };
-  const auto no_construct = [&]() -> Built {
+  const auto no_construct = [&] -> Built {
     return Unsupported(
         "building a value of type '{}' is not yet supported with "
         "'--backend llvm'",
@@ -902,7 +902,7 @@ auto TargetLowering::FnAbiOf(
   const bool in_storage = AnswersInStorage(call, result_type);
   // Code whose parameters are already typed takes the operands the call states:
   // a body of the program as every body is called, and any other each as it is.
-  const auto as_stated = [&]() -> Arranged {
+  const auto as_stated = [&] -> Arranged {
     if (EntersABody(call.target)) {
       return ArrangeBodyCall(types, StatedOperands(call));
     }

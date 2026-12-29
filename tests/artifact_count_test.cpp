@@ -72,7 +72,7 @@ using LoweredUnits = std::vector<lyra::hir::Lowering>;
 auto ThePropagationUnderTest() -> lyra::support::ParameterPropagation {
   using lyra::support::ParameterPropagation;
   static const std::optional<ParameterPropagation> kNamed =
-      []() -> std::optional<ParameterPropagation> {
+      [] -> std::optional<ParameterPropagation> {
     const char* named = std::getenv("LYRA_PARAMETER_PROPAGATION");
     if (named == nullptr) return std::nullopt;
     const std::string_view name = named;
@@ -2017,16 +2017,16 @@ endmodule
     namespace_callables[body.source_name] = body.NamespaceCallables().size();
   }
   const std::map<std::string, std::map<std::string, std::size_t>>
-      kClassCallables = {
+      expected_class_callables = {
           {"Test", {{"<instance>", 0}, {"unnamed", 7}}},
           {"std", {{"semaphore", 24}, {"wait_list", 22}}}};
-  const std::map<std::string, std::size_t> kNamespaceCallables = {
+  const std::map<std::string, std::size_t> expected_namespace_callables = {
       {"Test", 10}, {"std", 15}};
-  const std::map<std::string, std::size_t> kBodiesOf = {
+  const std::map<std::string, std::size_t> expected_bodies_of = {
       {"Test", 1}, {"std", 1}};
-  EXPECT_EQ(bodies_of, kBodiesOf);
-  EXPECT_EQ(class_callables, kClassCallables);
-  EXPECT_EQ(namespace_callables, kNamespaceCallables);
+  EXPECT_EQ(bodies_of, expected_bodies_of);
+  EXPECT_EQ(class_callables, expected_class_callables);
+  EXPECT_EQ(namespace_callables, expected_namespace_callables);
 }
 
 }  // namespace

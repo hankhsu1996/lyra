@@ -27,7 +27,7 @@ auto EvaluateSelectsIn(Lowerer& lowerer, const WalkFrame& frame)
     auto lowered = lowerer.LowerExpr(lowerer.HirExprs().Get(position), frame);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
     mir::Builder block = frame.Builder();
-    return BuildToInt64Call(
+    return mir::BuildToInt64Call(
         lowerer.Owner().Unit(), block, block.Add(*std::move(lowered)));
   };
 }

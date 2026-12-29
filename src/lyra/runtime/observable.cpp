@@ -367,7 +367,7 @@ void PlaceReached(Reaction& reaction, RunQueue::BackInserter& woken) {
 Observable::ObserverRecord::ObserverRecord() = default;
 Observable::ObserverRecord::~ObserverRecord() = default;
 
-Observable::Observers::Observers() : word_{} {
+Observable::Observers::Observers() {
   std::construct_at(std::bit_cast<ReachedAloneList*>(&word_));
 }
 
@@ -684,7 +684,7 @@ void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
                              std::visit(placed_alone, *queued);
   // Nothing walks what is reached alone while a wait enrols, since walking it
   // runs nothing that could enrol one, so it may move into a record here.
-  const auto enrolled_in = [&]() -> IntrusiveHList<WaitMembership>& {
+  const auto enrolled_in = [&] -> IntrusiveHList<WaitMembership>& {
     if (reached_alone && of_any_change) {
       return observers_.ReachedAlone();
     }

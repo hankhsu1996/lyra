@@ -85,7 +85,7 @@ class RecordingWriter final : public DumpWriter {
     while (!handed_->opened.load()) {
       std::this_thread::sleep_for(std::chrono::milliseconds{1});
     }
-    Record(Spelled(checkpoint));
+    Record(std::string(Spelled(checkpoint)));
   }
   void EndCheckpoint() override {
   }
@@ -111,7 +111,7 @@ class RecordingWriter final : public DumpWriter {
   }
 
  private:
-  static auto Spelled(DumpCheckpoint checkpoint) -> std::string {
+  static auto Spelled(DumpCheckpoint checkpoint) -> std::string_view {
     switch (checkpoint) {
       case DumpCheckpoint::kDumpvars:
         return "dumpvars";

@@ -321,8 +321,8 @@ class Coroutine {
     // The task stays its caller's to own until the end of the full-expression
     // enabling it, so this only reads which frame it is.
     template <class U>
-    auto await_transform(const Coroutine<U>& task) ->
-        typename Coroutine<U>::EnableAwaiter {
+    auto await_transform(const Coroutine<U>& task)
+        -> Coroutine<U>::EnableAwaiter {
       return typename Coroutine<U>::EnableAwaiter{task.Handle(), activation};
     }
 

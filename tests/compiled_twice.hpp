@@ -266,7 +266,7 @@ auto RunOverCorpus(
     testing::RegisterTest(
         group.c_str(), name.c_str(), nullptr, nullptr, __FILE__, __LINE__,
         // gtest takes ownership of the test a factory hands it.
-        [&test_case, make]() -> testing::Test* {
+        [&test_case, make] -> testing::Test* {
           return make(test_case).release();
         });
   }

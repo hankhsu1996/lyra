@@ -114,7 +114,7 @@ auto ClockingLandingName(std::string_view block, std::string_view clockvar)
 // it: the block's event (LRM 14.10), and the variable inside the block an
 // output drives its signal from (LRM 14.16), named after the net output's
 // clockvar or after the variable the outputs onto it share.
-auto ClockingBlockEventName() -> std::string;
+auto ClockingBlockEventName() -> std::string_view;
 auto ClockingDrivingVariableName(std::string_view named_after) -> std::string;
 
 // Whether `method` is a built-in method, which the front end supplies for a

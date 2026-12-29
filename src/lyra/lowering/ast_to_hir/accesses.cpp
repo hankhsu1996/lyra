@@ -165,7 +165,7 @@ auto CellsOfWaitedExpression(
     -> diag::Result<std::vector<hir::StaticPrefix>> {
   // A read is analyzed in the symbol whose code holds it: the procedure, or
   // outside any the scope itself.
-  const slang::ast::Symbol& holder = [&]() -> const slang::ast::Symbol& {
+  const slang::ast::Symbol& holder = [&] -> const slang::ast::Symbol& {
     if constexpr (std::same_as<Lowerer, ProcessLowerer>) {
       return lowerer.ContainingSymbol();
     } else {
