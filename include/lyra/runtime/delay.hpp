@@ -34,12 +34,14 @@ auto DelayTicks(
 // The same for a delay written as a real expression, which unlike an integral
 // one can name a fraction of a time unit finer than the precision records. LRM
 // 3.14.1 rounds it to the precision, halves away from zero, so an element whose
-// unit is 1ns and whose precision is 100ps waits 2.8ns when asked for 2.75.
+// unit is 1ns and whose precision is 100ps waits 2.8ns when asked for 2.75. The
+// steps are counted in the language's own reals, so a delay waits as many of
+// them as the design would count for itself, whatever machine runs it.
 //
 // LRM 9.4.1 answers a negative delay by reading its bits as an unsigned
 // integer, and a real has no bits to read that way. What the rule achieves is a
-// wait no simulation reaches, so any amount below zero -- and any value with no
-// finite magnitude at all -- gets that wait directly.
+// wait no simulation reaches, so any amount that rounds below zero -- and any
+// value with no finite magnitude at all -- gets that wait directly.
 auto DelayTicksReal(
     const value::Real& duration, std::int64_t unit_power,
     std::int64_t precision_power) -> SimDuration;
