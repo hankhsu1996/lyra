@@ -25,6 +25,7 @@
 #include "lyra/value/integral_format.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/real.hpp"
+#include "lyra/value/strength_range.hpp"
 #include "lyra/value/string.hpp"
 
 namespace lyra::value {
@@ -314,13 +315,13 @@ auto StrengthFormOf(int first, int second) -> std::optional<StrengthForm> {
   if (is_level(first) && is_level(second)) {
     return StrengthForm::kRangeOfLevels;
   }
-  constexpr std::array<std::string_view, 7> kDriveOrCharge = {
-      "Su", "St", "Pu", "La", "We", "Me", "Sm"};
   const std::array<char, 2> written = {
       static_cast<char>(first), static_cast<char>(second)};
   const std::string_view mnemonic(written.data(), written.size());
-  if (mnemonic == "Hi") return StrengthForm::kHighImpedance;
-  if (std::ranges::find(kDriveOrCharge, mnemonic) != kDriveOrCharge.end()) {
+  if (mnemonic == kStrengthMnemonics.front()) {
+    return StrengthForm::kHighImpedance;
+  }
+  if (std::ranges::contains(kStrengthMnemonics, mnemonic)) {
     return StrengthForm::kDriveOrCharge;
   }
   return std::nullopt;

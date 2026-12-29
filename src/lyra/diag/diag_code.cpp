@@ -36,7 +36,6 @@ constexpr std::array kEntries{
     Unsupported(DiagCode::kUnsupportedSubroutineArgument),
     Unsupported(DiagCode::kUnsupportedClassFeature),
     Unsupported(DiagCode::kUnsupportedConversionForm),
-    Unsupported(DiagCode::kUnsupportedAssignmentPatternText),
 
     Error(DiagCode::kErrorTopLevelPortMustBeConnected),
     Error(DiagCode::kErrorInvalidFrontendSemantics),

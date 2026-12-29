@@ -1025,6 +1025,8 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_integral_print_item_make", &lyra_rt_integral_print_item_make);
   add("lyra_rt_string_print_item_make", &lyra_rt_string_print_item_make);
   add("lyra_rt_bitvec_print_item_make", &lyra_rt_bitvec_print_item_make);
+  add("lyra_rt_wildcard_index_print_item_make",
+      &lyra_rt_wildcard_index_print_item_make);
   add("lyra_rt_unmanagedref_print_item_make",
       &lyra_rt_unmanagedref_print_item_make);
   add("lyra_rt_managedref_print_item_make",
@@ -1034,6 +1036,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_integral_format_arg_make", &lyra_rt_integral_format_arg_make);
   add("lyra_rt_string_format_arg_make", &lyra_rt_string_format_arg_make);
   add("lyra_rt_patterned_format_arg_make", &lyra_rt_patterned_format_arg_make);
+  add("lyra_rt_net_format_arg_make", &lyra_rt_net_format_arg_make);
   add("lyra_rt_rendered_format_arg_make", &lyra_rt_rendered_format_arg_make);
   add("lyra_rt_characters_format_arg_make",
       &lyra_rt_characters_format_arg_make);
@@ -1474,6 +1477,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_attach_three_state_driver", &lyra_rt_attach_three_state_driver);
   add("lyra_rt_net_join", &lyra_rt_net_join);
   add("lyra_rt_net_join_whole", &lyra_rt_net_join_whole);
+  add("lyra_rt_net_strength_text", &lyra_rt_net_strength_text);
   add("lyra_rt_laidout_whole_net_driver_set",
       &lyra_rt_laidout_whole_net_driver_set);
   add("lyra_rt_laidout_unresolved_net_attach_driver",

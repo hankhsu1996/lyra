@@ -11,9 +11,15 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/class_ref.hpp"
+#include "lyra/hir/expr.hpp"
 #include "lyra/hir/integral_constant.hpp"
+#include "lyra/hir/interface_member_access.hpp"
 #include "lyra/hir/primary.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
+#include "lyra/hir/published_member.hpp"
+#include "lyra/hir/published_modport.hpp"
+#include "lyra/hir/published_scope.hpp"
+#include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/subroutine.hpp"
 #include "lyra/hir/value_ref.hpp"
@@ -220,6 +226,35 @@ auto CallLocalOf(
 }
 
 }  // namespace
+
+auto PublishedStorageOf(const ExprLowerer& lowerer, const hir::Expr& expr)
+    -> std::optional<hir::PublishedStorage> {
+  const auto signature_of =
+      [&](hir::ScopeClassId scope) -> const hir::ScopeClassSignature& {
+    return lowerer.Owner().Hir().scope_classes.Signature(scope);
+  };
+  if (const auto view = ViewNameUseOf(lowerer, expr)) {
+    const hir::ScopeClassSignature& scope = signature_of(view->scope_class);
+    const auto* place =
+        std::get_if<hir::ViewDefinedPlace>(&scope.ViewName(view->name));
+    if (place == nullptr || !scope.IsOnePlace(*place)) return std::nullopt;
+    return scope.members.Get(place->parts.front().member).storage;
+  }
+  if (const auto* primary = std::get_if<hir::PrimaryExpr>(&expr.data)) {
+    const auto* routed = std::get_if<hir::RoutedValueRef>(&primary->data);
+    if (routed == nullptr) return std::nullopt;
+    return hir::CellOf(lowerer.EnclosingScopeLowerer()
+                           .HirScope()
+                           .routes.values.Get(routed->id)
+                           .leaf)
+        .storage;
+  }
+  const auto* access = std::get_if<hir::InterfaceMemberAccessExpr>(&expr.data);
+  if (access == nullptr) return std::nullopt;
+  const auto* member = std::get_if<hir::PublishedMemberId>(&access->component);
+  if (member == nullptr) return std::nullopt;
+  return signature_of(access->scope_class).members.Get(*member).storage;
+}
 
 auto LowerRoutedValueRefExpr(
     const StructuralScopeLowerer& lowerer, const WalkFrame& frame,

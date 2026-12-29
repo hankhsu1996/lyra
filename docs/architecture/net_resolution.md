@@ -186,11 +186,12 @@ topology assembled as the design is built, never a list the net's unit gathers.
    the value. Every contribution keeps the strengths of what it gives (invariant 7), so the strength
    at a position is resolved from them by whatever reads it, and a net no reader asks it of pays
    nothing for it. The readers are `%v`, which writes it (LRM 21.2.1.4), and a switch, which passes
-   the strength at its input on to its output (LRM 28.13, 28.14); neither is implemented yet, and a
-   switch is outside this document's subject. A gate is not one. Its output is a function of its
-   inputs' logic values alone (LRM Tables 28-3 to 28-5), so it drives a net as a continuous
-   assignment does, at its own strength. Nor is a bidirectional connection, which pools the
-   contributions rather than the results and is therefore non-strength-reducing (LRM 23.3.3).
+   the strength at its input on to its output (LRM 28.13, 28.14); a switch is outside this
+   document's subject. A gate is not one. Its output is a function of its inputs' logic values alone
+   (LRM Tables 28-3 to 28-5), so it drives a net as a continuous assignment does, at its own
+   strength. Nor is a bidirectional connection, which pools the contributions rather than the
+   results and is therefore non-strength-reducing (LRM 23.3.3). Where a procedural continuous
+   assignment shows its value, no contribution decides the position, and it reads as strong.
 9. One resolution has one net type. Where the nets a join covers state different types, the standard
    names the dominating type of each pair (LRM Table 23-1), and the resolution takes it. That
    relation is not transitive -- `tri0` dominates `trireg`, while `trireg` and `wand` tie and so do

@@ -4,12 +4,15 @@
 // string, time, real -- and every form of reference to a named value, which
 // `PrimaryExpr` is the sum over and which is dispatched here as one family.
 
+#include <optional>
 #include <string_view>
 
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/expr.hpp"
 #include "lyra/hir/integral_constant.hpp"
 #include "lyra/hir/primary.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
+#include "lyra/hir/published_member.hpp"
 #include "lyra/hir/subroutine.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
@@ -27,6 +30,14 @@ namespace lyra::lowering::hir_to_mir {
 auto LowerHirPrimaryExpr(
     ExprLowerer& lowerer, WalkFrame frame, const hir::Primary& p,
     mir::TypeId result_type) -> diag::Result<mir::Expr>;
+
+// Which storage the member of the design hierarchy `expr` names was declared
+// as: one named by a route, through a virtual interface (LRM 25.9), or by the
+// name a modport gives one place (LRM 25.5.4), whose member it lies in. Nothing
+// where `expr` names no such member.
+[[nodiscard]] auto PublishedStorageOf(
+    const ExprLowerer& lowerer, const hir::Expr& expr)
+    -> std::optional<hir::PublishedStorage>;
 
 // A value reference reaches its endpoint's observable cell as an lvalue; the
 // dispatcher dereferences it to reach the storage the cell stands for. Every

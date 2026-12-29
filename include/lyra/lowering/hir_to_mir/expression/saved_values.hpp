@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <expected>
 #include <span>
 #include <utility>
@@ -17,6 +18,21 @@
 
 namespace lyra::lowering::hir_to_mir {
 
+// Whether `expr` is an argument of a call `frame` lowers after its statement,
+// which that statement evaluates (LRM 16.4). The lowering is handed the node
+// rather than its id, so an operand is recognized by the node's address.
+[[nodiscard]] inline auto IsArgumentEvaluatedEarlier(
+    const ExprLowerer& lowerer, const hir::Expr& expr, const WalkFrame& frame)
+    -> bool {
+  if (frame.arguments_evaluated_earlier == nullptr) {
+    return false;
+  }
+  return std::ranges::any_of(
+      frame.arguments_evaluated_earlier->operands, [&](hir::ExprId operand) {
+        return &lowerer.HirExprs().Get(operand) == &expr;
+      });
+}
+
 // `expr` evaluated where `statement` stands and held there in a local a body
 // made later reaches by capture.
 inline auto EvaluatedAtStatement(
@@ -28,6 +44,14 @@ inline auto EvaluatedAtStatement(
   return DeclareSynthesizedLocal(
       lowerer.Owner(), statement,
       at.AsValue(lowerer.Owner().Unit().types, at.Add(*std::move(value))));
+}
+
+// Where the value `held` keeps lies in the body `frame` lowers, which a body
+// made later reaches by capture.
+inline auto HeldPlace(const WalkFrame& frame, BindingOriginId held)
+    -> mir::Expr {
+  return frame.bindings->MakeBindingPlace(
+      frame.bindings->EnsureCarrier(held), frame.Builder());
 }
 
 // Evaluates each of `saved` once, in order, where `statement` stands, and

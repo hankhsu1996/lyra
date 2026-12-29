@@ -567,12 +567,8 @@ auto ChandleKey(Index index) -> const void* {
   return static_cast<const UnmanagedRef*>(index.bytes)->Address();
 }
 
-// LRM 7.8.1: a wildcard index is a value of the integral type it was written
-// in, read as the unsigned number it names.
 auto WildcardKey(Index index) -> std::vector<std::uint64_t> {
-  const auto& written = *static_cast<const AnyValue*>(index.bytes);
-  return WildcardIndexWords(
-      written.Type().AsIntegral()->Load(written.Bytes()).View());
+  return WildcardIndexWords(*static_cast<const AnyValue*>(index.bytes));
 }
 struct WildcardLess {
   auto operator()(

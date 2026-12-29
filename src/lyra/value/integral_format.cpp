@@ -13,10 +13,13 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/support/strength_level.hpp"
 #include "lyra/value/format.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_words.hpp"
+#include "lyra/value/strength_range.hpp"
 
 namespace lyra::value {
 
@@ -309,6 +312,7 @@ auto AutoWidthFor(FormatKind kind, const ConstIntegralView& value)
     case FormatKind::kTime:
     case FormatKind::kUnformattedTwoState:
     case FormatKind::kUnformattedFourState:
+    case FormatKind::kStrength:
       return -1;
   }
   std::unreachable();
@@ -452,6 +456,18 @@ auto FormatIntegral(const FormatSpec& spec, const ConstIntegralView& value)
     case FormatKind::kTime:
       throw InternalError(
           "FormatIntegral: kTime must route through FormatIntegralTime");
+    // A value no net holds has no strength the standard gives it, and is
+    // written as a strong driver gives it, as VPI reads one (LRM 38.15).
+    // It fills no field.
+    case FormatKind::kStrength: {
+      auto range_of = [&](std::uint64_t position) {
+        return StrengthRangeOf(
+            ScalarAt(value, position), support::kStrongDrive);
+      };
+      return StrengthText(
+          value.width,
+          base::FunctionRef<StrengthRange(std::uint64_t)>(range_of));
+    }
     // Unformatted data fills no field.
     case FormatKind::kUnformattedTwoState:
       return UnformattedBytes(value, StateDomain::kTwoState);

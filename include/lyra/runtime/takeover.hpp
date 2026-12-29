@@ -202,6 +202,17 @@ class Takeovers {
         takeovers_, [](const Takeover& t) { return t.value.has_value(); });
   }
 
+  // Whether any takeover shows at `position`.
+  [[nodiscard]] auto ShowsAt(std::uint64_t position) const -> bool {
+    return std::ranges::any_of(takeovers_, [&](const Takeover& t) {
+      return t.value.has_value() &&
+             std::ranges::any_of(
+                 t.held.Runs(), [&](const value::BitPositions& run) {
+                   return position >= run.lsb && position - run.lsb < run.width;
+                 });
+    });
+  }
+
   // Makes every position of `written` a takeover shows at show what it holds
   // there, the higher level over the lower. It is rewritten where it lies,
   // since a value may be larger than a frame keeps.

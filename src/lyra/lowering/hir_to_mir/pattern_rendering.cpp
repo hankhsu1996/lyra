@@ -271,11 +271,6 @@ auto Renderer::Render(
           mir::MakeCallExpr(
               mir::Direct{.target = AssignmentPatternTextOf(Owner(), type)},
               {value}, StringType()));
-    case PatternReading::kNothingCanAnswer:
-      throw InternalError(
-          "Renderer::Render: a type nothing can answer for is reached from a "
-          "text a containing type states, which a containing type holding one "
-          "does not state");
   }
   throw InternalError("Renderer::Render: unknown pattern reading");
 }
@@ -688,29 +683,15 @@ auto BuildAssignmentPatternText(
 
 auto PatternReadingOf(const hir::CompilationUnit& hir, hir::TypeId type)
     -> PatternReading {
-  // A type states a text by naming what its value holds, so it states one only
-  // where everything it names states one too.
-  const auto through = [&](hir::TypeId component) {
-    return PatternReadingOf(hir, component) != PatternReading::kNothingCanAnswer
-               ? PatternReading::kTheTypeNamesItsMembers
-               : PatternReading::kNothingCanAnswer;
-  };
-  const auto all_of = [&](const auto& fields) {
-    for (const auto& field : fields) {
-      // LRM 7.3.2 allows a tagged union member declared `void`, which is all
-      // information in the tag: the name is the whole of what there is to
-      // print, so the member asks nothing of a type that has no text.
-      if (hir.types.Get(field.type).template Is<hir::VoidType>()) continue;
-      if (through(field.type) == PatternReading::kNothingCanAnswer) {
-        return PatternReading::kNothingCanAnswer;
-      }
-    }
+  const auto names_its_members = [](const auto&) {
     return PatternReading::kTheTypeNamesItsMembers;
   };
-  // What the clause converts is a value. A declaration that stands for an
-  // instance or a scope is not one, so nothing it is held in has a text either.
-  const auto not_a_value = [](const auto&) {
-    return PatternReading::kNothingCanAnswer;
+  // What the clause converts is a value of the design, which nothing of one of
+  // these types is: an instance, a scope, what a mailbox holds a message as.
+  const auto not_a_value = [](const auto&) -> PatternReading {
+    throw InternalError(
+        "PatternReadingOf: a print is asked for the text of what is no value "
+        "of the design");
   };
   const auto value_answers = [](const auto&) {
     return PatternReading::kTheValueAnswers;
@@ -721,25 +702,20 @@ auto PatternReadingOf(const hir::CompilationUnit& hir, hir::TypeId type)
             return PatternReading::kTheTypeNamesTheValue;
           },
           [&](const hir::UnpackedStructType& t) {
-            return all_of(hir.DefinitionOf(t).fields);
+            return names_its_members(t);
           },
-          [&](const hir::UnpackedUnionType& t) {
-            return all_of(hir.DefinitionOf(t).fields);
-          },
-          [&](const hir::PackedStructType& t) { return all_of(t.fields); },
-          [&](const hir::PackedUnionType& t) { return all_of(t.fields); },
-          [&](const hir::UnpackedArrayType& t) {
-            return through(t.element_type);
-          },
-          [&](const hir::DynamicArrayType& t) {
-            return through(t.element_type);
-          },
-          [&](const hir::QueueType& t) { return through(t.element_type); },
+          [&](const hir::UnpackedUnionType& t) { return names_its_members(t); },
+          [&](const hir::PackedStructType& t) { return names_its_members(t); },
+          [&](const hir::PackedUnionType& t) { return names_its_members(t); },
+          [&](const hir::UnpackedArrayType& t) { return names_its_members(t); },
+          [&](const hir::DynamicArrayType& t) { return names_its_members(t); },
+          [&](const hir::QueueType& t) { return names_its_members(t); },
           [&](const hir::AssociativeArrayType& t) {
-            return through(t.key_type) == PatternReading::kNothingCanAnswer
-                       ? PatternReading::kNothingCanAnswer
-                       : through(t.element_type);
+            return names_its_members(t);
           },
+          // An entry's index is kept as it was written, and reads as the number
+          // it names the entry by (LRM 7.8.1).
+          [&](const hir::WildcardIndexType& t) { return value_answers(t); },
           [&](const hir::ScalarBitType& t) { return value_answers(t); },
           [&](const hir::PackedArrayType& t) { return value_answers(t); },
           [&](const hir::StringType& t) { return value_answers(t); },
@@ -755,9 +731,6 @@ auto PatternReadingOf(const hir::CompilationUnit& hir, hir::TypeId type)
           [&](const hir::CovergroupHandleType& t) { return value_answers(t); },
           [&](const hir::NullType& t) { return value_answers(t); },
           [&](const hir::VirtualInterfaceType& t) { return value_answers(t); },
-          // An index of no declared type is a place a key of any integral width
-          // is stored under, never a type a value has (LRM 7.8.1).
-          [&](const hir::WildcardIndexType& t) { return not_a_value(t); },
           // A weak handle lies only inside the class that holds it, which no
           // pattern names (LRM 8.30).
           [&](const hir::WeakHandleType& t) { return not_a_value(t); },

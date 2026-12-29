@@ -39,6 +39,11 @@ namespace lyra::value {
 
 class AnyValue;
 
+// The words the index `written` names an entry by, `written` being a value of
+// the integral type it was written in.
+[[nodiscard]] auto WildcardIndexWords(const AnyValue& written)
+    -> std::vector<std::uint64_t>;
+
 // Whether the index `written`, a value of the integral type it was written in,
 // holds an x or a z, which names no entry (LRM 7.8.1, 7.8.6).
 [[nodiscard]] auto WildcardIndexHasUnknown(const AnyValue& written) -> bool;

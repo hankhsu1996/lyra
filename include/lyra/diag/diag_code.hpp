@@ -27,7 +27,6 @@ enum class DiagCode : std::uint32_t {
   kUnsupportedSubroutineArgument,
   kUnsupportedClassFeature,
   kUnsupportedConversionForm,
-  kUnsupportedAssignmentPatternText,
 
   kErrorTopLevelPortMustBeConnected,
   // The front end accepted the text, a diagnostic it gives having been

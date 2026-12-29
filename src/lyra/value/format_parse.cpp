@@ -77,6 +77,9 @@ auto SpecCharToKind(char c) -> std::optional<SpecKind> {
     case 'z':
     case 'Z':
       return ValueSpec(FormatKind::kUnformattedFourState);
+    case 'v':
+    case 'V':
+      return ValueSpec(FormatKind::kStrength);
     default:
       return std::nullopt;
   }
@@ -102,6 +105,7 @@ auto IsRealConversion(FormatKind kind) -> bool {
     case FormatKind::kTime:
     case FormatKind::kUnformattedTwoState:
     case FormatKind::kUnformattedFourState:
+    case FormatKind::kStrength:
       return false;
   }
   return false;
@@ -109,8 +113,8 @@ auto IsRealConversion(FormatKind kind) -> bool {
 
 // Whether a conversion fills a field, which a width sizes and a `-` justifies:
 // the radix, real, string and time conversions of a value. A character, an
-// assignment pattern, binary data and the two names `%m` and `%l` print their
-// text as it is, though an assignment pattern takes a leading zero.
+// assignment pattern, binary data, a strength and the two names `%m` and `%l`
+// print their text as it is, though an assignment pattern takes a leading zero.
 auto TakesAWidth(const SpecKind& spec) -> bool {
   if (spec.role != FormatDirective::Role::kValue) return false;
   switch (spec.kind) {
@@ -128,6 +132,7 @@ auto TakesAWidth(const SpecKind& spec) -> bool {
     case FormatKind::kAssignmentPattern:
     case FormatKind::kUnformattedTwoState:
     case FormatKind::kUnformattedFourState:
+    case FormatKind::kStrength:
       return false;
   }
   return false;
@@ -171,13 +176,10 @@ auto ParseFormatString(std::string_view text) -> FormatParseResult {
     }
   };
 
-  auto fail = [&](FormatParseError error, std::size_t offset,
-                  char spec = '\0') -> FormatParseResult {
+  auto fail = [&](FormatParseError error,
+                  std::size_t offset) -> FormatParseResult {
     return FormatParseResult{
-        .directives = {},
-        .error = error,
-        .error_offset = offset,
-        .spec_char = spec};
+        .directives = {}, .error = error, .error_offset = offset};
   };
 
   while (pos < text.size()) {
@@ -239,15 +241,9 @@ auto ParseFormatString(std::string_view text) -> FormatParseResult {
         break;
       }
 
-      const char spec_char = text[pos];
-      auto spec_or = SpecCharToKind(spec_char);
+      auto spec_or = SpecCharToKind(text[pos]);
       if (!spec_or.has_value()) {
-        // LRM 21.2.1.1 Table 21-1 defines `%v`, which is not yet carried out.
-        const bool defined = std::string_view{"vV"}.contains(spec_char);
-        return fail(
-            defined ? FormatParseError::kUnsupportedSpecifier
-                    : FormatParseError::kUnknownSpecifier,
-            directive_start, spec_char);
+        return fail(FormatParseError::kUnknownSpecifier, directive_start);
       }
       ++pos;
 
@@ -259,9 +255,7 @@ auto ParseFormatString(std::string_view text) -> FormatParseResult {
            (minus_written || mods.width >= 0 ||
             (zero_written &&
              spec_or->kind != FormatKind::kAssignmentPattern)))) {
-        return fail(
-            FormatParseError::kModifierNotPermitted, directive_start,
-            spec_char);
+        return fail(FormatParseError::kModifierNotPermitted, directive_start);
       } else if (zero_written && mods.width < 0) {
         // A lone zero is the whole field width.
         mods.width = 0;

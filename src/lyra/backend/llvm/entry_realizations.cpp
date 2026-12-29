@@ -507,11 +507,13 @@ constexpr std::array kForWhatFormatsItself{RealizedFor{
     .domains = kScalarsBesideIntegral |
                DomainSet{Domain::kString, Domain::kManagedRef}}};
 // A print item is built over the stream of an unpacked array of bytes besides
-// (LRM 21.2.1.7).
+// (LRM 21.2.1.7), and over an index of a wildcard-indexed array, which its
+// array's pattern writes (LRM 21.2.1.6).
 constexpr std::array kForWhatAPrintItemFormats{RealizedFor{
     .domains =
-        kScalarsBesideIntegral |
-        DomainSet{Domain::kString, Domain::kManagedRef, Domain::kBitVec}}};
+        kScalarsBesideIntegral | DomainSet{
+                                     Domain::kString, Domain::kManagedRef,
+                                     Domain::kBitVec, Domain::kWildcardIndex}}};
 // The constructor a declaration names, realized for the domains of the
 // declarations naming it: a value built from the host text it holds.
 constexpr std::array kForWhatTextBuilds{RealizedFor{
@@ -1128,6 +1130,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kAttachThreeStateDriver:
     case support::BuiltinFn::kNetJoin:
     case support::BuiltinFn::kNetJoinWhole:
+    case support::BuiltinFn::kNetStrengthText:
       return NamedAlone{};
     case support::BuiltinFn::kUnresolvedNetAttachDriver:
       return NamedByStorageDomain{.realized = kForUnresolvedNets};
@@ -1311,6 +1314,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kFormatRuntimeAsString:
     case support::BuiltinFn::kRenderedFormatArgMake:
     case support::BuiltinFn::kPatternedFormatArgMake:
+    case support::BuiltinFn::kNetFormatArgMake:
     case support::BuiltinFn::kCharactersFormatArgMake:
     case support::BuiltinFn::kRecordFormatArgMake:
     case support::BuiltinFn::kTextPrintItemMake:

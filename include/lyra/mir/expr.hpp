@@ -1249,6 +1249,23 @@ struct NetJoinSide {
       .type = void_type};
 }
 
+// `net.StrengthText(first, count, reached_first, reached_count)` -- the text
+// the strength conversion writes `count` positions of `net` from `first` as
+// (LRM 21.2.1.4), of which the net has those of the run reached.
+[[nodiscard]] inline auto MakeNetStrengthTextCallExpr(
+    ExprId net, ExprId first, ExprId count, ExprId reached_first,
+    ExprId reached_count, TypeId string_type) -> Expr {
+  return Expr{
+      .data =
+          CallExpr{
+              .callee =
+                  Direct{
+                      .target = support::BuiltinFn::kNetStrengthText,
+                      .receiver = net},
+              .arguments = {first, count, reached_first, reached_count}},
+      .type = string_type};
+}
+
 // `cell.BeginTakeover(level, first, count)` -- puts the `count` positions from
 // `first` of what a cell holds, as its type numbers them, under a procedural
 // continuous assignment, superseding whatever held them at that level, and
