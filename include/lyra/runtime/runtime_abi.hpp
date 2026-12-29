@@ -2313,6 +2313,11 @@ void lyra_rt_net_join(
     std::int64_t here_reached_count, std::int64_t there_reached_first,
     std::int64_t there_reached_count, const void* location);
 void lyra_rt_net_join_whole(void* net, void* other, const void* location);
+// The text the strength conversion writes `count` positions of a net from
+// `first` as (LRM 21.2.1.4), of which the net has those of the run reached.
+auto lyra_rt_net_strength_text(
+    const void* net, std::int64_t first, std::int64_t count,
+    std::int64_t reached_first, std::int64_t reached_count, void* out) -> void*;
 auto lyra_rt_attach_part_driver(
     void* net, std::int64_t strength0, std::int64_t strength1,
     std::int64_t first, std::int64_t reached_first, std::int64_t reached_count,
@@ -2767,6 +2772,9 @@ auto lyra_rt_string_print_item_make(
 // 21.2.1.7).
 auto lyra_rt_bitvec_print_item_make(
     const void* value, const void* spec, void* out) -> void*;
+// An index of a wildcard-indexed associative array (LRM 7.8.1).
+auto lyra_rt_wildcard_index_print_item_make(
+    const void* value, const void* spec, void* out) -> void*;
 auto lyra_rt_unmanagedref_print_item_make(
     const void* value, const void* spec, void* out) -> void*;
 auto lyra_rt_managedref_print_item_make(
@@ -2801,6 +2809,10 @@ auto lyra_rt_string_format_arg_make(const void* value, void* out) -> void*;
 auto lyra_rt_patterned_format_arg_make(
     const void* value, std::int64_t value_width, bool value_is_signed,
     bool value_is_four_state, const void* pattern, void* out) -> void*;
+// The operand `arg`, part of a net, carrying besides the text the strength
+// conversion writes for it (LRM 21.2.1.4).
+auto lyra_rt_net_format_arg_make(
+    const void* arg, const void* strength, void* out) -> void*;
 // An operand that reads only as that text, there being no other conversion the
 // language defines for what it stands for.
 auto lyra_rt_rendered_format_arg_make(const void* pattern, void* out) -> void*;

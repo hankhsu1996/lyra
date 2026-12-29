@@ -29,6 +29,8 @@
 #include "lyra/support/strength_level.hpp"
 #include "lyra/support/takeover_level.hpp"
 #include "lyra/value/integral_words.hpp"
+#include "lyra/value/strength_range.hpp"
+#include "lyra/value/string.hpp"
 
 namespace lyra::runtime {
 
@@ -237,7 +239,7 @@ auto ConnectableNet::AttachDriverOfPositions(
     base::SourceLocation at) -> AttachedPositionsDriver {
   const base::SourceLocationScope bound(at);
   driven_from_program_ |= CurrentRuntime().ResolvingProgramScope();
-  const PositionRun driven = DrivenRun(reached_first, reached_count);
+  const PositionRun driven = ReachedRun(reached_first, reached_count);
   const support::DriveStrength strength = DriveStrengthOf(strength0, strength1);
   if (KeepsNoName(driven, strength)) {
     lone_ = strength;
@@ -272,7 +274,7 @@ auto ConnectableNet::AttachThreeStateDriverOfPositions(
     base::SourceLocation at) -> AttachedPositionsDriver {
   const base::SourceLocationScope bound(at);
   driven_from_program_ |= CurrentRuntime().ResolvingProgramScope();
-  const PositionRun driven = DrivenRun(reached_first, reached_count);
+  const PositionRun driven = ReachedRun(reached_first, reached_count);
   return Issued(
       Name().Attach(
           NetContribution{
@@ -296,11 +298,11 @@ auto ConnectableNet::KeepsNoName(
          LevelBit(strength.strength1) != 0U;
 }
 
-auto ConnectableNet::DrivenRun(
+auto ConnectableNet::ReachedRun(
     std::int64_t reached_first, std::int64_t reached_count) const
     -> PositionRun {
-  // The run reached lies within the part the driver gives, so only the net's
-  // own positions bound it further.
+  // The run reached lies within the part named, so only the net's own positions
+  // bound it further.
   return Within(
       {.first = reached_first, .count = reached_count},
       {.first = 0, .count = count_});
@@ -381,6 +383,41 @@ void ConnectableNet::JoinWhole(ConnectableNet* other, base::SourceLocation at) {
     return;
   }
   Name().Join(other->Name(), 0, 0, count_, true);
+}
+
+auto ConnectableNet::StrengthWithoutName() const
+    -> std::optional<support::DriveStrength> {
+  if (joined_ == nullptr) {
+    return lone_;
+  }
+  return joined_->driven != nullptr ? joined_->driven->lone_ : std::nullopt;
+}
+
+auto ConnectableNet::StrengthText(
+    std::int64_t first, std::int64_t count, std::int64_t reached_first,
+    std::int64_t reached_count) const -> value::String {
+  const PositionRun reached = ReachedRun(reached_first, reached_count);
+  const NetPositions shown = driven_->ShownPositions();
+  auto range_of = [&](std::uint64_t offset) {
+    const std::int64_t position = first + static_cast<std::int64_t>(offset);
+    if (position < reached.first || position >= reached.first + reached.count) {
+      return value::StrengthRangeOf(
+          value::FourStateBit::kUnknown, support::kStrongDrive);
+    }
+    const auto at = static_cast<std::uint32_t>(position);
+    const value::FourStateBit bit = value::ScalarAt(shown.View(), at);
+    if (name_ != nullptr) {
+      return name_->StrengthAt(at, bit);
+    }
+    const std::optional<support::DriveStrength> strength =
+        StrengthWithoutName();
+    return strength.has_value() ? value::StrengthRangeOf(bit, *strength)
+                                : value::StrengthRange{};
+  };
+  return value::String::FromLiteralText(
+      value::StrengthText(
+          static_cast<std::uint64_t>(count),
+          base::FunctionRef<value::StrengthRange(std::uint64_t)>(range_of)));
 }
 
 ConnectableNet::~ConnectableNet() = default;
@@ -561,6 +598,12 @@ auto NetName::FirstOf(std::uint32_t index) const -> std::uint32_t {
     throw InternalError("NetName: a driver names no attached contribution");
   }
   return contributions_[index].first;
+}
+
+auto NetName::StrengthAt(std::uint32_t position, value::FourStateBit shown)
+    const -> value::StrengthRange {
+  const NetReach& reach = reaches_[ReachHolding(position)];
+  return reach.physical->StrengthAt(position - reach.net_offset, shown);
 }
 
 auto NetName::ContributionCount() const -> std::size_t {
@@ -816,17 +859,50 @@ PhysicalNet::PhysicalNet(
       charge_(std::move(charge)) {
 }
 
-auto PhysicalNet::OwnPositions() const -> NetPositions {
+auto PhysicalNet::OwnPositions(value::BitPositions run) const -> NetPositions {
+  const auto from = static_cast<std::uint32_t>(run.lsb);
+  const auto count = static_cast<std::uint32_t>(run.width);
   return std::visit(
       Overloaded{
-          [&](const NoCharge&) { return NetPositions(count_, own_fill_); },
+          [&](const NoCharge&) { return NetPositions(count, own_fill_); },
           [&](const RetainedCharge& retained) {
             if (retained.last_driven.has_value()) {
-              return *retained.last_driven;
+              return retained.last_driven->Part(from, count);
             }
-            return NetPositions(count_, own_fill_);
+            return NetPositions(count, own_fill_);
           }},
       charge_);
+}
+
+auto PhysicalNet::StrengthAt(std::uint32_t position, value::FourStateBit shown)
+    const -> value::StrengthRange {
+  if (takeovers_ != nullptr && takeovers_->ShowsAt(position)) {
+    return value::StrengthRangeOf(shown, support::kStrongDrive);
+  }
+  // What one contribution decides is what the position shows: a value the run
+  // carries to the net from where another lies is written there alone, and not
+  // into the contribution.
+  if (deciding_.has_value()) {
+    return value::StrengthRangeOf(
+        shown, deciding_->name->contributions_[deciding_->index].strength);
+  }
+  // What an end of the range resolves to is what the highest level giving
+  // anything there gives (LRM 28.12.1).
+  const auto resolved_at = [&](value::StrengthRangeEnd end) {
+    for (std::size_t level = support::kStrengthLevelCount; level-- > 1;) {
+      const auto at = static_cast<support::StrengthLevel>(level);
+      const NetPositions given =
+          FoldLevelOfRangeEnd(at, end, {.lsb = position, .width = 1});
+      const value::FourStateBit bit = value::ScalarAt(given.View(), 0);
+      if (bit != value::FourStateBit::kHighImpedance) {
+        return value::StrengthRangeOf(bit, support::DriveBothAt(at));
+      }
+    }
+    return value::StrengthRange{};
+  };
+  return value::StrengthRange{
+      .low = resolved_at(value::StrengthRangeEnd::kLow).low,
+      .high = resolved_at(value::StrengthRangeEnd::kHigh).high};
 }
 
 auto PhysicalNet::RetainsCharge() const -> bool {
@@ -902,7 +978,7 @@ auto PhysicalNet::ResolveLevels(OccupiedLevels occupied) const -> NetPositions {
     }
     NetPositions group =
         own_strength_ == at
-            ? OwnPositions()
+            ? OwnPositions({.lsb = 0, .width = Count()})
             : NetPositions(Count(), value::FourStateBit::kHighImpedance);
     for (const NetPlacement& placement : placements_) {
       placement.net->FoldContributions(at, fold_, placement.net_offset, group);
@@ -915,31 +991,41 @@ auto PhysicalNet::ResolveLevels(OccupiedLevels occupied) const -> NetPositions {
 auto PhysicalNet::ResolveStrengthRangeEnd(
     OccupiedLevels occupied, value::StrengthRangeEnd end) const
     -> NetPositions {
-  const value::NetResolution fold = StrengthRangeEndFold(fold_, end);
   NetPositions resolved(Count(), value::FourStateBit::kHighImpedance);
   for (std::size_t level = support::kStrengthLevelCount; level-- > 0;) {
     const auto at = static_cast<support::StrengthLevel>(level);
     if ((occupied & LevelBit(at)) == 0U) {
       continue;
     }
-    NetPositions group =
-        own_strength_ == at
-            ? OwnPositions()
-            : NetPositions(Count(), value::FourStateBit::kHighImpedance);
-    if (own_strength_ == at) {
-      // The group starts as the net type's own contribution, since folding it
-      // into an all-`z` group leaves it as it is; it is taken at this end as
-      // any contribution is, giving both values at its one strength.
-      value::TakeStrengthRangeEnd(
-          group.MutableView(), group.View(), true, true, end);
-    }
-    for (const NetPlacement& placement : placements_) {
-      placement.net->FoldContributionEnds(
-          at, end, fold, placement.net_offset, group);
-    }
+    const NetPositions group =
+        FoldLevelOfRangeEnd(at, end, {.lsb = 0, .width = Count()});
     value::Dominate(resolved.MutableView(), resolved.View(), group.View());
   }
   return resolved;
+}
+
+auto PhysicalNet::FoldLevelOfRangeEnd(
+    support::StrengthLevel level, value::StrengthRangeEnd end,
+    value::BitPositions run) const -> NetPositions {
+  const auto from = static_cast<std::uint32_t>(run.lsb);
+  const value::NetResolution fold = StrengthRangeEndFold(fold_, end);
+  NetPositions group = own_strength_ == level
+                           ? OwnPositions(run)
+                           : NetPositions(
+                                 static_cast<std::uint32_t>(run.width),
+                                 value::FourStateBit::kHighImpedance);
+  if (own_strength_ == level) {
+    // The group starts as the net type's own contribution, since folding it
+    // into an all-`z` group leaves it as it is; it is taken at this end as any
+    // contribution is, giving both values at its one strength.
+    value::TakeStrengthRangeEnd(
+        group.MutableView(), group.View(), true, true, end);
+  }
+  for (const NetPlacement& placement : placements_) {
+    placement.net->FoldContributionEnds(
+        level, end, fold, placement.net_offset + from, group);
+  }
+  return group;
 }
 
 auto PhysicalNet::NamesLaidInto() const -> std::size_t {

@@ -35,12 +35,6 @@ enum class PatternReading : std::uint8_t {
   // but %u and %z, which write an unpacked structure or union's members (LRM
   // 21.2.1.1), reads it otherwise.
   kTheTypeNamesItsMembers,
-  // The clause asks for the entries of a container the standard gives no way to
-  // enumerate. LRM 7.9.4 through 7.9.7 each refuse `first`, `last`, `next` and
-  // `prev` to an associative array with a wildcard index, and LRM 7.8.1 refuses
-  // it a `foreach` -- the index has no width until a value is stored under it,
-  // so there is no variable an entry's index could be read into.
-  kNothingCanAnswer,
 };
 
 [[nodiscard]] auto PatternReadingOf(

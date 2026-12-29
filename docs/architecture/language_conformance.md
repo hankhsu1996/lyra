@@ -3049,6 +3049,34 @@ string of a real (6.16), and ends the run with an error. So does a real under `%
 binary data 21.2.1.1 defines for a packed value, an unpacked structure and an unpacked union alone,
 and which the front end refuses in a format string it can read.
 
+#### What `%v` prints for an operand that is no scalar net
+
+```systemverilog
+wire (weak0, weak1) w = 1'b1;
+wire (weak0, weak1) [1:0] bits = 2'b10;
+logic v = 1'b0;
+$display("%v", w);          // We1
+$display("%v", v);          // a variable has no driver
+$display("%v", bits);       // two scalars
+$display("%v", bits[5]);    // no bit of the net
+force w = 1'b0;
+$display("%v", w);          // the net's drivers did not give this 0
+```
+
+21.2.1.4 gives `%v` "the strength of scalar nets" and says nothing of any other operand. Lyra writes
+a value that no net holds, a variable's or an expression's, as a strong driver would give it. That
+is how VPI reads one: "If the object is a reg or variable, the strength will always be returned as
+strong" (38.15). A z is `HiZ`, since no strength gives one (28.11). A value sampled from a net
+(16.5.1) is a value like these.
+
+An operand of several bits is written bit by bit, the most significant first and a space between
+two, each as the scalar it is. A select that names no bit reads x (11.5.1), and no net gives that x,
+so it is `StX`. A force overrides the net's drivers and 10.6.2 states no strength for it, so a
+forced net is strong until it is released.
+
+A string and a real hold no scalar, and `%v` of one ends the run with an error where the program
+computes the format string. The front end refuses it in a format string it can read.
+
 #### What `%s` prints for a zero byte
 
 ```systemverilog

@@ -4,6 +4,7 @@ module Top;
   wire net;
 
   initial $display("%p %b", by_name, net);
-  initial $display("%p", by_anything);  // refused: the assignment pattern conversion is not yet supported for an operand holding an associative array with a wildcard index type, whose entries the standard gives no way to enumerate
-  initial $display("%v", net);  // refused: the '%v' conversion is not yet supported
+  initial $display("%p %v", by_anything, net);
+  initial $display("%2147483648b", net);  // refused: a field width or a precision above 2147483647 in a format string is not yet supported
+  initial $display("%.2147483648f", 1.0);  // refused: a field width or a precision above 2147483647 in a format string is not yet supported
 endmodule

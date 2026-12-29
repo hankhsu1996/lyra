@@ -1427,6 +1427,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {.name = "net_join", .declaration = Method{"Join"}};
     case BuiltinFn::kNetJoinWhole:
       return {.name = "net_join_whole", .declaration = Method{"JoinWhole"}};
+    case BuiltinFn::kNetStrengthText:
+      return {
+          .name = "net_strength_text",
+          .declaration = Method{"StrengthText"},
+          .takes_the_location = false};
     case BuiltinFn::kBeginTakeover:
       return {
           .name = "begin_takeover",
@@ -1705,6 +1710,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = StaticFactory{"Patterned"},
           .takes_the_location = false,
           .operands = {kNumber}};
+    case BuiltinFn::kNetFormatArgMake:
+      return {
+          .name = "net_format_arg_make",
+          .declaration = StaticFactory{"OfNet"},
+          .takes_the_location = false};
     case BuiltinFn::kCharactersFormatArgMake:
       return {
           .name = "characters_format_arg_make",

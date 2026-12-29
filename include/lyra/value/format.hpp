@@ -15,6 +15,7 @@
 
 namespace lyra::value {
 
+class AnyValue;
 class BitVec;
 class String;
 class UnmanagedRef;
@@ -36,6 +37,7 @@ enum class FormatKind : std::uint8_t {
   kTime,
   kUnformattedTwoState,
   kUnformattedFourState,
+  kStrength,
 };
 
 // One conversion's modifiers. LRM 21.2.1.2 gives a conversion a single modifier
@@ -151,6 +153,11 @@ struct FormatArg {
   // yet whether a `%p` is coming. Null where the type states nothing the value
   // does not.
   const String* pattern = nullptr;
+  // The text LRM 21.2.1.4 writes the operand's strength as, where it is a net,
+  // whose value says nothing of its strength. Composed and borrowed as the text
+  // above is, and beside it, since a net may be of any integral type. Null
+  // where the operand is no net.
+  const String* strength = nullptr;
 
   FormatArg() = default;
   FormatArg(const void* ptr, FormatFn format_fn)
@@ -201,6 +208,10 @@ struct FormatArg {
   template <IntegralValue T>
   [[nodiscard]] static auto Record(
       const T& members, bool every_member_read, const String& pattern)
+      -> FormatArg;
+
+  // `arg`, a net's value, carrying the text of the net's strength besides.
+  [[nodiscard]] static auto OfNet(const FormatArg& arg, const String& strength)
       -> FormatArg;
 };
 
@@ -277,6 +288,12 @@ inline auto FormatArg::Rendered(const String& pattern) -> FormatArg {
   arg.pattern = &pattern;
   return arg;
 }
+inline auto FormatArg::OfNet(const FormatArg& arg, const String& strength)
+    -> FormatArg {
+  FormatArg net = arg;
+  net.strength = &strength;
+  return net;
+}
 template <typename Host>
 FormatArg::FormatArg(const RealValue<Host>& value)
     : FormatArg(MakeFormatArg(value)) {
@@ -319,6 +336,16 @@ template <>
 struct Formatter<BitVec> {
   static void Format(
       const FormatSpec& spec, const BitVec& value, FormatContext& ctx);
+};
+
+// The index of an entry of an associative array declared with a wildcard index
+// type, which an assignment pattern prints ahead of the entry (LRM 21.2.1.6):
+// the unsigned number it names its entry by, whatever type it was written in
+// (LRM 7.8.1). No other conversion reaches one.
+template <>
+struct Formatter<AnyValue> {
+  static void Format(
+      const FormatSpec& spec, const AnyValue& value, FormatContext& ctx);
 };
 
 // LRM 21.2.1.6: a chandle, a class handle, an interface class handle, an event
@@ -381,6 +408,9 @@ struct PrintValueItem {
       : spec(spec), arg(MakeFormatArg(value)) {
   }
   PrintValueItem(const BitVec& value, FormatSpec spec)
+      : spec(spec), arg(MakeFormatArg(value)) {
+  }
+  PrintValueItem(const AnyValue& value, FormatSpec spec)
       : spec(spec), arg(MakeFormatArg(value)) {
   }
   PrintValueItem(const UnmanagedRef& value, FormatSpec spec)

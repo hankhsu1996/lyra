@@ -5657,6 +5657,13 @@ auto lyra_rt_bitvec_print_item_make(
   return Emplace(out, PrintItem(Read<BitVec>(value), Read<FormatSpec>(spec)));
 }
 
+auto lyra_rt_wildcard_index_print_item_make(
+    const void* value, const void* spec, void* out) -> void* {
+  return Emplace(
+      out,
+      PrintItem(Read<lyra::value::AnyValue>(value), Read<FormatSpec>(spec)));
+}
+
 auto lyra_rt_unmanagedref_print_item_make(
     const void* value, const void* spec, void* out) -> void* {
   return Emplace(
@@ -6718,6 +6725,15 @@ void lyra_rt_net_join_whole(void* net, void* other, const void* location) {
       SourceLocationAt(location));
 }
 
+auto lyra_rt_net_strength_text(
+    const void* net, std::int64_t first, std::int64_t count,
+    std::int64_t reached_first, std::int64_t reached_count, void* out)
+    -> void* {
+  return Emplace(
+      out, static_cast<const lyra::runtime::ConnectableNet*>(net)->StrengthText(
+               first, count, reached_first, reached_count));
+}
+
 auto lyra_rt_attach_part_driver(
     void* net, std::int64_t strength0, std::int64_t strength1,
     std::int64_t first, std::int64_t reached_first, std::int64_t reached_count,
@@ -7149,6 +7165,12 @@ auto lyra_rt_patterned_format_arg_make(
                  value_width, value_is_signed, value_is_four_state));
   arg.pattern = &Read<String>(pattern);
   return Emplace(out, arg);
+}
+
+auto lyra_rt_net_format_arg_make(
+    const void* arg, const void* strength, void* out) -> void* {
+  return Emplace(
+      out, FormatArg::OfNet(Read<FormatArg>(arg), Read<String>(strength)));
 }
 
 auto lyra_rt_rendered_format_arg_make(const void* pattern, void* out) -> void* {

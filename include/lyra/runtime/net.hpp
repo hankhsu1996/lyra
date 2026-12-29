@@ -42,6 +42,11 @@
 #include "lyra/value/value_type.hpp"
 #include "lyra/value/wide.hpp"
 
+namespace lyra::value {
+class String;
+struct StrengthRange;
+}  // namespace lyra::value
+
 namespace lyra::runtime {
 
 // A value of an integral type of `count` positions with every one holding
@@ -623,6 +628,12 @@ class NetName {
   // same is bound from.
   [[nodiscard]] auto ShownMember() const -> const ErasedReference&;
 
+  // The strengths the net occupies at `position`, which now shows `shown` (LRM
+  // 28.12.2). Read once settled.
+  [[nodiscard]] auto StrengthAt(
+      std::uint32_t position, value::FourStateBit shown) const
+      -> value::StrengthRange;
+
   // How many contributions this name's drivers make.
   [[nodiscard]] auto ContributionCount() const -> std::size_t;
 
@@ -868,6 +879,14 @@ class PhysicalNet {
   // net's table picks.
   [[nodiscard]] auto Resolve() const -> NetPositions;
 
+  // The strengths `position` of these occupies, which now shows `shown`: those
+  // of what it resolves to, or, where a procedural continuous assignment shows
+  // there, of a strong driver giving what it holds, since LRM 10.6.2 has it
+  // override the drivers and states no strength for it. Read once settled.
+  [[nodiscard]] auto StrengthAt(
+      std::uint32_t position, value::FourStateBit shown) const
+      -> value::StrengthRange;
+
   // How many names showing these positions writes into: every name reaching
   // them, or only the one every name shows, where there is one. Read once
   // settled.
@@ -910,11 +929,12 @@ class PhysicalNet {
   // the first.
   void Settle();
 
-  // What the net type contributes at each of these positions: what it was
+  // What the net type contributes at each position of `run`: what it was
   // declared with, or what the drivers last decided, where it retains that.
   // Taken to the positions only at the net type's own strength, where a
   // resolution folds it.
-  [[nodiscard]] auto OwnPositions() const -> NetPositions;
+  [[nodiscard]] auto OwnPositions(value::BitPositions run) const
+      -> NetPositions;
 
   // Whether the net type's contribution retains what the drivers last decided
   // (LRM 6.6.4).
@@ -951,6 +971,12 @@ class PhysicalNet {
   [[nodiscard]] auto ResolveStrengthRangeEnd(
       OccupiedLevels occupied, value::StrengthRangeEnd end) const
       -> NetPositions;
+
+  // What every contribution gives at `level` at one end of the range it
+  // occupies, folded, at each position of `run`.
+  [[nodiscard]] auto FoldLevelOfRangeEnd(
+      support::StrengthLevel level, value::StrengthRangeEnd end,
+      value::BitPositions run) const -> NetPositions;
 
   std::uint32_t count_;
   // The net type's own contribution: the one strength it is held at and the
@@ -1207,6 +1233,15 @@ class ConnectableNet : public Observable {
   // 10.11), so every name of it shows one value, where it lies.
   void JoinWhole(ConnectableNet* other, base::SourceLocation at);
 
+  // The text `%v` writes `count` positions of the net from `first` as (LRM
+  // 21.2.1.4). Only those within the `reached_count` from `reached_first`, and
+  // in the net, are the net's: a select naming no bit reads an x (LRM 7.4.5,
+  // 11.5.1), which no net gives, so each other position reads as an x of a
+  // variable does.
+  [[nodiscard]] auto StrengthText(
+      std::int64_t first, std::int64_t count, std::int64_t reached_first,
+      std::int64_t reached_count) const -> value::String;
+
  protected:
   explicit ConnectableNet(DrivenNet& driven);
   ~ConnectableNet();
@@ -1231,11 +1266,16 @@ class ConnectableNet : public Observable {
   [[nodiscard]] auto DrivenWithoutName() const -> bool;
 
  private:
-  // The positions a driver drives: the run of the part it gives that it
-  // reaches, within the net.
-  [[nodiscard]] auto DrivenRun(
+  // The positions of the net a part of it reaches, which may name some the net
+  // does not have.
+  [[nodiscard]] auto ReachedRun(
       std::int64_t reached_first, std::int64_t reached_count) const
       -> PositionRun;
+
+  // Where no name has been made: the strengths the one driver of the simulated
+  // net gives at, none where no driver reaches it.
+  [[nodiscard]] auto StrengthWithoutName() const
+      -> std::optional<support::DriveStrength>;
 
   // The handle to the contribution `index`, which drives `driven` of a value
   // landing on the net from `first`.

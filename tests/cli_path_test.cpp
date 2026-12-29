@@ -8664,6 +8664,32 @@ TEST(LyraRun, ASecondDriverOfANetNoNetTypeResolvesIsTheDesignsError) {
   }
 }
 
+// A strength is a scalar's (LRM 21.2.1.4), so a net of an unpacked array has
+// none in a format string the program computes, as in one the front end reads.
+TEST(LyraRun, ANetOfAnUnpackedArrayHasNoStrengthToPrint) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto src = *tmp_or / "array.sv";
+  std::ofstream(src) << "module Test;\n"
+                        "  wire logic [1:0] a [2];\n"
+                        "  string f = \"%v\";\n"
+                        "  initial $display(\"%s\", $sformatf(f, a));\n"
+                        "endmodule\n";
+  const std::vector<std::string> args = {
+      "run", "--backend", backend, "--no-color", "--top", "Test", src.string()};
+  const auto run = RunChildProcess(lyra, args);
+  EXPECT_THAT(run, ExitedWithCode(Ne(0))) << backend << run.stdout_text;
+  EXPECT_NE(
+      run.stderr_text.find(
+          "array.sv:4:26: error: an aggregate is printed only "
+          "by the assignment pattern conversion\n"),
+      std::string::npos)
+      << backend << run.stderr_text;
+}
+
 // The lines of `stderr_text` that report an error, each without its source
 // excerpt.
 auto ErrorLines(std::string_view stderr_text) -> std::vector<std::string_view> {
@@ -8795,34 +8821,34 @@ TEST(LyraRun, ARunReportsEveryRefusalOfEveryUnit) {
                         "  Narrow p2(.p(n2));\n"
                         "endmodule\n"
                         "package Shown;\n"
-                        "  class C;\n"
-                        "    int w[*];\n"
+                        "  class D; int v; endclass\n"
+                        "  class C; D w;\n"
                         "    int n;\n"
                         "    function string m1();\n"
-                        "      return $sformatf(\"%p\", w);\n"
+                        "      return string'({>>{w}});\n"
                         "    endfunction\n"
                         "    function string m2();\n"
-                        "      return $sformatf(\"%p\", w);\n"
+                        "      return string'({>>{w}});\n"
                         "    endfunction\n"
                         "  endclass\n"
                         "endpackage\n"
                         "module Sampled;\n"
                         "  logic clk, x, y;\n"
-                        "  int w[*];\n"
-                        "  initial y = $sformatf(\"%p\", w) == \"\";\n"
+                        "  Shown::D w;\n"
+                        "  initial y = string'({>>{w}}) == \"\";\n"
                         "  if (1) begin : s\n"
                         "    always @(posedge clk) begin\n"
-                        "      y = $past(x, 1, 1, @(posedge ($sformatf(\"%p\", "
-                        "w) == \"\")));\n"
-                        "      x = $past(y, 1, 1, @(posedge ($sformatf(\"%p\", "
-                        "w) == \"\")));\n"
+                        "      y = $past(x, 1, 1, @(posedge (string'({>>{w}}) "
+                        "== \"\")));\n"
+                        "      x = $past(y, 1, 1, @(posedge (string'({>>{w}}) "
+                        "== \"\")));\n"
                         "    end\n"
                         "  end\n"
                         "endmodule\n";
   // A force on an element of a queue, a 'ref' port connected to an element, an
-  // inout port joined to a wider net and the text of an array with a wildcard
-  // index are refused once their unit is lowered past what its source says,
-  // while every other refusal here is met on the way. A block a loop builds
+  // inout port joined to a wider net and streaming the object a handle refers
+  // to are refused once their unit is lowered past what its source says, while
+  // every other refusal here is met on the way. A block a loop builds
   // four times is one text, refused once. The clock a sampled value function
   // keeps its history by is lowered only for that history, which is a process
   // of its own: each is reached where the scope around it refused a body, and

@@ -41,28 +41,30 @@ struct FormatDirective {
   FormatModifiers modifiers;
 };
 
-// The ways a directive can be malformed, or name a conversion (LRM 21.2.1.1)
-// not yet carried out. Reported as a plain value rather than a diagnostic
-// because the same parse runs at simulation time, where the compile-time
-// diagnostic vocabulary does not exist.
+// The ways a directive can be malformed. Reported as a plain value rather than
+// a diagnostic because the same parse runs at simulation time, where the
+// compile-time diagnostic vocabulary does not exist.
 enum class FormatParseError : std::uint8_t {
   kNone,
   kUnknownSpecifier,
-  kUnsupportedSpecifier,
   kWidthOverflow,
   kPrecisionOverflow,
   kModifierNotPermitted,
 };
 
+// What a width or a precision too great for a field to have is told as,
+// whenever the format string is parsed.
+inline constexpr std::string_view kFieldNumberTooGreat =
+    "a field width or a precision above 2147483647 in a format string is not "
+    "yet supported";
+
 // Either the directives or the first malformed one, never both. `error_offset`
 // locates the offending `%` within the format text, so a compile-time caller
-// can resolve it against the format string's source span; `spec_char` carries
-// the conversion character of the directive an error names.
+// can resolve it against the format string's source span.
 struct FormatParseResult {
   std::vector<FormatDirective> directives;
   FormatParseError error = FormatParseError::kNone;
   std::size_t error_offset = 0;
-  char spec_char = '\0';
 };
 
 // Parse an SV format string into directives (LRM 21.2.1.1). The grammar has no

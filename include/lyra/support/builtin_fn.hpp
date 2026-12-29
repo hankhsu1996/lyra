@@ -737,6 +737,10 @@ enum class BuiltinFn : std::uint16_t {
   // shows one value where it lies.
   kNetJoin,
   kNetJoinWhole,
+  // The text the strength conversion writes for part of a net (LRM 21.2.1.4): a
+  // net's method taking the part's first position, how many it has, and the run
+  // of them the net has.
+  kNetStrengthText,
   // Putting a variable or a net, reached through its cell or a reference naming
   // it, under a procedural continuous assignment and taking it back out (LRM
   // 10.6), over the positions a first one and a count name, as the target's
@@ -908,6 +912,10 @@ enum class BuiltinFn : std::uint16_t {
   // other conversion. A factory of its own, so which of the two operations a
   // construction is never depends on how many operands it was handed.
   kPatternedFormatArgMake,
+  // Such an operand, made as its type has it, that is part of a net: the same
+  // operand carrying besides the text the strength conversion writes for it
+  // (LRM 21.2.1.4), which its value does not say.
+  kNetFormatArgMake,
   // An operand of such a format string that is characters, an unpacked array
   // of bytes: its stream, which the string conversion prints (LRM 21.2.1.7),
   // beside the text its type renders it as (LRM 21.2.1.6), the clause defining

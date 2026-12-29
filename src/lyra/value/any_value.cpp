@@ -1,6 +1,8 @@
 #include "lyra/value/any_value.hpp"
 
+#include <cstdint>
 #include <utility>
+#include <vector>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/value/integral.hpp"
@@ -62,14 +64,26 @@ auto AnyValue::IsBitIdentical(const AnyValue& other) const -> bool {
          Type().BitIdentical(Bytes(), other.Bytes());
 }
 
-auto WildcardIndexHasUnknown(const AnyValue& written) -> bool {
+namespace {
+
+auto LoadWildcardIndex(const AnyValue& written) -> LoadedWords {
   const IntegralValueType* integral = written.Type().AsIntegral();
   if (integral == nullptr) {
     throw InternalError(
         "a wildcard index is a value of a type that is not integral (LRM "
         "7.8.1) -- please report this as a bug");
   }
-  return HasUnknown(integral->Load(written.Bytes()).View());
+  return integral->Load(written.Bytes());
+}
+
+}  // namespace
+
+auto WildcardIndexWords(const AnyValue& written) -> std::vector<std::uint64_t> {
+  return WildcardIndexWords(LoadWildcardIndex(written).View());
+}
+
+auto WildcardIndexHasUnknown(const AnyValue& written) -> bool {
+  return HasUnknown(LoadWildcardIndex(written).View());
 }
 
 }  // namespace lyra::value

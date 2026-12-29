@@ -821,6 +821,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
                         kWrites(BuiltinFn::kAttachThreeStateDriver),
                         kWrites(BuiltinFn::kNetJoin),
                         kWrites(BuiltinFn::kNetJoinWhole),
+                        kReads(BuiltinFn::kNetStrengthText),
                     }));
   static constexpr auto kUnresolvedNetAccesses = JoinedAccesses(
       kNetAccesses, std::to_array<LibraryAccess>({
@@ -1367,7 +1368,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     case LibraryDecl::kPrintItem: {
       static constexpr LibraryDeclData kPrintItem = kBuiltBy(
           kPayload(
-              "print item", "print_item", kWordsNeedingNoEnd(72),
+              "print item", "print_item", kWordsNeedingNoEnd(80),
               "lyra::value::PrintItem", LifetimeCategory::kPointer),
           LibraryConstructor{
               .entry = BuiltinFn::kPrintItemMake,
@@ -1387,7 +1388,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     case LibraryDecl::kFormatArg: {
       static constexpr LibraryDeclData kFormatArg = kBuiltBy(
           kPayload(
-              "format argument", "format_arg", kWordsNeedingNoEnd(40),
+              "format argument", "format_arg", kWordsNeedingNoEnd(48),
               "lyra::value::FormatArg", LifetimeCategory::kPointer),
           LibraryConstructor{
               .entry = BuiltinFn::kFormatArgMake,

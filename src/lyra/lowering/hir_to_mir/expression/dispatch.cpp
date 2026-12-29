@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <expected>
 #include <format>
 #include <optional>
@@ -18,7 +17,6 @@
 #include "lyra/hir/primary.hpp"
 #include "lyra/hir/published_member.hpp"
 #include "lyra/hir/reads_storage_only.hpp"
-#include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
@@ -223,32 +221,12 @@ auto LowerHirStaticMemberAccessExprPath(
       .descent = {}};
 }
 
-// Whether `expr` names a constant a scope holds (LRM 6.20), by a route or
-// through a virtual interface.
+// Whether `expr` names a constant a scope holds (LRM 6.20).
 auto NamesConstant(const ExprLowerer& lowerer, const hir::Expr& expr) -> bool {
-  if (const auto* primary = std::get_if<hir::PrimaryExpr>(&expr.data)) {
-    const auto* routed = std::get_if<hir::RoutedValueRef>(&primary->data);
-    return routed != nullptr &&
-           std::holds_alternative<hir::ConstantStorage>(
-               hir::CellOf(lowerer.EnclosingScopeLowerer()
-                               .HirScope()
-                               .routes.values.Get(routed->id)
-                               .leaf)
-                   .storage);
-  }
-  if (const auto* access =
-          std::get_if<hir::InterfaceMemberAccessExpr>(&expr.data)) {
-    const auto* member =
-        std::get_if<hir::PublishedMemberId>(&access->component);
-    return member != nullptr &&
-           std::holds_alternative<hir::ConstantStorage>(
-               lowerer.Owner()
-                   .Hir()
-                   .scope_classes.Signature(access->scope_class)
-                   .members.Get(*member)
-                   .storage);
-  }
-  return false;
+  const std::optional<hir::PublishedStorage> storage =
+      PublishedStorageOf(lowerer, expr);
+  return storage.has_value() &&
+         std::holds_alternative<hir::ConstantStorage>(*storage);
 }
 
 // Whether `expr`, read as of the Preponed region, answers with a value its
@@ -561,21 +539,6 @@ auto ReadOfClockingInput(
   return LowerClockingSample(scope, frame.EnteringAnotherBody(), *input);
 }
 
-// Whether `expr` is an argument of a call `frame` lowers after its statement,
-// which that statement evaluates (LRM 16.4). The lowering is handed the node
-// rather than its id, so an operand is recognized by the node's address.
-auto IsArgumentEvaluatedEarlier(
-    const ExprLowerer& lowerer, const hir::Expr& expr, const WalkFrame& frame)
-    -> bool {
-  if (frame.arguments_evaluated_earlier == nullptr) {
-    return false;
-  }
-  return std::ranges::any_of(
-      frame.arguments_evaluated_earlier->operands, [&](hir::ExprId operand) {
-        return &lowerer.HirExprs().Get(operand) == &expr;
-      });
-}
-
 // Where the argument `expr` lies as the statement evaluated it, in the body
 // the call is made in.
 auto ArgumentEvaluatedEarlier(
@@ -584,8 +547,7 @@ auto ArgumentEvaluatedEarlier(
   auto origin = EvaluatedAtStatement(
       lowerer, expr, *frame.arguments_evaluated_earlier->statement);
   if (!origin) return std::unexpected(std::move(origin.error()));
-  return frame.bindings->MakeBindingPlace(
-      frame.bindings->EnsureCarrier(*origin), frame.Builder());
+  return HeldPlace(frame, *origin);
 }
 
 // Where the value `expr` is bound to lies in the body `frame` lowers, if the
@@ -596,8 +558,7 @@ auto BoundPlace(
     -> std::optional<mir::Expr> {
   for (const BoundExpr& bound : frame.bound_exprs) {
     if (&lowerer.HirExprs().Get(bound.expr) == &expr) {
-      return frame.bindings->MakeBindingPlace(
-          frame.bindings->EnsureCarrier(bound.origin), frame.Builder());
+      return HeldPlace(frame, bound.origin);
     }
   }
   return std::nullopt;

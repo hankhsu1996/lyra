@@ -11,11 +11,13 @@
 #include <system_error>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
+#include "lyra/value/any_value.hpp"
 #include "lyra/value/bit_vec.hpp"
 #include "lyra/value/byte_string.hpp"
 #include "lyra/value/format_parse.hpp"
@@ -28,6 +30,7 @@
 #include "lyra/value/string.hpp"
 #include "lyra/value/tagged_union.hpp"
 #include "lyra/value/unmanaged_ref.hpp"
+#include "lyra/value/wildcard_index.hpp"
 
 namespace lyra::value {
 
@@ -89,6 +92,7 @@ auto PaddingOf(const FormatSpec& spec) -> FieldPadding {
     case FormatKind::kTime:
     case FormatKind::kUnformattedTwoState:
     case FormatKind::kUnformattedFourState:
+    case FormatKind::kStrength:
       return {.fill = ' ', .on_right = spec.left_align};
   }
   std::unreachable();
@@ -169,6 +173,10 @@ auto FormatRealOperand(
     // program computes reaches here.
     case FormatKind::kString:
       throw SimulationError("a real is not printed by the string conversion");
+    // LRM 21.2.1.4 writes the strength of a scalar, which a real holds none of.
+    // Only a format string the program computes reaches here.
+    case FormatKind::kStrength:
+      throw SimulationError("a real is not printed by the strength conversion");
   }
   std::unreachable();
 }
@@ -206,6 +214,10 @@ void Format(const FormatSpec& spec, FormatArg arg, FormatContext& ctx) {
   // operand brings with it because nothing here can reach them from a value.
   if (spec.kind == FormatKind::kAssignmentPattern && arg.pattern != nullptr) {
     ctx.out.append(ApplyFieldWidth(std::string{arg.pattern->View()}, spec));
+    return;
+  }
+  if (spec.kind == FormatKind::kStrength && arg.strength != nullptr) {
+    ctx.out.append(arg.strength->View());
     return;
   }
   // An operand the clause defines under the assignment pattern and under no
@@ -248,6 +260,7 @@ auto WritesUnformattedData(FormatKind kind) -> bool {
     case FormatKind::kRealGeneral:
     case FormatKind::kAssignmentPattern:
     case FormatKind::kTime:
+    case FormatKind::kStrength:
       return false;
   }
   std::unreachable();
@@ -282,12 +295,10 @@ auto FormatRuntime(
   switch (parsed.error) {
     case FormatParseError::kNone:
       break;
-    case FormatParseError::kUnsupportedSpecifier:
-      throw SimulationError::LimitOfTheTool(
-          "the '%{}' conversion is not yet supported", parsed.spec_char);
-    case FormatParseError::kUnknownSpecifier:
     case FormatParseError::kWidthOverflow:
     case FormatParseError::kPrecisionOverflow:
+      throw SimulationError::LimitOfTheTool("{}", kFieldNumberTooGreat);
+    case FormatParseError::kUnknownSpecifier:
     case FormatParseError::kModifierNotPermitted:
       throw SimulationError(
           "the format string is malformed at offset {}", parsed.error_offset);
@@ -359,6 +370,7 @@ auto FormatIntegralOperand(
     case FormatKind::kString:
     case FormatKind::kUnformattedTwoState:
     case FormatKind::kUnformattedFourState:
+    case FormatKind::kStrength:
       return FormatIntegral(spec, value);
     // A real conversion writes the real the language converts the value to
     // (LRM 6.12.1).
@@ -391,6 +403,19 @@ auto FormatIntegralOperand(
   std::unreachable();
 }
 
+void Formatter<AnyValue>::Format(
+    const FormatSpec& spec, const AnyValue& value, FormatContext& ctx) {
+  const std::vector<std::uint64_t> words = WildcardIndexWords(value);
+  ctx.out.append(FormatIntegralOperand(
+      spec,
+      ConstIntegralView{
+          .value = words,
+          .unknown = {},
+          .width = words.size() * 64U,
+          .signedness = Signedness::kUnsigned},
+      nullptr));
+}
+
 void Formatter<String>::Format(
     const FormatSpec& spec, const String& value, FormatContext& ctx) {
   if (spec.kind == FormatKind::kTime) {
@@ -401,6 +426,10 @@ void Formatter<String>::Format(
   // structure and an unpacked union, and a string is none of them.
   if (WritesUnformattedData(spec.kind)) {
     throw SimulationError("a string is not written as binary data");
+  }
+  // LRM 21.2.1.4 writes the strength of a scalar, which a string holds none of.
+  if (spec.kind == FormatKind::kStrength) {
+    throw SimulationError("a string is not printed by the strength conversion");
   }
   // LRM 21.2.1.6: a string element of an assignment pattern prints quoted, and
   // like every element occupies no field of its own.

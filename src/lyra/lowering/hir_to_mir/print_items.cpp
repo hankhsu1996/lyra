@@ -24,15 +24,20 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/operands.hpp"
+#include "lyra/hir/place.hpp"
 #include "lyra/hir/primary.hpp"
+#include "lyra/hir/published_member.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
+#include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/expression/references.hpp"
+#include "lyra/lowering/hir_to_mir/expression/saved_values.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/pattern_rendering.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
@@ -91,20 +96,6 @@ auto FormatSpecFields(const FormatSpec& spec, std::int64_t time_unit_power)
       time_unit_power};
 }
 
-// LRM 21.2.1.6 asks for the entries of a container, and an associative array
-// with a wildcard index is one no traversal reaches: LRM 7.9.4 through 7.9.7
-// each refuse it `first`, `last`, `next` and `prev`, and LRM 7.8.1 refuses it a
-// `foreach`. So the text the clause describes has nothing to be built out of.
-auto RefuseAssignmentPatternText(ExprLowerer& lowerer, hir::ExprId hir_arg)
-    -> std::unexpected<diag::Diagnostic> {
-  return diag::Fail(
-      lowerer.HirExprs().Get(hir_arg).span,
-      diag::DiagCode::kUnsupportedAssignmentPatternText,
-      "the assignment pattern conversion is not yet supported for an operand "
-      "holding an associative array with a wildcard index type, whose entries "
-      "the standard gives no way to enumerate");
-}
-
 // Whether the text a conversion gives an integral operand follows from the
 // operand alone. A time conversion also reads what `$timeformat` set (LRM
 // 20.4.3), and the assignment pattern reads the operand's declared type (LRM
@@ -122,6 +113,7 @@ auto ReadsOnlyItsOperand(value::FormatKind kind) -> bool {
     case value::FormatKind::kRealGeneral:
     case value::FormatKind::kUnformattedTwoState:
     case value::FormatKind::kUnformattedFourState:
+    case value::FormatKind::kStrength:
       return true;
     case value::FormatKind::kAssignmentPattern:
     case value::FormatKind::kTime:
@@ -430,9 +422,99 @@ auto LowerFormatOperand(
   return *std::move(lowered_or);
 }
 
+// Whether an operand is an integral value named as part of a net whose net type
+// resolves its drivers, each bit of which has a strength of its own (LRM
+// 28.12). An unpacked aggregate is no scalar and no vector of them, and a
+// sampled value (LRM 16.5.1) is a value read earlier and no net.
+auto NamesNetWithStrength(
+    const ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId operand)
+    -> bool {
+  if (frame.reads_as_of == ReadsAsOf::kPreponed) return false;
+  const UnitLowerer& owner = lowerer.Owner();
+  const mir::TypeId type =
+      owner.TranslateType(lowerer.HirExprs().Get(operand).type);
+  if (!owner.Unit().types.Get(type).IsIntegral()) return false;
+  const std::optional<hir::PublishedStorage> storage = PublishedStorageOf(
+      lowerer,
+      lowerer.HirExprs().Get(hir::PlaceOf(lowerer.HirExprs(), operand).base));
+  if (!storage.has_value()) return false;
+  const auto* net = std::get_if<hir::NetStorage>(&*storage);
+  return net != nullptr && net->declaration.resolved;
+}
+
+// Part of a net an operand names, reached once, where the operand is evaluated:
+// the statement of a call made later (LRM 16.4), and the print anywhere else.
+struct NetOperand {
+  AccessPath part;
+  WalkFrame evaluated_in;
+  bool evaluated_earlier = false;
+};
+
+auto LowerNetOperand(
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId operand)
+    -> diag::Result<NetOperand> {
+  const hir::Expr& expr = lowerer.HirExprs().Get(operand);
+  const bool earlier = IsArgumentEvaluatedEarlier(lowerer, expr, frame);
+  const WalkFrame evaluated_in =
+      (earlier ? *frame.arguments_evaluated_earlier->statement : frame)
+          .WithSpan(expr.span);
+  auto named = lowerer.LowerAccessPath(expr, evaluated_in);
+  if (!named) return std::unexpected(std::move(named.error()));
+  return NetOperand{
+      .part = Settled(lowerer.Owner().Unit(), evaluated_in, *std::move(named)),
+      .evaluated_in = evaluated_in,
+      .evaluated_earlier = earlier};
+}
+
+// `computed`, built where the operand is evaluated, as the print reads it.
+auto ReadWherePrinted(
+    ExprLowerer& lowerer, const WalkFrame& frame, const NetOperand& net,
+    mir::ExprId computed) -> mir::ExprId {
+  if (!net.evaluated_earlier) return computed;
+  const BindingOriginId held =
+      DeclareSynthesizedLocal(lowerer.Owner(), net.evaluated_in, computed);
+  return frame.Builder().Add(HeldPlace(frame, held));
+}
+
+// The text LRM 21.2.1.4 writes the strength of `net` as.
+auto BuildNetStrengthText(
+    ExprLowerer& lowerer, const WalkFrame& frame, const NetOperand& net)
+    -> mir::ExprId {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  mir::Builder block = net.evaluated_in.Builder();
+  const PositionsOfPart positions =
+      PositionsWithinNet(unit, net.evaluated_in, net.part);
+  return ReadWherePrinted(
+      lowerer, frame, net,
+      block.Add(
+          mir::MakeNetStrengthTextCallExpr(
+              OwnerPlace(net.part), positions.first,
+              mir::BuildMachineCount(unit, block, positions.count),
+              positions.reached_first, positions.reached_count,
+              unit.builtins.string)));
+}
+
 auto BuildPrintValueItem(
     ExprLowerer& lowerer, WalkFrame frame, hir::ExprId hir_arg, FormatSpec spec)
     -> diag::Result<RuntimePrintItem> {
+  // The strength conversion writes what drives a net, which the net's value
+  // does not say (LRM 21.2.1.4).
+  if (spec.kind == value::FormatKind::kStrength &&
+      NamesNetWithStrength(lowerer, frame, hir_arg)) {
+    const auto net = LowerNetOperand(lowerer, frame, hir_arg);
+    if (!net) return std::unexpected(net.error());
+    // The operand is read as any operand is, so a member of a tagged union its
+    // tag does not name is refused (LRM 11.9).
+    mir::Builder evaluated_in = net->evaluated_in.Builder();
+    evaluated_in.AppendStmt(
+        mir::ExprStmt{
+            .expr = PathValueAsDeclared(
+                lowerer.Owner().Unit(), evaluated_in, net->part)});
+    return RuntimePrintValue(
+        BuildNetStrengthText(lowerer, frame, *net),
+        FormatSpec(value::FormatKind::kString, value::FormatModifiers{}));
+  }
+
   mir::Builder block = frame.Builder();
   auto lowered_or = LowerFormatOperand(lowerer, frame, hir_arg);
   if (!lowered_or) return std::unexpected(std::move(lowered_or.error()));
@@ -500,8 +582,6 @@ auto BuildPrintValueItem(
   // occupying whatever field the directive asked of the operand as a whole.
   if (spec.kind == value::FormatKind::kAssignmentPattern) {
     switch (PatternReadingOf(lowerer.Owner().Hir(), source_type)) {
-      case PatternReading::kNothingCanAnswer:
-        return RefuseAssignmentPatternText(lowerer, hir_arg);
       case PatternReading::kTheTypeNamesTheValue:
       case PatternReading::kTheTypeNamesItsMembers:
         return RuntimePrintValue(
@@ -516,30 +596,17 @@ auto BuildPrintValueItem(
   return RuntimePrintValue(value, spec);
 }
 
-// One operand of a format string the program computes (LRM 21.3.3). Such a
-// string reaches no directive until it is parsed, so each operand carries the
-// readings its type has: an enumeration, a packed structure and a packed union
-// carry their value beside the text their type gives, an integer conversion
-// printing the one and `%p` the other (LRM 21.2.1.6), an unpacked array of
-// bytes its characters beside its text, an unpacked structure or union %u and
-// %z write its unformatted form beside its text, and any other aggregate only
-// the text (LRM 21.2.1.1).
-//
-// Each operand is named once and every use of it refers to that name, so an
-// operand used twice is evaluated once -- which is what an operand whose
-// evaluation the design can observe requires.
-auto BuildRuntimeFormatOperand(
-    ExprLowerer& lowerer, WalkFrame frame, hir::ExprId hir_arg)
-    -> diag::Result<mir::ExprId> {
-  auto& unit = lowerer.Owner().Unit();
+// The readings the type of an operand gives it, held in `value`: an
+// enumeration, a packed structure and a packed union carry their value beside
+// the text their type gives, an integer conversion printing the one and `%p`
+// the other (LRM 21.2.1.6), an unpacked array of bytes its characters beside
+// its text, an unpacked structure or union %u and %z write its unformatted form
+// beside its text, and any other aggregate only the text (LRM 21.2.1.1).
+auto BuildFormatArgOfType(
+    UnitLowerer& owner, const WalkFrame& frame, mir::LocalId value,
+    mir::TypeId value_type, hir::TypeId source_type) -> mir::ExprId {
+  mir::CompilationUnit& unit = owner.Unit();
   mir::Builder block = frame.Builder();
-  const hir::Expr& source = lowerer.HirExprs().Get(hir_arg);
-
-  auto lowered_or = LowerFormatOperand(lowerer, frame, hir_arg);
-  if (!lowered_or) return std::unexpected(std::move(lowered_or.error()));
-  const mir::TypeId value_type = lowered_or->type;
-  const mir::LocalId value =
-      DeclareLocal(frame, block.Add(*std::move(lowered_or)));
   const auto read_value = [&] { return block.ReadLocal(value, value_type); };
 
   const auto make_arg = [&](mir::Callee callee,
@@ -553,8 +620,8 @@ auto BuildRuntimeFormatOperand(
   // its pattern are one object rather than two renderings of one value.
   const auto bind_text = [&] {
     const mir::LocalId text = DeclareLocal(
-        frame, BuildAssignmentPatternText(
-                   lowerer.Owner(), frame, read_value(), source.type));
+        frame,
+        BuildAssignmentPatternText(owner, frame, read_value(), source_type));
     return block.ReadLocal(text, unit.builtins.string);
   };
 
@@ -577,7 +644,7 @@ auto BuildRuntimeFormatOperand(
          mir::Borrow(unit, block, bind_text())});
   };
 
-  switch (PatternReadingOf(lowerer.Owner().Hir(), source.type)) {
+  switch (PatternReadingOf(owner.Hir(), source_type)) {
     case PatternReading::kTheValueAnswers:
       return make_arg(
           mir::Construct{}, {mir::Borrow(unit, block, read_value())});
@@ -593,9 +660,9 @@ auto BuildRuntimeFormatOperand(
       // it is known only at run time, so whether every member was read rides
       // with the form, for the conversion to raise the mismatch an access to
       // the member would (LRM 11.9).
-      if (IsRecordWithUnformattedForm(lowerer.Owner(), source.type)) {
-        const UnformattedFormResult form = CallUnformattedForm(
-            lowerer.Owner(), frame, read_value(), source.type);
+      if (IsRecordWithUnformattedForm(owner, source_type)) {
+        const UnformattedFormResult form =
+            CallUnformattedForm(owner, frame, read_value(), source_type);
         return make_arg(
             mir::Direct{.target = support::BuiltinFn::kRecordFormatArgMake},
             {mir::Borrow(unit, block, form.Form(block)),
@@ -606,10 +673,54 @@ auto BuildRuntimeFormatOperand(
           mir::Direct{.target = support::BuiltinFn::kRenderedFormatArgMake},
           {mir::Borrow(unit, block, bind_text())});
     }
-    case PatternReading::kNothingCanAnswer:
-      return RefuseAssignmentPatternText(lowerer, hir_arg);
   }
   std::unreachable();
+}
+
+// One operand of a format string the program computes (LRM 21.3.3). Such a
+// string reaches no directive until it is parsed, so each operand carries the
+// readings its type gives it, and one that names part of a net the text of its
+// strength besides (LRM 21.2.1.4).
+//
+// Each operand is named once and every use of it refers to that name, so an
+// operand used twice is evaluated once -- which is what an operand whose
+// evaluation the design can observe requires.
+auto BuildRuntimeFormatOperand(
+    ExprLowerer& lowerer, WalkFrame frame, hir::ExprId hir_arg)
+    -> diag::Result<mir::ExprId> {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  mir::Builder block = frame.Builder();
+  const hir::TypeId source_type = lowerer.HirExprs().Get(hir_arg).type;
+  const auto format_arg = [&](mir::ExprId value) {
+    const mir::TypeId value_type = block.Get(value).type;
+    return BuildFormatArgOfType(
+        lowerer.Owner(), frame, DeclareLocal(frame, value), value_type,
+        source_type);
+  };
+  if (!NamesNetWithStrength(lowerer, frame, hir_arg)) {
+    auto lowered = LowerFormatOperand(lowerer, frame, hir_arg);
+    if (!lowered) return std::unexpected(std::move(lowered.error()));
+    return format_arg(block.Add(*std::move(lowered)));
+  }
+
+  const auto net = LowerNetOperand(lowerer, frame, hir_arg);
+  if (!net) return std::unexpected(net.error());
+  const mir::ExprId value = block.AsValue(
+      unit.types,
+      ReadWherePrinted(
+          lowerer, frame, *net,
+          PathValueAsDeclared(unit, net->evaluated_in.Builder(), net->part)));
+  const mir::ExprId text = block.ReadLocal(
+      DeclareLocal(
+          frame, block.AsValue(
+                     unit.types, BuildNetStrengthText(lowerer, frame, *net))),
+      unit.builtins.string);
+  return block.Add(
+      mir::MakeCallExpr(
+          mir::Direct{.target = support::BuiltinFn::kNetFormatArgMake},
+          {mir::Borrow(unit, block, format_arg(value)),
+           mir::Borrow(unit, block, text)},
+          unit.builtins.format_arg));
 }
 
 // The string LRM 33.7 `%l` names: the library and cell of the text the
@@ -662,28 +773,24 @@ auto LowerPrintItemForDirective(
   std::unreachable();
 }
 
-// The format grammar is span-free so the runtime can share it (LRM 21.3.3
-// allows a format string known only at simulation time). Only a format string
-// written in the call is parsed here, and the front end has checked that one
-// and refuses what this grammar refuses, so a parse that fails names a
-// conversion not yet carried out.
-auto FailFormatParse(
-    const value::FormatParseResult& parsed, source::SpanId span)
-    -> std::unexpected<diag::Diagnostic> {
+// A format string written in the call at `span`, parsed. The front end has
+// checked it, and admits a greater width or precision than a field can have
+// here.
+auto ParseWrittenFormat(const std::string& format, source::SpanId span)
+    -> diag::Result<value::FormatParseResult> {
+  value::FormatParseResult parsed = value::ParseFormatString(format);
   switch (parsed.error) {
-    case value::FormatParseError::kUnsupportedSpecifier:
-      return diag::Fail(
-          span, diag::DiagCode::kUnsupportedSubroutineArgument,
-          "the '%{}' conversion is not yet supported", parsed.spec_char);
-    case value::FormatParseError::kUnknownSpecifier:
+    case value::FormatParseError::kNone:
+      return parsed;
     case value::FormatParseError::kWidthOverflow:
     case value::FormatParseError::kPrecisionOverflow:
+      return diag::Fail(
+          span, diag::DiagCode::kUnsupportedSubroutineArgument, "{}",
+          value::kFieldNumberTooGreat);
+    case value::FormatParseError::kUnknownSpecifier:
     case value::FormatParseError::kModifierNotPermitted:
       throw InternalError(
           "a format string the front end checked fails to parse");
-    case value::FormatParseError::kNone:
-      throw InternalError(
-          "FailFormatParse: format string parsed without error");
   }
   std::unreachable();
 }
@@ -778,13 +885,11 @@ auto BuildDisplayListPrintItems(
       items.push_back(*std::move(item_or));
       continue;
     }
-    const value::FormatParseResult parsed =
-        value::ParseFormatString(literal->value);
-    if (parsed.error != value::FormatParseError::kNone) {
-      return FailFormatParse(parsed, lowerer.HirExprs().Get(*argument).span);
-    }
+    const auto parsed = ParseWrittenFormat(
+        literal->value, lowerer.HirExprs().Get(*argument).span);
+    if (!parsed) return std::unexpected(parsed.error());
     auto formatted = LowerFormatStringItems(
-        lowerer, frame, parsed, arguments, next_argument);
+        lowerer, frame, *parsed, arguments, next_argument);
     if (!formatted) return std::unexpected(std::move(formatted.error()));
     std::ranges::move(*formatted, std::back_inserter(items));
   }
@@ -908,13 +1013,11 @@ auto BuildFormatStringTextExpr(
   const hir::StringLiteral* literal =
       hir::AsStringLiteral(lowerer.HirExprs(), format);
   if (literal != nullptr) {
-    const value::FormatParseResult parsed =
-        value::ParseFormatString(literal->value);
-    if (parsed.error != value::FormatParseError::kNone) {
-      return FailFormatParse(parsed, lowerer.HirExprs().Get(format).span);
-    }
+    const auto parsed =
+        ParseWrittenFormat(literal->value, lowerer.HirExprs().Get(format).span);
+    if (!parsed) return std::unexpected(parsed.error());
     const auto taken = static_cast<std::size_t>(std::ranges::count(
-        parsed.directives, value::FormatDirective::Role::kValue,
+        parsed->directives, value::FormatDirective::Role::kValue,
         &value::FormatDirective::role));
     std::size_t next_argument = arg_offset + 1;
     // Operands past the last directive are evaluated and contribute nothing,
@@ -922,7 +1025,7 @@ auto BuildFormatStringTextExpr(
     // format string is known only when the call runs.
     if (taken == arguments.size() - next_argument) {
       auto items = LowerFormatStringItems(
-          lowerer, frame, parsed, arguments, next_argument);
+          lowerer, frame, *parsed, arguments, next_argument);
       if (!items) return std::unexpected(std::move(items.error()));
       auto& unit = lowerer.Owner().Unit();
       mir::Builder block = frame.Builder();
