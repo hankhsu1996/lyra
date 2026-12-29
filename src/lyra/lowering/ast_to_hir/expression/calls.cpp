@@ -347,8 +347,8 @@ auto LowerSampledClock(
 // A sampled value function that reaches across the ticks of a clocking event
 // (LRM 16.9.3), where the call is one. Absent for everything else.
 //
-// The call holds its operand, lowered where the call is, since it is
-// evaluated there as the sampled value of an earlier tick, and the event whose
+// The call holds its operand, lowered where the call is, whose names it reads,
+// and the event whose
 // ticks it counts, which is evaluated at each tick by what keeps the values of
 // those ticks rather than where the call stands. `$past` states its operand,
 // how far back, the gate and the event; a value change function its operand

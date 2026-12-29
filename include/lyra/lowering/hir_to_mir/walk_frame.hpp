@@ -366,6 +366,11 @@ struct WalkFrame {
   // that history holds. Empty wherever the walk reads as of the current step.
   std::span<const hir::ExprId> prior_ticks;
 
+  // Whether what the walk is in is evaluated as its default sampled value (LRM
+  // 16.5.1): a triggered state there is false, and a call is made anew over its
+  // arguments' defaults, since no tick has answered it.
+  bool default_sampled_value = false;
+
   // The local holding the problem of the call of `randomize()` a constraint is
   // stated to (LRM 18.5, 18.7), in a constraint block's body or the
   // constraints written with a call. Absent anywhere no constraint is lowered.
@@ -573,6 +578,14 @@ struct WalkFrame {
       -> WalkFrame {
     WalkFrame next = *this;
     next.prior_ticks = through;
+    // Back at the current step, nothing is a default any more.
+    if (through.empty()) next.default_sampled_value = false;
+    return next;
+  }
+
+  [[nodiscard]] auto WithDefaultSampledValue() const -> WalkFrame {
+    WalkFrame next = *this;
+    next.default_sampled_value = true;
     return next;
   }
 

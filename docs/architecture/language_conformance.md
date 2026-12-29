@@ -2769,17 +2769,17 @@ thread an initial or always procedure created.
 
 Lyra runs them on no thread, as a static initializer's code runs, and so runs every deferred body
 that evaluates what the source wrote -- a tick of a concurrent assertion in procedural code, the
-settling of a clocking block's output at the end of a pass, a covergroup sampled under `strobe`.
-`process::self()` answers null, `disable fork` ends nothing, and the nonblocking assignment above is
-the design's error at its line (13.4.4). A tick of any other concurrent assertion and a clocking
-block's sample are evaluated by what waits for their clock, and `process::self()` answers that
-(9.7). A draw comes from a generator what called the task -- a process, a static initializer,
-another such body -- handed over, made from its state and how many it has handed over without
-stepping it, so its own draws are the same however many strobes it makes (18.14), and the value does
-not depend on the order the processes of the time step ran in (18.14.2). An object made there is
-seeded by the next split of that generator, not by the initialization RNG 18.14.1 names for an
-object a static initializer makes, since that RNG split as such bodies run would depend on the same
-order.
+settling of a clocking block's output at the end of a pass, a covergroup sampled under `strobe`, a
+past value recorded as its tick's step ends. `process::self()` answers null, `disable fork` ends
+nothing, and the nonblocking assignment above is the design's error at its line (13.4.4). A tick of
+any other concurrent assertion and a clocking block's sample are evaluated by what waits for their
+clock, and `process::self()` answers that (9.7). A draw comes from a generator what called the task
+-- a process, a static initializer, another such body -- handed over, made from its state and how
+many it has handed over without stepping it, so its own draws are the same however many strobes it
+makes (18.14), and the value does not depend on the order the processes of the time step ran in
+(18.14.2). An object made there is seeded by the next split of that generator, not by the
+initialization RNG 18.14.1 names for an object a static initializer makes, since that RNG split as
+such bodies run would depend on the same order.
 
 #### A report made once the regions it matures in have passed
 
@@ -2829,10 +2829,10 @@ says nothing of an automatic variable.
 
 Lyra reads an automatic variable, a constant cast and a value a procedural assertion saved as they
 are now at every tick, the first included: before the ticks a read reaches, each static variable the
-operand reads answers its default sampled value and the rest of the operand is evaluated as at any
-other tick. It is one rule for every tick, where the other reading switches the meaning of `i` at
-the first one; it is the only reading under which the clause's own loop example answers bit `i` of
-`b` at every tick; and it is the one that needs no count of the ticks so far.
+operand reads answers its default sampled value and the rest of the operand, each call in it
+included, is evaluated where the read stands. It is one rule for every tick, where the other reading
+switches the meaning of `i` at the first one, and it is the only reading under which the clause's
+own loop example answers bit `i` of `b` at every tick.
 
 #### A weak `nexttime` at the last tick of a finished trace
 

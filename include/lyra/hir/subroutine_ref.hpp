@@ -132,10 +132,9 @@ struct ArrayIteratorMethodRef {
 // clause's ordered rules, and none of that survives into a lower layer; where
 // `$past` was given a gate, the event already carries it as the LRM 9.4.2.3
 // qualifier, since the gate decides which ticks count rather than what is
-// read. The operand is the call's first argument, evaluated where the call
-// stands as the sampled value of an earlier tick (LRM 16.5.1); what keeps the
-// values of those ticks is worked out from the call itself, which is that
-// history's identity.
+// read. The operand is the call's first argument, read as the sampled value of
+// an earlier tick (LRM 16.5.1); what keeps the values of those ticks is worked
+// out from the call itself, which is that history's identity.
 //
 // `$sampled` is neither. It names no event, so it reads the cell directly and
 // stays an ordinary system subroutine call.

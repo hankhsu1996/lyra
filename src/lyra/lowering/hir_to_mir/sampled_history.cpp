@@ -13,25 +13,44 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
+#include "lyra/hir/binary_op.hpp"
+#include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/interface_member_access.hpp"
+#include "lyra/hir/subroutine_ref.hpp"
+#include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
+#include "lyra/lowering/hir_to_mir/clocking_event_processes.hpp"
+#include "lyra/lowering/hir_to_mir/default_value.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
+#include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_object_access.hpp"
+#include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/condition.hpp"
+#include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
+#include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/value_operations.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/mutability.hpp"
+#include "lyra/support/system_subroutine.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -155,6 +174,53 @@ auto HeldMemberCell(
       kept_member.member));
 }
 
+template <ExprLowerer Lowerer>
+auto PriorTickRead(
+    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call,
+    const KeptPiece& kept) -> diag::Result<mir::Expr>;
+
+// The value a call made in `kept` at the tick the history of `call` names, or,
+// where that many ticks have not happened, its default sampled value: the piece
+// evaluated here over the defaults of what it reads, since a call is made as
+// the expression is evaluated (LRM 16.5.1). `recorded` is where the history
+// keeps the value.
+template <ExprLowerer Lowerer>
+auto RecordedOrMadeHere(
+    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call,
+    const KeptPiece& kept, mir::Expr recorded) -> diag::Result<mir::Expr> {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  mir::Builder block = frame.Builder();
+  auto happened_or = PriorTickRead(
+      lowerer, frame, call,
+      KeptPiece{
+          .piece = SampledOperandOf(lowerer.HirExprs().Get(call)),
+          .through = {},
+          .kept_as = KeptTick{}});
+  if (!happened_or) return std::unexpected(std::move(happened_or.error()));
+  const mir::ExprId happened = ReduceToCondition(
+      unit, block,
+      block.Add(block.AsValue(unit.types, *std::move(happened_or))));
+  const mir::ExprId value =
+      block.Add(block.AsValue(unit.types, std::move(recorded)));
+  const mir::TypeId type = block.Get(value).type;
+
+  std::vector<hir::ExprId> ticks = kept.through;
+  ticks.insert(ticks.begin(), call);
+  BlockBuilder made(frame);
+  auto made_or = lowerer.LowerExpr(
+      lowerer.HirExprs().Get(kept.piece),
+      made.Frame().WithPriorTicks(ticks).WithDefaultSampledValue());
+  if (!made_or) return std::unexpected(std::move(made_or.error()));
+  const mir::ExprId default_value = made.Body().Add(*std::move(made_or));
+  return mir::Expr{
+      .data =
+          mir::ConditionalExpr{
+              .condition = happened,
+              .then_value = value,
+              .else_value = block.Add(made.Build(default_value))},
+      .type = type};
+}
+
 // What the history of `call` holds of `kept` at the tick the call names,
 // counting from 1 for the most recent (LRM 16.9.3): the piece's value, or what
 // the member of the instance a virtual interface names now held then. The
@@ -192,10 +258,12 @@ auto PriorTickRead(
   };
   return std::visit(
       Overloaded{
-          [&](const KeptAsValue&) -> diag::Result<mir::Expr> {
-            return value_at_tick();
+          [&](const KeptAsValue& value) -> diag::Result<mir::Expr> {
+            if (!value.makes_a_call) return value_at_tick();
+            return RecordedOrMadeHere(
+                lowerer, frame, call, kept, value_at_tick());
           },
-          [&](const KeptAsTriggeredState&) -> diag::Result<mir::Expr> {
+          [&](const KeptTick&) -> diag::Result<mir::Expr> {
             return value_at_tick();
           },
           // The member the read names now, as the reference a history of
@@ -217,9 +285,9 @@ auto PriorTickRead(
 }
 
 // What a history records of a piece it keeps the value of at a tick of its
-// clock, and is filled with before the first: the piece's sampled value now,
-// or, for a piece read through a sampled value function inside the operand,
-// what that function's history holds of it at its own tick count.
+// clock: the piece's sampled value now, or, for a piece read through a sampled
+// value function inside the operand, what that function's history holds of it
+// at its own tick count.
 template <ExprLowerer Lowerer>
 auto KeptValue(Lowerer& lowerer, const WalkFrame& frame, const KeptPiece& kept)
     -> diag::Result<mir::ExprId> {
@@ -251,6 +319,16 @@ void AppendHistoryCall(
                   std::move(arguments), unit.builtins.void_type))});
 }
 
+// What a history of whether each tick happened holds of one.
+auto TickHappenedLiteral(
+    const mir::CompilationUnit& unit, mir::Builder block, bool happened)
+    -> mir::ExprId {
+  return mir::BuildIntegralLiteral(
+      unit, block, unit.builtins.bit1,
+      mir::IntegralConstant{
+          .value_words = {happened ? 1ULL : 0ULL}, .state_words = {}});
+}
+
 // Records in the history of `call`, in `frame`'s block, what `piece` is there.
 template <ExprLowerer Lowerer>
 auto AppendRecord(
@@ -269,8 +347,8 @@ auto AppendRecord(
 
 // Has each tick of the clock of the sampled value function `id` record what
 // the function keeps, whether or not anything reads it there. A history owes
-// nothing before the first tick, since it starts out full of the default
-// sampled value the standard asks for until then (LRM 16.9.3).
+// nothing before the first tick, since a read reaching further back than the
+// ticks that have happened answers the default sampled value (LRM 16.9.3).
 template <ExprLowerer Lowerer>
 auto RecordAtEachTick(
     Lowerer& reader, ClockingEventProcesses& processes, hir::ExprId id)
@@ -284,20 +362,33 @@ auto RecordAtEachTick(
   for (const KeptPiece& piece : reader.Histories().PiecesOf(id)) {
     auto recorded = std::visit(
         Overloaded{
-            [&](const KeptAsValue&) {
-              return AppendRecord(reader, tick, id, piece);
-            },
-            // What a history inside holds of a state is of a tick whose step
-            // is over.
-            [&](const KeptAsTriggeredState&) {
-              if (!piece.through.empty()) {
-                return AppendRecord(reader, tick, id, piece);
+            [&](const KeptAsValue& value) -> diag::Result<void> {
+              switch (value.recorded) {
+                case RecordedWhen::kNever:
+                  return {};
+                case RecordedWhen::kAtTheTick:
+                  return AppendRecord(reader, tick, id, piece);
+                case RecordedWhen::kAsTheStepEnds:
+                  // What a history inside holds is of a tick whose step is
+                  // over.
+                  if (!piece.through.empty()) {
+                    return AppendRecord(reader, tick, id, piece);
+                  }
+                  return KeepForRegion(
+                      reader.Owner(), tick,
+                      support::BuiltinFn::kPostponedEffects,
+                      [&](const WalkFrame& postponed) {
+                        return AppendRecord(reader, postponed, id, piece);
+                      });
               }
-              return KeepForRegion(
-                  reader.Owner(), tick, support::BuiltinFn::kPostponedEffects,
-                  [&](const WalkFrame& postponed) {
-                    return AppendRecord(reader, postponed, id, piece);
-                  });
+              throw InternalError("RecordAtEachTick: unknown RecordedWhen");
+            },
+            [&](const KeptTick&) -> diag::Result<void> {
+              AppendHistoryCall(
+                  unit, ticked, support::BuiltinFn::kSampledHistoryPush,
+                  ticked.Add(reader.Histories().CellOf(unit, tick, id, piece)),
+                  {TickHappenedLiteral(unit, ticked, true)});
+              return {};
             },
             [&](const MemberOfEveryScope&) -> diag::Result<void> {
               const mir::ExprId cell =
@@ -339,14 +430,39 @@ auto InstallVariables(
   return {};
 }
 
-// Fills each piece's history with its default sampled value (LRM 16.5.1): what
-// the piece is where the design activates, and false for the triggered state
-// of an event. That is the answer the standard requires of a read reaching
-// further back than the ticks that have happened, so a history that starts
-// full has no empty case and keeps no count of them. The members a read
-// through a virtual interface chooses among, one in every scope of its class,
-// are filled the same way, each by the runtime from the member itself, once
-// armed.
+// The default sampled value of a piece (LRM 16.5.1), where the design
+// activates: what the variables it reads hold there. A sampled value function
+// in the operand answers the default of its own operand before any tick, so a
+// piece read through one has the default it has read alone.
+//
+// No call is made here, where the object or the history a function reaches may
+// not exist yet. A read finds the value a call makes only at a tick that
+// happened, so its history starts out holding any value of the type.
+template <ExprLowerer Lowerer>
+auto DefaultValue(
+    Lowerer& reader, const WalkFrame& activate_frame, const KeptPiece& piece,
+    const KeptAsValue& kept_as) -> diag::Result<mir::ExprId> {
+  const mir::CompilationUnit& unit = reader.Owner().Unit();
+  mir::Builder block = activate_frame.Builder();
+  const hir::Expr& expr = reader.HirExprs().Get(piece.piece);
+  if (kept_as.makes_a_call) {
+    return block.Add(BuildDefaultValueExpr(
+        unit, block, reader.Owner().TranslateType(expr.type)));
+  }
+  auto value_or = reader.LowerExpr(
+      expr, activate_frame.WithReadsAsOf(ReadsAsOf::kPreponed)
+                .WithPriorTicks({})
+                .WithDefaultSampledValue());
+  if (!value_or) return std::unexpected(std::move(value_or.error()));
+  return block.Add(*std::move(value_or));
+}
+
+// Fills each piece's history with its default sampled value (LRM 16.5.1). That
+// is the answer the standard requires of a read reaching further back than the
+// ticks that have happened, so a history that starts full has no empty case
+// and keeps no count of them. The members a read through a virtual interface
+// chooses among, one in every scope of its class, are filled the same way,
+// each by the runtime from the member itself, once armed.
 template <ExprLowerer Lowerer>
 auto InstallHistory(
     Lowerer& reader, const WalkFrame& activate_frame, hir::ExprId id)
@@ -358,28 +474,24 @@ auto InstallHistory(
     if (!depth_or) return std::unexpected(std::move(depth_or.error()));
     const mir::ExprId cell =
         block.Add(reader.Histories().CellOf(unit, activate_frame, id, piece));
+    const auto fill_with = [&](mir::ExprId value) {
+      AppendHistoryCall(
+          unit, block, support::BuiltinFn::kSampledHistoryInstall, cell,
+          {value, *depth_or});
+    };
     auto installed = std::visit(
         Overloaded{
-            [&](const KeptAsValue&) -> diag::Result<void> {
-              auto value_or = KeptValue(reader, activate_frame, piece);
+            [&](const KeptAsValue& kept_as) -> diag::Result<void> {
+              auto value_or =
+                  DefaultValue(reader, activate_frame, piece, kept_as);
               if (!value_or) {
                 return std::unexpected(std::move(value_or.error()));
               }
-              AppendHistoryCall(
-                  unit, block, support::BuiltinFn::kSampledHistoryInstall, cell,
-                  {*value_or, *depth_or});
+              fill_with(*value_or);
               return {};
             },
-            // A design can trigger an event before it activates, and the
-            // default sampled value of the state is false all the same (LRM
-            // 16.5.1).
-            [&](const KeptAsTriggeredState&) -> diag::Result<void> {
-              const mir::ExprId untriggered = mir::BuildIntegralLiteral(
-                  unit, block, unit.types.Get(block.Get(cell).type).ValueType(),
-                  mir::IntegralConstant{.value_words = {0}, .state_words = {}});
-              AppendHistoryCall(
-                  unit, block, support::BuiltinFn::kSampledHistoryInstall, cell,
-                  {untriggered, *depth_or});
+            [&](const KeptTick&) -> diag::Result<void> {
+              fill_with(TickHappenedLiteral(unit, block, false));
               return {};
             },
             [&](const MemberOfEveryScope& kept_member) -> diag::Result<void> {
@@ -505,6 +617,14 @@ auto ReadOfKeptPiece(
   for (const KeptPiece& kept : lowerer.Histories().PiecesOf(outermost)) {
     if (&lowerer.HirExprs().Get(kept.piece) != &expr) continue;
     if (!std::ranges::equal(kept.through, rest)) continue;
+    // Whether the tick happened is asked beside a piece, never in its place,
+    // and a default sampled value is evaluated through every call.
+    if (std::holds_alternative<KeptTick>(kept.kept_as)) continue;
+    if (const auto* value = std::get_if<KeptAsValue>(&kept.kept_as);
+        value != nullptr && value->makes_a_call &&
+        frame.default_sampled_value) {
+      continue;
+    }
     return PriorTickRead(lowerer, frame, outermost, kept);
   }
   return std::nullopt;
@@ -540,11 +660,10 @@ auto LowerValueChangeCall(
   mir::Builder block = frame.Builder();
   const hir::Expr& operand = lowerer.HirExprs().Get(*call.arguments.front());
 
-  // Each side evaluates the operand here, as the sampled value of its own time
-  // step: each makes the calls it reaches and reads each constant cast as it
-  // is now (LRM 16.5.1). The current side is the sampled value of this time
-  // step, which is what `$sampled` answers with and is read the same way (LRM
-  // 16.9.3).
+  // The current side is the sampled value of this time step, which is what
+  // `$sampled` answers with and is read the same way (LRM 16.9.3). The prior
+  // side is the same operand as of the most recent tick, answered from the
+  // history as `$past` is.
   auto current_or =
       lowerer.LowerExpr(operand, frame.WithReadsAsOf(ReadsAsOf::kPreponed));
   if (!current_or) return std::unexpected(std::move(current_or.error()));

@@ -106,58 +106,67 @@ refused with the diagnostic the standard requires, never sampled against a guess
 whether or not anything was waiting when it happened, which an observation armed by a reader does
 not. So what each sampled value function keeps is recorded by the process the instance its body
 belongs to has for the function's clock (Where it runs, below), which at each tick records each
-piece. A sampled value is the same wherever in the step it is taken, since it is the one the step
-began with; the triggered state of an event is taken as the step ends (below). `$past(e, k)` reads
-the kth strictly prior tick (LRM 16.9.3), and a tick is prior to the time steps after its own,
-whichever region asks. So a history knows the time step its newest entry was recorded in, and a read
-in that same step passes over it. Every reader of the step then agrees, whether it ran before the
-process or after it, in the Observed region, the Reactive one or the Postponed one.
+piece. A variable's sampled value is the same wherever in the step it is taken, since it is the one
+the step began with; a call is made as the tick is handled, and the triggered state of an event is
+taken as the step ends (below). `$past(e, k)` reads the kth strictly prior tick (LRM 16.9.3), and a
+tick is prior to the time steps after its own, whichever region asks. So a history knows the time
+step its newest entry was recorded in, and a read in that same step passes over it. Every reader of
+the step then agrees, whether it ran before the process or after it, in the Observed region, the
+Reactive one or the Postponed one.
 
 **What is kept is each piece of the operand that has a past.** `$past(e)` is `e` evaluated where the
 call stands as of the tick it names: every static variable it reads as of that tick, every
 automatic, constant cast and value a procedural assertion saved as it is now. So a value per tick is
-kept for each largest piece of `e` that reads a sampled variable and nothing read as now, and makes
-no call, the triggered state of an event apart: operators and selects compute the same over a tick's
-values whenever they run. `$past(mem[addr])` with a static `addr` keeps one element per tick,
-`$past(mem[i])` with an automatic `i` keeps `mem`, `$past(const'(x))` keeps nothing. A piece read
-inside another sampled value function of the operand is kept as that function's history holds it, at
-each tick of the outer function's clock, so functions nest across clocks with every history of a
-fixed depth.
+kept for each largest piece of `e` that can change, reads nothing as now, and has a value of its
+own. `$past(mem[addr])` with a static `addr` keeps one element per tick, `$past(mem[i])` with an
+automatic `i` keeps `mem`, `$past(const'(x))` keeps nothing. What an iteration, a pattern or a
+queue's `$` stands for has a value only within the expression binding it, so
+`$past(q.sum() with (f(item)))` keeps the sum. Another sampled value function inside `e` is a value
+of the outer function's tick as any other part is; where its own operand reads something as now, the
+outer history keeps, at each of its ticks, what the inner one holds of each piece. So functions nest
+across clocks with every history of a fixed depth.
 
-**The triggered state of an event is kept as each tick's time step ends.** Its sampled value is its
-current value, and its past one is what it was in the Postponed region of the past tick (LRM
-16.5.1), so an event triggered anywhere in the step counts, in the Reactive region too. The state,
-the event it is asked of included, is therefore a piece of its own, `a` and `ev.triggered` two of
-them in `$past(a & ev.triggered)`: at each tick the clock's process leaves a record to be made in
-the Postponed region. No read needs to know which has run, since none in the step looks at that
-tick. The default is false whatever an initializer triggered. The state of an event chosen by an
-automatic variable, a call, a constant cast, another sampled value or a virtual interface is not yet
-kept, and a past value of one is refused.
+**A call in a piece is made at the tick, once.** `$past(f(x))` at one tick is what `f(x)` answered
+at the earlier one (LRM 16.9.3, F.6.2), and the sampled value of a call is the function called on
+its arguments' sampled values as the expression is evaluated (LRM 16.5.1), so the answer follows
+what the function reads by its own name, such as a module variable or the time, as it stood then.
+The clock's process makes the call, in the Observed region, where an assertion of that step makes
+the same one, whether or not anything reads the answer later. Where the tick a read reaches has not
+happened, the read makes the call itself, over the defaults of what the piece reads: no value stands
+for a call that nothing has made, and one made as the design activates could reach an object no
+process has made yet. So beside the answers the history keeps those defaults and whether each tick
+happened. A call handed something read as now cannot be made before the read, and is made there over
+its other arguments' past values. A member reached through a virtual interface counts as such, since
+which instance it lies in is settled at the read.
 
-A call in `e` is part of the value too: `$past(f(x))` at one tick is what `f(x)` answered at the
-earlier one (LRM 16.9.3, F.6.2), and only a call handed something read as it is now has to wait for
-the read. Keeping what a call answered is not yet implemented. Every call is made where `e` is read,
-on its arguments' past values, which is the same answer unless the function reads something no
-argument names, such as a module variable or the time. Making the call at each tick instead also
-makes it where the design activates, for the default sampled value, and there a function reaching an
-object no process has made yet would stop a program that never reads that value.
+**What asks for the triggered state of an event is kept as each tick's time step ends.** The sampled
+value of the state is its current value, and its past one is what it was in the Postponed region of
+the past tick (LRM 16.5.1), so an event triggered anywhere in the step counts, in the Reactive
+region too. A piece holding such a state is therefore recorded whole in the Postponed region, where
+the sampled values beside the state are still those the step began with: at each tick the clock's
+process leaves the record to be made there. No read needs to know which has run, since none in the
+step looks at that tick. A function called there may write nothing that schedules work, since the
+step is ending, and one that does stops the run. The default of each state is false whatever an
+initializer triggered. The state of an event chosen by an automatic variable, a constant cast or a
+virtual interface is not yet kept, and a past value of one is refused.
 
 Each history is static storage of the body the function is written in, or of the scope where it
 stands among the scope's own expressions, so it lives where that body's statics live, which the
 process recording it reaches. Its depth is the tick count, an elaboration-time constant, and it is
 installed full of each piece's default sampled value, which LRM 16.9.3 requires before the kth prior
-tick exists, so it has no empty case and no counter. A read names the entry where the history keeps
-it, so `$past(mem[i])` reaches one element of the kept `mem`. A clocking block input is read, by
-every sampled read, as the value its block samples at the event (LRM 16.5.1, 14.13), computed as the
-block computes it rather than read from the input's variable, which the block writes later in the
-same step. Which input a name denotes there is decided where the name is resolved, since a read for
-the sampled value denotes the block's sample and any other read the variable. An input sampling by
-`#1step` samples its signal's sampled value, so a sampled read from any other scope, by a
-hierarchical name or through a virtual interface, resolves to that signal and is kept as any
-variable is; one whose signal is an expression rather than a variable or net of the block's scope is
-not yet carried out from another scope. Where the value is a handle the history keeps references, so
-sampling extends an object's life by at most the declared depth per history: `$past` has to answer
-with a handle a member can be reached through (LRM 8.4).
+tick exists, so it has no empty case and no counter. A piece a call makes is the exception above,
+and whether its tick happened is one more history, installed full of no. A read names the entry
+where the history keeps it, so `$past(mem[i])` reaches one element of the kept `mem`. A clocking
+block input is read, by every sampled read, as the value its block samples at the event (LRM 16.5.1,
+14.13), computed as the block computes it rather than read from the input's variable, which the
+block writes later in the same step. Which input a name denotes there is decided where the name is
+resolved, since a read for the sampled value denotes the block's sample and any other read the
+variable. An input sampling by `#1step` samples its signal's sampled value, so a sampled read from
+any other scope, by a hierarchical name or through a virtual interface, resolves to that signal and
+is kept as any variable is; one whose signal is an expression rather than a variable or net of the
+block's scope is not yet carried out from another scope. Where the value is a handle the history
+keeps references, so sampling extends an object's life by at most the declared depth per history:
+`$past` has to answer with a handle a member can be reached through (LRM 8.4).
 
 A design that samples nothing pays nothing. No place keeps a sampled value, and no process records
 one.
