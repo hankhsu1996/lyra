@@ -7,6 +7,7 @@
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/support/library_decl.hpp"
 
 namespace lyra::mir {
 
@@ -34,8 +35,11 @@ struct ClassObjectRootRef {
 // name: an object the simulator owns and nothing more. A class object is one
 // and has more, what the language gives every class (LRM 8.3, 18.14), which is
 // why it can be made only where something is running; this can be made in any
-// phase of a run.
+// phase of a run. The other roots each fix how long an object of theirs lives;
+// here it follows from what the lowering builds the object for.
 struct ObjectRootRef {
+  support::ObjectLifetime lifetime;
+
   auto operator==(const ObjectRootRef&) const -> bool = default;
 };
 

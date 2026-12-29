@@ -575,9 +575,10 @@ axes:
 - A SystemVerilog class extends another class or the class-object root, is reached by a managed
   reference, and is built by `new`.
 
-A class the lowering makes for its own use is a fourth reading, and may extend the plain managed
-object root instead of the class-object root, where nothing is running to give a new object its
-random generator (LRM 18.14).
+A class the lowering makes for its own use is a fourth reading, and may extend the plain object root
+instead of the class-object root, where nothing is running to give a new object its random generator
+(LRM 18.14). Such a class states with that root how long an object of it lives: for the whole run,
+or while a handle refers to it.
 
 The post-construction lifecycle bodies are the class's own, named by its definition rather than
 carried on a reference to a base: what roots a value in the tree says nothing about how one runs,
@@ -618,4 +619,4 @@ A mental model, for a package generic specialized on a type an interface port re
 - SV `$cast(x, y)` toward that type <-> `IsOf(y, self->box_narrow)`
 
 Current implementation: a class that is a type of instances keeps its static properties in an object
-of a class the compiler states beside it, which its run-time class holds.
+of a class the compiler states beside it, which its run-time class holds for the whole run.

@@ -37,6 +37,7 @@
 #include "lyra/support/data_object.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/float_width.hpp"
+#include "lyra/support/library_decl.hpp"
 #include "lyra/support/port_direction.hpp"
 #include "lyra/support/value_operation.hpp"
 
@@ -342,7 +343,15 @@ class MirDumper {
             [](const ObjectTreeRootRef&) -> std::string {
               return "ObjectTreeRoot";
             },
-            [](const ObjectRootRef&) -> std::string { return "ObjectRoot"; },
+            [](const ObjectRootRef& root) -> std::string {
+              switch (root.lifetime) {
+                case support::ObjectLifetime::kStatic:
+                  return "ObjectRoot(static)";
+                case support::ObjectLifetime::kManaged:
+                  return "ObjectRoot(managed)";
+              }
+              throw InternalError("mir::Dump: unknown ObjectLifetime");
+            },
             [](const ClassObjectRootRef&) -> std::string {
               return "ClassObjectRoot";
             }},

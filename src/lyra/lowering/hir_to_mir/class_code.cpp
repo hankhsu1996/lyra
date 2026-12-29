@@ -39,6 +39,7 @@
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/library_callback.hpp"
+#include "lyra/support/library_decl.hpp"
 #include "lyra/support/mutability.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -305,7 +306,11 @@ auto StaticsClassFromDeclaration(
   stated.defining_unit = std::move(defining_unit);
   stated.identity = support::Extended(
       unit_lowerer.Hir().classes.PathOf(cls), support::StaticsStep{});
-  stated.base = mir::ClassRef{mir::ObjectRootRef{}};
+  // Each run-time class holds one object of it, or of a class extending it, and
+  // the run keeps every run-time class to its end, so the static properties in
+  // it last the whole run (LRM 8.9).
+  stated.base = mir::ClassRef{
+      mir::ObjectRootRef{.lifetime = support::ObjectLifetime::kStatic}};
   stated.self_pointer_type = unit_lowerer.SelfPointerTo(id);
   for (const hir::StaticPropertyId property :
        declared.static_properties.Ids()) {

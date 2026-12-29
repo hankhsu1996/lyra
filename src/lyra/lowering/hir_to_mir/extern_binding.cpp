@@ -31,6 +31,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/library_decl.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 namespace {
@@ -457,7 +458,8 @@ auto DefineExternCallback(
 
   mir::Class cls{};
   cls.identity = unit_lowerer.NameUnnamedClass();
-  cls.base = mir::ClassRef{mir::ObjectRootRef{}};
+  cls.base = mir::ClassRef{
+      mir::ObjectRootRef{.lifetime = support::ObjectLifetime::kManaged}};
   cls.implements = {binding.callback};
   cls.is_final = true;
   cls.self_pointer_type = self_pointer;
