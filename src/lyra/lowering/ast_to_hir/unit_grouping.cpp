@@ -347,8 +347,10 @@ class Grouping {
     }
     being_classed_.pop_back();
     if (cyclic_.contains(body)) written = own;
-    return units_.emplace(body, units_found_.Of(std::move(written)))
-        .first->second;
+    const std::uint64_t unit = units_found_.Of(std::move(written));
+    unit_names_.try_emplace(
+        unit, DefinitionNameOf(described) + "__" + Hex(unit));
+    return units_.emplace(body, unit).first->second;
   }
 
   // The instances outside `inst` that what the design fixed for it reaches:
@@ -418,6 +420,13 @@ class Grouping {
     return std::exchange(units_, {});
   }
 
+  // The name of each of those units, its definition and the digest of what it
+  // publishes, taken out of the grouping once it is done.
+  [[nodiscard]] auto TakeUnitNames()
+      -> std::unordered_map<std::uint64_t, std::string> {
+    return std::exchange(unit_names_, {});
+  }
+
  private:
   // The instance whose lowering serves `inst`: `inst` itself, or, at or inside
   // a virtual interface instance that an instance of the design serves, the
@@ -463,6 +472,7 @@ class Grouping {
   };
   std::unordered_map<Body, Description> descriptions_;
   std::unordered_map<Body, std::uint64_t> units_;
+  std::unordered_map<std::uint64_t, std::string> unit_names_;
   // The lowerings being described and those whose unit is being worked out,
   // outermost first.
   std::vector<Body> being_described_;
@@ -612,18 +622,10 @@ auto GroupLowerings(
   for (const slang::ast::InstanceSymbol* inst : lowered) {
     grouping.UnitOf(*inst);
   }
-  std::unordered_map<const slang::ast::InstanceBodySymbol*, std::uint64_t>
-      units = grouping.TakeUnits();
-  // A unit is named by its definition and the digest of what it publishes.
-  std::unordered_map<std::uint64_t, std::string> unit_names;
-  for (const auto& [body, unit] : units) {
-    unit_names.try_emplace(
-        unit, DefinitionNameOf(InstantiationOf(*body)) + "__" + Hex(unit));
-  }
   return std::make_unique<UnitNames>(
-      std::move(units), std::move(unit_names), grouping.TakeBlockClasses(),
-      grouping.TakeServingBodies(), std::move(virtual_interface_instances),
-      generates);
+      grouping.TakeUnits(), grouping.TakeUnitNames(),
+      grouping.TakeBlockClasses(), grouping.TakeServingBodies(),
+      std::move(virtual_interface_instances), generates);
 }
 
 }  // namespace lyra::lowering::ast_to_hir

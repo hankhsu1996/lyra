@@ -5,6 +5,8 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <format>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -37,12 +39,20 @@ constexpr std::string_view kSourceLineMark = "#line __lyra_source_line__ ";
 
 constexpr std::string_view kLineDirective = "#line ";
 
+// `line` as it stands after `opening`, which says what the text is of it.
+auto LineNamed(std::string_view opening, const SourceLine& line)
+    -> std::string {
+  std::string text(opening);
+  std::format_to(std::back_inserter(text), "{} {}", line.line, line.file);
+  return text;
+}
+
 auto LineDirective(const SourceLine& line) -> std::string {
-  return TextOf(kLineDirective, line.line, " ", line.file);
+  return LineNamed(kLineDirective, line);
 }
 
 auto SourceLineMark(const SourceLine& line) -> std::string {
-  return TextOf(kSourceLineMark, line.line, " ", line.file);
+  return LineNamed(kSourceLineMark, line);
 }
 
 // The source line `text` marks, or nothing where it is no such mark.

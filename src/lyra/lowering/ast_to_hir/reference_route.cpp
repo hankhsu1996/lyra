@@ -367,7 +367,11 @@ auto UnitLowerer::LoopSelects(
     const slang::ast::Expression* select = LoopBlockSelectOf(element);
     if (select == nullptr) continue;
     WalkFrame at_name = frame;
-    at_name.expansion_stack.resize(expansions_around);
+    at_name.expansion_stack.erase(
+        std::next(
+            at_name.expansion_stack.begin(),
+            static_cast<std::ptrdiff_t>(expansions_around)),
+        at_name.expansion_stack.end());
     auto stated = LoopSelect(at_name, *select);
     if (!stated) return std::unexpected(std::move(stated.error()));
     lowered.emplace_back(element.symbol, *stated);

@@ -32,6 +32,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/base/registry.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
@@ -1180,17 +1181,16 @@ auto UnitLowerer::InternOwnClass(
   const hir::ClassId id = unit_.classes.DeclareOwn(DefPathOf(cls, Names()));
   class_cache_.emplace(&cls, id);
 
-  auto decl_owner = std::make_unique<hir::ClassDecl>();
-  hir::ClassDecl& decl = *decl_owner;
-  decl.span = EnterOwner(cls).declared_at;
-  const diag::FailureContext at(decl.span);
-  decl.fixed_name = FixedNameOf(cls);
+  const source::SpanId declared_at = EnterOwner(cls).declared_at;
+  const diag::FailureContext at(declared_at);
 
   // A class is the declaration scope that owns the lexical scopes of every
   // body it declares, each method, prototype and property initializer among
   // them.
   const slang::ast::Scope& replicating = ReplicatingScope(cls);
-  DeclareProceduralScopes(cls, cls, *this, decl.procedural_scopes);
+  auto procedural_scopes = std::make_unique<
+      base::Registry<hir::ProceduralScopeDecl, hir::ProceduralScopeId>>();
+  DeclareProceduralScopes(cls, cls, *this, *procedural_scopes);
 
   // The class this one extends (LRM 8.13), which may live in another unit. An
   // interface class extends none and reaches its parents through `implements`
@@ -1309,10 +1309,11 @@ auto UnitLowerer::InternOwnClass(
   // name a peer whatever order the source declared them in (LRM 13.7) and so a
   // method whose definition sits outside the class body is still nameable from
   // inside it (LRM 8.24).
+  base::Registry<hir::SubroutineDecl, hir::MethodId> methods;
   for (std::size_t i = 0; i < defined_methods.size() + pure_prototypes.size() +
                                   defaulted_formals.size();
        ++i) {
-    decl.methods.Declare();
+    methods.Declare();
   }
   // A constraint block is a member of the class as a method is (LRM 18.5),
   // overridden by a block of its name in a class extending this one (LRM
@@ -1320,7 +1321,7 @@ auto UnitLowerer::InternOwnClass(
   // published as one.
   const auto& constraint_blocks = members.constraint_blocks;
   for (std::size_t i = 0; i < constraint_blocks.size(); ++i) {
-    decl.methods.Declare();
+    methods.Declare();
   }
 
   // What this class declares, as every unit reads it, each method at the
@@ -1604,7 +1605,10 @@ auto UnitLowerer::InternOwnClass(
           .cls = &cls,
           .id = id,
           .replicating_scope = &replicating,
-          .decl = std::move(decl_owner),
+          .declared_at = declared_at,
+          .fixed_name = FixedNameOf(cls),
+          .methods = std::move(methods),
+          .procedural_scopes = std::move(procedural_scopes),
           .members = &members});
   return id;
 }
@@ -1664,8 +1668,7 @@ void UnitLowerer::ReadPendingDeclarations() {
 auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
     -> hir::ClassDecl {
   const slang::ast::ClassType& cls = *pending.cls;
-  hir::ClassDecl& decl = *pending.decl;
-  const diag::FailureContext at(decl.span);
+  const diag::FailureContext at(pending.declared_at);
   // What lowering the class's body states or refuses without a span of its
   // own stands at the class.
   const source::Span span = frontend::PointSpanOf(cls.location);
@@ -1677,17 +1680,18 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   // A class a namespace holds stands in no scope of the design hierarchy, so
   // the run-time classes its bodies name are its own run-time class's to
   // resolve.
+  hir::RunTimeClassLinkage run_time_class_linkage;
   const WalkFrame class_frame =
       OutermostFrame()
           .WithDeclaringScope(
               DeclaringScopeChain(*pending.replicating_scope),
               pending.replicating_scope)
           .WithSourceOwner(class_owner)
-          .WithProceduralScopeOwner(&cls, &decl.procedural_scopes)
+          .WithProceduralScopeOwner(&cls, pending.procedural_scopes.get())
           .WithRunTimeClassReferences(
               IsInstanceScope(*pending.replicating_scope)
                   ? nullptr
-                  : &decl.run_time_class_linkage.references);
+                  : &run_time_class_linkage.references);
 
   for (const auto* method : defined_methods) {
     auto method_decl = LowerSubroutineDecl(*this, *method, class_frame);
@@ -1695,7 +1699,8 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
       Report(std::move(method_decl.error()));
       continue;
     }
-    decl.methods.Define(members.PositionOf(*method), *std::move(method_decl));
+    pending.methods.Define(
+        members.PositionOf(*method), *std::move(method_decl));
   }
 
   // A pure virtual method (LRM 8.21) is a member of the class like any other,
@@ -1707,7 +1712,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
       Report(std::move(proto_decl.error()));
       continue;
     }
-    decl.methods.Define(
+    pending.methods.Define(
         members.PositionOf(*proto->getSubroutine()), *std::move(proto_decl));
   }
 
@@ -1727,7 +1732,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
       Report(std::move(evaluator.error()));
       continue;
     }
-    decl.methods.Define(position, *std::move(evaluator));
+    pending.methods.Define(position, *std::move(evaluator));
   }
 
   for (const auto* block : members.constraint_blocks) {
@@ -1736,7 +1741,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
       Report(std::move(block_decl.error()));
       continue;
     }
-    decl.methods.Define(members.PositionOf(*block), *std::move(block_decl));
+    pending.methods.Define(members.PositionOf(*block), *std::move(block_decl));
   }
 
   // The class's `new` (LRM 8.7), lowered once every method identity exists so
@@ -1783,7 +1788,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
       user_constructor.has_value()
           ? *std::move(user_constructor)
           : SynthesizeDefaultConstructor(
-                unit_.builtins.void_type, decl.span, class_frame,
+                unit_.builtins.void_type, pending.declared_at, class_frame,
                 DeclaredInLibraryText(cls));
 
   // A property initializer (LRM 8.7) runs during construction and may read
@@ -1806,6 +1811,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   // established that every formal of the base constructor has a default -- so
   // an answer of nothing is the last case.
   const slang::ast::Expression* base_clause = nullptr;
+  hir::BaseCall base_call;
   const auto enter_base =
       [&](const slang::ast::Type* base_type) -> diag::Result<void> {
     const slang::ast::Expression* written = cls.getBaseConstructorCall();
@@ -1841,8 +1847,8 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
         base_type->getCanonicalType().as<slang::ast::ClassType>(), class_frame,
         span);
     if (!base_class) return std::unexpected(std::move(base_class.error()));
-    decl.run_time_class_linkage.base = *std::move(base_class);
-    decl.base_call = hir::BaseCall{
+    run_time_class_linkage.base = *std::move(base_class);
+    base_call = hir::BaseCall{
         .arguments = *std::move(base_arguments),
         .span = init_frame.InternSpan(
             written != nullptr ? frontend::SpanOf(written->sourceRange)
@@ -1867,8 +1873,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
       continue;
     }
     if (reached->has_value()) {
-      decl.run_time_class_linkage.local_interfaces.push_back(
-          **std::move(reached));
+      run_time_class_linkage.local_interfaces.push_back(**std::move(reached));
     }
   }
   // A static property initializer (LRM 8.9 / 10.5) runs once for the cell
@@ -1878,8 +1883,11 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   // no such receiver is in scope; a downstream initializer that names another
   // static property of the same class reads it as `Cls::other_prop` (a
   // `StaticPropertyRef`), never through the constructor's receiver.
+  hir::ProceduralBody static_init;
   const WalkFrame static_init_frame =
-      class_frame.WithProceduralBody(&decl.static_init, class_owner);
+      class_frame.WithProceduralBody(&static_init, class_owner);
+  std::vector<hir::StaticPropertyInit> static_property_inits;
+  std::vector<hir::FieldInit> field_inits;
   for (const auto& prop : MembersOfType<slang::ast::ClassPropertySymbol>(cls)) {
     if (prop.getParentScope() != &cls) continue;
     const auto* init = prop.getInitializer();
@@ -1890,11 +1898,11 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
         Report(std::move(init_expr.error()));
         continue;
       }
-      decl.static_property_inits.push_back(
+      static_property_inits.push_back(
           hir::StaticPropertyInit{
               .target = StaticPropertyPositionOf(
                   pending.id, support::UnqualifiedName(std::string{prop.name})),
-              .value = decl.static_init.exprs.Add(*std::move(init_expr)),
+              .value = static_init.exprs.Add(*std::move(init_expr)),
               .lexical_scope = std::nullopt});
       continue;
     }
@@ -1903,7 +1911,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
       Report(std::move(init_expr.error()));
       continue;
     }
-    decl.field_inits.push_back(
+    field_inits.push_back(
         hir::FieldInit{
             .target = PropertyPositionOf(pending.id, prop.name),
             .value = constructor.body.exprs.Add(*std::move(init_expr))});
@@ -1921,10 +1929,10 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
         Report(std::move(init_expr.error()));
         continue;
       }
-      decl.static_property_inits.push_back(
+      static_property_inits.push_back(
           hir::StaticPropertyInit{
               .target = StaticPropertyPositionOf(pending.id, local.name),
-              .value = decl.static_init.exprs.Add(*std::move(init_expr)),
+              .value = static_init.exprs.Add(*std::move(init_expr)),
               .lexical_scope = LookupProceduralScope(
                   local.var->getParentScope()->asSymbol())});
     }
@@ -1936,8 +1944,17 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
     constructor.summary = AccessesOfConstruction(
         init_lowerer, init_frame, cls, constructor_sym, base_clause);
   }
-  decl.constructor = std::move(constructor);
-  return std::move(*pending.decl);
+  return hir::ClassDecl{
+      .span = pending.declared_at,
+      .methods = std::move(pending.methods),
+      .constructor = std::move(constructor),
+      .base_call = std::move(base_call),
+      .run_time_class_linkage = std::move(run_time_class_linkage),
+      .field_inits = std::move(field_inits),
+      .static_init = std::move(static_init),
+      .static_property_inits = std::move(static_property_inits),
+      .procedural_scopes = std::move(*pending.procedural_scopes),
+      .fixed_name = std::move(pending.fixed_name)};
 }
 
 auto UnitLowerer::AddComposedType(hir::Type type) const -> hir::TypeId {

@@ -10,6 +10,12 @@
 # overridden; here a class says which kind it is in a byte and its base's method
 # goes to the one of that kind, as an LLVM value's does, or the call names the
 # class, as a visitor's and a template's do.
+#
+# Three ask about what is so on purpose. Which types may be thrown, and where,
+# is `tools/policy/check_exceptions.py`'s to say, the runtime's control effect,
+# which is no error, among them. The standard has `$system` run a command as
+# C's `system` does (LRM 20.17.1). And a test draws the same numbers every run,
+# so that what it says of a tree is always the same.
 Checks: >
   -*,
   google-*,
@@ -34,8 +40,11 @@ Checks: >
   -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
   -bugprone-easily-swappable-parameters,
   -bugprone-branch-clone,
+  -bugprone-command-processor,
   -bugprone-derived-method-shadowing-base-method,
+  -bugprone-random-generator-seed,
   -bugprone-signed-bitwise,
+  -bugprone-std-exception-baseclass,
   -bugprone-unchecked-optional-access,
 
 CheckOptions:
@@ -66,6 +75,14 @@ CheckOptions:
   # the standard library does not state of its constructor.
   - key: bugprone-throwing-static-initialization.AllowedTypes
     value: "time_point"
+
+  # Two exceptions the standard library raises are no failure a caller could
+  # answer, so a function stated to throw nothing may meet one and end the
+  # process there: visiting a variant that holds nothing, which only another
+  # exception leaves behind, and formatting by a string that is no format,
+  # which `std::format` checks as it is compiled.
+  - key: bugprone-exception-escape.IgnoredExceptions
+    value: "bad_variant_access,format_error"
 
   # Google's naming conventions.
   # See: https://gist.github.com/airglow923/1fa3bda42f2b193920d7f46ee8345e04

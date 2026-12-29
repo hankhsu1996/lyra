@@ -60,19 +60,16 @@ auto RangesOf(
     const std::optional<SliceIndices>& slice) -> mir::ExprId {
   const auto range = [&](const hir::UnpackedRange& dim) {
     return mir::DimensionRange{
-        .left = mir::BuildMachineIntLiteral(unit, block, dim.left),
-        .right = mir::BuildMachineIntLiteral(unit, block, dim.right),
-        .direction = dim.Direction()};
+        mir::BuildMachineIntLiteral(unit, block, dim.left),
+        mir::BuildMachineIntLiteral(unit, block, dim.right), dim.Direction()};
   };
   const hir::UnpackedRange& highest = dims.front();
   // A slice runs the way the array it is taken from does, which its zero-based
   // type keeps (LRM 7.4.5); a slice of one element reads the same either way.
   std::vector<mir::DimensionRange> ranges{
-      slice.has_value() ? mir::DimensionRange{
-                              .left = slice->left,
-                              .right = slice->right,
-                              .direction = highest.Direction()}
-                        : range(highest)};
+      slice.has_value()
+          ? mir::DimensionRange{slice->left, slice->right, highest.Direction()}
+          : range(highest)};
   for (const hir::UnpackedRange& below : dims.subspan(1)) {
     ranges.push_back(range(below));
   }

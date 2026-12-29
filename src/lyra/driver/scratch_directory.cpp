@@ -88,7 +88,9 @@ auto ScratchDirectory::Create()
       continue;
     }
     struct stat made{};
-    if (::fstat(::dirfd(held), &made) != 0 || made.st_nlink == 0) {
+    const int descriptor = ::dirfd(held);
+    if (descriptor < 0 || ::fstat(descriptor, &made) != 0 ||
+        made.st_nlink == 0) {
       ::closedir(held);
       continue;
     }

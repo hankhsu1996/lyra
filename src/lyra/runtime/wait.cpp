@@ -1,8 +1,6 @@
 #include "lyra/runtime/wait.hpp"
 
-#include <bit>
 #include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <utility>
 #include <variant>
@@ -102,14 +100,14 @@ DecidingAndThrough::~DecidingAndThrough() {
 
 void DecidingAndThrough::Release() noexcept {
   switch (KindHeld()) {
-    case kThrough:
+    case Kind::kThrough:
       break;
-    case kDeciding: {
+    case Kind::kDeciding: {
       const Observation share =
           Observation::FromRaw(Address<ArmedObservation>());
       break;
     }
-    case kBoth: {
+    case Kind::kBoth: {
       const std::unique_ptr<Both> both(Address<Both>());
       const Observation share = Observation::FromRaw(both->deciding);
       break;
@@ -122,28 +120,27 @@ void DecidingAndThrough::Hold(
     Observation deciding, const ErasedReference* through) {
   Release();
   if (deciding.DecidesNothing()) {
-    word_ = std::bit_cast<std::uintptr_t>(through) | kThrough;
+    word_ = WordOf(through, Kind::kThrough);
     return;
   }
   ArmedObservation* const share = std::move(deciding).IntoRaw();
   if (through == nullptr) {
-    word_ = std::bit_cast<std::uintptr_t>(share) | kDeciding;
+    word_ = WordOf(share, Kind::kDeciding);
     return;
   }
-  word_ =
-      std::bit_cast<std::uintptr_t>(
-          std::make_unique<Both>(Both{.deciding = share, .through = through})
-              .release()) |
-      kBoth;
+  word_ = WordOf(
+      std::make_unique<Both>(Both{.deciding = share, .through = through})
+          .release(),
+      Kind::kBoth);
 }
 
 auto DecidingAndThrough::Deciding() const noexcept -> ArmedObservation* {
   switch (KindHeld()) {
-    case kThrough:
+    case Kind::kThrough:
       return nullptr;
-    case kDeciding:
+    case Kind::kDeciding:
       return Address<ArmedObservation>();
-    case kBoth:
+    case Kind::kBoth:
       return Address<Both>()->deciding;
   }
   return nullptr;
@@ -151,11 +148,11 @@ auto DecidingAndThrough::Deciding() const noexcept -> ArmedObservation* {
 
 auto DecidingAndThrough::Through() const noexcept -> const ErasedReference* {
   switch (KindHeld()) {
-    case kThrough:
+    case Kind::kThrough:
       return Address<const ErasedReference>();
-    case kDeciding:
+    case Kind::kDeciding:
       return nullptr;
-    case kBoth:
+    case Kind::kBoth:
       return Address<Both>()->through;
   }
   return nullptr;

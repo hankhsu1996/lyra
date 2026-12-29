@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -157,7 +158,7 @@ consteval auto OperationCount(
 
 // Every operation a kind is called by: its `kMethods`, then the requirements of
 // each of its `kTraits` in turn.
-template <const auto& kMethods, const auto& kTraits>
+template <auto kMethods, auto kTraits>
 consteval auto OperationsOf()
     -> std::array<support::BuiltinFn, OperationCount(kMethods, kTraits)> {
   std::array<support::BuiltinFn, OperationCount(kMethods, kTraits)>
@@ -189,15 +190,7 @@ template <typename Row, std::size_t N>
 consteval auto NamesTheSameOperations(
     std::span<const support::BuiltinFn> operations,
     const std::array<Row, N>& rows) -> bool {
-  if (operations.size() != rows.size()) {
-    return false;
-  }
-  for (std::size_t i = 0; i < rows.size(); ++i) {
-    if (operations[i] != rows[i].name) {
-      return false;
-    }
-  }
-  return true;
+  return std::ranges::equal(operations, rows, {}, {}, &Row::name);
 }
 
 }  // namespace lyra::mir

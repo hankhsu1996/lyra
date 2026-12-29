@@ -818,7 +818,7 @@ class OperandVisitor {
   explicit OperandVisitor(const Named& named) : named_(&named) {
   }
 
-  void operator()(const Operand& operand) const {
+  void VisitOperand(const Operand& operand) const {
     std::visit(
         Overloaded{
             [&](const Use& use) { (*named_)(use.value); },
@@ -828,103 +828,107 @@ class OperandVisitor {
         operand);
   }
 
-  void operator()(const Place& place) const {
-    (*this)(place.base);
+  void VisitPlace(const Place& place) const {
+    VisitOperand(place.base);
     for (const Projection& step : place.chain) {
       std::visit(
           Overloaded{
               [](const DerefProjection&) {}, [](const MemberProjection&) {},
               [](const ComponentProjection&) {},
               [&](const ElementProjection& element) {
-                EachOf(element.coordinates);
+                VisitOperands(element.coordinates);
               },
-              [&](const SliceProjection& slice) { (*this)(slice.start); },
-              [&](const IndexProjection& at) { (*this)(at.index); }},
+              [&](const SliceProjection& slice) { VisitOperand(slice.start); },
+              [&](const IndexProjection& at) { VisitOperand(at.index); }},
           step);
     }
   }
 
-  void operator()(const Destination& destination) const {
+  void VisitDestination(const Destination& destination) const {
     std::visit(
         Overloaded{
             [&](const Transient& defined) { (*named_)(defined.value); },
-            [&](const Place& place) { (*this)(place); }},
+            [&](const Place& place) { VisitPlace(place); }},
         destination);
   }
 
-  void operator()(const CallInstr& call) const {
+  void VisitCall(const CallInstr& call) const {
     if (const auto* indirect = std::get_if<IndirectTarget>(&call.target)) {
-      (*this)(indirect->callee);
+      VisitOperand(indirect->callee);
     }
-    EachOf(call.args);
+    VisitOperands(call.args);
   }
 
-  void operator()(const Rvalue& value) const {
+  void VisitRvalue(const Rvalue& value) const {
     std::visit(
         Overloaded{
-            [&](const CallInstr& call) { (*this)(call); },
-            [&](const AggregateInstr& whole) { EachOf(whole.parts); },
-            [&](const DiscriminantInstr& read) { (*this)(read.place); },
-            [&](const LoadInstr& load) { (*this)(load.place); },
-            [&](const AddrOfInstr& address) { (*this)(address.place); },
+            [&](const CallInstr& call) { VisitCall(call); },
+            [&](const AggregateInstr& whole) { VisitOperands(whole.parts); },
+            [&](const DiscriminantInstr& read) { VisitPlace(read.place); },
+            [&](const LoadInstr& load) { VisitPlace(load.place); },
+            [&](const AddrOfInstr& address) { VisitPlace(address.place); },
             [&](const BinaryInstr& binary) {
-              (*this)(binary.lhs);
-              (*this)(binary.rhs);
+              VisitOperand(binary.lhs);
+              VisitOperand(binary.rhs);
             },
-            [&](const UnaryInstr& unary) { (*this)(unary.operand); },
-            [&](const CastInstr& cast) { (*this)(cast.operand); },
-            [&](const UseInstr& use) { (*this)(use.operand); }},
+            [&](const UnaryInstr& unary) { VisitOperand(unary.operand); },
+            [&](const CastInstr& cast) { VisitOperand(cast.operand); },
+            [&](const UseInstr& use) { VisitOperand(use.operand); }},
         value);
   }
 
-  void operator()(const InstrData& instr) const {
+  void VisitInstr(const InstrData& instr) const {
     std::visit(
         Overloaded{
             [&](const AssignInstr& assign) {
-              (*this)(assign.destination);
-              (*this)(assign.value);
+              VisitDestination(assign.destination);
+              VisitRvalue(assign.value);
             },
             [&](const StoreInstr& store) {
-              (*this)(store.place);
-              (*this)(store.value);
+              VisitPlace(store.place);
+              VisitOperand(store.value);
             },
             // States when a local's bytes are in use, and uses none of them.
             [](const StorageInstr&) {},
-            [&](const BeginStorageInstr& begun) { (*this)(begun.place); },
-            [&](const EndStorageInstr& ended) { (*this)(ended.place); },
-            [&](const SetObjectClassInstr& set) { (*this)(set.object); },
-            [&](const SetDiscriminantInstr& set) { (*this)(set.place); },
-            [&](const SetClosureVTableInstr& set) { (*this)(set.place); },
+            [&](const BeginStorageInstr& begun) { VisitPlace(begun.place); },
+            [&](const EndStorageInstr& ended) { VisitPlace(ended.place); },
+            [&](const SetObjectClassInstr& set) { VisitOperand(set.object); },
+            [&](const SetDiscriminantInstr& set) { VisitPlace(set.place); },
+            [&](const SetClosureVTableInstr& set) { VisitPlace(set.place); },
             [&](const EndAndReplaceInstr& replaced) {
-              (*this)(replaced.place);
-              (*this)(replaced.value);
+              VisitPlace(replaced.place);
+              VisitRvalue(replaced.value);
             }},
         instr);
   }
 
-  void operator()(const TerminatorData& terminator) const {
+  void VisitTerminator(const TerminatorData& terminator) const {
     std::visit(
         Overloaded{
             [](const ReturnTerm&) {}, [](const BranchTerm&) {},
             [](const SuspendTerm&) {}, [](const AbandonTerm&) {},
             [](const UnwindResumeTerm&) {}, [](const UnreachableTerm&) {},
-            [&](const CondBranchTerm& branch) { (*this)(branch.condition); },
-            [&](const SwitchTerm& dispatch) { (*this)(dispatch.discriminant); },
-            [&](const DepartTerm& depart) { (*this)(depart.departure); },
-            [&](const InvokeTerm& call) {
-              (*this)(call.destination);
-              (*this)(call.call);
+            [&](const CondBranchTerm& branch) {
+              VisitOperand(branch.condition);
+            },
+            [&](const SwitchTerm& dispatch) {
+              VisitOperand(dispatch.discriminant);
+            },
+            [&](const DepartTerm& depart) { VisitOperand(depart.departure); },
+            [&](const InvokeTerm& invoke) {
+              VisitDestination(invoke.destination);
+              VisitCall(invoke.call);
             },
             [&](const ReceiveDepartureTerm& taken) {
-              (*this)(taken.departure);
+              VisitDestination(taken.departure);
             }},
         terminator);
   }
 
  private:
-  void EachOf(const std::vector<Operand>& operands) const {
+  void VisitOperands(const std::vector<Operand>& operands) const {
     for (const Operand& operand : operands) {
-      (*this)(operand);
+      VisitOperand(operand);
     }
   }
 
@@ -937,14 +941,14 @@ class OperandVisitor {
 void RequireConstantOfType(
     const CompilationUnit& unit, TypeId type, const Constant& constant) {
   const Type& stated = unit.types.Get(type);
+  const auto refusal = [&](std::string_view what) {
+    return std::format(
+        "lir verify: {} is stated as a value of a type it is no value of, a "
+        "{} -- please report this as a bug",
+        what, stated.KindName());
+  };
   const auto require = [&](bool holds, std::string_view what) {
-    if (!holds) {
-      throw InternalError(
-          std::format(
-              "lir verify: {} is stated as a value of a type it is no value "
-              "of, a {} -- please report this as a bug",
-              what, stated.KindName()));
-    }
+    if (!holds) throw InternalError(refusal(what));
   };
   const auto require_parts = [&](std::span<const Constant> parts,
                                  std::span<const TypeId> types) {
@@ -999,9 +1003,9 @@ void RequireConstantOfType(
           },
           [&](const ConstantArray& array) {
             const auto* run = stated.As<ArrayType>();
-            require(
-                run != nullptr && run->size == array.elements.size(),
-                "a run of values");
+            if (run == nullptr || run->size != array.elements.size()) {
+              throw InternalError(refusal("a run of values"));
+            }
             for (const Constant& element : array.elements) {
               RequireConstantOfType(unit, run->element, element);
             }
@@ -1041,10 +1045,10 @@ void VerifyConstants(const CompilationUnit& unit) {
     for (const BasicBlock& block : fn.blocks) {
       for (const Instr& instr : block.instrs) {
         const diag::FailureContext at(instr.span);
-        visit(instr.data);
+        visit.VisitInstr(instr.data);
       }
       const diag::FailureContext ended_at(block.terminator.span);
-      visit(block.terminator.data);
+      visit.VisitTerminator(block.terminator.data);
     }
   }
 }
@@ -1306,7 +1310,7 @@ class StorageCheck {
         }
         // Begun by this instruction, so there for the check of what it names.
         Pass(instr.data, open);
-        CheckNamed(instr.data, open);
+        CheckNamed(instr, open);
       } else {
         if (const auto* storage = std::get_if<StorageInstr>(&instr.data)) {
           CheckMadeValueEnds(*storage, open);
@@ -1315,7 +1319,7 @@ class StorageCheck {
         // Made by this instruction, so in use for the check of what it names.
         ComeIntoUse(MadeBy(instr.data), open);
         BeMade(MadeBy(instr.data), open);
-        CheckNamed(instr.data, open);
+        CheckNamed(instr, open);
         Pass(instr.data, open);
       }
       if (CallsWhatCanUnwind(*unit_, *fn_, instr)) {
@@ -1326,7 +1330,7 @@ class StorageCheck {
     CheckMade(MadeBy(block.terminator.data), open);
     ComeIntoUse(MadeBy(block.terminator.data), open);
     BeMade(MadeBy(block.terminator.data), open);
-    CheckNamed(block.terminator.data, open);
+    CheckNamed(block.terminator, open);
     if (LeavesTheBody(block.terminator.data)) {
       CheckLeft(open);
       // Unwinding out of the body ends every byte of its frame.
@@ -1349,30 +1353,38 @@ class StorageCheck {
     }
   }
 
-  template <typename Statement>
-  void CheckNamed(const Statement& statement, const Open& open) const {
+  void CheckNamed(const Instr& instr, const Open& open) const {
     const auto named = Overloaded{
-        [&](LocalId local) {
-          // A value lying in another local's bytes is there while they are.
-          while (held_in_[local.value].has_value()) {
-            local = *held_in_[local.value];
-          }
-          const std::optional<std::size_t> bit = followed_as_[local.value];
-          if (!bit.has_value()) {
-            return;
-          }
-          if (!open.in_use[*bit]) {
-            Refuse("a local is named with no storage in use");
-          }
-          if (!fn_->locals.Get(local).NamesStorage() && !open.made[*bit]) {
-            Refuse("a value is named that was not made");
-          }
-          if (begins_[*bit] && !open.begun[*bit]) {
-            Refuse("a variable is named that has not begun, or has ended");
-          }
-        },
+        [&](LocalId local) { CheckNamedLocal(local, open); },
         [](const ConstOperand&) {}};
-    OperandVisitor{named}(statement);
+    OperandVisitor{named}.VisitInstr(instr.data);
+  }
+
+  void CheckNamed(const Terminator& terminator, const Open& open) const {
+    const auto named = Overloaded{
+        [&](LocalId local) { CheckNamedLocal(local, open); },
+        [](const ConstOperand&) {}};
+    OperandVisitor{named}.VisitTerminator(terminator.data);
+  }
+
+  void CheckNamedLocal(LocalId local, const Open& open) const {
+    // A value lying in another local's bytes is there while they are.
+    while (held_in_[local.value].has_value()) {
+      local = *held_in_[local.value];
+    }
+    const std::optional<std::size_t> bit = followed_as_[local.value];
+    if (!bit.has_value()) {
+      return;
+    }
+    if (!open.in_use[*bit]) {
+      Refuse("a local is named with no storage in use");
+    }
+    if (!fn_->locals.Get(local).NamesStorage() && !open.made[*bit]) {
+      Refuse("a value is named that was not made");
+    }
+    if (begins_[*bit] && !open.begun[*bit]) {
+      Refuse("a variable is named that has not begun, or has ended");
+    }
   }
 
   static void CheckLeft(const Open& open) {

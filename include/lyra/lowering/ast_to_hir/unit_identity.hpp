@@ -41,7 +41,6 @@ class ParameterSymbolBase;
 class Scope;
 class SubroutineSymbol;
 class Symbol;
-class Type;
 class ValueSymbol;
 class VariableSymbol;
 }  // namespace slang::ast

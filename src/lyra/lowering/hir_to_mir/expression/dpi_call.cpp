@@ -699,14 +699,11 @@ auto StatedRange(
   };
   if (!dimension.range.has_value()) {
     return mir::DimensionRange{
-        .left = bound(0),
-        .right = bound(-1),
-        .direction = support::RangeDirection::kAscending};
+        bound(0), bound(-1), support::RangeDirection::kAscending};
   }
   return mir::DimensionRange{
-      .left = bound(dimension.range->left),
-      .right = bound(dimension.range->right),
-      .direction = dimension.range->Direction()};
+      bound(dimension.range->left), bound(dimension.range->right),
+      dimension.range->Direction()};
 }
 
 // A loop over the elements of the array at `sv`, which `dimension` indexes, in
