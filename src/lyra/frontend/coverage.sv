@@ -313,11 +313,13 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   typedef step_t steps_t[$];
   typedef T values_t[$];
 
-  // Where one attempt at a sequence stands: the step it is in and how many
-  // times that step has matched.
+  // Where one attempt at a sequence stands: the step it is in, how many times
+  // that step has matched, and whether a value that is no match of it came
+  // since the last time it did.
   typedef struct {
     int step;
     int matched;
+    bit apart;
   } attempt_t;
 
   // A transition bin: one name for every sequence of `sequences`.
@@ -995,53 +997,72 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   endfunction
 
   // A sequence holding a step no value takes is no sequence of the bin, as a
-  // value the type does not hold is no value of one (LRM 19.5.7).
+  // value the type does not hold is no value of one (LRM 19.5.7), and neither
+  // is one that never reaches a second sample, which is no transition (LRM
+  // 19.5.2).
   function void end_sequence();
     foreach (pending_steps[i])
       if (pending_steps[i].values.size() == 0 && pending_steps[i].least > 0) return;
-    pending_sequences.push_back(pending_steps);
+    if (is_transition(pending_steps, pending_steps.size() - 1))
+      pending_sequences.push_back(pending_steps);
+  endfunction
+
+  // Whether the steps up to `last` can take two samples, the fewest a
+  // transition has (LRM 19.5.2).
+  local function bit is_transition(step_t steps[$], int last);
+    longint longest = 0;
+    for (int i = 0; i <= last; i++) begin
+      bit occurs = steps[i].values.size() > 0 && steps[i].most > 0;
+      if (occurs) longest += steps[i].most;
+      // Other values may come before a match of a goto or a nonconsecutive
+      // repetition, and between a nonconsecutive one and what follows it.
+      if (occurs && steps[i].repetition == COVERAGE_GOTO) longest++;
+      if ((occurs || i < last) && steps[i].repetition == COVERAGE_NONCONSECUTIVE) longest++;
+    end
+    return longest > 1;
   endfunction
 
   function void end_transition_bins();
     if (pending_array == COVERAGE_BIN_PER_VALUE) begin
       key_t concrete[$][$];
-      foreach (pending_sequences[s]) expand(pending_sequences[s], 0, {}, concrete);
-      foreach (concrete[c])
-        add_transition_bin($sformatf("%s[%s]", pending_name, spell_sequence(concrete[c])),
-                           pending_kind, '{steps_of(concrete[c])});
+      // A sequence the list names in several ways is one bin.
+      bit made[string];
+      foreach (pending_sequences[s]) begin
+        steps_t shapes[$];
+        shapes_of(pending_sequences[s], 0, {}, shapes);
+        foreach (shapes[k]) list_sequences(shapes[k], 0, {}, concrete);
+      end
+      foreach (concrete[c]) begin
+        string bin_name = $sformatf("%s[%s]", pending_name, spell_sequence(concrete[c]));
+        if (made.exists(bin_name)) continue;
+        made[bin_name] = 1;
+        add_transition_bin(bin_name, pending_kind, '{steps_of(concrete[c])});
+      end
     end else begin
       add_transition_bin(pending_name, pending_kind, pending_sequences);
     end
     pending_sequences.delete();
   endfunction
 
-  // Every sequence of values a sequence of steps of bounded length stands for:
-  // each step one of its values, repeated as many times as it repeats, and one
-  // sequence without the step where it may repeat no times. A sequence of no
-  // values is no transition.
-  local function void expand(step_t steps[$], int at, key_t prefix[$], ref key_t out[$][$]);
+  // Every sequence of values a shape stands for, one of its step's values at
+  // each sample.
+  local function void list_sequences(steps_t shape, int at, key_t prefix[$], ref key_t out[$][$]);
     key_t keys[$];
-    if (at == steps.size()) begin
-      if (prefix.size() > 0) out.push_back(prefix);
+    if (at == shape.size()) begin
+      out.push_back(prefix);
       return;
     end
-    if (steps[at].least == 0) expand(steps, at + 1, prefix, out);
-    list_keys(steps[at].values, keys);
-    foreach (keys[i]) begin
-      for (int times = steps[at].least == 0 ? 1 : steps[at].least; times <= steps[at].most; times++) begin
-        key_t longer[$] = prefix;
-        for (int k = 0; k < times; k++) longer.push_back(keys[i]);
-        expand(steps, at + 1, longer, out);
-      end
-    end
+    list_keys(shape[at].values, keys);
+    foreach (keys[i]) list_sequences(shape, at + 1, {prefix, keys[i]}, out);
   endfunction
 
   // Every shape a sequence of steps of bounded length takes: each step
-  // repeated each number of times it may repeat, as one step a sample.
+  // repeated each number of times it may repeat, as one step a sample. A shape
+  // of fewer than two samples is no transition (LRM 19.5.2).
   local function void shapes_of(step_t steps[$], int at, steps_t prefix, ref steps_t out[$]);
     step_t once;
     if (at == steps.size()) begin
-      out.push_back(prefix);
+      if (prefix.size() > 1) out.push_back(prefix);
       return;
     end
     once = steps[at];
@@ -1285,20 +1306,19 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   // sample, LRM 19.5.2).
   local function void sample_transitions(key_t key);
     bit any_completed = 0;
-    bit pending_before = 0;
-    bit pending_after = 0;
+    bit remains_pending = 0;
     foreach (transition_bins[t]) begin
       bit completed = 0;
       for (int s = 0; s < sequences[t].size(); s++) begin
         attempt_t next[$];
-        bit done = 0;
-        if (attempts[t][s].size() > 0) pending_before = 1;
-        attempts[t][s].push_back('{0, 0});
+        bit alone;
         for (int a = 0; a < attempts[t][s].size(); a++)
-          advance(sequences[t][s], attempts[t][s][a], key, next, done);
+          advance(sequences[t][s], attempts[t][s][a], key, next, completed);
+        if (next.size() > 0) remains_pending = 1;
+        // An attempt this value begins completes nothing with it, since one
+        // value is no transition.
+        advance(sequences[t][s], '{0, 0, 0}, key, next, alone);
         attempts[t][s] = next;
-        if (attempts[t][s].size() > 0) pending_after = 1;
-        if (done) completed = 1;
       end
       if (!completed || !transition_bins[t].gated || !collecting) continue;
       case (transition_bins[t].kind)
@@ -1312,37 +1332,41 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
         default: ;
       endcase
     end
-    if (default_sequence_present && default_sequence_gated && has_sample && !any_completed &&
-        !(pending_before && pending_after))
+    if (default_sequence_present && default_sequence_gated && has_sample && !any_completed && !remains_pending)
       default_sequence_count++;
     has_sample = 1;
   endfunction
 
-  // Where one attempt can go on taking `key`: as another match of its step,
-  // or, once the step matched often enough, as the first match of the next.
+  // Where one attempt can go on taking `key`: in its step, or in a later one
+  // once every step before that has matched often enough. A goto repetition is
+  // left only straight after a match, a nonconsecutive one at any later value
+  // (LRM 19.5.2).
   local function void advance(input step_t steps[$], attempt_t at, key_t key,
                               ref attempt_t next[$], ref bit done);
-    step_t now = steps[at.step];
-    bit fits = contains(now.values, key);
-    if (fits && at.matched < now.most) arrive(steps, attempt_t'{at.step, at.matched + 1}, next, done);
-    else if (!fits && at.matched < now.most && now.repetition != COVERAGE_CONSECUTIVE &&
-             now.repetition != COVERAGE_ONCE)
-      keep(next, at);
-    else if (!fits && at.matched >= now.least && now.repetition == COVERAGE_NONCONSECUTIVE)
-      keep(next, at);
-    if (at.matched >= now.least && at.step + 1 < steps.size()) begin
-      step_t after = steps[at.step + 1];
-      if (contains(after.values, key)) arrive(steps, attempt_t'{at.step + 1, 1}, next, done);
-      else if (after.repetition == COVERAGE_GOTO || after.repetition == COVERAGE_NONCONSECUTIVE)
-        if (at.step > 0 || at.matched > 0) keep(next, attempt_t'{at.step + 1, 0});
+    forever begin
+      step_t now = steps[at.step];
+      bit is_last = at.step == steps.size() - 1;
+      bit more = at.matched < now.most;
+      if (contains(now.values, key)) begin
+        if (more) begin
+          if (at.matched + 1 >= now.least && may_end_after(steps, at.step)) done = 1;
+          if (at.matched + 1 < now.most || !is_last)
+            keep(next, attempt_t'{at.step, at.matched + 1, 0});
+        end
+      end else if ((now.repetition == COVERAGE_GOTO && more) ||
+                   (now.repetition == COVERAGE_NONCONSECUTIVE && (more || !is_last))) begin
+        keep(next, attempt_t'{at.step, at.matched, 1});
+      end
+      if (is_last || at.matched < now.least) return;
+      if (at.apart && now.repetition != COVERAGE_NONCONSECUTIVE) return;
+      at = '{at.step + 1, 0, 0};
     end
   endfunction
 
-  local function void arrive(input step_t steps[$], attempt_t at, ref attempt_t next[$],
-                             ref bit done);
-    step_t now = steps[at.step];
-    if (at.step == steps.size() - 1 && at.matched >= now.least) done = 1;
-    if (at.matched < now.most || at.step + 1 < steps.size()) keep(next, at);
+  // Whether a sequence may end in its step `at`, every later one absent.
+  local function bit may_end_after(input step_t steps[$], int at);
+    for (int i = at + 1; i < steps.size(); i++) if (steps[i].least > 0) return 0;
+    return 1;
   endfunction
 
   local function void keep(ref attempt_t next[$], input attempt_t at);
@@ -1425,8 +1449,12 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
       if (transition_bins[t].kind != COVERAGE_BINS || transition_bins[t].first_index != index)
         continue;
       for (int s = 0; s < sequences[t].size(); s++)
-        for (int k = 0; k < sequences[t][s][$].values.size(); k++)
-          values.push_back(sequences[t][s][$].values[k]);
+        for (int at = sequences[t][s].size() - 1; at >= 0; at--) begin
+          if (sequences[t][s][at].most > 0 && is_transition(sequences[t][s], at))
+            for (int k = 0; k < sequences[t][s][at].values.size(); k++)
+              values.push_back(sequences[t][s][at].values[k]);
+          if (sequences[t][s][at].least > 0) break;
+        end
       normalize(values);
       return;
     end
