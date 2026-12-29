@@ -160,6 +160,12 @@ auto IsViolation(std::string_view body) -> bool {
          body.substr(close + 1).starts_with(" violation");
 }
 
+// The count of a time Lyra writes, which its unit follows (`37ns`): the unit is
+// the one the design's precision is stated in, as a case counts a time.
+auto ReadTime(std::string_view text) -> std::optional<std::uint64_t> {
+  return ReadDecimal(text.substr(0, text.find_first_not_of("0123456789")));
+}
+
 // The message $finish or $stop prints: the task quoted, then the time. It is
 // all the tool's, since neither task takes a message of the program's.
 auto ReadSimulationControl(std::string_view body)
@@ -168,12 +174,10 @@ auto ReadSimulationControl(std::string_view body)
        {std::pair{std::string_view{"'$finish' at time "}, ReportKind::kFinish},
         std::pair{std::string_view{"'$stop' at time "}, ReportKind::kStop}}) {
     if (body.starts_with(task)) {
-      std::string_view time = body.substr(task.size());
-      time = time.substr(0, time.find(','));
       return ObservedReport{
           .kind = kind,
           .line = std::nullopt,
-          .time = ReadDecimal(time),
+          .time = ReadTime(body.substr(task.size())),
           .scope = std::nullopt,
           .message = std::nullopt,
           .written = {}};
@@ -199,7 +203,7 @@ void ReadContext(std::string_view body, ObservedReport& report) {
     }
   }
   if (body.starts_with(kAt)) {
-    report.time = ReadDecimal(body.substr(kAt.size()));
+    report.time = ReadTime(body.substr(kAt.size()));
   }
 }
 

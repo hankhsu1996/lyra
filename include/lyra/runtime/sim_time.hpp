@@ -4,14 +4,31 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <optional>
+#include <string_view>
 
 #include "lyra/base/time.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/real.hpp"
 
+namespace lyra::base {
+class OutputStream;
+}  // namespace lyra::base
+
 namespace lyra::runtime {
 
 class RuntimeEffects;
+
+// Writes `time` as a count with its unit beside it, `301000ps`, as C++ writes a
+// duration. The unit is the one the precision is stated in, whatever the time,
+// so two times of one run compare by their digits. It asks for no memory.
+void WriteTimestamp(base::OutputStream& out, Timestamp time);
+
+// A time so written, or with any other unit of time (`2200ns`), as ticks of
+// 10^`precision_power` seconds; none where `text` is not one, is finer than a
+// tick can state, or counts past 64 bits.
+[[nodiscard]] auto ReadTicks(std::string_view text, std::int8_t precision_power)
+    -> std::optional<SimTime>;
 
 // `value` times 10^`exponent`, for an exponent of zero or more, capping at the
 // widest duration rather than wrapping. The cap is not defensive: LRM 9.4.1

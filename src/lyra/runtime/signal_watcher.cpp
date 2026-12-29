@@ -304,7 +304,7 @@ auto TakesTheEndingOnThisThread() noexcept -> bool {
 // around the files' hand-over as a stop's ending finishes them, and for the
 // same reason.
 void DeliverOnThisThread() noexcept {
-  BeginFinishingDumps(TheCut().where.time);
+  BeginFinishingDumps(TheCut().where.time.ticks);
   DeliverFinishedFiles();
   AwaitFinishedDumps();
 }
@@ -567,7 +567,7 @@ auto SignalWatcher::AwaitTheCut(void* self) -> void* {
 // stream's after.
 void SignalWatcher::EndAtTheCut() noexcept {
   const Cut& cut = TheCut();
-  BeginFinishingDumps(cut.where.time);
+  BeginFinishingDumps(cut.where.time.ticks);
   DeliverFinishedFiles();
   DeliverForeignOutput();
   AwaitFinishedDumps();
@@ -603,7 +603,7 @@ void SignalWatcher::EndForACrash(std::optional<CrashReport> why) noexcept {
                 ? TheCut().where
                 : DiagnosticDispatcher::Context{
                       .time = delivers ? TheCut().where.time
-                                       : watcher->run_->now_.load()};
+                                       : watcher->run_->CurrentTimestamp()};
   }
   base::DescriptorOutputStream out(STDERR_FILENO);
   PrintReport(

@@ -155,19 +155,19 @@ TEST(DiagnosticDispatcherTest, AFailureOfTheToolSaysWhereAndWhenItWasRaised) {
       Raised{
           .raised = under_a_statement,
           .expected = "test.sv:1:1: error: internal error: a broken invariant\n"
-                      "note: at time 0\n" +
+                      "note: at time 0ns\n" +
                       request},
       Raised{
           .raised =
               std::make_exception_ptr(InternalError("a broken invariant")),
           .expected = "error: internal error: a broken invariant\n"
-                      "note: at time 0\n" +
+                      "note: at time 0ns\n" +
                       request},
       Raised{
           .raised = std::make_exception_ptr(std::out_of_range("past the end")),
           .expected = "error: internal error: an exception nothing handles "
                       "(past the end)\n"
-                      "note: at time 0\n" +
+                      "note: at time 0ns\n" +
                       request},
   };
   for (const auto& [raised, expected] : cases) {

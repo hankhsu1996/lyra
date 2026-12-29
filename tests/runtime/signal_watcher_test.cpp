@@ -58,7 +58,7 @@ TEST(SignalWatcherDeathTest, AStopWaitsForTheOutermostOperation) {
       },
       testing::KilledBySignal(SIGTERM),
       "^inside both\ninside the outer\n(cut\n)?note: interrupted\nnote: at "
-      "time 0\n(cut\n)?$");
+      "time 0ns\n(cut\n)?$");
 }
 
 // A stop the system hands to another of the process's threads is taken by the
@@ -77,7 +77,7 @@ TEST(SignalWatcherDeathTest, AStopOnAnotherThreadIsTakenByTheDesignsThread) {
         AwaitTheEnd();
       },
       testing::KilledBySignal(SIGTERM),
-      "^standing\nnote: interrupted\nnote: at time 0\n$");
+      "^standing\nnote: interrupted\nnote: at time 0ns\n$");
 }
 
 // A second stop ends the process at once, whatever the first is still waiting
@@ -125,7 +125,7 @@ TEST(SignalWatcherDeathTest, AStopWhoseCopyWasLostIsTakenWhereTheRunEnds) {
         Say("past the end\n");
       },
       testing::KilledBySignal(SIGTERM),
-      "^ending\nnote: interrupted\nnote: at time 0\n$");
+      "^ending\nnote: interrupted\nnote: at time 0ns\n$");
 }
 
 }  // namespace

@@ -1,11 +1,14 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "lyra/abi/records.hpp"
@@ -56,7 +59,20 @@ class ValueDumps {
   // the dumps, save a crash after a stop's cut and an ending on another thread
   // the design's thread never lets go of its output for.
   void Begin(RuntimeEffects& runtime, Scope& root, std::int8_t precision_power);
-  // Ends every file, reporting a failure to write one.
+  // The time a window next opens or closes at, or the last there is where none
+  // does. No event of the queue stands for it, since an event would keep the
+  // simulation going to a time the design has nothing at.
+  [[nodiscard]] auto NextWindowEdge() const noexcept -> SimTime {
+    return next_edge_ < edges_.size() ? edges_[next_edge_].at
+                                      : std::numeric_limits<SimTime>::max();
+  }
+  // Opens and closes each window that does so at the current time, once the
+  // design does nothing more at it.
+  void ActOnWindowEdges();
+  // Has the time step under way do so as it ends.
+  void ActOnWindowEdgesAsTheStepEnds();
+  // The run is over. Ends every file, reporting a failure to write one, and
+  // says which of the options' windows never opened.
   void End();
 
   // LRM 21.7.1.1.
@@ -97,9 +113,11 @@ class ValueDumps {
     std::string path;
     std::int64_t levels;
   };
-  struct Window {
-    SimTime from;
-    SimTime to;
+  // The time the window an option wrote as `window` opens or closes at.
+  struct WindowEdge {
+    SimTime at;
+    bool opens;
+    std::string_view window;
   };
 
   // Whether the design's own `$dump*` tasks act, which `force` and `none`
@@ -123,6 +141,9 @@ class ValueDumps {
   void Start(
       const std::string& file, base::SourceLocation asked_at, SimTime now,
       const DumpSelection& selection);
+  // Starts the dump the options ask for, at the current time, unless the
+  // design's own `$dumpvars` has run by now and so starts the dump itself.
+  void StartFromOptions();
   [[nodiscard]] auto OptionSelection() -> DumpSelection;
   // Adds what `name` names to `selection`, an instance with `levels` below it;
   // whether it names something a dump records.
@@ -139,7 +160,6 @@ class ValueDumps {
   [[nodiscard]] auto FindVariable(
       Scope* instance, const abi::ScopeDeclarations& declared,
       std::span<const NamePart> name) -> const void*;
-  void OpenWindowsFrom(std::size_t index);
   // Has `act` act on each dump of ports `name` names: at once on one that has
   // started, and on one whose `$dumpports` ran in this time step once it
   // starts at the end of the step.
@@ -168,7 +188,13 @@ class ValueDumps {
   DumpSelection design_selection_;
   std::optional<SimTime> design_selected_at_;
   std::optional<std::uint64_t> limit_;
-  std::vector<Window> windows_;
+  // The windows' edges in the order they are acted on, and the first not acted
+  // on yet.
+  std::vector<WindowEdge> edges_;
+  std::size_t next_edge_ = 0;
+  // How many windows are open. The dump is on while any is, and all along where
+  // the options name none.
+  std::size_t windows_open_ = 0;
   // Every dump is reached by an ending, so what holds them changes only in an
   // output operation.
   std::unique_ptr<ValueDump> dump_;

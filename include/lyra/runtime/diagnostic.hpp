@@ -41,7 +41,7 @@ using ReportScope = std::variant<
 // way: the scope it was made in, and the time.
 struct ContextNote {
   ReportScope scope;
-  SimTime time = 0;
+  Timestamp time;
 };
 
 // Writes a report of the run in its one form: `<place>: <word>: <body>`, the
@@ -75,7 +75,7 @@ class DiagnosticDispatcher {
     // The scope the procedure runs in; none for a namespace's initializer and
     // for an action it started.
     const Scope* scope = nullptr;
-    SimTime time = 0;
+    Timestamp time;
     // Where the procedure is written; no place where none is running or no
     // source text states it.
     base::SourceLocation written_at{};

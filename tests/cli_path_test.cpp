@@ -200,17 +200,21 @@ auto KilledOnceAsked(const ProcessOutcome& outcome) -> bool {
   return stopped != nullptr && !stopped->ended.has_value();
 }
 
-// The count each line of `text` holds after `prefix` and nothing else, in the
-// order the lines are written, as a trace's lines and a dump's times are.
-auto CountsIn(std::string_view text, std::string_view prefix)
+// The count each line of `text` holds between `prefix` and `suffix` and nothing
+// else, in the order the lines are written, as a trace's lines, a dump's times
+// and the times a run says are.
+auto CountsIn(
+    std::string_view text, std::string_view prefix, std::string_view suffix)
     -> std::vector<std::uint64_t> {
   std::vector<std::uint64_t> counts;
   for (const auto line : std::views::split(text, '\n')) {
     const std::string_view whole(line.begin(), line.end());
-    if (!whole.starts_with(prefix)) {
+    if (whole.size() < prefix.size() + suffix.size() ||
+        !whole.starts_with(prefix) || !whole.ends_with(suffix)) {
       continue;
     }
-    const std::string_view digits = whole.substr(prefix.size());
+    const std::string_view digits = whole.substr(
+        prefix.size(), whole.size() - prefix.size() - suffix.size());
     std::uint64_t count = 0;
     const char* const last = std::to_address(digits.end());
     const auto [end, error] =
@@ -2624,27 +2628,27 @@ TEST(LyraRun, AReportIsPlacedAtTheStatementThatMadeIt) {
       std::format("run --backend {} --top Test placed.sv", backend));
   EXPECT_THAT(run, ExitedWithCode(Ne(0))) << backend << ": " << run.stderr_text;
   for (const std::string_view placed :
-       {"placed.sv:16:5: info: first\nnote: in 'Test.b' at time 0",
-        "placed.sv:17:5: warning: second\nnote: in 'Test.b' at time 0",
+       {"placed.sv:16:5: info: first\nnote: in 'Test.b' at time 0ns",
+        "placed.sv:17:5: warning: second\nnote: in 'Test.b' at time 0ns",
         "placed.sv:18:5: error: a 'semaphore' cannot be asked for a negative "
-        "number of keys\nnote: in 'Test' at time 0",
+        "number of keys\nnote: in 'Test' at time 0ns",
         "placed.sv:21:5: warning: a bounded queue grew past its declared "
         "bound, and the elements past it were dropped\nnote: in 'Test' at "
-        "time 0",
+        "time 0ns",
         "placed.sv:22:5: warning: a queue was written at an invalid index, "
-        "and the write was ignored\nnote: in 'Test' at time 0",
+        "and the write was ignored\nnote: in 'Test' at time 0ns",
         "placed.sv:23:37: warning: a queue was written at an invalid index, "
-        "and the write was ignored\nnote: in 'Test' at time 0",
+        "and the write was ignored\nnote: in 'Test' at time 0ns",
         "placed.sv:24:5: error: '$readmemh' cannot open the file "
-        "'no_such_file.mem'\nnote: in 'Test' at time 0",
+        "'no_such_file.mem'\nnote: in 'Test' at time 0ns",
         "placed.sv:25:5: warning: 'unique' violation; no case item "
-        "matched\nnote: in 'Test' at time 0",
+        "matched\nnote: in 'Test' at time 0ns",
         "placed.sv:29:5: error: assertion failed\nnote: in 'Test.b' at time "
-        "0",
+        "0ns",
         "placed.sv:30:5: error: the '$cast' assignment is invalid, so the "
-        "destination is left unchanged\nnote: in 'Test' at time 0",
+        "destination is left unchanged\nnote: in 'Test' at time 0ns",
         "placed.sv:32:21: error: a member reached through a null object "
-        "handle\nnote: in 'Test' at time 1"}) {
+        "handle\nnote: in 'Test' at time 1ns"}) {
     EXPECT_NE(run.stderr_text.find(placed), std::string::npos)
         << backend << ": no '" << placed << "' in: " << run.stderr_text;
   }
@@ -2674,7 +2678,7 @@ TEST(LyraRun, AReportIsPlacedAtTheStatementThatMadeIt) {
   EXPECT_NE(
       constructed.stderr_text.find(
           "constructed.sv:5:5: error: a member reached through a null "
-          "object handle\nnote: in 'Test' at time 2"),
+          "object handle\nnote: in 'Test' at time 2ns"),
       std::string::npos)
       << backend << ": " << constructed.stderr_text;
 
@@ -2698,7 +2702,7 @@ TEST(LyraRun, AReportIsPlacedAtTheStatementThatMadeIt) {
   EXPECT_NE(
       copied.stderr_text.find(
           "copied.sv:6:9: error: a member reached through a null object "
-          "handle\nnote: in 'Test' at time 3"),
+          "handle\nnote: in 'Test' at time 3ns"),
       std::string::npos)
       << backend << ": " << copied.stderr_text;
 }
@@ -2888,10 +2892,10 @@ TEST(LyraRun, ARunSaysOfItsEndWhatTheFinishNumberSelects) {
   };
 
   EXPECT_EQ(said_of("silent"), "") << backend;
-  EXPECT_EQ(said_of("placed"), "ending.sv:5:35: note: '$finish' at time 7\n")
+  EXPECT_EQ(said_of("placed"), "ending.sv:5:35: note: '$finish' at time 7ns\n")
       << backend;
   const std::string cost =
-      R"( at time 7, [0-9]+\.[0-9]{3}s of processor time, )"
+      R"( at time 7ns, [0-9]+\.[0-9]{3}s of processor time, )"
       R"([0-9]+\.[0-9] MiB of peak memory)";
   EXPECT_THAT(
       said_of("finish"),
@@ -2906,6 +2910,180 @@ TEST(LyraRun, ARunSaysOfItsEndWhatTheFinishNumberSelects) {
       said_of("fatal"),
       ContainsRegex(R"(ending\.sv:8:34: note: '\$finish')" + cost))
       << backend;
+}
+
+// A time the run says is a count of the unit the design's time precision is
+// stated in, with that unit beside it, so the dump window takes it as it is
+// written, whatever the precision (LRM 3.14.2.1). A window opening after the
+// run has ended is said to have recorded nothing, one that meets a window the
+// run reached among them, and nothing is said of one opening at the very end,
+// which is recorded, or where no dump was wanted.
+TEST(LyraRun, ATimeARunSaysIsOneTheDumpWindowTakes) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  struct Design {
+    std::string_view precision;
+    std::string_view info_at;
+    std::string_view finish_at;
+    // The end, as the dump file writes the time.
+    std::string_view recorded_at;
+  };
+  constexpr std::array kDesigns{
+      Design{
+          .precision = "1ns",
+          .info_at = "2000ns",
+          .finish_at = "301000ns",
+          .recorded_at = "#301000\n"},
+      Design{
+          .precision = "1ps",
+          .info_at = "2000000ps",
+          .finish_at = "301000000ps",
+          .recorded_at = "#301000000\n"},
+      Design{
+          .precision = "10ps",
+          .info_at = "2000000ps",
+          .finish_at = "301000000ps",
+          .recorded_at = "#30100000\n"},
+      Design{
+          .precision = "100ns",
+          .info_at = "2000ns",
+          .finish_at = "301000ns",
+          .recorded_at = "#3010\n"}};
+  const auto dump = *tmp_or / "windowed.vcd";
+  const auto run = [&](std::string_view plusargs) {
+    std::filesystem::remove(dump);
+    auto ran = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --top Test said.sv -- +lyra+dump=windowed.vcd {}",
+            backend, plusargs));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << plusargs << ": " << ran.stderr_text;
+    return ran.stderr_text;
+  };
+  for (const Design& design : kDesigns) {
+    WriteFile(
+        *tmp_or / "said.sv", std::format(
+                                 "module Test;\n"
+                                 "  timeunit 1us;\n"
+                                 "  timeprecision {};\n"
+                                 "  int x;\n"
+                                 "  initial begin\n"
+                                 "    #2 $info(\"here\");\n"
+                                 "    #299 x = 1;\n"
+                                 "    $finish;\n"
+                                 "  end\n"
+                                 "endmodule\n",
+                                 design.precision));
+    const std::string expected = std::format(
+        "said.sv:6:8: info: here\nnote: in 'Test' at time {}\n"
+        "said.sv:8:5: note: '$finish' at time {}\n",
+        design.info_at, design.finish_at);
+    const std::string from_the_end_on =
+        std::format("+lyra+dump+window={0}:{0}", design.finish_at);
+    EXPECT_EQ(run(from_the_end_on), expected)
+        << design.precision << " on " << backend;
+    EXPECT_NE(ReadWholeFile(dump).find(design.recorded_at), std::string::npos)
+        << design.precision << " on " << backend << ": " << ReadWholeFile(dump);
+
+    const std::string never_opened =
+        expected +
+        std::format(
+            "warning: the run ended before the dump window '302us:400us' "
+            "opened\nnote: at time {}\n",
+            design.finish_at);
+    EXPECT_EQ(run("+lyra+dump+window=302us:400us"), never_opened)
+        << design.precision << " on " << backend;
+    EXPECT_FALSE(std::filesystem::exists(dump)) << backend;
+    EXPECT_EQ(
+        run("+lyra+dump+window=1us:500us +lyra+dump+window=302us:400us"),
+        never_opened)
+        << design.precision << " on " << backend;
+    EXPECT_EQ(run("+lyra+dump+none +lyra+dump+window=302us:400us"), expected)
+        << design.precision << " on " << backend;
+  }
+}
+
+// A dump window changes nothing of what the design does: a design with nothing
+// left to do ends there, whatever window is open or yet to open, and one its
+// initializer ends does not come to the end of time zero. A window lying
+// between two times the design does something at is recorded all the same, as
+// it holds the values standing there.
+TEST(LyraRun, ADumpWindowDoesNotKeepTheSimulationGoing) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "idle.sv",
+      "module Test;\n"
+      "  byte x = 1;\n"
+      "  initial begin\n"
+      "    #4 x = 2;\n"
+      "    #6 x = 3;\n"
+      "  end\n"
+      "  final $display(\"ended at %0t\", $time);\n"
+      "endmodule\n");
+  WriteFile(
+      *tmp_or / "early.sv",
+      "module Test;\n"
+      "  function automatic int ends();\n"
+      "    $finish(0);\n"
+      "    return 0;\n"
+      "  endfunction\n"
+      "  int x = ends();\n"
+      "endmodule\n");
+  const auto run = [&](std::string_view design, std::string_view windows) {
+    auto ran = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --top Test {} -- +lyra+dump=idle.txt {}", backend,
+            design, windows));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << windows << ": " << ran.stderr_text;
+    return ran;
+  };
+  const auto not_opened = [](std::string_view window, std::string_view at) {
+    return std::format(
+        "warning: the run ended before the dump window '{}' opened\n"
+        "note: at time {}\n",
+        window, at);
+  };
+
+  const auto past = run("idle.sv", "+lyra+dump+window=20ns:30ns");
+  EXPECT_EQ(past.stdout_text, "ended at 10\n") << backend;
+  EXPECT_EQ(past.stderr_text, not_opened("20ns:30ns", "10ns")) << backend;
+
+  // Open as the design ends, after two windows between its times, the second
+  // meeting a third.
+  const auto within =
+      run("idle.sv",
+          "+lyra+dump+window=1ns:2ns +lyra+dump+window=5ns:6ns "
+          "+lyra+dump+window=6ns:7ns +lyra+dump+window=9ns:50ns");
+  EXPECT_EQ(within.stdout_text, "ended at 10\n") << backend;
+  EXPECT_EQ(within.stderr_text, "") << backend;
+  EXPECT_EQ(
+      ReadWholeFile(*tmp_or / "idle.txt"),
+      "module Test\n"
+      "1ns $dumpvars\n"
+      "1ns Test.x = 00000001\n"
+      "2ns $dumpoff\n"
+      "2ns Test.x = x\n"
+      "5ns $dumpon\n"
+      "5ns Test.x = 00000010\n"
+      "7ns $dumpoff\n"
+      "7ns Test.x = x\n"
+      "9ns $dumpon\n"
+      "9ns Test.x = 00000010\n"
+      "10ns Test.x = 00000011\n")
+      << backend;
+
+  const auto early = run("early.sv", "+lyra+dump+window=0ns:5ns");
+  EXPECT_EQ(early.stderr_text, not_opened("0ns:5ns", "0ns")) << backend;
 }
 
 // A plusarg opening with `+lyra+` is the run's own to read, so one it does
@@ -2943,7 +3121,7 @@ TEST(LyraRun, ARunSaysWhichOfItsOwnOptionsItIgnores) {
         << plusarg << " on " << backend << ": " << text;
     EXPECT_EQ(CountOccurrences(text, "warning:"), 1)
         << plusarg << " on " << backend << ": " << text;
-    EXPECT_NE(text.find("note: at time 0\n"), std::string::npos)
+    EXPECT_NE(text.find("note: at time 0ns\n"), std::string::npos)
         << plusarg << " on " << backend << ": " << text;
   };
 
@@ -3219,19 +3397,19 @@ TEST(LyraRun, DeferredWorkReportsAtTheStatementThatDeferredIt) {
   const auto grew = [](int time) {
     return std::format(
         "warning: a bounded queue grew past its declared bound, and the "
-        "elements past it were dropped\nnote: in 'Test.s' at time {}",
+        "elements past it were dropped\nnote: in 'Test.s' at time {}ns",
         time);
   };
   const auto null_handle = [](int time) {
     return std::format(
         "error: a member reached through a null object handle\nnote: in "
-        "'Test.s' at time {}",
+        "'Test.s' at time {}ns",
         time);
   };
   const auto short_cast = [](int time) {
     return std::format(
         "error: a bit-stream cast's operand does not hold as many bits as its "
-        "type\nnote: in 'Test.s' at time {}",
+        "type\nnote: in 'Test.s' at time {}ns",
         time);
   };
   struct DeferredWork {
@@ -3295,12 +3473,12 @@ TEST(LyraRun, DeferredWorkReportsAtTheStatementThatDeferredIt) {
                "    $dumpvars;\n"
                "  end\n",
        .report = "dumpvars.sv:11:5: error: the dump file '/no/such/dir/x.vcd' "
-                 "could not be opened\nnote: in 'Test.s' at time 0"},
+                 "could not be opened\nnote: in 'Test.s' at time 0ns"},
       {.file = "dumpports.sv",
        .body = "  initial $dumpports(Test.s, \"/no/such/dir/x.evcd\");\n",
        .report = "dumpports.sv:9:11: error: the dump file "
                  "'/no/such/dir/x.evcd' could not be opened\nnote: in 'Test.s' "
-                 "at time 0"},
+                 "at time 0ns"},
       {.file = "expect.sv",
        .body = "  initial begin\n"
                "    d = new[3];\n"
@@ -3585,24 +3763,24 @@ TEST(LyraRun, AWriteToABoundedQueueIsReportedOnceWhereItWasWritten) {
       "elements past it were dropped\n";
   EXPECT_EQ(
       run.stderr_text,
-      std::format("bounded.sv:9:23{0}note: in 'Test' at time 0\n", dropped) +
+      std::format("bounded.sv:9:23{0}note: in 'Test' at time 0ns\n", dropped) +
           std::format(
-              "bounded.sv:17:13{0}note: in 'Test' at time 0\n"
-              "bounded.sv:18:13{0}note: in 'Test' at time 0\n"
-              "bounded.sv:19:13{0}note: in 'Test' at time 0\n"
-              "bounded.sv:20:11{0}note: in 'Test' at time 0\n"
-              "bounded.sv:21:15{0}note: in 'Test' at time 0\n"
-              "bounded.sv:23:5{0}note: in 'Test' at time 0\n"
-              "bounded.sv:25:5{0}note: in 'Test' at time 0\n"
-              "bounded.sv:26:13{0}note: in 'Test' at time 0\n"
-              "bounded.sv:4:10{0}note: in 'Test' at time 0\n"
-              "bounded.sv:28:11{0}note: in 'Test' at time 0\n"
-              "bounded.sv:30:14{0}note: in 'Test' at time 0\n"
-              "bounded.sv:32:5{0}note: in 'Test' at time 0\n"
-              "bounded.sv:33:5{0}note: in 'Test' at time 0\n"
-              "bounded.sv:35:5{0}note: in 'Test' at time 0\n"
-              "bounded.sv:37:5{0}note: in 'Test' at time 0\n"
-              "bounded.sv:41:21{0}note: in 'Test' at time 0\n",
+              "bounded.sv:17:13{0}note: in 'Test' at time 0ns\n"
+              "bounded.sv:18:13{0}note: in 'Test' at time 0ns\n"
+              "bounded.sv:19:13{0}note: in 'Test' at time 0ns\n"
+              "bounded.sv:20:11{0}note: in 'Test' at time 0ns\n"
+              "bounded.sv:21:15{0}note: in 'Test' at time 0ns\n"
+              "bounded.sv:23:5{0}note: in 'Test' at time 0ns\n"
+              "bounded.sv:25:5{0}note: in 'Test' at time 0ns\n"
+              "bounded.sv:26:13{0}note: in 'Test' at time 0ns\n"
+              "bounded.sv:4:10{0}note: in 'Test' at time 0ns\n"
+              "bounded.sv:28:11{0}note: in 'Test' at time 0ns\n"
+              "bounded.sv:30:14{0}note: in 'Test' at time 0ns\n"
+              "bounded.sv:32:5{0}note: in 'Test' at time 0ns\n"
+              "bounded.sv:33:5{0}note: in 'Test' at time 0ns\n"
+              "bounded.sv:35:5{0}note: in 'Test' at time 0ns\n"
+              "bounded.sv:37:5{0}note: in 'Test' at time 0ns\n"
+              "bounded.sv:41:21{0}note: in 'Test' at time 0ns\n",
               dropped))
       << backend;
 }
@@ -3644,10 +3822,10 @@ TEST(LyraRun, AFailureUnderATypesTableNamesTheStatement) {
       run.stderr_text,
       "under_a_table.sv:11:12: warning: a bounded queue grew past its "
       "declared bound, and the elements past it were dropped\n"
-      "note: in 'Test' at time 0\n"
+      "note: in 'Test' at time 0ns\n"
       "under_a_table.sv:13:9: error: streaming the object a class handle "
       "refers to is not yet supported\n"
-      "note: in 'Test' at time 0\n")
+      "note: in 'Test' at time 0ns\n")
       << backend;
 }
 
@@ -5089,7 +5267,7 @@ TEST(LyraRun, AnExternTaskWithNoDefinitionNamesTheCall) {
   EXPECT_EQ(
       run.stderr_text,
       "extern.sv:6:11: error: no connected module defines the task 'Ping'\n"
-      "note: in 'Top' at time 0\n")
+      "note: in 'Top' at time 0ns\n")
       << backend;
 }
 
@@ -8760,7 +8938,7 @@ TEST(LyraRun, ARunStoppedFromOutsideSaysWhichProcedureWasRunning) {
       << backend << ": " << Describe(run.end) << "\n"
       << run.stderr_text;
   EXPECT_TRUE(run.stderr_text.contains(
-      "test.sv:4:3: note: interrupted\nnote: in 'Test' at time 7\n"))
+      "test.sv:4:3: note: interrupted\nnote: in 'Test' at time 7ns\n"))
       << backend << ": " << run.stderr_text;
   EXPECT_EQ(run.stdout_text, "reached time 7\n")
       << backend << ": " << run.stdout_text;
@@ -8812,17 +8990,18 @@ TEST(LyraRun, ARunStoppedFromOutsideWritesNothingPastTheTimeItSays) {
   // The stop names the procedure running when it lands, and the time alone
   // where it lands between two of them.
   std::vector<std::uint64_t> said =
-      CountsIn(run.stderr_text, "note: in 'Test' at time ");
+      CountsIn(run.stderr_text, "note: in 'Test' at time ", "ns");
   std::ranges::copy(
-      CountsIn(run.stderr_text, "note: at time "), std::back_inserter(said));
+      CountsIn(run.stderr_text, "note: at time ", "ns"),
+      std::back_inserter(said));
   ASSERT_EQ(said.size(), 1U) << backend << ": " << run.stderr_text;
   const std::uint64_t stopped_at = said.front();
   const std::vector<std::uint64_t> traced =
-      CountsIn(ReadWholeFile(*tmp_or / "trace.txt"), "");
+      CountsIn(ReadWholeFile(*tmp_or / "trace.txt"), "", "");
   ASSERT_FALSE(traced.empty()) << backend;
   EXPECT_LE(traced.back(), stopped_at) << backend;
   const std::string dump = ReadWholeFile(*tmp_or / "trace.vcd");
-  const std::vector<std::uint64_t> dumped = CountsIn(dump, "#");
+  const std::vector<std::uint64_t> dumped = CountsIn(dump, "#", "");
   ASSERT_FALSE(dumped.empty()) << backend << ": " << dump;
   EXPECT_EQ(dumped.back(), stopped_at) << backend << ": " << dump;
 }
@@ -9071,7 +9250,7 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
                                       << run.stderr_text;
     EXPECT_TRUE(run.stderr_text.contains("note: interrupted\n"))
         << how << run.stderr_text;
-    EXPECT_TRUE(run.stderr_text.contains(" at time 7\n"))
+    EXPECT_TRUE(run.stderr_text.contains(" at time 7ns\n"))
         << how << run.stderr_text;
     expect_finished(how);
     expect_kept(how);
@@ -9189,7 +9368,7 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       program, std::vector<std::string>{"+recurse"}, std::nullopt, *tmp_or);
   EXPECT_TRUE(faulted.stderr_text.contains(
       "test.sv:25:3: error: the simulation ran out of stack\n"
-      "note: in 'Test' at time 7\n"))
+      "note: in 'Test' at time 7ns\n"))
       << backend << ": " << faulted.stderr_text;
   expect_finished(std::format("{}, faulted: ", backend));
   expect_kept(std::format("{}, faulted: ", backend));
@@ -9227,7 +9406,7 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << refused.stderr_text;
   EXPECT_TRUE(refused.stderr_text.contains(
       "test.sv:25:3: error: the simulation ran out of memory\n"
-      "note: in 'Test' at time 7\n"))
+      "note: in 'Test' at time 7ns\n"))
       << backend << ": " << refused.stderr_text;
   expect_finished(std::format("{}, refused memory: ", backend));
   expect_kept(std::format("{}, refused memory: ", backend));
@@ -9287,7 +9466,8 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
   EXPECT_EQ(ran_on.stdout_text, "the foreign handler ran 1 times\n") << backend;
   expect_kept(std::format("{}, exit on another thread, running: ", backend));
   const std::string ran_on_trace = ReadWholeFile(*tmp_or / "trace.vcd");
-  const std::vector<std::uint64_t> ran_on_times = CountsIn(ran_on_trace, "#");
+  const std::vector<std::uint64_t> ran_on_times =
+      CountsIn(ran_on_trace, "#", "");
   ASSERT_GE(ran_on_times.size(), 2U) << backend << ": " << ran_on_trace;
   EXPECT_LE(ran_on_times.back() - ran_on_times.at(ran_on_times.size() - 2), 1U)
       << backend << ": " << ran_on_trace;
@@ -9348,7 +9528,7 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << backend << ": " << stopped_stalled.stderr_text;
   EXPECT_TRUE(stopped_stalled.stderr_text.contains("note: interrupted\n"))
       << backend << ": " << stopped_stalled.stderr_text;
-  EXPECT_TRUE(stopped_stalled.stderr_text.contains(" at time 7\n"))
+  EXPECT_TRUE(stopped_stalled.stderr_text.contains(" at time 7ns\n"))
       << backend << ": " << stopped_stalled.stderr_text;
 }
 
@@ -9438,7 +9618,7 @@ TEST(LyraRun, ARunStoppedInDeferredWorkSaysWhichProcedureDeferredIt) {
       << backend << ": " << Describe(run.end) << "\n"
       << run.stderr_text;
   EXPECT_TRUE(run.stderr_text.contains(
-      "test.sv:8:3: note: interrupted\nnote: in 'Test' at time 0\n"))
+      "test.sv:8:3: note: interrupted\nnote: in 'Test' at time 0ns\n"))
       << backend << ": " << run.stderr_text;
 }
 
@@ -9797,7 +9977,7 @@ TEST(LyraRun, AReportFollowsWhatTheDesignPrintedBeforeIt) {
   EXPECT_EQ(
       ReadWholeFile(joined),
       "one\ntwo\ntest.sv:5:5: error: after two lines\n"
-      "note: in 'Test' at time 0\nthree\n")
+      "note: in 'Test' at time 0ns\nthree\n")
       << backend;
 }
 

@@ -25,6 +25,7 @@
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/output_stream.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/peak_memory.hpp"
 #include "lyra/base/simulation_error.hpp"
@@ -496,9 +497,12 @@ void Runtime::ReportSimulationControl(
   if (selected == 0) {
     return;
   }
+  base::StringOutputStream when;
+  WriteTimestamp(when, CurrentTimestamp());
   std::string line = std::format(
       "{}: note: '{}' at time {}",
-      SourceLocationText(base::BoundSourceLocation(task)), task, now_.load());
+      SourceLocationText(base::BoundSourceLocation(task)), task,
+      std::move(when).Text());
   // The most verbose number asks for statistics of the memory and the processor
   // time the run has used (LRM 20.2, Table 20-1).
   if (selected == 2) {
@@ -512,11 +516,16 @@ void Runtime::ReportSimulationControl(
   diagnostic_.Line(line);
 }
 
+auto Runtime::CurrentTimestamp() const noexcept -> Timestamp {
+  return {
+      .ticks = now_.load(), .precision_power = global_precision_power_.load()};
+}
+
 auto Runtime::ReportContext() const noexcept -> DiagnosticDispatcher::Context {
   const ProcedureContext procedure = ProcedureOf(RunningProcedure());
   return {
       .scope = procedure.scope,
-      .time = now_.load(),
+      .time = CurrentTimestamp(),
       .written_at = procedure.written_at};
 }
 
@@ -1018,10 +1027,28 @@ auto Runtime::LaterSlotAt(SimTime when) -> TimeSlot& {
   return event_queue_.Later(when);
 }
 
+void Runtime::ActOnDumpWindowEdgesUpTo(SimTime next) {
+  while (dumps_.NextWindowEdge() < next) {
+    now_ = dumps_.NextWindowEdge();
+    RunAsLanding(*this, [this] { dumps_.ActOnWindowEdges(); });
+    if (!std::holds_alternative<Running>(state_)) {
+      return;
+    }
+  }
+  now_ = next;
+  dumps_.ActOnWindowEdgesAsTheStepEnds();
+}
+
 auto Runtime::AdvanceToNextSlot() -> bool {
   const std::optional<SimTime> next = event_queue_.MoveToEarliest();
   if (!next.has_value()) {
     return false;
+  }
+  if (dumps_.NextWindowEdge() <= *next) [[unlikely]] {
+    ActOnDumpWindowEdgesUpTo(*next);
+    if (!std::holds_alternative<Running>(state_)) {
+      return true;
+    }
   }
   now_ = *next;
   event_queue_.Current()[support::Region::kPreActive].PlaceAll(
