@@ -446,8 +446,9 @@ auto UnitLowerer::PublishedCallableOf(
                 hir::ParamDirection::kInput, {},
                 frontend::PointSpanOf(clocking.block->location));
           },
-          // A task taking the drive's count of cycles (LRM 14.11), which
-          // returns in the Re-NBA region the drive lands in.
+          // A task taking how many occurrences of the block's event the drive
+          // counts (LRM 14.11), which the drive has worked out from the count
+          // it states. It returns in the Re-NBA region the drive lands in.
           [&](const ScopePublicationRecord::ClockingLanding& landing)
               -> diag::Result<hir::SubroutinePrototype> {
             return hir::SubroutinePrototype{
@@ -457,7 +458,7 @@ auto UnitLowerer::PublishedCallableOf(
                         .kind = hir::SubroutineKind::kTask,
                         .params = {hir::CalleeParam{
                             .direction = hir::ParamDirection::kInput,
-                            .type = unit_.builtins.int_type}},
+                            .type = unit_.builtins.longint_type}},
                         .track_caller = false},
                 .result_type = unit_.types.Intern(hir::Type{hir::VoidType{}}),
                 .result_direction = hir::ParamDirection::kInput};

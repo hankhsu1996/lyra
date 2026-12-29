@@ -993,13 +993,8 @@ auto WrongTagTerm(const ConstraintWriter& w, hir::ExprId id) -> mir::ExprId {
 }
 
 auto NumberTerm(const ConstraintWriter& w, std::int64_t value) -> mir::ExprId {
-  const mir::TypeId type = w.Unit().types.Intern(
-      mir::Type{mir::IntegralType{
-          .bit_width = 64,
-          .signedness = mir::Signedness::kSigned,
-          .state_kind = mir::IntegralStateKind::kTwoState}});
   const mir::ExprId literal = mir::BuildIntegralLiteral(
-      w.Unit(), w.Block(), type,
+      w.Unit(), w.Block(), w.Unit().builtins.longint_type,
       mir::IntegralConstant{
           .value_words = {static_cast<std::uint64_t>(value)},
           .state_words = {}});

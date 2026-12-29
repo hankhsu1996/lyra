@@ -126,16 +126,17 @@ auto BuildTriggerCallExpr(
     UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId event_id)
     -> mir::Expr;
 
-// LRM 14.11, 14.16: a wait for `count` occurrences of an event, counted from
-// this time step's occurrence where it has had one and otherwise from the
-// next, a count of none then waiting for that next one; as a statement of
-// `frame`'s block. `event` reads the event's value in the block it is handed,
-// where it is asked whether it has occurred and again where it is waited on.
+// LRM 14.11, 14.16: a wait for `trip_count` occurrences of an event, a machine
+// integer, counted from this time step's occurrence where it has had one and
+// otherwise from the next, a count of none then waiting for that next one; as a
+// statement of `frame`'s block. `event` reads the event's value in the block it
+// is handed, where it is asked whether it has occurred and again where it is
+// waited on.
 using EventRead =
     std::function<mir::ExprId(mir::Builder block, const WalkFrame& frame)>;
 template <ExprLowerer Lowerer>
 auto BuildOccurrencesWaitStmt(
-    Lowerer& lowerer, const WalkFrame& frame, mir::ExprId count,
+    Lowerer& lowerer, const WalkFrame& frame, mir::ExprId trip_count,
     const EventRead& event) -> diag::Result<mir::Stmt>;
 
 // The wait for `trip_count` occurrences of `event`, a machine integer read

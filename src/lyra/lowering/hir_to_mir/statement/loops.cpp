@@ -384,7 +384,7 @@ auto BuildRangeLoopStmt(
       break_label);
 }
 
-auto BuildRepeatTripCount(
+auto BuildTripCount(
     const mir::CompilationUnit& unit, const WalkFrame& frame, mir::ExprId count)
     -> mir::ExprId {
   mir::Builder block = frame.Builder();
@@ -424,15 +424,11 @@ auto BuildRepeatTripCount(
              mir::BinaryOp::kGreaterEqual,
              BuildRealLiteral(unit, block, type, 0x1p63)),
          .value = trips(kMostTrips)});
-    const mir::TypeId rounded = unit.types.Intern(
-        mir::Type{mir::IntegralType{
-            .bit_width = 64,
-            .signedness = mir::Signedness::kSigned,
-            .state_kind = mir::IntegralStateKind::kTwoState}});
     return BuildSelectionChain(
         block, arms,
         BuildToInt64Call(
-            unit, block, ConvertToType(unit, block, value(), rounded)),
+            unit, block,
+            ConvertToType(unit, block, value(), unit.builtins.longint_type)),
         unit.builtins.machine_int64);
   }
 
@@ -553,8 +549,7 @@ auto LowerRepeatStmt(
   const mir::BlockId body_scope_id =
       wrapper_builder.AddScope(std::move(*body_or));
 
-  const mir::ExprId trip_count =
-      BuildRepeatTripCount(unit, wrapper_frame, count_id);
+  const mir::ExprId trip_count = BuildTripCount(unit, wrapper_frame, count_id);
   wrapper_builder.AppendStmt(BuildRepeatLoopStmt(
       unit, wrapper_frame, trip_count,
       frame.bindings->DeclareAnonymous(unit.builtins.machine_int64),

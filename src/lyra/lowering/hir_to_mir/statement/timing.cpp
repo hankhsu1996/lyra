@@ -985,21 +985,18 @@ auto BuildTriggeredCallExpr(
       {BuildReportHandedOn(unit, frame)}, unit.builtins.bit1));
 }
 
-// How many occurrences of an event a count of `count` waits out when it is
-// counted from this time step's occurrence where `occurred`, a value whether
-// the event has been triggered in this time step, says there was one, and from
-// the next otherwise (LRM 14.11, 14.16): `count` either way, except that a
-// count of none then waits for that next one. A machine integer, in the block
-// `frame` writes.
+// How many occurrences of an event a count of `trip_count`, a machine integer,
+// waits out when it is counted from this time step's occurrence where
+// `occurred`, a value whether the event has been triggered in this time step,
+// says there was one, and from the next otherwise (LRM 14.11, 14.16):
+// `trip_count` either way, except that a count of none then waits for that next
+// one. A machine integer, in the block `frame` writes.
 auto BuildCyclesWaited(
-    const mir::CompilationUnit& unit, const WalkFrame& frame, mir::ExprId count,
-    mir::ExprId occurred) -> mir::ExprId {
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    mir::ExprId trip_count, mir::ExprId occurred) -> mir::ExprId {
   mir::Builder block = frame.Builder();
   const mir::TypeId machine = unit.builtins.machine_int64;
-  const mir::LocalId waits = DeclareLocal(
-      frame, BuildToInt64Call(
-                 unit, block,
-                 ConvertToType(unit, block, count, unit.builtins.int_type)));
+  const mir::LocalId waits = DeclareLocal(frame, trip_count);
   // Both questions are asked here: none counted, and no occurrence yet in this
   // time step.
   const mir::ExprId none = mir::BuildMachineIntComparison(
@@ -1028,12 +1025,13 @@ auto BuildCycleDelayWaitStmt(
   const auto& exprs = process.HirBody().exprs;
   auto count = process.LowerExpr(exprs.Get(delay.count), frame);
   if (!count) return std::unexpected(std::move(count.error()));
+  const mir::ExprId trip_count =
+      BuildTripCount(unit, frame, block.Add(*std::move(count)));
   auto event = process.LowerExpr(exprs.Get(delay.event), frame);
   if (!event) return std::unexpected(std::move(event.error()));
   const mir::LocalId held = DeclareLocal(frame, block.Add(*std::move(event)));
   return BuildOccurrencesWaitStmt(
-      process, frame, block.Add(*std::move(count)),
-      [&](mir::Builder in, const WalkFrame&) {
+      process, frame, trip_count, [&](mir::Builder in, const WalkFrame&) {
         return in.ReadLocal(held, unit.builtins.event);
       });
 }
@@ -1042,12 +1040,12 @@ auto BuildCycleDelayWaitStmt(
 
 template <ExprLowerer Lowerer>
 auto BuildOccurrencesWaitStmt(
-    Lowerer& lowerer, const WalkFrame& frame, mir::ExprId count,
+    Lowerer& lowerer, const WalkFrame& frame, mir::ExprId trip_count,
     const EventRead& event) -> diag::Result<mir::Stmt> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const mir::ExprId waits = BuildCyclesWaited(
-      unit, frame, count,
+      unit, frame, trip_count,
       BuildTriggeredCallExpr(unit, frame, event(block, frame)));
   mir::Block each;
   mir::Builder each_block = block.Into(each);
@@ -1138,7 +1136,7 @@ auto BuildDelayOrEventWaitStmt(
             if (!count) return std::unexpected(std::move(count.error()));
             return BuildRepeatedEventWaitStmt(
                 process, frame,
-                BuildRepeatTripCount(process.Owner().Unit(), frame, *count),
+                BuildTripCount(process.Owner().Unit(), frame, *count),
                 repeated.event);
           }},
       control);

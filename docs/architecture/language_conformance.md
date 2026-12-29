@@ -3185,6 +3185,30 @@ own, whose Postponed region comes after the event. Neither sentence answers it.
 Lyra samples it as `#0`, in the Observed region. Rounded, it names the event's own time step, as
 `#0` does, and 14.4 samples a value of that time step in the Observed region "to avoid races".
 
+#### A cycle delay count that is unknown or negative
+
+```systemverilog
+logic [3:0] n = 4'b1x01;
+int m = -2;
+##(n) a = 1;        // at once, after 9 cycles, or as ##0?
+cb.v <= ##(m) 1;
+```
+
+14.11: the count "can be any SystemVerilog expression that evaluates to a non-negative integer
+value". Nothing says what a value that is not one does, or makes it an error, and the front end can
+refuse only a constant. Three clauses read such an amount and part over a negative one. A repeat
+count that "evaluates to a negative, unknown or high-impedance value" is "treated as zero" (12.7.2),
+and a repeat event control whose count is "less than or equal to zero, unknown, or high impedance"
+acts "as if there is no repeat construct" (9.4.5). A delay value takes an unknown as zero and a
+negative as a two's-complement unsigned number of time units (9.4.1).
+
+Lyra takes each as a count of zero, for a procedural delay and for a synchronous drive alike. A
+cycle delay waits "for the specified number of clocking block events", so it counts occurrences of
+an event, as a repeat event control does, and not units of time. A count of zero is `##0`, which
+14.11 defines: a procedural delay goes on at once where the event has occurred in the time step and
+otherwise waits for it, and on a drive the delay has "no effect, as if it were not present", so the
+drive is one that states no delay.
+
 #### A randcase weight holding an x or z bit
 
 ```systemverilog

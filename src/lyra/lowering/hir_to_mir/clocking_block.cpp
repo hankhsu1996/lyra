@@ -450,7 +450,7 @@ auto LowerClockingLanding(
   const mir::ClassFieldTarget occurrence = fields.occurrence;
   const std::optional<PassCommitFields>& commit =
       fields.clockvars.Get(landing.clockvar).commit;
-  const std::array params{unit.builtins.int_type};
+  const std::array params{unit.builtins.longint_type};
   const mir::TypeId completion = CompletionPayloadType(unit, {});
   // The skew is waited out from the occurrence the drive matured at, which is
   // when this goes on; a delay of none is that occurrence's own slot.
@@ -469,7 +469,10 @@ auto LowerClockingLanding(
           std::span<const mir::LocalId> taken) -> diag::Result<void> {
         mir::Builder body = frame.Builder();
         auto matured = BuildOccurrencesWaitStmt(
-            lowerer, frame, body.ReadLocal(taken[0], unit.builtins.int_type),
+            lowerer, frame,
+            BuildToInt64Call(
+                unit, body,
+                body.ReadLocal(taken[0], unit.builtins.longint_type)),
             [&](mir::Builder in, const WalkFrame& at) {
               return ReadOwnCell(
                   lowerer, in, at, occurrence, unit.builtins.event);
