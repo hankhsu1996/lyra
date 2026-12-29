@@ -6,6 +6,7 @@
 
 #include <slang/ast/Expression.h>
 #include <slang/ast/Symbol.h>
+#include <slang/ast/symbols/PortSymbols.h>
 #include <slang/ast/symbols/ValueSymbol.h>
 
 namespace lyra::lowering::ast_to_hir {
@@ -41,6 +42,20 @@ struct PeeledPortExpression {
 // contributes its own operands, so nesting needs nothing of its own.
 [[nodiscard]] auto LeafOperands(const slang::ast::Expression& expr)
     -> std::vector<const slang::ast::Expression*>;
+
+// The parts of declarations `expr` joins, most significant first: each of its
+// leaf operands peeled, a part of one declaration being the only one. Nothing
+// where an operand is no name and no chain of selects of one.
+[[nodiscard]] auto PeelJoinedParts(const slang::ast::Expression& expr)
+    -> std::optional<std::vector<PeeledPortExpression>>;
+
+// The parts of declarations `port` stands for (LRM 23.2.2.1, 23.2.2.2): those
+// its port expression joins, or the whole of the declaration where it is
+// written as a plain name, which is the same descent with no steps. None where
+// it connects to nothing inside its unit, and nothing where its expression is
+// no join of names and selects of them.
+[[nodiscard]] auto PeelPort(const slang::ast::PortSymbol& port)
+    -> std::optional<std::vector<PeeledPortExpression>>;
 
 // Whether `expr` names storage: a variable or a net, a part of one its constant
 // selects fix, or a vector of such parts. Any other expression is a value

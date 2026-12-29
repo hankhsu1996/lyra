@@ -3,6 +3,7 @@
 #include <functional>
 #include <span>
 #include <utility>
+#include <vector>
 
 #include <slang/ast/symbols/PortSymbols.h>
 #include <slang/ast/symbols/VariableSymbols.h>
@@ -23,6 +24,7 @@
 #include "lyra/hir/timing.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/ast_to_hir/part_positions.hpp"
+#include "lyra/lowering/ast_to_hir/published_projection.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/port_direction.hpp"
 #include "lyra/support/scope_kind.hpp"
@@ -97,25 +99,35 @@ auto PullOfAValueWithoutBits(
       port.name, type.toString(), missed.toString());
 }
 
-auto InputPortLanding(const InputPart& input) -> InputLanding {
-  const hir::DataCell member = hir::CellOf(input.route->leaf);
-  const hir::ExprId landed = input.part();
-  hir::PrefixPart written = hir::WholeCell{};
-  if (!input.path.empty()) {
-    written = hir::PrefixSelect{
-        .prefix = landed,
-        .place = base::ComponentIndex{0},
-        .positions =
-            PublishedPathPositionsOf(*input.unit, member.type, input.path)};
+auto InputPortLanding(const ConnectedInput& input) -> InputLanding {
+  std::vector<hir::ExprId> landed;
+  std::vector<hir::StaticPrefix> writes;
+  for (const PortMemberPart& part : input.parts) {
+    const hir::ExprId lands_on = input.part(part);
+    hir::PrefixPart written = hir::WholeCell{};
+    if (!part.path.empty()) {
+      written = hir::PrefixSelect{
+          .prefix = lands_on,
+          .place = base::ComponentIndex{0},
+          .positions = PublishedPathPositionsOf(
+              *input.unit, hir::CellOf(part.route.leaf).type, part.path)};
+    }
+    landed.push_back(lands_on);
+    writes.push_back(
+        hir::StaticPrefix{
+            .cell = hir::ValueTarget{input.cell(part)},
+            .part = std::move(written)});
   }
   return InputLanding{
-      .endpoint = hir::PortCellEndpoint{.cell = landed},
-      .writes = {hir::StaticPrefix{
-          .cell = hir::ValueTarget{input.cell()}, .part = std::move(written)}}};
+      .endpoint =
+          hir::PortCellEndpoint{
+              .cell = JoinPublishedParts(
+                  *input.exprs, input.type, std::move(landed), input.span)},
+      .writes = std::move(writes)};
 }
 
 auto UnconnectedInputConnection(
-    support::UnconnectedDrive pull, const InputPart& input)
+    support::UnconnectedDrive pull, const ConnectedInput& input)
     -> hir::DataPortConnection {
   InputLanding landing = InputPortLanding(input);
   return hir::DataPortConnection{

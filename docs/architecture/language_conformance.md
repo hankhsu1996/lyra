@@ -2960,16 +2960,19 @@ that it coerced `o`. Both answers are allowed, and so is either for a port used 
 direction, where they differ in what a force by one name reaches (10.6.2).
 
 Lyra merges every input or output port whose two sides are nets position for position: the port is a
-net in the child, the connection a net, a constant select of one or a concatenation of those, the
-two cover equally many positions, every net on both sides states the same net type, as Table 23-1
-tells them apart, a `trireg` storing at the same charge (6.6.4), and a net type resolves what each
-holds (6.7.1). `w` is a 0, a driver on either side reaches both names, and a force by either name is
-a force of the one net. A port connected to a variable or another expression, or to a net of another
-width, is the continuous assignment 23.3.3 states, its narrower side extended or truncated as an
-assignment is. So is a port joining nets of different net types, which 23.3.3.7 would merge into the
-dominating type, and a port whose value no net type resolves, such as an `input real` with no port
-kind, which is a net of one driver (6.6.7); leaving the nets apart is the other answer the clause
-allows. `net_resolution.md` says what being one net means.
+net in the child and the connection a net, each a whole net, a constant select of one or a
+concatenation of those, the two cover equally many positions, every net on both sides states the
+same net type, as Table 23-1 tells them apart, a `trireg` storing at the same charge (6.6.4), and a
+net type resolves what each holds (6.7.1). `w` is a 0, a driver on either side reaches both names,
+and a force by either name is a force of the one net. A port connected to a variable or another
+expression, or to a net of another width, is the continuous assignment 23.3.3 states, its narrower
+side extended or truncated as an assignment is. So is a port joining nets of different net types,
+which 23.3.3.7 would merge into the dominating type, and a port whose value no net type resolves,
+such as an `input real` with no port kind, which is a net of one driver (6.6.7). A port merges whole
+or not at all, so an ANSI header's `input .p({n, v})` that joins a net with a variable is such an
+assignment to both, where a non-ANSI header makes each name a port of its own and `n` alone merges;
+leaving the nets apart is the other answer the clause allows. `net_resolution.md` says what being
+one net means.
 
 #### A `shortreal` operation whose value a `real` takes
 

@@ -95,17 +95,4 @@ struct MemberProjection {
   auto operator==(const MemberProjection&) const -> bool = default;
 };
 
-// A point that reaches no storage. LRM 23.2.2.1 admits a port defined so that
-// it connects to nothing internal to the unit: data crossing such a point lands
-// nowhere, and nothing can be read back through it.
-struct NoInternalTarget {
-  auto operator==(const NoInternalTarget&) const -> bool = default;
-};
-
-// What a port a unit publishes reaches inside that unit. Only the declaring
-// unit's own source says which part of a declaration a port stands for (LRM
-// 23.2.2.2), so this is carried rather than derived on both sides the way a
-// member's position is.
-using ConnectionTarget = std::variant<MemberProjection, NoInternalTarget>;
-
 }  // namespace lyra::hir

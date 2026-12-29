@@ -508,65 +508,56 @@ auto UnitLowerer::PublishSignature(const BlockClassConsumer* block_classes)
     auto interned = InternType(port.getType(), span);
     if (!interned) return std::unexpected(std::move(interned.error()));
     const support::PortDirection direction = PortDirectionOf(port);
-    // A port expression names the part of a declaration the port stands for
-    // (LRM 23.2.2.2); a port written as a plain name has none, and the whole
-    // of the declaration behind it is the same descent with no steps. A port
-    // with neither reaches nothing inside the unit, which the same clause
-    // admits.
-    const auto* written = port.getInternalExpr();
-    std::optional<PeeledPortExpression> peeled;
-    if (written != nullptr) {
-      peeled = PeelPortExpression(*written);
-    } else if (const auto* internal =
-                   port.internalSymbol == nullptr
-                       ? nullptr
-                       : port.internalSymbol->as_if<slang::ast::ValueSymbol>();
-               internal != nullptr) {
-      peeled = PeeledPortExpression{.base = internal, .steps = {}};
-    } else {
-      return hir::PortPart{hir::DataPortPart{
-          .direction = direction,
-          .type = importer.Import(*interned),
-          .target = hir::NoInternalTarget{}}};
-    }
-    if (!peeled.has_value()) {
+    const auto joined = PeelPort(port);
+    if (!joined.has_value()) {
       return diag::Fail(
           InternSpan(span), diag::DiagCode::kUnsupportedStructuralMember,
-          "a port expression other than a name and its selects is not yet "
-          "supported");
+          "a port expression other than a name, its selects or a "
+          "concatenation of them is not yet supported");
     }
 
-    // A port's direction decides what its declaration holds, so the answer is
-    // taken here and read back wherever that declaration is asked. A `ref`
+    // A port's direction decides what its declarations hold, so the answer is
+    // taken here and read back wherever such a declaration is asked. A `ref`
     // port's stands for the connected variable (LRM 23.3.3.2). An input port's
     // variable is assigned by its connection and by nothing else (LRM
     // 23.3.3.2), which gives it its value whole where the port stands for the
     // whole of one variable, written as a plain name or as a port expression
     // naming it (LRM 23.2.2.1), and a net is driven rather than assigned (LRM
-    // 6.5).
-    switch (direction) {
-      case support::PortDirection::kRef:
-        ref_port_variables_.insert(peeled->base);
-        break;
-      case support::PortDirection::kInput:
-        if (peeled->steps.empty() &&
-            peeled->base->kind == slang::ast::SymbolKind::Variable) {
-          driven_variables_.insert(peeled->base);
-        }
-        break;
-      case support::PortDirection::kOutput:
-      case support::PortDirection::kInOut:
-        break;
+    // 6.5). A concatenation is given a value of its own type, of which each
+    // variable in it takes some bits.
+    const auto* written = port.getInternalExpr();
+    const bool concatenates =
+        written != nullptr &&
+        written->kind == slang::ast::ExpressionKind::Concatenation;
+    std::vector<hir::MemberProjection> target;
+    target.reserve(joined->size());
+    for (const PeeledPortExpression& part : *joined) {
+      switch (direction) {
+        case support::PortDirection::kRef:
+          ref_port_variables_.insert(part.base);
+          break;
+        case support::PortDirection::kInput:
+          if (!concatenates && part.steps.empty() &&
+              part.base->kind == slang::ast::SymbolKind::Variable) {
+            driven_variables_.insert(part.base);
+          }
+          break;
+        case support::PortDirection::kOutput:
+        case support::PortDirection::kInOut:
+          break;
+      }
+      auto path = PublishPath(*this, part.steps, span);
+      if (!path) return std::unexpected(std::move(path.error()));
+      target.push_back(
+          hir::ImportProjection(
+              importer,
+              hir::MemberProjection{
+                  .member = member_of(*part.base), .path = *std::move(path)}));
     }
-    auto path = PublishPath(*this, peeled->steps, span);
-    if (!path) return std::unexpected(std::move(path.error()));
     return hir::PortPart{hir::DataPortPart{
         .direction = direction,
         .type = importer.Import(*interned),
-        .target = hir::ImportProjection(
-            importer, hir::MemberProjection{
-                          .member = member_of(*peeled->base),
-                          .path = *std::move(path)})}};
+        .target = std::move(target)}};
   };
 
   // The ports and the continuous assignments are read before the members are
@@ -863,21 +854,19 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
   const auto designated_parts = [&](const slang::ast::Expression& written,
                                     source::Span span)
       -> diag::Result<std::vector<hir::MemberProjection>> {
-    const std::vector<const slang::ast::Expression*> written_parts =
-        LeafOperands(written);
+    const auto joined = PeelJoinedParts(written);
+    if (!joined.has_value()) {
+      return diag::Fail(
+          InternSpan(span), diag::DiagCode::kUnsupportedStructuralMember,
+          "a modport expression other than a name, its selects or a "
+          "concatenation of them is not yet supported");
+    }
     std::vector<hir::MemberProjection> parts;
-    parts.reserve(written_parts.size());
-    for (const auto* written_part : written_parts) {
-      const auto peeled = PeelPortExpression(*written_part);
-      if (!peeled.has_value()) {
-        return diag::Fail(
-            InternSpan(span), diag::DiagCode::kUnsupportedStructuralMember,
-            "a modport expression other than a name, its selects or a "
-            "concatenation of them is not yet supported");
-      }
-      auto id = viewed_member(*peeled->base, span);
+    parts.reserve(joined->size());
+    for (const PeeledPortExpression& peeled : *joined) {
+      auto id = viewed_member(*peeled.base, span);
       if (!id) return std::unexpected(std::move(id.error()));
-      auto path = PublishPath(*this, peeled->steps, span);
+      auto path = PublishPath(*this, peeled.steps, span);
       if (!path) return std::unexpected(std::move(path.error()));
       parts.push_back(
           hir::MemberProjection{.member = *id, .path = *std::move(path)});

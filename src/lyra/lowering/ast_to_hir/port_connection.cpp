@@ -416,14 +416,13 @@ auto ConnectInterfacePort(
 }
 
 // The join a port connection merging nets states (LRM 23.3.3, 23.3.3.7). The
-// actual may name a concatenation of nets, and the child's port may stand for
-// part of one of its own declarations, reached by the path that unit
-// published. The two are laid over each other from the most significant end,
-// exactly as LRM 10.11's bit overlay rules put the members of an alias over
-// one another.
+// actual may name a concatenation of nets, and so may the child's port, each
+// part of one of its own declarations reached by the path that unit published.
+// The two are laid over each other from the most significant end, exactly as
+// LRM 10.11's bit overlay rules put the members of an alias over one another.
 auto MergedPortJoin(
     StructuralScopeLowerer& scope, const slang::ast::Symbol& eval_scope,
-    const slang::ast::Expression& actual, hir::Expr child_part,
+    const slang::ast::Expression& actual, hir::NetSide inside,
     source::Span span, WalkFrame frame) -> diag::Result<hir::NetJoin> {
   auto outside = NetSideOfLvalue(
       scope, eval_scope, actual, span,
@@ -431,50 +430,47 @@ auto MergedPortJoin(
   if (!outside) return std::unexpected(std::move(outside.error()));
   return hir::NetJoin{
       .span = frame.InternSpan(span),
-      .sides = {
-          *std::move(outside), {frame.Exprs().Add(std::move(child_part))}}};
+      .sides = {*std::move(outside), std::move(inside)}};
 }
 
 // Whether an input or an output port and `far`, what its connection names, are
-// one simulated net (LRM 23.3.3.7): the port is a net whose storage the child
-// published as `storage`, `far` is a net lvalue, the two cover equally many
-// positions, and every net on both sides resolves its drivers and states the
-// same net type. Where they are not, the connection is the continuous
-// assignment of LRM 23.3.3, and where nets stand on both sides and one of them
-// is a `uwire`, that is warned of (LRM 23.3.3.6). Every unit declaring one of
-// these nets is one whose signature the connection reads, so a parent is built
-// again whenever any of them changes.
+// one simulated net (LRM 23.3.3.7): the parts `inside` the port stands for are
+// of nets alone, `far` is a net lvalue, the two cover equally many positions,
+// and every net on both sides resolves its drivers and states the same net
+// type. Where they are not, the connection is the continuous assignment of LRM
+// 23.3.3, and where nets stand on both sides and one of them is a `uwire`, that
+// is warned of (LRM 23.3.3.6). Every unit declaring one of these nets is one
+// whose signature the connection reads, so a parent is built again whenever any
+// of them changes.
 auto PortMerges(
     UnitLowerer& unit_lowerer, const slang::ast::PortSymbol& port,
-    const hir::PublishedStorage& storage, const slang::ast::Symbol& eval_scope,
-    const slang::ast::Expression& far, source::SpanId span)
-    -> diag::Result<bool> {
-  const auto* net = std::get_if<hir::NetStorage>(&storage);
-  if (net == nullptr) return false;
-  const hir::StructuralNetDecl& inside = net->declaration;
+    std::span<const PortMemberPart> inside,
+    const slang::ast::Symbol& eval_scope, const slang::ast::Expression& far,
+    source::SpanId span) -> diag::Result<bool> {
   auto outside = NetsOfOperands(unit_lowerer, eval_scope, far);
   if (!outside) return std::unexpected(std::move(outside.error()));
+  std::vector<hir::StructuralNetDecl> nets;
+  for (const PortMemberPart& part : inside) {
+    const hir::DataCell member = hir::CellOf(part.route.leaf);
+    if (const auto* net = std::get_if<hir::NetStorage>(&member.storage)) {
+      nets.push_back(net->declaration);
+    }
+  }
+  const std::size_t nets_inside = nets.size();
+  for (const std::optional<hir::StructuralNetDecl>& net : *outside) {
+    if (net.has_value()) nets.push_back(*net);
+  }
+  if (nets_inside == 0 || nets.size() == nets_inside) return false;
   const bool merges =
+      nets.size() == inside.size() + outside->size() &&
       far.type->getBitstreamWidth() == port.getType().getBitstreamWidth() &&
-      inside.resolved &&
-      std::ranges::all_of(
-          *outside, [&](const std::optional<hir::StructuralNetDecl>& other) {
-            return other.has_value() && other->resolved &&
-                   hir::SameNetType(*other, inside);
-          });
-  if (merges) return true;
-  const bool net_across = std::ranges::any_of(
-      *outside, [](const std::optional<hir::StructuralNetDecl>& other) {
-        return other.has_value();
+      std::ranges::all_of(nets, [&](const hir::StructuralNetDecl& net) {
+        return net.resolved && hir::SameNetType(net, nets.front());
       });
-  const bool single_driver_among =
-      support::IsSingleDriver(inside.net_type) ||
-      std::ranges::any_of(
-          *outside, [](const std::optional<hir::StructuralNetDecl>& other) {
-            return other.has_value() &&
-                   support::IsSingleDriver(other->net_type);
-          });
-  if (net_across && single_driver_among) {
+  if (merges) return true;
+  if (std::ranges::any_of(nets, [](const hir::StructuralNetDecl& net) {
+        return support::IsSingleDriver(net.net_type);
+      })) {
     unit_lowerer.Report(
         diag::Make(
             span, diag::DiagCode::kWarningUwirePortNotMerged,
@@ -502,16 +498,27 @@ auto ConnectDataPort(
         "a port, and every part carrying data is a port of its own -- please "
         "report this as a bug");
   }
-  const auto* projection = std::get_if<hir::MemberProjection>(&data.target);
   // A port may be defined to connect to nothing inside its module (LRM
   // 23.2.2.1), and then no value crosses it.
-  if (projection == nullptr) return {};
-  // The storage behind the part, as the child states it. Its type is wider
-  // than the part's whenever the child named only a piece of it (LRM
-  // 23.2.2.2), and the descent between the two is published alongside.
-  const hir::PublishedMemberLeaf member = unit_lowerer.PublishedMemberLeafOf(
-      unit_lowerer.ScopeClassOf(child.signature->unit_name),
-      projection->member);
+  if (data.target.empty()) return {};
+  // The storage behind each part the port joins, as the child states it, so the
+  // parent never reads the child's declarations to find out. Each route ends at
+  // the member, whose type is wider than the part's whenever the child named
+  // only a piece of it (LRM 23.2.2.2), and the descent between the two is
+  // published alongside.
+  std::vector<PortMemberPart> parts;
+  parts.reserve(data.target.size());
+  for (const hir::MemberProjection& joined : data.target) {
+    parts.push_back(
+        PortMemberPart{
+            .route = PublishedMemberRoute(
+                child,
+                unit_lowerer.PublishedMemberLeafOf(
+                    unit_lowerer.ScopeClassOf(child.signature->unit_name),
+                    joined.member)),
+            .path = ImportPublishedPath(
+                unit_lowerer, *child.signature, joined.path)});
+  }
   // What crosses is the type the child published, taken into this unit's own
   // pool -- so the parent's record of the connection rests on the child's
   // statement of its port and not on a second reading of the frontend.
@@ -537,35 +544,36 @@ auto ConnectDataPort(
     return PortConnectionUnsupported(
         span, "connecting a port of type 'event' is not yet supported");
   }
-  // Which cell that member is, is the child's own statement of it, so the
-  // parent never reads the child's declaration to find out. The route ends at
-  // the member, whatever part of it the port stands for.
-  const hir::ValueRoute port_route = PublishedMemberRoute(child, member);
 
-  // The part of the child's member the port stands for. An input or an output
+  // A part of a child's member the port stands for. An input or an output
   // connected by a continuous assignment reads it during simulation, so it
   // holds a value reference to it; one merged with its connection joins it; a
   // `ref` port is bound once, so it keeps only the reach.
-  const std::vector<hir::PublishedSelector> port_path =
-      ImportPublishedPath(unit_lowerer, *child.signature, projection->path);
-  const auto port_part = [&] {
-    return ProjectPublishedPath(
-        frame.Exprs(), unit_lowerer.Unit().builtins.int_type, port_path,
-        unit_lowerer.MakeRoutedMemberRef(child.home_frame, port_route, span),
-        span);
+  const auto part_ref = [&](const PortMemberPart& part) {
+    return frame.Exprs().Add(ProjectPublishedPath(
+        frame.Exprs(), unit_lowerer.Unit().builtins.int_type, part.path,
+        unit_lowerer.MakeRoutedMemberRef(child.home_frame, part.route, span),
+        span));
   };
-  const auto part_cell = [&] { return frame.Exprs().Add(port_part()); };
-  const auto member_cell = [&] {
-    return unit_lowerer.RoutedMemberCell(child.home_frame, port_route);
+  const auto part_refs = [&] {
+    std::vector<hir::ExprId> refs;
+    refs.reserve(parts.size());
+    for (const PortMemberPart& part : parts) refs.push_back(part_ref(part));
+    return refs;
+  };
+  const auto member_cell = [&](const PortMemberPart& part) {
+    return unit_lowerer.RoutedMemberCell(child.home_frame, part.route);
   };
   // Where an input lands is numbered by the member's type.
   unit_lowerer.ReadTypeDefinitions();
-  const InputPart input{
+  const ConnectedInput input{
       .unit = &unit_lowerer.Unit(),
-      .route = &port_route,
+      .exprs = &frame.Exprs(),
+      .type = type_id,
+      .parts = parts,
       .cell = member_cell,
-      .path = port_path,
-      .part = part_cell};
+      .part = part_ref,
+      .span = span};
   // A merged connection is not a directional edge: it states that positions of
   // the nets on both sides are one physical net, resolving over the
   // contributions of all of them (LRM 23.3.3, 23.3.3.7), so it reads nothing,
@@ -574,7 +582,7 @@ auto ConnectDataPort(
   const auto join =
       [&](const slang::ast::Expression& nets) -> diag::Result<void> {
     auto joined = MergedPortJoin(
-        scope, *child.instance, nets, port_part(), ConnectionPlace(child, conn),
+        scope, *child.instance, nets, part_refs(), ConnectionPlace(child, conn),
         frame);
     if (!joined) return std::unexpected(std::move(joined.error()));
     frame.current_structural_scope->net_joins.push_back(*std::move(joined));
@@ -624,7 +632,7 @@ auto ConnectDataPort(
       // its own, and so names no net.
       const slang::ast::Expression& operand = expr->unwrapImplicitConversions();
       auto merges = PortMerges(
-          unit_lowerer, *port, member.storage, *child.instance, operand, span);
+          unit_lowerer, *port, parts, *child.instance, operand, span);
       if (!merges) return std::unexpected(std::move(merges.error()));
       if (*merges) return join(operand);
       land_input();
@@ -648,17 +656,22 @@ auto ConnectDataPort(
             "assignment to the parent-side target");
       }
       auto merges = PortMerges(
-          unit_lowerer, *port, member.storage, *child.instance, *target, span);
+          unit_lowerer, *port, parts, *child.instance, *target, span);
       if (!merges) return std::unexpected(std::move(merges.error()));
       if (*merges) return join(*target);
-      // The connection observes the child's whole internal signal on any
-      // change, and writes the parent-side target.
-      endpoint = hir::PortCellEndpoint{.cell = part_cell()};
+      // The connection observes each of the child's internal signals whole on
+      // any change, and writes the parent-side target.
+      endpoint = hir::PortCellEndpoint{
+          .cell =
+              JoinPublishedParts(frame.Exprs(), type_id, part_refs(), span)};
       auto peer_or = scope.LowerExpr(*target, frame);
       if (!peer_or) return std::unexpected(std::move(peer_or.error()));
       peer = frame.Exprs().Add(*std::move(peer_or));
-      sensitivity = {
-          hir::StaticPrefix{.cell = member_cell(), .part = hir::WholeCell{}}};
+      for (const PortMemberPart& part : parts) {
+        sensitivity.push_back(
+            hir::StaticPrefix{
+                .cell = member_cell(part), .part = hir::WholeCell{}});
+      }
       auto written =
           CellsOfDrivenTarget(scope, frame, *target, *child.instance, peer);
       if (!written) return std::unexpected(std::move(written.error()));
@@ -669,13 +682,13 @@ auto ConnectDataPort(
       // A `ref` port seals to the connected variable's own cell (LRM
       // 23.3.3.2), so what the route reaches has to be the whole of the child's
       // declaration rather than a part of it.
-      if (!projection->path.empty()) {
+      if (parts.size() != 1 || !parts.front().path.empty()) {
         return PortConnectionUnsupported(
             span,
             "a 'ref' port naming part of an internal name is not yet "
             "supported");
       }
-      endpoint = port_route;
+      endpoint = parts.front().route;
       auto peer_or = scope.LowerExpr(*expr, frame);
       if (!peer_or) return std::unexpected(std::move(peer_or.error()));
       peer = frame.Exprs().Add(*std::move(peer_or));
@@ -684,7 +697,10 @@ auto ConnectDataPort(
     case support::PortDirection::kInOut: {
       // An inout port is a non-strength-reducing connection (LRM 23.3.3),
       // which is the nets on its two sides merged into one (LRM 23.3.3.7).
-      if (!std::holds_alternative<hir::NetStorage>(member.storage)) {
+      if (!std::ranges::all_of(parts, [](const PortMemberPart& part) {
+            return std::holds_alternative<hir::NetStorage>(
+                hir::CellOf(part.route.leaf).storage);
+          })) {
         throw InternalError(
             "ConnectDataPort: a variable data type is not permitted on either "
             "side of an inout port, so the front end rejects one");

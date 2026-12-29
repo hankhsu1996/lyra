@@ -40,11 +40,19 @@ namespace lyra::hir {
 // of what crosses, and what inside this unit's instance it reaches. The type is
 // the port expression's own self-determined type (LRM 23.2.2.2), which is
 // narrower than the storage behind it whenever that expression names part of an
-// internal name.
+// internal name, and that of the whole where it joins several.
+//
+// `target` is the part of each declaration the expression joins, most
+// significant first (LRM 11.4.12), which is one part where it is no
+// concatenation. It is empty where the port connects to nothing inside the unit
+// (LRM 23.2.2.1): data crossing it lands nowhere, and nothing is read back
+// through it. Only the declaring unit's own source says which part of a
+// declaration a port stands for, so this is carried rather than derived on both
+// sides the way a member's position is.
 struct DataPortPart {
   support::PortDirection direction{};
   TypeId type{};
-  ConnectionTarget target;
+  std::vector<MemberProjection> target;
 
   auto operator==(const DataPortPart&) const -> bool = default;
 };
@@ -60,11 +68,12 @@ struct InterfacePortPart {
   auto operator==(const InterfacePortPart&) const -> bool = default;
 };
 
-// One point of a port that a connection reaches individually. A port bundling
-// several internal names (LRM 23.2.2.1) carries data separately across each,
-// under directions and types that need not agree, so it has one part per
-// bundled name; every other port has exactly one, which is the same shape with
-// one entry.
+// One point of a port that a connection reaches individually. A port of a
+// non-ANSI header bundling several internal names (LRM 23.2.2.1) carries data
+// separately across each, under directions and types that need not agree, so it
+// has one part per bundled name; every other port has exactly one, which is the
+// same shape with one entry. A port of an ANSI header has one direction and one
+// type whatever its expression joins (LRM 23.2.2.2), so it is one part.
 using PortPart = std::variant<DataPortPart, InterfacePortPart>;
 
 // One port a unit publishes (LRM 23.2.2). `name` is the external name -- what

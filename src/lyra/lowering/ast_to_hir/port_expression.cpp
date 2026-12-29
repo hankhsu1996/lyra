@@ -11,6 +11,8 @@
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/expressions/OperatorExpressions.h>
 #include <slang/ast/expressions/SelectExpressions.h>
+#include <slang/ast/symbols/PortSymbols.h>
+#include <slang/ast/symbols/ValueSymbol.h>
 #include <slang/ast/types/Type.h>
 #include <slang/numeric/ConstantValue.h>
 
@@ -90,6 +92,32 @@ auto LeafOperands(const slang::ast::Expression& expr)
   return leaves;
 }
 
+auto PeelJoinedParts(const slang::ast::Expression& expr)
+    -> std::optional<std::vector<PeeledPortExpression>> {
+  std::vector<PeeledPortExpression> parts;
+  for (const slang::ast::Expression* operand : LeafOperands(expr)) {
+    std::optional<PeeledPortExpression> peeled = PeelPortExpression(*operand);
+    if (!peeled.has_value()) return std::nullopt;
+    parts.push_back(*std::move(peeled));
+  }
+  return parts;
+}
+
+auto PeelPort(const slang::ast::PortSymbol& port)
+    -> std::optional<std::vector<PeeledPortExpression>> {
+  if (const slang::ast::Expression* written = port.getInternalExpr()) {
+    return PeelJoinedParts(*written);
+  }
+  std::vector<PeeledPortExpression> parts;
+  if (port.internalSymbol != nullptr) {
+    if (const auto* whole =
+            port.internalSymbol->as_if<slang::ast::ValueSymbol>()) {
+      parts.push_back(PeeledPortExpression{.base = whole, .steps = {}});
+    }
+  }
+  return parts;
+}
+
 auto NamesStorage(const slang::ast::Expression& expr) -> bool {
   // A concatenation of strings (LRM 11.4.12.2) or of an array's elements (LRM
   // 10.10) is a value it makes, and no vector of the bits of its operands.
@@ -97,16 +125,15 @@ auto NamesStorage(const slang::ast::Expression& expr) -> bool {
       !expr.type->isIntegral()) {
     return false;
   }
-  return std::ranges::all_of(
-      LeafOperands(expr), [](const slang::ast::Expression* part) {
-        const std::optional<PeeledPortExpression> peeled =
-            PeelPortExpression(*part);
-        return peeled.has_value() && HoldsCell(*peeled->base) &&
-               std::ranges::all_of(
-                   peeled->steps, [](const slang::ast::Expression* select) {
-                     return SelectsAFixedPart(*select);
-                   });
-      });
+  const auto parts = PeelJoinedParts(expr);
+  return parts.has_value() &&
+         std::ranges::all_of(*parts, [](const PeeledPortExpression& part) {
+           return HoldsCell(*part.base) &&
+                  std::ranges::all_of(
+                      part.steps, [](const slang::ast::Expression* select) {
+                        return SelectsAFixedPart(*select);
+                      });
+         });
 }
 
 }  // namespace lyra::lowering::ast_to_hir

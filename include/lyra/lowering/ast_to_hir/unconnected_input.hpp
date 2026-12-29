@@ -7,6 +7,7 @@
 #include <slang/ast/symbols/PortSymbols.h>
 #include <slang/ast/types/Type.h>
 
+#include "lyra/base/arena.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/expr.hpp"
@@ -17,6 +18,7 @@
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/timing.hpp"
+#include "lyra/hir/type_id.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/scope_kind.hpp"
@@ -41,34 +43,45 @@ namespace lyra::lowering::ast_to_hir {
     source::SpanId span, const slang::ast::PortSymbol& port,
     const slang::ast::Type& missed) -> diag::Diagnostic;
 
-// Where an input port's connection lands, and the parts of the child's member
+// Where an input port's connection lands, and the parts of the child's members
 // it writes there each time it runs.
 struct InputLanding {
   hir::PortCellEndpoint endpoint;
   std::vector<hir::StaticPrefix> writes;
 };
 
-// The input part of a port an instance connects: the member `route` reaches,
-// as `cell` names it in the unit `unit` records the connection in, and the
-// descent `path` into it the part is (LRM 23.2.2.2), which `part` builds as an
-// expression of that scope. Each is made only where the landing needs it, since
-// a name the unit records is a member its class carries.
-struct InputPart {
-  const hir::CompilationUnit* unit;
-  const hir::ValueRoute* route;
-  std::function<hir::RoutedValueRef()> cell;
-  std::span<const hir::PublishedSelector> path;
-  std::function<hir::ExprId()> part;
+// A part of one of the child's members a port stands for: the member `route`
+// reaches, and the descent `path` into it (LRM 23.2.2.2).
+struct PortMemberPart {
+  hir::ValueRoute route;
+  std::vector<hir::PublishedSelector> path;
 };
 
-// Where an input port's connection lands: the part of the child's member the
-// port stands for, which the connection writes (LRM 23.3.3).
-[[nodiscard]] auto InputPortLanding(const InputPart& input) -> InputLanding;
+// An input port an instance connects, in the unit `unit` that records the
+// connection: the type of what crosses, and the parts of the child's members it
+// joins, most significant first, each of which `cell` names the member of and
+// `part` builds as an expression of the scope the connection is in, whose
+// expressions are `exprs`. Each is made only where the landing needs it, since
+// a name the unit records is a member its class carries.
+struct ConnectedInput {
+  const hir::CompilationUnit* unit;
+  base::Arena<hir::Expr, hir::ExprId>* exprs;
+  hir::TypeId type;
+  std::span<const PortMemberPart> parts;
+  std::function<hir::RoutedValueRef(const PortMemberPart&)> cell;
+  std::function<hir::ExprId(const PortMemberPart&)> part;
+  source::SpanId span;
+};
 
-// The connection of an input part an instance leaves unconnected, carrying the
+// Where an input port's connection lands: the parts of the child's members the
+// port stands for, which the connection writes (LRM 23.3.3).
+[[nodiscard]] auto InputPortLanding(const ConnectedInput& input)
+    -> InputLanding;
+
+// The connection of an input port an instance leaves unconnected, carrying the
 // pull `pull` the child's definition gives it (LRM 22.9).
 [[nodiscard]] auto UnconnectedInputConnection(
-    support::UnconnectedDrive pull, const InputPart& input)
+    support::UnconnectedDrive pull, const ConnectedInput& input)
     -> hir::DataPortConnection;
 
 // The value an omitted input port takes (LRM 23.2.2.4): its default, which is

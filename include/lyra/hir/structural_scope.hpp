@@ -585,8 +585,8 @@ struct LeftUnconnected {
 // expression, or, only for an input, what it receives left unconnected;
 // `sensitivity` is the read set the implied continuous assignment waits on
 // (the peer's reads for an input port, the child port for an output port;
-// empty for a `ref` port), and `writes` the parts it writes (the part of the
-// child's member the port stands for, for an input port; the peer's, for an
+// empty for a `ref` port), and `writes` the parts it writes (those of the
+// child's members the port stands for, for an input port; the peer's, for an
 // output port). HIR holds it verbatim and HIR-to-MIR realizes it.
 //
 // A bidirectional port is not one of these, nor is an input or an output that

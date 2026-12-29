@@ -181,14 +181,9 @@ auto ImportPorts(TypeImporter& importer, std::vector<PortDecl> ports)
           Overloaded{
               [&](DataPortPart& data) {
                 data.type = importer.Import(data.type);
-                std::visit(
-                    Overloaded{
-                        [&](MemberProjection& projection) {
-                          projection =
-                              ImportProjection(importer, std::move(projection));
-                        },
-                        [](NoInternalTarget&) {}},
-                    data.target);
+                for (MemberProjection& joined : data.target) {
+                  joined = ImportProjection(importer, std::move(joined));
+                }
               },
               [](InterfacePortPart&) {}},
           part);

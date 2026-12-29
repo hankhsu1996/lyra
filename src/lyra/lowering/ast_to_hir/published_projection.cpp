@@ -36,6 +36,19 @@ auto ImportPublishedPath(
   return imported;
 }
 
+auto JoinPublishedParts(
+    base::Arena<hir::Expr, hir::ExprId>& exprs, hir::TypeId type,
+    std::vector<hir::ExprId> parts, source::SpanId span) -> hir::ExprId {
+  if (parts.size() == 1 && exprs.Get(parts.front()).type == type) {
+    return parts.front();
+  }
+  return exprs.Add(
+      hir::Expr{
+          .type = type,
+          .data = hir::ConcatExpr{.operands = std::move(parts)},
+          .span = span});
+}
+
 auto ProjectPublishedPath(
     base::Arena<hir::Expr, hir::ExprId>& exprs, hir::TypeId int_type,
     std::span<const hir::PublishedSelector> path, hir::Expr base,

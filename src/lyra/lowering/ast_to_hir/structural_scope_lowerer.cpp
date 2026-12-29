@@ -86,6 +86,7 @@
 #include "lyra/lowering/ast_to_hir/net_type.hpp"
 #include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
 #include "lyra/lowering/ast_to_hir/port_direction.hpp"
+#include "lyra/lowering/ast_to_hir/port_expression.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/statement/assertions.hpp"
@@ -173,9 +174,10 @@ auto BodyOfFirstInstance(const slang::ast::Symbol& instance)
 // Each port `scope` declares, by the net or variable inside the instance it
 // connects, with its name, its direction and its position among the ports in
 // the order the declaration gives them -- a port written as a concatenation
-// being one position for each part, each under the port's name (LRM
-// 21.7.4.2). Two ports connecting one object are each listed for it. A port
-// connecting nothing inside describes no object.
+// being one position for each part, each under the port's name, or under the
+// part's own where the port was given none (LRM 21.7.4.2, 23.2.2.1). Two ports
+// connecting one object are each listed for it. A port connecting nothing
+// inside describes no object.
 auto DescribedPortsOf(const slang::ast::Scope& scope) -> DescribedPorts {
   DescribedPorts ports;
   const auto* body = scope.asSymbol().as_if<slang::ast::InstanceBodySymbol>();
@@ -185,13 +187,16 @@ auto DescribedPortsOf(const slang::ast::Scope& scope) -> DescribedPorts {
   std::uint32_t position = 0;
   const auto take = [&](const slang::ast::PortSymbol& port,
                         std::string_view name) {
-    const std::uint32_t at = position++;
-    if (port.internalSymbol != nullptr) {
-      ports[port.internalSymbol].push_back(
+    const auto joined = PeelPort(port);
+    if (!joined.has_value()) return;
+    for (const PeeledPortExpression& part : *joined) {
+      ports[part.base].push_back(
           support::DescribedPort{
-              .name = NameInAPath(name, scope.getCompilation()),
+              .name = NameInAPath(
+                  name.empty() ? part.base->name : name,
+                  scope.getCompilation()),
               .direction = PortDirectionOf(port),
-              .position = at});
+              .position = position++});
     }
   };
   for (const slang::ast::Symbol* port : body->getPortList()) {
