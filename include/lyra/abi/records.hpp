@@ -1219,7 +1219,7 @@ constexpr void ForEachField(const Record& record, const Visit& visit) {
 template <typename Record, typename Member>
 [[nodiscard]] auto PositionOf(Member Record::* member) -> std::size_t {
   static const Record kProbe{};
-  const void* const wanted = &(kProbe.*member);
+  const auto* const wanted = static_cast<const void*>(&(kProbe.*member));
   std::size_t at = 0;
   std::size_t found = 0;
   ForEachField(kProbe, [&](const auto& field) {
