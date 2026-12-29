@@ -119,11 +119,13 @@ struct CoverageSelectionMembers {
 
 // What only the class counting an integral coverpoint's values has: transition
 // bins (LRM 19.5.2), wildcard bins (LRM 19.5.4), a `with` filter's values (LRM
-// 19.5.1.1), an enumeration's named values (LRM 19.5.3), and the values a
-// cross's `with` filter walks (LRM 19.6.1.2), none of which a real coverpoint
-// takes.
+// 19.5.1.1), an enumeration's named values (LRM 19.5.3), the values a cross's
+// `with` filter walks (LRM 19.6.1.2), and real values resolved to an integral
+// type (LRM 19.5.7), none of which a real coverpoint takes.
 struct IntegralCoverpointClassMembers {
-  ClassMethodTarget add_wildcard;
+  ClassMethodTarget mark_wildcard;
+  ClassMethodTarget add_real_value;
+  ClassMethodTarget whole_number;
   ClassMethodTarget add_default_sequence_bin;
   ClassMethodTarget begin_transition_bins;
   ClassMethodTarget begin_sequence;

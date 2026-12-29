@@ -111,18 +111,18 @@ auto MakeNullLiteralExpr(hir::TypeId type, source::SpanId span) -> hir::Expr {
   };
 }
 
-// The form of the value range `range` (LRM 11.4.13), its operands lowered. A
-// `$` the range is written with is the lowest or highest value of the type,
-// never the last index of a queue a select around the range names, so the
-// operands are lowered outside such a select, and a bound written `$` is
-// stated as absent. The front end has already brought a tolerance range's
-// center to the type the range is compared at, and the tolerance stands at its
-// own; a relative tolerance multiplies the two at the type the front end fixes
-// for a binary operator over them, which is how it reads the range itself.
+// The form of a value range of `kind` over the operands `left` and `right` (LRM
+// 11.4.13), each lowered. A `$` the range is written with is the lowest or
+// highest value of the type, never the last index of a queue a select around
+// the range names, so the operands are lowered outside such a select, and a
+// bound written `$` is stated as absent. A tolerance range's center stands at
+// the type the range is made at, and the tolerance at its own; a relative
+// tolerance multiplies the two at the type the front end fixes for a binary
+// operator over them, which is how it reads the range itself.
 auto LowerValueRangeForm(
-    ExprLowerer& lowerer, WalkFrame frame,
-    const slang::ast::ValueRangeExpression& range, source::Span span)
-    -> diag::Result<hir::ValueRangeForm> {
+    ExprLowerer& lowerer, WalkFrame frame, slang::ast::ValueRangeKind kind,
+    const slang::ast::Expression& left, const slang::ast::Expression& right,
+    source::Span span) -> diag::Result<hir::ValueRangeForm> {
   const WalkFrame operand_frame = frame.OutsideQueueSelect();
   const auto operand =
       [&](const slang::ast::Expression& written) -> diag::Result<hir::ExprId> {
@@ -135,26 +135,26 @@ auto LowerValueRangeForm(
     if (IsUnbounded(written)) return std::nullopt;
     return operand(written);
   };
-  switch (range.rangeKind) {
+  switch (kind) {
     case slang::ast::ValueRangeKind::Simple: {
-      auto lo = bound(range.left());
+      auto lo = bound(left);
       if (!lo) return std::unexpected(std::move(lo.error()));
-      auto hi = bound(range.right());
+      auto hi = bound(right);
       if (!hi) return std::unexpected(std::move(hi.error()));
       return hir::SimpleValueRange{.lo = *lo, .hi = *hi};
     }
     case slang::ast::ValueRangeKind::AbsoluteTolerance: {
-      auto center = operand(range.left());
+      auto center = operand(left);
       if (!center) return std::unexpected(std::move(center.error()));
-      auto tolerance = operand(range.right());
+      auto tolerance = operand(right);
       if (!tolerance) return std::unexpected(std::move(tolerance.error()));
       return hir::AbsoluteToleranceRange{
           .center = *center, .tolerance = *tolerance};
     }
     case slang::ast::ValueRangeKind::RelativeTolerance: {
-      auto center = operand(range.left());
+      auto center = operand(left);
       if (!center) return std::unexpected(std::move(center.error()));
-      auto tolerance = operand(range.right());
+      auto tolerance = operand(right);
       if (!tolerance) return std::unexpected(std::move(tolerance.error()));
       if (frame.reader_scope == nullptr) {
         throw InternalError(
@@ -162,8 +162,7 @@ auto LowerValueRangeForm(
             "scope");
       }
       const slang::ast::Type* product = slang::ast::OpInfo::binaryType(
-          frame.reader_scope->getCompilation(), range.left().type,
-          range.right().type, false);
+          frame.reader_scope->getCompilation(), left.type, right.type, false);
       auto product_type = lowerer.Owner().InternResultType(*product, span);
       if (!product_type) {
         return std::unexpected(std::move(product_type.error()));
@@ -290,15 +289,8 @@ auto ExprLowerer::LowerExpr(const slang::ast::Expression& expr, WalkFrame frame)
           *this, frame, expr.as<slang::ast::AssignmentExpression>(), span);
 
     case slang::ast::ExpressionKind::ValueRange: {
-      auto form = LowerValueRangeForm(
-          *this, frame, expr.as<slang::ast::ValueRangeExpression>(), span);
-      if (!form) return std::unexpected(std::move(form.error()));
-      auto type_id = unit_lowerer.InternExpressionType(expr, span);
-      if (!type_id) return std::unexpected(std::move(type_id.error()));
-      return hir::Expr{
-          .type = *type_id,
-          .data = hir::ValueRangeExpr{.form = *std::move(form)},
-          .span = frame.InternSpan(span)};
+      const auto& range = expr.as<slang::ast::ValueRangeExpression>();
+      return LowerValueRange(range, range.left(), range.right(), frame);
     }
 
     case slang::ast::ExpressionKind::Inside:
@@ -465,6 +457,23 @@ auto ExprLowerer::LowerExpr(const slang::ast::Expression& expr, WalkFrame frame)
           "this expression has no behaviour to simulate");
   }
   throw InternalError("LowerExpr: unknown slang ExpressionKind");
+}
+
+auto ExprLowerer::LowerValueRange(
+    const slang::ast::ValueRangeExpression& range,
+    const slang::ast::Expression& left, const slang::ast::Expression& right,
+    WalkFrame frame) -> diag::Result<hir::Expr> {
+  const source::Span span = frontend::SpanOf(range.sourceRange);
+  const source::SpanId at = frame.InternSpan(span);
+  auto form =
+      LowerValueRangeForm(*this, frame, range.rangeKind, left, right, span);
+  if (!form) return std::unexpected(std::move(form.error()));
+  auto type_id = Owner().InternExpressionType(range, span);
+  if (!type_id) return std::unexpected(std::move(type_id.error()));
+  return hir::Expr{
+      .type = *type_id,
+      .data = hir::ValueRangeExpr{.form = *std::move(form)},
+      .span = at};
 }
 
 }  // namespace lyra::lowering::ast_to_hir

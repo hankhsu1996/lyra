@@ -107,6 +107,17 @@ typedef enum int {
   COVERAGE_FIXED_BINS
 } coverage_bin_array;
 
+// A value a bin of an integral coverpoint is given, as the bits of the type it
+// is written in, the most significant first, and where such a value lies
+// against those the coverpoint's type holds (LRM 19.5.7).
+typedef logic coverage_value_bits[];
+
+typedef enum int {
+  COVERAGE_BELOW_TYPE,
+  COVERAGE_WITHIN_TYPE,
+  COVERAGE_ABOVE_TYPE
+} coverage_place;
+
 // A coverpoint or a cross: what an instance's coverage and its type's are
 // computed over (LRM 19.11).
 virtual class coverage_item;
@@ -331,13 +342,16 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   local string default_sequence_name;
   local longint default_sequence_count;
   local bit has_sample;
-  local bit is_auto;
+  // Whether the source writes bins that count, whatever values are left them.
+  local bit declares_counting;
   local int counting;
   local string enum_names[key_t];
-  // The bins being given: their name, what they count toward, whether they
-  // are one bin (0), one per value (1) or a fixed number (2), how many, and
-  // the range list so far.
+  // The bins being given: their name, or none for the values a cross selects
+  // by, what they count toward, whether they are one bin (0), one per value (1)
+  // or a fixed number (2), how many, whether they are `wildcard` bins, and the
+  // range list so far.
   local string pending_name;
+  local bit pending_wildcard;
   local int pending_construct;
   local coverage_bin_kind pending_kind;
   local coverage_bin_array pending_array;
@@ -609,43 +623,200 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
 
   // Opens the bins one `bins`, `ignore_bins` or `illegal_bins` construct
   // makes (LRM 19.5.1), `count` of them where the construct gives a number.
-  // Its range list is then given one element at a time, each value already
-  // cast to the coverpoint's type (LRM 19.5.7). Each construct of the
-  // coverpoint is numbered by its place among them in the source.
+  // Its range list is then given one element at a time, each value in the type
+  // it is written in and resolved to the coverpoint's here (LRM 19.5.7). Each
+  // construct of the coverpoint is numbered by its place among them in the
+  // source.
   function void begin_bins(int construct, string bin_name, coverage_bin_kind kind,
                            coverage_bin_array array_kind, int count);
     pending_construct = construct;
     pending_name = bin_name;
+    pending_wildcard = 0;
+    if (kind == COVERAGE_BINS) declares_counting = 1;
     pending_kind = kind;
     pending_array = array_kind;
     pending_count = count;
     pending.delete();
   endfunction
 
-  function void add_value(T value);
-    pending.push_back(range_of(key_of(value), key_of(value)));
+  // The bins being given are `wildcard` bins, whose values' x, z and ? bits
+  // stand for either bit before anything else reads them (LRM 19.5.4, 19.5.7).
+  function void mark_wildcard();
+    pending_wildcard = 1;
   endfunction
 
-  function void add_range(T lo, T hi);
-    pending.push_back(range_of(key_of(lo), key_of(hi)));
+  // Says that the element just given holds values the coverpoint's type does
+  // not, which are no part of the bins (LRM 19.5.7).
+  local function void report_left_out();
+    if (pending_name == "")
+      $warning("'intersect' lists values that no bin of coverpoint '%s' holds; they are left out", name);
+    else
+      $warning("bins '%s' of coverpoint '%s' list values that can never count; they are left out", pending_name, name);
+  endfunction
+
+  // How many bits `bits` holds above those the coverpoint's type does.
+  local static function int bits_above(coverage_value_bits bits);
+    return bits.size() > $bits(T) ? bits.size() - $bits(T) : 0;
+  endfunction
+
+  // The bits of a value at the coverpoint's width, a narrower one extended by
+  // `sign`.
+  local static function pattern_t cast_bits(coverage_value_bits bits, bit sign);
+    for (int i = 0; i < $bits(T); i++)
+      cast_bits[i] = i < bits.size() ? bits[bits.size() - 1 - i] : sign;
+  endfunction
+
+  // Where the number a value writes lies against those the type holds, and the
+  // key of its cast.
+  local function coverage_place place_of(coverage_value_bits bits, bit is_signed, output key_t key);
+    bit negative = is_signed && bits[0];
+    coverage_place outside = negative ? COVERAGE_BELOW_TYPE : COVERAGE_ABOVE_TYPE;
+    pattern_t cast = cast_bits(bits, negative);
+    key = key_of(T'(cast));
+    if (negative && sign_flip == '0) return outside;
+    if (sign_flip != '0 && cast[$bits(T)-1] != negative) return outside;
+    for (int i = 0; i < bits_above(bits); i++) if (bits[i] != negative) return outside;
+    return COVERAGE_WITHIN_TYPE;
+  endfunction
+
+  // Adds the values `bits` stands for that equal their cast to the coverpoint's
+  // type, each bit that is x or z standing for both, and says in `left_out`
+  // whether there are others. Bits the cast drops, and the one it makes a
+  // sign, have to be the value's own sign; a sign standing for both is two
+  // values' worth of bits, since every bit above the type's follows it.
+  local function void add_pattern(coverage_value_bits bits, bit is_signed, inout bit left_out);
+    bit negative = 0;
+    pattern_t cast;
+    key_t known;
+    if (is_signed) begin
+      if ($isunknown(bits[0])) begin
+        for (int sign = 0; sign < 2; sign++) begin
+          bits[0] = sign[0];
+          add_pattern(bits, is_signed, left_out);
+        end
+        return;
+      end
+      negative = bits[0];
+    end
+    if (negative && sign_flip == '0) begin
+      left_out = 1;
+      return;
+    end
+    for (int i = 0; i < bits_above(bits); i++) begin
+      if (bits[i] === negative) continue;
+      left_out = 1;
+      if (!$isunknown(bits[i])) return;
+    end
+    cast = cast_bits(bits, negative);
+    if (is_signed && sign_flip != '0 && cast[$bits(T)-1] !== negative) begin
+      left_out = 1;
+      if (!$isunknown(cast[$bits(T)-1])) return;
+      cast[$bits(T)-1] = negative;
+    end
+    for (int i = 0; i < $bits(T); i++) known[i] = !$isunknown(cast[i]);
+    if (known == '1) pending.push_back(range_of(key_of(T'(cast)), key_of(T'(cast))));
+    else pending.push_back('{'0, '1, known, key_of(T'(cast)) & known});
+  endfunction
+
+  // A single value: no part of the bins where the type does not hold it, or
+  // where it has an x or z bit no wildcard gives a meaning.
+  function void add_value(coverage_value_bits bits, bit is_signed);
+    bit left_out = !pending_wildcard && $isunknown(bits);
+    if (!left_out) add_pattern(bits, is_signed, left_out);
+    if (left_out) report_left_out();
+  endfunction
+
+  // The whole number a real end of a range reaches to within the range, at a
+  // width holding every finite real.
+  static function logic signed [1024:0] whole_number(real value, bit upward);
+    return upward ? $ceil(value) : $floor(value);
+  endfunction
+
+  // A single real value, which no integral type holds where it has a fraction.
+  function void add_real_value(real value);
+    logic signed [1024:0] whole = whole_number(value, 0);
+    if (value != $floor(value)) report_left_out();
+    else add_value({>>{whole}}, 1);
+  endfunction
+
+  // Resolves one end of a range: the key of its cast, where its number lies
+  // against those the type holds, and whether it is unsigned and equals its
+  // cast. An unsigned operand makes `==` compare bits (LRM 11.8.1), so it does
+  // wherever the cast drops no 1, though a signed type then reads another
+  // number. A wildcard bin's end is the least value it stands for, or the
+  // `greatest`; in any other bin an x or z bit has no meaning, and the answer
+  // is 0, the range left out.
+  local function bit resolve_end(coverage_value_bits bits, bit is_signed, bit greatest,
+                                 output key_t key, output coverage_place place,
+                                 output bit same_bits);
+    if (!pending_wildcard && $isunknown(bits)) begin
+      report_left_out();
+      return 0;
+    end
+    foreach (bits[i])
+      if ($isunknown(bits[i])) bits[i] = (i == 0 && is_signed) ? !greatest : greatest;
+    place = place_of(bits, is_signed, key);
+    same_bits = !is_signed;
+    for (int i = 0; i < bits_above(bits); i++) if (bits[i]) same_bits = 0;
+    return 1;
+  endfunction
+
+  // Adds the values between two ends that the type holds, which are none where
+  // both ends lie on one side of it or stand in the wrong order.
+  local function void add_between(coverage_place lo_place, key_t lo, coverage_place hi_place,
+                                  key_t hi);
+    if (lo_place == COVERAGE_ABOVE_TYPE || hi_place == COVERAGE_BELOW_TYPE) begin
+      if (lo_place == hi_place) report_left_out();
+      return;
+    end
+    pending.push_back(range_of(lo_place == COVERAGE_BELOW_TYPE ? '0 : lo,
+                               hi_place == COVERAGE_ABOVE_TYPE ? '1 : hi));
+    if (lo_place != COVERAGE_WITHIN_TYPE || hi_place != COVERAGE_WITHIN_TYPE) report_left_out();
+  endfunction
+
+  // A range, whose values the type does not hold are no part of the bins. Of
+  // one with two unsigned ends that equal their casts, so does every value
+  // between, and each is cast: a signed type reads those past its greatest as
+  // negative, which makes the range two.
+  function void add_range(coverage_value_bits lo, bit lo_signed, coverage_value_bits hi,
+                          bit hi_signed);
+    coverage_place lo_place;
+    coverage_place hi_place;
+    key_t lo_key;
+    key_t hi_key;
+    bit lo_same_bits;
+    bit hi_same_bits;
+    if (!resolve_end(lo, lo_signed, 0, lo_key, lo_place, lo_same_bits)) return;
+    if (!resolve_end(hi, hi_signed, 1, hi_key, hi_place, hi_same_bits)) return;
+    if (!lo_same_bits || !hi_same_bits) begin
+      add_between(lo_place, lo_key, hi_place, hi_key);
+    end else if ((lo_key ^ sign_flip) <= (hi_key ^ sign_flip)) begin
+      if (lo_key <= hi_key) begin
+        pending.push_back(range_of(lo_key, hi_key));
+      end else begin
+        pending.push_back(range_of(lo_key, '1));
+        pending.push_back(range_of('0, hi_key));
+      end
+    end
   endfunction
 
   // A range one of whose ends is `$`: the least or the greatest value of the
-  // coverpoint's type (LRM 19.5.1).
-  function void add_range_from_least(T hi);
-    pending.push_back(range_of('0, key_of(hi)));
+  // coverpoint's type (LRM 19.5.1). The other end is a value cast to that type
+  // where it equals its cast.
+  function void add_range_from_least(coverage_value_bits hi, bit is_signed);
+    coverage_place place;
+    key_t key;
+    bit same_bits;
+    if (!resolve_end(hi, is_signed, 1, key, place, same_bits)) return;
+    add_between(COVERAGE_WITHIN_TYPE, '0, same_bits ? COVERAGE_WITHIN_TYPE : place, key);
   endfunction
 
-  function void add_range_to_greatest(T lo);
-    pending.push_back(range_of(key_of(lo), '1));
-  endfunction
-
-  // A value of a `wildcard` bin, whose x, z and ? bits match either value
-  // (LRM 19.5.4).
-  function void add_wildcard(pattern_t value);
-    key_t known;
-    for (int i = 0; i < $bits(T); i++) known[i] = !$isunknown(value[i]);
-    pending.push_back('{'0, '1, known, key_of(T'(value)) & known});
+  function void add_range_to_greatest(coverage_value_bits lo, bit is_signed);
+    coverage_place place;
+    key_t key;
+    bit same_bits;
+    if (!resolve_end(lo, is_signed, 0, key, place, same_bits)) return;
+    add_between(same_bits ? COVERAGE_WITHIN_TYPE : place, key, COVERAGE_WITHIN_TYPE, '1);
   endfunction
 
   // Every value of the coverpoint, for a bin naming the coverpoint itself
@@ -799,6 +970,8 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
     pending_name = bin_name;
     pending_kind = kind;
     pending_array = per_sequence ? COVERAGE_BIN_PER_VALUE : COVERAGE_ONE_BIN;
+    pending_wildcard = 0;
+    if (kind == COVERAGE_BINS) declares_counting = 1;
     pending_sequences.delete();
   endfunction
 
@@ -821,7 +994,11 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
     pending.delete();
   endfunction
 
+  // A sequence holding a step no value takes is no sequence of the bin, as a
+  // value the type does not hold is no value of one (LRM 19.5.7).
   function void end_sequence();
+    foreach (pending_steps[i])
+      if (pending_steps[i].values.size() == 0 && pending_steps[i].least > 0) return;
     pending_sequences.push_back(pending_steps);
   endfunction
 
@@ -839,16 +1016,19 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   endfunction
 
   // Every sequence of values a sequence of steps of bounded length stands for:
-  // each step one of its values, repeated as many times as it repeats.
+  // each step one of its values, repeated as many times as it repeats, and one
+  // sequence without the step where it may repeat no times. A sequence of no
+  // values is no transition.
   local function void expand(step_t steps[$], int at, key_t prefix[$], ref key_t out[$][$]);
     key_t keys[$];
     if (at == steps.size()) begin
-      out.push_back(prefix);
+      if (prefix.size() > 0) out.push_back(prefix);
       return;
     end
+    if (steps[at].least == 0) expand(steps, at + 1, prefix, out);
     list_keys(steps[at].values, keys);
     foreach (keys[i]) begin
-      for (int times = steps[at].least; times <= steps[at].most; times++) begin
+      for (int times = steps[at].least == 0 ? 1 : steps[at].least; times <= steps[at].most; times++) begin
         key_t longer[$] = prefix;
         for (int k = 0; k < times; k++) longer.push_back(keys[i]);
         expand(steps, at + 1, longer, out);
@@ -981,16 +1161,13 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   // count, which a cross reads.
   function void finish();
     bounded_pattern_t excluded[$];
-    bit any_counting = 0;
     foreach (value_bins[i]) begin
       if (value_bins[i].kind == COVERAGE_IGNORE_BINS || value_bins[i].kind == COVERAGE_ILLEGAL_BINS)
         for (int j = 0; j < value_bins[i].values.size(); j++)
           excluded.push_back(value_bins[i].values[j]);
-      if (value_bins[i].kind == COVERAGE_BINS) any_counting = 1;
     end
-    foreach (transition_bins[i]) if (transition_bins[i].kind == COVERAGE_BINS) any_counting = 1;
     normalize(excluded);
-    if (!any_counting) add_automatic_bins();
+    if (!declares_counting) add_automatic_bins();
     foreach (value_bins[i]) if (value_bins[i].kind == COVERAGE_BINS) subtract(value_bins[i].values, excluded);
     remove_excluded_sequences();
     if (option.detect_overlap) report_overlaps();
@@ -1008,7 +1185,6 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   endfunction
 
   local function void add_automatic_bins();
-    is_auto = 1;
     if (enum_names.size() > 0) begin
       foreach (enum_names[key]) begin
         value_bin_t bin;
@@ -1211,6 +1387,8 @@ class integral_coverpoint #(type T = int) extends coverage_coverpoint;
   // Opens a range list a cross's select expression intersects this
   // coverpoint's bins with (LRM 19.6.1), given as a bin's is.
   function void begin_selection();
+    pending_name = "";
+    pending_wildcard = 0;
     pending.delete();
   endfunction
 
