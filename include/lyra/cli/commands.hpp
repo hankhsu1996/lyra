@@ -19,6 +19,13 @@
 
 namespace lyra::cli {
 
+// The files a run was asked to write about itself, each claimed before the
+// command starts.
+struct SelfReport {
+  std::optional<driver::ClaimedFile> time_trace;
+  std::optional<driver::ClaimedFile> statistics;
+};
+
 // A command line whose command is known and whose options are the ones that
 // command acts on, which is everything read before deciding what the command
 // needs. A command that reads a design finds and elaborates it from here; one
@@ -39,6 +46,9 @@ struct Invocation {
   // Every question the invocation has asked of what lies outside it, from
   // before its command line was read.
   const observed::Inputs* inputs;
+  // What the run is to write about itself once the command is done, left empty
+  // by a command that refuses its request.
+  SelfReport* self_report;
 };
 
 // The exit status of a run in which the compiler failed through a fault of its
@@ -48,17 +58,10 @@ inline constexpr int kCompilerFailureExit = 2;
 // Carries out the command and answers with the process exit code.
 auto RunCommand(const Invocation& invocation) -> int;
 
-// The files a run was asked to write about itself, each claimed before the
-// command starts.
-struct SelfReport {
-  std::optional<driver::ClaimedFile> time_trace;
-  std::optional<driver::ClaimedFile> statistics;
-};
-
 // Whether the run records where its cost went is settled before the command
-// starts, so the record covers all of it and a file that cannot be written, or
-// holds something no run wrote about itself, is refused before the work it
-// would have described. What was recorded is written once the command is done.
+// starts, so the record covers all of it and a file that cannot be written is
+// refused before the work it would have described. What was recorded is written
+// once the command is done.
 auto StartSelfReport(const CliOptions& options) -> diag::Result<SelfReport>;
 auto WriteSelfReport(SelfReport& report) -> diag::Result<void>;
 

@@ -1,7 +1,6 @@
 #include "lyra/cli/commands.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -10,7 +9,6 @@
 #include <expected>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <functional>
 #include <iostream>
 #include <iterator>
@@ -25,7 +23,6 @@
 #include <vector>
 
 #include <fmt/format.h>
-#include <llvm/BinaryFormat/Magic.h>
 #include <slang/ast/ASTSerializer.h>
 #include <slang/ast/Compilation.h>
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
@@ -1238,6 +1235,10 @@ struct ProjectLock {
 struct Request {
   ParsedArgs args;
   std::vector<driver::DpiLinkInput> dpi_inputs;
+  // The files no output may replace: the design's sources, the foreign code and
+  // the `lyra.toml` that declares them. A file one of them includes is not
+  // among them.
+  std::vector<std::filesystem::path> input_files;
   std::filesystem::path root_dir;
   // Absent for a design the command line names, which takes no port.
   std::optional<ProjectLock> lock;
@@ -1275,6 +1276,42 @@ void SetMacroPrefixMap(
       root_dir.root_path(), root_dir.root_path().string());
 }
 
+// Refuses to write `path`, which `writer` names in a message, where the file
+// there is one of `input_files`, by whatever name each is reached. rustc
+// refuses an output that is its input the same way.
+auto CheckOutput(
+    std::string_view writer, const std::filesystem::path& path,
+    std::span<const std::filesystem::path> input_files) -> diag::Result<void> {
+  const bool is_input =
+      std::ranges::any_of(input_files, [&](const std::filesystem::path& input) {
+        std::error_code ec;
+        return std::filesystem::equivalent(input, path, ec);
+      });
+  if (!is_input) {
+    return {};
+  }
+  return std::unexpected(
+      diag::Make(
+          diag::DiagCode::kHostInvalidCliArgs,
+          "{} would write over '{}', which is an input of this command", writer,
+          path.string())
+          .WithNote("name another place to write"));
+}
+
+// The same for each file the run writes about itself.
+auto CheckSelfReport(
+    const CliOptions& options,
+    std::span<const std::filesystem::path> input_files) -> diag::Result<void> {
+  const auto check = [&](std::string_view writer,
+                         const std::optional<std::string>& file) {
+    return file ? CheckOutput(writer, *file, input_files)
+                : diag::Result<void>{};
+  };
+  return check("'--time-trace'", options.time_trace).and_then([&] {
+    return check("'--stats-file'", options.stats_file);
+  });
+}
+
 // Finds the design the command line and its declaration describe and resolves
 // the request against it, reporting whatever stops that. Nothing of the design
 // is read yet, so what a command can refuse from the request alone it refuses
@@ -1282,6 +1319,8 @@ void SetMacroPrefixMap(
 auto ResolveRequest(const Invocation& invocation) -> std::optional<Request> {
   frontend::Reporter& report = *invocation.report;
   slang::driver::Driver& driver = *invocation.driver;
+  // Handed back once the request stands, so a refusal writes over nothing.
+  SelfReport self_report = std::exchange(*invocation.self_report, {});
 
   // The front end's driver writes that file as it closes its own account,
   // which is Lyra's to close, so none would ever be written.
@@ -1365,6 +1404,20 @@ auto ResolveRequest(const Invocation& invocation) -> std::optional<Request> {
     report(std::move(dpi_inputs.error()));
     return std::nullopt;
   }
+  std::vector<std::filesystem::path> input_files =
+      driver.sourceLoader.getFilePaths();
+  for (const driver::DpiLinkInput& input : *dpi_inputs) {
+    input_files.push_back(driver::DpiInputPath(input));
+  }
+  if (declared != nullptr) {
+    input_files.push_back(declared->root.path);
+  }
+  if (auto checked = CheckSelfReport(*invocation.options, input_files);
+      !checked) {
+    report(std::move(checked.error()));
+    return std::nullopt;
+  }
+  *invocation.self_report = std::move(self_report);
   statistics::RecordWidth(parsed->compile_width);
   std::optional<ProjectLock> lock;
   if (declared != nullptr) {
@@ -1373,92 +1426,10 @@ auto ResolveRequest(const Invocation& invocation) -> std::optional<Request> {
   return Request{
       .args = *std::move(parsed),
       .dpi_inputs = *std::move(dpi_inputs),
+      .input_files = std::move(input_files),
       .root_dir = root_dir,
       .lock = std::move(lock),
       .declaration_warnings = std::move(declaration_warnings)};
-}
-
-// Whether the file at `path` is foreign code handed over for the link, by
-// whatever name each is reached.
-auto IsForeignInput(const Request& request, const std::filesystem::path& path)
-    -> bool {
-  return std::ranges::any_of(
-      request.dpi_inputs, [&](const driver::DpiLinkInput& input) {
-        std::error_code ec;
-        return std::filesystem::equivalent(
-            driver::DpiInputPath(input), path, ec);
-      });
-}
-
-// What a file a run writes holds.
-enum class OutputKind : std::uint8_t { kProgram, kJson };
-
-auto HoldsProgram(std::string_view start) -> bool {
-  const llvm::file_magic magic = llvm::identify_magic(start);
-  return magic == llvm::file_magic::elf_executable ||
-         magic == llvm::file_magic::elf_shared_object;
-}
-
-// Claims `path` for an output of `kind`, which `writer` names in a message. A
-// file already there is replaced only where it holds the same kind of thing,
-// as an earlier run's output does, or nothing. One that holds anything else is
-// most often a source an option took by mistake, and what this run reads
-// cannot tell: the source is then missing from what the run was given.
-auto ClaimOutput(
-    std::string_view writer, const std::filesystem::path& path, OutputKind kind)
-    -> diag::Result<driver::ClaimedFile> {
-  std::error_code ec;
-  if (!std::filesystem::is_regular_file(path, ec)) {
-    return driver::ClaimedFile::Claim(path);
-  }
-  std::ifstream held(path);
-  const bool readable = held.is_open();
-  held >> std::ws;
-  // As much as tells one kind of file from another.
-  std::array<char, 64> bytes{};
-  held.read(bytes.data(), bytes.size());
-  const std::string_view start(
-      bytes.data(), static_cast<std::size_t>(held.gcount()));
-  if (readable && start.empty()) {
-    return driver::ClaimedFile::Claim(path);
-  }
-  const auto refused = [&](std::string_view what) {
-    return std::unexpected(
-        diag::Make(
-            diag::DiagCode::kHostInvalidCliArgs,
-            "{} would write over '{}', which is not {}", writer, path.string(),
-            what)
-            .WithNote("name another file, or remove this one"));
-  };
-  switch (kind) {
-    case OutputKind::kProgram:
-      if (!HoldsProgram(start)) {
-        return refused("a program");
-      }
-      break;
-    case OutputKind::kJson:
-      if (!start.starts_with('{')) {
-        return refused("a JSON file");
-      }
-      break;
-  }
-  return driver::ClaimedFile::Claim(path);
-}
-
-// Claims `path` for the program. Foreign code handed over compiled can be of
-// the program's own kind, so it is told apart by being that file.
-auto ClaimProgram(
-    std::string_view writer, const std::filesystem::path& path,
-    const Request& request) -> diag::Result<driver::ClaimedFile> {
-  if (IsForeignInput(request, path)) {
-    return std::unexpected(
-        diag::Make(
-            diag::DiagCode::kHostInvalidCliArgs,
-            "{} would write over '{}', which the program links", writer,
-            path.string())
-            .WithNote("name another file"));
-  }
-  return ClaimOutput(writer, path, OutputKind::kProgram);
 }
 
 // Elaborates the design resolving the request handed the front end, and
@@ -1871,8 +1842,11 @@ auto ClaimProgramPlace(
   if (!destination) {
     return std::nullopt;
   }
-  auto claimed = ClaimProgram(
-      "the program, named after the design,", *destination, request);
+  auto claimed =
+      CheckOutput(
+          "the program, named after the design,", *destination,
+          request.input_files)
+          .and_then([&] { return driver::ClaimedFile::Claim(*destination); });
   if (!claimed) {
     ctx.sink->Report(std::move(claimed.error()));
     return std::nullopt;
@@ -1887,7 +1861,11 @@ auto RunBuildCommand(const Invocation& invocation) -> int {
       invocation, [&](const Request& request, const BuildPlace& place) {
         std::optional<driver::ClaimedFile> named;
         if (request.args.out) {
-          auto claimed = ClaimProgram("'-o'", *request.args.out, request);
+          const std::filesystem::path& out = *request.args.out;
+          auto claimed =
+              CheckOutput("'-o'", out, request.input_files).and_then([&] {
+                return driver::ClaimedFile::Claim(out);
+              });
           if (!claimed) {
             (*invocation.report)(std::move(claimed.error()));
             return 1;
@@ -1972,16 +1950,12 @@ auto RunEmitCommand(const Invocation& invocation) -> int {
     return 1;
   }
   const std::filesystem::path& dir = *request->args.out;
-  // Every other file of a project has a name no foreign source is given.
-  const std::filesystem::path entry = dir / backend::cpp::kEntryFile;
-  if (IsForeignInput(*request, entry)) {
-    (*invocation.report)(
-        diag::Make(
-            diag::DiagCode::kHostInvalidCliArgs,
-            "the project would write its '{}' over '{}', which the program "
-            "links",
-            backend::cpp::kEntryFile, entry.string())
-            .WithNote("name another directory with '-o'"));
+  // Every other file of a project has a name no input is given.
+  if (auto checked = CheckOutput(
+          "the project's entry", dir / backend::cpp::kEntryFile,
+          request->input_files);
+      !checked) {
+    (*invocation.report)(std::move(checked.error()));
     return 1;
   }
   std::error_code ec;
@@ -2186,8 +2160,7 @@ auto StartSelfReport(const CliOptions& options) -> diag::Result<SelfReport> {
           "'{}' given to '--time-trace-granularity' is not a duration",
           granularity);
     }
-    auto claimed =
-        ClaimOutput("'--time-trace'", *options.time_trace, OutputKind::kJson);
+    auto claimed = driver::ClaimedFile::Claim(*options.time_trace);
     if (!claimed) {
       return std::unexpected(std::move(claimed.error()));
     }
@@ -2195,8 +2168,7 @@ auto StartSelfReport(const CliOptions& options) -> diag::Result<SelfReport> {
     profiling::TimeTraceStart(static_cast<unsigned>(granularity));
   }
   if (options.stats_file) {
-    auto claimed =
-        ClaimOutput("'--stats-file'", *options.stats_file, OutputKind::kJson);
+    auto claimed = driver::ClaimedFile::Claim(*options.stats_file);
     if (!claimed) {
       return std::unexpected(std::move(claimed.error()));
     }

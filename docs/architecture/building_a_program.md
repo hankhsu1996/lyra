@@ -43,16 +43,13 @@ unless `-o` names the program, rather than choosing one of the tops. A directory
 missing is made, for every one of these; a file's place that holds a directory is refused, since
 writing the file there would replace a tree the request never named.
 
-**A file is replaced only by one of its own kind.** An option that takes a file takes the word after
-it, so `--time-trace design.sv` names the design where the user forgot the trace, and writing it
-would lose the source. The program therefore replaces only a program, the trace and the statistics
-only a JSON file, and each of them an empty file, settled as the file is claimed, as `llvm-ar`
-refuses to add to a file that is no archive. rustc and GCC compare an output with their inputs
-instead, which here would miss the case that matters: the source an option took is a source the
-design is missing, so the command never reads it and has nothing to compare. Foreign code is the
-exception, since a shared library handed over is a file of the program's own kind, so it is told
-apart by being that very file. So is a source handed over under the name an emitted project gives
-its entry, `main.cpp`, where the project is emitted into the source's own directory.
+**An output never replaces an input of the same command.** The inputs are the design's sources and
+the foreign code, whether the command line or `lyra.toml` names them, and that `lyra.toml`. An
+output that is one of them, by whatever name each is reached, is refused before anything is lowered,
+as rustc refuses an output that is its input. A command that refuses its request writes no trace and
+no statistics, so `--time-trace design.sv` with no other source, where the option took the word,
+leaves `design.sv` as it was. Any other file is replaced, whatever it holds, as every compiler
+replaces it.
 
 **What the process holds, it gives up on every ending it can act in.** The process keeps a list of
 what it would have to remove -- the directories it builds in, the claims it has not finished -- and

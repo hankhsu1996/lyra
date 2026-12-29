@@ -7318,12 +7318,10 @@ TEST(LyraCommandLine, RefusesAPlaceItCannotWriteBeforeReadingTheDesign) {
       << "something besides the three files named was left beside them";
 }
 
-// A command never writes over a file that holds something other than what it
-// writes there, whichever option names the file. An option that takes a file
-// takes the word after it, so a source written there is what is at stake, and
-// the command may then read no design, or a wrong one the source is missing
-// from.
-TEST(LyraCommandLine, ReplacesNoFileOfAnotherKind) {
+// A command never writes over a file it was given to read, whichever option
+// names the file to write, whatever name each is reached by, and whether the
+// command line or a `lyra.toml` gave it.
+TEST(LyraCommandLine, WritesOverNoInput) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
 
@@ -7331,38 +7329,28 @@ TEST(LyraCommandLine, ReplacesNoFileOfAnotherKind) {
   // files lie in: an option's file is named by the path it resolves to.
   const std::string build = "build --cache-dir store ";
   const std::vector<std::pair<std::string, std::string>> refused = {
-      {build + "-o design.sv", "no input files"},
+      {build + "--time-trace design.sv", "no input files"},
+      {build + "--stats-file design.sv --dpi-link absent.cpp design.sv",
+       "absent.cpp"},
+      {build + "-o project/lyra.toml --config project/lyra.toml",
+       "'-o' would write over '{0}/project/lyra.toml'"},
       {build + "-o design.sv design.sv",
        "'-o' would write over '{0}/design.sv'"},
-      {build + "-o missing.sv broken.sv",
-       "'-o' would write over '{0}/missing.sv'"},
-      {build + "-o ./inc.svh design.sv", "'-o' would write over '{0}/inc.svh'"},
       {build + "-o link.sv design.sv", "'-o' would write over '{0}/design.sv'"},
       {build + "-o design.sv link.sv", "'-o' would write over '{0}/design.sv'"},
+      {build + "-o design.sv -f files.f",
+       "'-o' would write over '{0}/design.sv'"},
       {build + "-o main.cpp --dpi-link main.cpp design.sv",
        "'-o' would write over '{0}/main.cpp'"},
-      {build + "-o foreign.h --dpi-link main.cpp design.sv",
-       "'-o' would write over '{0}/foreign.h'"},
-      {build + "-o files.f -f files.f", "'-o' would write over '{0}/files.f'"},
-      {build + "--config project/lyra.toml -o project/lyra.toml",
-       "'-o' would write over '{0}/project/lyra.toml'"},
-      {build + "--time-trace design.sv",
-       "'--time-trace' would write over '{0}/design.sv'"},
-      {build + "--stats-file design.sv",
-       "'--stats-file' would write over '{0}/design.sv'"},
-      {build + "--stats-file inc.svh design.sv",
-       "'--stats-file' would write over '{0}/inc.svh'"},
-      {build + "--stats-file files.f -f files.f",
-       "'--stats-file' would write over '{0}/files.f'"},
-      {build + "--stats-file foreign.h --dpi-link main.cpp design.sv",
-       "'--stats-file' would write over '{0}/foreign.h'"},
+      {build + "--config project/lyra.toml -o design.sv",
+       "'-o' would write over '{0}/design.sv'"},
+      {build + "--stats-file main.cpp --dpi-link main.cpp design.sv",
+       "'--stats-file' would write over '{0}/main.cpp'"},
       {"run --cache-dir store --time-trace link.sv design.sv",
        "'--time-trace' would write over '{0}/design.sv'"},
-      {"check --time-trace missing.sv broken.sv",
-       "'--time-trace' would write over '{0}/missing.sv'"},
-      {"check --stats-file project/lyra.toml --config project/lyra.toml",
-       "'--stats-file' would write over '{0}/project/lyra.toml'"},
-      {"dump hir --stats-file design.sv design.sv absent.sv",
+      {"check --time-trace design.sv --config project/lyra.toml",
+       "'--time-trace' would write over '{0}/design.sv'"},
+      {"dump hir --stats-file design.sv --time-trace trace.json design.sv",
        "'--stats-file' would write over '{0}/design.sv'"},
       {build + "Top",
        "the program, named after the design, would write over 'Top'"},
@@ -7370,19 +7358,12 @@ TEST(LyraCommandLine, ReplacesNoFileOfAnotherKind) {
   for (const auto& [command, says] : refused) {
     auto tmp_or = MakeScratchDir();
     ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
-    const std::string design =
-        "module Top;\n  `include \"inc.svh\"\n  initial $display(x);\n"
-        "endmodule\n";
+    const std::string design = "module Top;\nendmodule\n";
     const std::map<std::string, std::string> files = {
         {"design.sv", design},
         {"Top", design},
-        {"broken.sv",
-         "module Top;\n  `include \"inc.svh\"\n  Missing u ();\nendmodule\n"},
-        {"missing.sv", "module Missing;\nendmodule\n"},
-        {"inc.svh", "int x;\n"},
         {"files.f", "design.sv\n"},
-        {"foreign.h", "extern \"C\" int foreign();\n"},
-        {"main.cpp", "#include \"foreign.h\"\nint foreign() { return 7; }\n"},
+        {"main.cpp", "extern \"C\" int foreign() { return 7; }\n"},
         {"project/lyra.toml",
          "[library]\nname = \"p\"\nfiles = [\"../design.sv\"]\n"}};
     for (const auto& [name, text] : files) {
@@ -7413,9 +7394,8 @@ TEST(LyraCommandLine, ReplacesNoFileOfAnotherKind) {
 }
 
 // What an earlier run wrote is written again, by a build that reads the design
-// and by one that takes what an earlier build read. The second kind holds its
-// program's place to the same rule, and foreign code of the program's own kind
-// is not replaced either.
+// and by one that takes what an earlier build read, and a file that is no input
+// is replaced whatever it holds.
 TEST(LyraCommandLine, WritesAgainWhatAnEarlierRunWrote) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -7426,12 +7406,11 @@ TEST(LyraCommandLine, WritesAgainWhatAnEarlierRunWrote) {
       "build --cache-dir store --time-trace trace.json --stats-file stats.json "
       "test.sv";
   const auto program = *tmp_or / "Test";
-  // The first build finds the empty files a script made for it, the second
-  // what the first wrote, its program grown by a byte so that writing it again
-  // shows.
-  WriteFile(program, "");
-  WriteFile(*tmp_or / "trace.json", "");
-  WriteFile(*tmp_or / "stats.json", "");
+  // The first build finds files that hold something else, the second what the
+  // first wrote, its program grown by a byte so that writing it again shows.
+  WriteFile(program, "notes\n");
+  WriteFile(*tmp_or / "trace.json", "notes\n");
+  WriteFile(*tmp_or / "stats.json", "notes\n");
   for (const bool built : {false, true}) {
     const std::string_view build = built ? "second" : "first";
     const std::string held = ReadWholeFile(program) + "\n";
@@ -7447,23 +7426,6 @@ TEST(LyraCommandLine, WritesAgainWhatAnEarlierRunWrote) {
     EXPECT_FALSE(ReadWholeFile(program).empty()) << build;
     EXPECT_TRUE(ReadWholeFile(program) != held) << build;
   }
-
-  const auto library = *tmp_or / "libforeign.so";
-  std::filesystem::rename(program, library);
-  const std::string foreign = ReadWholeFile(library);
-  const auto over_foreign = RunLyraFrom(
-      lyra, *tmp_or,
-      "build --cache-dir store -o libforeign.so --dpi-link libforeign.so "
-      "test.sv");
-  EXPECT_THAT(over_foreign, ExitedWithCode(1));
-  EXPECT_THAT(
-      over_foreign.stderr_text, testing::HasSubstr("which the program links"));
-  EXPECT_TRUE(ReadWholeFile(library) == foreign);
-
-  WriteFile(program, "notes\n");
-  const auto over_notes = RunLyraFrom(lyra, *tmp_or, command);
-  EXPECT_THAT(over_notes, ExitedWithCode(1));
-  EXPECT_TRUE(ReadWholeFile(program) == "notes\n");
 }
 
 // How many operations of arrays the unit `Test` of a design has built for it.
