@@ -34,6 +34,13 @@ module Top;
   assign u.first = 2'b10;
   assign f = 1'b0;
 
+  typedef logic Two[2];
+  wire Two elements;
+  wire g, h;
+  alias elements = Two'{g, h};
+  assign elements[0] = 1'b1;
+  assign h = 1'b0;
+
   initial begin
     #1;
     if (v !== 2'b10 || a !== 1'b1) $fatal(1, "v was %b and a %b, expected 10 1", v, a);
@@ -41,6 +48,8 @@ module Top;
       $fatal(1, "c was %b and s %b, expected 1zz0 011", c, s);
     if (e !== 2'b10 || u.last !== 1'b0)
       $fatal(1, "e was %b and u.last %b, expected 10 0", e, u.last);
+    if (g !== 1'b1 || elements[1] !== 1'b0)
+      $fatal(1, "g was %b and elements[1] %b, expected 1 0", g, elements[1]);
     $display("All checks passed");
   end
 endmodule
