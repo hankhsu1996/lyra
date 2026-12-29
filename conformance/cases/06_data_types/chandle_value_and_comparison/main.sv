@@ -10,7 +10,8 @@
 // naming something prints in a format the tool chooses (LRM 21.2.1.6), so only
 // the null text is checked. Two distinct pointers stay distinct through every
 // other use, and the relative ordering of associative array entries keyed by a
-// chandle is not fixed, so nothing here depends on it (LRM 6.14).
+// chandle is not fixed, so nothing here depends on it (LRM 6.14). The wildcard
+// equality operators over chandles are equivalent to == and != (LRM 11.4.6).
 module Top;
   import "DPI-C" function chandle allocate_cell(input int seed);
   import "DPI-C" function int read_cell(input chandle handle);
@@ -84,7 +85,13 @@ module Top;
     distinct_handles_compare_equal = (first === second);
     distinct_handles_differ = (first != second);
 
+    if (first ==? second) $fatal(1, "two distinct chandles are ==?");
+    if (!(first !=? second)) $fatal(1, "two distinct chandles are not !=?");
+    if (first ==? null) $fatal(1, "a non-null chandle is ==? null");
+    if (!(copy ==? null)) $fatal(1, "an unassigned chandle is not ==? null");
+
     copy = first;
+    if (!(copy ==? first)) $fatal(1, "a copied chandle is not ==? its source");
     copy_matches_source = (copy === first);
 
     returned = pass_through(second);
