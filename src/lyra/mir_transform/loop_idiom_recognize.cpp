@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -13,6 +14,7 @@
 
 #include "lyra/base/arena.hpp"
 #include "lyra/diag/failure_context.hpp"
+#include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -30,6 +32,7 @@
 #include "lyra/mir_transform/block_rebuild.hpp"
 #include "lyra/mir_transform/loop_analysis.hpp"
 #include "lyra/mir_transform/node_ref.hpp"
+#include "lyra/mir_transform/pass.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 

@@ -5,9 +5,13 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/mir/closure.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/local_ref.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/movability.hpp"
 

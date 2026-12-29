@@ -38,12 +38,15 @@
 #include "lyra/diag/sink.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/compilation_unit.hpp"
+#include "lyra/hir/lowering.hpp"
 #include "lyra/hir/lowering_ref.hpp"
+#include "lyra/hir/unit_signature.hpp"
 #include "lyra/hir/unit_signatures.hpp"
 #include "lyra/lowering/ast_to_hir/bodies.hpp"
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/coverage_library.hpp"
 #include "lyra/lowering/ast_to_hir/declaration_scopes.hpp"
+#include "lyra/lowering/ast_to_hir/elaborated_instances.hpp"
 #include "lyra/lowering/ast_to_hir/environment.hpp"
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
@@ -60,6 +63,7 @@
 #include "lyra/source/span_table.hpp"
 #include "lyra/support/lowering_policy.hpp"
 #include "lyra/support/parameter_propagation.hpp"
+#include "lyra/support/scope_kind.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 

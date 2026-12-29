@@ -5,6 +5,7 @@
 #include <optional>
 
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/library_trait.hpp"

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "lyra/abi/records.hpp"
+#include "lyra/runtime/scope_holder.hpp"
 #include "lyra/runtime/vpi_object.hpp"
 #include "vpi_user.h"
 

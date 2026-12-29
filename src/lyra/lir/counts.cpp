@@ -5,6 +5,7 @@
 
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
+#include "lyra/lir/function_id.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/statistics/statistics.hpp"
 

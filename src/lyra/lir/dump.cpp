@@ -7,16 +7,25 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/lir/class_id.hpp"
+#include "lyra/lir/closure_id.hpp"
 #include "lyra/lir/compilation_unit.hpp"
+#include "lyra/lir/constant.hpp"
+#include "lyra/lir/constant_id.hpp"
 #include "lyra/lir/function.hpp"
+#include "lyra/lir/operator.hpp"
 #include "lyra/lir/record_id.hpp"
+#include "lyra/lir/referent.hpp"
+#include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/class_name.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/linkage.hpp"
 #include "lyra/support/value_operation.hpp"

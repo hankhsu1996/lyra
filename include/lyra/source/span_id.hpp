@@ -3,6 +3,7 @@
 #include <compare>
 
 #include "lyra/base/id.hpp"
+#include "lyra/base/pool_id.hpp"
 
 namespace lyra::source {
 

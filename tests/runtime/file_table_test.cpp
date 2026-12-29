@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "lyra/runtime/file.hpp"
+#include "lyra/value/byte_string.hpp"
 #include "lyra/value/string.hpp"
 
 namespace {

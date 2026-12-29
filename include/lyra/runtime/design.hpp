@@ -2,6 +2,7 @@
 
 #include <utility>
 
+#include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/scope.hpp"
 
 namespace lyra::runtime {

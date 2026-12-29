@@ -5,6 +5,7 @@
 #include <variant>
 
 #include "lyra/abi/records.hpp"
+#include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
@@ -22,6 +23,7 @@
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/scope_holder.hpp"
 #include "lyra/runtime/vpi_time.hpp"
+#include "lyra/value/string.hpp"
 #include "svdpi.h"
 
 namespace lyra::runtime {

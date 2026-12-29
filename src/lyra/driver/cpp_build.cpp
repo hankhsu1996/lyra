@@ -23,12 +23,17 @@
 #include <vector>
 
 #include "lyra/backend/cpp/api.hpp"
+#include "lyra/backend/cpp/artifact.hpp"
+#include "lyra/backend/cpp/type_operation_bodies.hpp"
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/parallel.hpp"
 #include "lyra/base/work_counter.hpp"
+#include "lyra/compiler/unit_pipeline.hpp"
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/sink.hpp"
 #include "lyra/dpi/abi_header.hpp"
 #include "lyra/driver/action_cache.hpp"
 #include "lyra/driver/dpi_boundary.hpp"
@@ -38,6 +43,7 @@
 #include "lyra/driver/runtime_export.hpp"
 #include "lyra/driver/subprocess.hpp"
 #include "lyra/hir/compilation_unit.hpp"
+#include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/observed/inputs.hpp"
 #include "lyra/paths/within.hpp"
@@ -47,6 +53,7 @@
 #include "lyra/statistics/statistics.hpp"
 #include "lyra/status/status.hpp"
 #include "lyra/support/runtime_prelude.hpp"
+#include "lyra/support/sanitizer.hpp"
 
 namespace lyra::driver {
 

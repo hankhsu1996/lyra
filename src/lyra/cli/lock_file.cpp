@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <ios>
 #include <string>
 #include <string_view>
 #include <toml.hpp>

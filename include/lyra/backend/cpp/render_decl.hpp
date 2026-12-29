@@ -13,7 +13,9 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/local.hpp"
+#include "lyra/mir/record_id.hpp"
 #include "lyra/mir/static_data_key.hpp"
+#include "lyra/mir/type_id.hpp"
 
 namespace lyra::backend::cpp {
 

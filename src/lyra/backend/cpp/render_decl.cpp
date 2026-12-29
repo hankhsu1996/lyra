@@ -1,5 +1,6 @@
 #include "lyra/backend/cpp/render_decl.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -18,11 +19,15 @@
 #include "lyra/backend/cpp/render_type_operations.hpp"
 #include "lyra/backend/cpp/scope_view.hpp"
 #include "lyra/backend/cpp/target_text.hpp"
+#include "lyra/base/arena.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/mir/callable.hpp"
+#include "lyra/mir/callable_code.hpp"
+#include "lyra/mir/callable_table.hpp"
 #include "lyra/mir/class.hpp"
+#include "lyra/mir/class_id.hpp"
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/closure_decl.hpp"
 #include "lyra/mir/closure_id.hpp"
@@ -31,6 +36,7 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/dispatch_table.hpp"
+#include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/field.hpp"
 #include "lyra/mir/foreign_linkage.hpp"
@@ -39,6 +45,8 @@
 #include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/record_id.hpp"
 #include "lyra/mir/static_data_key.hpp"
+#include "lyra/mir/static_property_id.hpp"
+#include "lyra/mir/static_variable_id.hpp"
 #include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/linkage.hpp"
 #include "lyra/support/value_operation.hpp"

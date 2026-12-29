@@ -5,6 +5,8 @@
 #include "lyra/runtime/delay.hpp"
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/wait.hpp"
+#include "lyra/value/integral_words.hpp"
+#include "lyra/value/real.hpp"
 
 namespace lyra::runtime {
 

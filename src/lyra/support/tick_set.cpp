@@ -6,6 +6,8 @@
 #include <numeric>
 #include <utility>
 
+#include "lyra/support/evaluation_words.hpp"
+
 namespace lyra::support {
 
 void TickSet::AddBetween(std::uint64_t first, std::uint64_t last) {

@@ -21,6 +21,8 @@
 #include <fstream>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <ios>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>

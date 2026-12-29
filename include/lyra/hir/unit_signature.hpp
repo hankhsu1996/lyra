@@ -10,6 +10,7 @@
 #include "lyra/base/indexed_arena.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/interner.hpp"
+#include "lyra/hir/callee_interface.hpp"
 #include "lyra/hir/class_declaration.hpp"
 #include "lyra/hir/class_id.hpp"
 #include "lyra/hir/class_ref.hpp"

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <iterator>
@@ -27,9 +28,11 @@
 
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/diagnostic.hpp"
 #include "lyra/dpi/abi_header.hpp"
 #include "lyra/driver/file_output.hpp"
 #include "lyra/driver/project_layout.hpp"
+#include "lyra/driver/runtime_export.hpp"
 #include "lyra/driver/subprocess.hpp"
 #include "lyra/status/status.hpp"
 

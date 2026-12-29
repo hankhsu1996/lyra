@@ -15,6 +15,7 @@
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace slang::ast {
 class HierarchicalValueExpression;

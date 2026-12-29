@@ -15,7 +15,10 @@
 #include "lyra/backend/cpp/target_text.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/failure_context.hpp"
+#include "lyra/mir/expr.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/mir/type.hpp"
+#include "lyra/source/source_manager.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::backend::cpp {

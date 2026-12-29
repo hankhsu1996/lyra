@@ -4,16 +4,21 @@
 #include <format>
 #include <optional>
 #include <span>
+#include <utility>
 #include <variant>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/lir/closure_id.hpp"
 #include "lyra/lir/compilation_unit.hpp"
+#include "lyra/lir/function_id.hpp"
 #include "lyra/lir/type.hpp"
+#include "lyra/lir/type_id.hpp"
 #include "lyra/support/layout.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/movability.hpp"
 #include "lyra/support/runtime_object.hpp"
+#include "lyra/support/value_step.hpp"
 #include "lyra/value/scalar.hpp"
 
 namespace lyra::lir {

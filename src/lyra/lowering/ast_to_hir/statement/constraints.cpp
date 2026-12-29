@@ -1,5 +1,6 @@
 #include <expected>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -17,9 +18,11 @@
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/constraint.hpp"
 #include "lyra/hir/constraint_id.hpp"
+#include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::ast_to_hir {

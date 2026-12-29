@@ -10,6 +10,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/lowering/hir_to_mir/attempts_layout.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 

@@ -8,8 +8,10 @@
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/callable_id.hpp"
 #include "lyra/mir/class_id.hpp"
+#include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/field.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 

@@ -18,6 +18,7 @@
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/type_id.hpp"
+#include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"

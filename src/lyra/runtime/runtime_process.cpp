@@ -2,18 +2,24 @@
 
 #include <coroutine>
 #include <exception>
+#include <expected>
 #include <memory>
 #include <ranges>
 #include <utility>
 #include <vector>
 
+#include "lyra/abi/records.hpp"
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/cancellation.hpp"
+#include "lyra/runtime/class_object.hpp"
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/foreign_execution.hpp"
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/region.hpp"
+#include "lyra/runtime/rng.hpp"
+#include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/wait.hpp"

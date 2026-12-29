@@ -27,13 +27,17 @@
 #include "lyra/mir/class.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
+#include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/force_targets.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/mutability.hpp"
 #include "lyra/support/takeover_level.hpp"
 
 namespace lyra::lowering::hir_to_mir {

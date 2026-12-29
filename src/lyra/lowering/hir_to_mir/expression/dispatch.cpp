@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <concepts>
+#include <expected>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -12,10 +13,14 @@
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/conversion.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/interface_member_access.hpp"
+#include "lyra/hir/primary.hpp"
 #include "lyra/hir/published_member.hpp"
 #include "lyra/hir/reads_storage_only.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/clocking_block.hpp"
@@ -47,8 +52,12 @@
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/mir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {

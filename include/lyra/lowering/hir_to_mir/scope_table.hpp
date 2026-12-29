@@ -11,6 +11,7 @@
 #include "lyra/mir/class.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_id.hpp"
+#include "lyra/mir/lexical_scope_ordinal.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 

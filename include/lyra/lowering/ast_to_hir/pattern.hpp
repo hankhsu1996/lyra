@@ -6,13 +6,16 @@
 // node's `PatternId`; the unit records the slang symbol under that id for
 // reference resolution to find.
 
+#include <expected>
 #include <optional>
 #include <vector>
 
 #include <slang/ast/Patterns.h>
 
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/pattern.hpp"
+#include "lyra/hir/pattern_id.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"

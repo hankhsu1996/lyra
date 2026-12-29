@@ -4,6 +4,7 @@
 #include <span>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "lyra/base/arena.hpp"
 #include "lyra/base/overloaded.hpp"

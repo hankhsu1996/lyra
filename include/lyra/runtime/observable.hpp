@@ -14,6 +14,7 @@
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/part_waits.hpp"
 #include "lyra/runtime/preponed_snapshot.hpp"
+#include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/runtime/waits_reached.hpp"
 #include "lyra/support/region.hpp"

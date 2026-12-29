@@ -7,9 +7,11 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 #include "lyra/backend/cpp/api.hpp"
 #include "lyra/backend/cpp/string_literal.hpp"

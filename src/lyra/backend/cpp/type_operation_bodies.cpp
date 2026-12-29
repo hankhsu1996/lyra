@@ -14,10 +14,12 @@
 
 #include "lyra/backend/cpp/render_type_operations.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/mir/block_id.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"

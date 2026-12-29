@@ -4,7 +4,9 @@
 #include <optional>
 #include <utility>
 
+#include "lyra/runtime/closure.hpp"
 #include "lyra/runtime/scope_exit.hpp"
+#include "lyra/support/callable_bounds.hpp"
 #include "lyra/value/array_report.hpp"
 
 namespace lyra::runtime {

@@ -6,22 +6,33 @@
 #include <span>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 #include "lyra/backend/cpp/naming.hpp"
+#include "lyra/backend/cpp/precedence.hpp"
 #include "lyra/backend/cpp/render_type_operations.hpp"
 #include "lyra/backend/cpp/target_text.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/diagnostic.hpp"
+#include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/local.hpp"
 #include "lyra/mir/record_decl.hpp"
+#include "lyra/mir/record_id.hpp"
+#include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_declaration_ref.hpp"
+#include "lyra/mir/type_id.hpp"
+#include "lyra/support/class_name.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/float_width.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/mutability.hpp"
 
 namespace lyra::backend::cpp {
 

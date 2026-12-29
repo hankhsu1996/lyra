@@ -11,6 +11,8 @@
 #include <llvm/Support/TimeProfiler.h>
 #include <llvm/Support/raw_ostream.h>
 
+#include "lyra/base/diag_message.hpp"
+
 namespace lyra::profiling {
 
 namespace {

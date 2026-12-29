@@ -6,14 +6,17 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/lir/class_id.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/record_id.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/linkage.hpp"
+#include "lyra/support/mutability.hpp"
 #include "lyra/support/runtime_object.hpp"
 #include "lyra/support/value_domain.hpp"
+#include "lyra/support/value_step.hpp"
 
 namespace lyra::lir {
 namespace {

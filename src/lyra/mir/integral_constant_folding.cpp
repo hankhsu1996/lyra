@@ -26,6 +26,7 @@
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/unary_op.hpp"
 #include "lyra/support/integral_operation.hpp"
+#include "lyra/value/format.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_operation.hpp"
 #include "lyra/value/integral_words.hpp"

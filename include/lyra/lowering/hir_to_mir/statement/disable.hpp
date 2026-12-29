@@ -10,6 +10,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/stmt.hpp"
+#include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"

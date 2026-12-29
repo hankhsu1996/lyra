@@ -19,6 +19,8 @@
 #include "lyra/runtime/scope.hpp"
 #include "lyra/support/scope_kind.hpp"
 #include "lyra/support/simple_identifier.hpp"
+#include "lyra/value/bit_vec.hpp"
+#include "lyra/value/integral_words.hpp"
 
 namespace lyra::runtime {
 

@@ -22,6 +22,7 @@
 #include "lyra/driver/file_output.hpp"
 #include "lyra/driver/project_layout.hpp"
 #include "lyra/source/source_manager.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
 #include "lyra/stable_hash/stable_hasher.hpp"
 #include "lyra/statistics/statistics.hpp"

@@ -11,20 +11,28 @@
 
 #include <llvm/ADT/STLFunctionalExtras.h>
 #include <llvm/IR/Attributes.h>
+#include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/IRBuilder.h>
 
 #include "lyra/backend/llvm/codegen_module.hpp"
 #include "lyra/backend/llvm/codegen_types.hpp"
 #include "lyra/backend/llvm/codegen_value_type.hpp"
+#include "lyra/backend/llvm/fn_abi.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
+#include "lyra/backend/llvm/target_lowering.hpp"
 #include "lyra/base/component_index.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/lir/function.hpp"
+#include "lyra/lir/function_id.hpp"
+#include "lyra/lir/member_ref.hpp"
 #include "lyra/lir/operator.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
+#include "lyra/runtime/object_layout.hpp"
 #include "lyra/source/span_id.hpp"
+#include "lyra/support/declared_member_storage.hpp"
 #include "lyra/support/integral_operation.hpp"
+#include "lyra/support/layout.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/value_domain.hpp"
 

@@ -3,19 +3,26 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/base/registry.hpp"
+#include "lyra/hir/clocking_block.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/foreign_import.hpp"
 #include "lyra/hir/foreign_import_id.hpp"
+#include "lyra/hir/owned_child_step.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/structural_scope.hpp"
+#include "lyra/hir/unit_definition.hpp"
 #include "lyra/lowering/hir_to_mir/class_definition.hpp"
+#include "lyra/mir/class.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_id.hpp"
+#include "lyra/mir/lexical_scope_ordinal.hpp"
 #include "lyra/support/scope_kind.hpp"
 
 namespace lyra::lowering::hir_to_mir {

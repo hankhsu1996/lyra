@@ -8,6 +8,7 @@
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/stmt.hpp"
 #include "lyra/mir_transform/pass.hpp"
 
 namespace lyra::mir_transform {

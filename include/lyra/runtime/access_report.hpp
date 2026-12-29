@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "lyra/runtime/object_ref.hpp"
+#include "lyra/runtime/observation.hpp"
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/trigger.hpp"
 

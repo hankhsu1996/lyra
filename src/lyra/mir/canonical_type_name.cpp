@@ -12,9 +12,11 @@
 #include "lyra/mir/class.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/type_declaration_ref.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/class_name.hpp"
 #include "lyra/support/def_path.hpp"
+#include "lyra/support/mutability.hpp"
 
 namespace lyra::mir {
 

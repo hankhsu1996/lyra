@@ -10,6 +10,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/support/layout.hpp"
 #include "lyra/value/concepts.hpp"
+#include "lyra/value/integral_fwd.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/value_type_kind.hpp"
 

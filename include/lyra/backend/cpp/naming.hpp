@@ -11,6 +11,7 @@
 #include "lyra/backend/cpp/target_text.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/mir/block_body_ordinal.hpp"
 #include "lyra/mir/bring_up_entry.hpp"
 #include "lyra/mir/callable.hpp"
 #include "lyra/mir/callable_id.hpp"
@@ -24,11 +25,16 @@
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/static_data_key.hpp"
+#include "lyra/mir/static_property_id.hpp"
+#include "lyra/mir/static_variable_id.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/class_name.hpp"
 #include "lyra/support/def_path.hpp"
+#include "lyra/support/integral_operation.hpp"
 #include "lyra/support/library_callback.hpp"
 #include "lyra/support/value_operation.hpp"
+#include "lyra/support/value_step.hpp"
 
 namespace lyra::backend::cpp {
 

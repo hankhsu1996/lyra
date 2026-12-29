@@ -6,7 +6,9 @@
 #include <vector>
 
 #include "lyra/base/overloaded.hpp"
+#include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/structural_hops.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/class_shape.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -16,6 +18,7 @@
 #include "lyra/mir/enclosing_hops.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/field.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/source/span_id.hpp"

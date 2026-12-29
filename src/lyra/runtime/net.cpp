@@ -24,6 +24,8 @@
 #include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/takeover.hpp"
+#include "lyra/runtime/var.hpp"
+#include "lyra/runtime/waits_reached.hpp"
 #include "lyra/support/strength_level.hpp"
 #include "lyra/support/takeover_level.hpp"
 #include "lyra/value/integral_words.hpp"

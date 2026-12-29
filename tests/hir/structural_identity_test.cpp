@@ -19,6 +19,7 @@
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_definition.hpp"
+#include "lyra/hir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/force_targets.hpp"

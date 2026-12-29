@@ -8,6 +8,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/component_index.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/mir/callable.hpp"
 #include "lyra/mir/callable_code.hpp"
@@ -20,6 +21,10 @@
 #include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
+#include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/field.hpp"
+#include "lyra/mir/local_ref.hpp"
+#include "lyra/mir/record_id.hpp"
 #include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
@@ -27,6 +32,7 @@
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/visit.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/class_name.hpp"
 #include "lyra/support/library_decl.hpp"
 
 namespace lyra::mir {

@@ -3,6 +3,8 @@
 #include <span>
 #include <vector>
 
+#include "lyra/mir/expr_id.hpp"
+
 // Lowering of operator-family expressions (LRM 11.4): unary, binary,
 // conditional (`?:`) and conversion. An increment or decrement is a write and
 // lowers with assignments.

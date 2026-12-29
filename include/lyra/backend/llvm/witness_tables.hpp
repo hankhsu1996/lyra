@@ -19,6 +19,7 @@
 #include "lyra/support/library_trait.hpp"
 #include "lyra/support/machine_signature.hpp"
 #include "lyra/support/value_operation.hpp"
+#include "lyra/support/value_step.hpp"
 #include "lyra/value/value_type.hpp"
 
 namespace lyra::backend::llvm_backend {

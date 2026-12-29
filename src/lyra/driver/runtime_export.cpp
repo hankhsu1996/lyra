@@ -11,8 +11,10 @@
 #include <vector>
 
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/diagnostic.hpp"
 #include "lyra/driver/file_output.hpp"
 #include "lyra/driver/project_layout.hpp"
+#include "lyra/support/sanitizer.hpp"
 #include "tools/cpp/runfiles/runfiles.h"
 
 namespace lyra::driver {

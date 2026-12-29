@@ -1,6 +1,7 @@
 #include "lyra/lowering/hir_to_mir/attempts_values.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <map>

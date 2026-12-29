@@ -3,6 +3,7 @@
 #include <expected>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include <slang/ast/Expression.h>
 #include <slang/ast/TimingControl.h>
@@ -13,11 +14,15 @@
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
+#include "lyra/hir/delay3.hpp"
+#include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/timing.hpp"
 #include "lyra/lowering/ast_to_hir/accesses.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/strength.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/strength_level.hpp"
 

@@ -49,6 +49,7 @@
 #include "lyra/cli/lock_file.hpp"
 #include "lyra/cli/manifest.hpp"
 #include "lyra/compiler/compile.hpp"
+#include "lyra/compiler/design_root.hpp"
 #include "lyra/compiler/lower_design.hpp"
 #include "lyra/compiler/unit_pipeline.hpp"
 #include "lyra/diag/diag_code.hpp"
@@ -56,6 +57,7 @@
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/diag/render.hpp"
 #include "lyra/diag/sink.hpp"
+#include "lyra/dpi/abi_header.hpp"
 #include "lyra/driver/action_cache.hpp"
 #include "lyra/driver/claimed_file.hpp"
 #include "lyra/driver/cpp_build.hpp"
@@ -68,10 +70,12 @@
 #include "lyra/frontend/load.hpp"
 #include "lyra/frontend/reporter.hpp"
 #include "lyra/hir/dump.hpp"
+#include "lyra/hir/lowering.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/dump.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/dump.hpp"
+#include "lyra/mir/expr.hpp"
 #include "lyra/observed/inputs.hpp"
 #include "lyra/ports/port.hpp"
 #include "lyra/profiling/time_trace.hpp"
@@ -82,6 +86,7 @@
 #include "lyra/status/status.hpp"
 #include "lyra/support/lowering_policy.hpp"
 #include "lyra/support/parameter_propagation.hpp"
+#include "lyra/support/sanitizer.hpp"
 
 namespace lyra::cli {
 

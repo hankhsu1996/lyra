@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/value/format.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_words.hpp"
 

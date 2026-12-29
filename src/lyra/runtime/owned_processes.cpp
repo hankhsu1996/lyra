@@ -4,6 +4,7 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 

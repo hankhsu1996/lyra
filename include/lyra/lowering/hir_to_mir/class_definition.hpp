@@ -7,6 +7,7 @@
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/lowering_ref.hpp"
 #include "lyra/hir/owned_child_step.hpp"
+#include "lyra/hir/type_id.hpp"
 #include "lyra/hir/typespec.hpp"
 #include "lyra/lowering/hir_to_mir/design_instantiations.hpp"
 #include "lyra/mir/block_body_ordinal.hpp"

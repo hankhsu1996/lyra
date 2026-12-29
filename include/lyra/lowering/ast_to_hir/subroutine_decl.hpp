@@ -11,11 +11,14 @@
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/foreign_export.hpp"
 #include "lyra/hir/foreign_import.hpp"
+#include "lyra/hir/param_direction.hpp"
 #include "lyra/hir/subroutine.hpp"
+#include "lyra/hir/subroutine_id.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace slang::ast {
 class CallExpression;

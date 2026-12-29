@@ -6,10 +6,12 @@
 
 #include "lyra/runtime/tail.hpp"
 #include "lyra/runtime/word_recycler.hpp"
+#include "lyra/support/layout.hpp"
 #include "lyra/value/frame_bound.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_value_type.hpp"
 #include "lyra/value/integral_words.hpp"
+#include "lyra/value/value_type.hpp"
 #include "lyra/value/wide.hpp"
 
 namespace lyra::runtime {

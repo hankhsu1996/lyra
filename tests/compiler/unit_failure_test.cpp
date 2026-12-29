@@ -36,6 +36,7 @@
 #include "lyra/source/span.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/source/span_table.hpp"
+#include "lyra/support/lowering_policy.hpp"
 
 namespace {
 

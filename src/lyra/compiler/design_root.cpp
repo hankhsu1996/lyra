@@ -6,19 +6,25 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/work_counter.hpp"
 #include "lyra/compiler/unit_pipeline.hpp"
 #include "lyra/diag/sink.hpp"
+#include "lyra/hir/class_registry.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/construction_table.hpp"
+#include "lyra/hir/covergroup.hpp"
 #include "lyra/hir/expr_builders.hpp"
 #include "lyra/hir/lowering.hpp"
 #include "lyra/hir/lowering_ref.hpp"
+#include "lyra/hir/owned_child_step.hpp"
 #include "lyra/hir/published_member.hpp"
 #include "lyra/hir/published_scope.hpp"
+#include "lyra/hir/published_target.hpp"
 #include "lyra/hir/scope_class.hpp"
+#include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_definition.hpp"
@@ -27,6 +33,7 @@
 #include "lyra/hir/unit_signature.hpp"
 #include "lyra/hir/unit_signatures.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/lowering/ast_to_hir/declared_design.hpp"
 #include "lyra/lowering/ast_to_hir/published_projection.hpp"
 #include "lyra/lowering/ast_to_hir/unconnected_input.hpp"
 #include "lyra/lowering/hir_to_mir/design_instantiations.hpp"
@@ -34,12 +41,15 @@
 #include "lyra/lowering/hir_to_mir/design_root_inputs.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir_transform/pass.hpp"
 #include "lyra/mir_transform/transform.hpp"
 #include "lyra/source/source_manager.hpp"
 #include "lyra/source/span.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/source/span_table.hpp"
+#include "lyra/support/combinational_updates.hpp"
 #include "lyra/support/port_direction.hpp"
+#include "lyra/support/process_hints.hpp"
 #include "lyra/support/scope_kind.hpp"
 
 namespace lyra::compiler {

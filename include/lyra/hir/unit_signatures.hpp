@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/hir/namespace.hpp"
 #include "lyra/hir/namespace_values.hpp"
 #include "lyra/hir/signature_reads.hpp"
 #include "lyra/hir/type.hpp"

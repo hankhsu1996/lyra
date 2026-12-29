@@ -14,6 +14,7 @@
 #include "lyra/runtime/clocked_processes.hpp"
 #include "lyra/runtime/fanout.hpp"
 #include "lyra/runtime/observable.hpp"
+#include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/takeover.hpp"

@@ -5,6 +5,7 @@
 #include <variant>
 
 #include "lyra/base/overloaded.hpp"
+#include "lyra/support/access_summary.hpp"
 #include "lyra/support/part_step.hpp"
 
 namespace lyra::hir {

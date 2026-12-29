@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -9,13 +10,16 @@
 #include <unordered_map>
 #include <vector>
 
+#include <llvm/IR/GlobalValue.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/Passes/OptimizationLevel.h>
+#include <llvm/Support/Alignment.h>
 
 #include "lyra/backend/llvm/codegen_types.hpp"
 #include "lyra/backend/llvm/codegen_value_type.hpp"
 #include "lyra/backend/llvm/emit.hpp"
+#include "lyra/backend/llvm/fn_abi.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
 #include "lyra/backend/llvm/type_realization.hpp"
 #include "lyra/diag/diagnostic.hpp"
@@ -23,8 +27,11 @@
 #include "lyra/lir/class_id.hpp"
 #include "lyra/lir/closure_id.hpp"
 #include "lyra/lir/compilation_unit.hpp"
+#include "lyra/lir/constant.hpp"
 #include "lyra/lir/constant_id.hpp"
 #include "lyra/lir/function_id.hpp"
+#include "lyra/lir/member_ref.hpp"
+#include "lyra/lir/referent.hpp"
 #include "lyra/lir/type_id.hpp"
 #include "lyra/lir/value_step.hpp"
 #include "lyra/source/source_manager.hpp"
@@ -34,6 +41,7 @@
 #include "lyra/support/runtime_object.hpp"
 #include "lyra/support/sanitizer.hpp"
 #include "lyra/support/value_domain.hpp"
+#include "lyra/support/value_step.hpp"
 #include "lyra/value/integral.hpp"
 
 namespace llvm {

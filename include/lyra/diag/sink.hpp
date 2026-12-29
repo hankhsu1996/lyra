@@ -9,7 +9,9 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/kind.hpp"
 #include "lyra/source/span.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/source/span_table.hpp"

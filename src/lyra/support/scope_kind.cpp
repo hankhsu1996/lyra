@@ -1,6 +1,7 @@
 #include "lyra/support/scope_kind.hpp"
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/support/scope_execution.hpp"
 
 namespace lyra::support {
 

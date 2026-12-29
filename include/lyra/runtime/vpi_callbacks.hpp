@@ -28,6 +28,7 @@
 #include "lyra/base/source_location.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/timer.hpp"
+#include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/vpi_object.hpp"
 #include "lyra/runtime/vpi_status.hpp"
 #include "lyra/runtime/vpi_value.hpp"

@@ -14,6 +14,7 @@
 #include "lyra/support/integral_operation.hpp"
 #include "lyra/value/frame_bound.hpp"
 #include "lyra/value/integral.hpp"
+#include "lyra/value/integral_words.hpp"
 
 namespace llvm {
 class Value;

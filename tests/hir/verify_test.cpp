@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/component_index.hpp"
@@ -32,6 +33,7 @@
 #include "lyra/hir/field_id.hpp"
 #include "lyra/hir/method_id.hpp"
 #include "lyra/hir/namespace.hpp"
+#include "lyra/hir/owned_child_step.hpp"
 #include "lyra/hir/param_direction.hpp"
 #include "lyra/hir/pattern.hpp"
 #include "lyra/hir/pattern_id.hpp"
@@ -44,6 +46,8 @@
 #include "lyra/hir/scope_construction.hpp"
 #include "lyra/hir/static_property_id.hpp"
 #include "lyra/hir/stmt.hpp"
+#include "lyra/hir/structural_data_object.hpp"
+#include "lyra/hir/structural_hops.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/subroutine_prototype.hpp"
 #include "lyra/hir/subroutine_ref.hpp"

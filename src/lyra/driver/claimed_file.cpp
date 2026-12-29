@@ -1,6 +1,7 @@
 #include "lyra/driver/claimed_file.hpp"
 
 #include <cerrno>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <string_view>
@@ -8,6 +9,7 @@
 #include <utility>
 
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/diagnostic.hpp"
 #include "lyra/driver/action_cache.hpp"
 #include "lyra/driver/signals.hpp"
 

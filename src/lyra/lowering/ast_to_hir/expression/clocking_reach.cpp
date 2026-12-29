@@ -1,5 +1,6 @@
 #include "lyra/lowering/ast_to_hir/expression/clocking_reach.hpp"
 
+#include <expected>
 #include <optional>
 #include <string>
 #include <utility>
@@ -8,12 +9,29 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/clocking_block_id.hpp"
+#include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/interface_member_access.hpp"
+#include "lyra/hir/published_member.hpp"
+#include "lyra/hir/published_scope.hpp"
+#include "lyra/hir/structural_data_object.hpp"
+#include "lyra/hir/structural_hops.hpp"
+#include "lyra/hir/structural_scope.hpp"
+#include "lyra/hir/timing.hpp"
+#include "lyra/hir/type.hpp"
+#include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/clocking_block.hpp"
+#include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/expression/virtual_interface.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
+#include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/def_path.hpp"
 #include "slang/ast/HierarchicalReference.h"
 #include "slang/ast/expressions/MiscExpressions.h"

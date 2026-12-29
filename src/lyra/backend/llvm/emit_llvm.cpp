@@ -16,6 +16,8 @@
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Type.h>
+#include <llvm/Passes/OptimizationLevel.h>
+#include <llvm/Support/Casting.h>
 #include <llvm/Support/raw_ostream.h>
 
 #include "lyra/backend/llvm/codegen_module.hpp"
@@ -26,6 +28,8 @@
 #include "lyra/diag/sink.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/symbol_name.hpp"
+#include "lyra/source/source_manager.hpp"
+#include "lyra/support/sanitizer.hpp"
 
 namespace lyra::backend::llvm_backend {
 

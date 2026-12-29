@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <optional>
@@ -15,16 +16,22 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/mir/binary_op.hpp"
+#include "lyra/mir/builder.hpp"
+#include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/frame_size.hpp"
 #include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/integral_constant_folding.hpp"
 #include "lyra/mir/library_record_builder.hpp"
 #include "lyra/mir/static_data_id.hpp"
+#include "lyra/mir/static_data_key.hpp"
+#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/mir/unary_op.hpp"
 #include "lyra/mir/verify.hpp"
 #include "lyra/source/source_manager.hpp"
@@ -32,6 +39,7 @@
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/integral_operation.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/mutability.hpp"
 #include "lyra/support/range_direction.hpp"
 #include "lyra/value/integral_words.hpp"
 

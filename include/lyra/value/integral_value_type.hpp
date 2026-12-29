@@ -6,6 +6,7 @@
 
 #include "lyra/value/integral.hpp"
 #include "lyra/value/value_type.hpp"
+#include "lyra/value/value_type_kind.hpp"
 
 namespace lyra::value {
 

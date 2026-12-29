@@ -12,6 +12,8 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
+#include <ios>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -29,6 +31,8 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/diagnostic.hpp"
+#include "lyra/driver/project_layout.hpp"
 #include "lyra/observed/inputs.hpp"
 #include "lyra/paths/within.hpp"
 #include "lyra/source/source_manager.hpp"

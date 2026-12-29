@@ -24,10 +24,12 @@
 #include "lyra/compiler/lower_design.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/hir/lowering.hpp"
+#include "lyra/hir/namespace.hpp"
 #include "lyra/hir/namespace_values.hpp"
 #include "lyra/hir/unit_signature.hpp"
 #include "lyra/hir/unit_signatures.hpp"
 #include "lyra/source/source_manager.hpp"
+#include "lyra/support/lowering_policy.hpp"
 #include "tests/elaborated_text.hpp"
 
 namespace lyra::hir {

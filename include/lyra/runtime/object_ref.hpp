@@ -4,8 +4,10 @@
 #include <memory>
 #include <utility>
 
+#include "lyra/abi/records.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/class_definition.hpp"
+#include "lyra/value/managed_ref.hpp"
 #include "lyra/value/object_ref.hpp"
 
 namespace lyra::value {

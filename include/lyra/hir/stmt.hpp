@@ -11,6 +11,7 @@
 #include "lyra/hir/constraint_id.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/pattern.hpp"
+#include "lyra/hir/pattern_id.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/timing.hpp"

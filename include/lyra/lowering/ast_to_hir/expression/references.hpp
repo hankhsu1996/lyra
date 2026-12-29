@@ -9,6 +9,8 @@
 // it is settled here as well, because a read a process is sensitive to builds
 // no Expr and asks the same question.
 
+#include <expected>
+
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"

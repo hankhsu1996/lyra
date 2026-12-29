@@ -7,6 +7,7 @@
 // 16.14.7).
 
 #include <concepts>
+#include <cstddef>
 #include <expected>
 #include <optional>
 #include <span>

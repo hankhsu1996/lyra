@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/abi/records.hpp"
 #include "lyra/base/function_ref.hpp"
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/class_object.hpp"

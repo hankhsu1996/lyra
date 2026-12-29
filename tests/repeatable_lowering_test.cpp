@@ -26,6 +26,8 @@
 #include "lyra/hir/dump.hpp"
 #include "lyra/hir/lowering.hpp"
 #include "lyra/source/source_manager.hpp"
+#include "lyra/support/assertion_policy.hpp"
+#include "lyra/support/lowering_policy.hpp"
 #include "tests/compiled_twice.hpp"
 
 namespace {

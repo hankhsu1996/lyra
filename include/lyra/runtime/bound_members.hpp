@@ -11,7 +11,10 @@
 #include "lyra/runtime/carried_drives.hpp"
 #include "lyra/runtime/fanout.hpp"
 #include "lyra/runtime/observable.hpp"
+#include "lyra/runtime/runtime_effects.hpp"
+#include "lyra/runtime/takeover.hpp"
 #include "lyra/runtime/var.hpp"
+#include "lyra/value/concepts.hpp"
 #include "lyra/value/value_type.hpp"
 
 namespace lyra::runtime {

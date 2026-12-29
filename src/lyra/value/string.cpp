@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <format>
 
+#include "lyra/value/real.hpp"
+
 namespace lyra::value {
 
 void String::SetDecimal(std::int64_t i) {

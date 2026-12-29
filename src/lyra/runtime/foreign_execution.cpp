@@ -16,6 +16,7 @@
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/wait.hpp"
+#include "lyra/support/callable_bounds.hpp"
 
 namespace lyra::runtime {
 

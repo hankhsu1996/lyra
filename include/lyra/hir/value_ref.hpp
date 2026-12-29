@@ -8,6 +8,7 @@
 #include "lyra/base/hash.hpp"
 #include "lyra/base/id.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/hir/class_id.hpp"
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/namespace.hpp"
 #include "lyra/hir/pattern_id.hpp"

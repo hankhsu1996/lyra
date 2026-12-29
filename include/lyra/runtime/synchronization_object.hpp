@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "lyra/abi/records.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/trigger.hpp"

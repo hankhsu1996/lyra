@@ -8,9 +8,11 @@
 #include <tuple>
 
 #include "lyra/abi/records.hpp"
+#include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/class_definition.hpp"
 #include "lyra/value/constant_span.hpp"
+#include "lyra/value/object_ref.hpp"
 #include "tests/base/written_at.hpp"
 
 namespace {

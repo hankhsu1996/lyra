@@ -5,6 +5,7 @@
 #include "lyra/value/any.hpp"
 #include "lyra/value/any_value.hpp"
 #include "lyra/value/bit_vec.hpp"
+#include "lyra/value/concepts.hpp"
 #include "lyra/value/integral_fwd.hpp"
 #include "lyra/value/integral_value_type.hpp"
 #include "lyra/value/object_ref.hpp"

@@ -4,11 +4,15 @@
 #include "lyra/base/registry.hpp"
 #include "lyra/hir/assertion.hpp"
 #include "lyra/hir/constraint.hpp"
+#include "lyra/hir/constraint_id.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/operands.hpp"
 #include "lyra/hir/pattern.hpp"
+#include "lyra/hir/pattern_id.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/procedural_var.hpp"
+#include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/stmt.hpp"
 
 namespace lyra::hir {

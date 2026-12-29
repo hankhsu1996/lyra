@@ -35,6 +35,7 @@
 #include "lyra/runtime/waits_reached.hpp"
 #include "lyra/runtime/words_storage.hpp"
 #include "lyra/support/layout.hpp"
+#include "lyra/support/part_step.hpp"
 #include "lyra/support/region.hpp"
 #include "lyra/value/concepts.hpp"
 #include "lyra/value/container_class.hpp"
@@ -46,6 +47,7 @@
 #include "lyra/value/kept_copy.hpp"
 #include "lyra/value/small_box.hpp"
 #include "lyra/value/value_type.hpp"
+#include "lyra/value/value_type_kind.hpp"
 #include "lyra/value/value_witnesses_of.hpp"
 #include "lyra/value/wide.hpp"
 

@@ -11,6 +11,7 @@
 #include <llvm/IR/Type.h>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/support/machine_signature.hpp"
 
 namespace lyra::backend::llvm_backend {
 

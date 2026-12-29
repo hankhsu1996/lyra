@@ -13,6 +13,7 @@
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/base/time.hpp"
+#include "lyra/value/byte_string.hpp"
 #include "lyra/value/string.hpp"
 
 namespace lyra::base {

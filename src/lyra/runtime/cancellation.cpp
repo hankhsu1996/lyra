@@ -14,6 +14,7 @@
 #include "lyra/abi/records.hpp"
 #include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/runtime/no_destructor.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"

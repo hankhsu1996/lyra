@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "lyra/backend/cpp/naming.hpp"
+#include "lyra/backend/cpp/precedence.hpp"
 #include "lyra/backend/cpp/render_call.hpp"
 #include "lyra/backend/cpp/render_constant.hpp"
 #include "lyra/backend/cpp/render_stmt.hpp"
@@ -30,9 +31,15 @@
 #include "lyra/mir/callable.hpp"
 #include "lyra/mir/class.hpp"
 #include "lyra/mir/class_id.hpp"
+#include "lyra/mir/closure.hpp"
+#include "lyra/mir/closure_decl.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/field.hpp"
+#include "lyra/mir/local_ref.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/unary_op.hpp"
 #include "lyra/support/float_width.hpp"
 

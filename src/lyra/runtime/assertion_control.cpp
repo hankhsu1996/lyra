@@ -10,7 +10,9 @@
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/source_location.hpp"
 #include "lyra/runtime/cancellation.hpp"
+#include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/deferred_effects.hpp"
 #include "lyra/runtime/diagnostic.hpp"
 #include "lyra/runtime/hierarchy_levels.hpp"

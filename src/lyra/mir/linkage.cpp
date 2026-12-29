@@ -5,7 +5,13 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/mir/callable.hpp"
 #include "lyra/mir/callable_id.hpp"
+#include "lyra/mir/class_id.hpp"
+#include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/expr.hpp"
+#include "lyra/mir/record_id.hpp"
+#include "lyra/mir/static_data_key.hpp"
+#include "lyra/support/linkage.hpp"
 
 namespace lyra::mir {
 

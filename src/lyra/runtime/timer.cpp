@@ -11,6 +11,7 @@
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
+#include "lyra/support/region.hpp"
 
 namespace lyra::runtime {
 

@@ -9,6 +9,7 @@
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/managed_ref.hpp"
+#include "lyra/value/object_ref.hpp"
 
 namespace lyra::runtime {
 

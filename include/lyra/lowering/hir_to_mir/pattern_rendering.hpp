@@ -10,6 +10,8 @@
 // type. What the print operation carries is the text that callable answers
 // with.
 
+#include <cstdint>
+
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"

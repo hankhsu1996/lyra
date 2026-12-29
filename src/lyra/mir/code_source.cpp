@@ -12,13 +12,17 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/mir/callable.hpp"
+#include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/callable_id.hpp"
 #include "lyra/mir/callable_ordinal.hpp"
 #include "lyra/mir/class.hpp"
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/dump.hpp"
+#include "lyra/mir/expr.hpp"
+#include "lyra/support/class_name.hpp"
 #include "lyra/support/def_path.hpp"
+#include "lyra/support/value_operation.hpp"
 
 namespace lyra::mir {
 

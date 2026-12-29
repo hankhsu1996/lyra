@@ -5,14 +5,21 @@
 #include <format>
 #include <optional>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/hir/callee_interface.hpp"
 #include "lyra/hir/class_declaration.hpp"
+#include "lyra/hir/class_id.hpp"
+#include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/compilation_unit.hpp"
+#include "lyra/hir/coverage_library.hpp"
+#include "lyra/hir/covergroup.hpp"
 #include "lyra/hir/published_covergroup.hpp"
+#include "lyra/hir/type_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 

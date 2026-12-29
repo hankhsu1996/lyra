@@ -8,6 +8,7 @@
 #include "lyra/hir/param_direction.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
+#include "lyra/hir/stmt.hpp"
 #include "lyra/hir/subroutine_id.hpp"
 #include "lyra/hir/subroutine_kind.hpp"
 #include "lyra/hir/timing.hpp"

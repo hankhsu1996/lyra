@@ -13,8 +13,15 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_builders.hpp"
 #include "lyra/hir/published_modport.hpp"
+#include "lyra/hir/scope_class_id.hpp"
+#include "lyra/hir/type_id.hpp"
+#include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 #include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::ast_to_hir {

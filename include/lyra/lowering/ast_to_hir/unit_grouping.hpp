@@ -39,6 +39,7 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/hir/published_scope.hpp"
 #include "lyra/hir/unit_signature.hpp"
 #include "lyra/lowering/ast_to_hir/elaborated_instances.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"

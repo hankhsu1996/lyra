@@ -6,6 +6,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/value/container_core.hpp"
+#include "lyra/value/value_type.hpp"
 
 namespace lyra::value {
 

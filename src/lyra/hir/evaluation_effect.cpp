@@ -4,6 +4,8 @@
 
 #include "lyra/base/overloaded.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/interface_member_access.hpp"
+#include "lyra/hir/primary.hpp"
 #include "lyra/hir/value_ref.hpp"
 
 namespace lyra::hir {

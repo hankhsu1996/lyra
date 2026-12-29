@@ -7,6 +7,7 @@
 // runs would notice a mismatch until a call through it went wrong. A method the
 // runtime carries out has no definition there.
 
+#include <cstddef>
 #include <gtest/gtest.h>
 #include <optional>
 #include <string>

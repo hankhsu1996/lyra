@@ -7,6 +7,7 @@
 #include <variant>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/support/library_trait.hpp"
 #include "lyra/support/movability.hpp"
 
 namespace lyra::support {

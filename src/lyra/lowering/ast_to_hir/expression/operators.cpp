@@ -11,12 +11,21 @@
 #include <slang/ast/statements/ConditionalStatements.h>
 #include <slang/ast/types/Type.h>
 
+#include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/conversion.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_builders.hpp"
+#include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/type.hpp"
+#include "lyra/hir/type_id.hpp"
+#include "lyra/hir/unary_op.hpp"
+#include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/pattern.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/source/span.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
