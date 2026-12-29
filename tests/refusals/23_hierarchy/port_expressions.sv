@@ -6,7 +6,7 @@ module Selected (
 endmodule
 
 module Member (
-    output .p(s.a)  // refused: a port expression other than a name and its selects is not yet supported
+    output .p(s.a)
 );
   struct packed {
     logic a;

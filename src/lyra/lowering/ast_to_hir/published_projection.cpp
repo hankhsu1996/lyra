@@ -76,6 +76,10 @@ auto ProjectPublishedPath(
                                 .width = coordinate(range.width)};
                           }},
                       slice.range)};
+            },
+            [&](const hir::PublishedFieldSelector& field) -> hir::ExprData {
+              return hir::MemberAccessExpr{
+                  .base_value = under, .field_index = field.index};
             }},
         step);
     reached = hir::Expr{

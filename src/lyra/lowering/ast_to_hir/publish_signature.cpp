@@ -34,6 +34,7 @@
 #include <slang/ast/symbols/VariableSymbols.h>
 #include <slang/ast/types/AllTypes.h>
 
+#include "lyra/base/component_index.hpp"
 #include "lyra/base/id_range.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -195,10 +196,20 @@ auto PublishPath(
               .index = *index, .projected_type = *projected});
       continue;
     }
+    if (const auto* select =
+            step->as_if<slang::ast::MemberAccessExpression>()) {
+      const auto& field = select->member.as<slang::ast::FieldSymbol>();
+      path.emplace_back(
+          hir::PublishedFieldSelector{
+              .index = base::ComponentIndex{static_cast<std::uint32_t>(
+                  field.fieldIndex)},
+              .projected_type = *projected});
+      continue;
+    }
     const auto* select = step->as_if<slang::ast::RangeSelectExpression>();
     if (select == nullptr) {
       throw InternalError(
-          "PublishSignature: a step that is neither an element nor a range "
+          "PublishSignature: a step that is no element, range or member "
           "select was collected as one");
     }
     auto range = SelectRange(*select);

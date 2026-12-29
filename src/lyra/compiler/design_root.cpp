@@ -56,6 +56,25 @@ namespace lyra::compiler {
 
 namespace {
 
+// What each declared type the root names declares, as the unit declaring it
+// published it.
+void ReadTypeDefinitions(
+    hir::CompilationUnit& root, const hir::SignatureReader& signatures) {
+  std::map<std::string, hir::TypeImportMemo, std::less<>> memos;
+  hir::ForEachNamedDeclaration(
+      root.types, [&](const hir::TypeDeclarationRef& declaration) {
+        if (root.type_definitions.Find(declaration) != nullptr) return;
+        const hir::UnitSignature& signature = signatures.Declaring(declaration);
+        hir::TypeImporter importer = hir::ReaderImporter(
+            signature, root.types, root.classes, root.covergroups,
+            root.scope_classes, memos[declaration.unit_name]);
+        root.type_definitions.Define(
+            declaration, hir::ImportTypeDefinition(
+                             importer, hir::PublishedTypeDefinition(
+                                           signature, declaration)));
+      });
+}
+
 // A top is instantiated once, implicitly, with no connection list (LRM
 // 23.3.1), so it omits every input: one with a default takes it (LRM
 // 23.2.2.4), and any other is left unconnected and receives what any
@@ -229,6 +248,8 @@ auto BuildDesignRootHir(
                       .taken = {0}});
     lowered.construction.instances.push_back(
         {hir::LoweringRef{.unit = top.unit_name, .lowering = top.lowering}});
+    // Where an input lands is numbered by the types of the top's members.
+    ReadTypeDefinitions(root, signatures);
     OmitEveryInput(
         root, element, importer, scope_class, instance,
         numbering.Intern(owner, top.span));
@@ -318,25 +339,6 @@ auto PublishedObjectEntries(
     TakeEachUnitMade(lowering.made, take);
   }
   return entries;
-}
-
-// What each declared type the root names declares, as the unit declaring it
-// published it.
-void ReadTypeDefinitions(
-    hir::CompilationUnit& root, const hir::SignatureReader& signatures) {
-  std::map<std::string, hir::TypeImportMemo, std::less<>> memos;
-  hir::ForEachNamedDeclaration(
-      root.types, [&](const hir::TypeDeclarationRef& declaration) {
-        if (root.type_definitions.Find(declaration) != nullptr) return;
-        const hir::UnitSignature& signature = signatures.Declaring(declaration);
-        hir::TypeImporter importer = hir::ReaderImporter(
-            signature, root.types, root.classes, root.covergroups,
-            root.scope_classes, memos[declaration.unit_name]);
-        root.type_definitions.Define(
-            declaration, hir::ImportTypeDefinition(
-                             importer, hir::PublishedTypeDefinition(
-                                           signature, declaration)));
-      });
 }
 
 }  // namespace

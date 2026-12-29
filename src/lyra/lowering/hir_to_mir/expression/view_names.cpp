@@ -117,9 +117,9 @@ auto PartValue(
   mir::Expr value = PlaceContents(unit, frame, std::move(member), true);
   hir::TypeId receiver_type = member_type;
   for (const hir::PublishedSelector& selector : part.path) {
-    const DescentStep step =
-        PublishedSelectorStep(unit_lowerer, block, selector, receiver_type);
-    value = StepRead(unit, block, step, block.Add(std::move(value)));
+    value = ReadPublishedSelector(
+        unit_lowerer, block, selector, receiver_type,
+        block.Add(std::move(value)));
     receiver_type = hir::ProjectedTypeOf(selector);
   }
   return value;

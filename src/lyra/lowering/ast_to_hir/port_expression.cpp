@@ -18,9 +18,11 @@ namespace lyra::lowering::ast_to_hir {
 
 namespace {
 
-// Whether `select` takes the same part whenever it is evaluated, its index or
-// its bounds being constants.
+// Whether `select` takes the same part whenever it is evaluated: a member
+// always does, and an element or a range where its index or bounds are
+// constants.
 auto SelectsAFixedPart(const slang::ast::Expression& select) -> bool {
+  if (select.kind == slang::ast::ExpressionKind::MemberAccess) return true;
   if (const auto* element =
           select.as_if<slang::ast::ElementSelectExpression>()) {
     return SelectCoordinate(element->selector()).has_value();
@@ -60,6 +62,13 @@ auto PeelPortExpression(const slang::ast::Expression& expr)
     }
     if (const auto* select = step->as_if<slang::ast::RangeSelectExpression>();
         select != nullptr) {
+      steps.push_back(step);
+      step = &select->value();
+      continue;
+    }
+    if (const auto* select = step->as_if<slang::ast::MemberAccessExpression>();
+        select != nullptr &&
+        select->member.kind == slang::ast::SymbolKind::Field) {
       steps.push_back(step);
       step = &select->value();
       continue;
