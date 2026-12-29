@@ -21,10 +21,11 @@ including it, and the change that then breaks it never touched the file. What
 """
 
 import argparse
-import os
+import json
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
@@ -87,25 +88,34 @@ def wanted_files(paths: list[str], since: str | None) -> list[str]:
 
 def reports() -> dict[Path, str]:
     """The reports the build makes, each with the file it was made reading. A
-    file that several targets compile has one from each."""
-    subprocess.run(
-        [
-            "bazel",
-            "build",
-            "//...",
-            "--aspects=//tools/bazel:tidy.bzl%tidy_reports",
-            "--output_groups=tidy_reports",
-            r"--remote_download_regex=.*\.tidy/.*\.yaml$",
-        ],
-        cwd=REPO,
-        check=True,
-    )
+    file that several targets compile has one from each.
+
+    The build says which it made, since the directory it makes them in keeps
+    the report of a file the tree no longer has."""
+    with tempfile.TemporaryDirectory() as directory:
+        events = Path(directory, "events.json")
+        subprocess.run(
+            [
+                "bazel",
+                "build",
+                "//...",
+                "--aspects=//tools/bazel:tidy.bzl%tidy_reports",
+                "--output_groups=tidy_reports",
+                r"--remote_download_regex=.*\.tidy/.*\.yaml$",
+                f"--build_event_json_file={events}",
+            ],
+            cwd=REPO,
+            check=True,
+        )
+        said = [json.loads(line) for line in events.read_text().splitlines()]
+    root = Path(run("bazel", "info", "execution_root").strip())
     made = {}
-    for directory, _, names in os.walk(run("bazel", "info", "bazel-bin").strip()):
-        _, found, file_directory = directory.partition(".tidy/")
-        if found:
-            for name in names:
-                made[Path(directory, name)] = f"{file_directory}/{name}".removesuffix(".yaml")
+    for event in said:
+        for output in event.get("namedSetOfFiles", {}).get("files", ()):
+            _, found, file = output["name"].partition(".tidy/")
+            if found:
+                report = root.joinpath(*output["pathPrefix"], output["name"])
+                made[report] = file.removesuffix(".yaml")
     return made
 
 

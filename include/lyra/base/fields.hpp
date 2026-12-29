@@ -25,10 +25,12 @@ concept StatesItsFieldCount = requires {
 namespace detail {
 
 // Stands for the initializer of one member, whatever its type is. Only named
-// where nothing is evaluated, so the conversion has no body.
+// where nothing is evaluated, so the conversion has no body. It is implicit
+// because a braced list initializes each member by an implicit conversion.
 template <std::size_t>
 struct AnyInitializer {
   template <typename Member>
+  // NOLINTNEXTLINE(*-explicit-constructor)
   explicit(false) operator Member() const;
 };
 
