@@ -1250,7 +1250,9 @@ execution is told nothing (LRM 35.9 binds a foreign call to the disable protocol
 suspended run, and the Table 20-1 diagnostic is the whole of what separates the two; it exits zero,
 since LRM 20.2 places it beside `$finish` rather than among the severity tasks. The diagnostic a
 stop prints is fixed by its level and printed where the task executes, because level 1 prints the
-call's location and time, facts of that moment; it states what the tool did and carries no severity.
+call's location and time, facts of that moment; level 2 adds what the run's own process has cost by
+then, its processor time and the most memory it has held, and nothing of the compiler that may have
+started it. The diagnostic states what the tool did and carries no severity.
 
 ### A run-time error of the design
 

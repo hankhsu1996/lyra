@@ -2856,6 +2856,58 @@ TEST(LyraRun, AReportIsWrittenEachTimeUnlessARepeatLimitIsAsked) {
       << backend << ": " << limited.stderr_text;
 }
 
+// The number a design ends its run with selects what the run says of its end
+// (LRM 20.2, Table 20-1): nothing, or where and when it ended, or that with
+// what the run has cost the processor and the memory it has held.
+TEST(LyraRun, ARunSaysOfItsEndWhatTheFinishNumberSelects) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "ending.sv",
+      "module Test;\n"
+      "  initial begin\n"
+      "    #7;\n"
+      "    if ($test$plusargs(\"silent\")) $finish(0);\n"
+      "    if ($test$plusargs(\"placed\")) $finish(1);\n"
+      "    if ($test$plusargs(\"finish\")) $finish(2);\n"
+      "    if ($test$plusargs(\"stop\")) $stop(2);\n"
+      "    if ($test$plusargs(\"fatal\")) $fatal(2, \"gave up\");\n"
+      "  end\n"
+      "endmodule\n");
+  const auto said_of = [&](std::string_view ending) {
+    return RunLyraFrom(
+               lyra, *tmp_or,
+               std::format(
+                   "run --backend {} --top Test ending.sv -- +{}", backend,
+                   ending))
+        .stderr_text;
+  };
+
+  EXPECT_EQ(said_of("silent"), "") << backend;
+  EXPECT_EQ(said_of("placed"), "ending.sv:5:35: note: '$finish' at time 7\n")
+      << backend;
+  const std::string cost =
+      R"( at time 7, [0-9]+\.[0-9]{3}s of processor time, )"
+      R"([0-9]+\.[0-9] MiB of peak memory)";
+  EXPECT_THAT(
+      said_of("finish"),
+      ContainsRegex(R"(ending\.sv:6:35: note: '\$finish')" + cost))
+      << backend;
+  EXPECT_THAT(
+      said_of("stop"),
+      ContainsRegex(R"(ending\.sv:7:33: note: '\$stop')" + cost))
+      << backend;
+  // A fatal report ends the run by an implicit call of `$finish` (LRM 20.10).
+  EXPECT_THAT(
+      said_of("fatal"),
+      ContainsRegex(R"(ending\.sv:8:34: note: '\$finish')" + cost))
+      << backend;
+}
+
 // A plusarg opening with `+lyra+` is the run's own to read, so one it does
 // nothing with is said once, as the run starts, and the run goes on: one that
 // names no option, one written without the value its option takes or with a
