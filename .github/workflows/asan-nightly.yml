@@ -13,8 +13,8 @@ name: Address Sanitizer (Nightly)
 # Lyra is built by the pinned clang, the toolchain whose build is the product;
 # GCC builds it only for the warnings it gives, so its build is not run here.
 #
-# Like the host C++ nightly and unlike the clang-tidy sweep, this gates its own
-# run: a sanitizer report is a defect with a stack trace, not a backlog item.
+# Like the host C++ nightly, this gates its own run: a sanitizer report is a
+# defect with a stack trace, not a backlog item.
 on:
   schedule:
     - cron: '0 7 * * *'

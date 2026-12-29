@@ -719,7 +719,7 @@ auto ConstraintProblem::Draw(CallDraws& draws, CyclesByPlace cycles)
     -> StatementOutcome {
   work_ = draws.Work();
   cycles_ = std::move(cycles);
-  const auto drawn = [&]() -> StatementOutcome {
+  const auto drawn = [&] -> StatementOutcome {
     if (!Awaited().empty()) {
       return ChooseAwaited(draws);
     }
@@ -984,7 +984,7 @@ auto ConstraintProblem::ChooseCycles(CallDraws& draws, TiedVariables& tied)
         first.width != width ||
         std::ranges::binary_search(
             terms_.LeavesRead(tied.conditions), first.leaf);
-    const auto choose = [&]() -> std::optional<LeafTerms> {
+    const auto choose = [&] -> std::optional<LeafTerms> {
       if (!constrained) {
         return LeafTerms{
             {first.leaf, value_at(cycle->ValueAt(cycle->Cursor())).value()}};

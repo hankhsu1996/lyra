@@ -78,10 +78,12 @@ across this repo. This is not a Node project; no unrelated JS tooling belongs he
 ### Static Analysis
 
 ```bash
-python3 tools/tidy/tidy.py <files>                    # Every check, on the files named
-python3 tools/tidy/tidy.py --changed-since origin/main
-python3 tools/tidy/tidy.py --add-includes             # Add the includes a file is missing
+python3 tools/tidy/tidy.py                   # Every file, as CI reads them
+python3 tools/tidy/tidy.py <files>           # What is found in the files named
+python3 tools/tidy/tidy.py --add-includes    # Add the includes a file is missing
 ```
+
+CI will fail if clang-tidy finds anything, in a file the change touches or in any other.
 
 ## Code Style
 

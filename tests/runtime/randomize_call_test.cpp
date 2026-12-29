@@ -751,7 +751,7 @@ TEST(RandomizeCallTest, ASizeChosenFirstKeepsItsSoftConstraints) {
             .max_size = std::numeric_limits<std::int64_t>::max(),
             .count = [] { return std::size_t{0}; },
             .resize = [&](std::size_t count) { chosen = count; },
-            .snapshot = []() -> std::function<void()> { return [] {}; }},
+            .snapshot = [] -> std::function<void()> { return [] {}; }},
         true, std::nullopt);
     EXPECT_EQ(array, 0);
     const std::int64_t size = problem.ArraySize(Lent(whole), 0);

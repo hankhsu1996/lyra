@@ -1522,7 +1522,7 @@ auto DeclarationOf(const FormVariable& variable) -> std::string {
 auto NumberSource::Below(std::uint64_t end) -> std::uint64_t {
   // The engine's numbers past the last whole run of `end` would make the first
   // ones likelier.
-  const std::uint64_t past = (~std::uint64_t{0} % end + 1) % end;
+  const std::uint64_t past = ((~std::uint64_t{0} % end) + 1) % end;
   while (true) {
     const std::uint64_t number = engine_();
     if (number <= ~std::uint64_t{0} - past) {
@@ -1536,12 +1536,12 @@ auto NumberSource::Fraction() -> double {
 }
 
 auto RandomForms() -> std::span<const RandomForm> {
-  static const std::vector<RandomForm> forms = [] {
+  static const std::vector<RandomForm> kForms = [] {
     std::vector<RandomForm> all = SingleForms();
     std::ranges::move(FormsOfSeveralRelations(), std::back_inserter(all));
     return all;
   }();
-  return forms;
+  return kForms;
 }
 
 auto TextOf(const RandomForm& form) -> std::string {

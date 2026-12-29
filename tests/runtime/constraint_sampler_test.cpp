@@ -276,7 +276,7 @@ auto EachBounded(
 // drawn whole, where one solution stands alone beside a run of them; an easy
 // region beside a few scattered solutions, where a solver reaches some values
 // first; and values tied to each other, one computed from another or not.
-const std::array kShapes{
+constexpr std::array kShapes{
     Shape{
         .name = "x < y",
         .solutions = 28,

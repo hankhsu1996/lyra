@@ -9,6 +9,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -416,7 +417,7 @@ auto InputWords::Hash::operator()(const InputWords& inputs) const
 }
 
 auto StatedTexts::Follow(After& after, Told told) -> Node& {
-  const auto make = [&]() -> Node& {
+  const auto make = [&] -> Node& {
     const std::uint32_t input_words = InputWordCountOf(told);
     held_bytes_ += sizeof(Node) - sizeof(Told) + BytesOf(told);
     return nodes_.emplace_back(

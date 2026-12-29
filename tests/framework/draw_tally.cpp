@@ -140,7 +140,7 @@ void DrawTally::Add(std::span<const std::uint64_t> drawn) {
     }
     saw(static_cast<std::size_t>(std::popcount(odd)) % 2);
   }
-  saw(whole / (~std::uint64_t{0} / kWholeCells + 1));
+  saw(whole / ((~std::uint64_t{0} / kWholeCells) + 1));
   last_.assign(drawn.begin(), drawn.end());
 }
 

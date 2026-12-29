@@ -3,8 +3,6 @@
 
     tidy.py                             every C++ file
     tidy.py src/lyra/mir include        the files under these paths
-    tidy.py --changed-since main        the files changed since then
-    tidy.py --missing-includes ...      the missing includes alone
     tidy.py --add-includes ...          add each missing include
 
 It exits with 1 where something is found. `.clang-tidy` says what is asked.
@@ -52,9 +50,6 @@ STARTS = re.compile(r"^  - DiagnosticName:", re.MULTILINE)
 # The directory an action runs in, remotely or here, which a path it reports may
 # begin with.
 BUILD_DIRECTORY = re.compile(r"^(?:/.*/execroot/_main/|/buildbuddy-execroot/)?(?:\./)?")
-# How the include check opens what it says of a missing include. It reports one
-# that looks unused as well.
-MISSING = "no header providing "
 ADDED_INCLUDE = re.compile(
     r'ReplacementText: "#include (<[^>]+>|\\"[^"\\]+\\")\\n"$', re.MULTILINE
 )
@@ -75,14 +70,10 @@ def run(*command: str) -> str:
     ).stdout
 
 
-def wanted_files(paths: list[str], since: str | None) -> list[str]:
-    if since is None:
-        listed = run("git", "ls-files", "--", *paths)
-    else:
-        listed = run(
-            "git", "diff", "--merge-base", "--name-only", "--diff-filter=d", since, "--", *paths
-        )
-    listed += run("git", "ls-files", "--others", "--exclude-standard", "--", *paths)
+def wanted_files(paths: list[str]) -> list[str]:
+    listed = run(
+        "git", "ls-files", "--cached", "--others", "--exclude-standard", "--", *paths
+    )
     return [f for f in listed.splitlines() if f.endswith(SUFFIXES)]
 
 
@@ -177,12 +168,10 @@ def add(file: Path, headers: list[str]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("paths", nargs="*", help="files or directories, all when none")
-    parser.add_argument("--changed-since", metavar="REVISION")
-    parser.add_argument("--missing-includes", action="store_true")
     parser.add_argument("--add-includes", action="store_true")
     args = parser.parse_args()
 
-    files = wanted_files(args.paths, args.changed_since)
+    files = wanted_files(args.paths)
     if not files:
         print("No C++ file to read.")
         return 0
@@ -207,11 +196,10 @@ def main() -> int:
             continue
         text = (REPO / file).read_bytes()
         for f in found:
-            if f.message.startswith(MISSING) or not args.missing_includes:
-                count += 1
-                line = text.count(b"\n", 0, f.offset) + 1
-                needs = f" (include {f.header})" if f.header else ""
-                print(f"{file}:{line}: {f.message}{needs} [{f.check}]")
+            count += 1
+            line = text.count(b"\n", 0, f.offset) + 1
+            needs = f" (include {f.header})" if f.header else ""
+            print(f"{file}:{line}: {f.message}{needs} [{f.check}]")
 
     read = set(made.values())
     for file in files:
@@ -222,7 +210,7 @@ def main() -> int:
         print(f"Includes are added to {len(changed)} files. Sort them with clang-format.")
         return 0
     print(f"{count} findings in {len(files)} files")
-    if count:
+    if any(f.header for file in files for f in by_file.get(file, ())):
         print("Add missing includes with: python3 tools/tidy/tidy.py --add-includes")
     return 1 if count else 0
 

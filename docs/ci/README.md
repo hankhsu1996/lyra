@@ -114,7 +114,7 @@ Each moment answers a different question, and the answers are not interchangeabl
 | pre-commit | will this land green                 | `bazel test //...`                           |
 | merge gate | is `main` still correct              | `bazel test //...`                           |
 | merge gate | does it still build under GCC        | `bazel build //... --config=gcc`             |
-| merge gate | does a file include what it uses     | `tools/tidy/tidy.py --changed-since main`    |
+| merge gate | does clang-tidy find anything        | `tools/tidy/tidy.py`                         |
 | nightly    | is the C++ path still correct        | `bazel test //... --config=nightly`          |
 | nightly    | is any of it reading freed bits      | `bazel test //... --config=asan`             |
 | nightly    | does an answer rest on optional work | `bazel test //tests:llvm_unoptimized_tests`  |
@@ -571,17 +571,23 @@ job, so it adds work to the remote queue and no time to the gate, and the same c
 wherever a key is set. That GCC exists only in the image, so with no key the job builds nothing and
 says so.
 
-Its fourth, `tools/tidy/tidy.py`, has clang-tidy read each C++ file a pull request changes, and
-refuses one that does not include what it uses, header and source alike. A file that reaches a name
-through a header it included for something else builds until that header stops including it, and
-then a change that never touched the file breaks it. `tidy.py --add-includes` adds what is missing.
+Its fourth, `tools/tidy/tidy.py`, has clang-tidy read every C++ file the build compiles, with every
+check `.clang-tidy` names, and one finding anywhere refuses the change. The whole tree is asked for
+because a change to a header can bring a finding to a file the change never touched, and a finding
+nothing refuses is one nobody reads. No scheduled job reads the tree besides, since there is nothing
+left for one to find.
+
+One of the checks holds a file, header and source alike, to including what it uses. A file that
+reaches a name through a header it included for something else builds until that header stops
+including it, and then a change that never touched the file breaks it. `tidy.py --add-includes` adds
+what is missing.
 
 The build does the reading, as an action for each file (`tools/bazel/tidy.bzl`), remotely and kept
 in the shared cache, with the clang-tidy of the release that compiles Lyra. So a change is answered
-within the gate's time: one source is read again in under a minute, and the whole tree, which is
-what a change to a header everything includes comes to, in about three. What makes that so is the
-static analyzer's shallow mode, since at its default depth it took minutes over one source where
-every other check together took seconds.
+within the gate's time: only what it reached is read again, one source in under a minute, and the
+whole tree, which is what a change to a header everything includes comes to, in about three. What
+makes that so is the static analyzer's shallow mode, since at its default depth it took minutes over
+one source where every other check together took seconds.
 
 A header is read on its own and again with each source that includes it. On its own it answers for
 what it includes itself; what a template in it does is known only where a source uses it. Only
@@ -589,18 +595,13 @@ Lyra's own headers are read so, never the C++ library's or a dependency's.
 
 ## Nightly workflows
 
-These run on a schedule and on demand rather than per merge, and they do not agree on severity. Each
-carries `-nightly` in its file name and `(Nightly)` in its title, so a listing of the directory
-separates them from everything that runs per change without opening any of them. The suffix states a
-property rather than distinguishing a variant, and that is the whole of the convention: there is
-deliberately no non-nightly sibling of any of them. One that gained a sibling would be the same
-subject at two cadences, which is a reason to reconsider the split rather than to name around it.
-
-`cpp-tidy-nightly.yml` re-analyzes every source from scratch, once each, as the build itself
-compiles it, in parts that run side by side and are summarized together. It **reports rather than
-gates**, so its findings are a backlog to pay down and never fail the run. What fails it is a source
-nobody analyzed: one that did not compile, whose error would otherwise read as one more finding, or
-one the run did not reach within its time limit.
+These run on a schedule and on demand rather than per merge, and each gates its own run, on what its
+paragraph below says. A job that only reported would be read by nobody. Each carries `-nightly` in
+its file name and `(Nightly)` in its title, so a listing of the directory separates them from
+everything that runs per change without opening any of them. The suffix states a property rather
+than distinguishing a variant, and that is the whole of the convention: there is deliberately no
+non-nightly sibling of any of them. One that gained a sibling would be the same subject at two
+cadences, which is a reason to reconsider the split rather than to name around it.
 
 `host-cxx-nightly.yml` runs the `nightly` target. It **gates its own run**: a corpus case that stops
 passing is a regression, and a red nightly is the thing to act on that day. Its actions run on the
