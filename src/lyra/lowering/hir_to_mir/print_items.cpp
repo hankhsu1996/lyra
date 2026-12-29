@@ -434,9 +434,18 @@ auto NamesNetWithStrength(
   const mir::TypeId type =
       owner.TranslateType(lowerer.HirExprs().Get(operand).type);
   if (!owner.Unit().types.Get(type).IsIntegral()) return false;
+  // The net is what the last virtual interface on the way leads to (LRM 25.9),
+  // or, with none on the way, what the name begins from.
+  const hir::Place place = hir::PlaceOf(lowerer.HirExprs(), operand);
+  const auto component =
+      std::ranges::find_if(place.projections, [](const hir::Projection& p) {
+        return std::holds_alternative<hir::InterfaceComponentProjection>(
+            p.kind);
+      });
   const std::optional<hir::PublishedStorage> storage = PublishedStorageOf(
-      lowerer,
-      lowerer.HirExprs().Get(hir::PlaceOf(lowerer.HirExprs(), operand).base));
+      lowerer, lowerer.HirExprs().Get(
+                   component != place.projections.end() ? component->select
+                                                        : place.base));
   if (!storage.has_value()) return false;
   const auto* net = std::get_if<hir::NetStorage>(&*storage);
   return net != nullptr && net->declaration.resolved;
