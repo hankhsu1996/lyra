@@ -180,7 +180,7 @@ auto EveryDeclarationKind() -> std::vector<DeclarationKind> {
        .source = "module U; wire a; wire y; alias a = y; endmodule\n",
        .breaks = [](hir::CompilationUnit& unit) {
          hir::NetJoin& join = unit.root_scope.net_joins.at(0);
-         join.sides.at(0).at(0) = hir::ExprId{kMissing};
+         join.sides.at(0) = hir::ExprId{kMissing};
          return join.span;
        }});
   kinds.push_back(

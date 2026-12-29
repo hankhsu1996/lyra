@@ -1767,7 +1767,7 @@ auto StructuralScopeLowerer::PopulateNetAliasMember(
                 "alias nets of one type, or members of them that are "
                 "vectors"));
   }
-  std::vector<hir::NetSide> sides;
+  std::vector<hir::ExprId> sides;
   for (const slang::ast::Expression* member : members) {
     auto side = NetSideOfLvalue(
         *this, slang_scope_->asSymbol(), *member, span,

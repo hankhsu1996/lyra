@@ -112,6 +112,12 @@ auto LowerRealConversionName(slang::parsing::KnownSystemName name)
 auto ArgLValue(const slang::ast::Expression& expr)
     -> const slang::ast::Expression*;
 
+// The type of what fills the lvalue `expr` stands at, before any conversion to
+// the lvalue's own -- the port's or the formal's, the element's of a pattern --
+// and nothing where `expr` is a value.
+auto TypeFillingArg(const slang::ast::Expression& expr)
+    -> const slang::ast::Type*;
+
 // Whether `type` leaves some dimension to the actual, under as many fixed-size
 // unpacked dimensions as it sizes: whether a formal of it is an open array
 // (LRM 35.5.6.1).

@@ -415,22 +415,20 @@ auto ConnectInterfacePort(
   return {};
 }
 
-// The join a port connection merging nets states (LRM 23.3.3, 23.3.3.7). The
-// actual may name a concatenation of nets, and so may the child's port, each
-// part of one of its own declarations reached by the path that unit published.
-// The two are laid over each other from the most significant end, exactly as
-// LRM 10.11's bit overlay rules put the members of an alias over one another.
+// The join a port connection merging nets states (LRM 23.3.3, 23.3.3.7), where
+// `inside` is what the child's port stands for. The two are laid over each
+// other from the most significant end, exactly as LRM 10.11's bit overlay rules
+// put the members of an alias over one another.
 auto MergedPortJoin(
     StructuralScopeLowerer& scope, const slang::ast::Symbol& eval_scope,
-    const slang::ast::Expression& actual, hir::NetSide inside,
-    source::Span span, WalkFrame frame) -> diag::Result<hir::NetJoin> {
+    const slang::ast::Expression& actual, hir::ExprId inside, source::Span span,
+    WalkFrame frame) -> diag::Result<hir::NetJoin> {
   auto outside = NetSideOfLvalue(
       scope, eval_scope, actual, span,
       diag::DiagCode::kUnsupportedPortConnectionForm, frame);
   if (!outside) return std::unexpected(std::move(outside.error()));
   return hir::NetJoin{
-      .span = frame.InternSpan(span),
-      .sides = {*std::move(outside), std::move(inside)}};
+      .span = frame.InternSpan(span), .sides = {*outside, inside}};
 }
 
 // Whether an input or an output port and `far`, what its connection names, are
@@ -555,11 +553,12 @@ auto ConnectDataPort(
         unit_lowerer.MakeRoutedMemberRef(child.home_frame, part.route, span),
         span));
   };
-  const auto part_refs = [&] {
+  // What the port stands for, all its parts joined.
+  const auto port_ref = [&] {
     std::vector<hir::ExprId> refs;
     refs.reserve(parts.size());
     for (const PortMemberPart& part : parts) refs.push_back(part_ref(part));
-    return refs;
+    return JoinPublishedParts(frame.Exprs(), type_id, std::move(refs), span);
   };
   const auto member_cell = [&](const PortMemberPart& part) {
     return unit_lowerer.RoutedMemberCell(child.home_frame, part.route);
@@ -582,7 +581,7 @@ auto ConnectDataPort(
   const auto join =
       [&](const slang::ast::Expression& nets) -> diag::Result<void> {
     auto joined = MergedPortJoin(
-        scope, *child.instance, nets, part_refs(), ConnectionPlace(child, conn),
+        scope, *child.instance, nets, port_ref(), ConnectionPlace(child, conn),
         frame);
     if (!joined) return std::unexpected(std::move(joined.error()));
     frame.current_structural_scope->net_joins.push_back(*std::move(joined));
@@ -661,9 +660,7 @@ auto ConnectDataPort(
       if (*merges) return join(*target);
       // The connection observes each of the child's internal signals whole on
       // any change, and writes the parent-side target.
-      endpoint = hir::PortCellEndpoint{
-          .cell =
-              JoinPublishedParts(frame.Exprs(), type_id, part_refs(), span)};
+      endpoint = hir::PortCellEndpoint{.cell = port_ref()};
       auto peer_or = scope.LowerExpr(*target, frame);
       if (!peer_or) return std::unexpected(std::move(peer_or.error()));
       peer = frame.Exprs().Add(*std::move(peer_or));

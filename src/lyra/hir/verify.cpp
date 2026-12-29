@@ -1621,10 +1621,8 @@ void ReachFromConnections(ArenaReaches& reaches, const StructuralScope& scope) {
   const auto from_join = ReachFrom(reaches, std::nullopt, "a net join");
   for (const NetJoin& join : scope.net_joins) {
     const diag::FailureContext at(join.span);
-    for (const NetSide& side : join.sides) {
-      for (const ExprId operand : side) {
-        from_join(operand, OperandSlot::kOperand);
-      }
+    for (const ExprId side : join.sides) {
+      from_join(side, OperandSlot::kOperand);
     }
   }
 }

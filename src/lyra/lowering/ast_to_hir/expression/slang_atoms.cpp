@@ -389,16 +389,23 @@ auto LowerRealConversionName(slang::parsing::KnownSystemName name)
   }
 }
 
-auto ArgLValue(const slang::ast::Expression& expr)
-    -> const slang::ast::Expression* {
+auto TypeFillingArg(const slang::ast::Expression& expr)
+    -> const slang::ast::Type* {
   if (expr.kind != slang::ast::ExpressionKind::Assignment) return nullptr;
-  const auto& assignment = expr.as<slang::ast::AssignmentExpression>();
-  const slang::ast::Expression* filler = &assignment.right();
+  const slang::ast::Expression* filler =
+      &expr.as<slang::ast::AssignmentExpression>().right();
   while (filler->kind == slang::ast::ExpressionKind::Conversion) {
     filler = &filler->as<slang::ast::ConversionExpression>().operand();
   }
   return filler->kind == slang::ast::ExpressionKind::EmptyArgument
-             ? &assignment.left()
+             ? &*filler->type
+             : nullptr;
+}
+
+auto ArgLValue(const slang::ast::Expression& expr)
+    -> const slang::ast::Expression* {
+  return TypeFillingArg(expr) != nullptr
+             ? &expr.as<slang::ast::AssignmentExpression>().left()
              : nullptr;
 }
 

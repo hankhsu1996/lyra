@@ -131,7 +131,8 @@ struct LvalueReadThenWritten {
   mir::ExprId incoming;
 };
 
-// What `expr` names as the target of a write.
+// What `expr` names as an lvalue: the target of a write, or one side of a join
+// of nets (LRM 10.11).
 auto LowerLvalue(ExprLowerer& lowerer, const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<Lvalue>;
 
