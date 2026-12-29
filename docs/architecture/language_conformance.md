@@ -3430,6 +3430,41 @@ element for the call that holds a reference to it. Neither says whether the two 
 Lyra makes a new one: the removed element has left the array, so the write finds no entry and makes
 one, and the reference goes on naming the removed element, which still holds 1.
 
+#### Which values a bin holds where a sign, an x or a wildcard leaves it open
+
+```systemverilog
+bit signed [2:0] p;
+coverpoint p {
+  bins a[] = {3'b111};                  // -1, or nothing?
+  bins b[] = {[3'd2:3'd5]};             // 2, 3, -4 and -3, or 2 and 3?
+  wildcard bins c[] = {[4'sb000?:2]};   // from 0, or from every value 4'sb000? matches?
+}
+```
+
+19.5.7 casts a value to the coverpoint's type and keeps it where it is "equal to b under normal
+comparison rules for ==". An unsigned operand makes that comparison one of bits (11.8.1), so
+`3'b111` equals -1 and is kept as -1. Of a range the clause keeps "the intersection of the values in
+the range and the values expressible by the effective type of e" only where some value draws a
+warning, and it does not say how a value of a range between two types is compared.
+
+Lyra reads a range value by value. Where both ends are unsigned and equal their casts, so does every
+value between, no warning is due, and each is cast, which gives `b` the four values. Any other range
+is one of numbers, cut to those the type holds, as the clause's own examples are. Beside a `$`, an
+unsigned end that equals its cast is that cast, so `[$:3'd5]` holds -4 and -3.
+
+A value with an x or z bit is in two clauses. 19.5.4 has a bin that is no wildcard bin count a
+sample "when the sampled value has an x or z in the same bit positions", and 19.5.7 says such a
+value "shall not participate in the bins values". Lyra follows 19.5.7, which is the rule for what a
+bin's values are and asks for a warning by name, and leaves the value out with one.
+
+For a wildcard bin, x and z bits are "treated as all possible 0 and 1 values prior to applying these
+rules", which gives a range several first and last values. Lyra takes the range from the least value
+its low end stands for to the greatest its high end does, which is every value some choice of the
+bits puts in it.
+
+The values `intersect` lists (19.6.1) are resolved by the same rules. The clause names only a bins
+construct, but the two are the same `covergroup_range_list`, compared with the same coverpoint.
+
 ### Allowed
 
 #### An `always_comb` writing one constant key of an associative array

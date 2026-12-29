@@ -15,6 +15,7 @@ namespace slang::ast {
 class Constraint;
 class Expression;
 class Symbol;
+class ValueRangeExpression;
 class ValueSymbol;
 }  // namespace slang::ast
 
@@ -50,6 +51,14 @@ class ExprLowerer {
 
   auto LowerExpr(const slang::ast::Expression& expr, WalkFrame frame)
       -> diag::Result<hir::Expr>;
+
+  // The value range `range` (LRM 11.4.13) with `left` and `right` as its
+  // operands: its own, or those it was written with where the front end has
+  // cast each to a type the construct holding the range compares it at.
+  auto LowerValueRange(
+      const slang::ast::ValueRangeExpression& range,
+      const slang::ast::Expression& left, const slang::ast::Expression& right,
+      WalkFrame frame) -> diag::Result<hir::Expr>;
 
   // A constraint (LRM 18.5), the constraints nested in it stored beside the
   // expressions they read, where it names them.

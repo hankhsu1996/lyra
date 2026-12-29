@@ -160,7 +160,10 @@ a filter declares for its value -- `item`, or one per crossed coverpoint -- are 
 bound for every candidate whether or not its expression reads them, as a lambda's parameters are,
 and the front end states them on the filter. A coverpoint of an integral expression is the library's
 integral coverpoint specialized at the coverpoint's type (LRM 19.5.7), and a real one is the real
-coverpoint.
+coverpoint. Which of a listed value or range that type holds is the library's to decide, in one
+place for a constant, an argument and a queue's element alike, so each value of an integral
+coverpoint reaches it uncast, as the bits and the signedness of the type it is written in: a cast
+loses the very bits the clause compares.
 
 **The record outlives the instance, and the options are fields of it.** The library keeps each
 instance's record, items and counts, and each type's record with every instance ever made of it. A

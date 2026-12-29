@@ -48,6 +48,7 @@
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
+#include "lyra/lowering/hir_to_mir/bitstream.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
@@ -999,38 +1000,107 @@ class ClassWriter {
         e.LibraryProperty(keeper, option), library_.PropertyOf(option).type};
   }
 
-  // One element of a bin's range list (LRM 19.5.1), handed to the library as
-  // its value or as its range, a side the range leaves open being the least or
-  // the greatest value of the coverpoint.
-  static auto WriteElement(
-      const Writer& e, mir::ExprId item, hir::ClassId cls, bool wildcard,
-      hir::ExprId element) -> diag::Result<void> {
-    const auto* range = std::get_if<hir::ValueRangeExpr>(
-        &e.Decl().body.code.exprs.Get(element).data);
-    if (range == nullptr) {
-      auto v = e.Value(element);
-      if (!v) return std::unexpected(std::move(v.error()));
-      e.Do(e.Call(
-          item,
-          wildcard ? e.IntegralCoverpointClass(cls).add_wildcard
-                   : e.CoverpointClass(cls).add_value,
-          {*v}));
+  // What the class `cls` counting a coverpoint takes a value of a bin's range
+  // list as: a coverpoint of real values the value itself, and an integral one
+  // the bits of the type it is written in and whether that type is signed,
+  // which is what the class resolves it to the coverpoint's type by (LRM
+  // 19.5.7).
+  static auto ArgumentsOf(const Writer& e, hir::ClassId cls, mir::ExprId value)
+      -> diag::Result<std::vector<mir::ExprId>> {
+    const hir::CoverpointClassMembers& members = e.CoverpointClass(cls);
+    if (!members.integral.has_value()) return std::vector{value};
+    const mir::CompilationUnit& unit = e.Unit();
+    const mir::TypeId bits_type =
+        e.Lowering().TranslateType(e.Library()
+                                       .MethodOf(members.add_value)
+                                       .prototype.interface.params.at(0)
+                                       .type);
+    const bool is_signed =
+        unit.types.Get(e.Block().Get(value).type).Integral().signedness ==
+        mir::Signedness::kSigned;
+    auto stream = BuildToBitstream(unit, e.Block(), value, e.Frame().span);
+    if (!stream) return std::unexpected(std::move(stream.error()));
+    return std::vector{
+        BuildFromBitVec(
+            unit, e.Block(), BuildRunOf(unit, e.Block(), *stream), bits_type),
+        e.Bit(is_signed)};
+  }
+
+  static auto IsRealGivenToIntegral(
+      const Writer& e, hir::ClassId cls, mir::ExprId value) -> bool {
+    return e.CoverpointClass(cls).integral.has_value() &&
+           e.Unit().types.Get(e.Block().Get(value).type).Is<mir::RealType>();
+  }
+
+  // Hands a single value of a bin's range list to the class counting the
+  // coverpoint.
+  static auto GiveValue(
+      const Writer& e, mir::ExprId item, hir::ClassId cls, mir::ExprId value)
+      -> diag::Result<void> {
+    if (IsRealGivenToIntegral(e, cls, value)) {
+      e.Do(
+          e.Call(item, e.IntegralCoverpointClass(cls).add_real_value, {value}));
       return {};
+    }
+    auto arguments = ArgumentsOf(e, cls, value);
+    if (!arguments) return std::unexpected(std::move(arguments.error()));
+    e.Do(e.Call(item, e.CoverpointClass(cls).add_value, *std::move(arguments)));
+    return {};
+  }
+
+  // Hands a range of a bin's range list to the class counting the coverpoint, a
+  // side the range leaves open being the least or the greatest value of the
+  // coverpoint. Between the values of an integral one, a real end reaches to
+  // the whole number next to it within the range.
+  static auto GiveRange(
+      const Writer& e, mir::ExprId item, hir::ClassId cls,
+      const std::optional<mir::ExprId>& lo,
+      const std::optional<mir::ExprId>& hi) -> diag::Result<void> {
+    const hir::CoverpointClassMembers& members = e.CoverpointClass(cls);
+    std::vector<mir::ExprId> arguments;
+    const auto add_end = [&](const std::optional<mir::ExprId>& end,
+                             bool upward) -> diag::Result<void> {
+      if (!end.has_value()) return {};
+      const mir::ExprId value =
+          IsRealGivenToIntegral(e, cls, *end)
+              ? e.Call(
+                    std::nullopt, e.IntegralCoverpointClass(cls).whole_number,
+                    {*end, e.Bit(upward)})
+              : *end;
+      auto of_end = ArgumentsOf(e, cls, value);
+      if (!of_end) return std::unexpected(std::move(of_end.error()));
+      arguments.insert(arguments.end(), of_end->begin(), of_end->end());
+      return {};
+    };
+    if (auto r = add_end(lo, true); !r) return r;
+    if (auto r = add_end(hi, false); !r) return r;
+    const auto method = [&] -> const hir::ClassMethodTarget& {
+      if (lo.has_value() && hi.has_value()) return members.add_range;
+      if (lo.has_value()) return members.add_range_to_greatest;
+      if (hi.has_value()) return members.add_range_from_least;
+      return members.add_every_value;
+    };
+    e.Do(e.Call(item, method(), std::move(arguments)));
+    return {};
+  }
+
+  // One element of a bin's range list (LRM 19.5.1), handed to the library as
+  // its value or as its range. What the library says of it is said where it is
+  // written.
+  static auto WriteElement(
+      const Writer& at, mir::ExprId item, hir::ClassId cls, hir::ExprId element)
+      -> diag::Result<void> {
+    const hir::Expr& written = at.Decl().body.code.exprs.Get(element);
+    const Writer e = at.At(at.Frame().WithSpan(written.span));
+    const auto* range = std::get_if<hir::ValueRangeExpr>(&written.data);
+    if (range == nullptr) {
+      auto value = e.Value(element);
+      if (!value) return std::unexpected(std::move(value.error()));
+      return GiveValue(e, item, cls, *value);
     }
     auto bounds = e.Bounds(*range);
     if (!bounds) return std::unexpected(std::move(bounds.error()));
-    const auto& [lo, hi] = *bounds;
-    const hir::CoverpointClassMembers& members = e.CoverpointClass(cls);
-    if (lo.has_value() && hi.has_value()) {
-      e.Do(e.Call(item, members.add_range, {*lo, *hi}));
-    } else if (hi.has_value()) {
-      e.Do(e.Call(item, members.add_range_from_least, {*hi}));
-    } else if (lo.has_value()) {
-      e.Do(e.Call(item, members.add_range_to_greatest, {*lo}));
-    } else {
-      e.Do(e.Call(item, members.add_every_value));
-    }
-    return {};
+    return GiveRange(e, item, cls, bounds->lo, bounds->hi);
   }
 
   // The bins one construct of a coverpoint makes, numbered `construct` (LRM
@@ -1070,6 +1140,10 @@ class ClassWriter {
                   point_item,
                   e.IntegralCoverpointClass(cls).begin_transition_bins,
                   {number, name, kind, per_sequence}));
+              if (bins.wildcard) {
+                e.Do(e.Call(
+                    item(e), e.IntegralCoverpointClass(cls).mark_wildcard));
+              }
               for (const std::vector<hir::TransitionStep>& sequence :
                    bins.sequences) {
                 e.Do(e.Call(
@@ -1078,9 +1152,7 @@ class ClassWriter {
                   e.Do(e.Call(
                       item(e), e.IntegralCoverpointClass(cls).begin_step));
                   for (const hir::ExprId value : step.values) {
-                    if (auto r =
-                            WriteElement(e, item(e), cls, bins.wildcard, value);
-                        !r) {
+                    if (auto r = WriteElement(e, item(e), cls, value); !r) {
                       return r;
                     }
                   }
@@ -1140,10 +1212,12 @@ class ClassWriter {
               e.Do(e.Call(
                   point_item, e.CoverpointClass(cls).begin_bins,
                   {number, name, kind, array, count}));
+              if (bins.wildcard) {
+                e.Do(e.Call(
+                    item(e), e.IntegralCoverpointClass(cls).mark_wildcard));
+              }
               for (const hir::ExprId element : bins.elements) {
-                if (auto r =
-                        WriteElement(e, item(e), cls, bins.wildcard, element);
-                    !r) {
+                if (auto r = WriteElement(e, item(e), cls, element); !r) {
                   return r;
                 }
               }
@@ -1151,19 +1225,13 @@ class ClassWriter {
               // instance is made, each added as a value of a range list is
               // (LRM 19.5.1.2).
               if (bins.set.has_value()) {
-                auto set = e.Value(*bins.set);
+                const Writer listed = e.At(e.Frame().WithSpan(
+                    decl_->body.code.exprs.Get(*bins.set).span));
+                auto set = listed.Value(*bins.set);
                 if (!set) return std::unexpected(std::move(set.error()));
-                auto added = e.ForEach(
-                    *set,
-                    [&](const Writer& at,
-                        mir::ExprId value) -> diag::Result<void> {
-                      at.Do(at.Call(
-                          item(at),
-                          bins.wildcard
-                              ? at.IntegralCoverpointClass(cls).add_wildcard
-                              : at.CoverpointClass(cls).add_value,
-                          {value}));
-                      return {};
+                auto added = listed.ForEach(
+                    *set, [&](const Writer& at, mir::ExprId value) {
+                      return GiveValue(at, item(at), cls, value);
                     });
                 if (!added) return added;
               }
@@ -1266,8 +1334,7 @@ class ClassWriter {
                 e.Do(e.Call(
                     handle, e.CoverpointClass(counted_by).begin_selection));
                 for (const hir::ExprId element : condition.intersect) {
-                  if (auto r =
-                          WriteElement(e, handle, counted_by, false, element);
+                  if (auto r = WriteElement(e, handle, counted_by, element);
                       !r) {
                     return std::unexpected(std::move(r.error()));
                   }

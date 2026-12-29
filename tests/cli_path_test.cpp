@@ -2566,6 +2566,66 @@ TEST(LyraRun, APackageInitializerNamesALaterSubroutinesStatic) {
       << backend << ": " << run.stdout_text;
 }
 
+// A value a bin lists that its coverpoint's type does not hold is told of once
+// for each element holding one, where the element is written, whether it is a
+// constant, an argument or a queue (LRM 19.5.7), and an element whose every
+// value the type holds is told of nowhere.
+TEST(LyraRun, AValueNoSampleMatchesIsToldOfWhereItsBinListsIt) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(
+      *tmp_or / "listed.sv",
+      "module Test;\n"
+      "  bit [2:0] p;\n"
+      "  bit signed [2:0] s;\n"
+      "  int listed[$] = '{2, 9};\n"
+      "  covergroup cg(int one);\n"
+      "    a: coverpoint p {\n"
+      "      bins held = {0, [1:7], 2.0};\n"
+      "      bins some = {1,\n"
+      "                   [6:10],\n"
+      "                   -1};\n"
+      "      bins given = {one};\n"
+      "      bins set[] = listed;\n"
+      "      bins unknown = {3'b0x1};\n"
+      "      wildcard bins wild = {3'b1x1};\n"
+      "      bins step = (1 => 8);\n"
+      "    }\n"
+      "    b: coverpoint s { bins held = {3'b111, [-4:3]}; }\n"
+      "    c: cross a, b {\n"
+      "      bins picked = binsof(a) intersect {9};\n"
+      "    }\n"
+      "  endgroup\n"
+      "  cg g = new(8);\n"
+      "endmodule\n");
+  const auto run = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format("run --backend {} --top Test listed.sv", backend));
+  ASSERT_THAT(run, ExitedWithCode(0)) << backend << ": " << run.stderr_text;
+  std::string expected;
+  const auto bins = [&](std::string_view place, std::string_view name) {
+    expected += std::format(
+        "listed.sv:{}: warning: bins '{}' of coverpoint 'a' list values that "
+        "can never count; they are left out\n"
+        "note: in 'Test' at time 0ns\n",
+        place, name);
+  };
+  bins("9:20", "some");
+  bins("10:20", "some");
+  bins("11:21", "given");
+  bins("12:20", "set");
+  bins("13:23", "unknown");
+  bins("15:25", "step");
+  expected +=
+      "listed.sv:19:42: warning: 'intersect' lists values that no bin of "
+      "coverpoint 'a' holds; they are left out\n"
+      "note: in 'Test' at time 0ns\n";
+  EXPECT_EQ(run.stderr_text, expected) << backend;
+}
+
 // A report a running design makes is placed at the statement that failed (LRM
 // 20.10 asks this of a severity task, and a run-time error of the design is
 // reported the same way): a null handle reached inside a constructor, after a
