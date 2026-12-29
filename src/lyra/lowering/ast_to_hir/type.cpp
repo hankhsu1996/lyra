@@ -902,6 +902,64 @@ auto StaticBodiesOf(
   return bodies;
 }
 
+// The properties `cls` declares, instance and static alike, as the class
+// places them: the ones another unit may name first, in declaration order, then
+// the `local` ones (LRM 8.18), so the class and every unit reading its
+// declaration count one position for each, and adding a `local` property moves
+// none a referrer counted. The front end lists inherited members among a
+// class's own, which are left out.
+auto PropertiesAsPlacedIn(const slang::ast::ClassType& cls)
+    -> std::vector<const slang::ast::ClassPropertySymbol*> {
+  std::vector<const slang::ast::ClassPropertySymbol*> properties;
+  for (const bool published : {true, false}) {
+    for (const auto& prop :
+         MembersOfType<slang::ast::ClassPropertySymbol>(cls)) {
+      if (prop.getParentScope() == &cls &&
+          (prop.visibility != slang::ast::Visibility::Local) == published) {
+        properties.push_back(&prop);
+      }
+    }
+  }
+  return properties;
+}
+
+// Every interface class a value of `cls`, itself no interface class, is also a
+// value of (LRM 8.26.5), each once. The front end lists, of each class, what it
+// names and what those extend; what the classes it extends implement is theirs,
+// so the lineage is walked from its root.
+auto InterfacesOfLineage(const slang::ast::ClassType& cls)
+    -> std::vector<const slang::ast::ClassType*> {
+  std::vector<const slang::ast::ClassType*> lineage;
+  for (const slang::ast::ClassType* at = &cls; at != nullptr;) {
+    lineage.push_back(at);
+    const slang::ast::Type* base = at->getBaseClass();
+    at = base == nullptr
+             ? nullptr
+             : &base->getCanonicalType().as<slang::ast::ClassType>();
+  }
+  std::vector<const slang::ast::ClassType*> interfaces;
+  for (const slang::ast::ClassType* of : std::views::reverse(lineage)) {
+    for (const slang::ast::Type* iface_type : of->getImplementedInterfaces()) {
+      const auto* iface =
+          &iface_type->getCanonicalType().as<slang::ast::ClassType>();
+      if (!std::ranges::contains(interfaces, iface)) {
+        interfaces.push_back(iface);
+      }
+    }
+  }
+  return interfaces;
+}
+
+// What `randomize()` calls in place of the hook `method` is named for, on an
+// object of the class declaring `method` (LRM 18.6.2).
+auto HookReplacedBy(const slang::ast::SubroutineSymbol& method)
+    -> std::optional<hir::RandomizationHook> {
+  if (!method.flags.has(slang::ast::MethodFlags::PrePostRandomize)) {
+    return std::nullopt;
+  }
+  return LowerRandomizationHookName(method.name);
+}
+
 }  // namespace
 
 auto UnitLowerer::MethodPositionIn(
@@ -1000,13 +1058,12 @@ auto UnitLowerer::StaticPropertyPositionOf(
 }
 
 auto UnitLowerer::MakeClassMethodTarget(
-    const slang::ast::ClassType& owner,
-    const slang::ast::SubroutineSymbol& method, source::Span span)
-    -> diag::Result<hir::ClassMethodTarget> {
+    const slang::ast::ClassType& owner, const slang::ast::Symbol& member,
+    source::Span span) -> diag::Result<hir::ClassMethodTarget> {
   auto owner_id = ResolveClass(owner, span);
   if (!owner_id) return std::unexpected(std::move(owner_id.error()));
   return hir::ClassMethodTarget{
-      .owner = *owner_id, .method = MethodPositionIn(owner, method)};
+      .owner = *owner_id, .method = MethodPositionIn(owner, member)};
 }
 
 auto UnitLowerer::DeclaredMethodOf(
@@ -1161,6 +1218,300 @@ auto UnitLowerer::Defining(const slang::ast::SubroutineSymbol& method) const
   return definition == nullptr ? &method : &DefiningMethod(*definition, method);
 }
 
+auto UnitLowerer::DeclareStorage(
+    const slang::ast::ClassType& cls, source::Span span)
+    -> diag::Result<ClassStorage> {
+  ClassStorage storage;
+  for (const slang::ast::ClassPropertySymbol* property :
+       PropertiesAsPlacedIn(cls)) {
+    const slang::ast::ClassPropertySymbol& prop = *property;
+    // The variable of a covergroup extending a base's names the base's
+    // instance, which it replaces (LRM 19.4.1), and so is no storage here.
+    if (InheritedCovergroupProperty(prop) != nullptr) {
+      continue;
+    }
+    auto prop_type = InternPropertyType(prop, span);
+    if (!prop_type) return std::unexpected(std::move(prop_type.error()));
+    auto random =
+        RandomQualifierOf(prop.getType(), prop.randMode, InternSpan(span));
+    if (!random) return std::unexpected(std::move(random.error()));
+    // LRM 8.9 / 8.10 keyword position: `static <T> x` marks a type-associated
+    // property, whose storage the type owns rather than each object of it.
+    // How many such cells exist is a separate question, answered by how many
+    // times the class declaration is replicated, and not one HIR settles.
+    // Instance properties and static properties live in disjoint arenas because
+    // their identity spaces do not overlap and each downstream reference form
+    // names one or the other.
+    if (prop.lifetime == slang::ast::VariableLifetime::Static) {
+      support::QualifiedName name =
+          support::UnqualifiedName(std::string{prop.name});
+      storage.statics.Add(
+          hir::DeclaredStatic{
+              .name = std::move(name), .type = *prop_type, .random = *random});
+      continue;
+    }
+    storage.properties.Add(
+        hir::DeclaredProperty{
+            .name = std::string(prop.name),
+            .type = *prop_type,
+            .random = *random,
+            .copied =
+                !NamesEmbeddedCovergroup(prop) && !IsLeftOutOfACopy(prop)});
+  }
+  const ClassMethods& members = MethodsOf(cls);
+  // A static variable a method or the constructor declares is storage the
+  // class keeps, as a static property is (LRM 6.21): one for the class whatever
+  // object a call runs on. So the class declares it, after its properties,
+  // under the name it knows it by, and every body naming it -- the subroutine's
+  // own included -- names this entry.
+  for (const slang::ast::SubroutineSymbol* body :
+       StaticBodiesOf(members.defined, members.constructor)) {
+    for (QualifiedStatic& local : QualifiedStaticsOf(*body)) {
+      auto var_type = InternType(
+          local.var->getType(), frontend::PointSpanOf(local.var->location));
+      if (!var_type) return std::unexpected(std::move(var_type.error()));
+      storage.statics.Add(
+          hir::DeclaredStatic{
+              .name = std::move(local.name),
+              .type = *var_type,
+              .random = support::RandomQualifier::kNone});
+    }
+  }
+  return storage;
+}
+
+auto UnitLowerer::DeclareConstructor(
+    const slang::ast::ClassType& cls, source::Span span)
+    -> diag::Result<std::optional<hir::DeclaredConstructor>> {
+  if (cls.isInterface) return std::nullopt;
+  // A class with no constructor among its members has the implicit `new`,
+  // which takes nothing (LRM 8.7); the one a class extending `B(default)` has
+  // is among them (LRM 8.17).
+  const slang::ast::SubroutineSymbol* constructor = MethodsOf(cls).constructor;
+  if (constructor == nullptr) {
+    return hir::DeclaredConstructor{
+        .interface =
+            hir::CalleeInterface{
+                .kind = hir::SubroutineKind::kFunction,
+                .params = {},
+                .track_caller = DeclaredInLibraryText(cls)},
+        .defaults = {}};
+  }
+  auto interface = MakeCalleeInterface(*constructor, span);
+  if (!interface) return std::unexpected(std::move(interface.error()));
+  auto defaults = ConstructorDefaultsOf(cls, span);
+  if (!defaults) return std::unexpected(std::move(defaults.error()));
+  return hir::DeclaredConstructor{
+      .interface = *std::move(interface), .defaults = *std::move(defaults)};
+}
+
+// What answers a behavior is what the front end resolves the behavior's name to
+// in the class. Each is named as an override names what it overrides, and a
+// behavior an interface class restates from one it extends is stated where it
+// was introduced.
+auto UnitLowerer::DeclareConformance(
+    const slang::ast::ClassType& cls, source::Span span)
+    -> diag::Result<std::vector<hir::ConformingBehavior>> {
+  std::vector<hir::ConformingBehavior> conforming;
+  if (cls.isInterface) return conforming;
+  const auto named = [&](const slang::ast::Symbol& introducing) {
+    return MakeClassMethodTarget(OwningClassOf(introducing), introducing, span);
+  };
+  for (const slang::ast::ClassType* iface : InterfacesOfLineage(cls)) {
+    for (const auto& proto :
+         MembersOfType<slang::ast::MethodPrototypeSymbol>(*iface)) {
+      const slang::ast::SubroutineSymbol* behavior = proto.getSubroutine();
+      if (behavior == nullptr ||
+          IntroducingMethod(*iface, *behavior) != nullptr) {
+        continue;
+      }
+      auto stated = named(*behavior);
+      if (!stated) return std::unexpected(std::move(stated.error()));
+      std::optional<hir::ClassMethodTarget> answered_by;
+      if (const slang::ast::SubroutineSymbol* answer =
+              ImplementationOf(cls, behavior->name)) {
+        auto answering = named(IntroducingOf(*answer));
+        if (!answering) {
+          return std::unexpected(std::move(answering.error()));
+        }
+        answered_by = *std::move(answering);
+      }
+      conforming.push_back(
+          hir::ConformingBehavior{
+              .interface_behavior = *std::move(stated),
+              .answered_by = std::move(answered_by)});
+    }
+  }
+  return conforming;
+}
+
+auto UnitLowerer::OverrideOf(
+    const slang::ast::Symbol& introducing, bool is_pure, source::Span span)
+    -> diag::Result<hir::MethodDispatch> {
+  auto overridden =
+      MakeClassMethodTarget(OwningClassOf(introducing), introducing, span);
+  if (!overridden) return std::unexpected(std::move(overridden.error()));
+  return hir::OverridesVirtual{
+      .is_pure = is_pure, .overridden = *std::move(overridden)};
+}
+
+auto UnitLowerer::DeclareMethod(
+    const slang::ast::ClassType& cls,
+    const slang::ast::SubroutineSymbol& method, bool is_pure, source::Span span)
+    -> diag::Result<hir::DeclaredMethod> {
+  const auto dispatch_of = [&] -> diag::Result<hir::MethodDispatch> {
+    if (method.flags.has(slang::ast::MethodFlags::Static)) {
+      return hir::TypeAssociated{};
+    }
+    // A method overriding another is virtual whether or not it repeats the
+    // keyword (LRM 8.20), so the override is asked first.
+    if (const slang::ast::SubroutineSymbol* introducing =
+            IntroducingMethod(cls, method)) {
+      return OverrideOf(*introducing, is_pure, span);
+    }
+    if (method.isVirtual()) {
+      return hir::IntroducesVirtual{.is_pure = is_pure};
+    }
+    return hir::NotVirtual{};
+  };
+  auto interface = MakeCalleeInterface(method, span);
+  if (!interface) return std::unexpected(std::move(interface.error()));
+  auto result_type = InternType(method.getReturnType(), span);
+  if (!result_type) return std::unexpected(std::move(result_type.error()));
+  auto dispatch = dispatch_of();
+  if (!dispatch) return std::unexpected(std::move(dispatch.error()));
+  return hir::DeclaredMethod{
+      .prototype =
+          hir::SubroutinePrototype{
+              .name = std::string{method.name},
+              .interface = *std::move(interface),
+              .result_type = *result_type},
+      .defaults = MethodsOf(cls).DefaultsOf(method),
+      .dispatch = *dispatch,
+      .replaces = is_pure ? std::nullopt : HookReplacedBy(method),
+      .makes = std::nullopt};
+}
+
+// A formal's default is evaluated in the class each time a call omits it, so
+// each is a method of the class a caller asks for. It runs where the method it
+// belongs to does, with no say for the object in which default a call takes
+// (LRM 8.20): on the object for a method's, the object being built for a
+// constructor's (LRM 8.7), and on no object for a static method and for an
+// interface class's, a constant that is the same for every class implementing
+// it (LRM 8.26.8).
+auto UnitLowerer::DeclareDefaultEvaluator(
+    const slang::ast::ClassType& cls,
+    const slang::ast::SubroutineSymbol& method,
+    const slang::ast::FormalArgumentSymbol& formal, source::Span span)
+    -> diag::Result<hir::DeclaredMethod> {
+  auto result_type = InternDefaultType(formal, span);
+  if (!result_type) return std::unexpected(std::move(result_type.error()));
+  auto interface =
+      MakeEvaluatorInterface(EvaluatorParametersOf(method, formal), span);
+  if (!interface) return std::unexpected(std::move(interface.error()));
+  // An evaluator is handed the formals before its own, which the call has
+  // already bound.
+  std::vector<std::optional<hir::MethodId>> defaults(interface->params.size());
+  const bool on_no_object =
+      method.flags.has(slang::ast::MethodFlags::Static) || cls.isInterface;
+  return hir::DeclaredMethod{
+      .prototype =
+          hir::SubroutinePrototype{
+              .name = ArgumentDefaultName(method.name, formal.name),
+              .interface = *std::move(interface),
+              .result_type = *result_type,
+              .result_direction = ParamDirectionOf(formal)},
+      .defaults = std::move(defaults),
+      .dispatch = on_no_object ? hir::MethodDispatch{hir::TypeAssociated{}}
+                               : hir::MethodDispatch{hir::NotVirtual{}},
+      .replaces = std::nullopt,
+      .makes = std::nullopt};
+}
+
+// A constraint block is a member of the class as a method is, overridden by a
+// block of its name in a class extending this one (LRM 18.5.2).
+auto UnitLowerer::DeclareConstraintBlock(
+    const slang::ast::ClassType& cls,
+    const slang::ast::ConstraintBlockSymbol& block, source::Span span)
+    -> diag::Result<hir::DeclaredMethod> {
+  const bool is_pure = block.flags.has(slang::ast::ConstraintBlockFlags::Pure);
+  const bool is_static =
+      block.flags.has(slang::ast::ConstraintBlockFlags::Static);
+  hir::MethodDispatch dispatch = hir::IntroducesVirtual{.is_pure = is_pure};
+  if (OverriddenConstraintBlock(cls, block.name) != nullptr) {
+    auto overrides =
+        OverrideOf(IntroducingConstraintBlock(block), is_pure, span);
+    if (!overrides) return std::unexpected(std::move(overrides.error()));
+    dispatch = *overrides;
+  }
+  return hir::DeclaredMethod{
+      .prototype =
+          hir::SubroutinePrototype{
+              .name = std::string{block.name},
+              .interface =
+                  hir::CalleeInterface{
+                      .kind = is_static
+                                  ? hir::SubroutineKind::kStaticConstraintBlock
+                                  : hir::SubroutineKind::kConstraintBlock,
+                      .params = {}},
+              .result_type = unit_.builtins.void_type},
+      .defaults = {},
+      .dispatch = dispatch,
+      .replaces = std::nullopt,
+      .makes = std::nullopt};
+}
+
+auto UnitLowerer::DeclareMethods(
+    const slang::ast::ClassType& cls, source::Span span)
+    -> diag::Result<hir::DeclaredMethods> {
+  const ClassMethods& members = MethodsOf(cls);
+  // Each method is placed where the class's one ordering of its methods puts
+  // it, which is the position every unit counts for it.
+  std::vector<std::optional<hir::DeclaredMethod>> placed(members.size());
+  const auto place = [&](hir::MethodId position, hir::DeclaredMethod method) {
+    placed.at(position.value) = std::move(method);
+  };
+  for (const auto* method : members.defined) {
+    auto declared = DeclareMethod(cls, *method, false, span);
+    if (!declared) return std::unexpected(std::move(declared.error()));
+    place(members.PositionOf(*method), *std::move(declared));
+  }
+  for (const auto* proto : members.pure_prototypes) {
+    const slang::ast::SubroutineSymbol& method = *proto->getSubroutine();
+    auto declared = DeclareMethod(cls, method, true, span);
+    if (!declared) return std::unexpected(std::move(declared.error()));
+    place(members.PositionOf(method), *std::move(declared));
+  }
+  for (const auto& [method, formal] : members.defaulted_formals) {
+    auto declared = DeclareDefaultEvaluator(cls, *method, *formal, span);
+    if (!declared) return std::unexpected(std::move(declared.error()));
+    place(members.PositionOf(*formal), *std::move(declared));
+  }
+  for (const auto* block : members.constraint_blocks) {
+    auto declared = DeclareConstraintBlock(cls, *block, span);
+    if (!declared) return std::unexpected(std::move(declared.error()));
+    place(members.PositionOf(*block), *std::move(declared));
+  }
+  // Each covergroup the class embeds is made by a method of the class that a
+  // class extending it overrides where its covergroup extends this one (LRM
+  // 19.4.1), after the methods the source declares.
+  for (const slang::ast::CovergroupType* covergroup : members.covergroups) {
+    auto factory = PublishedFactoryOf(*covergroup, span);
+    if (!factory) return std::unexpected(std::move(factory.error()));
+    place(members.PositionOf(*covergroup), *std::move(factory));
+  }
+  hir::DeclaredMethods methods;
+  for (std::optional<hir::DeclaredMethod>& method : placed) {
+    if (!method.has_value()) {
+      throw InternalError(
+          "UnitLowerer::DeclareMethods: a position the class's methods count "
+          "out was given no method -- please report this as a bug");
+    }
+    methods.Add(*std::move(method));
+  }
+  return methods;
+}
+
 auto UnitLowerer::InternOwnClass(
     const slang::ast::ClassType& cls, source::Span span)
     -> diag::Result<hir::ClassId> {
@@ -1194,8 +1545,7 @@ auto UnitLowerer::InternOwnClass(
 
   // The class this one extends (LRM 8.13), which may live in another unit. An
   // interface class extends none and reaches its parents through `implements`
-  // instead. Slang flattens inherited members into this class's member list,
-  // so each member iteration below keeps only those declared here.
+  // instead.
   std::optional<hir::ClassId> base;
   if (const auto* base_type = cls.getBaseClass()) {
     const auto& base_class =
@@ -1222,106 +1572,16 @@ auto UnitLowerer::InternOwnClass(
     ReadDeclarationLater(*iface_id);
     implements.push_back(*iface_id);
   }
-  hir::DeclaredProperties declared_properties;
-  hir::DeclaredStaticProperties declared_statics;
 
-  // A property is numbered where the class places it: the ones another unit
-  // may name first, in declaration order, then the `local` ones (LRM 8.18), so
-  // the class and every unit reading its declaration count one position for
-  // it, and adding a `local` property moves none a referrer counted. Instance
-  // and static properties alike.
-  std::vector<const slang::ast::ClassPropertySymbol*> properties;
-  for (const bool published : {true, false}) {
-    for (const auto& prop :
-         MembersOfType<slang::ast::ClassPropertySymbol>(cls)) {
-      if (prop.getParentScope() == &cls &&
-          (prop.visibility != slang::ast::Visibility::Local) == published) {
-        properties.push_back(&prop);
-      }
-    }
-  }
-  for (const slang::ast::ClassPropertySymbol* property : properties) {
-    const slang::ast::ClassPropertySymbol& prop = *property;
-    // The variable of a covergroup extending a base's names the base's
-    // instance, which it replaces (LRM 19.4.1), and so is no storage here.
-    if (InheritedCovergroupProperty(prop) != nullptr) {
-      continue;
-    }
-    auto prop_type = InternPropertyType(prop, span);
-    if (!prop_type) return std::unexpected(std::move(prop_type.error()));
-    auto random =
-        RandomQualifierOf(prop.getType(), prop.randMode, InternSpan(span));
-    if (!random) return std::unexpected(std::move(random.error()));
-    // LRM 8.9 / 8.10 keyword position: `static <T> x` marks a type-associated
-    // property, whose storage the type owns rather than each object of it.
-    // How many such cells exist is a separate question, answered by how many
-    // times the class declaration is replicated, and not one HIR settles.
-    // Instance properties and static properties live in disjoint arenas because
-    // their identity spaces do not overlap and each downstream reference form
-    // names one or the other.
-    if (prop.lifetime == slang::ast::VariableLifetime::Static) {
-      support::QualifiedName name =
-          support::UnqualifiedName(std::string{prop.name});
-      declared_statics.Add(
-          hir::DeclaredStatic{
-              .name = std::move(name), .type = *prop_type, .random = *random});
-      continue;
-    }
-    declared_properties.Add(
-        hir::DeclaredProperty{
-            .name = std::string(prop.name),
-            .type = *prop_type,
-            .random = *random,
-            .copied =
-                !NamesEmbeddedCovergroup(prop) && !IsLeftOutOfACopy(prop)});
-  }
-  // Every callable the class body declares, each at the position the class
-  // places it. The constructor is a construction-protocol fact the class holds
-  // beside its methods (LRM 8.7), not a slot in the method arena.
-  const ClassMethods& members = MethodsOf(cls);
-  const auto& defined_methods = members.defined;
-  const auto& pure_prototypes = members.pure_prototypes;
-  const slang::ast::SubroutineSymbol* constructor_sym = members.constructor;
-  // A formal's default is evaluated in the class each time a call omits it
-  // (LRM 13.5.3), so each is a method of the class a caller asks for. The call
-  // binds to the method the front end resolved, so the default is that
-  // method's and is not dispatched.
-  const auto& defaulted_formals = members.defaulted_formals;
-  // A static variable a method or the constructor declares is storage the
-  // class keeps, as a static property is (LRM 6.21): one for the class whatever
-  // object a call runs on. So the class declares it, after its properties,
-  // under the name it knows it by, and every body naming it -- the subroutine's
-  // own included -- names this entry.
-  for (const slang::ast::SubroutineSymbol* body :
-       StaticBodiesOf(defined_methods, constructor_sym)) {
-    for (QualifiedStatic& local : QualifiedStaticsOf(*body)) {
-      auto var_type = InternType(
-          local.var->getType(), frontend::PointSpanOf(local.var->location));
-      if (!var_type) return std::unexpected(std::move(var_type.error()));
-      declared_statics.Add(
-          hir::DeclaredStatic{
-              .name = std::move(local.name),
-              .type = *var_type,
-              .random = support::RandomQualifier::kNone});
-    }
-  }
-  // Take an identity for every method before any body lowers, so a body may
-  // name a peer whatever order the source declared them in (LRM 13.7) and so a
-  // method whose definition sits outside the class body is still nameable from
-  // inside it (LRM 8.24).
-  base::Registry<hir::SubroutineDecl, hir::MethodId> methods;
-  for (std::size_t i = 0; i < defined_methods.size() + pure_prototypes.size() +
-                                  defaulted_formals.size();
-       ++i) {
-    methods.Declare();
-  }
-  // A constraint block is a member of the class as a method is (LRM 18.5),
-  // overridden by a block of its name in a class extending this one (LRM
-  // 18.5.2), so it takes a method's identity, after every method, and is
-  // published as one.
-  const auto& constraint_blocks = members.constraint_blocks;
-  for (std::size_t i = 0; i < constraint_blocks.size(); ++i) {
-    methods.Declare();
+  auto storage = DeclareStorage(cls, span);
+  if (!storage) return std::unexpected(std::move(storage.error()));
+  auto constructor = DeclareConstructor(cls, span);
+  if (!constructor) return std::unexpected(std::move(constructor.error()));
+  auto conforming = DeclareConformance(cls, span);
+  if (!conforming) return std::unexpected(std::move(conforming.error()));
+  auto declared_methods = DeclareMethods(cls, span);
+  if (!declared_methods) {
+    return std::unexpected(std::move(declared_methods.error()));
   }
 
   // What this class declares, as every unit reads it, each method at the
@@ -1336,258 +1596,15 @@ auto UnitLowerer::InternOwnClass(
       .base = base,
       .is_interface_class = cls.isInterface,
       .implements = std::move(implements),
-      .properties = std::move(declared_properties),
-      .static_properties = std::move(declared_statics),
-      .constructor = std::nullopt,
-      .methods = {},
+      .properties = std::move(storage->properties),
+      .static_properties = std::move(storage->statics),
+      .constructor = *std::move(constructor),
+      .methods = *std::move(declared_methods),
       .of_instances = OfInstances(cls),
       .instance_scope = DeclaredInAnInstance(cls)
                             ? std::optional{ClassPathOf(replicating)}
                             : std::nullopt,
-      .conforming = {}};
-  // A class with no constructor among its members has the implicit `new`,
-  // which takes nothing (LRM 8.7); the one a class extending `B(default)` has
-  // is among them (LRM 8.17).
-  if (!cls.isInterface) {
-    hir::DeclaredConstructor entered{
-        .interface =
-            hir::CalleeInterface{
-                .kind = hir::SubroutineKind::kFunction,
-                .params = {},
-                .track_caller = DeclaredInLibraryText(cls)},
-        .defaults = {}};
-    if (constructor_sym != nullptr) {
-      auto declared = MakeCalleeInterface(*constructor_sym, span);
-      if (!declared) return std::unexpected(std::move(declared.error()));
-      auto defaults = ConstructorDefaultsOf(cls, span);
-      if (!defaults) return std::unexpected(std::move(defaults.error()));
-      entered = hir::DeclaredConstructor{
-          .interface = *std::move(declared), .defaults = *std::move(defaults)};
-    }
-    declaration.constructor = std::move(entered);
-  }
-  // Which behavior of the lineage answers each behavior of every interface
-  // class a value of the class is also a value of, as the front end resolves
-  // the behavior's name in the class (LRM 8.26.2), found here once and
-  // published; each is named as an override names what it overrides. A
-  // behavior an interface class restates from one it extends is stated where
-  // it was introduced.
-  const auto named = [&](const slang::ast::Symbol& introducing)
-      -> diag::Result<hir::ClassMethodTarget> {
-    const slang::ast::ClassType& owner = OwningClassOf(introducing);
-    auto introducer = ResolveClass(owner, span);
-    if (!introducer) return std::unexpected(std::move(introducer.error()));
-    return hir::ClassMethodTarget{
-        .owner = *introducer, .method = MethodPositionIn(owner, introducing)};
-  };
-  // The front end lists, of each class, what it names and what those extend;
-  // what the classes it extends implement is theirs, so the lineage is walked
-  // from its root, each interface class taken once.
-  std::vector<const slang::ast::ClassType*> interfaces;
-  if (!cls.isInterface) {
-    std::vector<const slang::ast::ClassType*> lineage;
-    for (const slang::ast::ClassType* at = &cls; at != nullptr;) {
-      lineage.push_back(at);
-      const slang::ast::Type* base = at->getBaseClass();
-      at = base == nullptr
-               ? nullptr
-               : &base->getCanonicalType().as<slang::ast::ClassType>();
-    }
-    for (const slang::ast::ClassType* of : std::views::reverse(lineage)) {
-      for (const slang::ast::Type* iface_type :
-           of->getImplementedInterfaces()) {
-        const auto* iface =
-            &iface_type->getCanonicalType().as<slang::ast::ClassType>();
-        if (!std::ranges::contains(interfaces, iface)) {
-          interfaces.push_back(iface);
-        }
-      }
-    }
-  }
-  for (const slang::ast::ClassType* iface : interfaces) {
-    for (const auto& proto :
-         MembersOfType<slang::ast::MethodPrototypeSymbol>(*iface)) {
-      const slang::ast::SubroutineSymbol* behavior = proto.getSubroutine();
-      if (behavior == nullptr ||
-          IntroducingMethod(*iface, *behavior) != nullptr) {
-        continue;
-      }
-      auto stated = named(*behavior);
-      if (!stated) return std::unexpected(std::move(stated.error()));
-      std::optional<hir::ClassMethodTarget> answered_by;
-      if (const slang::ast::SubroutineSymbol* answer =
-              ImplementationOf(cls, behavior->name)) {
-        auto answering = named(IntroducingOf(*answer));
-        if (!answering) {
-          return std::unexpected(std::move(answering.error()));
-        }
-        answered_by = *std::move(answering);
-      }
-      declaration.conforming.push_back(
-          hir::ConformingBehavior{
-              .interface_behavior = *std::move(stated),
-              .answered_by = std::move(answered_by)});
-    }
-  }
-  // Which class introduced the behavior an overriding member overrides is
-  // found here, once, along this class's own lineage as the front end resolved
-  // it, and published; a unit reading the member reads the answer.
-  const auto overriding =
-      [&](const slang::ast::Symbol& introducing,
-          bool is_pure) -> diag::Result<hir::MethodDispatch> {
-    auto overridden = named(introducing);
-    if (!overridden) return std::unexpected(std::move(overridden.error()));
-    return hir::OverridesVirtual{
-        .is_pure = is_pure, .overridden = *std::move(overridden)};
-  };
-  const auto dispatch_of =
-      [&](const slang::ast::SubroutineSymbol& method,
-          bool is_pure) -> diag::Result<hir::MethodDispatch> {
-    if (method.flags.has(slang::ast::MethodFlags::Static)) {
-      return hir::TypeAssociated{};
-    }
-    // A method overriding another is virtual whether or not it repeats the
-    // keyword (LRM 8.20), so the override is asked first.
-    if (const slang::ast::SubroutineSymbol* introducing =
-            IntroducingMethod(cls, method)) {
-      return overriding(*introducing, is_pure);
-    }
-    if (method.isVirtual()) {
-      return hir::IntroducesVirtual{.is_pure = is_pure};
-    }
-    return hir::NotVirtual{};
-  };
-  // What `randomize()` calls in place of the hook a method the class declares
-  // is named for, on an object of the class (LRM 18.6.2).
-  const auto hook_replaced = [](const slang::ast::SubroutineSymbol& method)
-      -> std::optional<hir::RandomizationHook> {
-    if (!method.flags.has(slang::ast::MethodFlags::PrePostRandomize)) {
-      return std::nullopt;
-    }
-    return LowerRandomizationHookName(method.name);
-  };
-  // Each method is placed where the class's one ordering of its methods puts
-  // it, which is the position every unit counts for it.
-  std::vector<std::optional<hir::DeclaredMethod>> placed(members.size());
-  const auto place = [&](hir::MethodId position, hir::DeclaredMethod method) {
-    placed.at(position.value) = std::move(method);
-  };
-  const auto publish_method = [&](const slang::ast::SubroutineSymbol& method,
-                                  bool is_pure) -> diag::Result<void> {
-    auto interface = MakeCalleeInterface(method, span);
-    if (!interface) return std::unexpected(std::move(interface.error()));
-    auto result_type = InternType(method.getReturnType(), span);
-    if (!result_type) return std::unexpected(std::move(result_type.error()));
-    auto dispatch = dispatch_of(method, is_pure);
-    if (!dispatch) return std::unexpected(std::move(dispatch.error()));
-    place(
-        members.PositionOf(method),
-        hir::DeclaredMethod{
-            .prototype =
-                hir::SubroutinePrototype{
-                    .name = std::string{method.name},
-                    .interface = *std::move(interface),
-                    .result_type = *result_type},
-            .defaults = members.DefaultsOf(method),
-            .dispatch = *dispatch,
-            .replaces = is_pure ? std::nullopt : hook_replaced(method),
-            .makes = std::nullopt});
-    return {};
-  };
-  for (const auto* method : defined_methods) {
-    if (auto added = publish_method(*method, false); !added) {
-      return std::unexpected(std::move(added.error()));
-    }
-  }
-  for (const auto* proto : pure_prototypes) {
-    if (auto added = publish_method(*proto->getSubroutine(), true); !added) {
-      return std::unexpected(std::move(added.error()));
-    }
-  }
-  // A default runs where the method it belongs to does, with no say for the
-  // object in which default a call takes (LRM 8.20): on the object for a
-  // method's, the object being built for a constructor's (LRM 8.7), and on no
-  // object for a static method and for an interface class's, a constant that
-  // is the same for every class implementing it (LRM 8.26.8).
-  const auto evaluator_dispatch =
-      [&](const slang::ast::SubroutineSymbol& method) -> hir::MethodDispatch {
-    if (method.flags.has(slang::ast::MethodFlags::Static) || cls.isInterface) {
-      return hir::TypeAssociated{};
-    }
-    return hir::NotVirtual{};
-  };
-  for (const auto& [method, formal] : defaulted_formals) {
-    auto result_type = InternDefaultType(*formal, span);
-    if (!result_type) return std::unexpected(std::move(result_type.error()));
-    auto interface =
-        MakeEvaluatorInterface(EvaluatorParametersOf(*method, *formal), span);
-    if (!interface) return std::unexpected(std::move(interface.error()));
-    // An evaluator is handed the formals before its own, which the call has
-    // already bound.
-    std::vector<std::optional<hir::MethodId>> evaluator_defaults(
-        interface->params.size());
-    place(
-        members.PositionOf(*formal),
-        hir::DeclaredMethod{
-            .prototype =
-                hir::SubroutinePrototype{
-                    .name = ArgumentDefaultName(method->name, formal->name),
-                    .interface = *std::move(interface),
-                    .result_type = *result_type,
-                    .result_direction = ParamDirectionOf(*formal)},
-            .defaults = std::move(evaluator_defaults),
-            .dispatch = evaluator_dispatch(*method),
-            .replaces = std::nullopt,
-            .makes = std::nullopt});
-  }
-  auto void_type = InternType(cls.getCompilation().getVoidType(), span);
-  if (!void_type) return std::unexpected(std::move(void_type.error()));
-  for (const auto* block : constraint_blocks) {
-    const bool is_pure =
-        block->flags.has(slang::ast::ConstraintBlockFlags::Pure);
-    const bool is_static =
-        block->flags.has(slang::ast::ConstraintBlockFlags::Static);
-    hir::MethodDispatch dispatch = hir::IntroducesVirtual{.is_pure = is_pure};
-    if (OverriddenConstraintBlock(cls, block->name) != nullptr) {
-      auto overrides = overriding(IntroducingConstraintBlock(*block), is_pure);
-      if (!overrides) return std::unexpected(std::move(overrides.error()));
-      dispatch = *overrides;
-    }
-    place(
-        members.PositionOf(*block),
-        hir::DeclaredMethod{
-            .prototype =
-                hir::SubroutinePrototype{
-                    .name = std::string{block->name},
-                    .interface =
-                        hir::CalleeInterface{
-                            .kind = is_static
-                                        ? hir::SubroutineKind::
-                                              kStaticConstraintBlock
-                                        : hir::SubroutineKind::kConstraintBlock,
-                            .params = {}},
-                    .result_type = *void_type},
-            .defaults = {},
-            .dispatch = dispatch,
-            .replaces = std::nullopt,
-            .makes = std::nullopt});
-  }
-  // Each covergroup the class embeds is made by a method of the class that a
-  // class extending it overrides where its covergroup extends this one (LRM
-  // 19.4.1), after the methods the source declares.
-  for (const slang::ast::CovergroupType* covergroup : members.covergroups) {
-    auto factory = PublishedFactoryOf(*covergroup, span);
-    if (!factory) return std::unexpected(std::move(factory.error()));
-    place(members.PositionOf(*covergroup), *std::move(factory));
-  }
-  for (std::optional<hir::DeclaredMethod>& method : placed) {
-    if (!method.has_value()) {
-      throw InternalError(
-          "UnitLowerer::InternOwnClass: a position the class's methods count "
-          "out was given no method -- please report this as a bug");
-    }
-    declaration.methods.Add(*std::move(method));
-  }
+      .conforming = *std::move(conforming)};
   // A copy at a path already declared declares the same class, which its first
   // copy has already stated.
   if (!unit_.classes.HasDeclaration(id)) {
@@ -1600,6 +1617,19 @@ auto UnitLowerer::InternOwnClass(
             support::DisplayOf(unit_.classes.PathOf(id)), unit_.name));
   }
 
+  // Take an identity for every method the source declares before any body
+  // lowers, so a body may name a peer whatever order the source declared them
+  // in (LRM 13.7) and so a method whose definition sits outside the class body
+  // is still nameable from inside it (LRM 8.24).
+  const ClassMethods& members = MethodsOf(cls);
+  base::Registry<hir::SubroutineDecl, hir::MethodId> methods;
+  for (std::size_t i = 0;
+       i < members.defined.size() + members.pure_prototypes.size() +
+               members.defaulted_formals.size() +
+               members.constraint_blocks.size();
+       ++i) {
+    methods.Declare();
+  }
   pending_class_bodies_[&replicating].push_back(
       UnitLowerer::PendingClassBody{
           .cls = &cls,

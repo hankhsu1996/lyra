@@ -101,6 +101,7 @@
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/sampled_history.hpp"
+#include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 #include "lyra/lowering/hir_to_mir/scope_table.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
@@ -1958,16 +1959,6 @@ auto InstallUnconnectedInputPart(
   return {};
 }
 
-// The bodies a scope's construction is written into, which bringing up its
-// clocking blocks writes each of: the constructor's own, its Resolve and
-// Initialize steps, and the activation of its executions.
-struct ClockingBodyFrames {
-  WalkFrame ctor;
-  WalkFrame resolve;
-  WalkFrame init;
-  WalkFrame activate;
-};
-
 // Brings up every clocking block the scope declares (LRM 14), one copy per
 // instance like an always procedure (LRM 14.7): its own storage -- what notes
 // each occurrence of its clocking event, the copy each input skewed by a delay
@@ -1980,7 +1971,7 @@ struct ClockingBodyFrames {
 // published class introduced (LRM 14.16). A block holding what is not yet
 // supported is reported, and the others are still brought up.
 void InstallClockingBlocks(
-    StructuralScopeLowerer& lowerer, const ClockingBodyFrames& frames) {
+    StructuralScopeLowerer& lowerer, const ScopeBodyFrames& frames) {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const hir::StructuralScope& hir_scope = lowerer.HirScope();
@@ -3838,6 +3829,81 @@ auto IsOwnedChildOrReferenceSlot(const mir::Type& type) -> bool {
          type.Is<mir::ObjectType>();
 }
 
+// One of the bodies the run drives a scope through, a callable like any other:
+// `self` is its receiver, its first binding, and every nested block's read of
+// it resolves through that one binding. What the body does is written through
+// `frame`, which refers to the rest, so a body stays where it is made.
+struct ScopeBody {
+  ScopeBody(
+      const mir::CompilationUnit& unit, const WalkFrame& scope_frame,
+      mir::TypeId self_type, source::SpanId declared_at)
+      : code(mir::CallableCode::Defined(declared_at)),
+        bindings(unit, code),
+        self(bindings.Declare(ReceiverOrigin{}, self_type)),
+        frame(scope_frame.WithBlock(&code.Body()).WithBindings(&bindings)) {
+  }
+
+  ScopeBody(const ScopeBody&) = delete;
+  auto operator=(const ScopeBody&) -> ScopeBody& = delete;
+  ScopeBody(ScopeBody&&) = delete;
+  auto operator=(ScopeBody&&) -> ScopeBody& = delete;
+  ~ScopeBody() = default;
+
+  mir::CallableCode code;
+  CallableBindings bindings;
+  mir::LocalId self;
+  WalkFrame frame;
+};
+
+// The scopes around one whose classes the unit published as `published`,
+// outermost first, each climbed to through the one after it. A scope is known
+// here by its published class and the link that class keeps to the scope around
+// it, whichever body built it.
+auto ScopesAround(
+    UnitLowerer& unit_lowerer, std::span<const mir::ClassId> published)
+    -> std::vector<ScopeChainNode> {
+  std::vector<ScopeChainNode> around(published.size());
+  const ScopeChainNode* outer = nullptr;
+  for (std::size_t at = 0; at < published.size(); ++at) {
+    const mir::ClassId id = published[at];
+    const auto settled = unit_lowerer.PublishedScopes().find(id);
+    if (settled == unit_lowerer.PublishedScopes().end()) {
+      throw InternalError(
+          "ScopesAround: every class the unit published of a scope is laid out "
+          "before any body lowers -- please report this as a bug");
+    }
+    const std::optional<mir::FieldId>& link =
+        settled->second.layout.published.enclosing;
+    around[at] = ScopeChainNode{
+        .outer =
+            {.cls = nullptr,
+             .id = id,
+             .enclosing = link.transform([&](mir::FieldId slot) {
+               return mir::ClassFieldTarget{.owner = id, .slot = slot};
+             }),
+             .published = BorrowedPointerTo(unit_lowerer.Unit(), id)},
+        .parent = outer};
+    outer = &around[at];
+  }
+  return around;
+}
+
+// Runs the step `entry` of the bring-up of the namespace unit `unit_name`,
+// where `frame` writes.
+void CallNamespaceUnit(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    const std::string& unit_name, mir::BringUpEntry entry) {
+  mir::Builder block = frame.Builder();
+  const mir::ExprId call = block.Add(
+      mir::MakeCallExpr(
+          mir::Direct{
+              .target =
+                  mir::ExternalBringUpTarget{
+                      .unit_name = unit_name, .entry = entry}},
+          {}, unit.builtins.void_type));
+  block.AppendStmt(mir::ExprStmt{.expr = call});
+}
+
 }  // namespace
 
 void StructuralScopeLowerer::Refuse(diag::Diagnostic refused) {
@@ -3845,105 +3911,52 @@ void StructuralScopeLowerer::Refuse(diag::Diagnostic refused) {
   owner_->Report(std::move(refused));
 }
 
-void StructuralScopeLowerer::PopulateBodies() {
+void StructuralScopeLowerer::InstallDataObject(
+    const WalkFrame& ctor_frame, hir::StructuralDataObjectId id) const {
   UnitLowerer& unit_lowerer = *owner_;
-  const hir::StructuralScope& hir_scope = *hir_scope_;
-  const diag::FailureContext at_scope(hir_scope.span);
+  mir::Builder ctor_block = ctor_frame.Builder();
+  const mir::ClassFieldTarget field = TranslateStructuralDataObject(id);
+  const mir::ExprId object = BuildObjectDeref(
+      unit_lowerer.Unit(), ctor_block,
+      ctor_block.Add(MakeSelfRefExpr(ctor_frame)));
+  const mir::ExprId target = ctor_block.Add(
+      mir::MakeFieldAccessExpr(
+          object, field, FieldTypeOf(unit_lowerer, field)));
+  ctor_block.AppendStmt(
+      mir::ExprStmt{
+          .expr = ctor_block.Add(
+              mir::MakeCapabilityInstallCallExpr(
+                  target,
+                  BuildDeclaredInitialValue(
+                      unit_lowerer, ctor_frame,
+                      hir_scope_->structural_data_objects.Get(id).type),
+                  support::BuiltinFn::kInitialize,
+                  unit_lowerer.Unit().builtins.void_type))});
+}
 
-  const ClassShape& shape = unit_lowerer.GetClassShape(class_id_);
-  mir::Class mir_class = shape.OpenClass();
+void StructuralScopeLowerer::StoreInto(
+    const WalkFrame& frame, hir::StructuralDataObjectId id,
+    mir::Expr value) const {
+  UnitLowerer& unit_lowerer = *owner_;
+  mir::Builder block = frame.Builder();
+  const mir::ClassFieldTarget field = TranslateStructuralDataObject(id);
+  const mir::ExprId object = BuildObjectDeref(
+      unit_lowerer.Unit(), block, block.Add(MakeSelfRefExpr(frame)));
+  const mir::ExprId target = block.Add(
+      mir::MakeFieldAccessExpr(
+          object, field, FieldTypeOf(unit_lowerer, field)));
+  block.AppendStmt(
+      mir::ExprStmt{
+          .expr = block.Add(BuildStoreExpr(
+              unit_lowerer.Unit(), block,
+              AccessPath{.owner = target, .descent = {}},
+              block.Add(std::move(value))))});
+}
 
-  const mir::TypeId void_type = unit_lowerer.Unit().builtins.void_type;
-  const mir::TypeId self_ptr_type = mir_class.self_pointer_type;
-  // The scopes around this one are climbed to through what each published,
-  // whichever body built it, so each is known here by its published class and
-  // the link that class keeps to the scope around it.
-  std::vector<ScopeChainNode> around(published_around_.size());
-  const ScopeChainNode* outer = nullptr;
-  for (std::size_t at = 0; at < published_around_.size(); ++at) {
-    const mir::ClassId published = published_around_[at];
-    const auto settled = unit_lowerer.PublishedScopes().find(published);
-    if (settled == unit_lowerer.PublishedScopes().end()) {
-      throw InternalError(
-          "StructuralScopeLowerer::PopulateBodies: every class the unit "
-          "published of a scope is laid out before any body lowers");
-    }
-    const std::optional<mir::FieldId>& link =
-        settled->second.layout.published.enclosing;
-    around[at] = ScopeChainNode{
-        .outer =
-            {.cls = nullptr,
-             .id = published,
-             .enclosing = link.transform([&](mir::FieldId slot) {
-               return mir::ClassFieldTarget{.owner = published, .slot = slot};
-             }),
-             .published = BorrowedPointerTo(unit_lowerer.Unit(), published)},
-        .parent = outer};
-    outer = &around[at];
-  }
-  const auto seed_self = [&](CallableBindings& bindings) -> mir::LocalId {
-    return bindings.Declare(ReceiverOrigin{}, self_ptr_type);
-  };
-
-  // Each lifecycle phase is a callable like any other: `self` is the receiver
-  // binding seeded into its `locals`, and every nested block's `self` read
-  // resolves through that one binding.
-  mir::CallableCode ctor_code = mir::CallableCode::Defined(hir_scope.span);
-  CallableBindings ctor_bindings(unit_lowerer.Unit(), ctor_code);
-  const mir::LocalId self_id = seed_self(ctor_bindings);
-  // Each prefix param the base contract demands lands as an ordinary local
-  // after `self`, so a base call reads it as a plain LocalRef and the ctor
-  // signature exposes it as a regular parameter.
-  std::vector<mir::LocalId> ctor_prefix_local_ids;
-  ctor_prefix_local_ids.reserve(shape.ctor_prefix_params.size());
-  for (const mir::ParamId param : shape.ctor_prefix_params.Ids()) {
-    const auto& p = shape.ctor_prefix_params.Get(param);
-    ctor_prefix_local_ids.push_back(ctor_bindings.DeclareAnonymous(p.type));
-  }
-  // Every body of the scope is the instance its outward references count from,
-  // and states to it what it reads sampled values of.
-  SampledPlaces sampled_places;
-  const WalkFrame scope_frame =
-      WalkFrame{}
-          .WithinScopes(
-              {.cls = &mir_class,
-               .id = class_id_,
-               .enclosing = enclosing_,
-               .published =
-                   BorrowedPointerTo(unit_lowerer.Unit(), published_class_id_)},
-              outer)
-          .WithStructuralBase(ScopeIsSelf{})
-          .WithScopeName(unit_lowerer.Hir().fixed_name)
-          .WithSampledPlaces(sampled_places);
-  mir::Builder ctor_block(ctor_code.Body(), scope_frame.span);
-  const WalkFrame ctor_frame =
-      scope_frame.WithBlock(&ctor_block.Body()).WithBindings(&ctor_bindings);
-  ConstructBaseFirst(
-      unit_lowerer, mir_class.base.value(), ctor_code, self_id,
-      ctor_prefix_local_ids);
-  // The construction table follows the prefix, and what construction supplies
-  // follows that. Both stay out of the base call: the base contract demands
-  // the prefix and nothing this scope alone is handed. The table is what the
-  // constructor reads how each of its instantiations is made from.
-  const mir::LocalId construction_table = ctor_bindings.Declare(
-      ConstructionTableOrigin{},
-      mir::ConstructionTablePointer(unit_lowerer.Unit().types));
-  struct SuppliedLocal {
-    ConstructionValue value;
-    mir::LocalId local;
-  };
-  std::vector<SuppliedLocal> supplied;
-  supplied.reserve(construction_values_.size());
-  // What the construction handed for each declaration it fills.
-  std::map<hir::StructuralDataObjectId, SuppliedLocal> handed_for;
-  for (const ConstructionValue& value : construction_values_) {
-    const SuppliedLocal local{
-        .value = value, .local = ctor_bindings.DeclareAnonymous(value.type)};
-    supplied.push_back(local);
-    handed_for.emplace(value.declared, local);
-  }
-  // What elaboration settled for this object is in its members before anything
-  // the construction does can read it, where its supplied text lies included.
+void StructuralScopeLowerer::FillElaboratedSlots(
+    const WalkFrame& ctor_frame) const {
+  UnitLowerer& unit_lowerer = *owner_;
+  mir::Builder ctor_block = ctor_frame.Builder();
   if (const std::optional<mir::SuppliedPositions>& supplied =
           unit_lowerer.Unit().supplied_positions;
       supplied.has_value() && supplied->member.owner == class_id_) {
@@ -3976,72 +3989,23 @@ void StructuralScopeLowerer::PopulateBodies() {
                 unit_lowerer.Unit(), ctor_block, constant.value),
             unit_lowerer.Unit().builtins.int_type));
   }
+}
 
-  mir::CallableCode initialize_code =
-      mir::CallableCode::Defined(hir_scope.span);
-  CallableBindings init_bindings(unit_lowerer.Unit(), initialize_code);
-  const mir::LocalId init_self_id = seed_self(init_bindings);
-  // Initialize runs what the source assigned and nothing else (LRM 10.5). An
-  // initializer may reach a cell of any instance, so what else a cell needs is
-  // the constructor's and Resolve's, which run for the whole tree first.
-  mir::Builder initialize_block_builder(
-      initialize_code.Body(), scope_frame.span);
-  const WalkFrame init_frame =
-      scope_frame.WithBlock(&initialize_block_builder.Body())
-          .WithBindings(&init_bindings);
-
-  mir::CallableCode resolve_code = mir::CallableCode::Defined(hir_scope.span);
-  CallableBindings resolve_bindings(unit_lowerer.Unit(), resolve_code);
-  const mir::LocalId resolve_self_id = seed_self(resolve_bindings);
-  mir::Builder resolve_block(resolve_code.Body(), scope_frame.span);
-  const WalkFrame resolve_frame = scope_frame.WithBlock(&resolve_block.Body())
-                                      .WithBindings(&resolve_bindings);
-
-  mir::CallableCode activate_code = mir::CallableCode::Defined(hir_scope.span);
-  CallableBindings activate_bindings(unit_lowerer.Unit(), activate_code);
-  const mir::LocalId activate_self_id = seed_self(activate_bindings);
-  mir::Builder activate_block(activate_code.Body(), scope_frame.span);
-  const WalkFrame activate_frame = scope_frame.WithBlock(&activate_block.Body())
-                                       .WithBindings(&activate_bindings);
-
+void StructuralScopeLowerer::InstallOwnValues(
+    const WalkFrame& ctor_frame) const {
+  UnitLowerer& unit_lowerer = *owner_;
+  const hir::StructuralScope& hir_scope = *hir_scope_;
+  mir::Builder ctor_block = ctor_frame.Builder();
   const auto self_object = [&] -> mir::ExprId {
     return BuildObjectDeref(
         unit_lowerer.Unit(), ctor_block,
         ctor_block.Add(MakeSelfRefExpr(ctor_frame)));
   };
-  const auto init_self_object = [&] -> mir::ExprId {
-    return BuildObjectDeref(
-        unit_lowerer.Unit(), initialize_block_builder,
-        initialize_block_builder.Add(MakeSelfRefExpr(init_frame)));
-  };
-
-  // A cell takes its declared representation and default as the object is
-  // built. What elaboration settles is read that early -- a block's own
-  // declarations and connections are written in terms of the index it stands
-  // at, and the loop advances that index as it builds (LRM 27.4) -- and
-  // whatever names a variable from elsewhere is bound before any value is
-  // assigned.
-  const auto install_in_constructor = [&](hir::StructuralDataObjectId id) {
-    const auto& d = hir_scope.structural_data_objects.Get(id);
-    const mir::ClassFieldTarget field = TranslateStructuralDataObject(id);
-    const mir::ExprId object = self_object();
-    const mir::TypeId field_type = FieldTypeOf(unit_lowerer, field);
-    const mir::ExprId target =
-        ctor_block.Add(mir::MakeFieldAccessExpr(object, field, field_type));
-    ctor_block.AppendStmt(
-        mir::ExprStmt{
-            .expr = ctor_block.Add(
-                mir::MakeCapabilityInstallCallExpr(
-                    target,
-                    BuildDeclaredInitialValue(unit_lowerer, ctor_frame, d.type),
-                    support::BuiltinFn::kInitialize,
-                    unit_lowerer.Unit().builtins.void_type))});
-  };
   for (const hir::StructuralDataObjectId id :
        hir_scope.structural_data_objects.Ids()) {
     if (std::holds_alternative<hir::StructuralGenvarDecl>(
             hir_scope.structural_data_objects.Get(id).kind)) {
-      install_in_constructor(id);
+      InstallDataObject(ctor_frame, id);
     }
   }
   // A variable a continuous assignment drives holds its type's value from the
@@ -4081,22 +4045,18 @@ void StructuralScopeLowerer::PopulateBodies() {
                          AccessPath{.owner = own_cell(), .descent = {}})},
                     unit.builtins.void_type))});
   }
-  // Stores `value` into the cell `id` declares, as a statement of `block`.
-  const auto store_into = [&](mir::Builder block, const WalkFrame& at,
-                              hir::StructuralDataObjectId id, mir::Expr value) {
-    const mir::ClassFieldTarget field = TranslateStructuralDataObject(id);
-    const mir::ExprId object = BuildObjectDeref(
-        unit_lowerer.Unit(), block, block.Add(MakeSelfRefExpr(at)));
-    const mir::TypeId field_type = FieldTypeOf(unit_lowerer, field);
-    const mir::ExprId target =
-        block.Add(mir::MakeFieldAccessExpr(object, field, field_type));
-    block.AppendStmt(
-        mir::ExprStmt{
-            .expr = block.Add(BuildStoreExpr(
-                unit_lowerer.Unit(), block,
-                AccessPath{.owner = target, .descent = {}},
-                block.Add(std::move(value))))});
-  };
+}
+
+void StructuralScopeLowerer::SettleConstants(
+    const WalkFrame& ctor_frame, std::span<const SuppliedLocal> supplied) {
+  UnitLowerer& unit_lowerer = *owner_;
+  const hir::StructuralScope& hir_scope = *hir_scope_;
+  mir::Builder ctor_block = ctor_frame.Builder();
+  // What the construction handed for each declaration it fills.
+  std::map<hir::StructuralDataObjectId, SuppliedLocal> handed_for;
+  for (const SuppliedLocal& handed : supplied) {
+    handed_for.emplace(handed.value.declared, handed);
+  }
 
   // A loop's index is always handed, so its block holds it from the start.
   for (const SuppliedLocal& handed : supplied) {
@@ -4105,9 +4065,9 @@ void StructuralScopeLowerer::PopulateBodies() {
                 .kind)) {
       continue;
     }
-    install_in_constructor(handed.value.declared);
-    store_into(
-        ctor_block, ctor_frame, handed.value.declared,
+    InstallDataObject(ctor_frame, handed.value.declared);
+    StoreInto(
+        ctor_frame, handed.value.declared,
         mir::MakeCopyExpr(
             ctor_block.Add(
                 mir::MakeLocalRefExpr(handed.local, handed.value.type)),
@@ -4127,7 +4087,7 @@ void StructuralScopeLowerer::PopulateBodies() {
     const auto& settled_decl = hir_scope.structural_data_objects.Get(id);
     if (const auto* settled =
             std::get_if<hir::StructuralLocalparamDecl>(&settled_decl.kind)) {
-      install_in_constructor(id);
+      InstallDataObject(ctor_frame, id);
       auto value = Expressions().LowerExpr(
           hir_scope.code.exprs.Get(settled->initializer),
           LexicalScopeFrame(ctor_frame, scopes_, settled_decl)
@@ -4136,13 +4096,13 @@ void StructuralScopeLowerer::PopulateBodies() {
         Refuse(std::move(value.error()));
         continue;
       }
-      store_into(ctor_block, ctor_frame, id, *std::move(value));
+      StoreInto(ctor_frame, id, *std::move(value));
       continue;
     }
     const auto* parameter =
         std::get_if<hir::StructuralParameterDecl>(&settled_decl.kind);
     if (parameter == nullptr) continue;
-    install_in_constructor(id);
+    InstallDataObject(ctor_frame, id);
     const SuppliedLocal& handed = handed_for.at(id);
     // The component `which` of what the parameter was handed, read where the
     // constructor holds it.
@@ -4159,7 +4119,7 @@ void StructuralScopeLowerer::PopulateBodies() {
         unit_lowerer.TranslateType(settled_decl.type);
     mir::Expr assigned = read_handed(kValue, value_type);
     if (!parameter->default_value.has_value()) {
-      store_into(ctor_block, ctor_frame, id, std::move(assigned));
+      StoreInto(ctor_frame, id, std::move(assigned));
       continue;
     }
     auto defaulted = ConditionallyEvaluated(
@@ -4174,8 +4134,8 @@ void StructuralScopeLowerer::PopulateBodies() {
       Refuse(std::move(defaulted.error()));
       continue;
     }
-    store_into(
-        ctor_block, ctor_frame, id,
+    StoreInto(
+        ctor_frame, id,
         mir::Expr{
             .data =
                 mir::ConditionalExpr{
@@ -4187,11 +4147,15 @@ void StructuralScopeLowerer::PopulateBodies() {
                     .else_value = *defaulted},
             .type = value_type});
   }
+}
 
-  // A number of a part the scope's code names that differs between its
-  // objects is derived from what construction supplied and the constants the
-  // scope settles from it, the indices of a static prefix being constants
-  // (LRM 11.5.3), so it is computed once those are in their cells.
+// Each number is derived from what construction supplied and the constants the
+// scope settles from it, the indices of a static prefix being constants (LRM
+// 11.5.3), so it is computed once those are in their cells.
+void StructuralScopeLowerer::DerivePositions(const WalkFrame& ctor_frame) {
+  UnitLowerer& unit_lowerer = *owner_;
+  const hir::StructuralScope& hir_scope = *hir_scope_;
+  mir::Builder ctor_block = ctor_frame.Builder();
   std::vector<mir::ExprId> indices;
   indices.reserve(hir_scope.per_object_indices.size());
   for (const hir::ExprId read : hir_scope.per_object_indices) {
@@ -4216,7 +4180,12 @@ void StructuralScopeLowerer::PopulateBodies() {
           positions.Get(derived));
     }
   }
+}
 
+void StructuralScopeLowerer::BringUpDataObjects(const ScopeBodyFrames& frames) {
+  UnitLowerer& unit_lowerer = *owner_;
+  const hir::StructuralScope& hir_scope = *hir_scope_;
+  mir::Builder ctor_block = frames.ctor.Builder();
   for (const hir::StructuralDataObjectId hir_id :
        hir_scope.structural_data_objects.Ids()) {
     const auto& d = hir_scope.structural_data_objects.Get(hir_id);
@@ -4242,23 +4211,16 @@ void StructuralScopeLowerer::PopulateBodies() {
       // initializer of the design -- this one, or another instance's that
       // reaches it first (LRM 10.5) -- is held to that representation. The
       // initializer is then stored, and may read the variable it initializes.
-      install_in_constructor(hir_id);
+      InstallDataObject(frames.ctor, hir_id);
       if (var->initializer.has_value()) {
         auto value_or = Expressions().LowerExpr(
             hir_scope.code.exprs.Get(*var->initializer),
-            LexicalScopeFrame(init_frame, scopes_, d));
+            LexicalScopeFrame(frames.init, scopes_, d));
         if (!value_or) {
           Refuse(std::move(value_or.error()));
           continue;
         }
-        const mir::ExprId init_target = initialize_block_builder.Add(
-            mir::MakeFieldAccessExpr(init_self_object(), cell, mir_field_type));
-        initialize_block_builder.AppendStmt(
-            mir::ExprStmt{
-                .expr = initialize_block_builder.Add(BuildStoreExpr(
-                    unit_lowerer.Unit(), initialize_block_builder,
-                    AccessPath{.owner = init_target, .descent = {}},
-                    initialize_block_builder.Add(*std::move(value_or))))});
+        StoreInto(frames.init, hir_id, *std::move(value_or));
       }
     }
 
@@ -4271,8 +4233,11 @@ void StructuralScopeLowerer::PopulateBodies() {
     // that early sees what the net type contributes, never an uninitialized
     // cell. Drivers, attached at Resolve, update it from there.
     if (net != nullptr) {
+      const mir::ExprId object = BuildObjectDeref(
+          unit_lowerer.Unit(), ctor_block,
+          ctor_block.Add(MakeSelfRefExpr(frames.ctor)));
       const mir::ExprId net_target = ctor_block.Add(
-          mir::MakeFieldAccessExpr(self_object(), cell, mir_field_type));
+          mir::MakeFieldAccessExpr(object, cell, mir_field_type));
       // A net resolving positions is installed with what its net type states,
       // and one its one driver gives whole with the value it shows where
       // nothing drives it, its type's default (LRM 6.6.7).
@@ -4292,65 +4257,58 @@ void StructuralScopeLowerer::PopulateBodies() {
               .data = mir::ExprStmt{
                   .expr = ctor_block.Add(BuildNetInstall(
                       unit_lowerer.Unit(), ctor_block, *net, net_target, data,
-                      void_type))}});
+                      unit_lowerer.Unit().builtins.void_type))}});
     }
   }
+}
 
-  // The design root brings up what every namespace unit owns (LRM 26.2 / 8.9 /
-  // 10.5). Such a unit owns no runtime tree node, so the root calls its
-  // receiver-less callables, in three passes design-wide. Its constructor
-  // installs every unit's cells (their declared type and default), as an
-  // instance's constructor installs its declared variables, which is also
-  // where a package or the compilation unit's scope hands the run what it
-  // states of itself -- so the run knows every timescale the design states
-  // before it fixes the global time precision (LRM 3.14.3). Its Initialize
-  // phase, which runs parent-first, before the top modules initialize, runs
-  // every unit's value initializers, so a value initializer that reads another
-  // unit's cell always reaches installed storage. Which order the initializers
-  // run in is not decided here: each entry claims its own bring-up and calls
-  // the namespaces it reads, so calling all of them in any order runs each once
-  // and runs a read namespace ahead of the one reading it. This scope carries
-  // the list only for the design root, so a source unit's scope and a nested
-  // scope both leave it empty.
-  const auto call_namespace_unit = [&](mir::Builder& block,
-                                       const std::string& unit_name,
-                                       mir::BringUpEntry entry) {
-    const mir::ExprId call = block.Add(
-        mir::MakeCallExpr(
-            mir::Direct{
-                .target =
-                    mir::ExternalBringUpTarget{
-                        .unit_name = unit_name, .entry = entry}},
-            {}, void_type));
-    block.AppendStmt(mir::ExprStmt{.expr = call});
-  };
-  if (design_root_.has_value()) {
-    for (const std::string& unit : design_root_->namespaces.units) {
-      call_namespace_unit(ctor_block, unit, mir::BringUpEntry::kInstallStorage);
-    }
-    for (const std::string& unit : design_root_->namespaces.units) {
-      call_namespace_unit(
-          initialize_block_builder, unit,
-          mir::BringUpEntry::kInitializeStorage);
-    }
-    // The static properties of the types of instances, which every scope made
-    // as it resolved, follow the namespaces an initializer of theirs may read
-    // and precede the instances whose initializers may read them.
-    AppendRuntimeEffectStmt(
-        unit_lowerer, initialize_block_builder,
-        support::BuiltinFn::kInitializeRunTimeClasses, {});
-    // Activation, which runs once every initializer of the design has, arms
-    // what each namespace's code samples and starts what keeps each history
-    // it reads (LRM 16.5.1, 16.9.3).
-    for (const std::string& unit : design_root_->namespaces.units) {
-      call_namespace_unit(activate_block, unit, mir::BringUpEntry::kActivate);
-    }
+// The design root brings up what every namespace unit owns (LRM 26.2 / 8.9 /
+// 10.5). Such a unit owns no runtime tree node, so the root calls its
+// receiver-less callables, in three passes design-wide. Its constructor
+// installs every unit's cells (their declared type and default), as an
+// instance's constructor installs its declared variables, which is also
+// where a package or the compilation unit's scope hands the run what it
+// states of itself -- so the run knows every timescale the design states
+// before it fixes the global time precision (LRM 3.14.3). Its Initialize
+// phase, which runs parent-first, before the top modules initialize, runs
+// every unit's value initializers, so a value initializer that reads another
+// unit's cell always reaches installed storage. Which order the initializers
+// run in is not decided here: each entry claims its own bring-up and calls
+// the namespaces it reads, so calling all of them in any order runs each once
+// and runs a read namespace ahead of the one reading it.
+void StructuralScopeLowerer::BringUpNamespaces(
+    const ScopeBodyFrames& frames) const {
+  if (!design_root_.has_value()) return;
+  UnitLowerer& unit_lowerer = *owner_;
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const std::vector<std::string>& namespaces = design_root_->namespaces.units;
+  for (const std::string& name : namespaces) {
+    CallNamespaceUnit(
+        unit, frames.ctor, name, mir::BringUpEntry::kInstallStorage);
   }
+  for (const std::string& name : namespaces) {
+    CallNamespaceUnit(
+        unit, frames.init, name, mir::BringUpEntry::kInitializeStorage);
+  }
+  // The static properties of the types of instances, which every scope made
+  // as it resolved, follow the namespaces an initializer of theirs may read
+  // and precede the instances whose initializers may read them.
+  AppendRuntimeEffectStmt(
+      unit_lowerer, frames.init.Builder(),
+      support::BuiltinFn::kInitializeRunTimeClasses, {});
+  // Activation, which runs once every initializer of the design has, arms
+  // what each namespace's code samples and starts what keeps each history
+  // it reads (LRM 16.5.1, 16.9.3).
+  for (const std::string& name : namespaces) {
+    CallNamespaceUnit(
+        unit, frames.activate, name, mir::BringUpEntry::kActivate);
+  }
+}
 
-  // The callable each subroutine lowered to, recorded where it is created so an
-  // export below names its own by identity, indexed by that subroutine's id.
-  std::vector<mir::CallableId> subroutine_callables;
-  subroutine_callables.reserve(hir_scope.structural_subroutines.size());
+void StructuralScopeLowerer::LowerSubroutines(
+    const ScopeBodyFrames& frames, mir::Class& mir_class) {
+  UnitLowerer& unit_lowerer = *owner_;
+  const hir::StructuralScope& hir_scope = *hir_scope_;
   const SubroutineStatics kept_for_every_call(hir_scope);
   for (const hir::StructuralSubroutineId sub_id :
        hir_scope.structural_subroutines.Ids()) {
@@ -4378,7 +4336,6 @@ void StructuralScopeLowerer::PopulateBodies() {
         StateExternFunction(
             unit_lowerer, declared.callable, class_id_, field, binding,
             src.span);
-        subroutine_callables.push_back(declared.callable);
         continue;
       }
       write_body = [&, field, binding = &binding](
@@ -4388,7 +4345,7 @@ void StructuralScopeLowerer::PopulateBodies() {
       };
     }
     ProcessLowerer subroutine_lowerer(
-        unit_lowerer, this, src.body, src.root_stmt, ctor_frame, scopes_,
+        unit_lowerer, this, src.body, src.root_stmt, frames.ctor, scopes_,
         declared.statics, std::move(write_body));
     // A function a constant function call may call (LRM 13.4.3) has the form
     // such a call runs, on a variable of its own for each the subroutine keeps
@@ -4403,7 +4360,6 @@ void StructuralScopeLowerer::PopulateBodies() {
             ? std::optional<ConstantForm>{ConstantForm{
                   .made_anew = made_anew, .at = std::nullopt}}
             : std::nullopt);
-    subroutine_callables.push_back(declared.callable);
     if (!code_or) {
       Refuse(std::move(code_or.error()));
       continue;
@@ -4419,15 +4375,14 @@ void StructuralScopeLowerer::PopulateBodies() {
         *std::move(accesses_or));
     for (const StaticCellBinding& binding : declared.statics) {
       BringUpStaticCell(
-          subroutine_lowerer, src.body,
-          StorageBringUp{
-              .construct = ctor_frame,
-              .resolve = resolve_frame,
-              .value = init_frame},
-          binding);
+          subroutine_lowerer, src.body, frames.Storage(), binding);
     }
   }
+}
 
+void StructuralScopeLowerer::BringUpExterns(const WalkFrame& ctor_frame) const {
+  UnitLowerer& unit_lowerer = *owner_;
+  const hir::StructuralScope& hir_scope = *hir_scope_;
   const std::vector<ExternBinding>& extern_bindings =
       unit_lowerer.ExternBindingsOf(published_class_id_);
   for (std::size_t i = 0; i < extern_bindings.size(); ++i) {
@@ -4450,12 +4405,12 @@ void StructuralScopeLowerer::PopulateBodies() {
                         .callable))
                 .span));
   }
+}
 
-  // What each clocking event of the scope and of its bodies has evaluated at a
-  // tick, written into the event's one process by each construct below that
-  // has something evaluated there.
-  ClockingEventProcesses clocked(unit_lowerer, ctor_frame);
-
+void StructuralScopeLowerer::LowerProcesses(
+    const ScopeBodyFrames& frames, ClockingEventProcesses& clocked) {
+  UnitLowerer& unit_lowerer = *owner_;
+  const hir::StructuralScope& hir_scope = *hir_scope_;
   // A concurrent assertion a procedure holds keeps its attempts on the scope,
   // as a declared one does; the statement only says where an attempt falls
   // due (LRM 16.14.6).
@@ -4466,7 +4421,7 @@ void StructuralScopeLowerer::PopulateBodies() {
     // What the procedure's body is built of, beyond its statements, is lowered
     // from the procedure.
     ProcessLowerer process_lowerer(
-        unit_lowerer, this, p.body, p.root_stmt, ctor_frame.WithSpan(p.span),
+        unit_lowerer, this, p.body, p.root_stmt, frames.ctor.WithSpan(p.span),
         scopes_, statics);
     for (const hir::StmtId stmt_id : p.body.stmts.Ids()) {
       const hir::Stmt& stmt = p.body.stmts.Get(stmt_id);
@@ -4475,9 +4430,9 @@ void StructuralScopeLowerer::PopulateBodies() {
           hir::ConcurrentAssertionOf(stmt.data);
       if (!held.has_value()) continue;
       auto checked = LowerProceduralConcurrentAssertion(
-          *this, ctor_frame.WithSpan(stmt.span),
-          activate_frame.WithSpan(stmt.span), clocked, scopes_, statics, p.body,
-          *held, stmt.span);
+          *this, frames.ctor.WithSpan(stmt.span),
+          frames.activate.WithSpan(stmt.span), clocked, scopes_, statics,
+          p.body, *held, stmt.span);
       if (!checked) {
         Refuse(std::move(checked.error()));
         continue;
@@ -4487,7 +4442,7 @@ void StructuralScopeLowerer::PopulateBodies() {
         process_lowerer.SetMatures(control, *checked->matures);
       }
       AppendWatcherRegistration(
-          unit_lowerer, activate_frame, std::move(checked->watcher), stmt.span,
+          unit_lowerer, frames.activate, std::move(checked->watcher), stmt.span,
           DescriptionOf(p.body.controlled_assertions.Get(control)));
     }
 
@@ -4506,7 +4461,7 @@ void StructuralScopeLowerer::PopulateBodies() {
     const ProcedureDescription described = DescriptionOf(p.kind);
     const auto starts_as = [&](StartKind kind) {
       AppendProcessRegistration(
-          unit_lowerer, activate_frame, process, kind, p.span, described);
+          unit_lowerer, frames.activate, process, kind, p.span, described);
     };
     const auto starts_as_always = [&] {
       starts_as(
@@ -4521,7 +4476,7 @@ void StructuralScopeLowerer::PopulateBodies() {
             },
             [&](const hir::FinalProcess&) {
               AppendFinalRegistration(
-                  unit_lowerer, activate_frame, process.body, p.span,
+                  unit_lowerer, frames.activate, process.body, p.span,
                   described);
             },
             [&](const hir::AlwaysProcess&) { starts_as_always(); },
@@ -4534,25 +4489,17 @@ void StructuralScopeLowerer::PopulateBodies() {
             }},
         p.kind);
     for (const StaticCellBinding& binding : statics) {
-      BringUpStaticCell(
-          process_lowerer, p.body,
-          StorageBringUp{
-              .construct = ctor_frame,
-              .resolve = resolve_frame,
-              .value = init_frame},
-          binding);
+      BringUpStaticCell(process_lowerer, p.body, frames.Storage(), binding);
     }
   }
+}
 
-  // Fill every slot first in the resolve phase, so a later resolve-phase
-  // consumer that reaches a target through one -- a continuous-assign driver
-  // attached to a cross-unit net, a port-cell connection -- dereferences a slot
-  // that is already bound.
-  InstallScopeRoutes(*this, resolve_frame);
-
-  // Each run-time class a body of the instance names is loaded once the routes
-  // reach every instance it is applied to (LRM 6.22, 8.25); the run links it
-  // once the whole design has resolved.
+// Each class is loaded once the routes reach every instance it is applied to
+// (LRM 6.22, 8.25); the run links it once the whole design has resolved.
+void StructuralScopeLowerer::LoadRunTimeClasses(
+    const WalkFrame& resolve_frame) const {
+  UnitLowerer& unit_lowerer = *owner_;
+  const hir::StructuralScope& hir_scope = *hir_scope_;
   for (const hir::RunTimeClassSlotId slot :
        hir_scope.routes.run_time_classes.Ids()) {
     const hir::ScopeRunTimeClassSlot& named =
@@ -4577,29 +4524,24 @@ void StructuralScopeLowerer::PopulateBodies() {
                         mir::EnclosingHops{0}, run_time_classes_.Get(slot))),
                     loaded))});
   }
+}
 
-  // What this scope defines for an interface it reaches is handed to that
-  // interface's object once the routes are bound (LRM 25.7).
-  for (const hir::ExternDefinition& defined : hir_scope.extern_definitions) {
-    InstallExternDefinition(
-        *this, resolve_frame, defined,
-        subroutine_callables[defined.definition.value],
-        hir_scope.structural_subroutines.Get(defined.definition).span);
-  }
-
+void StructuralScopeLowerer::LowerDrivers(const ScopeBodyFrames& frames) {
+  UnitLowerer& unit_lowerer = *owner_;
+  const hir::StructuralScope& hir_scope = *hir_scope_;
   for (const hir::ContinuousAssignId id : hir_scope.continuous_assigns.Ids()) {
     const hir::ContinuousAssign& assign = hir_scope.continuous_assigns.Get(id);
+    const ScopeBodyFrames at = frames.WithSpan(assign.span);
     auto method_or = LowerContinuousAssign(
-        *this, ctor_frame.WithSpan(assign.span),
-        resolve_frame.WithSpan(assign.span), init_frame.WithSpan(assign.span),
-        assign, hir::ExecutionOf(unit_lowerer.Hir().definition));
+        *this, at.ctor, at.resolve, at.init, assign,
+        hir::ExecutionOf(unit_lowerer.Hir().definition));
     if (!method_or) {
       Refuse(std::move(method_or.error()));
       continue;
     }
     AppendDriverRegistration(
-        unit_lowerer, activate_frame, class_id_,
-        CreatingInstance(unit_lowerer, activate_frame), *std::move(method_or),
+        unit_lowerer, frames.activate, class_id_,
+        CreatingInstance(unit_lowerer, frames.activate), *std::move(method_or),
         assign.span, Unnamed("continuous assignment"));
   }
 
@@ -4607,8 +4549,8 @@ void StructuralScopeLowerer::PopulateBodies() {
   // drives its target (LRM 28.3).
   for (const hir::GateInstanceId id : hir_scope.gate_instances.Ids()) {
     const hir::GateInstance& gate = hir_scope.gate_instances.Get(id);
-    auto drives =
-        LowerGateInstance(*this, ctor_frame, resolve_frame, init_frame, gate);
+    auto drives = LowerGateInstance(
+        *this, frames.ctor, frames.resolve, frames.init, gate);
     if (!drives) {
       Refuse(std::move(drives.error()));
       continue;
@@ -4616,72 +4558,46 @@ void StructuralScopeLowerer::PopulateBodies() {
     const ProcedureDescription described = DescriptionOf(gate);
     for (LoweredDrive& drive : *drives) {
       AppendDriverRegistration(
-          unit_lowerer, activate_frame, class_id_,
-          CreatingInstance(unit_lowerer, activate_frame), std::move(drive),
+          unit_lowerer, frames.activate, class_id_,
+          CreatingInstance(unit_lowerer, frames.activate), std::move(drive),
           gate.span, described);
     }
   }
+}
 
-  InstallClockingBlocks(
-      *this, ClockingBodyFrames{
-                 .ctor = ctor_frame,
-                 .resolve = resolve_frame,
-                 .init = init_frame,
-                 .activate = activate_frame});
-
-  // The classes this scope replicates, lowered against it: their bodies reach
-  // this scope's declarations the way a process of it does, and the frame they
-  // stand on is this scope's own.
-  const StorageBringUp scope_bring_up{
-      .construct = ctor_frame, .resolve = resolve_frame, .value = init_frame};
-  for (ClassDeclLowerer& class_lowerer : class_lowerers_) {
-    class_lowerer.PopulateBodies(ctor_frame, scope_bring_up);
-  }
-  for (CovergroupLowerer& covergroup_lowerer : covergroup_lowerers_) {
-    covergroup_lowerer.PopulateBodies(ctor_frame, scope_bring_up);
-  }
-
+void StructuralScopeLowerer::LowerConcurrentAssertions(
+    const ScopeBodyFrames& frames, ClockingEventProcesses& clocked) {
+  UnitLowerer& unit_lowerer = *owner_;
+  const hir::StructuralScope& hir_scope = *hir_scope_;
   for (const hir::ConcurrentAssertionId id :
        hir_scope.concurrent_assertions.Ids()) {
     const hir::ConcurrentAssertionDecl& assertion =
         hir_scope.concurrent_assertions.Get(id);
+    const ScopeBodyFrames at = frames.WithSpan(assertion.span);
     auto watcher = LowerConcurrentAssertion(
-        *this, ctor_frame.WithSpan(assertion.span),
-        activate_frame.WithSpan(assertion.span), clocked,
-        StorageBringUp{
-            .construct = ctor_frame.WithSpan(assertion.span),
-            .resolve = resolve_frame.WithSpan(assertion.span),
-            .value = init_frame.WithSpan(assertion.span)},
-        scopes_, assertion_static_bindings_.Get(id), assertion);
+        *this, at.ctor, at.activate, clocked, at.Storage(), scopes_,
+        assertion_static_bindings_.Get(id), assertion);
     if (!watcher) {
       Refuse(std::move(watcher.error()));
       continue;
     }
     AppendWatcherRegistration(
-        unit_lowerer, activate_frame, *std::move(watcher), assertion.span,
+        unit_lowerer, frames.activate, *std::move(watcher), assertion.span,
         DescriptionOf(assertion.action.controlled_assertions.Get(
             hir::ControlOf(assertion.assertion))));
   }
+}
 
-  for (const hir::GenerateId gen : hir_scope.generates.Ids()) {
-    auto stmt = LowerGenerateAsStmt(*this, ctor_frame, gen);
-    if (!stmt) {
-      Refuse(std::move(stmt.error()));
-      continue;
-    }
-    ctor_block.AppendStmt(*std::move(stmt));
-  }
-
-  EmitInstanceMemberConstruction(*this, ctor_frame);
-  InstallPortConnections(
-      *this, ctor_frame, resolve_frame, init_frame, activate_frame);
-  InstallNetJoins(*this, resolve_frame);
-
-  // What every sampled value function of the scope and of its bodies keeps is
-  // kept from here (LRM 16.9.3). Filling a history reads sampled values at
-  // activation, so it runs after the arming below; which places that arms is
-  // known only once every read of the scope's code is lowered, the histories'
-  // own included, so the fills are built apart and placed after it.
+// What every sampled value function keeps is kept from here (LRM 16.9.3).
+// Filling a history reads sampled values at activation, so it runs after the
+// arming; which places that arms is known only once every read of the scope's
+// code is lowered, the histories' own included, so the fills are built apart
+// and placed after it.
+void StructuralScopeLowerer::KeepSampledValues(
+    const ScopeBodyFrames& frames, ClockingEventProcesses& clocked,
+    const SampledPlaces& sampled_places) {
+  UnitLowerer& unit_lowerer = *owner_;
+  const hir::StructuralScope& hir_scope = *hir_scope_;
   std::vector<mir::Stmt> fills;
   const auto take_fills = [&](std::vector<diag::Result<mir::Stmt>> kept) {
     for (diag::Result<mir::Stmt>& fill : kept) {
@@ -4693,14 +4609,14 @@ void StructuralScopeLowerer::PopulateBodies() {
     }
   };
   const auto keep_histories = [&](ExprLowerer& reader) {
-    take_fills(KeepSampledHistories(reader, clocked, activate_frame));
+    take_fills(KeepSampledHistories(reader, clocked, frames.activate));
   };
   ExprLowerer own_exprs = Expressions();
   keep_histories(own_exprs);
   for (const hir::ProcessId id : hir_scope.processes.Ids()) {
     const hir::Process& p = hir_scope.processes.Get(id);
     ProcessLowerer reader(
-        unit_lowerer, this, p.body, p.root_stmt, ctor_frame.WithSpan(p.span),
+        unit_lowerer, this, p.body, p.root_stmt, frames.ctor.WithSpan(p.span),
         scopes_, process_static_bindings_.Get(id));
     keep_histories(reader);
   }
@@ -4708,7 +4624,7 @@ void StructuralScopeLowerer::PopulateBodies() {
        hir_scope.structural_subroutines.Ids()) {
     const hir::SubroutineDecl& src = hir_scope.structural_subroutines.Get(id);
     ProcessLowerer reader(
-        unit_lowerer, this, src.body, src.root_stmt, ctor_frame, scopes_,
+        unit_lowerer, this, src.body, src.root_stmt, frames.ctor, scopes_,
         declared_subroutines_.Get(id).statics);
     keep_histories(reader);
   }
@@ -4718,44 +4634,46 @@ void StructuralScopeLowerer::PopulateBodies() {
         hir_scope.concurrent_assertions.Get(id);
     ProcessLowerer reader(
         unit_lowerer, this, assertion.action, std::nullopt,
-        ctor_frame.WithSpan(assertion.span), scopes_,
+        frames.ctor.WithSpan(assertion.span), scopes_,
         assertion_static_bindings_.Get(id));
     keep_histories(reader);
   }
   for (const ClassDeclLowerer& class_lowerer : class_lowerers_) {
     take_fills(class_lowerer.KeepSampledHistories(
-        ctor_frame, clocked, activate_frame));
+        frames.ctor, clocked, frames.activate));
   }
   for (const CovergroupLowerer& covergroup_lowerer : covergroup_lowerers_) {
     take_fills(covergroup_lowerer.KeepSampledHistories(
-        ctor_frame, clocked, activate_frame));
+        frames.ctor, clocked, frames.activate));
   }
   for (ClockingEventProcess& process : clocked.Build()) {
     AppendProcessRegistration(
-        unit_lowerer, activate_frame,
+        unit_lowerer, frames.activate,
         unit_lowerer.Unit().AddClassCallable(
-            ctor_frame.current_class.id, std::nullopt, std::move(process.code)),
+            class_id_, std::nullopt, std::move(process.code)),
         support::StartKind::kClockingEventEvaluator, process.written_at,
         Unnamed(kClockingEvent));
   }
-  ArmSampledPlaces(own_exprs, activate_frame, sampled_places);
+  ArmSampledPlaces(own_exprs, frames.activate, sampled_places);
   for (mir::Stmt& fill : fills) {
-    activate_frame.Builder().AppendStmt(std::move(fill));
+    frames.activate.Builder().AppendStmt(std::move(fill));
   }
-  // What follows makes up the class from every body above, which one refused
-  // leaves short.
-  if (refused_) return;
+}
 
-  // An exported subroutine's C entry point calls that method on the receiver
-  // recovered from the current DPI scope (LRM 35.5.3) -- the instance the
-  // foreign call chain targets, which svSetScope may have redirected -- and the
-  // unit owns the C symbol, since a DPI-C name is program-global and never a
-  // class member (LRM 35.4, 35.7). The scope answers the name with that entry.
+// An exported subroutine's C entry point calls that method on the receiver
+// recovered from the current DPI scope (LRM 35.5.3) -- the instance the
+// foreign call chain targets, which svSetScope may have redirected -- and the
+// unit owns the C symbol, since a DPI-C name is program-global and never a
+// class member (LRM 35.4, 35.7). The scope answers the name with that entry.
+auto StructuralScopeLowerer::ExportSubroutines(
+    const WalkFrame& ctor_frame) const -> std::vector<mir::NamedCallable> {
+  UnitLowerer& unit_lowerer = *owner_;
+  const hir::StructuralScope& hir_scope = *hir_scope_;
   std::vector<mir::NamedCallable> exports;
   exports.reserve(hir_scope.foreign_exports.size());
   for (const hir::ForeignExportDecl& export_decl : hir_scope.foreign_exports) {
     const mir::CallableId method_id =
-        subroutine_callables[export_decl.subroutine.value];
+        declared_subroutines_.Get(export_decl.subroutine).callable;
     const mir::TypeId method_result_type =
         unit_lowerer.Unit().callables.Get(method_id).code.result_type;
     // The entry is the scope's own: it takes the scope as its first argument
@@ -4776,23 +4694,145 @@ void StructuralScopeLowerer::PopulateBodies() {
         mir::NamedCallable{
             .name = std::move(entry.linkage.foreign_name), .body = entry_id});
   }
+  return exports;
+}
 
-  ctor_code.params.clear();
-  ctor_code.params.reserve(2 + ctor_prefix_local_ids.size() + supplied.size());
-  ctor_code.params.push_back(self_id);
-  for (const mir::LocalId id : ctor_prefix_local_ids) {
-    ctor_code.params.push_back(id);
+void StructuralScopeLowerer::PopulateBodies() {
+  UnitLowerer& unit_lowerer = *owner_;
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const hir::StructuralScope& hir_scope = *hir_scope_;
+  const diag::FailureContext at_scope(hir_scope.span);
+
+  const ClassShape& shape = unit_lowerer.GetClassShape(class_id_);
+  mir::Class mir_class = shape.OpenClass();
+  const std::vector<ScopeChainNode> around =
+      ScopesAround(unit_lowerer, published_around_);
+
+  // Every body of the scope is the instance its outward references count from,
+  // and states to it what it reads sampled values of.
+  SampledPlaces sampled_places;
+  const WalkFrame scope_frame =
+      WalkFrame{}
+          .WithinScopes(
+              {.cls = &mir_class,
+               .id = class_id_,
+               .enclosing = enclosing_,
+               .published = BorrowedPointerTo(unit, published_class_id_)},
+              around.empty() ? nullptr : &around.back())
+          .WithStructuralBase(ScopeIsSelf{})
+          .WithScopeName(unit_lowerer.Hir().fixed_name)
+          .WithSampledPlaces(sampled_places);
+  const mir::TypeId self_type = mir_class.self_pointer_type;
+  ScopeBody ctor(unit, scope_frame, self_type, hir_scope.span);
+  ScopeBody resolve(unit, scope_frame, self_type, hir_scope.span);
+  // Initialize runs what the source assigned and nothing else (LRM 10.5). An
+  // initializer may reach a cell of any instance, so what else a cell needs is
+  // the constructor's and Resolve's, which run for the whole tree first.
+  ScopeBody initialize(unit, scope_frame, self_type, hir_scope.span);
+  ScopeBody activate(unit, scope_frame, self_type, hir_scope.span);
+  const ScopeBodyFrames frames{
+      .ctor = ctor.frame,
+      .resolve = resolve.frame,
+      .init = initialize.frame,
+      .activate = activate.frame};
+
+  // Each prefix param the base contract demands lands as an ordinary local
+  // after `self`, so a base call reads it as a plain LocalRef and the ctor
+  // signature exposes it as a regular parameter.
+  std::vector<mir::LocalId> prefix;
+  prefix.reserve(shape.ctor_prefix_params.size());
+  for (const mir::ParamId param : shape.ctor_prefix_params.Ids()) {
+    prefix.push_back(ctor.bindings.DeclareAnonymous(
+        shape.ctor_prefix_params.Get(param).type));
   }
-  ctor_code.params.push_back(construction_table);
+  ConstructBaseFirst(
+      unit_lowerer, mir_class.base.value(), ctor.code, ctor.self, prefix);
+  // The construction table follows the prefix, and what construction supplies
+  // follows that. Both stay out of the base call: the base contract demands
+  // the prefix and nothing this scope alone is handed. The table is what the
+  // constructor reads how each of its instantiations is made from.
+  const mir::LocalId construction_table = ctor.bindings.Declare(
+      ConstructionTableOrigin{}, mir::ConstructionTablePointer(unit.types));
+  std::vector<SuppliedLocal> supplied;
+  supplied.reserve(construction_values_.size());
+  for (const ConstructionValue& value : construction_values_) {
+    supplied.push_back(
+        SuppliedLocal{
+            .value = value,
+            .local = ctor.bindings.DeclareAnonymous(value.type)});
+  }
+
+  // What elaboration settled for this object is in its members before anything
+  // the construction does can read it, where its supplied text lies included.
+  FillElaboratedSlots(frames.ctor);
+  InstallOwnValues(frames.ctor);
+  SettleConstants(frames.ctor, supplied);
+  DerivePositions(frames.ctor);
+  BringUpDataObjects(frames);
+  BringUpNamespaces(frames);
+
+  LowerSubroutines(frames, mir_class);
+  BringUpExterns(frames.ctor);
+  // What each clocking event of the scope and of its bodies has evaluated at a
+  // tick, written into the event's one process by each construct below that
+  // has something evaluated there.
+  ClockingEventProcesses clocked(unit_lowerer, frames.ctor);
+  LowerProcesses(frames, clocked);
+
+  // Fill every slot first in the resolve phase, so a later resolve-phase
+  // consumer that reaches a target through one -- a continuous-assign driver
+  // attached to a cross-unit net, a port-cell connection -- dereferences a slot
+  // that is already bound.
+  InstallScopeRoutes(*this, frames.resolve);
+  LoadRunTimeClasses(frames.resolve);
+  // What this scope defines for an interface it reaches is handed to that
+  // interface's object once the routes are bound (LRM 25.7).
+  for (const hir::ExternDefinition& defined : hir_scope.extern_definitions) {
+    InstallExternDefinition(
+        *this, frames.resolve, defined,
+        declared_subroutines_.Get(defined.definition).callable,
+        hir_scope.structural_subroutines.Get(defined.definition).span);
+  }
+  LowerDrivers(frames);
+  InstallClockingBlocks(*this, frames);
+
+  // The classes this scope replicates, lowered against it: their bodies reach
+  // this scope's declarations the way a process of it does, and the frame they
+  // stand on is this scope's own.
+  for (ClassDeclLowerer& class_lowerer : class_lowerers_) {
+    class_lowerer.PopulateBodies(frames.ctor, frames.Storage());
+  }
+  for (CovergroupLowerer& covergroup_lowerer : covergroup_lowerers_) {
+    covergroup_lowerer.PopulateBodies(frames.ctor, frames.Storage());
+  }
+  LowerConcurrentAssertions(frames, clocked);
+
+  for (const hir::GenerateId gen : hir_scope.generates.Ids()) {
+    auto stmt = LowerGenerateAsStmt(*this, frames.ctor, gen);
+    if (!stmt) {
+      Refuse(std::move(stmt.error()));
+      continue;
+    }
+    frames.ctor.Builder().AppendStmt(*std::move(stmt));
+  }
+  EmitInstanceMemberConstruction(*this, frames.ctor);
+  InstallPortConnections(
+      *this, frames.ctor, frames.resolve, frames.init, frames.activate);
+  InstallNetJoins(*this, frames.resolve);
+  KeepSampledValues(frames, clocked, sampled_places);
+  // What follows makes up the class from every body above, which one refused
+  // leaves short.
+  if (refused_) return;
+
+  std::vector<mir::NamedCallable> exports = ExportSubroutines(frames.ctor);
+
+  ctor.code.params = {ctor.self};
+  ctor.code.params.insert(ctor.code.params.end(), prefix.begin(), prefix.end());
+  ctor.code.params.push_back(construction_table);
   for (const SuppliedLocal& handed : supplied) {
-    ctor_code.params.push_back(handed.local);
+    ctor.code.params.push_back(handed.local);
   }
-  ctor_code.result_type = void_type;
-  // Ctor code stays local so subsequent lowering can still append exprs into
-  // its body; once complete, it is moved into the class's method storage and
-  // referenced by the construction protocol.
-
-  auto& unit = unit_lowerer.Unit();
+  ctor.code.result_type = unit.builtins.void_type;
 
   // The three bodies the runtime drives this scope through after construction
   // (LRM 23.3.3.2 / 6.8 / 9.2), each answering the library's callback for its
@@ -4803,29 +4843,24 @@ void StructuralScopeLowerer::PopulateBodies() {
   // statements, not an absent body: whether emitting one is worth avoiding is
   // a question for the layer that removes dead work, and answering it here
   // would cost every consumer a case.
-  const auto add_body = [&](mir::CallableCode& code, mir::LocalId self,
-                            support::LibraryCallback phase) {
-    code.params = {self};
-    code.result_type = void_type;
-    const mir::CallableId body = unit_lowerer.Unit().AddClassCallable(
-        class_id_, std::nullopt, std::move(code));
-    mir_class.library_callbacks.emplace(phase, body);
+  const auto add_body = [&](ScopeBody& body, support::LibraryCallback phase) {
+    body.code.params = {body.self};
+    body.code.result_type = unit.builtins.void_type;
+    mir_class.library_callbacks.emplace(
+        phase,
+        unit.AddClassCallable(class_id_, std::nullopt, std::move(body.code)));
   };
-  add_body(
-      resolve_code, resolve_self_id, support::LibraryCallback::kScopeResolve);
-  WrapInScopeStaticInitExtent(unit_lowerer, init_frame, initialize_code.Body());
-  add_body(
-      initialize_code, init_self_id,
-      support::LibraryCallback::kScopeInitialize);
-  add_body(
-      activate_code, activate_self_id,
-      support::LibraryCallback::kScopeCreateProcesses);
+  add_body(resolve, support::LibraryCallback::kScopeResolve);
+  WrapInScopeStaticInitExtent(
+      unit_lowerer, frames.init, initialize.code.Body());
+  add_body(initialize, support::LibraryCallback::kScopeInitialize);
+  add_body(activate, support::LibraryCallback::kScopeCreateProcesses);
   DescribeScope(*this, DeclaredScopeRecords(), *mir_class.scope_declarations);
   LocateDisableTargets(
       DeclaredScopeRecords(), *mir_class.scope_declarations, scopes_);
   mir_class.scope_declarations->exports = std::move(exports);
 
-  unit_lowerer.Unit().AddClassConstructor(class_id_, std::move(ctor_code));
+  unit.AddClassConstructor(class_id_, std::move(ctor.code));
 
   // The design root states every specialization's construction table, its
   // own among them, since nothing hands it one.
