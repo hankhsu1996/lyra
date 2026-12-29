@@ -1,5 +1,6 @@
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 
+#include <functional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -8,10 +9,12 @@
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/fixed_name.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
+#include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -23,6 +26,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/file_descriptor.hpp"
 #include "lyra/support/float_width.hpp"
 
@@ -200,6 +204,25 @@ auto BuildRegionEffectsCallExpr(
   return mir::MakeRuntimeCall(
       unit, block, mir::Direct{.target = entry}, std::move(arguments),
       unit.builtins.deferred_effects_ptr);
+}
+
+auto KeepForRegion(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    support::BuiltinFn effects,
+    const std::function<diag::Result<void>(const WalkFrame&)>& lower)
+    -> diag::Result<void> {
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  ClosureBuilder kept(unit, frame, support::ClosureKind::kFn);
+  RunDeferredBodyOnNoThread(unit_lowerer, frame, kept);
+  auto lowered = lower(kept.Frame());
+  if (!lowered) return lowered;
+  mir::Builder block = frame.Builder();
+  mir::Expr keeper = BuildRegionEffectsCallExpr(unit_lowerer, block, effects);
+  block.AppendStmt(
+      mir::ExprStmt{
+          .expr = block.Add(BuildEmplacedClosure(
+              unit, frame, std::move(keeper), kept.BuildVoid()))});
+  return {};
 }
 
 auto BuildDiagnosticCallExpr(

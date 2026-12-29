@@ -26,7 +26,7 @@ namespace lyra::runtime {
 // against the most recent entry; `$past(e, k)` reads the kth.
 //
 // Only strictly prior ticks are ever read (LRM 16.9.3), and a tick is recorded
-// where it is evaluated, before some readers of its time step and after others.
+// within its time step, before some readers of the step and after others.
 // So the time step the newest entry was settled in is kept with it, and a read
 // in that step passes over it: every reader in a step finds the same tick,
 // whichever region it runs in.
@@ -50,11 +50,9 @@ class SampledHistory {
   auto operator=(SampledHistory&&) -> SampledHistory& = delete;
   ~SampledHistory();
 
-  // Fills every entry with the expression's default sampled value. Run where
-  // the design is activated, which is after every declaration initializer has
-  // run (LRM 10.5) and before any procedure can write -- so what the expression
-  // evaluates to there is the default sampled value the standard defines (LRM
-  // 16.5.1).
+  // Fills every entry with the expression's default sampled value (LRM 16.5.1).
+  // Run where the design is activated, which is after every declaration
+  // initializer has run (LRM 10.5) and before any procedure can write.
   void Install(const T& default_sampled_value, std::int64_t entries) {
     if (entries < 1) {
       throw InternalError(

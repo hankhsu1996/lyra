@@ -16,15 +16,20 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-// What a history keeps of a piece at each tick: the piece's value, or, for a
-// member reached through a virtual interface (LRM 25.9), which lies in
-// whichever instance the handle names, that member of every scope of the class
-// the access lands in, whole, of which a read takes the one the handle names
-// then.
+// What a history keeps of a piece at each tick: the piece's sampled value; for
+// the triggered state of an event, the state in the Postponed region of the
+// tick's time step, false before any tick (LRM 16.5.1); or, for a member
+// reached through a virtual interface (LRM 25.9), which lies in whichever
+// instance the handle names, that member of every scope of the class the access
+// lands in, whole, of which a read takes the one the handle names then.
 struct KeptAsValue {
   auto operator==(const KeptAsValue&) const -> bool = default;
 };
-using KeptAs = std::variant<KeptAsValue, MemberOfEveryScope>;
+struct KeptAsTriggeredState {
+  auto operator==(const KeptAsTriggeredState&) const -> bool = default;
+};
+using KeptAs =
+    std::variant<KeptAsValue, KeptAsTriggeredState, MemberOfEveryScope>;
 
 // One piece of a sampled value function's operand whose past values a history
 // keeps, per tick of its clock (LRM 16.9.3). A read of the operand as of an
@@ -60,7 +65,9 @@ struct KeptPiece {
 // their result is what is kept. A call is made where the operand is read, over
 // its arguments' past values; keeping what it answered at the tick, which LRM
 // 16.9.3 asks for, is not yet implemented, so a function reading what no
-// argument names answers from the run as it is now. A read of a member through
+// argument names answers from the run as it is now. The triggered state of an
+// event is a piece of its own, the event it is asked of included, since it is
+// as of another region than what stands around it. A read of a member through
 // a virtual interface is a piece of its own whatever selects it, since which
 // instance it reads is known only where the operand is read; what selects it is
 // evaluated there, over what that member held at the earlier tick, and the

@@ -223,31 +223,28 @@ auto BuildPassCommitStmt(
   mir::Builder first_block = body.Into(first);
   const WalkFrame first_frame = frame.WithBlock(&first);
 
-  ClosureBuilder pass_end(unit, first_frame, support::ClosureKind::kFn);
-  RunDeferredBodyOnNoThread(unit_lowerer, first_frame, pass_end);
-  const WalkFrame end_frame = pass_end.Frame();
-  mir::Builder end = pass_end.Body();
-  auto signal =
-      lowerer.LowerAccessPath(hir_scope.exprs.Get(output.signal), end_frame);
-  if (!signal) return std::unexpected(std::move(signal.error()));
-  const ReadThenWritten settled =
-      ReadThenWrite(unit, end_frame, *std::move(signal));
-  StoreOwnCell(lowerer, end, end_frame, driving, settled.incoming);
-  TriggerOwnEvent(lowerer, end_frame, commit.applying);
-  end.AppendStmt(
-      mir::ExprStmt{
-          .expr = end.Add(BuildStoreExpr(
-              unit, end, settled.place,
-              ReadOwnCell(lowerer, end, end_frame, driving, value_type)))});
-  SetOwnBit(lowerer, end, end_frame, commit.kept, false);
-
   SetOwnBit(lowerer, first_block, first_frame, commit.kept, true);
-  mir::Expr keeper = BuildRegionEffectsCallExpr(
-      unit_lowerer, first_block, support::BuiltinFn::kPassEndEffects);
-  first_block.AppendStmt(
-      mir::ExprStmt{
-          .expr = first_block.Add(BuildEmplacedClosure(
-              unit, first_frame, std::move(keeper), pass_end.BuildVoid()))});
+  auto kept = KeepForRegion(
+      unit_lowerer, first_frame, support::BuiltinFn::kPassEndEffects,
+      [&](const WalkFrame& end_frame) -> diag::Result<void> {
+        mir::Builder end = end_frame.Builder();
+        auto signal = lowerer.LowerAccessPath(
+            hir_scope.exprs.Get(output.signal), end_frame);
+        if (!signal) return std::unexpected(std::move(signal.error()));
+        const ReadThenWritten settled =
+            ReadThenWrite(unit, end_frame, *std::move(signal));
+        StoreOwnCell(lowerer, end, end_frame, driving, settled.incoming);
+        TriggerOwnEvent(lowerer, end_frame, commit.applying);
+        end.AppendStmt(
+            mir::ExprStmt{
+                .expr = end.Add(BuildStoreExpr(
+                    unit, end, settled.place,
+                    ReadOwnCell(
+                        lowerer, end, end_frame, driving, value_type)))});
+        SetOwnBit(lowerer, end, end_frame, commit.kept, false);
+        return {};
+      });
+  if (!kept) return std::unexpected(std::move(kept.error()));
   body.AppendIfThen(
       BuildConditionNot(
           unit, body, OwnBitIsSet(lowerer, body, frame, commit.kept)),
@@ -338,7 +335,6 @@ auto LowerClockingSample(
 auto LowerClockingSampler(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
     hir::ClockingBlockId id) -> diag::Result<mir::CallableCode> {
-  mir::CompilationUnit& unit = lowerer.Owner().Unit();
   const hir::StructuralScope& hir_scope = lowerer.HirScope();
   const hir::ClockingBlockDecl& block = hir_scope.clocking_blocks.Get(id);
   const ClockingFields& fields = lowerer.ClockingFieldsOf(id);
@@ -373,18 +369,14 @@ auto LowerClockingSampler(
           if (!stored) return std::unexpected(std::move(stored.error()));
         }
 
-        ClosureBuilder observed(unit, each, support::ClosureKind::kFn);
-        RunDeferredBodyOnNoThread(lowerer.Owner(), each, observed);
-        TriggerOwnEvent(
-            lowerer, observed.Frame(),
-            lowerer.TranslateStructuralDataObject(block.block_event));
-        mir::Expr keeper = BuildRegionEffectsCallExpr(
-            lowerer.Owner(), each_block, support::BuiltinFn::kObservedEffects);
-        each_block.AppendStmt(
-            mir::ExprStmt{
-                .expr = each_block.Add(BuildEmplacedClosure(
-                    unit, each, std::move(keeper), observed.BuildVoid()))});
-        return {};
+        return KeepForRegion(
+            lowerer.Owner(), each, support::BuiltinFn::kObservedEffects,
+            [&](const WalkFrame& observed) -> diag::Result<void> {
+              TriggerOwnEvent(
+                  lowerer, observed,
+                  lowerer.TranslateStructuralDataObject(block.block_event));
+              return {};
+            });
       });
 }
 

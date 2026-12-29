@@ -15,6 +15,7 @@
 #include "lyra/hir/primary.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
+#include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -170,6 +171,24 @@ struct PieceWalk {
     return PastAnswer::kNow;
   }
 
+  // The triggered state of an event is kept as each tick's time step ends,
+  // where what stands around it is kept as the step began (LRM 16.5.1). An
+  // event known only where the operand is read has no state kept for it.
+  [[nodiscard]] auto AnswerOfTriggeredState(
+      hir::ExprId id, const hir::Expr& expr) const -> PastAnswer {
+    switch (AnswerOfParts(expr)) {
+      case PastAnswer::kKept:
+      case PastAnswer::kFixed:
+        Keep(
+            KeptPiece{
+                .piece = id, .through = {}, .kept_as = KeptAsTriggeredState{}});
+        return PastAnswer::kNow;
+      case PastAnswer::kNow:
+        return PastAnswer::kNow;
+    }
+    throw InternalError("AnswerOfTriggeredState: unknown PastAnswer");
+  }
+
   [[nodiscard]] auto AnswerOfCall(
       hir::ExprId id, const hir::Expr& expr, const hir::CallExpr& call) const
       -> PastAnswer {
@@ -185,7 +204,11 @@ struct PieceWalk {
             // also make it before the run begins, for the default sampled
             // value, where a function may reach an object nothing has made
             // yet.
-            [&](const hir::BuiltinMethodRef&) { return AnswerAtTheRead(expr); },
+            [&](const hir::BuiltinMethodRef& builtin) {
+              return builtin.method == support::BuiltinFn::kTriggered
+                         ? AnswerOfTriggeredState(id, expr)
+                         : AnswerAtTheRead(expr);
+            },
             [&](const hir::EnumMethodRef&) { return AnswerAtTheRead(expr); },
             [&](const hir::ArrayIteratorMethodRef&) {
               return AnswerAtTheRead(expr);

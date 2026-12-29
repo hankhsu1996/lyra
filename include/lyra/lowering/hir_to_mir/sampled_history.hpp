@@ -34,11 +34,11 @@ void ArmSampledPlaces(
     const SampledPlaces& places);
 
 // Keeps what every sampled value function `reader` lowers declares it keeps
-// (LRM 16.9.3): each tick of its clock records each kept piece's sampled value,
-// written into the clock's process among `processes`.
+// (LRM 16.9.3): each tick of its clock records each kept piece, written into
+// the clock's process among `processes`.
 // Answers, for each function, the statement of `activate_frame`'s block
-// filling its history with what each piece is before any tick, which is its
-// default sampled value (LRM 16.5.1), or why the history is not yet supported.
+// filling its history with each piece's default sampled value (LRM 16.5.1),
+// or why the history is not yet supported.
 // A fill reads the sampling it fills from, so each is placed after that is
 // armed, and in the order returned, since a history kept through another reads
 // that one's.

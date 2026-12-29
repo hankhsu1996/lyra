@@ -525,6 +525,15 @@ struct WalkFrame {
     return next;
   }
 
+  // Enters an expression read as it is now, even inside one read for its
+  // sampled value: the operand of a constant cast, or the event whose triggered
+  // state is read (LRM 16.5.1).
+  [[nodiscard]] auto ReadingCurrentValues() const -> WalkFrame {
+    WalkFrame next = *this;
+    next.reads_sampled_values = false;
+    return next;
+  }
+
   // Enters a part of a concurrent assertion's property that `clock` flows into,
   // or its action block where `clock` leads it.
   [[nodiscard]] auto WithAssertionClock(

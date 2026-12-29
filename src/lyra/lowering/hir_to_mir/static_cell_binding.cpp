@@ -385,14 +385,15 @@ auto AttemptsCellPlace(
 auto SampledHistoryTypeOf(
     const UnitLowerer& unit_lowerer, hir::TypeId value, const KeptAs& kept_as)
     -> mir::TypeId {
+  const auto value_history = [&] {
+    return mir::LibraryTypeOf(
+        unit_lowerer.Unit().types, support::LibraryDecl::kSampledHistory,
+        unit_lowerer.TranslateType(value));
+  };
   return std::visit(
       Overloaded{
-          [&](const KeptAsValue&) {
-            return mir::LibraryTypeOf(
-                unit_lowerer.Unit().types,
-                support::LibraryDecl::kSampledHistory,
-                unit_lowerer.TranslateType(value));
-          },
+          [&](const KeptAsValue&) { return value_history(); },
+          [&](const KeptAsTriggeredState&) { return value_history(); },
           [&](const MemberOfEveryScope&) {
             return mir::LibraryTypeOf(
                 unit_lowerer.Unit().types,
