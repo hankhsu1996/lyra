@@ -1553,6 +1553,8 @@ parallel_cc_test(
     tags = ["nightly"],
     deps = [
         ":framework",
+        "//conformance/adapters/lyra:reader",
+        "//conformance/framework",
         "@bazel_tools//tools/cpp/runfiles",
         "@fmt",
         "@googletest//:gtest",
@@ -1586,6 +1588,8 @@ parallel_cc_test(
     shard_count = 48,
     deps = [
         ":framework",
+        "//conformance/adapters/lyra:reader",
+        "//conformance/framework",
         "@bazel_tools//tools/cpp/runfiles",
         "@fmt",
         "@googletest//:gtest",
@@ -1619,6 +1623,8 @@ parallel_cc_test(
     tags = ["manual"],
     deps = [
         ":framework",
+        "//conformance/adapters/lyra:reader",
+        "//conformance/framework",
         "@bazel_tools//tools/cpp/runfiles",
         "@fmt",
         "@googletest//:gtest",

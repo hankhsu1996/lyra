@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <string>
 #include <system_error>
 #include <utility>
 
@@ -13,6 +14,16 @@
 #include "conformance/framework/verdict.hpp"
 
 namespace conformance::framework {
+
+auto Describe(const ToolIdentity& tool) -> std::string {
+  std::string text = tool.name;
+  for (const Program& program : tool.programs) {
+    text += std::format(
+        "; {} {} ({})", program.role, program.path.string(),
+        program.version.value_or("no version given"));
+  }
+  return text;
+}
 
 auto RunOneCase(
     const Case& test_case, const Reader& reader,
