@@ -2,7 +2,8 @@
 
 Date: 2026-09-01. Status: accepted. Revised 2026-10-27: a claim names the kind of report and what
 the standard fixes of it, never its wording, and an absence is of a kind of report rather than of
-all output. Revised 2026-10-28: a case asks for at most one report the run may end at (E8).
+all output. Revised 2026-10-28: a case asks for at most one report the run may end at (E8). Revised
+2026-12-28: a case may require some reports and forbid every other of a kind (E3, E4, E8).
 
 ## Why this decision matters
 
@@ -69,15 +70,18 @@ E3. `@reports-none:` is the absence of the kinds it names, and nothing else. A c
     write a banner, a run summary, or a remark the standard does not mention; what a clause can
     forbid is one kind of report under one condition, so that is what the claim states. A line in
     the shape of a report that the tool's reader cannot place leaves the claim unresolved rather
-    than met.
+    than met. Beside `@reports:` it is the absence of every report of those kinds but the ones
+    required, since a clause may require one report and forbid a second.
 
 E4. A case still checks itself. A report directive is stated beside the checks, never instead of
     them. Where the standard lets the tool end the run at the report -- error, fatal, violation,
     stop -- the case prints that it is ready for the report before it, and the sentinel in the
     same procedure after the last report, never in a final procedure, which runs whether or not
-    the run went on past it. The run is held to being ready and to the report; a check after the
-    report holds where the run reaches it, and a report after the first that the run never
-    reached leaves the verdict unresolved (E7).
+    the run went on past it. A fatal error is the exception: it ends the run on every tool and the
+    final procedures run after it, so what a case checks after one is checked there, and the
+    sentinel is printed at the end of it. The run is held to being ready and to the report; a
+    check after the report holds where the run reaches it, and a report after the first that the
+    run never reached leaves the verdict unresolved (E7).
 
 E5. No wording of a tool is ever named. The only text a claim names is the message the program
     itself supplied, which the standard requires the report to include, and it names it whole: a
@@ -105,7 +109,8 @@ E7. A verdict is about the tool, and the case's own validity is a separate quest
 E8. A case asks for at most one report the tool may end the run at. A run ended at the first of
     two leaves the second unresolved (E7), so a case asking for several is decided only on a
     tool that goes on past them; it is split into one case per report, and a case whose subject
-    is something besides such a report issues none, so that its claim is decided on every tool.
+    is something besides such a report issues none, so that its claim is decided on every tool. For
+    the same reason a case forbids others beside such a report only where it is a fatal error.
 ```
 
 ## What the revision found

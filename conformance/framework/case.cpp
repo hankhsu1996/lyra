@@ -274,18 +274,6 @@ auto ParseCase(
   const std::filesystem::path entry = directory / kCaseEntrySource;
   c.entry = entry;
   std::unordered_set<std::string> seen;
-  std::optional<std::string> claimed_by;
-  const auto claim = [&](const Directive& d, Claim stated) {
-    if (claimed_by) {
-      throw std::runtime_error(
-          std::format(
-              "{}: '@{}' and '@{}' each state what the run is held to, and a "
-              "case states one requirement",
-              entry.string(), *claimed_by, d.key));
-    }
-    claimed_by = d.key;
-    c.claim = std::move(stated);
-  };
   const auto take_no_value = [&](const Directive& d) {
     if (!d.value.empty()) {
       throw std::runtime_error(
@@ -296,7 +284,7 @@ auto ParseCase(
   };
   // Each report a case requires is a line of its own, one report answering
   // each, so that line is the one directive given more than once.
-  IssuesReports reported;
+  HeldToItsReports reports;
   for (const Directive& d : ReadDirectives(ReadFile(entry), entry)) {
     if (d.key != "reports" && !seen.insert(d.key).second) {
       throw std::runtime_error(
@@ -307,9 +295,8 @@ auto ParseCase(
     }
     if (d.key == "rejected") {
       take_no_value(d);
-      claim(d, RejectedBeforeRunning{});
+      c.claim = RejectedBeforeRunning{};
     } else if (d.key == "reports-none") {
-      IssuesNoReportOf forbidden;
       for (const std::string& word : SplitOnWhitespace(d.value)) {
         const std::optional<ReportKind> kind = ReportKindNamed(word);
         if (!kind) {
@@ -319,16 +306,15 @@ auto ParseCase(
                   "not issue, and '{}' is not one",
                   entry.string(), word));
         }
-        forbidden.kinds.push_back(*kind);
+        reports.forbidden.push_back(*kind);
       }
-      if (forbidden.kinds.empty()) {
+      if (reports.forbidden.empty()) {
         throw std::runtime_error(
             std::format(
                 "{}: '@reports-none' names the kinds of report the run must "
                 "not issue, and names none",
                 entry.string()));
       }
-      claim(d, std::move(forbidden));
     } else if (d.key == "compilation-units") {
       if (d.value == "single") {
         c.compilation_units = CompilationUnits::kSingle;
@@ -351,11 +337,8 @@ auto ParseCase(
                 "message=\"...\" count=2', and was given '{}'",
                 entry.string(), d.value));
       }
-      if (reported.reports.empty()) {
-        claim(d, IssuesReports{});
-      }
-      reported.reports.insert(
-          reported.reports.end(), pattern->count, pattern->pattern);
+      reports.required.insert(
+          reports.required.end(), pattern->count, pattern->pattern);
     } else if (d.key == "includes") {
       // The corpus's own helpers a case is written against, compiled ahead of
       // everything the case holds, as test262's harness includes are.
@@ -385,8 +368,15 @@ auto ParseCase(
     }
   }
 
-  if (!reported.reports.empty()) {
-    c.claim = std::move(reported);
+  if (!reports.required.empty() || !reports.forbidden.empty()) {
+    if (std::holds_alternative<RejectedBeforeRunning>(c.claim)) {
+      throw std::runtime_error(
+          std::format(
+              "{}: '@rejected' says the program never runs, so the case says "
+              "nothing of the reports its run issues",
+              entry.string()));
+    }
+    c.claim = std::move(reports);
   }
   if (c.tops.empty()) {
     c.tops.emplace_back("Top");
@@ -478,30 +468,33 @@ auto Describe(const Claim& claim) -> std::string {
           [](const RejectedBeforeRunning&) -> std::string {
             return "A tool must refuse this program before it runs.";
           },
-          [](const IssuesReports& required) -> std::string {
+          [](const HeldToItsReports& asked) -> std::string {
             // Equal reports are named once with how many, in the order the
             // case first asks for each.
-            std::vector<std::string> reports;
-            for (auto it = required.reports.begin();
-                 it != required.reports.end(); ++it) {
-              if (std::ranges::find(required.reports.begin(), it, *it) != it) {
+            std::vector<std::string> required;
+            for (auto it = asked.required.begin(); it != asked.required.end();
+                 ++it) {
+              if (std::ranges::find(asked.required.begin(), it, *it) != it) {
                 continue;
               }
-              reports.push_back(DescribeReport(
+              required.push_back(DescribeReport(
                   *it, static_cast<std::size_t>(
-                           std::ranges::count(required.reports, *it))));
+                           std::ranges::count(asked.required, *it))));
+            }
+            std::vector<std::string> forbidden;
+            for (const ReportKind kind : asked.forbidden) {
+              forbidden.push_back(ReportNamed(kind, 1));
+            }
+            const std::string does =
+                required.empty()
+                    ? std::string("pass every check")
+                    : std::format("issue {}", Joined(required, "and"));
+            if (forbidden.empty()) {
+              return std::format("The program must {}.", does);
             }
             return std::format(
-                "The program must issue {}.", Joined(reports, "and"));
-          },
-          [](const IssuesNoReportOf& forbidden) -> std::string {
-            std::vector<std::string> kinds;
-            for (const ReportKind kind : forbidden.kinds) {
-              kinds.push_back(ReportNamed(kind, 1));
-            }
-            return std::format(
-                "The program must pass every check without issuing {}.",
-                Joined(kinds, "or"));
+                "The program must {} without issuing {}{}.", does,
+                Joined(forbidden, "or"), required.empty() ? "" : " besides");
           }},
       claim);
 }

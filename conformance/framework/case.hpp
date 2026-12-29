@@ -85,29 +85,25 @@ struct ReportPattern {
 auto DescribeReport(const ReportPattern& report, std::size_t count)
     -> std::string;
 
-// What a case claims the standard requires of its run, which is one of four
+// What a case claims the standard requires of its run, which is one of three
 // things. A program that runs reaches its sentinel having passed every check.
 // One the standard forbids is refused before it runs. One whose requirement is
-// reports issues each of them, one report answering one claim; where the run
-// may end at one, the case prints that it is ready for the report before it,
-// and a check after the report holds only if the run reaches it. One whose
-// requirement is the absence of some kinds of report issues none of them; a
-// tool may write anything else it likes, so silence as a whole is never a
-// requirement.
+// about reports issues each it requires, one report answering one claim, and
+// none beside them of a kind it forbids. Where the run may end at a report the
+// case requires, the case prints that it is ready for it before the report, and
+// a check after the report holds only if the run reaches it. A tool may write
+// anything else it likes, so silence as a whole is never a requirement.
 struct RunsToItsChecks {};
 
 struct RejectedBeforeRunning {};
 
-struct IssuesReports {
-  std::vector<ReportPattern> reports;
+struct HeldToItsReports {
+  std::vector<ReportPattern> required = {};
+  std::vector<ReportKind> forbidden = {};
 };
 
-struct IssuesNoReportOf {
-  std::vector<ReportKind> kinds;
-};
-
-using Claim = std::variant<
-    RunsToItsChecks, RejectedBeforeRunning, IssuesReports, IssuesNoReportOf>;
+using Claim =
+    std::variant<RunsToItsChecks, RejectedBeforeRunning, HeldToItsReports>;
 
 // What the claim requires of a tool, as one sentence a reader who has not seen
 // the case can follow.
