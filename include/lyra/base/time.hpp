@@ -17,4 +17,12 @@ struct TimeResolution {
   auto operator==(const TimeResolution&) const -> bool = default;
 };
 
+// A simulation time with what it counts beside it, `ticks` steps of
+// 10^`precision_power` seconds, so it can be told to a reader who does not know
+// the run's precision.
+struct Timestamp {
+  SimTime ticks = 0;
+  std::int8_t precision_power = kDefaultTimePrecisionPower;
+};
+
 }  // namespace lyra

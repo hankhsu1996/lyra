@@ -563,6 +563,10 @@ class Runtime final : public RuntimeEffects {
   // left. The reactions are ranked afresh here, between two slots, where what
   // they watch, or what writes it, changed since they last were.
   auto AdvanceToNextSlot() -> bool;
+  // Has the dump windows that open or close before `next` do so, time standing
+  // at each, and those of `next` itself as its slot ends. The run may end here,
+  // by a dump file that cannot be written.
+  [[gnu::cold]] void ActOnDumpWindowEdgesUpTo(SimTime next);
 
   void EnsureReadyToRun();
   // Warns of each option on the command line that is the run's own and that it
@@ -640,9 +644,10 @@ class Runtime final : public RuntimeEffects {
   // activity at time zero, so a run-time error raised by either is the design's
   // and ends the run the same way one raised later does.
   void RunSimulation();
-  // When a report is being made, and the procedure it is made under. Read by a
-  // run stopped from outside and by a crash's report too, so it reads only what
-  // a signal handler may.
+  // The current time with its unit, as a report states it, and the context of a
+  // report made now. A run stopped from outside and a crash's report ask both,
+  // so each reads only what a signal handler may.
+  [[nodiscard]] auto CurrentTimestamp() const noexcept -> Timestamp;
   [[nodiscard]] auto ReportContext() const noexcept
       -> DiagnosticDispatcher::Context;
   // LRM 16.3 requires a tool to report immediate cover results at the end of
@@ -832,7 +837,8 @@ class Runtime final : public RuntimeEffects {
   // None until a name from outside the design is looked up.
   std::unique_ptr<NameLookup> names_;
   std::atomic<SimTime> now_ = 0;
-  std::int8_t global_precision_power_ = kDefaultTimePrecisionPower;
+  // Atomic as the current time is, for the same reader.
+  std::atomic<std::int8_t> global_precision_power_ = kDefaultTimePrecisionPower;
   TickScale tick_scale_{kDefaultTimePrecisionPower};
   value::TimeFormat time_format_;
   RunState state_ = Running{};

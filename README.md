@@ -51,7 +51,7 @@ $ lyra run --top counter_tb counter.sv
 10: count = 1
 20: count = 2
 30: count = 3
-counter.sv:13:5: note: '$finish' at time 30
+counter.sv:13:5: note: '$finish' at time 30ns
 ```
 
 `lyra run` builds the design into a program and runs it. The program is kept in your cache
@@ -98,7 +98,7 @@ sum_test: PASS (x3 = 55)
 fib_test: PASS (x3 = 55, fib(10))
 
 Results: 2 passed, 0 failed
-all_tests.sv:51:5: note: '$finish' at time 1015
+all_tests.sv:51:5: note: '$finish' at time 1015ns
 ```
 
 The library is the design's own code, and the design is what runs: its tops and the files only it

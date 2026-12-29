@@ -13,7 +13,7 @@ A line opens with where it is about, when it is about a place, and then one of t
 ```
 t.sv:4:5: error: 'randsequence' is not yet supported
 t.sv:3:3: error: the size given to a dynamic array's new[] is negative
-note: in 'Test' at time 0
+note: in 'Test' at time 0ns
 ```
 
 - `error:`, `warning:` or `note:`. A failure of Lyra's own, compiling or running a design, opens
@@ -28,6 +28,10 @@ note: in 'Test' at time 0
   and is placed where the running process is written. Which scope and what time are context, so they
   are a note of their own: the scope a report the design's code makes is written in (LRM 20.10), and
   the scope of the running process for a failure the tool raises.
+- A time of the run is written as a count with its unit beside it, `301000ps`, so its reader needs
+  no knowledge of the design's precision and can give it back to the run as it stands, to
+  `+lyra+dump+window` among others. The unit is the one the precision is stated in, for every time
+  once the design is built, so two times compare by their digits, as C++ writes a duration.
 - The line a design's own severity task prints (`$info`, `$warning`, `$error`, `$fatal`, and an
   assertion's default report) uses the severity that task names (LRM 20.10), since the line is the
   design's. A severity task in the tool's own text makes a report of the tool's, which opens with

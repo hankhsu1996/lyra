@@ -283,6 +283,14 @@ LLVM's profile runtime its file name, each explained in one sentence. An option'
 against the run's object tree once, when the dump starts; a `$dumpvars` item is resolved by the
 front end like any hierarchical name.
 
+**A dump window watches the simulation and is no part of it.** Where one opens or closes is no event
+of the queue: the run acts on it as time passes it, between two time steps or at the end of the one
+it falls on. An event there would keep a design with nothing left to do running until the window
+closed, so that asking for a dump changed the time its final procedures read; a timer that keeps no
+program alive is what Node calls one with no reference, and the JVM a daemon's. A run that reaches
+its end warns of each window that never opened, since only then is it known that nothing was
+recorded for it.
+
 **A plusarg opening with `+lyra+` is the run's own, and one it does nothing with is warned of.**
 Every other plusarg is the design's to read, so only the prefix lets the run say that an option is
 misspelled, lacks its value, or was given a value that means nothing. One table names every option,

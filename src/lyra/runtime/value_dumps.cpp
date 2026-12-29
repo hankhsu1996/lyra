@@ -54,46 +54,6 @@ auto Opened(
   return writer;
 }
 
-// A count of a unit (`2200ns`) as a count of the design's precision, none
-// where the text is not one or is finer than the precision can state.
-auto TicksOf(std::string_view text, std::int8_t precision_power)
-    -> std::optional<SimTime> {
-  std::uint64_t count = 0;
-  const char* const last = std::to_address(text.end());
-  const auto [rest, error] =
-      std::from_chars(std::to_address(text.begin()), last, count);
-  if (error != std::errc{}) {
-    return std::nullopt;
-  }
-  const std::string_view unit(rest, last);
-  int unit_power = 0;
-  if (unit == "s") {
-    unit_power = 0;
-  } else if (unit == "ms") {
-    unit_power = -3;
-  } else if (unit == "us") {
-    unit_power = -6;
-  } else if (unit == "ns") {
-    unit_power = -9;
-  } else if (unit == "ps") {
-    unit_power = -12;
-  } else if (unit == "fs") {
-    unit_power = -15;
-  } else {
-    return std::nullopt;
-  }
-  if (unit_power > precision_power) {
-    count = MultiplyByPowerOfTen(count, unit_power - precision_power);
-  }
-  for (int power = unit_power; power < precision_power; ++power) {
-    if (count % 10 != 0) {
-      return std::nullopt;
-    }
-    count /= 10;
-  }
-  return count;
-}
-
 }  // namespace
 
 ValueDumps::ValueDumps(std::span<const std::string> plusargs)
@@ -153,12 +113,12 @@ void ValueDumps::Begin(
     const std::optional<SimTime> from =
         colon == std::string::npos
             ? std::nullopt
-            : TicksOf(
+            : ReadTicks(
                   std::string_view(window).substr(0, colon), precision_power);
     const std::optional<SimTime> to =
         colon == std::string::npos
             ? std::nullopt
-            : TicksOf(
+            : ReadTicks(
                   std::string_view(window).substr(colon + 1), precision_power);
     if (!from.has_value() || !to.has_value() || *to < *from) {
       // An option of the run's own command line, which no statement wrote.
@@ -170,33 +130,66 @@ void ValueDumps::Begin(
               window));
       continue;
     }
-    windows_.push_back({.from = *from, .to = *to});
-  }
-  // Windows that overlap or meet are one stretch the dump is on, so each one
-  // ends before the next one starts.
-  std::ranges::sort(windows_, {}, &Window::from);
-  std::vector<Window> joined;
-  for (const Window& window : windows_) {
-    if (!joined.empty() && window.from <= joined.back().to) {
-      joined.back().to = std::max(joined.back().to, window.to);
-    } else {
-      joined.push_back(window);
+    if (!none_) {
+      edges_.push_back({.at = *from, .opens = true, .window = window});
+      edges_.push_back({.at = *to, .opens = false, .window = window});
     }
   }
-  windows_ = std::move(joined);
-  const bool asked = option_file_.has_value() || !option_scopes_.empty() ||
-                     !windows_.empty() || force_;
-  if (none_ || !asked) {
+  // Of the edges at one time those that open come first, so the dump stays on
+  // from a window into one it meets.
+  std::ranges::stable_sort(edges_, {}, [](const WindowEdge& edge) {
+    return std::pair(edge.at, !edge.opens);
+  });
+  if (!edges_.empty()) {
+    if (NextWindowEdge() == runtime.Now()) {
+      ActOnWindowEdgesAsTheStepEnds();
+    }
     return;
   }
-  // The options' dump starts with the run, or where its first window opens,
-  // at the end of that time step, unless the design's own `$dumpvars` has run
-  // by then and so starts the dump itself.
-  const SimTime start = windows_.empty() ? 0 : windows_.front().from;
-  runtime.Submit(start, support::Region::kPostponed, [this, start] {
-    if (!design_selected_at_.has_value()) {
-      Start(DumpFileName(), base::SourceLocation{}, start, OptionSelection());
+  const bool asked =
+      option_file_.has_value() || !option_scopes_.empty() || force_;
+  if (!none_ && asked) {
+    runtime.Submit(runtime.Now(), support::Region::kPostponed, [this] {
+      StartFromOptions();
+    });
+  }
+}
+
+// Each window the options name has the dump on from its start up to its end
+// and off between, as `$dumpon` and `$dumpoff` would at those two times; what
+// changes at the end is not recorded, the end being where the dump is off. The
+// dump the options ask for starts where the first window opens.
+void ValueDumps::ActOnWindowEdges() {
+  const SimTime now = runtime_->Now();
+  while (next_edge_ < edges_.size() && edges_[next_edge_].at == now) {
+    const bool opens = edges_[next_edge_].opens;
+    ++next_edge_;
+    if (!opens) {
+      --windows_open_;
     }
+    // Another window open at this time has the dump on already, or keeps it on.
+    const bool alone = windows_open_ == 0;
+    if (opens) {
+      ++windows_open_;
+    }
+    if (!alone) {
+      continue;
+    }
+    if (dump_ == nullptr) {
+      if (opens) {
+        StartFromOptions();
+      }
+    } else if (opens) {
+      dump_->On(now);
+    } else {
+      dump_->Off(now);
+    }
+  }
+}
+
+void ValueDumps::ActOnWindowEdgesAsTheStepEnds() {
+  runtime_->Submit(runtime_->Now(), support::Region::kPostponed, [this] {
+    ActOnWindowEdges();
   });
 }
 
@@ -204,6 +197,14 @@ void ValueDumps::Begin(
 // once all are.
 void ValueDumps::End() {
   const SimTime now = runtime_->Now();
+  for (const WindowEdge& edge : std::span(edges_).subspan(next_edge_)) {
+    if (edge.opens) {
+      runtime_->Diagnostic().Report(
+          base::kNoSourceLocation, Severity::kWarning,
+          base::DiagMessage(
+              "the run ended before the dump window '{}' opened", edge.window));
+    }
+  }
   std::exception_ptr failed;
   const auto close = [&](ValueDump& dump) {
     try {
@@ -507,32 +508,17 @@ void ValueDumps::Start(
     dump_->Limit(*limit_);
   }
   dump_->Start(selection, *root_, AsRuntime(*runtime_).Namespaces(), now);
-  OpenWindowsFrom(0);
+  if (!edges_.empty() && windows_open_ == 0) {
+    dump_->Off(now);
+  }
 }
 
-// Each window the options name has the dump on from its start up to its end
-// and off between, as `$dumpon` and `$dumpoff` would at those two times; what
-// changes at the end is not recorded, the end being where the dump is off.
-// A dump starts no later than the first window opens, the design's own
-// `$dumpvars` taking it over only by then, and each window ends before the
-// next opens, so no window is over by the time it is reached.
-void ValueDumps::OpenWindowsFrom(std::size_t index) {
-  if (index >= windows_.size()) {
-    return;
+void ValueDumps::StartFromOptions() {
+  if (!design_selected_at_.has_value()) {
+    Start(
+        DumpFileName(), base::SourceLocation{}, runtime_->Now(),
+        OptionSelection());
   }
-  const Window window = windows_[index];
-  const SimTime now = runtime_->Now();
-  if (window.from > now) {
-    dump_->Off(now);
-    runtime_->Submit(
-        window.from, support::Region::kPostponed,
-        [this, from = window.from] { dump_->On(from); });
-  }
-  runtime_->Submit(
-      window.to, support::Region::kPostponed, [this, index, to = window.to] {
-        dump_->Off(to);
-        OpenWindowsFrom(index + 1);
-      });
 }
 
 // A path that names nothing a dump records, an empty one among them, is

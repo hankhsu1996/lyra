@@ -19,6 +19,7 @@
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/scope.hpp"
+#include "lyra/runtime/sim_time.hpp"
 #include "lyra/value/string.hpp"
 
 namespace lyra::runtime {
@@ -292,7 +293,7 @@ void PrintReport(
             }},
         context->scope);
     out.Write("at time ");
-    out.WriteDecimal(std::uint64_t{context->time});
+    WriteTimestamp(out, context->time);
     out.Write("\n");
   }
   for (const std::string_view note : notes) {

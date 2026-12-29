@@ -15,10 +15,12 @@
 
 #include "lyra/base/errno_as_error_code.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/output_stream.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/dump_kind.hpp"
 #include "lyra/runtime/file.hpp"
+#include "lyra/runtime/sim_time.hpp"
 #include "lyra/support/data_object.hpp"
 #include "lyra/support/port_direction.hpp"
 #include "lyra/value/format.hpp"
@@ -717,7 +719,7 @@ class TextWriter final : public DumpWriter {
   }
 
   void Timescale(std::int8_t precision_power) override {
-    timescale_ = value::TimeUnitSpellingOf(precision_power);
+    precision_power_ = precision_power;
   }
 
   void Scope(DumpScopeKind kind, std::string_view name) override {
@@ -791,7 +793,9 @@ class TextWriter final : public DumpWriter {
 
  private:
   [[nodiscard]] auto Now() const -> std::string {
-    return std::format("{}{}", time_ * timescale_.count, timescale_.unit);
+    base::StringOutputStream now;
+    WriteTimestamp(now, {.ticks = time_, .precision_power = precision_power_});
+    return std::move(now).Text();
   }
 
   // The hierarchical name of `name` declared in the innermost scope open: the
@@ -829,7 +833,7 @@ class TextWriter final : public DumpWriter {
   };
 
   DumpTextFile file_;
-  value::TimeUnitSpelling timescale_{.count = 1, .unit = "s"};
+  std::int8_t precision_power_ = kDefaultTimePrecisionPower;
   std::vector<Named> scopes_;
   std::vector<std::string> names_;
   SimTime time_ = 0;

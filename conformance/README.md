@@ -229,10 +229,11 @@ assertion calls by default, LRM 16.14.1), `violation` for a unique or priority s
 (LRM 12.4.2.1, 12.5.3.1), and `finish` and `stop` for the message those tasks print (LRM 20.2). It
 may then name what the standard fixes of that report: the `line`, the `time` and the `scope` a
 severity task's report carries (LRM 20.10), and the `message` the program itself supplied, which is
-the only text the standard puts in a report and so the only text a case may name. The message is
-named whole, since one that only begins with it is another value. A claim is met by a report of the
-severity it names and no other: a case's own failing check is a `$fatal`, and it never stands in for
-the error a case asks for.
+the only text the standard puts in a report and so the only text a case may name. The time is a
+count of the unit the design's time precision is stated in, whatever unit a tool prints. The message
+is named whole, since one that only begins with it is another value. A claim is met by a report of
+the severity it names and no other: a case's own failing check is a `$fatal`, and it never stands in
+for the error a case asks for.
 
 ```systemverilog
 // @reports: info line=40 time=37 scope=Top.probe message="a probe report"

@@ -16,10 +16,10 @@ TEST(ReaderTest, LyraReportsAreReadOffTheirOwnShape) {
   Observation seen;
   ReadReports(
       "main.sv:16:5: warning: 'unique' violation; no condition matched\n"
-      "note: at time 0\n"
+      "note: at time 0ns\n"
       "main.sv:21:7: info: a probe report\n"
-      "note: in 'Top.probe' at time 37\n"
-      "main.sv:9:5: note: '$finish' at time 12\n"
+      "note: in 'Top.probe' at time 37ns\n"
+      "main.sv:9:5: note: '$finish' at time 12ns, 0.010s of processor time\n"
       "main.sv:30:5: error: a message that says: info: inside it\n"
       "something no report looks like\n"
       "main.sv:31:5: error:  100% of it, spaced : \n"

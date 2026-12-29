@@ -2823,7 +2823,7 @@ TEST(LyraRun, ATextTheFrontEndAcceptsRunsAsItAnalyzedIt) {
       lyra, *tmp_or, "run --backend llvm --top Test message_first.sv");
   EXPECT_THAT(fatal, ExitedWithCode(Ne(0))) << fatal.stderr_text;
   const std::size_t report =
-      fatal.stderr_text.find("fatal:           7\nnote: in 'Test' at time 3");
+      fatal.stderr_text.find("fatal:           7\nnote: in 'Test' at time 3ns");
   ASSERT_NE(report, std::string::npos) << fatal.stderr_text;
   EXPECT_NE(
       fatal.stderr_text.rfind(
@@ -2833,7 +2833,7 @@ TEST(LyraRun, ATextTheFrontEndAcceptsRunsAsItAnalyzedIt) {
   EXPECT_EQ(fatal.stderr_text.find("Randomize", report), std::string::npos)
       << "the text in the level's place was printed: " << fatal.stderr_text;
   EXPECT_NE(
-      fatal.stderr_text.find("note: '$finish' at time 3"), std::string::npos)
+      fatal.stderr_text.find("note: '$finish' at time 3ns"), std::string::npos)
       << "the run did not end at level 1: " << fatal.stderr_text;
 
   WriteFile(
@@ -2852,7 +2852,8 @@ TEST(LyraRun, ATextTheFrontEndAcceptsRunsAsItAnalyzedIt) {
       std::string::npos)
       << finished.stderr_text;
   EXPECT_NE(
-      finished.stderr_text.find("note: '$finish' at time 4"), std::string::npos)
+      finished.stderr_text.find("note: '$finish' at time 4ns"),
+      std::string::npos)
       << "the run did not end at level 1: " << finished.stderr_text;
 
   WriteFile(
@@ -5323,7 +5324,7 @@ TEST(LyraBuild, UnitsLoweredAtOnceNameTheirOwnLines) {
     ASSERT_THAT(run, ExitedWithCode(0)) << run.stderr_text;
     for (int i = 0; i < kUnits; ++i) {
       const std::string report = std::format(
-          "many_units.sv:{}:11: info: held\nnote: in 'Top.m{}' at time 0\n",
+          "many_units.sv:{}:11: info: held\nnote: in 'Top.m{}' at time 0ns\n",
           (i * kLinesPerUnit) + kProcedureLine, i);
       EXPECT_NE(run.stderr_text.find(report), std::string::npos)
           << "build " << build << ": no '" << report << "'";
