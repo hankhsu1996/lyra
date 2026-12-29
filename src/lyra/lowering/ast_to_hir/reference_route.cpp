@@ -107,37 +107,24 @@ auto PassesAGenerateBlock(std::span<const WrittenStep> written) -> bool {
   });
 }
 
-// The dimensions a name left open, with the outermost narrowed to the part the
-// name kept. A name that selected no part narrows nothing, which is the case
-// where what it kept is already the whole of the dimension. Nothing where a
-// part was named and no dimension is open to narrow -- the walk left the
-// declarations behind before reaching it, so there is no shape to state the
-// part against.
-auto NarrowOutermost(
-    std::vector<OpenDimension> open, std::optional<KeptPositions> part)
-    -> std::optional<std::vector<OpenDimension>> {
-  if (!part.has_value()) {
-    return open;
-  }
-  if (open.empty()) {
-    return std::nullopt;
-  }
-  open.front().kept = *part;
-  return open;
+// The interface port `step` names, or nothing where it names anything else.
+auto PortAt(const WrittenStep& step) -> const slang::ast::InterfacePortSymbol* {
+  return step.element.symbol->as_if<slang::ast::InterfacePortSymbol>();
+}
+
+// Whether a path the source wrote passes an interface port.
+auto PassesAnInterfacePort(std::span<const WrittenStep> written) -> bool {
+  return std::ranges::any_of(
+      written, [](const WrittenStep& step) { return PortAt(step) != nullptr; });
 }
 
 // The hop a name takes into `symbol` where this unit declares nothing about
-// it, as the front end resolved the name: an instance or a set of them, a
-// generate block, or a procedural scope. Nothing for anything else a path can
-// pass, which no route yet walks.
+// it, as the front end resolved the name: a generate block or a procedural
+// scope. Nothing for anything else a path can pass, which no route yet walks.
 auto NamedHopInto(
     const slang::ast::Symbol& symbol, const LoopSelectOf& select_of)
     -> std::optional<NamedHop> {
   const std::string name{symbol.name};
-  if (symbol.kind == slang::ast::SymbolKind::Instance ||
-      symbol.kind == slang::ast::SymbolKind::InstanceArray) {
-    return InstanceHop{.declared = &symbol, .name = name, .indices = {}};
-  }
   if (const auto* block = symbol.as_if<slang::ast::GenerateBlockSymbol>()) {
     // A loop's block is named by its construct, and a select picks it out
     // (LRM 27.4).
@@ -179,7 +166,7 @@ auto NamedHopAbove(
     return NamedHopUp{
         .hop =
             InstanceHop{
-                .declared = &declared,
+                .instance = inst,
                 .name = std::string{declared.name},
                 .indices = {inst->arrayPath.begin(), inst->arrayPath.end()}},
         .scope = declared.getHierarchicalParent()};
@@ -190,15 +177,6 @@ auto NamedHopAbove(
     above = above->asSymbol().getHierarchicalParent();
   }
   return NamedHopUp{.hop = NamedHopInto(symbol, select_of), .scope = above};
-}
-
-// What a step standing over `dims` leaves open once the name picked `picked`
-// of them: a coordinate the name wrote settles the outermost dimension still
-// open.
-auto SettledDimensions(
-    std::span<const hir::UnpackedRange> dims, std::size_t picked)
-    -> std::vector<OpenDimension> {
-  return WholeDimensions(dims.subspan(std::min(picked, dims.size())));
 }
 
 // The hops a name takes from `from` down to `to`, which stands in it, each
@@ -217,30 +195,6 @@ auto NamedHopsDown(
   }
   std::ranges::reverse(hops);
   return hops;
-}
-
-// Adds a coordinate the name wrote to the hop it selects out of. False where
-// that hop stands for no set of objects to select from.
-auto AddCoordinate(DescentHop& hop, std::uint32_t position) -> bool {
-  return std::visit(
-      Overloaded{
-          [&](DeclaredHop& declared) {
-            declared.step.selects.push_back(position);
-            return true;
-          },
-          [&](NamedHop& named) {
-            return std::visit(
-                Overloaded{
-                    [&](InstanceHop& instance) {
-                      instance.indices.push_back(position);
-                      return true;
-                    },
-                    [](LoopBlockHop&) { return false; },
-                    [](ChosenBlockHop&) { return false; },
-                    [](ProceduralHop&) { return false; }},
-                named);
-          }},
-      hop);
 }
 
 }  // namespace
@@ -448,11 +402,6 @@ auto UnitLowerer::ResolveRouteTarget(
             if (!member.has_value()) return unsupported();
             return PublishedMemberLeafOf(on.scope_class, *member);
           },
-          // A value is a member of one object, so a walk standing on several
-          // has not reached one.
-          [&](const OnSeveralObjects&) -> diag::Result<hir::DataLeaf> {
-            return unsupported();
-          },
           // A route that stays in this unit's layout names this unit's own
           // declaration. For a static a name reaches through a procedural
           // scope (LRM 23.9 puts a block, a task and a function on that path
@@ -619,9 +568,9 @@ auto UnitLowerer::DisableTargetFrom(
     const WalkFrame& frame, const slang::ast::Symbol& target,
     const RouteOrigin& origin, source::Span span)
     -> diag::Result<hir::DisableTarget> {
-  // A name leaving the instance or passing a generate block reaches a target
-  // only its publication says anything about, whatever this unit minted for
-  // the scope it resolved to here.
+  // A name leaving the instance, or passing a generate block or an interface
+  // port, reaches a target only its publication says anything about, whatever
+  // this unit minted for the scope it resolved to here.
   const auto minted = NamesOwnDeclaration(origin)
                           ? LookupMintedProceduralScope(target)
                           : std::nullopt;
@@ -718,7 +667,8 @@ auto ScopeOfStep(const slang::ast::Symbol& step) -> const slang::ast::Scope* {
 
 auto NamesOwnDeclaration(const RouteOrigin& origin) -> bool {
   return std::holds_alternative<FromReader>(origin.start) &&
-         !PassesAGenerateBlock(origin.written);
+         !PassesAGenerateBlock(origin.written) &&
+         !PassesAnInterfacePort(origin.written);
 }
 
 auto UnitLowerer::StartOf(
@@ -756,62 +706,12 @@ auto UnitLowerer::StartWithin(
     return origin;
   }
 
-  // Through a port the name stands in whatever instance the port was bound to,
-  // and a coordinate written after the port picks one where it stands for
-  // several (LRM 25.3). A coordinate past those, on a loop generate inside the
-  // instance, is the descent's own (LRM 27.4).
-  if (written.isViaIfacePort()) {
-    const auto& port =
-        written.path.front().symbol->as<slang::ast::InterfacePortSymbol>();
-    PortReach reach = ReachOfPort(frame, port);
-    // The instance the name stands in is the one bound where its selects land:
-    // a port standing for one is bound to one, and the front end names the
-    // element a select picks out of one carrying a range.
-    const auto& connected = environment_.BindingOf(port).instances;
-    const slang::ast::InstanceSymbol* bound =
-        reach.hop.dims.empty() && connected.size() == 1 ? connected[0]
-                                                        : nullptr;
-    for (std::size_t at = 1; at < written.path.size(); ++at) {
-      // The front end lists a loop generate by its name, with no selector,
-      // before the block its select picks, so the port's own selects end
-      // there.
-      const auto* position =
-          std::get_if<std::int32_t>(&written.path[at].selector);
-      if (position == nullptr) break;
-      if (*position < 0) {
-        throw InternalError(
-            "UnitLowerer::StartOf: the front end resolves a coordinate on a "
-            "port to a position in its range");
-      }
-      reach.hop.step.selects.push_back(static_cast<std::uint32_t>(*position));
-      if (const auto* element =
-              written.path[at].symbol->as_if<slang::ast::InstanceSymbol>()) {
-        bound = element;
-      }
-    }
-    // A name continuing through the port names a member of one instance, so
-    // it selects one in every dimension the port declares (LRM 23.6, 25.3).
-    if (bound == nullptr ||
-        reach.hop.step.selects.size() != reach.hop.dims.size()) {
-      throw InternalError(
-          "UnitLowerer::StartOf: a name through an interface port picks one of "
-          "the instances it stands for -- please report this as a bug");
-    }
-    reach.hop.place = PlaceThroughPort(port, reach.hop.step.selects);
-    return RouteOrigin{
-        .start =
-            RouteStart{
-                .below = &bound->body,
-                .base = std::move(reach.base),
-                .leading = std::move(reach.hop)},
-        .written = std::move(steps)};
-  }
-
   // Upward the name stands in the scope it landed in, an instance or a
   // generate block the reader stands in or a top-level instance; the route
   // starts at a scope of that scope's class, as far out among those as the
   // search went, and the walk down is the one the name writes. A name that
-  // never leaves the instance starts at the reader.
+  // never leaves the instance starts at the reader, and so does one that starts
+  // at a port of the reader's own instance, which declares it (LRM 25.3).
   // One whose declaration and the head of its path stand in no other instance
   // never leaves it, and any other is looked up in the environment.
   const slang::ast::Scope* found_in = ScopeOfStep(found);
@@ -864,7 +764,8 @@ auto UnitLowerer::TranslateReferenceRoute(
   // route climbs nothing and the leaf names the declaration. One a scope
   // enclosing the reader declares is reached through what that scope
   // published, and a name that left the reader's instance, or that passes a
-  // generate block, is walked to whatever it reaches in each object.
+  // generate block or an interface port, is walked to whatever it reaches in
+  // each object.
   if (NamesOwnDeclaration(origin)) {
     const auto data_object = LookupStructuralDataObjectBinding(value);
     const std::optional<hir::StructuralHops> hops =
@@ -887,160 +788,84 @@ auto UnitLowerer::TranslateReferenceRoute(
   return MakeRoutedValueRef(value, frame.Current(), *std::move(route), span);
 }
 
-auto UnitLowerer::ReachThroughInterfacePort(
-    const WalkFrame& frame, const slang::ast::HierarchicalReference& reference)
-    -> diag::Result<std::optional<ScopeRoute>> {
-  const auto path = reference.path;
-  const auto* port =
-      path.front().symbol->as_if<slang::ast::InterfacePortSymbol>();
-  if (port == nullptr) {
-    return std::nullopt;
-  }
-  // The port's own reach is the descent's first hop: its step, and the unit the
-  // connection bound standing behind it. Taking it as a hop is what lets every
-  // hop below take the classification every descent takes, so a hop the
-  // interface published resolves against that publication exactly as it does
-  // past a module instance.
-  PortReach reach = ReachOfPort(frame, *port);
-  ScopeRoute route{
-      .base = std::move(reach.base),
-      .steps = {},
-      .place = InOwnScope{},
-      .open = {}};
-  std::vector<DescentHop> hops;
-  hops.reserve(path.size());
-  hops.emplace_back(std::move(reach.hop));
-
-  // Whether the name ends at an object or at something inside one, which is
-  // what says how far the descent runs: a name whose target is an instance, or
-  // a set of them, ends there, and one whose target is a member or a subroutine
-  // ends at the object that owns it.
-  const bool target_is_object =
-      reference.target != nullptr &&
-      (reference.target->kind == slang::ast::SymbolKind::Instance ||
-       reference.target->kind == slang::ast::SymbolKind::InstanceArray);
-
-  // The contiguous part of the landing the name kept, where it named one. A
-  // part of an instance array is not a scope, so nothing can be selected out of
-  // it and the path says nothing after it: it applies to whatever the walk
-  // ended on.
-  std::optional<KeptPositions> part;
-
-  auto selects =
-      LoopSelects(frame, StepsOf(path, frame.expansion_stack.size()));
-  if (!selects) return std::unexpected(std::move(selects.error()));
-  const LoopSelectOf& select_of = *selects;
-  for (std::size_t hop = 1; hop < path.size(); ++hop) {
-    // An interface port of the interface reached stands for the instance bound
-    // to it there, which is not the instance declaring it (LRM 25.3). Which
-    // instance that is, is no part of what this unit is compiled with.
-    if (path[hop].symbol->kind == slang::ast::SymbolKind::InterfacePort) {
-      return std::nullopt;
-    }
-    if (path[hop].symbol == reference.target && !target_is_object) {
-      break;
-    }
-    // The front end lists a loop generate by its name, with no selector, before
-    // the block its select picks. The loop is no scope a name stands in, and
-    // the block states which value of the loop's index it stands at, so the
-    // block is the hop (LRM 27.4).
-    if (path[hop].symbol->kind == slang::ast::SymbolKind::GenerateBlockArray) {
-      continue;
-    }
-    // A coordinate selects out of what the hop before it reached (LRM 25.3), so
-    // it is part of that hop rather than one of its own.
-    const auto* block =
-        path[hop].symbol->as_if<slang::ast::GenerateBlockSymbol>();
-    if (const auto* position = std::get_if<std::int32_t>(&path[hop].selector);
-        position != nullptr && block == nullptr) {
-      if (*position < 0 ||
-          !AddCoordinate(hops.back(), static_cast<std::uint32_t>(*position))) {
-        return std::nullopt;
-      }
-      continue;
-    }
-    // A part selects out of the same hop for the same reason a coordinate does;
-    // what differs is that it leaves several objects rather than one, so it
-    // narrows a dimension instead of settling it.
-    if (const auto* span = std::get_if<std::pair<std::int32_t, std::int32_t>>(
-            &path[hop].selector)) {
-      if (span->first < 0 || span->second < span->first) return std::nullopt;
-      part = KeptPositions{
-          .first = static_cast<std::uint32_t>(span->first),
-          .count = static_cast<std::uint32_t>(span->second - span->first + 1)};
-      break;
-    }
-    auto named = NamedHopInto(*path[hop].symbol, select_of);
-    if (!named.has_value()) return std::nullopt;
-    hops.emplace_back(*std::move(named));
-    if (path[hop].symbol == reference.target) {
-      break;
-    }
-  }
-  // What the port's hop stands on is settled by the selects the name wrote
-  // for it: the instance they pick out, or the several they leave.
-  auto& through_port = std::get<DeclaredHop>(hops.front());
-  through_port.place = PlaceThroughPort(*port, through_port.step.selects);
-  if (!ClassifyDescent(route, hops)) return std::nullopt;
-  auto open = NarrowOutermost(std::move(route.open), part);
-  if (!open.has_value()) return std::nullopt;
-  route.open = *std::move(open);
-  return route;
-}
-
-auto UnitLowerer::ReachOfPort(
-    const WalkFrame& frame, const slang::ast::InterfacePortSymbol& port)
-    -> PortReach {
-  const auto binding = LookupInterfacePortBinding(port);
-  if (!binding.has_value()) {
-    throw InternalError(
-        "UnitLowerer::ReachOfPort: the path starts at a port of this unit, "
-        "whose identity the declaration pass reserved");
-  }
-  const auto hops = frame.HopsTo(binding->home_frame);
-  if (!hops.has_value()) {
-    throw InternalError(
-        "UnitLowerer::ReachOfPort: an interface port is a member of a scope "
-        "enclosing every reader of it");
-  }
-  // A port of a scope enclosing the reader's own is reached through what that
-  // scope published, as every name meeting the reader above its own scope is.
-  hir::PathStep step{.names = binding->port, .selects = {}};
-  if (hops->value > 0) {
-    const hir::ScopeClassId holder = PublishedClassOf(*port.getParentScope());
-    const hir::ScopeClassSignature& published =
-        unit_.scope_classes.Signature(holder);
-    const auto member = published.FindMember(port.name, published.class_path);
-    if (!member.has_value()) {
+auto UnitLowerer::BoundInstanceHolding(
+    const slang::ast::InterfacePortSymbol& port, const slang::ast::Scope& scope)
+    -> std::optional<BoundInstance> {
+  auto [known, first] = bound_instances_.try_emplace(&port);
+  if (first) {
+    const auto declared = port.getDeclaredRange();
+    if (!declared.has_value()) {
       throw InternalError(
-          "UnitLowerer::ReachOfPort: a scope publishes every interface port "
-          "it declares -- please report this as a bug");
+          "UnitLowerer::BoundInstanceHolding: the front end refuses an "
+          "interface port whose range is not constant");
     }
-    step = hir::AsPathStep(
-        hir::PublishedStep{
-            .names =
-                hir::PublishedMemberRef{
-                    .scope_class = holder, .member = *member},
-            .selects = {}});
+    // What this unit's own port is bound to is what the parent of the instance
+    // being lowered wrote; any other port is one of the instance the front end
+    // resolved the name through.
+    const ConnectedInterface connected =
+        port.getParentScope() == scope_
+            ? environment_.BindingOf(port)
+            : ConnectedInterfaceOf(port.getConnection());
+    // The instances are listed row-major over the port's ranges, so where one
+    // stands is one select per dimension, the last varying fastest.
+    for (std::size_t at = 0; at < connected.instances.size(); ++at) {
+      std::vector<std::uint32_t> selects(declared->size());
+      std::size_t position = at;
+      for (std::size_t dim = selects.size(); dim-- > 0;) {
+        const auto width = static_cast<std::size_t>((*declared)[dim].width());
+        selects[dim] = static_cast<std::uint32_t>(position % width);
+        position /= width;
+      }
+      const slang::ast::InstanceSymbol* instance = connected.instances[at];
+      known->second.emplace(
+          &instance->body,
+          BoundInstance{.instance = instance, .selects = std::move(selects)});
+    }
   }
-  // The hop lands on the port itself, so every object it stands for is still
-  // in play; a name that picks one out of them says so in a coordinate the
-  // caller adds to it, and settles the place again once it has.
-  return PortReach{
-      .base = hir::InUnitBase{.hops = *hops},
-      .hop = DeclaredHop{
-          .step = std::move(step),
-          .place = PlaceThroughPort(port, {}),
-          .dims = InterfacePortObjects(port).ranges}};
+  for (const slang::ast::Scope* around = &scope; around != nullptr;
+       around = around->asSymbol().getHierarchicalParent()) {
+    if (const auto bound = known->second.find(around);
+        bound != known->second.end()) {
+      return bound->second;
+    }
+  }
+  return std::nullopt;
 }
 
-auto UnitLowerer::PlaceThroughPort(
-    const slang::ast::InterfacePortSymbol& port,
-    std::span<const std::uint32_t> selects) -> RoutePlace {
-  const hir::UnitObjectsType objects = InterfacePortObjects(port);
-  if (selects.size() != objects.ranges.size()) return OnSeveralObjects{};
-  return InPublishedScope{
-      .scope_class = ScopeClassBoundTo(port, selects), .within = {}};
+auto UnitLowerer::NamedHopsAlong(
+    const slang::ast::Scope& from, std::span<const WrittenStep> written,
+    const slang::ast::Scope& to, const LoopSelectOf& select_of)
+    -> std::optional<std::vector<DescentHop>> {
+  std::vector<const slang::ast::InterfacePortSymbol*> ports;
+  for (const WrittenStep& step : written) {
+    if (const auto* port = PortAt(step)) ports.push_back(port);
+  }
+  // Each port splits the path: above it the path goes down to the scope that
+  // declares it, and past it on from the instance bound there, which is the
+  // one the rest of the path stands in.
+  std::vector<DescentHop> hops;
+  const slang::ast::Scope* standing = &from;
+  const auto go_down_to = [&](const slang::ast::Scope& next) {
+    auto down = NamedHopsDown(*standing, next, select_of);
+    if (!down.has_value()) return false;
+    std::ranges::move(*down, std::back_inserter(hops));
+    return true;
+  };
+  for (std::size_t at = 0; at < ports.size(); ++at) {
+    const slang::ast::InterfacePortSymbol& port = *ports[at];
+    if (!go_down_to(*port.getParentScope())) return std::nullopt;
+    auto bound = BoundInstanceHolding(
+        port, at + 1 < ports.size() ? *ports[at + 1]->getParentScope() : to);
+    if (!bound.has_value()) return std::nullopt;
+    standing = &bound->instance->body;
+    hops.emplace_back(
+        NamedHop{InstanceHop{
+            .instance = bound->instance,
+            .name = std::string{port.name},
+            .indices = std::move(bound->selects)}});
+  }
+  if (!go_down_to(to)) return std::nullopt;
+  return hops;
 }
 
 auto UnitLowerer::IsOwnScope(
@@ -1083,24 +908,53 @@ auto UnitLowerer::RouteSelecting(
   // scope of whatever instance stands there rather than of this unit's own
   // object -- even where that instance is of this unit -- so every hop below it
   // is resolved against what the scope above it published.
-  if (auto* start = std::get_if<RouteStart>(&origin.start)) {
-    auto below = NamedHopsDown(*start->below, target, select_of);
+  if (const auto* start = std::get_if<RouteStart>(&origin.start)) {
+    auto below =
+        NamedHopsAlong(*start->below, origin.written, target, select_of);
     if (!below.has_value()) return std::nullopt;
-    std::vector<DescentHop> hops;
-    hops.reserve(below->size() + 1);
-    if (start->leading.has_value()) {
-      hops.emplace_back(*std::move(start->leading));
+    return ExtendRoute(
+        ScopeRoute{
+            .base = start->base,
+            .steps = {},
+            .place =
+                InPublishedScope{
+                    .scope_class = start->base.scope_class, .within = {}}},
+        *below);
+  }
+
+  // A name passing an interface port goes to the scope declaring the port as
+  // any name goes to a scope, and on through the port from there (LRM 25.3).
+  if (const auto through = std::ranges::find_if(
+          origin.written,
+          [](const WrittenStep& step) { return PortAt(step) != nullptr; });
+      through != origin.written.end()) {
+    const slang::ast::InterfacePortSymbol& port = *PortAt(*through);
+    const slang::ast::Scope& holder = *port.getParentScope();
+    auto past = NamedHopsAlong(
+        holder, std::span(through, origin.written.end()), target, select_of);
+    if (!past.has_value()) return std::nullopt;
+    auto onto_holder = RouteSelecting(
+        frame, holder,
+        RouteOrigin{
+            .start = FromReader{},
+            .written = {origin.written.begin(), through}},
+        select_of);
+    if (!onto_holder) return std::unexpected(std::move(onto_holder.error()));
+    if (!onto_holder->has_value()) return std::nullopt;
+    // Where that scope is the reader's own, the port is this unit's own
+    // declaration rather than what a scope published.
+    if (std::holds_alternative<InOwnScope>((*onto_holder)->place)) {
+      auto& bound = std::get<InstanceHop>(std::get<NamedHop>(past->front()));
+      past->front() = DeclaredHop{
+          .step =
+              hir::PathStep{
+                  .names = ReservedInterfacePort(port),
+                  .selects = std::move(bound.indices)},
+          .place = InPublishedScope{
+              .scope_class = ScopeClassOfInstance(*bound.instance),
+              .within = {}}};
     }
-    for (NamedHop& hop : *below) {
-      hops.emplace_back(std::move(hop));
-    }
-    ScopeRoute route{
-        .base = std::move(start->base),
-        .steps = {},
-        .place = InOwnScope{},
-        .open = {}};
-    if (!ClassifyDescent(route, hops)) return std::nullopt;
-    return route;
+    return ExtendRoute(**std::move(onto_holder), *past);
   }
 
   // The scopes enclosing the reader inside the scope this unit is lowered
@@ -1162,8 +1016,7 @@ auto UnitLowerer::RouteSelecting(
                          ? RoutePlace{InOwnScope{}}
                          : RoutePlace{InPublishedScope{
                                .scope_class = PublishedClassOf(target),
-                               .within = {}}},
-            .open = {}};
+                               .within = {}}}};
       }
     }
   }
@@ -1215,8 +1068,7 @@ auto UnitLowerer::RouteSelecting(
                 level.declared = DeclaredHop{
                     .step = hir::AsPathStep(
                         hir::OwnedChildStep{.names = id, .selects = indices}),
-                    .place = place,
-                    .dims = {}};
+                    .place = place};
               },
               [&](const DeclaredGenerateBlock&) { level.onto_a_block = true; }},
           obinding->child);
@@ -1288,32 +1140,20 @@ auto UnitLowerer::RouteSelecting(
       return ScopeRoute{
           .base = hir::InUnitBase{.hops = *hops},
           .steps = std::move(descended->steps),
-          .place = std::move(descended->place),
-          .open = std::move(descended->open)};
+          .place = std::move(descended->place)};
     }
     scope = next;
   }
   return std::nullopt;
 }
 
-auto UnitLowerer::ClassifyDescent(ScopeRoute& route, std::span<DescentHop> hops)
-    -> bool {
-  // A route starting at an enclosing scope stands on an object of that scope's
-  // class from the start, which is read through what its unit published.
-  RoutePlace standing = std::visit(
-      Overloaded{
-          [](const hir::InUnitBase&) -> RoutePlace { return InOwnScope{}; },
-          [](const hir::EnclosingScopeBase& base) -> RoutePlace {
-            return InPublishedScope{
-                .scope_class = base.scope_class, .within = {}};
-          }},
-      route.base);
-  std::optional<Descent> descended = DescendFrom(std::move(standing), hops);
-  if (!descended.has_value()) return false;
-  route.steps = std::move(descended->steps);
+auto UnitLowerer::ExtendRoute(ScopeRoute route, std::span<DescentHop> hops)
+    -> std::optional<ScopeRoute> {
+  std::optional<Descent> descended = DescendFrom(std::move(route.place), hops);
+  if (!descended.has_value()) return std::nullopt;
+  std::ranges::move(descended->steps, std::back_inserter(route.steps));
   route.place = std::move(descended->place);
-  route.open = std::move(descended->open);
-  return true;
+  return route;
 }
 
 auto UnitLowerer::DescendPublished(
@@ -1330,14 +1170,12 @@ auto UnitLowerer::DescendFrom(RoutePlace standing, std::span<DescentHop> hops)
   // The hops this unit declares come first, each landing where its own
   // declaration says; from the first it does not, the descent has left this
   // unit's layout and the rest is resolved against what each scope published.
-  Descent descended{.steps = {}, .place = std::move(standing), .open = {}};
+  Descent descended{.steps = {}, .place = std::move(standing)};
   std::size_t at = 0;
   for (; at < hops.size(); ++at) {
     auto* declared = std::get_if<DeclaredHop>(&hops[at]);
     if (declared == nullptr) break;
     descended.place = std::move(declared->place);
-    descended.open =
-        SettledDimensions(declared->dims, declared->step.selects.size());
     descended.steps.push_back(std::move(declared->step));
   }
   if (at == hops.size()) return descended;
@@ -1359,7 +1197,6 @@ auto UnitLowerer::DescendFrom(RoutePlace standing, std::span<DescentHop> hops)
     descended.steps.push_back(hir::AsPathStep(std::move(step)));
   }
   descended.place = std::move(published->place);
-  descended.open = std::move(published->open);
   return descended;
 }
 
@@ -1368,14 +1205,10 @@ auto UnitLowerer::DescendPublishedFrom(
     -> std::optional<PublishedDescent> {
   PublishedDescent descended{
       .steps = {},
-      .place = InPublishedScope{.scope_class = standing, .within = {}},
-      .open = {}};
-  // A hop onto an instance, or a set of them, is a step onto the member the
-  // scope published for it; that member's type says how many objects it
-  // stands for. Selects naming one position land on the scope of the instance
-  // there, whose class the declaration the name resolved to says; selects
-  // leaving a dimension open stand on several objects, past which no name
-  // resolves (LRM 23.6).
+      .place = InPublishedScope{.scope_class = standing, .within = {}}};
+  // A hop onto an instance is a step onto the member the scope published for
+  // what stands there for it, the instance, its array or a port bound to it,
+  // and picks one of the objects that member's type says it stands for.
   const auto onto_instance = [&](const InPublishedScope& on,
                                  InstanceHop& instance) -> bool {
     const hir::ScopeClassSignature& record =
@@ -1384,25 +1217,18 @@ auto UnitLowerer::DescendPublishedFrom(
     if (!member.has_value()) return false;
     const auto* objects = unit_.types.Get(record.members.Get(*member).type)
                               .As<hir::UnitObjectsType>();
-    if (objects == nullptr) return false;
-    descended.open =
-        SettledDimensions(objects->ranges, instance.indices.size());
-    const std::optional<hir::ScopeClassId> lands_on =
-        instance.indices.size() == objects->ranges.size()
-            ? std::optional{ScopeClassOfElement(
-                  *instance.declared, instance.indices)}
-            : std::nullopt;
+    if (objects == nullptr ||
+        objects->ranges.size() != instance.indices.size()) {
+      return false;
+    }
+    const hir::ScopeClassId lands_on = ScopeClassOfInstance(*instance.instance);
     descended.steps.push_back(
         hir::PublishedStep{
             .names =
                 hir::PublishedMemberRef{
                     .scope_class = on.scope_class, .member = *member},
             .selects = std::move(instance.indices)});
-    if (!lands_on.has_value()) {
-      descended.place = OnSeveralObjects{};
-      return true;
-    }
-    descended.place = InPublishedScope{.scope_class = *lands_on, .within = {}};
+    descended.place = InPublishedScope{.scope_class = lands_on, .within = {}};
     return true;
   };
 
@@ -1423,7 +1249,6 @@ auto UnitLowerer::DescendPublishedFrom(
       };
   const auto step_into_block = [&](hir::PublishedScopeRef names,
                                    hir::ScopeClassId result_class) {
-    descended.open.clear();
     descended.steps.push_back(
         hir::PublishedStep{.names = std::move(names), .selects = {}});
     descended.place =
@@ -1432,15 +1257,14 @@ auto UnitLowerer::DescendPublishedFrom(
   };
 
   // A named block or subroutine is no object, so nothing below one is either
-  // and no step follows it. Nothing resolves past several objects either.
+  // and no step follows it.
   for (NamedHop& hop : hops) {
-    auto* on = std::get_if<InPublishedScope>(&descended.place);
-    if (on == nullptr) return std::nullopt;
-    const bool past_procedural = !on->within.empty();
+    InPublishedScope& on = descended.place;
+    const bool past_procedural = !on.within.empty();
     const bool resolved = std::visit(
         Overloaded{
             [&](InstanceHop& instance) {
-              return !past_procedural && onto_instance(*on, instance);
+              return !past_procedural && onto_instance(on, instance);
             },
             // A loop's block is named as the source names it, by the loop and
             // the select written for it, and the loop's member answers which
@@ -1449,16 +1273,16 @@ auto UnitLowerer::DescendPublishedFrom(
               if (past_procedural) return false;
               // The loop is published under its name (LRM 27.4).
               const auto found =
-                  unit_.scope_classes.Signature(on->scope_class)
+                  unit_.scope_classes.Signature(on.scope_class)
                       .loops.IdOf(
                           std::string{
                               block.block->getParentScope()->asSymbol().name});
               if (!found.has_value()) return false;
               const hir::ScopeClassId result_class =
-                  class_of_landing(*on, *block.block);
+                  class_of_landing(on, *block.block);
               return step_into_block(
                   hir::PublishedGenerateLoopRef{
-                      .scope_class = on->scope_class,
+                      .scope_class = on.scope_class,
                       .loop = *found,
                       .position = block.position,
                       .result_class = result_class},
@@ -1470,20 +1294,20 @@ auto UnitLowerer::DescendPublishedFrom(
               if (past_procedural) return false;
               // The construct is published by where the source wrote it (LRM
               // 27.5).
-              const auto found = unit_.scope_classes.Signature(on->scope_class)
+              const auto found = unit_.scope_classes.Signature(on.scope_class)
                                      .choices.IdOf(block.block->constructIndex);
               if (!found.has_value()) return false;
               const hir::ScopeClassId result_class =
-                  class_of_landing(*on, *block.block);
+                  class_of_landing(on, *block.block);
               return step_into_block(
                   hir::PublishedGenerateBlockRef{
-                      .scope_class = on->scope_class,
+                      .scope_class = on.scope_class,
                       .choice = *found,
                       .result_class = result_class},
                   result_class);
             },
             [&](ProceduralHop& procedural) {
-              on->within.push_back(std::move(procedural.step));
+              on.within.push_back(std::move(procedural.step));
               return true;
             }},
         hop);
@@ -1609,11 +1433,9 @@ auto UnitLowerer::StartInEnclosing(const slang::ast::Scope& scope)
   }
   return RouteStart{
       .below = &scope,
-      .base =
-          hir::EnclosingScopeBase{
-              .scope_class = ScopeClassOf(landed.unit_name, landed.class_path),
-              .passed = passed},
-      .leading = std::nullopt};
+      .base = hir::EnclosingScopeBase{
+          .scope_class = ScopeClassOf(landed.unit_name, landed.class_path),
+          .passed = passed}};
 }
 
 auto UnitLowerer::StartReaching(const slang::ast::Scope& target)
@@ -1633,8 +1455,7 @@ auto UnitLowerer::StartReaching(const slang::ast::Scope& target)
       *start);
 }
 
-auto UnitLowerer::StartThroughPort(
-    const WalkFrame& frame, const slang::ast::Scope& target)
+auto UnitLowerer::StartThroughPort(const slang::ast::Scope& target)
     -> std::optional<RouteOrigin> {
   if (!hir::RootsAnObject(unit_.definition)) return std::nullopt;
   const slang::ast::Scope* holder = target.getContainingInstance();
@@ -1647,35 +1468,18 @@ auto UnitLowerer::StartThroughPort(
        scope_->asSymbol().as<slang::ast::InstanceBodySymbol>().getPortList()) {
     const auto* port = member->as_if<slang::ast::InterfacePortSymbol>();
     if (port == nullptr) continue;
-    const ConnectedInterface& connected = environment_.BindingOf(*port);
-    const auto found = std::ranges::find_if(
-        connected.instances, [&](const slang::ast::InstanceSymbol* instance) {
+    const bool bound = std::ranges::any_of(
+        environment_.BindingOf(*port).instances,
+        [&](const slang::ast::InstanceSymbol* instance) {
           return static_cast<const slang::ast::Scope*>(&instance->body) ==
                  holder;
         });
-    if (found == connected.instances.end()) continue;
-    const slang::ast::InstanceBodySymbol& bound = (*found)->body;
-    // The instances are listed row-major over the port's ranges, so where the
-    // bound one stands is one select per dimension, the last varying fastest.
-    PortReach reach = ReachOfPort(frame, *port);
-    auto position = static_cast<std::uint64_t>(
-        std::distance(connected.instances.begin(), found));
-    std::vector<std::uint32_t> selects(reach.hop.dims.size());
-    for (std::size_t d = selects.size(); d-- > 0;) {
-      const std::uint64_t count = reach.hop.dims[d].ElementCount();
-      selects[d] = static_cast<std::uint32_t>(position % count);
-      position /= count;
-    }
-    reach.hop.step.selects = std::move(selects);
-    reach.hop.place = InPublishedScope{
-        .scope_class = ScopeClassOfInstance(**found), .within = {}};
+    if (!bound) continue;
     return RouteOrigin{
-        .start =
-            RouteStart{
-                .below = &bound,
-                .base = std::move(reach.base),
-                .leading = std::move(reach.hop)},
-        .written = {}};
+        .start = FromReader{},
+        .written = {WrittenStep{
+            .element = slang::ast::HierarchicalReference::Element{*port},
+            .expansions_around = 0}}};
   }
   return std::nullopt;
 }
@@ -1695,7 +1499,7 @@ auto UnitLowerer::RouteToInstance(
   // where this unit lays the scope out.
   std::optional<RouteOrigin> origin =
       LaidOutByAnotherUnit(scope)
-          ? StartThroughPort(frame, scope)
+          ? StartThroughPort(scope)
           : RouteOrigin{.start = FromReader{}, .written = {}};
   if (!origin.has_value()) origin = StartReaching(scope);
   if (!origin.has_value()) return std::nullopt;

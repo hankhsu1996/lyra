@@ -32,12 +32,14 @@ conflation.
   results. Build is the constructor; every scope class has one entry for each phase after it, and a
   phase with no work in a class is an entry with no statements rather than an absent one, so the
   runtime calls every entry and no consumer carries a case for a missing one. Whether an empty entry
-  is worth emitting is the question of whatever removes dead code, asked there once.
+  is worth emitting is the question of whatever removes dead code, asked there once. The entry
+  connecting the interface ports of a scope's instances is no phase's, since Resolve runs it as
+  often as a port is asked for, and a scope connecting none states none.
 - The rule that a generated constructor allocates the instance shell only -- each storage cell with
   its declared representation and its language default, firing nothing; port endpoint placeholders;
   the child table -- and runs no SystemVerilog semantic logic.
-- The rule that a cross-instance connection is a statement of a resolve entry, compiled with the
-  unit whose source writes it and run during Resolve against the final storage it names; Build
+- The rule that a cross-instance connection is a statement of an entry Resolve runs, compiled with
+  the unit whose source writes it and run during Resolve against the final storage it names; Build
   records nothing of it.
 - The rule that Resolve ends at a design-wide barrier: every reference bound, every driver attached
   and every connection joined before any initializer runs.
@@ -86,16 +88,16 @@ Construct the instance shell and the structural object graph. This phase runs th
 **structural** elaboration: it applies the parameter environment, evaluates generate (`if` / `for` /
 `case`) to decide which children exist, and creates child shells (recursively). It records no
 connection: a port connection, a hierarchical reference, an alias binding and a driver are each a
-statement of the resolve entry of the class whose source writes it, compiled with that class's unit,
-so each exists before any instance does and Build has nothing of them to make. Each cell takes its
-declared representation and its default as the object is built -- a variable, a static property of a
-class that is a type of no instance, a clocking block's own storage, a covergroup's event -- while a
-static property of a type of instances is the type's and is made with it in Resolve; so a reference
-bound to it in Resolve names storage that exists, and a later store is held to that representation
-rather than fixing it by running first. A net fixes what its declaration gives it -- its type, its
-fold and the contribution its net type makes (`net_resolution.md`). Build does **not** execute any
-value-level SystemVerilog body: no variable initializer, no process body, no port read, no reference
-dereference.
+statement of an entry Resolve runs, of the class whose source writes it, compiled with that class's
+unit, so each exists before any instance does and Build has nothing of them to make. Each cell takes
+its declared representation and its default as the object is built -- a variable, a static property
+of a class that is a type of no instance, a clocking block's own storage, a covergroup's event --
+while a static property of a type of instances is the type's and is made with it in Resolve; so a
+reference bound to it in Resolve names storage that exists, and a later store is held to that
+representation rather than fixing it by running first. A net fixes what its declaration gives it --
+its type, its fold and the contribution its net type makes (`net_resolution.md`). Build does **not**
+execute any value-level SystemVerilog body: no variable initializer, no process body, no port read,
+no reference dereference.
 
 Generate is Build-phase logic: its conditions are constant expressions (LRM 27.5), available from
 the parameter environment, so generate never depends on Resolve. A nested scope's parameter
@@ -126,6 +128,16 @@ and costs one bind per link: a pass-through `Top.z -> Mid.r -> Leaf.r` leaves bo
 its children's, so a reference a child's route reads through has been bound by the parent that
 connects it; a route that would read a reference bound later in the walk is a dependency the walk
 must be extended to order before it is admitted.
+
+An interface port is the reference such a route reads: a hierarchical name passes the ports of any
+instance (LRM 23.6, 25.3), so a scope's route may read a port only a scope inside it, or beside it,
+connects, and the interface connected there may itself be named through another port. No order over
+the scopes, nor over the connections of one, has each made before it is read. So a step through a
+port asks for that port, and the scope around the instance declaring it makes that one connection,
+whose own steps ask for the ports they pass in the same way; what nobody asked for is connected when
+the walk reaches the scope. Each is made once, and the asking ends, since the front end has followed
+the same names to an interface instance. A scope states these connections in an entry of its own,
+and one that connects no port states none.
 
 Resolve also attaches every driver, local or cross-unit -- they differ only in whether a route is
 traversed first -- and joins the nets each port connection merging nets and each `alias` places in
@@ -234,12 +246,13 @@ begins, so the engine's loop is unchanged (`scheduling.md`).
 2. **Build before Resolve, system-wide.** Every shell exists before any cross-instance reference is
    resolved, because a route may reach any instance of the design.
 3. **Connections are code that runs only in Resolve.** A port connection or cross-unit reference is
-   a statement of the resolve entry of the class whose source writes it, compiled with that class's
-   unit, so stating a connection never requires the other endpoint to exist, and nothing runs it
-   before Resolve.
+   a statement of an entry Resolve runs of the class whose source writes it, compiled with that
+   class's unit, so stating a connection never requires the other endpoint to exist, and nothing
+   runs it before Resolve.
 4. **Resolve respects dependency order.** A reference whose route reads another reference is bound
-   after that reference. The top-down walk realizes this for every route admitted so far; a route
-   the walk does not order is admitted only with a mechanism that does.
+   after that reference. The top-down walk realizes this for every reference but an interface port,
+   which the scope connecting it binds when it is first asked for; a route neither orders is
+   admitted only with a mechanism that does.
 5. **Resolve ends at a design-wide barrier.** No reference observable at or after Initialize is
    unbound or a reference to another reference, and every join and driver is in place. Serves LRM 4:
    an initializer is simulation and must read the connected design.

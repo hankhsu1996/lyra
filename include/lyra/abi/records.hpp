@@ -432,13 +432,15 @@ struct ScopeDeclarations {
 };
 
 // What a class of the design hierarchy tells the library about its instances:
-// what they state of themselves, and what an instance does in each phase the
-// library drives it through. The phases are listed in the order they run --
-// every route and alias is bound, then every cell takes the value its
-// declaration gives it (LRM 10.5), then every process is created (LRM 9.2);
-// each is entered on the instance, as every entry of a class's definition is.
-// What a unit publishes of its object has none of this, since no instance is
-// built of it.
+// what they state of themselves, what an instance connects the interface ports
+// of the instances it holds to (LRM 25.3), which the library has it do for each
+// before anything reaches through it and which is null where it connects none,
+// and what it does in each phase the library drives it through. The phases are
+// listed in the order they run -- every route and alias is bound, then every
+// cell takes the value its declaration gives it (LRM 10.5), then every process
+// is created (LRM 9.2); each is entered on the instance, as every entry of a
+// class's definition is. What a unit publishes of its object has none of this,
+// since no instance is built of it.
 //
 // The summary of what each method the scope's published class introduces
 // accesses is listed at the method's position there, as the body the
@@ -451,6 +453,7 @@ struct ScopeDeclarations {
 struct ScopeInfo {
   ScopeDeclarations scope_declarations;
   value::ConstantSpan<const AccessSummary*> published_summaries;
+  ScopePhase bind_child_ports = nullptr;
   ScopePhase resolve = nullptr;
   ScopePhase initialize = nullptr;
   ScopePhase create_processes = nullptr;
@@ -1114,10 +1117,11 @@ constexpr void ForEachField(
 
 template <typename Visit>
 constexpr void ForEachField(const ScopeInfo& record, const Visit& visit) {
-  const auto& [scope_declarations, published_summaries, resolve, initialize, create_processes] =
+  const auto& [scope_declarations, published_summaries, bind_child_ports, resolve, initialize, create_processes] =
       record;
   visit(scope_declarations);
   visit(published_summaries);
+  visit(bind_child_ports);
   visit(resolve);
   visit(initialize);
   visit(create_processes);

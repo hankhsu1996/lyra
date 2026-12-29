@@ -117,7 +117,6 @@
 #include "lyra/support/event_edge.hpp"
 #include "lyra/support/force_targets.hpp"
 #include "lyra/support/lowering_policy.hpp"
-#include "lyra/support/range_direction.hpp"
 
 namespace slang::ast {
 class ClockingBlockSymbol;
@@ -169,13 +168,6 @@ struct DeclaredClocking {
 struct StructuralDataObjectBinding {
   ScopeFrameId home_frame{};
   hir::StructuralDataObjectId var_id{};
-};
-
-// Where an interface port stands, as its own unit reaches it: the scope that
-// declares it, and its identity there.
-struct InterfacePortBinding {
-  ScopeFrameId home_frame{};
-  hir::InterfacePortId port{};
 };
 
 struct SubroutineBinding {
@@ -424,69 +416,6 @@ struct ScopePublicationRecord {
       clockings;
 };
 
-// Adjacent positions kept out of one dimension, counted the way that
-// dimension's declared range counts positions. It names no dimension of its
-// own: a part select is written before the walk that reads it knows what the
-// path lands on, and keeping every position is the positions spanning the
-// whole of whatever that turns out to be.
-struct KeptPositions {
-  std::uint32_t first;
-  std::uint32_t count;
-};
-
-// One dimension of a declaration standing for objects, and which of its
-// positions are in play (LRM 23.3.3.4, 23.3.3.5). So a port that binds every
-// object it stands for and a name that selected a part of one are the same
-// statement at two widths.
-//
-// LRM 23.3.3.5 pairs two such dimensions left index to left index, which is a
-// statement about ends rather than about coordinates. So the conversion between
-// a position and the offset of that position from the left end is the whole of
-// the pairing, and both directions of it live here: one side of a connection
-// converts to an offset, the other converts back.
-struct OpenDimension {
-  hir::UnpackedRange declared;
-  KeptPositions kept;
-
-  // How far in from the left end the element at `position` sits. A position is
-  // counted from the lower end of the declared range, which is the left end
-  // unless the range descends.
-  [[nodiscard]] auto OffsetFromLeft(std::uint32_t position) const
-      -> std::uint32_t {
-    return support::IsDescending(declared.Direction())
-               ? kept.first + kept.count - 1 - position
-               : position - kept.first;
-  }
-
-  // The position of the element sitting `offset` places in from the left end,
-  // which is `OffsetFromLeft` read the other way.
-  [[nodiscard]] auto PositionFromLeft(std::uint32_t offset) const
-      -> std::uint32_t {
-    return support::IsDescending(declared.Direction())
-               ? kept.first + kept.count - 1 - offset
-               : kept.first + offset;
-  }
-};
-
-// Every position of every dimension, which is what a declaration nothing has
-// selected out of leaves in play. A declaration standing for one object has no
-// dimension, so it leaves nothing, which is what makes a scalar port the empty
-// case of a ranged one everywhere below.
-[[nodiscard]] inline auto WholeDimensions(
-    std::span<const hir::UnpackedRange> dims) -> std::vector<OpenDimension> {
-  std::vector<OpenDimension> open;
-  open.reserve(dims.size());
-  for (const hir::UnpackedRange& dim : dims) {
-    open.push_back(
-        OpenDimension{
-            .declared = dim,
-            .kept = KeptPositions{
-                .first = 0,
-                .count = static_cast<std::uint32_t>(dim.ElementCount())}});
-  }
-  return open;
-}
-
 // Where a walk stands once its steps are taken: still in this unit's layout,
 // where what it reaches is this unit's own declaration, or on a scope reached
 // through what it published -- one of another unit, or a generate block of
@@ -503,13 +432,7 @@ struct InPublishedScope {
   std::vector<support::DefPathData> within;
 };
 
-// The walk stands on several objects of another unit: a set it stepped onto
-// with a dimension still unselected. It is no one scope, so no name resolves
-// past it until a select picks one object out (LRM 23.6); what it reaches is
-// the set, as a connection binding a port to several instances does.
-struct OnSeveralObjects {};
-
-using RoutePlace = std::variant<InOwnScope, InPublishedScope, OnSeveralObjects>;
+using RoutePlace = std::variant<InOwnScope, InPublishedScope>;
 
 // How a reader reaches a scope elsewhere on the elaborated hierarchy: where
 // navigation starts, the descent from there, and where that leaves it. What
@@ -519,11 +442,6 @@ struct ScopeRoute {
   hir::RouteBase base;
   std::vector<hir::PathStep> steps;
   RoutePlace place;
-  // The coordinates of that landing the name left open, outermost first. A
-  // name reaching one object leaves none, so this is empty for every reference
-  // to storage; a connection may leave some, because a port is handed on whole
-  // or in part and both are several objects rather than one.
-  std::vector<OpenDimension> open;
 
   // The route out `hops` enclosing edges of the reader's own layout, which
   // descends nowhere -- zero of them for the reader's own scope.
@@ -531,24 +449,25 @@ struct ScopeRoute {
     return ScopeRoute{
         .base = hir::InUnitBase{.hops = hops},
         .steps = {},
-        .place = InOwnScope{},
-        .open = {}};
+        .place = InOwnScope{}};
   }
 };
 
 // A hop of a descent this unit declares nothing about, as the front end says
-// the name reached it: an instance, with the coordinates the name wrote for
-// it; a block of a loop generate, by the label of the loop and the select the
-// name wrote, evaluated in each object the name is read in (LRM 27.4); a block
-// that stands alone or that a conditional chose, by where the source wrote its
-// construct among those of its scope (LRM 27.5); or a named block, a subroutine
-// or a clocking block, none of which is an object (LRM 23.9, 14.7). An
-// instance and a block carry the declaration the front end resolved the name
+// the name reached it: an instance, by the name of what stands for it in the
+// scope above -- the instance or instance array declared there, or an
+// interface port bound to it (LRM 25.3) -- and its position in each dimension
+// of that; a block of a loop generate, by the label of the loop and the select
+// the name wrote, evaluated in each object the name is read in (LRM 27.4); a
+// block that stands alone or that a conditional chose, by where the source
+// wrote its construct among those of its scope (LRM 27.5); or a named block, a
+// subroutine or a clocking block, none of which is an object (LRM 23.9, 14.7).
+// An instance and a block carry the declaration the front end resolved the name
 // to, which is built where the name is read and says which class the object
 // is. It is resolved against what the scope standing above it published,
 // which is known only once the whole descent is in hand.
 struct InstanceHop {
-  const slang::ast::Symbol* declared = nullptr;
+  const slang::ast::InstanceSymbol* instance = nullptr;
   std::string name;
   std::vector<std::uint32_t> indices;
 };
@@ -565,57 +484,45 @@ struct ProceduralHop {
 using NamedHop =
     std::variant<InstanceHop, LoopBlockHop, ChosenBlockHop, ProceduralHop>;
 
-// A hop of a descent this unit declares: the step it stands as, where that
+// A hop of a descent this unit declares: the step it stands as, and where that
 // leaves the walk -- on the scope of another unit where this unit's
 // declaration says which, a child it declares or the interface a port of it
-// carries, and in its own layout otherwise -- and how many objects that
-// declaration says it stands over, outermost first, empty where it stands for
-// one.
+// carries, and in its own layout otherwise.
 struct DeclaredHop {
   hir::PathStep step;
   RoutePlace place;
-  std::vector<hir::UnpackedRange> dims;
 };
 
 // One hop of a descent: one this unit declares, or one resolved against what
 // the scope above it published.
 using DescentHop = std::variant<DeclaredHop, NamedHop>;
 
-// Where a descent ends up: its steps, where they leave a route taking them,
-// and the coordinates of that landing left open.
+// Where a descent ends up: its steps, and where they leave a route taking them.
 struct Descent {
   std::vector<hir::PathStep> steps;
   RoutePlace place;
-  std::vector<OpenDimension> open;
 };
 
 // The same for a descent through published scope classes alone, which steps
-// only through what each published: it stands on one of them, or on several
-// objects of a set it left a dimension of unselected.
+// only through what each published and so stands on one of them.
 struct PublishedDescent {
   std::vector<hir::PublishedStep> steps;
-  RoutePlace place;
-  std::vector<OpenDimension> open;
+  InPublishedScope place;
 };
 
-// The reach an interface port of this unit is (LRM 25.3): the base of a route
-// to the scope that carries it, and the port as the descent's first hop,
-// standing for every object it carries until a coordinate picks one.
-struct PortReach {
-  hir::RouteBase base;
-  DeclaredHop hop;
+// The instance an interface port is bound to at one of its positions (LRM
+// 25.3), and that position in each dimension the port declares.
+struct BoundInstance {
+  const slang::ast::InstanceSymbol* instance = nullptr;
+  std::vector<std::uint32_t> selects;
 };
 
-// Where a name that leaves the reader's instance starts: the base the route
-// takes, the hop that brings it to stand in `below` where one does, and
-// `below`, the scope the rest of the descent starts under. A name searched
-// upward starts at the enclosing scope it landed in (LRM 23.8) and needs no
-// hop; one written through an interface port starts at the port and stands in
-// the instance bound there (LRM 25.3).
+// Where a name searched upward starts (LRM 23.8): the base the route takes,
+// and `below`, the enclosing scope the search landed in, which the descent
+// starts under.
 struct RouteStart {
   const slang::ast::Scope* below = nullptr;
-  hir::RouteBase base;
-  std::optional<DeclaredHop> leading;
+  hir::EnclosingScopeBase base;
 };
 
 // The select a route takes for a loop's block it passes, lowered beside the
@@ -669,8 +576,10 @@ auto StepsOf(
 // select that path writes for a loop generate picks the block the route
 // passes, in each object the route is walked from (LRM 23.6, 27.4); a route
 // no name writes, to the scope a class belongs to, passes no loop it would
-// have to pick a block of. The path of a name the body of a sequence or
-// property writes goes on from the one its declaration was reached by.
+// have to pick a block of. Each interface port that path passes stands for the
+// instance bound to it in the object the route has reached there (LRM 25.3).
+// The path of a name the body of a sequence or property writes goes on from
+// the one its declaration was reached by.
 struct RouteOrigin {
   std::variant<FromReader, RouteStart> start;
   std::vector<WrittenStep> written;
@@ -678,10 +587,11 @@ struct RouteOrigin {
 
 // Whether the declaration the front end resolved a name to is what the name
 // reaches in every object of the scope being lowered: only for a name that
-// stays inside the reader's instance and passes no generate block. One that
-// left the instance reaches what stands where it lands in each instance (LRM
-// 23.8), and which body a generate block is, is each object's own (LRM 27.4,
-// 27.5), so for either the resolved declaration is the target only in the
+// stays inside the reader's instance and passes no generate block and no
+// interface port. One that left the instance reaches what stands where it
+// lands in each instance (LRM 23.8), which body a generate block is, is each
+// object's own (LRM 27.4, 27.5), and so is what a port is bound to (LRM 25.3),
+// so for each of them the resolved declaration is the target only in the
 // elaboration the front end resolved it in.
 [[nodiscard]] auto NamesOwnDeclaration(const RouteOrigin& origin) -> bool;
 
@@ -1138,21 +1048,6 @@ class UnitLowerer {
   auto ScopeClassOfInstance(const slang::ast::InstanceSymbol& instance)
       -> hir::ScopeClassId;
 
-  // The same for the instance `selects` picks out of what `declared` declares
-  // -- an instance, or an instance array, a position in each of its
-  // dimensions. What a scope holding it published says only how many objects
-  // the declaration stands for, so a name reaching one reads which instance
-  // it is off the declaration the front end resolved it to (LRM 23.6).
-  auto ScopeClassOfElement(
-      const slang::ast::Symbol& declared,
-      std::span<const std::uint32_t> selects) -> hir::ScopeClassId;
-
-  // The same for the instance bound at the position `selects` picks out of
-  // the interface port `port` (LRM 25.3).
-  auto ScopeClassBoundTo(
-      const slang::ast::InterfacePortSymbol& port,
-      std::span<const std::uint32_t> selects) -> hir::ScopeClassId;
-
   // The same class named without being read, as a type naming an interface
   // (LRM 25.9) names it: the name alone reads nothing of that unit, and a
   // name reaching into the instance a handle holds reads the class there.
@@ -1200,35 +1095,6 @@ class UnitLowerer {
   // refused there.
   [[nodiscard]] auto NetDeclarationOf(const slang::ast::NetSymbol& net)
       -> diag::Result<hir::StructuralNetDecl>;
-
-  // What the interface port `port` stands for: as many interface instances as
-  // the range it declares. The type is made where this unit's ports are
-  // published and read back here, so what the unit published about the port
-  // and the member it builds for it are one type.
-  [[nodiscard]] auto InterfacePortType(const slang::ast::Symbol& port) const
-      -> hir::TypeId {
-    const auto it = interface_port_types_.find(&port);
-    if (it == interface_port_types_.end()) {
-      throw InternalError(
-          "UnitLowerer::InterfacePortType: a unit publishes every interface "
-          "port it declares before any of its bodies lower");
-    }
-    return it->second;
-  }
-
-  // The objects that port stands for, as its own type states them: the
-  // declared range of each dimension.
-  [[nodiscard]] auto InterfacePortObjects(const slang::ast::Symbol& port) const
-      -> hir::UnitObjectsType {
-    const auto* objects =
-        unit_.types.Get(InterfacePortType(port)).As<hir::UnitObjectsType>();
-    if (objects == nullptr) {
-      throw InternalError(
-          "UnitLowerer::InterfacePortObjects: an interface port stands for "
-          "the instances its connection named");
-    }
-    return *objects;
-  }
 
   // Whether `declared` is a `ref` port's internal name, which stands for the
   // variable connected to it (LRM 23.3.3.2). The unit's ports decide it, so
@@ -2059,10 +1925,10 @@ class UnitLowerer {
       const WalkFrame& frame, const slang::ast::Scope& target,
       RouteOrigin origin) -> diag::Result<std::optional<ScopeRoute>>;
 
-  // Where a name written in this unit starts: through an interface port or
-  // upward at the enclosing scope it landed in, where it leaves the unit's
-  // instance, and at the reader for a name that never leaves and for every
-  // name a namespace unit writes, since a namespace has no instance to leave.
+  // Where a name written in this unit starts: at the enclosing scope it landed
+  // in, where it leaves the unit's instance upward, and at the reader for a
+  // name that does not and for every name a namespace unit writes, since a
+  // namespace has no instance to leave.
   // The name is `found`, reached by `written`, the path the source wrote to it,
   // empty for a name written plainly; how it was spelled decides nothing.
   [[nodiscard]] auto StartOf(
@@ -2096,13 +1962,12 @@ class UnitLowerer {
   [[nodiscard]] auto StartReaching(const slang::ast::Scope& target)
       -> std::optional<RouteOrigin>;
 
-  // Where this reader at `frame` starts reaching `target` through an interface
-  // port of its instance bound to the instance `target` stands in: at the port,
-  // at the position it holds that instance, as a name through it starts, since
-  // a type that instance declares is named through the port (LRM 6.18, 25.3,
-  // 25.10). Nothing where no port of the reader is bound to that instance.
-  [[nodiscard]] auto StartThroughPort(
-      const WalkFrame& frame, const slang::ast::Scope& target)
+  // Where this reader starts reaching `target` through an interface port of its
+  // instance bound to the instance `target` stands in: at the port, as a name
+  // through it starts, since a type that instance declares is named through the
+  // port (LRM 6.18, 25.3, 25.10). Nothing where no port of the reader is bound
+  // to that instance.
+  [[nodiscard]] auto StartThroughPort(const slang::ast::Scope& target)
       -> std::optional<RouteOrigin>;
 
   // The class the unit of the instance holding `scope` published that scope
@@ -2140,23 +2005,6 @@ class UnitLowerer {
   // reader may name; any other is reached through what it published.
   [[nodiscard]] auto IsOwnScope(
       const WalkFrame& frame, const slang::ast::Scope& target) const -> bool;
-
-  // How this reader reaches the objects a port connection's actual names when
-  // that actual goes through one of the reader's own interface ports (LRM
-  // 25.3, 23.3.3.4): the port is the first step and says which unit the
-  // descent starts in; each hop after it either carries a coordinate on the
-  // hop before it -- already the position the select resolved to, since
-  // spending the declared range is what resolving it does -- or names one more
-  // step down, resolved against what the scope standing above it published. A
-  // coordinate the path did not write stays open, and a part it selected
-  // narrows the outermost one, because a port is handed on whole or in part
-  // and both name several objects at once; a single name reaches one object and
-  // is routed as any name is. Nothing when the path is of a shape the walk does
-  // not take.
-  [[nodiscard]] auto ReachThroughInterfacePort(
-      const WalkFrame& frame,
-      const slang::ast::HierarchicalReference& reference)
-      -> diag::Result<std::optional<ScopeRoute>>;
 
   // A set of accesses as the static prefixes naming what each reaches -- the
   // reads a wait watches, or the writes an implicit list leaves out and the run
@@ -2278,40 +2126,33 @@ class UnitLowerer {
   // here.
   auto PublishNamespace() -> diag::Result<void>;
 
-  [[nodiscard]] auto LookupInterfacePortBinding(const slang::ast::Symbol& port)
-      const -> std::optional<InterfacePortBinding>;
-
-  // How this reader reaches the interface an enclosing scope's `port` carries
-  // (LRM 25.3). The port is the whole of this unit's reach to it: what stands
-  // behind it belongs to a unit this one reaches no other way, so any other
-  // route to the same object would describe a different design -- which is why
-  // the frontend's own resolution of the port to that object is not what this
-  // reads. Where the route goes from there is the caller's, so one derivation
-  // serves a name read through the port and a connection handing the port's
-  // interface on.
-  [[nodiscard]] auto ReachOfPort(
-      const WalkFrame& frame, const slang::ast::InterfacePortSymbol& port)
-      -> PortReach;
-
-  // Where a walk through `port` stands once `selects` are written after it:
-  // on the instance bound at the position they pick out, or on several where
-  // they leave a dimension of the port unselected.
-  [[nodiscard]] auto PlaceThroughPort(
+  // The instance bound to the interface port `port` that `scope` stands in or
+  // is the body of, or nothing where it stands in none of them.
+  [[nodiscard]] auto BoundInstanceHolding(
       const slang::ast::InterfacePortSymbol& port,
-      std::span<const std::uint32_t> selects) -> RoutePlace;
+      const slang::ast::Scope& scope) -> std::optional<BoundInstance>;
 
-  // Fills `route` with the descent `hops` state, resolving each hop this unit
-  // declares nothing about against what the scope standing above it published,
-  // and stating which scope the whole route lands on. Both follow the descent
-  // forward, since which scope stands at a hop is what every hop before it
-  // decided. False where a hop names nothing that scope published, which a
-  // name the front end resolved reaches only where the design publishes less
-  // than it declares.
-  [[nodiscard]] auto ClassifyDescent(
-      ScopeRoute& route, std::span<DescentHop> hops) -> bool;
+  // The hops a name written along `written` takes from `from` down to `to`: at
+  // each interface port the path passes, from the scope declaring the port onto
+  // the instance bound to it (LRM 25.3). Nothing where the path does not lead
+  // there, or passes a scope no route walks.
+  [[nodiscard]] auto NamedHopsAlong(
+      const slang::ast::Scope& from, std::span<const WrittenStep> written,
+      const slang::ast::Scope& to, const LoopSelectOf& select_of)
+      -> std::optional<std::vector<DescentHop>>;
 
-  // The same walk from wherever it starts, `standing`. The hops this unit
-  // declares come first, and the rest step through published scope classes.
+  // `route` taken on through `hops`. Nothing where a hop names nothing the
+  // scope it stands on published.
+  [[nodiscard]] auto ExtendRoute(ScopeRoute route, std::span<DescentHop> hops)
+      -> std::optional<ScopeRoute>;
+
+  // The descent `hops` state from wherever it starts, `standing`, resolving
+  // each hop this unit declares nothing about against what the scope standing
+  // above it published, and stating which scope the whole of it lands on. Both
+  // follow the descent forward, since which scope stands at a hop is what every
+  // hop before it decided. The hops this unit declares come first. Nothing
+  // where a hop names nothing that scope published, which a name the front end
+  // resolved reaches only where the design publishes less than it declares.
   [[nodiscard]] auto DescendFrom(
       RoutePlace standing, std::span<DescentHop> hops)
       -> std::optional<Descent>;
@@ -2352,10 +2193,10 @@ class UnitLowerer {
       -> std::vector<hir::StaticPrefix>;
 
   // Where each of `names`, the names a read was reached by, starts: once per
-  // name leaving the reader's instance or selecting a loop's block, which
-  // reaches a different block from each object, and at the reader, once, for
-  // every other name that stays inside it, as for a read put together with no
-  // names at all.
+  // name leaving the reader's instance or passing a generate block or an
+  // interface port, which reaches a different place from each object, and at
+  // the reader, once, for every other name that stays inside it, as for a read
+  // put together with no names at all.
   [[nodiscard]] auto StartsOfNames(
       const WalkFrame& frame,
       std::span<const slang::ast::Expression* const> names)
@@ -2520,9 +2361,13 @@ class UnitLowerer {
   // many connections name it.
   std::unordered_map<const hir::UnitSignature*, hir::TypeImportMemo>
       signature_type_memos_;
-  // What each of this unit's interface ports stands for.
-  std::unordered_map<const slang::ast::Symbol*, hir::TypeId>
-      interface_port_types_;
+  // Where each instance bound to an interface port a name passed stands among
+  // the instances bound there, by the instance's body, so naming every one of
+  // them costs one lookup each.
+  std::unordered_map<
+      const slang::ast::Symbol*,
+      std::unordered_map<const slang::ast::Scope*, BoundInstance>>
+      bound_instances_;
   // The variables of this unit a `ref` port gives a name to.
   std::unordered_set<const slang::ast::Symbol*> ref_port_variables_;
   // The variables of this unit one continuous assignment gives the whole of

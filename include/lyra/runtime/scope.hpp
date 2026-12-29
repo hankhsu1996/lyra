@@ -99,6 +99,15 @@ class Scope : public GcObject {
   [[nodiscard]] auto EnclosingScope(
       const abi::ObjectDefinition* cls, std::int64_t passed) -> Scope*;
 
+  // This scope, once the interface port at `port` among the members its class
+  // published is connected (LRM 25.3), which the scope around it does.
+  [[nodiscard]] auto WithPortBound(std::int64_t port) -> Scope*;
+
+  // Runs the body connecting the ports of the instances this scope holds,
+  // where its class has one. The body connects the ones it is told to connect
+  // now, so it is run as often as one of them is asked for.
+  void ConnectChildPorts();
+
   // This instance's own source of seeds for the static processes and static
   // initializers declared within it (LRM 18.14.1). Meaningful on a module,
   // interface, or program instance; a caller names that instance rather than

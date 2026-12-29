@@ -1467,22 +1467,14 @@ auto ScopePublicationRecord::ByHolder::operator()(
 
 auto UnitLowerer::ReservedInterfacePort(
     const slang::ast::InterfacePortSymbol& port) const -> hir::InterfacePortId {
-  const auto binding = LookupInterfacePortBinding(port);
-  if (!binding.has_value()) {
+  const auto found = FindInDeclaredScopes(
+      declared_scopes_, &DeclaredScope::interface_port_bindings, &port);
+  if (!found.has_value()) {
     throw InternalError(
         "UnitLowerer::ReservedInterfacePort: the declaration pass reserves an "
         "identity for every interface port a scope declares");
   }
-  return binding->port;
-}
-
-auto UnitLowerer::LookupInterfacePortBinding(const slang::ast::Symbol& port)
-    const -> std::optional<InterfacePortBinding> {
-  const auto found = FindInDeclaredScopes(
-      declared_scopes_, &DeclaredScope::interface_port_bindings, &port);
-  if (!found.has_value()) return std::nullopt;
-  return InterfacePortBinding{
-      .home_frame = found->first->frame, .port = *found->second};
+  return *found->second;
 }
 
 auto UnitLowerer::ReservedDataObject(const slang::ast::ValueSymbol& declared)

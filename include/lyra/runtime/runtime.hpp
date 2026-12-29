@@ -37,6 +37,7 @@
 #include "lyra/runtime/effect_storage.hpp"
 #include "lyra/runtime/event_queue.hpp"
 #include "lyra/runtime/file_table.hpp"
+#include "lyra/runtime/interface_port_connections.hpp"
 #include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/job_queue.hpp"
@@ -768,6 +769,7 @@ class Runtime final : public RuntimeEffects {
   // Every assertion control the design registered (LRM 20.11).
   AssertionControls assertion_controls_;
   BoundMembers bound_members_;
+  InterfacePortConnections interface_ports_;
   // The scopes of each class some code asked for, in the tree's order, found
   // the first time it asks.
   std::map<const abi::ObjectDefinition*, std::vector<Scope*>> scopes_of_class_;

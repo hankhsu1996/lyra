@@ -1443,6 +1443,8 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kStop:
     case support::BuiltinFn::kExit:
     case support::BuiltinFn::kEnclosingScope:
+    case support::BuiltinFn::kWithPortBound:
+    case support::BuiltinFn::kClaimPortConnection:
     case support::BuiltinFn::kScopesOfClassCount:
     case support::BuiltinFn::kScopeOfClassAt:
     case support::BuiltinFn::kLoopBlocksAdd:

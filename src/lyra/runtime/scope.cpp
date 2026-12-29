@@ -18,11 +18,13 @@
 #include "lyra/runtime/class_definition.hpp"
 #include "lyra/runtime/hierarchical_name.hpp"
 #include "lyra/runtime/hierarchy_segment.hpp"
+#include "lyra/runtime/interface_port_connections.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/positions_by_name.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/run_work.hpp"
+#include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/value/string.hpp"
 
 namespace lyra::runtime {
@@ -170,6 +172,18 @@ void Scope::PrintHierarchicalPath(base::OutputStream& out) const {
 void Scope::Enter(abi::ScopePhase abi::ScopeInfo::* phase) {
   const ChargedTo<kKeepsStatistics> charged(*this);
   (Info().*phase)(this);
+}
+
+void Scope::ConnectChildPorts() {
+  if (Info().bind_child_ports == nullptr) return;
+  Enter(&abi::ScopeInfo::bind_child_ports);
+}
+
+auto Scope::WithPortBound(std::int64_t port) -> Scope* {
+  if (parent_ != nullptr) {
+    CurrentRuntime().InterfacePorts().Connect(*parent_, *this, port);
+  }
+  return this;
 }
 
 void Scope::Resolve() {

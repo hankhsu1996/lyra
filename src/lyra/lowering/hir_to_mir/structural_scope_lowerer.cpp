@@ -962,21 +962,45 @@ auto StepToOwnedChild(
       .place = InPublishedScope{}};
 }
 
+// Where the interface port `port` of `scope` stands among the members the scope
+// published, which the scope around it knows the port by.
+auto PublishedPortOf(
+    const hir::StructuralScope& scope, hir::InterfacePortId port)
+    -> hir::PublishedMemberId {
+  const auto& members = scope.Publication().members;
+  for (const hir::PublishedMemberId id : members.Ids()) {
+    if (members.Get(id) == hir::PublishedDecl{port}) return id;
+  }
+  throw InternalError(
+      "PublishedPortOf: a scope publishes every interface port it declares -- "
+      "please report this as a bug");
+}
+
 // Descends one element through an interface port of the scope `from` stands
 // in: the borrowed reference the parent bound there (LRM 25.3), selected, since
 // a port carrying a range is one member standing for every instance bound to
-// it. Everything past it belongs to the unit the port names, which this
-// artifact does not lower -- the same place an owned child whose body is
-// another unit leaves it.
+// it. A connection this scope makes may pass one of its own ports on before
+// the parent has connected it, so the port is asked for as another scope's is.
+// Everything past it belongs to the unit the port names, which this artifact
+// does not lower -- the same place an owned child whose body is another unit
+// leaves it.
 auto StepThroughInterfacePort(
     UnitLowerer& unit_lowerer, mir::Builder block, const ReachedPlace& from,
     hir::InterfacePortId port, std::span<const std::uint32_t> selects)
     -> ReachedPlace {
   const StructuralScopeLowerer& scope =
       OwnScopeOf(from, "StepThroughInterfacePort");
+  const ReachedPlace holding_port{
+      .expr = ObjectAs(
+          block,
+          WithPortBound(
+              unit_lowerer, block, from.expr,
+              PublishedPortOf(scope.HirScope(), port)),
+          block.Get(from.expr).type),
+      .place = from.place};
   return ReachedPlace{
       .expr = SelectedMember(
-          unit_lowerer, block, from, scope.TranslateInterfacePort(port),
+          unit_lowerer, block, holding_port, scope.TranslateInterfacePort(port),
           selects),
       .place = InPublishedScope{}};
 }
@@ -1559,23 +1583,23 @@ auto ComposeBoundObjects(
 }
 
 // Binds a child's interface port to the interface instances the connection
-// names (LRM 25.3), in the resolve phase where the object tree is complete: the
-// route to the child's member yields a pointer to the slot the child holds, the
-// routes to the interfaces yield the objects, and one store fills the one with
-// the other. The child owns no storage on either side, so nothing else happens
+// names (LRM 25.3), where the object tree is complete: the route to the
+// child's member yields a pointer to the slot the child holds, the routes to
+// the interfaces yield the objects, and one store fills the one with the
+// other. The child owns no storage on either side, so nothing else happens
 // here -- the same shape a `ref` port's alias bind takes, over objects rather
 // than a cell.
 auto InstallInterfacePortConnection(
-    StructuralScopeLowerer& lowerer, const WalkFrame& resolve_frame,
+    StructuralScopeLowerer& lowerer, const WalkFrame& frame,
     const hir::InterfacePortConnection& conn) -> diag::Result<void> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
-  mir::Builder block = resolve_frame.Builder();
+  mir::Builder block = frame.Builder();
   // What the member holds is a handle on each object it stands for, which is
   // the same function of its declared type the declaring unit built it from.
   const hir::DataCell port = hir::CellOf(conn.endpoint.leaf);
   const mir::TypeId member_type = unit_lowerer.MemberCellType(
       unit_lowerer.TranslateType(port.type), port.storage);
-  auto nav = BuildRouteValue(lowerer, resolve_frame, conn.endpoint);
+  auto nav = BuildRouteValue(lowerer, frame, conn.endpoint);
   if (!nav) return std::unexpected(std::move(nav.error()));
   const mir::ExprId target =
       block.Deref(unit_lowerer.Unit().types, *nav, member_type);
@@ -1583,7 +1607,7 @@ auto InstallInterfacePortConnection(
   std::vector<mir::ExprId> handles;
   handles.reserve(conn.peers.size());
   for (const hir::ObjectRoute& peer : conn.peers) {
-    auto handle = BuildRouteValue(lowerer, resolve_frame, peer);
+    auto handle = BuildRouteValue(lowerer, frame, peer);
     if (!handle) return std::unexpected(std::move(handle.error()));
     handles.push_back(*handle);
   }
@@ -1603,6 +1627,42 @@ auto InstallInterfacePortConnection(
               mir::MakeAssignExpr(
                   unit_lowerer.Unit().builtins, target, value))});
   return {};
+}
+
+// Makes each interface port connection of the scope, in the body that does so
+// for the library, which says of each whether it is to be made now: a
+// connection may name its interface through a port another one connects (LRM
+// 23.6), and asks for that one as it is made. A connection holding what is not
+// yet supported is reported, and the others are still made.
+void InstallInterfacePortConnections(
+    StructuralScopeLowerer& lowerer, const WalkFrame& body_frame) {
+  UnitLowerer& unit_lowerer = lowerer.Owner();
+  const hir::StructuralScope& scope = lowerer.HirScope();
+  for (const hir::PortConnectionId id : scope.port_connections.Ids()) {
+    const hir::PortConnection& made = scope.port_connections.Get(id);
+    const auto* conn = std::get_if<hir::InterfacePortConnection>(&made.kind);
+    if (conn == nullptr) continue;
+    const diag::FailureContext at(made.span);
+    const WalkFrame frame = body_frame.WithSpan(made.span);
+    mir::Builder block = frame.Builder();
+    const auto child = BuildRouteWalk(
+        lowerer, frame, conn->endpoint.base, conn->endpoint.steps);
+    if (!child) {
+      lowerer.Refuse(child.error());
+      continue;
+    }
+    const mir::ExprId to_be_made = ClaimPortConnection(
+        unit_lowerer, block, child->expr,
+        std::get<hir::PublishedMemberLeaf>(conn->endpoint.leaf).member);
+    mir::Block connecting;
+    if (auto installed = InstallInterfacePortConnection(
+            lowerer, frame.WithBlock(&connecting), *conn);
+        !installed) {
+      lowerer.Refuse(std::move(installed.error()));
+      continue;
+    }
+    block.AppendIfThen(to_be_made, std::move(connecting));
+  }
 }
 
 // A run of `width` positions of a join's side, as the parts of nets that have
@@ -2135,34 +2195,30 @@ void InstallClockingBlocks(
   }
 }
 
-// Realizes a connection that carries data across the boundary (LRM 23.3.3).
-// An input or an output port is the implied continuous assignment between the
-// child's member and the parent's expression, lowered as a scope-level
-// `assign` is: the run carries one giving the whole of an object unchanged to
-// the whole of another, and any other is a synthesized process. A `ref` port
-// carries no edge and is emitted into the resolve block instead, binding the
-// child's reference member -- reached by the route to it -- as another name of
-// what the connection names: one statement, with no second cell and no
-// continuous assignment. An input left unconnected is driven by its pull alone,
-// and by nothing where it has none.
+// Realizes `data`, the connection `pc` is, which carries data across the
+// boundary (LRM 23.3.3). An input or an output port is the implied continuous
+// assignment between the child's member and the parent's expression, lowered as
+// a scope-level `assign` is: the run carries one giving the whole of an object
+// unchanged to the whole of another, and any other is a synthesized process. A
+// `ref` port carries no edge and is emitted into the resolve block instead,
+// binding the child's reference member -- reached by the route to it -- as
+// another name of what the connection names: one statement, with no second cell
+// and no continuous assignment. An input left unconnected is driven by its pull
+// alone, and by nothing where it has none.
 //
 // A port merging the nets on its two sides -- a bidirectional one, or an input
 // or an output between nets alike (LRM 23.3.3.7) -- carries no data in either
 // direction and states no direction at all, so it is not one of these; what it
 // states is which positions resolve together, which is a join.
-auto InstallPortConnection(
+auto InstallDataPortConnection(
     StructuralScopeLowerer& lowerer, WalkFrame frame, WalkFrame resolve_frame,
     WalkFrame init_frame, WalkFrame activate_frame,
-    const hir::PortConnection& pc) -> diag::Result<void> {
+    const hir::PortConnection& pc, const hir::DataPortConnection& data)
+    -> diag::Result<void> {
   const diag::FailureContext at(pc.span);
   mir::Builder resolve_block = resolve_frame.Builder();
   const hir::StructuralScope& hir_scope = lowerer.HirScope();
   UnitLowerer& unit_lowerer = lowerer.Owner();
-  if (const auto* iface = std::get_if<hir::InterfacePortConnection>(&pc.kind)) {
-    return InstallInterfacePortConnection(
-        lowerer, resolve_frame.WithSpan(pc.span), *iface);
-  }
-  const auto& data = std::get<hir::DataPortConnection>(pc.kind);
   // A `ref` port binds once and is done, and a bidirectional one is always a
   // join; an input and an output that merge no nets share the reactive edge
   // built below and differ only in which end of it drives (LRM 23.3.3).
@@ -2180,7 +2236,7 @@ auto InstallPortConnection(
       break;
     case support::PortDirection::kInOut:
       throw InternalError(
-          "InstallPortConnection: a bidirectional connection carries no "
+          "InstallDataPortConnection: a bidirectional connection carries no "
           "data across the boundary and is recorded as the join it is, so "
           "it never reaches the connection switch");
     case support::PortDirection::kRef: {
@@ -2207,7 +2263,7 @@ auto InstallPortConnection(
       const auto* peer = std::get_if<hir::ExprId>(&data.peer);
       if (peer == nullptr) {
         throw InternalError(
-            "InstallPortConnection: a 'ref' port cannot be left "
+            "InstallDataPortConnection: a 'ref' port cannot be left "
             "unconnected, so its connection always names a peer");
       }
       auto peer_or = lowerer.Expressions().LowerLhsExpr(
@@ -2280,14 +2336,17 @@ auto InstallPortConnection(
 // Realizes every connection of the scope that carries data across the
 // boundary. A connection holding what is not yet supported is reported, and
 // the others are still realized.
-void InstallPortConnections(
+void InstallDataPortConnections(
     StructuralScopeLowerer& lowerer, WalkFrame frame, WalkFrame resolve_frame,
     WalkFrame init_frame, WalkFrame activate_frame) {
   const hir::StructuralScope& hir_scope = lowerer.HirScope();
   for (const hir::PortConnectionId id : hir_scope.port_connections.Ids()) {
-    if (auto installed = InstallPortConnection(
-            lowerer, frame, resolve_frame, init_frame, activate_frame,
-            hir_scope.port_connections.Get(id));
+    const hir::PortConnection& made = hir_scope.port_connections.Get(id);
+    const auto* data = std::get_if<hir::DataPortConnection>(&made.kind);
+    if (data == nullptr) continue;
+    if (auto installed = InstallDataPortConnection(
+            lowerer, frame, resolve_frame, init_frame, activate_frame, made,
+            *data);
         !installed) {
       lowerer.Refuse(std::move(installed.error()));
     }
@@ -4759,6 +4818,7 @@ void StructuralScopeLowerer::PopulateBodies() {
           .WithSampledPlaces(sampled_places);
   const mir::TypeId self_type = mir_class.self_pointer_type;
   ScopeBody ctor(unit, scope_frame, self_type, hir_scope.span);
+  ScopeBody bind_child_ports(unit, scope_frame, self_type, hir_scope.span);
   ScopeBody resolve(unit, scope_frame, self_type, hir_scope.span);
   // Initialize runs what the source assigned and nothing else (LRM 10.5). An
   // initializer may reach a cell of any instance, so what else a cell needs is
@@ -4851,7 +4911,8 @@ void StructuralScopeLowerer::PopulateBodies() {
     frames.ctor.Builder().AppendStmt(*std::move(stmt));
   }
   EmitInstanceMemberConstruction(*this, frames.ctor);
-  InstallPortConnections(
+  InstallInterfacePortConnections(*this, bind_child_ports.frame);
+  InstallDataPortConnections(
       *this, frames.ctor, frames.resolve, frames.init, frames.activate);
   InstallNetJoins(*this, frames.resolve);
   KeepSampledValues(frames, clocked, sampled_places);
@@ -4885,6 +4946,12 @@ void StructuralScopeLowerer::PopulateBodies() {
         phase,
         unit.AddClassCallable(class_id_, std::nullopt, std::move(body.code)));
   };
+  // Connecting interface ports is no phase: only a scope connecting one
+  // answers for it, since most scopes of a design connect none and an answer
+  // is two functions more in each.
+  if (!bind_child_ports.code.Body().root_stmts.empty()) {
+    add_body(bind_child_ports, support::LibraryCallback::kScopeBindChildPorts);
+  }
   add_body(resolve, support::LibraryCallback::kScopeResolve);
   WrapInScopeStaticInitExtent(
       unit_lowerer, frames.init, initialize.code.Body());

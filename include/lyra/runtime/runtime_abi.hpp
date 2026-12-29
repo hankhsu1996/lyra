@@ -1464,6 +1464,13 @@ auto lyra_rt_attach_scope(void* child) -> void*;
 auto lyra_rt_enclosing_scope(
     void* self, const void* definition, std::int64_t passed) -> void*;
 
+// The scope `self` is, once its interface port at `port` is connected (LRM
+// 25.3), and whether the scope holding `instance` is to connect the one at
+// `port` of it now.
+auto lyra_rt_with_port_bound(void* self, std::int64_t port) -> void*;
+auto lyra_rt_claim_port_connection(
+    void* runtime, const void* instance, std::int64_t port) -> bool;
+
 // The scopes of the design hierarchy of the class `definition` describes or
 // one extending it, in the tree's order: how many, and the one at `position`
 // (LRM 25.9).

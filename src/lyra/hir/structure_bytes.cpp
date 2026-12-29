@@ -343,7 +343,8 @@ class Writer {
                 Number(s.declaration.resolved ? 1 : 0);
               },
               [&](const ReferenceStorage&) { Mark('r'); },
-              [&](const BorrowedObjectStorage&) { Mark('b'); }},
+              [&](const OwnedInstanceStorage&) { Mark('i'); },
+              [&](const InterfacePortStorage&) { Mark('p'); }},
           m.storage);
     });
     List(scope.callables, [&](const ScopeCallable& callable) {

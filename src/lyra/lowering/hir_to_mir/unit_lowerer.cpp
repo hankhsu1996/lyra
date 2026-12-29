@@ -525,7 +525,10 @@ auto UnitLowerer::MemberCellType(
                 unit_.types, support::LibraryDecl::kReferenceWrapper,
                 value_type, support::Mutability::kMutable);
           },
-          [&](const hir::BorrowedObjectStorage&) {
+          [&](const hir::OwnedInstanceStorage&) {
+            return BorrowedObjectHandles(unit_.types, value_type);
+          },
+          [&](const hir::InterfacePortStorage&) {
             return BorrowedObjectHandles(unit_.types, value_type);
           }},
       storage);

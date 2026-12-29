@@ -272,6 +272,7 @@ void Runtime::EndResolution() {
     throw InternalError("Runtime::EndResolution called more than once");
   }
   resolution_ended_ = true;
+  interface_ports_.DesignResolved();
   for (ConnectableNet* net : declared_nets_) {
     net->DesignResolved();
   }
@@ -304,6 +305,7 @@ void Runtime::WalkResolve(Scope& scope) {
       resolving_program_scope_ = true;
       break;
   }
+  interface_ports_.ConnectAll(scope);
   scope.Resolve();
   scope.ForEachChild([this](Scope& child) { WalkResolve(child); });
 }

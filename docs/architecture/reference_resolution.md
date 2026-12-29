@@ -72,9 +72,10 @@ both accessing the target's value and observing its changes.
    construct's entry, which holds at most one object and takes no select. Either block step views
    what it reached as that block's published class. A step through a published member that holds
    another unit's object -- an interface port, an instance the scope declares -- is the same step as
-   ending on one, continued. A leaf is a published member, a published disable target, or a call
-   through the object to a published subroutine; a subroutine or a member of the reader's own scope
-   is the route of no steps.
+   ending on one, continued, and one through a port first has the port connected
+   ([`elaboration_lifecycle.md`](elaboration_lifecycle.md), Resolve). A leaf is a published member,
+   a published disable target, or a call through the object to a published subroutine; a subroutine
+   or a member of the reader's own scope is the route of no steps.
 
    A step's identity comes from one of two places, which changes nothing about its cost or its
    realization: an in-artifact member identity when the emitting artifact owns both classes, and the
@@ -286,9 +287,10 @@ Each shape below fails a requirement this doc or [`north_star.md`](north_star.md
   link to its final storage, so a bound endpoint reaches its target directly.
 - Two references that reach one target by different routes sharing an endpoint. It fails invariant
   12: whichever was lowered second silently follows the first's route.
-- A connection's pairing read off the objects the front end found at the far end of a forwarding
-  port. It fails [`north_star.md`](north_star.md) invariant 2: those objects belong to one
-  instantiation of a module with one compiled body.
+- A connection's pairing stated as the objects the front end found at the far end of a forwarding
+  port, rather than as the position each holds in that port. It fails
+  [`north_star.md`](north_star.md) invariant 2: those objects belong to one instantiation of a
+  module with one compiled body.
 - A member realized one way or another by what another unit wires to it -- an input port that holds
   a value of its own in one instance and none in another, or a layout that follows the actuals. It
   fails invariant 6 and [`north_star.md`](north_star.md) invariant 2: the child's code would follow

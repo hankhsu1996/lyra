@@ -274,7 +274,7 @@ auto BuildDesignRootHir(
             .holder = published.class_path,
             .type = root.types.Intern(
                 hir::Type{hir::UnitObjectsType{.ranges = {}}}),
-            .storage = hir::BorrowedObjectStorage{}});
+            .storage = hir::OwnedInstanceStorage{}});
     instances.emplace_back(instance);
   }
   const hir::ScopeClassId root_class =

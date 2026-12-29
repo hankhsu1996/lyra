@@ -15,7 +15,6 @@
 #include <slang/ast/symbols/ValueSymbol.h>
 #include <slang/ast/types/AllTypes.h>
 
-#include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
@@ -249,19 +248,12 @@ auto DescendThroughHandle(
   if (!descended.has_value()) {
     return NotReachedFromHere(frame.InternSpan(span), name);
   }
-  // A descent to a scope selects one object at every step, since a scope is
-  // inside one of them.
-  auto* place = std::get_if<InPublishedScope>(&descended->place);
-  if (place == nullptr) {
-    throw InternalError(
-        "DescendThroughHandle: a descent to a scope stands on one object");
-  }
   return HeldDescent{
       .instance =
           {.handle = handle,
            .scope_class = held,
            .steps = std::move(descended->steps)},
-      .place = std::move(*place)};
+      .place = std::move(descended->place)};
 }
 
 auto LowerVirtualInterfaceMember(

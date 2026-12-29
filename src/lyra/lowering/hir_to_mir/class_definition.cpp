@@ -203,9 +203,12 @@ auto EntryOrNone(const std::optional<LibraryBody>& body) -> mir::ConstantValue {
       mir::DispatchEntryRef{.method = body->body}, body->prototype);
 }
 
-// The callback answering each phase of a scope of the design hierarchy, by
-// the member of its record that holds it.
-constexpr std::array kScopePhases{
+// The callback answering each thing the library has a scope of the design
+// hierarchy do, by the member of its record that holds it.
+constexpr std::array kScopeCallbacks{
+    std::pair{
+        &abi::ScopeInfo::bind_child_ports,
+        support::LibraryCallback::kScopeBindChildPorts},
     std::pair{
         &abi::ScopeInfo::resolve, support::LibraryCallback::kScopeResolve},
     std::pair{
@@ -716,7 +719,7 @@ auto ScopeInfoAddress(
     }
   }
   info.Set(&ScopeInfo::published_summaries, SummaryTable(unit, published));
-  SetEntries(info, kScopePhases, bodies);
+  SetEntries(info, kScopeCallbacks, bodies);
   return AddressOf(unit, std::move(info).Intern());
 }
 
@@ -1821,6 +1824,7 @@ struct EntryPrototypes {
         return on_object_problem_and_location;
       case support::LibraryCallback::kClassClone:
         return on_object_copy_and_location;
+      case support::LibraryCallback::kScopeBindChildPorts:
       case support::LibraryCallback::kScopeResolve:
       case support::LibraryCallback::kScopeInitialize:
       case support::LibraryCallback::kScopeCreateProcesses:
@@ -1895,7 +1899,7 @@ auto FactsOf(
   // A class whose instances are scopes of the hierarchy runs the phases on
   // them; what a unit published of its object has no instance of its own.
   if (cls.scope_declarations.has_value()) {
-    AddBodies(facts.bodies, kScopePhases, prototypes, nearest);
+    AddBodies(facts.bodies, kScopeCallbacks, prototypes, nearest);
   }
   if (facts.is_class_object) {
     AddBodies(

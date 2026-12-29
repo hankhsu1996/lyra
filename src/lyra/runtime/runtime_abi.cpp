@@ -4329,6 +4329,17 @@ auto lyra_rt_enclosing_scope(
       static_cast<const ObjectDefinition*>(definition), passed);
 }
 
+auto lyra_rt_with_port_bound(void* self, std::int64_t port) -> void* {
+  return static_cast<Scope*>(self)->WithPortBound(port);
+}
+
+auto lyra_rt_claim_port_connection(
+    void* runtime, const void* instance, std::int64_t port) -> bool {
+  return lyra::runtime::ClaimPortConnection(
+      *static_cast<RuntimeEffects*>(runtime),
+      static_cast<const Scope*>(instance), port);
+}
+
 auto lyra_rt_scopes_of_class_count(void* runtime, const void* definition)
     -> std::int64_t {
   return lyra::runtime::ScopesOfClassCount(

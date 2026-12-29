@@ -33,13 +33,27 @@ auto ReadPublishedMember(
     hir::ScopeClassId scope_class, hir::PublishedMemberId member)
     -> mir::ExprId;
 
+// The scope `object` points at, once its interface port `port` is connected
+// (LRM 25.3): as a scope of the design hierarchy, which the caller views as the
+// class it knows the scope to be.
+auto WithPortBound(
+    const UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId object,
+    hir::PublishedMemberId port) -> mir::ExprId;
+
+// Whether the scope holding `instance` is to connect its interface port `port`
+// now: a machine boolean.
+auto ClaimPortConnection(
+    const UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId instance,
+    hir::PublishedMemberId port) -> mir::ExprId;
+
 // Descends one path element (LRM 23.6) from the object `object` points at,
 // onto what its unit published under `names`: the member at the position that
 // unit's signature gave it, then one index per select, or for a loop's block
 // the loop's member asked by the value the element's select evaluates to, which
 // `evaluate_select` evaluates. An instance (LRM 25.3, 25.10) is reached as the
-// pointer type its member holds; a generate block (LRM 27) is viewed as the
-// class the element says it was published as.
+// pointer type its member holds, an interface port's once it is connected; a
+// generate block (LRM 27) is viewed as the class the element says it was
+// published as.
 auto StepThroughPublished(
     UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId object,
     const hir::PublishedScopeRef& names, std::span<const std::uint32_t> selects,
