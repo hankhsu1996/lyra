@@ -30,6 +30,7 @@
 #include "lyra/runtime/delay.hpp"
 #include "lyra/runtime/diagnostic.hpp"
 #include "lyra/runtime/fanout.hpp"
+#include "lyra/runtime/interface_port_connections.hpp"
 #include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
@@ -811,6 +812,10 @@ auto RuntimeEffects::Bound() -> BoundMembers& {
   return AsRuntime(*this).bound_members_;
 }
 
+auto RuntimeEffects::InterfacePorts() -> InterfacePortConnections& {
+  return AsRuntime(*this).interface_ports_;
+}
+
 auto RuntimeEffects::ScopesOfClass(const abi::ObjectDefinition* cls)
     -> std::span<Scope* const> {
   Runtime& runtime = AsRuntime(*this);
@@ -840,6 +845,11 @@ auto ScopeOfClassAt(
         "-- please report this as a bug");
   }
   return scopes[static_cast<std::size_t>(position)];
+}
+
+auto ClaimPortConnection(
+    RuntimeEffects& runtime, const Scope* instance, std::int64_t port) -> bool {
+  return runtime.InterfacePorts().Claim(*instance, port);
 }
 
 auto RuntimeEffects::Carried() -> CarriedDrives& {

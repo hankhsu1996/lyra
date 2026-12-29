@@ -687,15 +687,16 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
 
   // A member standing for instances of another unit: an interface port, whose
   // instances the parent binds (LRM 25.3), or an instance this scope builds,
-  // which a hierarchical name steps onto (LRM 23.6). From a referrer's side the
-  // two are one thing -- how many objects, and a borrowed pointer to each --
-  // and which side builds the instance is not a fact a referrer reads.
-  const auto objects = [&](const slang::ast::Symbol& member, hir::TypeId own) {
+  // which a hierarchical name steps onto (LRM 23.6). A referrer reaches the
+  // objects of both alike, and is told which it is because a port holds none
+  // until the parent has bound it.
+  const auto objects = [&](const slang::ast::Symbol& member, hir::TypeId own,
+                           hir::PublishedStorage storage) {
     return hir::PublishedMember{
         .name = std::string{member.name},
         .holder = published.class_path,
         .type = own,
-        .storage = hir::BorrowedObjectStorage{}};
+        .storage = std::move(storage)};
   };
 
   // An interface port names instances of another unit that this one neither
@@ -723,9 +724,7 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
     }
     // A port carrying a range stands for as many instances as the range has
     // elements (LRM 25.3).
-    const hir::TypeId own = objects_type(*declared);
-    interface_port_types_.emplace(&port, own);
-    return objects(port, own);
+    return objects(port, objects_type(*declared), hir::InterfacePortStorage{});
   };
 
   for (const ScopePublicationRecord::Member& member : published.members) {
@@ -746,7 +745,9 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
             },
             [&](const ScopePublicationRecord::Instance& instance)
                 -> diag::Result<hir::PublishedMember> {
-              return objects(*instance.symbol, objects_type(instance.ranges));
+              return objects(
+                  *instance.symbol, objects_type(instance.ranges),
+                  hir::OwnedInstanceStorage{});
             },
             [&](const ScopePublicationRecord::InterfacePort& port)
                 -> diag::Result<hir::PublishedMember> {
@@ -1119,36 +1120,6 @@ auto UnitLowerer::ReadingImporter(const hir::UnitSignature& signature)
 auto UnitLowerer::ScopeClassOfInstance(
     const slang::ast::InstanceSymbol& instance) -> hir::ScopeClassId {
   return ScopeClassOf(Names().NameOf(instance));
-}
-
-auto UnitLowerer::ScopeClassOfElement(
-    const slang::ast::Symbol& declared, std::span<const std::uint32_t> selects)
-    -> hir::ScopeClassId {
-  if (const auto* instance = declared.as_if<slang::ast::InstanceSymbol>()) {
-    return ScopeClassOfInstance(*instance);
-  }
-  const auto shape =
-      ResolveInstanceArrayShape(declared.as<slang::ast::InstanceArraySymbol>());
-  if (!shape.has_value()) {
-    throw InternalError(
-        "UnitLowerer::ScopeClassOfElement: a name reaching one instance of an "
-        "array reaches an array that builds instances");
-  }
-  return ScopeClassOfInstance(
-      ElementAt(shape->ranges, shape->elements, selects));
-}
-
-auto UnitLowerer::ScopeClassBoundTo(
-    const slang::ast::InterfacePortSymbol& port,
-    std::span<const std::uint32_t> selects) -> hir::ScopeClassId {
-  const auto declared = port.getDeclaredRange();
-  if (!declared.has_value()) {
-    throw InternalError(
-        "UnitLowerer::ScopeClassBoundTo: a port reached by name was published, "
-        "which a constant range is");
-  }
-  return ScopeClassOfInstance(
-      ElementAt(*declared, environment_.BindingOf(port).instances, selects));
 }
 
 auto UnitLowerer::InterfaceClassOf(const slang::ast::InstanceSymbol& instance)

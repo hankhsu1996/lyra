@@ -398,8 +398,9 @@ auto FormatPublishedStorage(const PublishedStorage& storage) -> std::string {
           [](const DrivenVariableStorage&) { return std::string{" driven"}; },
           [](const NetStorage&) { return std::string{" net"}; },
           [](const ReferenceStorage&) { return std::string{" ref"}; },
-          [](const BorrowedObjectStorage&) {
-            return std::string{" borrowed"};
+          [](const OwnedInstanceStorage&) { return std::string{" instance"}; },
+          [](const InterfacePortStorage&) {
+            return std::string{" interface-port"};
           }},
       storage);
 }

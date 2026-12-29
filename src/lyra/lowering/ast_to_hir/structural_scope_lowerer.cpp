@@ -1552,17 +1552,11 @@ auto StructuralScopeLowerer::RecordExternDefinition(
   const std::array<slang::ast::HierarchicalReference::Element, 2> path{
       slang::ast::HierarchicalReference::Element{*prefix},
       slang::ast::HierarchicalReference::Element{defined}};
-  slang::ast::HierarchicalReference written;
-  written.target = &defined;
-  written.path = path;
-  // An instance the module holds is reached from the module, as any name
-  // staying inside it is, and a port is reached as whatever it was bound to.
-  const RouteOrigin origin =
-      written.isViaIfacePort()
-          ? Owner().StartOf(frame, defined, written)
-          : RouteOrigin{
-                .start = FromReader{},
-                .written = StepsOf(path, frame.expansion_stack.size())};
+  // The prefix is an instance or a port of this module, so the name starts at
+  // the module.
+  const RouteOrigin origin{
+      .start = FromReader{},
+      .written = StepsOf(path, frame.expansion_stack.size())};
   auto walked = Owner().RouteToScopeOrRefuse(
       frame, *defined.getParentScope(), origin, defined.name, span);
   if (!walked) return std::unexpected(std::move(walked.error()));

@@ -2601,6 +2601,17 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "enclosing_scope",
           .declaration = Method{"EnclosingScope"},
           .takes_the_location = false};
+    case BuiltinFn::kWithPortBound:
+      return {
+          .name = "with_port_bound",
+          .declaration = Method{"WithPortBound"},
+          .takes_the_location = false};
+    case BuiltinFn::kClaimPortConnection:
+      return {
+          .name = "claim_port_connection",
+          .declaration = RuntimeFunction("ClaimPortConnection"),
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false};
     case BuiltinFn::kScopesOfClassCount:
       return {
           .name = "scopes_of_class_count",

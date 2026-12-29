@@ -47,6 +47,7 @@ struct IntervalAccumulator;
 class CommandLine;
 class BoundMembers;
 class CarriedDrives;
+class InterfacePortConnections;
 class EffectStorage;
 class VariableCell;
 class CoroutineThread;
@@ -213,6 +214,9 @@ class RuntimeEffects {
   // The members of scopes that references were bound into, which naming a
   // place through one goes by (LRM 23.3.3).
   [[nodiscard]] auto Bound() -> BoundMembers&;
+
+  // The connecting of the design's interface ports as it resolves (LRM 25.3).
+  [[nodiscard]] auto InterfacePorts() -> InterfacePortConnections&;
 
   // Every scope of the design hierarchy whose class is `cls` or extends it, in
   // the tree's order: what a name reaching a member through a virtual
@@ -567,6 +571,11 @@ void RequireCallerMayScheduleAfterReturn(
 [[nodiscard]] auto ScopeOfClassAt(
     RuntimeEffects& runtime, const abi::ObjectDefinition* cls,
     std::int64_t position) -> Scope*;
+
+// Whether the scope holding `instance` is to connect its interface port at
+// `port`, among the members its class published, now (LRM 25.3).
+[[nodiscard]] auto ClaimPortConnection(
+    RuntimeEffects& runtime, const Scope* instance, std::int64_t port) -> bool;
 
 // The `RuntimeEffects` view of the Runtime attached to this thread. Reached
 // without a receiver, so every body kind -- module process, class method,

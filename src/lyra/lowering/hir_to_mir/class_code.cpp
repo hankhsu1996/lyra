@@ -246,6 +246,7 @@ auto ClassHookPrototype(
       prototype.caller_location = prototype.params.back();
       return prototype;
     }
+    case support::LibraryCallback::kScopeBindChildPorts:
     case support::LibraryCallback::kScopeResolve:
     case support::LibraryCallback::kScopeInitialize:
     case support::LibraryCallback::kScopeCreateProcesses:

@@ -8,6 +8,8 @@ namespace lyra::support {
 
 auto LibraryCallbackName(LibraryCallback callback) -> std::string_view {
   switch (callback) {
+    case LibraryCallback::kScopeBindChildPorts:
+      return "sv_bind_child_ports";
     case LibraryCallback::kScopeResolve:
       return "sv_resolve";
     case LibraryCallback::kScopeInitialize:

@@ -141,6 +141,7 @@ struct ClassObjectHooks {
       case support::LibraryCallback::kClassClone:
         return clone;
       case support::LibraryCallback::kClassKeepSampled:
+      case support::LibraryCallback::kScopeBindChildPorts:
       case support::LibraryCallback::kScopeResolve:
       case support::LibraryCallback::kScopeInitialize:
       case support::LibraryCallback::kScopeCreateProcesses:

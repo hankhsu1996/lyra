@@ -158,9 +158,9 @@ struct CovergroupBlockEvent {
 // writes (LRM 6.21) -- owns a cell the scope installs, and so does the event a
 // covergroup it declares keeps for its type, an instance member stands for an
 // object the scope builds and owns, and an interface port stands for one the
-// scope neither owns nor builds. The last two publish the same thing -- a
-// borrowed pointer to another unit's object -- and differ only in what this
-// scope does with it.
+// scope neither owns nor builds. The last two each hold a borrowed pointer to
+// another unit's object, an instance member from construction on and an
+// interface port once it is connected.
 using PublishedDecl = std::variant<
     StructuralDataObjectId, CovergroupBlockEvent, InstanceMemberId,
     InterfacePortId>;

@@ -3103,6 +3103,28 @@ variable is such an assignment to both, where a non-ANSI header makes each name 
 and `n` alone merges; leaving the nets apart is the other answer the clause allows.
 `net_resolution.md` says what being one net means.
 
+#### An interface port connected through a port of another instance
+
+```systemverilog
+interface Carrier (Leaf held);
+endinterface
+module Top;
+  Leaf leaf();
+  Carrier carrier(leaf);
+  Reader reader(carrier.held);   // `leaf`, or an error?
+endmodule
+```
+
+23.3.3.4 has an interface port "always be connected to an interface instance or a higher level
+interface port", and 25.3 has a hierarchical actual "refer to an interface instance". `held` is a
+port, and of an instance beside the reader, so it is no higher level port. What it stands for is an
+interface instance, and neither clause says whether a name that ends in a port refers to the port or
+to that instance.
+
+Lyra connects `leaf`, as a name that goes on past `held` reaches a member of `leaf` (23.6). The
+other reading refuses a text of one meaning. No order is asked of whoever writes it: a connection is
+made when it is first asked for, so `carrier` may stand after `reader`.
+
 #### A `shortreal` operation whose value a `real` takes
 
 ```systemverilog

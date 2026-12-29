@@ -418,6 +418,8 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_sequence_push", &lyra_rt_sequence_push);
   add("lyra_rt_sequence_at", &lyra_rt_sequence_at);
   add("lyra_rt_enclosing_scope", &lyra_rt_enclosing_scope);
+  add("lyra_rt_with_port_bound", &lyra_rt_with_port_bound);
+  add("lyra_rt_claim_port_connection", &lyra_rt_claim_port_connection);
   add("lyra_rt_scopes_of_class_count", &lyra_rt_scopes_of_class_count);
   add("lyra_rt_scope_of_class_at", &lyra_rt_scope_of_class_at);
   add("lyra_rt_loop_blocks_add", &lyra_rt_loop_blocks_add);

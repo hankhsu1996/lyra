@@ -55,21 +55,28 @@ struct ReferenceStorage {
   auto operator==(const ReferenceStorage&) const -> bool = default;
 };
 
-// A member holding no object of its own: an interface port stands for an
-// instance of another unit that some enclosing scope owns, and the parent binds
-// it during elaboration (LRM 25.3).
-struct BorrowedObjectStorage {
-  auto operator==(const BorrowedObjectStorage&) const -> bool = default;
+// A member standing for the instances of another unit the scope declares (LRM
+// 23.3.2), which it holds from the moment it is constructed.
+struct OwnedInstanceStorage {
+  auto operator==(const OwnedInstanceStorage&) const -> bool = default;
+};
+
+// A member that is an interface port, standing for instances of another unit
+// that some other scope declares and holding none until the scope that
+// instantiates this one connects it (LRM 25.3).
+struct InterfacePortStorage {
+  auto operator==(const InterfacePortStorage&) const -> bool = default;
 };
 
 // Which storage a published member is, and so what the member holds: a cell of
-// its own, a cell another declaration owns, or an object another scope owns.
+// its own, a cell another declaration owns, an instance the scope declares, or
+// one another scope declares.
 // The publishing unit's own declaration is the only source of this, so the
 // signature states it and a referrer never reads that declaration to learn it
 // -- which is what the external name exists to prevent.
 using PublishedStorage = std::variant<
     VariableStorage, ConstantStorage, DrivenVariableStorage, NetStorage,
-    ReferenceStorage, BorrowedObjectStorage>;
+    ReferenceStorage, OwnedInstanceStorage, InterfacePortStorage>;
 
 // One declaration a scope exposes to another unit by name.
 //

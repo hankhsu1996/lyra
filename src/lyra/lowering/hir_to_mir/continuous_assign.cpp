@@ -358,7 +358,8 @@ auto NamesCarriableObject(
           [](const hir::DrivenVariableStorage&) { return true; },
           [](const hir::NetStorage&) { return true; },
           [](const hir::ReferenceStorage&) { return true; },
-          [](const hir::BorrowedObjectStorage&) { return false; }},
+          [](const hir::OwnedInstanceStorage&) { return false; },
+          [](const hir::InterfacePortStorage&) { return false; }},
       hir::CellOf(scope.routes.values.Get(named->id).leaf).storage);
 }
 

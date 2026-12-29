@@ -181,13 +181,14 @@ signature and from nothing else.
 18. A published member states which storage it is -- a variable's observable cell, a net's resolved
     cell, a variable a continuous assignment drives, which names where the value it holds of its own
     is kept, a reference bound to another's storage, or a borrowed reference to another unit's
-    object, which an interface port and an instance the scope declares both are -- and one function
-    of that statement gives the cell the member holds, computed alike by the declaring unit and
-    every referrer. The statement comes from the declaring unit's own declaration, the one source a
-    referrer could not read without reaching past the signature, and a function both sides compute
-    makes a disagreement unspellable where a value carried between them would only hide one. A
-    member that holds another unit's object names the class of the kind bound there in every unit
-    that holds it, so the declaring unit and each unit filling or reading it spell one member alike.
+    object, held from construction on by an instance the scope declares and only once connected by
+    an interface port, which is why the two are told apart -- and one function of that statement
+    gives the cell the member holds, computed alike by the declaring unit and every referrer. The
+    statement comes from the declaring unit's own declaration, the one source a referrer could not
+    read without reaching past the signature, and a function both sides compute makes a disagreement
+    unspellable where a value carried between them would only hide one. A member that holds another
+    unit's object names the class of the kind bound there in every unit that holds it, so the
+    declaring unit and each unit filling or reading it spell one member alike.
 
 ## Boundary to Adjacent Layers
 

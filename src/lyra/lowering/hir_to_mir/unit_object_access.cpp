@@ -11,6 +11,7 @@
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/interface_member_access.hpp"
 #include "lyra/hir/published_member.hpp"
 #include "lyra/hir/published_scope.hpp"
@@ -105,6 +106,17 @@ auto AddressPublishedSlot(
                   .ownership = mir::PointerOwnership::kBorrowed}})});
 }
 
+// Whether `member` is an interface port, which holds what it stands for only
+// once the scope around the one declaring it has connected it (LRM 25.3).
+auto NamesInterfacePort(
+    const hir::CompilationUnit& unit, const hir::PublishedMemberRef& member)
+    -> bool {
+  return std::holds_alternative<hir::InterfacePortStorage>(
+      unit.scope_classes.Signature(member.scope_class)
+          .members.Get(member.member)
+          .storage);
+}
+
 // The rest of reaching the instance a virtual interface holds, given the handle
 // already lowered into `steps`: the handle evaluated once, checked to hold an
 // instance, and yielded.
@@ -159,6 +171,32 @@ auto ReachPublishedDisableTarget(
       });
 }
 
+auto WithPortBound(
+    const UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId object,
+    hir::PublishedMemberId port) -> mir::ExprId {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  return block.Add(
+      mir::MakeCallExpr(
+          mir::Direct{
+              .target = support::BuiltinFn::kWithPortBound,
+              .receiver = BuildObjectDeref(unit, block, object)},
+          {mir::BuildMachineCount(unit, block, port.value)},
+          unit.builtins.scope_ptr));
+}
+
+auto ClaimPortConnection(
+    const UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId instance,
+    hir::PublishedMemberId port) -> mir::ExprId {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  return block.Add(
+      mir::MakeRuntimeCall(
+          unit, block,
+          mir::Direct{.target = support::BuiltinFn::kClaimPortConnection},
+          {ObjectAs(block, instance, unit.builtins.scope_ptr),
+           mir::BuildMachineCount(unit, block, port.value)},
+          unit.builtins.machine_bool));
+}
+
 auto StepThroughPublished(
     UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId object,
     const hir::PublishedScopeRef& names, std::span<const std::uint32_t> selects,
@@ -175,8 +213,11 @@ auto StepThroughPublished(
           [&](const hir::PublishedMemberRef& member)
               -> diag::Result<mir::ExprId> {
             return selected(AccessPublishedSlot(
-                unit_lowerer, block, object, member.scope_class,
-                [&](const PublishedScopeLayout& layout) {
+                unit_lowerer, block,
+                NamesInterfacePort(unit_lowerer.Hir(), member)
+                    ? WithPortBound(unit_lowerer, block, object, member.member)
+                    : object,
+                member.scope_class, [&](const PublishedScopeLayout& layout) {
                   return layout.members.Get(member.member);
                 }));
           },

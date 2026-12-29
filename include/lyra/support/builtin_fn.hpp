@@ -1329,6 +1329,13 @@ enum class BuiltinFn : std::uint16_t {
   // or past the topmost a top-level instance of it. Called once per reference
   // in the resolve phase.
   kEnclosingScope,
+  // The scope the receiver is, once its interface port at the position handed
+  // in is connected (LRM 25.3): what a name reaching through the port asks
+  // first, since nothing else orders the connection before the reader. And
+  // whether the scope holding the instance handed in is to connect that port of
+  // it now, which its body connecting them asks of each.
+  kWithPortBound,
+  kClaimPortConnection,
   // The scopes of the design hierarchy whose class is the one handed in or
   // extends it, in the tree's order: how many there are, and the one at a
   // position among them. What a name reaching a member through a virtual

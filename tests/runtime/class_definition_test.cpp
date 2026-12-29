@@ -1,18 +1,24 @@
 #include "lyra/runtime/class_definition.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <gtest/gtest.h>
 #include <memory>
 #include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include "lyra/abi/records.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/hierarchy_segment.hpp"
+#include "lyra/runtime/interface_port_connections.hpp"
 #include "lyra/runtime/object_ref.hpp"
+#include "lyra/runtime/runtime.hpp"
+#include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/scope.hpp"
 #include "lyra/value/object_ref.hpp"
 #include "tests/base/written_at.hpp"
@@ -26,6 +32,7 @@ using lyra::SimulationError;
 using lyra::abi::ObjectDefinition;
 using lyra::abi::ScopeInfo;
 using lyra::runtime::AdoptObject;
+using lyra::runtime::CurrentRuntime;
 using lyra::runtime::EndObjectOf;
 using lyra::runtime::GcObject;
 using lyra::runtime::HierarchySegment;
@@ -53,6 +60,7 @@ constexpr ScopeInfo kScopeInfo{
          .param_assigns = {},
          .exports = {}},
     .published_summaries = {},
+    .bind_child_ports = nullptr,
     .resolve = nullptr,
     .initialize = nullptr,
     .create_processes = nullptr};
@@ -199,6 +207,7 @@ const ScopeInfo kOwnClassScopeInfo{
          .param_assigns = {},
          .exports = {}},
     .published_summaries = {},
+    .bind_child_ports = nullptr,
     .resolve = &Resolve,
     .initialize = &Initialize,
     .create_processes = &CreateProcesses};
@@ -232,6 +241,67 @@ TEST(ClassDefinitionTest, AScopeIsDrivenAndEndedAsTheClassItWasBuiltAs) {
   EXPECT_EQ(held.use_count(), 2);
   built.reset();
   EXPECT_EQ(held.use_count(), 1);
+}
+
+// The instances a scope holds, each one's port connected to the port of the
+// next and the last one's to none of theirs, and the ones connected so far.
+struct ConnectedInTurn {
+  std::vector<Scope*> children;
+  std::vector<std::size_t> made;
+};
+
+auto InTurn() -> ConnectedInTurn& {
+  static ConnectedInTurn connected;
+  return connected;
+}
+
+constexpr std::int64_t kPort = 5;
+
+void ConnectInTurn(GcObject* self) {
+  EXPECT_EQ(InTurn().children.front()->Parent(), self);
+  for (std::size_t at = 0; at < InTurn().children.size(); ++at) {
+    if (!lyra::runtime::ClaimPortConnection(
+            CurrentRuntime(), InTurn().children[at], kPort)) {
+      continue;
+    }
+    if (at + 1 < InTurn().children.size()) {
+      std::ignore = InTurn().children[at + 1]->WithPortBound(kPort);
+    }
+    InTurn().made.push_back(at);
+  }
+}
+
+// A port asked for is connected by the scope around its instance, after the
+// ports its connection passes and before any other of that scope's, each once
+// however often it is asked for.
+TEST(ClassDefinitionTest, APortIsConnectedOnceAfterTheOnesItsConnectionPasses) {
+  static const ScopeInfo kConnectingInfo = [] {
+    ScopeInfo connecting = kOwnClassScopeInfo;
+    connecting.bind_child_ports = &ConnectInTurn;
+    return connecting;
+  }();
+  static const ObjectDefinition kConnecting = [] {
+    ObjectDefinition connecting = ScopeClass(nullptr);
+    connecting.scope = &kConnectingInfo;
+    return connecting;
+  }();
+  const lyra::runtime::Runtime run;
+  const auto around = PlacedScope(nullptr, Segment("u"), &kConnecting);
+  InTurn() = ConnectedInTurn{};
+  for (const char* name : {"a", "b", "c", "d"}) {
+    InTurn().children.push_back(
+        Scope::Attach(PlacedScope(around.get(), Segment(name), &kMiddle)));
+  }
+  Scope* asked = InTurn().children[1];
+  EXPECT_EQ(asked->WithPortBound(kPort), asked);
+  EXPECT_EQ(InTurn().made, (std::vector<std::size_t>{3, 2, 1}));
+  EXPECT_EQ(asked->WithPortBound(kPort), asked);
+  CurrentRuntime().InterfacePorts().ConnectAll(*around);
+  EXPECT_EQ(asked->WithPortBound(kPort), asked);
+  EXPECT_EQ(InTurn().made, (std::vector<std::size_t>{3, 2, 1, 0}));
+  CurrentRuntime().InterfacePorts().DesignResolved();
+  EXPECT_EQ(asked->WithPortBound(kPort), asked);
+  EXPECT_EQ(InTurn().made.size(), 4U);
 }
 
 // A class extending the part every object starts with, holding something only

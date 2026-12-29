@@ -239,9 +239,6 @@ auto LowerClockingPart(
                   unit_lowerer.FindDeclaredClocking(*naming.block);
               if (declared == nullptr) return std::nullopt;
               return own_leaf(*declared);
-            },
-            [](const OnSeveralObjects&) -> std::optional<hir::DataLeaf> {
-              return std::nullopt;
             }},
         reached.place);
     if (!leaf.has_value()) {
