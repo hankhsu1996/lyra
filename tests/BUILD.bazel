@@ -1383,8 +1383,46 @@ cc_test(
     ],
 )
 
-# The same check over numbers nobody has asked about, which is a search and not
-# a test: what it finds depends on where it is told to look.
+# Each form of constraint is one program of its sizes, built once and run once a
+# size with a small part of the node budget a run has.
+cc_test(
+    name = "randomize_forms_tests",
+    size = "medium",
+    srcs = ["randomize_forms_test.cpp"],
+    copts = LYRA_COPTS,
+    data = [
+        "paths/llvm.randomize_forms.yaml",
+        "//:lyra_unstamped",
+    ],
+    shard_count = 30,
+    deps = [
+        ":framework",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The same of every number of elements up to the last listed one before the first
+# recorded, and that one held to a sampler written for the form, which takes
+# minutes a form.
+cc_test(
+    name = "randomize_forms_of_every_size_tests",
+    size = "large",
+    srcs = ["randomize_forms_of_every_size_test.cpp"],
+    copts = LYRA_COPTS,
+    data = [
+        "paths/llvm.randomize_forms.yaml",
+        "//:lyra_unstamped",
+    ],
+    shard_count = 30,
+    tags = ["nightly"],
+    deps = [
+        ":framework",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The check `randomize_tests` makes, over numbers nobody has asked about, which
+# is a search and not a test: what it finds depends on where it is told to look.
 cc_binary(
     name = "search_randomize",
     srcs = ["search_randomize.cpp"],

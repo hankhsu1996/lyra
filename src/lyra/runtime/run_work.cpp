@@ -193,6 +193,32 @@ auto ProceduresText(const KeptWork& kept) -> std::string {
   return ArrayText(rows);
 }
 
+// The kinds of draw one `randomize()` made, on the line of its row.
+auto DrawnText(const RandomizeCallWork& work) -> std::string {
+  std::string text = "[";
+  std::string_view separator;
+  for (const auto& [kind, drawn] : work.drawn) {
+    std::string widths;
+    for (const auto& [width, values] : kind.widths) {
+      widths += std::format(
+          "{}\"{}\": {}", widths.empty() ? "" : ", ", width, values);
+    }
+    std::string operations;
+    for (const auto& [operation, times] : kind.operations) {
+      operations += std::format(
+          "{}\"{}{}\": {}", operations.empty() ? "" : ", ", operation.name,
+          operation.of_constant ? " with a constant" : "", times);
+    }
+    text += std::format(
+        "{}{{\"widths\": {{{}}}, \"operations\": {{{}}}, \"draws\": {}, "
+        "\"uneven\": {}, \"most_finding\": {}, \"drawing\": {}}}",
+        separator, widths, operations, drawn.draws, drawn.uneven,
+        drawn.most_finding, drawn.drawing);
+    separator = ", ";
+  }
+  return text + "]";
+}
+
 // Each `randomize()` by where the source writes it, in the order of the text.
 auto RandomizeCallsText(const KeptWork& kept) -> std::string {
   std::vector<std::string> rows;
@@ -202,11 +228,11 @@ auto RandomizeCallsText(const KeptWork& kept) -> std::string {
             "{{\"file\": {}, \"line\": {}, \"column\": {}, \"calls\": {}, "
             "\"failed\": {}, \"statements\": {}, \"most_bits_open\": {}, "
             "\"diagrams_built\": {}, \"sat_solvers_built\": {}, "
-            "\"sat_questions\": {}, {}}}",
+            "\"sat_questions\": {}, \"drawn\": {}, {}}}",
             JsonString(place.file), place.line, place.column, work.calls,
             work.failed, work.statements, work.most_bits_open,
             work.diagrams_built, work.sat_solvers_built, work.sat_questions,
-            UsageText(work.usage)));
+            DrawnText(work), UsageText(work.usage)));
   }
   return ArrayText(rows);
 }

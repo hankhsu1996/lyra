@@ -6905,6 +6905,10 @@ TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
       "      foreach (q[i]) q[i] < 9;\n"
       "      halves[0] == 8;\n"
       "    });\n"
+      "    begin\n"
+      "      automatic bit [7:0] a, b, c;\n"
+      "      void'(std::randomize(c, a, b) with { c < 5; c > 9; a < b; });\n"
+      "    end\n"
       "    ranged.a.rand_mode(0);\n"
       "    if (ranged.a.rand_mode() != 0) $fatal(1, \"mode\");\n"
       "  end\n"
@@ -6923,7 +6927,7 @@ TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
   const nlohmann::json& calls = stats["randomize_calls"];
   // A `rand_mode()` names a random variable and draws nothing (LRM 18.8), so it
   // is no call of these.
-  EXPECT_EQ(calls.size(), 9U) << calls.dump(2);
+  EXPECT_EQ(calls.size(), 10U) << calls.dump(2);
 
   struct Expected {
     int line;
@@ -6942,7 +6946,8 @@ TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
             {.line = 37, .calls = 1, .failed = 0, .bits = 6},
             // Sixteen elements of eight bits, once the bits and the size they
             // follow from are held.
-            {.line = 38, .calls = 1, .failed = 0, .bits = 128}})) {
+            {.line = 38, .calls = 1, .failed = 0, .bits = 128},
+            {.line = 45, .calls = 1, .failed = 1, .bits = 24}})) {
     SCOPED_TRACE(expected.line);
     const auto at = std::ranges::find_if(calls, [&](const auto& entry) {
       return entry.value("line", 0) == expected.line;
@@ -6971,6 +6976,30 @@ TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
       EXPECT_GT(at->value("diagrams_built", -1), 0) << at->dump(2);
     } else if (expected.line == 32 || expected.line == 19) {
       EXPECT_EQ(at->value("diagrams_built", -1), 0) << at->dump(2);
+    }
+    // The class ties its two values together, so each call draws them at once.
+    if (expected.line == 31 || expected.line == 32) {
+      const nlohmann::json drawn = at->value("drawn", nlohmann::json::array());
+      ASSERT_EQ(drawn.size(), 1U) << at->dump(2);
+      EXPECT_EQ(drawn[0]["widths"], (nlohmann::json{{"4", 1}, {"8", 1}}));
+      EXPECT_EQ(drawn[0]["operations"].value("multiply", 0), 1);
+      EXPECT_EQ(drawn[0]["operations"].value("less with a constant", 0), 1);
+      EXPECT_EQ(drawn[0]["draws"], expected.calls);
+      EXPECT_EQ(drawn[0]["uneven"], 0);
+      // What the first call found is kept for the ones after it.
+      EXPECT_EQ(drawn[0].value("most_finding", 0) > 0, expected.line == 31);
+      EXPECT_GT(drawn[0].value("drawing", 0), 0);
+    }
+    // One value has none it can take, so the two beside it are never drawn,
+    // though what they could be was worked out: no want of work.
+    if (expected.line == 45) {
+      const nlohmann::json drawn = at->value("drawn", nlohmann::json::array());
+      const auto pair = std::ranges::find_if(drawn, [](const auto& kind) {
+        return kind["widths"] == nlohmann::json{{"8", 2}};
+      });
+      ASSERT_NE(pair, drawn.end()) << at->dump(2);
+      EXPECT_EQ((*pair)["draws"], 0);
+      EXPECT_GT(pair->value("most_finding", 0), 0);
     }
     // Which soft constraints are kept, and which items of a distribution can
     // still be had, a few numbers tried settle here, so no solver is asked.
@@ -7007,8 +7036,18 @@ TEST(LyraRun, ACallPastItsWorkStopsAndNeverSaysNoSolution) {
   const auto ran = RunLyraFrom(
       lyra, *tmp_or,
       std::format(
-          "run --backend {} --no-color --top Test factors.sv", backend));
+          "run --backend {} --no-color --runtime-statistics --top Test "
+          "factors.sv -- +lyra+stats=stats.json",
+          backend));
   EXPECT_THAT(ran, ExitedWithCode(1)) << ran.stdout_text << ran.stderr_text;
+  // What it was asked for is still told, with no draw made of it.
+  const nlohmann::json stats = ReadJson(*tmp_or / "stats.json");
+  ASSERT_EQ(stats["randomize_calls"].size(), 1U) << stats.dump(2);
+  const nlohmann::json& drawn = stats["randomize_calls"][0]["drawn"];
+  ASSERT_EQ(drawn.size(), 1U) << stats.dump(2);
+  EXPECT_EQ(drawn[0]["widths"], (nlohmann::json{{"32", 2}}));
+  EXPECT_EQ(drawn[0]["draws"], 0);
+  EXPECT_EQ(drawn[0]["most_finding"], 0);
   EXPECT_NE(
       ran.stderr_text.find(
           "factors.sv:10:30: error: 'randomize' needs more work to solve its "
@@ -7061,10 +7100,11 @@ TEST(LyraRun, ACallThatCannotChooseAlikeSaysSoOnce) {
     return RunLyraFrom(
         lyra, *tmp_or,
         std::format(
-            "run --backend {} --no-color --top Test square.sv{}", backend,
-            options));
+            "run --backend {} --no-color --runtime-statistics --top Test "
+            "square.sv -- {}",
+            backend, options));
   };
-  const auto ran = run_with("");
+  const auto ran = run_with("+lyra+stats=stats.json");
   EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
   EXPECT_EQ(CountOccurrences(ran.stdout_text, "met\n"), 2U) << ran.stdout_text;
   EXPECT_EQ(
@@ -7074,7 +7114,14 @@ TEST(LyraRun, ACallThatCannotChooseAlikeSaysSoOnce) {
           "its constraints an equal chance"),
       1U)
       << ran.stderr_text;
-  const auto stopped = run_with(" -- +lyra+randomize+uniform");
+  const nlohmann::json stats = ReadJson(*tmp_or / "stats.json");
+  ASSERT_EQ(stats["randomize_calls"].size(), 1U) << stats.dump(2);
+  std::uint64_t uneven = 0;
+  for (const nlohmann::json& kind : stats["randomize_calls"][0]["drawn"]) {
+    uneven += kind.value("uneven", std::uint64_t{0});
+  }
+  EXPECT_EQ(uneven, 2U) << stats.dump(2);
+  const auto stopped = run_with("+lyra+randomize+uniform");
   EXPECT_THAT(stopped, ExitedWithCode(1))
       << stopped.stdout_text << stopped.stderr_text;
   EXPECT_NE(

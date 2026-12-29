@@ -56,6 +56,18 @@ is one whose distributions, soft constraints, or arrays read past the size they 
 costs. Its solvers are about one for each group of variables, tied together by constraints, that is
 asked of.
 
+A second table adds up what those calls drew by kind of constraint: how many draws, how many could
+not give every solution its chance, the most work that finding what to draw from took (`finding`)
+and the work of all the draws (`drawing`), beside how many values of which widths were drawn
+together and how many of each operation tie them. No file, place, name or constant of the design is
+in it, so that table of a private design can be shown to whoever works on the solver. A kind with
+neither a draw nor any finding is one whose call ran out of work.
+
+Two options say how a program's calls may be answered. `+lyra+randomize+nodes=<n>` sets how large a
+diagram a call may build, 262144 when not given, and past that raises the work it may do in all.
+`+lyra+randomize+uniform` stops the run at the first draw that could not give every solution its
+chance, where the run would otherwise warn once for the call and go on.
+
 ## Ask what you are measuring before you measure
 
 A program Lyra produces has two halves compiled separately: the design's own code, and the runtime

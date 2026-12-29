@@ -449,6 +449,110 @@ TEST(ConstraintAnswersTest, AnyMixOfRelationsIsCountedAsTryingEachValueDoes) {
   }
 }
 
+// Six bytes in ascending order are a choice of six numbers out of 256, and one
+// of them held splits the choice into those below it and those above.
+TEST(ConstraintAnswersTest, ValuesInOrderAreCountedAsAChoice) {
+  constexpr std::uint32_t kWidth = 8;
+  constexpr std::uint64_t kValues = 6;
+  constexpr std::uint64_t kHeld = 3;
+  ConstraintTerms terms;
+  std::vector<TermId> asked;
+  std::vector<TermId> conditions;
+  for (std::uint64_t i = 0; i < kValues; ++i) {
+    asked.push_back(terms.TermOf(terms.Leaf(kWidth)));
+    if (i > 0) {
+      conditions.push_back(
+          terms.Binary(BinaryOperator::kLess, asked[i - 1], asked[i]));
+    }
+  }
+  const auto choose = [](std::uint64_t from, std::uint64_t taken) {
+    std::uint64_t ways = 1;
+    for (std::uint64_t i = 0; i < taken; ++i) {
+      ways = ways * (from - i) / (i + 1);
+    }
+    return ways;
+  };
+  RandomizeWork work = EndlessWork(kRoomy);
+  EXPECT_EQ(
+      CountValues(terms, conditions, asked, work),
+      Natural{choose(256, kValues)});
+  conditions.push_back(terms.Equal(asked[kHeld], terms.Number(100, kWidth)));
+  EXPECT_EQ(
+      CountValues(terms, conditions, asked, work),
+      Natural{choose(100, kHeld) * choose(155, kValues - kHeld - 1)});
+}
+
+// The ways for bytes to come to a total are added up a byte at a time, and one
+// of them held leaves the rest what it does not take.
+TEST(ConstraintAnswersTest, ATotalOfBytesIsCountedAsItsWaysAddUp) {
+  constexpr std::uint64_t kBytes = 5;
+  constexpr std::uint64_t kTotal = 600;
+  constexpr std::uint64_t kHeld = 77;
+  constexpr std::uint32_t kWidth = 16;
+  ConstraintTerms terms;
+  std::vector<TermId> asked;
+  TermId sum = terms.Number(0, kWidth);
+  for (std::uint64_t i = 0; i < kBytes; ++i) {
+    asked.push_back(terms.TermOf(terms.Leaf(8)));
+    sum = terms.Binary(
+        BinaryOperator::kAdd, sum, terms.ZeroExtend(asked.back(), kWidth));
+  }
+  std::vector<TermId> conditions{
+      terms.Equal(sum, terms.Number(kTotal, kWidth))};
+  const auto ways = [](std::uint64_t bytes, std::uint64_t total) {
+    std::vector<std::uint64_t> reaching(total + 1, 0);
+    reaching[0] = 1;
+    for (std::uint64_t i = 0; i < bytes; ++i) {
+      std::vector<std::uint64_t> next(total + 1, 0);
+      for (std::uint64_t at = 0; at <= total; ++at) {
+        for (std::uint64_t byte = 0; byte <= std::min(at, std::uint64_t{255});
+             ++byte) {
+          next[at] += reaching[at - byte];
+        }
+      }
+      reaching = std::move(next);
+    }
+    return Natural{reaching[total]};
+  };
+  RandomizeWork work = EndlessWork(kRoomy);
+  EXPECT_EQ(CountValues(terms, conditions, asked, work), ways(kBytes, kTotal));
+  conditions.push_back(terms.Equal(asked[1], terms.Number(kHeld, 8)));
+  EXPECT_EQ(
+      CountValues(terms, conditions, asked, work),
+      ways(kBytes - 1, kTotal - kHeld));
+}
+
+// Each value of one factor leaves the other every number up to a quotient.
+TEST(ConstraintAnswersTest, AProductUnderALimitIsCountedAsItsQuotients) {
+  constexpr std::uint64_t kLimit = 256;
+  constexpr std::uint64_t kLargest = 127;
+  constexpr std::uint64_t kHeld = 7;
+  constexpr std::uint32_t kFactorWidth = 7;
+  constexpr std::uint32_t kWidth = 16;
+  ConstraintTerms terms;
+  const std::array asked{
+      terms.TermOf(terms.Leaf(kFactorWidth)),
+      terms.TermOf(terms.Leaf(kFactorWidth))};
+  std::vector<TermId> conditions{terms.Not(terms.Binary(
+      BinaryOperator::kLess, terms.Number(kLimit, kWidth),
+      terms.Binary(
+          BinaryOperator::kMultiply, terms.ZeroExtend(asked[0], kWidth),
+          terms.ZeroExtend(asked[1], kWidth))))};
+  const auto beside = [&](std::uint64_t factor) {
+    return 1 + (factor == 0 ? kLargest : std::min(kLargest, kLimit / factor));
+  };
+  std::uint64_t pairs = 0;
+  for (std::uint64_t factor = 0; factor <= kLargest; ++factor) {
+    pairs += beside(factor);
+  }
+  RandomizeWork work = EndlessWork(kRoomy);
+  EXPECT_EQ(CountValues(terms, conditions, asked, work), Natural{pairs});
+  conditions.push_back(
+      terms.Equal(asked[0], terms.Number(kHeld, kFactorWidth)));
+  EXPECT_EQ(
+      CountValues(terms, conditions, asked, work), Natural{beside(kHeld)});
+}
+
 // A sum over ranges beside values that all differ, too many of either to list
 // and no diagram of the sum small: ways to share 9890 among eleven, and ways
 // to take ten of thirty-two in turn.

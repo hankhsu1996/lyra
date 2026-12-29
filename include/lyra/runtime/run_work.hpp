@@ -108,26 +108,6 @@ struct ProcedureWork {
   Usage usage;
 };
 
-// What the calls of one `randomize()` the source writes did (LRM 18.6.1,
-// 18.12).
-struct RandomizeCallWork {
-  std::uint64_t calls = 0;
-  // Those that found no answer (LRM 18.6.3).
-  std::uint64_t failed = 0;
-  // How many times they stated their constraints: once a call, and again after
-  // each step that chose what the rest waits for.
-  std::uint64_t statements = 0;
-  // How many bits they had left to choose at once, each call's the most any one
-  // of its statements left open.
-  std::uint64_t most_bits_open = 0;
-  // How many diagrams of a condition's answers were built, none for a
-  // condition whose diagram is still kept from an earlier draw.
-  std::uint64_t diagrams_built = 0;
-  std::uint64_t sat_solvers_built = 0;
-  std::uint64_t sat_questions = 0;
-  Usage usage;
-};
-
 // How many bytes the blocks the run has taken and not given back hold, counted
 // on the thread charging began on, from when it began: now, as the last
 // ranking of the reactions left them, and the most at any moment of a ranking
@@ -179,6 +159,66 @@ struct UncountedAllocator : UncountedBlocks {
       -> bool = default;
 };
 
+template <class Key, class Value>
+using UncountedMap = std::map<
+    Key, Value, std::less<>, UncountedAllocator<std::pair<const Key, Value>>>;
+
+// What values drawn together have to meet, by its shape alone: how wide the
+// values are, how many there are and what is worked out of them, and no name
+// and no constant the design states, so it may be shown to someone the design
+// may not.
+struct DrawKind {
+  // An operation, and whether one of what it reads is a constant.
+  struct Operation {
+    std::string_view name;
+    bool of_constant = false;
+
+    auto operator<=>(const Operation&) const = default;
+  };
+
+  // How many of the values are of each width.
+  UncountedMap<std::uint32_t, std::uint32_t> widths;
+  // How many of each operation the constraints on them are.
+  UncountedMap<Operation, std::uint32_t> operations;
+
+  auto operator<=>(const DrawKind&) const = default;
+};
+
+// The draws of one kind, their work in visits of a term.
+struct DrawsOfAKind {
+  std::uint64_t draws = 0;
+  // Those that could not give every solution an equal chance (LRM 18.5.9).
+  std::uint64_t uneven = 0;
+  // The most that finding the values to draw from took, which any number of
+  // draws may share; 0 where another `randomize()` found them. With no draw
+  // either, it was begun and never ended, its call out of work.
+  std::uint64_t most_finding = 0;
+  // What the draws took together, past that.
+  std::uint64_t drawing = 0;
+};
+
+// What the calls of one `randomize()` the source writes did (LRM 18.6.1,
+// 18.12).
+struct RandomizeCallWork {
+  std::uint64_t calls = 0;
+  // Those that found no answer (LRM 18.6.3).
+  std::uint64_t failed = 0;
+  // How many times they stated their constraints: once a call, and again after
+  // each step that chose what the rest waits for.
+  std::uint64_t statements = 0;
+  // How many bits they had left to choose at once, each call's the most any one
+  // of its statements left open.
+  std::uint64_t most_bits_open = 0;
+  // How many diagrams of a condition's answers were built, none for a
+  // condition whose diagram is still kept from an earlier draw.
+  std::uint64_t diagrams_built = 0;
+  std::uint64_t sat_solvers_built = 0;
+  std::uint64_t sat_questions = 0;
+  // Values nothing ties together are drawn apart, so a call makes several.
+  UncountedMap<DrawKind, DrawsOfAKind> drawn;
+  Usage usage;
+};
+
 // What a counting run keeps: its counts, the region whose execution is under
 // way with what has run in it, and what each owner of its work spent. The
 // process holds one, as a compiler holds its statistics, because what ends has
@@ -196,10 +236,7 @@ struct KeptWork {
   // entry's, which growing it must not move.
   std::deque<ProcedureWork, UncountedAllocator<ProcedureWork>> procedures =
       std::deque<ProcedureWork, UncountedAllocator<ProcedureWork>>(1);
-  std::map<
-      const Scope*, Usage, std::less<>,
-      UncountedAllocator<std::pair<const Scope* const, Usage>>>
-      scopes;
+  UncountedMap<const Scope*, Usage> scopes;
   // The scopes being built, innermost last, each with what was charged before
   // it: a scope's construction begins and ends in two calls with no frame of
   // the library spanning them.
@@ -216,10 +253,7 @@ struct KeptWork {
 
     auto operator<=>(const Place&) const = default;
   };
-  std::map<
-      Place, RandomizeCallWork, std::less<>,
-      UncountedAllocator<std::pair<const Place, RandomizeCallWork>>>
-      randomize_calls;
+  UncountedMap<Place, RandomizeCallWork> randomize_calls;
   // The one whose call is under way, the innermost, or none.
   RandomizeCallWork* randomizing = nullptr;
 

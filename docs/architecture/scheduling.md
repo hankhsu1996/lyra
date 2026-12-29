@@ -1364,7 +1364,13 @@ answer; how many bits a call had open at once at the most, which is how large wh
 many times they stated their constraints, more than once a call where what is chosen first, a size
 or what a function is handed, has to be known before the rest is stated (LRM 18.5.7.1, 18.5.11); and
 what solving took, the diagrams built, the SAT solvers built and the questions put to them, which is
-what tells a call that is slow for its size from one that asks much.
+what tells a call that is slow for its size from one that asks much. What it drew is counted by
+kind, for each set of values drawn together: how many of them are of each width, and how many of
+each operation the constraints on them are, a constant operand told from others. Of each kind it
+counts the draws, those that could not give every solution its chance, the most work that finding
+what to draw from took, which any number of draws may share, and the work of the draws themselves. A
+kind holds no name and no constant of the design's, so it may be shown where the design may not. It
+is entered before its solutions are looked for, so one whose call ran out of work is there too.
 
 It also counts the bytes the run holds: every block its allocation functions hand out and take back,
 at the size the C library made it, so the count is the same on every run of one build. It keeps what

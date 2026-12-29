@@ -133,6 +133,10 @@ auto CountEntries(const std::filesystem::path& dir) -> std::size_t;
 auto CountOccurrences(std::string_view text, std::string_view needle)
     -> std::size_t;
 
+// The line of what a program wrote that says what stopped it, past any warning
+// before it; its first line where none says so.
+auto ErrorIn(const std::string& text) -> std::string;
+
 // How many actions a store holds a result of.
 auto CachedActions(const std::filesystem::path& store) -> std::size_t;
 
