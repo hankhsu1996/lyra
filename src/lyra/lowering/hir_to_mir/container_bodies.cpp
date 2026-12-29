@@ -3221,10 +3221,6 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         Declaration(support::StreamItem::kBitstreamWidth),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          if (!StreamsItsElements(ElementType())) {
-            RefuseTheStream(block, mir::BuildIntLiteral(Unit(), block, 0));
-            return;
-          }
           const mir::ExprId width = Reduced(
               code, block, p[0], count,
               [&](mir::Builder at) {
@@ -3250,10 +3246,6 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         Declaration(support::StreamItem::kCountBits),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          if (!StreamsItsElements(ElementType())) {
-            RefuseTheStream(block, mir::BuildIntLiteral(Unit(), block, 0));
-            return;
-          }
           const mir::ExprId counted = Reduced(
               code, block, p[0], count,
               [&](mir::Builder at) {
@@ -3282,13 +3274,6 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         Declaration(support::StreamItem::kToBitVec),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          if (!StreamsItsElements(ElementType())) {
-            RefuseTheStream(
-                block, BuildRunOfZeros(
-                           Unit(), block,
-                           mir::BuildMachineIntLiteral(Unit(), block, 0)));
-            return;
-          }
           const mir::LocalId bits = Declared(
               code, block, run,
               BuildRunOfZeros(
@@ -3347,10 +3332,6 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         Declaration(support::StreamItem::kFromBitVec),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          if (!StreamsItsElements(ElementType())) {
-            RefuseTheStream(block, Empty(block, Unbounded()));
-            return;
-          }
           const auto source = [&](mir::Builder at) {
             return Referent(at, p[0], run);
           };

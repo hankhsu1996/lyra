@@ -44,6 +44,14 @@ module Top;
   int bits_of_narrow;
   int bits_of_empty;
 
+  class node;
+    int payload;
+  endclass
+  node objects[$];
+  node objects_by_key[int];
+  int bits_of_no_objects;
+  int bits_of_no_objects_by_key;
+
   int jagged[][];
   string words[$];
 
@@ -87,7 +95,12 @@ module Top;
     bits_of_narrow = $bits(narrow);
 
     items.delete();
+    bits_of_empty = 7;
     bits_of_empty = $bits(items);
+    bits_of_no_objects = 7;
+    bits_of_no_objects = $bits(objects);
+    bits_of_no_objects_by_key = 7;
+    bits_of_no_objects_by_key = $bits(objects_by_key);
 
     jagged = new[2];
     jagged[0] = new[3];
@@ -145,6 +158,9 @@ module Top;
     if (bits_of_empty !== 0)
       $fatal(1, "$bits of an emptied queue was %0d, expected 0",
              bits_of_empty);
+    if (bits_of_no_objects !== 0 || bits_of_no_objects_by_key !== 0)
+      $fatal(1, "$bits of arrays holding no object was %0d and %0d, expected 0",
+             bits_of_no_objects, bits_of_no_objects_by_key);
 
     if (bits_of_jagged !== 256)
       $fatal(1, "$bits of eight ints across two rows was %0d, expected 256",

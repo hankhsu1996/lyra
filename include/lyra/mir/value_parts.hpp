@@ -89,9 +89,16 @@ struct StreamShape {
 [[nodiscard]] auto IsMachineData(const CompilationUnit& unit, TypeId type)
     -> bool;
 
-// Whether a stream is read back into a value of `type`: an associative array
-// is illegal as a destination wherever in it one stands (LRM 6.24.3), and the
-// object a class handle refers to is not yet read back (LRM 11.4.14.3).
+// Whether a value of `type` is written out as a stream: it has one, and holds
+// no class handle, the object one refers to not yet being written out (LRM
+// 11.4.14.1).
+[[nodiscard]] auto IsStreamSource(const CompilationUnit& unit, TypeId type)
+    -> bool;
+
+// Whether a stream is read back into a value of `type`: it has one, no
+// associative array stands in it, which is illegal as a destination (LRM
+// 6.24.3), and no class handle does, the object one refers to not yet being
+// read back (LRM 11.4.14.3).
 [[nodiscard]] auto IsStreamDestination(const CompilationUnit& unit, TypeId type)
     -> bool;
 

@@ -1554,10 +1554,6 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
         Declaration(support::StreamItem::kBitstreamWidth),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          if (!StreamsItsElements(ElementType())) {
-            RefuseTheStream(block, mir::BuildIntLiteral(Unit(), block, 0));
-            return;
-          }
           block.AppendStmt(
               mir::ReturnStmt{
                   .value = Summed(
@@ -1576,10 +1572,6 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
         Declaration(support::StreamItem::kCountBits),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          if (!StreamsItsElements(ElementType())) {
-            RefuseTheStream(block, mir::BuildIntLiteral(Unit(), block, 0));
-            return;
-          }
           block.AppendStmt(
               mir::ReturnStmt{
                   .value = Summed(
@@ -1603,13 +1595,6 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
         Declaration(support::StreamItem::kToBitVec),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          if (!StreamsItsElements(ElementType())) {
-            RefuseTheStream(
-                block, BuildRunOfZeros(
-                           Unit(), block,
-                           mir::BuildMachineIntLiteral(Unit(), block, 0)));
-            return;
-          }
           const mir::LocalId bits = Declared(
               code, block, run,
               BuildRunOfZeros(

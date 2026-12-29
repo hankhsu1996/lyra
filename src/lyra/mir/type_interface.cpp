@@ -43,11 +43,10 @@ namespace {
 
 // What a type whose operations its parts decide has of the operations a type
 // may lack: a stream (LRM 6.24.3), one of fixed width, and, where its width is
-// the running program's, a stream written out where the type holds no class
-// handle, whose object's stream is not yet built (LRM 11.4.14.1), and one read
-// back where the type may be a destination; its positions read out and built
-// from, where every bit it has is a fixed one (LRM 7.3); and the positions a
-// net resolved written in, where a net resolves it (LRM 6.7.1).
+// the running program's, a stream written out where the type may be a source
+// and one read back where it may be a destination; its positions read out and
+// built from, where every bit it has is a fixed one (LRM 7.3); and the
+// positions a net resolved written in, where a net resolves it (LRM 6.7.1).
 struct OptionalOperations {
   bool stream;
   bool fixed_stream;
@@ -66,22 +65,21 @@ auto IsFixedStream(const std::optional<StreamShape>& shape) -> bool {
 // What a fixed-size array has, read off the array itself.
 auto OptionalOperationsOfArray(const CompilationUnit& unit, TypeId array)
     -> OptionalOperations {
-  const bool stream = HasBitStream(unit, array);
   const bool fixed_stream = IsFixedStream(FixedStreamShapeOf(unit, array));
   return OptionalOperations{
-      .stream = stream,
+      .stream = HasBitStream(unit, array),
       .fixed_stream = fixed_stream,
-      .run_written = stream && !fixed_stream && !HoldsClassHandle(unit, array),
-      .run_read = stream && !fixed_stream && IsStreamDestination(unit, array),
+      .run_written = !fixed_stream && IsStreamSource(unit, array),
+      .run_read = !fixed_stream && IsStreamDestination(unit, array),
       .positions = HasPositions(unit, array),
       .net_positions = NetResolves(unit, array)};
 }
 
 // What a product -- a structure or a tuple -- has, read off its components: a
 // stream where every component has one, written out as a run of bits where
-// none holds a class handle and read back where every one may be a
-// destination, positions where every component has them, and a net's where a
-// net resolves every component.
+// every one may be a source and read back where every one may be a destination,
+// positions where every component has them, and a net's where a net resolves
+// every component.
 auto OptionalOperationsOfProduct(
     const CompilationUnit& unit, std::span<const TypeId> components)
     -> OptionalOperations {
@@ -89,17 +87,13 @@ auto OptionalOperationsOfProduct(
     return std::ranges::all_of(
         components, [&](TypeId part) { return predicate(unit, part); });
   };
-  const bool stream = every(HasBitStream);
   const bool fixed_stream =
       IsFixedStream(FixedStreamShapeOfParts(unit, components));
   return OptionalOperations{
-      .stream = stream,
+      .stream = every(HasBitStream),
       .fixed_stream = fixed_stream,
-      .run_written = stream && !fixed_stream &&
-                     every([](const CompilationUnit& in, TypeId part) {
-                       return !HoldsClassHandle(in, part);
-                     }),
-      .run_read = stream && !fixed_stream && every(IsStreamDestination),
+      .run_written = !fixed_stream && every(IsStreamSource),
+      .run_read = !fixed_stream && every(IsStreamDestination),
       .positions = every(HasPositions),
       .net_positions = every(NetResolves)};
 }
@@ -1125,7 +1119,7 @@ constexpr auto kFixedSizeArrayTraits =
         {&support::kValueLife, &support::kChangeTest,
          &support::kWholeValueQuestions, &support::kTakeover,
          &support::kNetPositions, &support::kFixedStream, &support::kStream,
-         &support::kStreamRead});
+         &support::kStreamWrite, &support::kStreamRead});
 
 // The implementation of the library's traits for a fixed-size array, which no
 // declaration lists. Its steps are its elements', so it states no value's
@@ -1229,16 +1223,23 @@ auto ImplOf(const CompilationUnit& unit, TypeId type) -> std::optional<Impl> {
   if (implemented.empty()) {
     return std::nullopt;
   }
+  const auto holds = [&](support::ImplementedWhere where) -> bool {
+    switch (where) {
+      case support::ImplementedWhere::kAlways:
+        return true;
+      case support::ImplementedWhere::kItHasAStream:
+        return HasBitStream(unit, type);
+      case support::ImplementedWhere::kItIsAStreamSource:
+        return IsStreamSource(unit, type);
+      case support::ImplementedWhere::kItIsAStreamDestination:
+        return IsStreamDestination(unit, type);
+    }
+    throw InternalError("ImplOf: unknown condition of a trait");
+  };
   Impl impl{.self_type = type, .traits = {}, .items = {}};
   for (const support::TraitImplementation& implementation : implemented) {
-    switch (implementation.where) {
-      case support::ImplementedWhere::kAlways:
-        break;
-      case support::ImplementedWhere::kItStreams:
-        if (!HasBitStream(unit, type)) {
-          continue;
-        }
-        break;
+    if (!holds(implementation.where)) {
+      continue;
     }
     impl.traits.push_back(implementation.trait);
     impl.items.insert(

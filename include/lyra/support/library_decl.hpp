@@ -1038,8 +1038,8 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
   // wherever its own code holds one: its value's life, its change test, its
   // elements by position, where a write through an index lands, being made a
   // count long, being taken over whole, the questions asked of a whole value,
-  // and, where its elements stream, its stream and its value read back out of
-  // one.
+  // and, as its elements allow each, the questions about its stream, its value
+  // written out as one, and its value read back out of one.
   static constexpr auto kRunTimeSizedArrayTraits =
       std::to_array<TraitImplementation>({
           {.trait = &kValueLife, .where = ImplementedWhere::kAlways},
@@ -1049,8 +1049,11 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           {.trait = &kResize, .where = ImplementedWhere::kAlways},
           {.trait = &kTakeover, .where = ImplementedWhere::kAlways},
           {.trait = &kWholeValueQuestions, .where = ImplementedWhere::kAlways},
-          {.trait = &kStream, .where = ImplementedWhere::kItStreams},
-          {.trait = &kStreamRead, .where = ImplementedWhere::kItStreams},
+          {.trait = &kStream, .where = ImplementedWhere::kItHasAStream},
+          {.trait = &kStreamWrite,
+           .where = ImplementedWhere::kItIsAStreamSource},
+          {.trait = &kStreamRead,
+           .where = ImplementedWhere::kItIsAStreamDestination},
       });
 
   // The same of an associative array, whose elements no position names and
@@ -1063,7 +1066,9 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           {.trait = &kIndexedWrite, .where = ImplementedWhere::kAlways},
           {.trait = &kTakeover, .where = ImplementedWhere::kAlways},
           {.trait = &kWholeValueQuestions, .where = ImplementedWhere::kAlways},
-          {.trait = &kStream, .where = ImplementedWhere::kItStreams},
+          {.trait = &kStream, .where = ImplementedWhere::kItHasAStream},
+          {.trait = &kStreamWrite,
+           .where = ImplementedWhere::kItIsAStreamSource},
       });
 
   // A value of the design laid out by its type, as the record of the core

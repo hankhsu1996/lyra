@@ -15,19 +15,28 @@ namespace lyra::mir {
 namespace {
 
 // A run-time-sized container implements every trait of the library its
-// declaration lists, its stream only where its elements stream (LRM 6.24.3),
-// so its implementation's items are exactly those traits' requirements; a
-// type whose declaration lists none implements none.
+// declaration lists, those of its stream each as its elements allow (LRM
+// 6.24.3): an array of associative arrays is written out as a stream and never
+// read back from one, and one of class handles only answers how wide its
+// stream is. Its implementation's items are exactly those traits'
+// requirements; a type whose declaration lists none implements none.
 TEST(MirImplTest, AContainerImplementsTheTraitsItsElementsAllow) {
   CompilationUnit unit;
   unit.name = "U";
   const TypeId of_ints = QueueOf(unit.types, unit.builtins.int_type);
   const TypeId of_reals = DynamicArrayOf(unit.types, unit.builtins.real);
+  const TypeId of_maps = QueueOf(
+      unit.types,
+      AssociativeArrayOf(
+          unit.types, unit.builtins.int_type, unit.builtins.int_type));
+  const TypeId of_handles = DynamicArrayOf(
+      unit.types, unit.types.Intern(
+                      Type{ManagedRefType{.pointee = unit.builtins.int_type}}));
   const auto implements = [&](TypeId type, const support::LibraryTrait& trait) {
     const std::optional<Impl> impl = ImplOf(unit, type);
     return impl.has_value() && std::ranges::contains(impl->traits, &trait);
   };
-  for (const TypeId type : {of_ints, of_reals}) {
+  for (const TypeId type : {of_ints, of_reals, of_maps, of_handles}) {
     EXPECT_TRUE(implements(type, support::kValueLife));
     EXPECT_TRUE(implements(type, support::kChangeTest));
     EXPECT_TRUE(implements(type, support::kElementAccess));
@@ -36,6 +45,16 @@ TEST(MirImplTest, AContainerImplementsTheTraitsItsElementsAllow) {
   }
   EXPECT_TRUE(implements(of_ints, support::kStream));
   EXPECT_FALSE(implements(of_reals, support::kStream));
+  EXPECT_TRUE(implements(of_maps, support::kStream));
+  EXPECT_TRUE(implements(of_handles, support::kStream));
+  EXPECT_TRUE(implements(of_ints, support::kStreamWrite));
+  EXPECT_FALSE(implements(of_reals, support::kStreamWrite));
+  EXPECT_TRUE(implements(of_maps, support::kStreamWrite));
+  EXPECT_FALSE(implements(of_handles, support::kStreamWrite));
+  EXPECT_TRUE(implements(of_ints, support::kStreamRead));
+  EXPECT_FALSE(implements(of_reals, support::kStreamRead));
+  EXPECT_FALSE(implements(of_maps, support::kStreamRead));
+  EXPECT_FALSE(implements(of_handles, support::kStreamRead));
 
   const auto has_item = [&](TypeId type, support::ValueOperation item) {
     return std::ranges::contains(ImplOf(unit, type)->items, item);
