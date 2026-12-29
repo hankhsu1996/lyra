@@ -2121,9 +2121,9 @@ THE_STORE = (
 WRITTEN_BY_THE_BUILD = (
     "reads back what this build wrote -- an action's output, its scratch, the "
     "file it was asked to write -- which is no input of anything kept")
-REPLACED_BY_AN_OUTPUT = (
-    "asks in every build whether the file an output would replace may be "
-    "replaced, which decides whether the build goes on and nothing it keeps")
+COMPARED_WITH_AN_OUTPUT = (
+    "asks in every build whether an output is one of the inputs, which "
+    "decides whether the build goes on and nothing it keeps")
 NAMED_BY_ITS_ACTION = (
     "reads an input of the action that names it by that input's bytes or "
     "path, so another answer is another action")
@@ -2200,9 +2200,7 @@ READS_AROUND_THE_RECORDER = {
         COPIED_INTO_A_PROJECT,
     ("src/lyra/base/peak_memory.cpp", "ifstream"): NOT_AN_INPUT,
     ("src/lyra/cli/commands.cpp", "getenv"): NOT_AN_INPUT,
-    ("src/lyra/cli/commands.cpp", "equivalent"): ASKED_BY_EVERY_BUILD,
-    ("src/lyra/cli/commands.cpp", "is_regular_file"): REPLACED_BY_AN_OUTPUT,
-    ("src/lyra/cli/commands.cpp", "ifstream"): REPLACED_BY_AN_OUTPUT,
+    ("src/lyra/cli/commands.cpp", "equivalent"): COMPARED_WITH_AN_OUTPUT,
     ("src/lyra/driver/subprocess.cpp", "environ"): NAMED_WITH_THE_HOST_TOOL,
 }
 

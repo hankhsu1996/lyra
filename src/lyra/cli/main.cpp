@@ -133,7 +133,8 @@ auto RunLyra(int argc, char** argv) -> int {
           .simulation_args = std::move(argv_split.child),
           .program_path = program_path,
           .report = &report,
-          .inputs = &inputs});
+          .inputs = &inputs,
+          .self_report = &*self_report});
   lyra::status::Clear();
   if (auto written = lyra::cli::WriteSelfReport(*self_report); !written) {
     report(std::move(written.error()));
