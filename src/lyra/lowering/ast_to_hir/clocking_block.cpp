@@ -7,6 +7,7 @@
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/lowering/ast_to_hir/port_expression.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "slang/ast/Expression.h"
 #include "slang/ast/SemanticFacts.h"
@@ -205,9 +206,7 @@ auto OneStepSignalOf(const slang::ast::ClockVarSymbol& clockvar)
                           : signal->as_if<slang::ast::NamedValueExpression>();
   if (named == nullptr) return nullptr;
   const slang::ast::ValueSymbol& value = named->symbol;
-  const bool storage = value.kind == slang::ast::SymbolKind::Variable ||
-                       value.kind == slang::ast::SymbolKind::Net;
-  if (!storage ||
+  if (!HoldsCell(value) ||
       value.getParentScope() != BlockOf(clockvar).getParentScope()) {
     return nullptr;
   }

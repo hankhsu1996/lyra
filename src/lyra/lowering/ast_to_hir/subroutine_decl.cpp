@@ -58,6 +58,7 @@
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
+#include "lyra/lowering/ast_to_hir/port_expression.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
@@ -120,7 +121,8 @@ auto ViewDefinesTheName(const slang::ast::Symbol& item) -> bool {
 
 auto ViewNameDesignatesStorage(const slang::ast::ModportPortSymbol& port)
     -> bool {
-  return port.direction != slang::ast::ArgumentDirection::In;
+  return port.direction != slang::ast::ArgumentDirection::In ||
+         NamesStorage(ViewExpressionOf(port));
 }
 
 auto ViewExpressionOf(const slang::ast::ModportPortSymbol& port)

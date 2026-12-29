@@ -9,7 +9,6 @@
 #include <slang/ast/Expression.h>
 #include <slang/ast/Symbol.h>
 #include <slang/ast/ValuePath.h>
-#include <slang/ast/expressions/OperatorExpressions.h>
 #include <slang/ast/symbols/PortSymbols.h>
 #include <slang/ast/symbols/ValueSymbol.h>
 #include <slang/ast/symbols/VariableSymbols.h>
@@ -18,6 +17,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/structural_scope.hpp"
+#include "lyra/lowering/ast_to_hir/port_expression.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
@@ -27,22 +27,6 @@
 namespace lyra::lowering::ast_to_hir {
 
 namespace {
-
-// The operands of `expr` that are no concatenation, in the order written,
-// which is most significant first. A concatenation nested in another
-// contributes its own operands, so nesting needs nothing of its own.
-auto LeafOperands(const slang::ast::Expression& expr)
-    -> std::vector<const slang::ast::Expression*> {
-  if (expr.kind != slang::ast::ExpressionKind::Concatenation) return {&expr};
-  std::vector<const slang::ast::Expression*> leaves;
-  for (const slang::ast::Expression* operand :
-       expr.as<slang::ast::ConcatenationExpression>().operands()) {
-    const std::vector<const slang::ast::Expression*> inner =
-        LeafOperands(*operand);
-    leaves.insert(leaves.end(), inner.begin(), inner.end());
-  }
-  return leaves;
-}
 
 // Whether `expr` selects part of a name a modport joins several parts under
 // (LRM 25.5.4). Which of them it reaches is the index's to say, and an index a
