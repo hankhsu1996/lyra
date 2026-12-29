@@ -218,6 +218,10 @@ auto LowerStatement(
       return LowerWaitStmt(
           proc, frame, stmt.as<slang::ast::WaitStatement>(), span);
 
+    case slang::ast::StatementKind::WaitOrder:
+      return LowerWaitOrderStmt(
+          proc, frame, stmt.as<slang::ast::WaitOrderStatement>(), span);
+
     case slang::ast::StatementKind::WaitFork:
       return hir::Stmt{
           .data = hir::WaitForkStmt{}, .span = frame.InternSpan(span)};
@@ -341,12 +345,6 @@ auto LowerStatement(
       return LowerProceduralContinuousEndStmt(
           proc, frame, stmt.as<slang::ast::ProceduralDeassignStatement>(),
           span);
-
-    case slang::ast::StatementKind::WaitOrder:
-      // LRM 15.5.4.
-      return diag::Fail(
-          frame.InternSpan(span), diag::DiagCode::kUnsupportedStatementForm,
-          "'wait_order' is not yet supported");
 
     case slang::ast::StatementKind::ProceduralChecker:
       // LRM 17.3.

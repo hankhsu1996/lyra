@@ -84,7 +84,9 @@ off its list while the process waits with others, and ends them with itself. A w
 state is reached by each change on the way there and asked whether the state holds now: a `join`
 watches each branch's termination, which a killed branch reaches as surely as one that ran out (LRM
 9.3.2), `wait fork` the process's children (LRM 9.6.1), an `await` its target's termination (LRM
-9.7).
+9.7). A `wait_order` is told of each trigger as it happens and counts there how far down its list
+the events have come (LRM 15.5.4): one process may trigger several of them before the waiting one
+runs again, which would then find them all triggered and no longer know in what order.
 
 A procedure's timing control asks afresh at its next stop, since it waits only for what happens once
 it is reached (LRM 9.4.2); a continuous assignment or a procedural continuous assignment is
@@ -97,9 +99,10 @@ nothing is parked there. A reaction is told instead and notes how it stood, and 
 the note to the wait, which decides then what the note calls for, as a task an async runtime wakes
 while it runs is marked and rescheduled by its own poll. Stopping a process from outside takes it
 off its wait and keeps the wait; starting it again asks the wait afresh -- an event control measures
-from what its expression is worth then, a delay compares its deadline, and a `wait (cond)` answers
-"satisfied" so that the body's own loop reads the condition, which is why a level wait is built by a
-call of its own (LRM 9.7, `activation.md`).
+from what its expression is worth then, a delay compares its deadline, a `wait_order` still at its
+first event asks again whether that one has been triggered in the time step, and a `wait (cond)`
+answers "satisfied" so that the body's own loop reads the condition, which is why a level wait is
+built by a call of its own (LRM 9.7, `activation.md`).
 
 A task is enabled with `co_await`: enabling a time-consuming task suspends the enabling process
 until the task completes (LRM 13.3). The scheduler resumes the innermost suspended frame, and each

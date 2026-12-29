@@ -2321,6 +2321,19 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .as_a_reaction = BuiltinFn::kReactionWaitsContinuouslyOn,
           .takes_the_location = false,
           .operands = {kElements}};
+    case BuiltinFn::kWaitOnEventOrder:
+      return {
+          .name = "wait_on_event_order",
+          .declaration = RuntimeFunction("WaitOnEventOrder"),
+          .takes_the_runtime_handle = true,
+          .builds_wait = LibraryDecl::kEventOrderWait,
+          .takes_the_location = false,
+          .operands = {kMachine, kElements}};
+    case BuiltinFn::kEventOrderSucceeded:
+      return {
+          .name = "event_order_succeeded",
+          .declaration = Method{"Succeeded"},
+          .takes_the_location = false};
     case BuiltinFn::kAccessReportForWaitedEvaluation:
       return {
           .name = "access_report_for_waited_evaluation",

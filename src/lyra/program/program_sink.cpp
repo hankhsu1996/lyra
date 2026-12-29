@@ -269,6 +269,8 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_wait_per_interval_on_implicit_list",
       &lyra_rt_wait_per_interval_on_implicit_list);
   add("lyra_rt_wait_continuously_on", &lyra_rt_wait_continuously_on);
+  add("lyra_rt_wait_on_event_order", &lyra_rt_wait_on_event_order);
+  add("lyra_rt_event_order_succeeded", &lyra_rt_event_order_succeeded);
   add("lyra_rt_wait_on_property_evaluation",
       &lyra_rt_wait_on_property_evaluation);
   add("lyra_rt_property_evaluation_table", &lyra_rt_property_evaluation_table);
@@ -1064,6 +1066,7 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_recollecting_event_wait_destroy);
   add("lyra_rt_recollecting_condition_wait_destroy",
       &lyra_rt_recollecting_condition_wait_destroy);
+  add("lyra_rt_event_order_wait_destroy", &lyra_rt_event_order_wait_destroy);
   add("lyra_rt_process_termination_wait_destroy",
       &lyra_rt_process_termination_wait_destroy);
   add("lyra_rt_foreign_task_call_wait_destroy",

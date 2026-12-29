@@ -462,4 +462,30 @@ auto LowerWaitStmt(
       .span = frame.InternSpan(span)};
 }
 
+auto LowerWaitOrderStmt(
+    ProcessLowerer& proc, WalkFrame frame,
+    const slang::ast::WaitOrderStatement& w, source::Span span)
+    -> diag::Result<hir::Stmt> {
+  hir::WaitOrderStmt lowered;
+  lowered.events.reserve(w.events.size());
+  for (const slang::ast::Expression* event : w.events) {
+    auto event_or = proc.LowerExpr(*event, frame);
+    if (!event_or) return std::unexpected(std::move(event_or.error()));
+    lowered.events.push_back(frame.Exprs().Add(*std::move(event_or)));
+  }
+  if (w.ifTrue != nullptr) {
+    auto pass_or = proc.LowerStmt(*w.ifTrue, frame);
+    if (!pass_or) return std::unexpected(std::move(pass_or.error()));
+    lowered.pass_stmt =
+        frame.current_procedural_body->stmts.Add(*std::move(pass_or));
+  }
+  if (w.ifFalse != nullptr) {
+    auto fail_or = proc.LowerStmt(*w.ifFalse, frame);
+    if (!fail_or) return std::unexpected(std::move(fail_or.error()));
+    lowered.fail_stmt =
+        frame.current_procedural_body->stmts.Add(*std::move(fail_or));
+  }
+  return hir::Stmt{.data = std::move(lowered), .span = frame.InternSpan(span)};
+}
+
 }  // namespace lyra::lowering::ast_to_hir

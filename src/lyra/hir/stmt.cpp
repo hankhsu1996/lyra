@@ -114,6 +114,9 @@ auto ConcurrentAssertionOf(const StmtData& data)
           [](const WaitStmt&) -> std::optional<ConcurrentAssertion> {
             return std::nullopt;
           },
+          [](const WaitOrderStmt&) -> std::optional<ConcurrentAssertion> {
+            return std::nullopt;
+          },
           [](const WaitForkStmt&) -> std::optional<ConcurrentAssertion> {
             return std::nullopt;
           },

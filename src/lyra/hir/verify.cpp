@@ -355,6 +355,9 @@ auto KindOf(const StmtData& data) -> std::string_view {
           [](const WaitStmt&) -> std::string_view {
             return "a wait statement";
           },
+          [](const WaitOrderStmt&) -> std::string_view {
+            return "a wait_order statement";
+          },
           [](const WaitForkStmt&) -> std::string_view { return "a wait fork"; },
           [](const DisableForkStmt&) -> std::string_view {
             return "a disable fork";

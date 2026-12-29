@@ -617,6 +617,11 @@ void ForEachExpr(const StmtData& data, const auto& reach) {
             operand(s.cond);
             ReachSensitivity(s.cells, reach);
           },
+          [&](const WaitOrderStmt& s) {
+            for (const ExprId event : s.events) {
+              operand(event);
+            }
+          },
           [](const WaitForkStmt&) {},
           [](const DisableForkStmt&) {},
           [](const DisableStmt&) {},
@@ -732,6 +737,10 @@ void ForEachChildStmt(
           [](const DelayedAssignStmt&) {},
           [](const EventTriggerStmt&) {},
           [&](const WaitStmt& s) { enter(s.body); },
+          [&](const WaitOrderStmt& s) {
+            optional_child(s.pass_stmt);
+            optional_child(s.fail_stmt);
+          },
           [](const WaitForkStmt&) {},
           [](const DisableForkStmt&) {},
           [](const DisableStmt&) {},

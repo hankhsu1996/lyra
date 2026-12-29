@@ -127,6 +127,7 @@ auto OutlivesItsCall(const hir::ProceduralBody& body, const hir::Stmt& stmt)
           [](const hir::DelayedAssignStmt&) { return false; },
           [&](const hir::EventTriggerStmt& s) { return nonblocking(s.timing); },
           [](const hir::WaitStmt&) { return false; },
+          [](const hir::WaitOrderStmt&) { return false; },
           [](const hir::WaitForkStmt&) { return false; },
           [](const hir::DisableForkStmt&) { return false; },
           [](const hir::DisableStmt&) { return false; },
@@ -223,6 +224,9 @@ auto ProcessLowerer::LowerStmt(const hir::Stmt& stmt, WalkFrame frame)
           },
           [&](const hir::WaitStmt& w) {
             return LowerWaitStmt(*this, frame, w);
+          },
+          [&](const hir::WaitOrderStmt& w) {
+            return LowerWaitOrderStmt(*this, frame, w);
           },
           [&](const hir::WaitForkStmt&) {
             return LowerWaitForkStmt(*this, frame);

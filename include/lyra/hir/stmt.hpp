@@ -437,6 +437,18 @@ struct WaitStmt {
   auto operator==(const WaitStmt&) const -> bool = default;
 };
 
+// LRM 15.5.4 `wait_order`: a wait for `events` to be triggered from first to
+// last. The process goes on once they have been, or once one is triggered ahead
+// of its turn, running the arm the outcome selects first; with no else clause
+// the second reaches the tool's own report.
+struct WaitOrderStmt {
+  std::vector<ExprId> events;
+  std::optional<StmtId> pass_stmt;
+  std::optional<StmtId> fail_stmt;
+
+  auto operator==(const WaitOrderStmt&) const -> bool = default;
+};
+
 // LRM 9.6.1 `wait fork`: block the enclosing process until all of its immediate
 // child subprocesses have terminated. Carries no operand -- the child set is
 // the executing process's, resolved at runtime.
@@ -497,8 +509,8 @@ using StmtData = std::variant<
     PatternCaseStmt, RandCaseStmt, AssertStmt, CoverStmt, ConcurrentAssertStmt,
     ConcurrentCoverStmt, ExpectStmt, ForStmt, ForeachStmt, WhileStmt,
     RepeatStmt, DoWhileStmt, ForeverStmt, BreakStmt, ContinueStmt, ReturnStmt,
-    TimedStmt, DelayedAssignStmt, EventTriggerStmt, WaitStmt, WaitForkStmt,
-    DisableForkStmt, DisableStmt, ProceduralContinuousAssignStmt,
+    TimedStmt, DelayedAssignStmt, EventTriggerStmt, WaitStmt, WaitOrderStmt,
+    WaitForkStmt, DisableForkStmt, DisableStmt, ProceduralContinuousAssignStmt,
     ProceduralContinuousEndStmt, ConstraintStmt>;
 
 struct Stmt {

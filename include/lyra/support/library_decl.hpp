@@ -104,9 +104,9 @@ enum class LibraryDecl : std::uint8_t {
   // decides, a `wait` whose condition's text fixes its places, the
   // per-interval observer of an implicit list, a continuous process's
   // sensitivity, an event control its process decides, and a `wait` whose
-  // places each evaluation learns -- awaiting another process (LRM 9.7), a DPI
-  // import task's foreign call (LRM 35.5.2), and an expect statement's
-  // property evaluation (LRM 16.17).
+  // places each evaluation learns -- a `wait_order` (LRM 15.5.4), awaiting
+  // another process (LRM 9.7), a DPI import task's foreign call (LRM 35.5.2),
+  // and an expect statement's property evaluation (LRM 16.17).
   kDelayWait,
   kNamedRegionWait,
   kJoinWait,
@@ -117,6 +117,7 @@ enum class LibraryDecl : std::uint8_t {
   kContinuousWait,
   kRecollectingEventWait,
   kRecollectingConditionWait,
+  kEventOrderWait,
   kProcessTerminationWait,
   kForeignTaskCallWait,
   kPropertyEvaluationWait,
@@ -1499,6 +1500,12 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           "recollecting condition wait", "recollecting_condition_wait", 56,
           "lyra::runtime::RecollectingConditionAwaiter");
       return &kRecollectingConditionWait;
+    }
+    case LibraryDecl::kEventOrderWait: {
+      static constexpr LibraryDeclData kEventOrderWait = kWait(
+          "event order wait", "event_order_wait", 120,
+          "lyra::runtime::EventOrderAwaiter");
+      return &kEventOrderWait;
     }
     case LibraryDecl::kProcessTerminationWait: {
       static constexpr LibraryDeclData kProcessTerminationWait = kWait(

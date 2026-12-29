@@ -167,6 +167,7 @@ class Walk {
             [](const hir::DelayedAssignStmt&) { return false; },
             [](const hir::EventTriggerStmt&) { return false; },
             [](const hir::WaitStmt&) { return false; },
+            [](const hir::WaitOrderStmt&) { return false; },
             [](const hir::WaitForkStmt&) { return false; },
             [](const hir::DisableForkStmt&) { return false; },
             [](const hir::DisableStmt&) { return false; },

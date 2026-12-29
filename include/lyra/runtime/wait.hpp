@@ -522,7 +522,7 @@ class Awaiter {
 class WatchingAwaiter : public Awaiter {
  public:
   // The activation an occurrence reaching `membership` wakes: the one parked
-  // here, where one is and the occurrence is an event for it. Waking it is
+  // here, where one is and the occurrence ends its wait. Waking it is
   // what ends its being parked. Nothing parked means nothing to wake, so a
   // change while the activation runs -- its own writes among them -- or while
   // it is stopped wakes no one; what the awaiter keeps of it is its own.
@@ -532,13 +532,16 @@ class WatchingAwaiter : public Awaiter {
       ReachedWhileNotWaiting();
       return nullptr;
     }
-    if (!ReachingIsAnEvent(membership) || !Holds()) {
-      return nullptr;
-    }
-    return parked;
+    return EndsWait(membership) ? parked : nullptr;
   }
 
  protected:
+  // Whether the wait is over, an occurrence having reached `membership` while
+  // an activation is parked. A wait for one occurrence is over at the first
+  // that is an event for it; one for something several of them lead to is
+  // reached by each on the way there.
+  [[nodiscard]] virtual auto EndsWait(const WaitMembership& membership) -> bool;
+
   // An awaiter that watches up to `places` places, its memberships made here
   // all at once: how many is settled by what it is built from -- the list an
   // event control names, the branches of a fork -- or, for one whose places an
@@ -569,15 +572,6 @@ class WatchingAwaiter : public Awaiter {
   void WatchAfresh(std::size_t places);
 
  private:
-  // Whether what this waits for holds now, asked once an occurrence that is an
-  // event for it reached it while an activation is parked. A wait for a state
-  // rather than for an occurrence -- branches having terminated, a process
-  // having no live child -- is reached by each change on the way there, and
-  // only the last of them is the one it waits for.
-  [[nodiscard]] virtual auto Holds() const -> bool {
-    return true;
-  }
-
   // The next of its memberships, unlinked until it is enrolled.
   [[nodiscard]] auto NextMembership() -> WaitMembership&;
 
@@ -601,7 +595,11 @@ class StateAwaiter : public WatchingAwaiter {
   using WatchingAwaiter::WatchingAwaiter;
 
  private:
-  [[nodiscard]] auto Holds() const -> bool override = 0;
+  // Whether the state holds now. Each change on the way there reaches the wait,
+  // and only the last of them ends it.
+  [[nodiscard]] virtual auto Holds() const -> bool = 0;
+
+  [[nodiscard]] auto EndsWait(const WaitMembership& membership) -> bool final;
 };
 
 // A body holds the wait of each timing control it reaches in its frame, as an

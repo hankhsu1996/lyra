@@ -1084,6 +1084,13 @@ auto lyra_rt_wait_per_interval_on_implicit_list(const void* report, void* out)
 auto lyra_rt_wait_continuously_on(
     void* triggers, std::uint64_t triggers_count, void* out) -> void*;
 
+// The wait of a `wait_order` (LRM 15.5.4) on the events of its list; and, once
+// it is over, whether they were triggered in the list's order.
+auto lyra_rt_wait_on_event_order(
+    void* runtime, void* events, std::uint64_t events_count, void* out)
+    -> void*;
+auto lyra_rt_event_order_succeeded(const void* wait) -> bool;
+
 // The wait an expect statement stops at (LRM 16.17): it watches the leaves of
 // the clocking events of the property's clocks, `clocks`, each of the clock
 // `clock_of_leaf` numbers at the leaf's position, and what the conditions
@@ -3256,6 +3263,7 @@ void lyra_rt_per_interval_wait_destroy(void* object);
 void lyra_rt_continuous_wait_destroy(void* object);
 void lyra_rt_recollecting_event_wait_destroy(void* object);
 void lyra_rt_recollecting_condition_wait_destroy(void* object);
+void lyra_rt_event_order_wait_destroy(void* object);
 void lyra_rt_process_termination_wait_destroy(void* object);
 void lyra_rt_foreign_task_call_wait_destroy(void* object);
 void lyra_rt_property_evaluation_wait_destroy(void* object);

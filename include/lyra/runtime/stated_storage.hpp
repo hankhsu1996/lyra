@@ -16,6 +16,7 @@
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/delay.hpp"
 #include "lyra/runtime/evaluation_table.hpp"
+#include "lyra/runtime/event_order.hpp"
 #include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/foreign_execution.hpp"
 #include "lyra/runtime/fork.hpp"
@@ -119,6 +120,7 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
   visit(
       LibraryDecl::kRecollectingConditionWait,
       BuiltIn<RecollectingConditionAwaiter>{});
+  visit(LibraryDecl::kEventOrderWait, BuiltIn<EventOrderAwaiter>{});
   visit(
       LibraryDecl::kProcessTerminationWait,
       BuiltIn<ProcessTerminationAwaiter>{});
