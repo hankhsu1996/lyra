@@ -66,11 +66,15 @@ auto LowerFixedOperandCall(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     support::BuiltinFn builtin_fn, std::size_t operand_count,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
-  auto operands = BuildMachineIntOperands(
-      lowerer, frame, RequiredOperands(call, operand_count));
-  if (!operands) return std::unexpected(std::move(operands.error()));
+  std::vector<mir::ExprId> operands;
+  operands.reserve(operand_count);
+  for (const hir::ExprId operand : RequiredOperands(call, operand_count)) {
+    auto number = BuildMachineIntOperand(lowerer, frame, operand);
+    if (!number) return std::unexpected(std::move(number.error()));
+    operands.push_back(*number);
+  }
   return BuildFileIoCall(
-      lowerer, frame, builtin_fn, *std::move(operands), result_type);
+      lowerer, frame, builtin_fn, std::move(operands), result_type);
 }
 
 // Opening with a mode yields a file descriptor and opening without one yields a
@@ -229,7 +233,7 @@ auto LowerFileReadMemory(
   if (const std::optional<hir::ExprId> given = OptionalOperand(call, 2)) {
     start.push_back(*given);
   }
-  auto addresses = BuildMachineIntOperands(lowerer, step_frame, start);
+  auto addresses = BuildMemoryAddresses(lowerer, step_frame, *memory, start);
   if (!addresses) return std::unexpected(std::move(addresses.error()));
   // The most words a load takes, which one naming no count leaves to the memory
   // and the file.
@@ -250,8 +254,7 @@ auto LowerFileReadMemory(
       step_frame,
       body.Add(BuildFileIoCall(
           lowerer, step_frame, support::BuiltinFn::kFileReadWords,
-          {*fd, memory->ranges,
-           mir::BuildMachineIntArray(unit, body, *std::move(addresses)), count,
+          {*fd, memory->ranges, *addresses, count,
            mir::BuildMachineIntLiteral(
                unit, body,
                static_cast<std::int64_t>(

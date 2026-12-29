@@ -1,11 +1,14 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
+#include <span>
 #include <string_view>
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
@@ -36,11 +39,13 @@ template <ExprLowerer Lowerer>
 // 21.5): its words' type, how many dimensions reach one, and the declared range
 // of each, highest first, as the entry's operand, which holds none for a memory
 // whose own code answers its addresses. A slice's highest dimension is the
-// indices it holds.
+// indices it holds. An associative array also states how many bits its
+// index type has (LRM 21.4.1).
 struct MemoryDescription {
   hir::TypeId element;
   std::size_t dimensions = 0;
   mir::ExprId ranges;
+  std::optional<std::uint64_t> index_width;
 };
 
 // The memory of type `type` that `task` names at `span`, sliced to `slice`
@@ -49,6 +54,16 @@ struct MemoryDescription {
     UnitLowerer& unit_lowerer, mir::Builder block, hir::TypeId type,
     const std::optional<SliceIndices>& slice, std::string_view task,
     source::SpanId span) -> diag::Result<MemoryDescription>;
+
+// The addresses of `memory` a call names, as the one operand the entry moving
+// its words takes them in. Each is an index into the memory (LRM 21.4), so one
+// holding x or z stays unknown, and one past every index a declared or 0-based
+// range can have stays outside it (LRM 7.4.5). An associative array takes the
+// bits its index type has (LRM 7.8.4).
+template <ExprLowerer Lowerer>
+[[nodiscard]] auto BuildMemoryAddresses(
+    Lowerer& lowerer, const WalkFrame& frame, const MemoryDescription& memory,
+    std::span<const hir::ExprId> named) -> diag::Result<mir::ExprId>;
 
 // LRM 21.4 / 21.5 memory file transfer. A void task appearing only in statement
 // position, over an unpacked-array memory whose element lowers to a packed

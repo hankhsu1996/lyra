@@ -1,10 +1,8 @@
 #pragma once
 
 #include <expected>
-#include <span>
 #include <utility>
 #include <variant>
-#include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
@@ -57,22 +55,6 @@ auto BuildMachineIntOperand(
   mir::Builder block = frame.Builder();
   return BuildToInt64Call(
       lowerer.Owner().Unit(), block, block.Add(*std::move(lowered)));
-}
-
-// Each of `operands` as such a machine integer, in the order they are written.
-template <ExprLowerer Lowerer>
-auto BuildMachineIntOperands(
-    Lowerer& lowerer, const WalkFrame& frame,
-    std::span<const hir::ExprId> operands)
-    -> diag::Result<std::vector<mir::ExprId>> {
-  std::vector<mir::ExprId> numbers;
-  numbers.reserve(operands.size());
-  for (const hir::ExprId operand : operands) {
-    auto number = BuildMachineIntOperand(lowerer, frame, operand);
-    if (!number) return std::unexpected(std::move(number.error()));
-    numbers.push_back(*number);
-  }
-  return numbers;
 }
 
 }  // namespace lyra::lowering::hir_to_mir

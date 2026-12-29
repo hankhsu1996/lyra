@@ -2470,11 +2470,12 @@ auto lyra_rt_wildcard_index_has_unknown(const void* index) noexcept -> bool;
 // sequence of machine integers, each dimension's left bound, its right and its
 // increment (LRM 20.7), the addressed dimension first, and none for any other
 // memory -- the addresses the call names, none, a start, or a start and a
-// finish, and the radix. A load into a memory of an enumerated type is handed
-// the enumeration's members ahead of the file name, since only a member's value
-// is a word of it (LRM 21.4.2). The memory's own code then reads the file
-// through them, by the addresses of its kind, and takes each word, or hands
-// each word of a dump over and has it written.
+// finish, each a value of the position type, and the radix. A load into a
+// memory of an enumerated type is handed the enumeration's members ahead of the
+// file name, since only a member's value is a word of it (LRM 21.4.2). The
+// memory's own code then reads the file through them, by the addresses of its
+// kind, and takes each word, or hands each word of a dump over and has it
+// written.
 auto lyra_rt_read_mem(
     void* runtime, const void* name, void* dims, std::uint64_t dims_count,
     void* addresses, std::uint64_t addresses_count, std::int64_t base,

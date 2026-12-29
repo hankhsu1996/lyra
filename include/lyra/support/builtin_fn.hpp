@@ -1080,8 +1080,9 @@ enum class BuiltinFn : std::uint16_t {
   // LRM 21.4 $readmemh / $readmemb and LRM 21.5 $writememh / $writememb. Free
   // functions on `lyra::runtime` taking the runtime handle, the file name, the
   // declared ranges of a memory of fixed size and none of any other, the
-  // addresses the call names -- none, a start, or a start and a finish -- and
-  // the digit radix (16 / 2), each answering the words the task moves between
+  // addresses the call names -- none, a start, or a start and a finish, each a
+  // value of the position type, unknown where it holds x or z -- and the digit
+  // radix (16 / 2), each answering the words the task moves between
   // the file and the memory, which the memory type's own code then reads or
   // writes through the entries below.
   //

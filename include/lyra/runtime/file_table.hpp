@@ -248,7 +248,7 @@ class FileTable {
   // begins at the memory's lowest address, index 0 in an associative array.
   [[nodiscard]] auto ReadWords(
       std::int64_t fd, std::span<const std::int64_t> ranges,
-      std::span<const std::int64_t> addresses, std::int64_t count,
+      std::span<const value::Position> addresses, std::int64_t count,
       std::int64_t width) -> MemoryWords;
 
   // LRM 21.3.5 $fseek. `operation` is 0/1/2 for SEEK_SET / SEEK_CUR /
@@ -286,12 +286,13 @@ class FileTable {
   // LRM 21.3.4.4 memory load, over whatever holds the words, at the addresses
   // `lowest` to `highest`, the second a step below the first where it holds
   // none, each counted from the lowest an address of the holder can be. Reads
-  // from `start` toward the highest, stopping at end of file or after `count`
-  // words, and hands each word to `write_word` by its address, which the holder
-  // resolves, as the bytes it takes, most significant first. `element_width` is
-  // how wide a word is, which is what decides how many bytes one costs; a word
-  // the file ends inside has zeros for the bytes it lacks. Answers with the
-  // byte count, zero where nothing was read.
+  // from `start`, none where the start the call names holds x or z, toward the
+  // highest, stopping at end of file or after `count` words, and hands each
+  // word to `write_word` by its address, which the holder resolves, as the
+  // bytes it takes, most significant first. `element_width` is how wide a word
+  // is, which is what decides how many bytes one costs; a word the file ends
+  // inside has zeros for the bytes it lacks. Answers with the byte count, zero
+  // where nothing was read.
   //
   // The holder is a parameter because a memory reached through a
   // monomorphized container and one reached through an erased handle are the
@@ -299,7 +300,8 @@ class FileTable {
   // be two readings of one clause.
   auto ReadMemoryWords(
       std::int64_t fd, std::uint64_t element_width, std::uint64_t lowest,
-      std::uint64_t highest, std::uint64_t start, std::int64_t count,
+      std::uint64_t highest, std::optional<std::uint64_t> start,
+      std::int64_t count,
       const std::function<void(std::uint64_t, std::span<const char>)>&
           write_word) -> std::int32_t;
 
