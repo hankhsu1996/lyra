@@ -2577,6 +2577,29 @@ associative dimension return 0. Begun at the lowest entry, the same file would l
 indices as the array's entries change, and an empty array would have no start at all. Begun at the
 index type's lowest number, a file loaded into an array indexed by `int` would start at -2147483648.
 
+#### Whether an index holding x or z names an entry of a 2-state index type
+
+```systemverilog
+int map[int] = '{0: 5};
+logic [31:0] s = 'x;
+initial begin
+  $display("%0d", map[s]);      // 5, or 0 with a warning?
+  map[s] = 7;                   // over entry 0, or nothing?
+  map.delete(s);                // entry 0, or nothing?
+end
+```
+
+7.8.4 has an index "evaluated in terms of a cast to the index type", and a cast to `int` makes the x
+a 0. It says next that "a 4-state index expression containing x or z is invalid", and 7.8.6 has a
+read through one return the nonexistent entry's value and a write through one ignored.
+
+Lyra judges the expression the program wrote, before the cast. `s` is a 4-state expression whatever
+the array's index type is, and the other reading answers from an entry the design never named. A
+read gives the element's default and a write is ignored, each with a warning, `exists` answers 0,
+`delete` removes nothing, and a `ref` argument reaches storage no entry holds. A cast the program
+writes, `map[int'(s)]`, is a 2-state expression, and names entry 0. Of an index wider than the index
+type, the bits the cast drops are not looked at.
+
 #### What a memory task does with an address holding x or z
 
 ```systemverilog
@@ -2592,15 +2615,12 @@ end
 
 An address is an index into the memory, and a write through an index holding x or z performs no
 operation (7.4.5), so a load from such a start writes nothing. 21.4 and 21.5 do not say what an
-unknown finish leaves of the range, or whether a dump still opens its file. 7.8.4 has an index
-"evaluated in terms of a cast to the index type", and a cast to `int` makes the x a 0, and says next
-that "a 4-state index expression containing x or z is invalid".
+unknown finish leaves of the range, or whether a dump still opens its file.
 
 To Lyra such an address, a start or a finish, names no element. The call moves no word, a dump
 leaves the file it names alone, and the text tasks warn; `$fread` answers 0 and `$ferror` says why,
 as for a start outside the memory. An associative array is no exception, whatever its index type,
-since the other reading loads a file over entries the design never named. Of an address wider than
-the index type, the bits a cast to it drops are not looked at.
+since such an index names no entry of it wherever it is written.
 
 #### Whether an address of a memory task may be a real
 

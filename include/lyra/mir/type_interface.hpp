@@ -182,6 +182,13 @@ struct ElementAccess {
 [[nodiscard]] auto ElementIndexType(const TypePool& types, TypeId array)
     -> TypeId;
 
+// The type an access of an array of the index type `index` is handed the index
+// at: the index type itself, but four-state where that is integral, since an
+// index the program writes can hold x or z whatever the index type, and one
+// that does names no element (LRM 7.4.5, 7.8.4).
+[[nodiscard]] auto IndexExpressionType(const TypePool& types, TypeId index)
+    -> TypeId;
+
 // The type an LRM 7.12 method hands the program an entry's index at -- a `with`
 // clause's index (LRM 7.12.4) and what an index locator collects (LRM 7.12.1):
 // `int` for an array whose elements a position names, and an associative

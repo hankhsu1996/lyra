@@ -319,14 +319,35 @@ struct ActedOn {
   std::optional<mir::TypeId> index;
 };
 
+// The expression evaluated for `operand`, which the entry reads as `reading`
+// says: an associative array's index as an access of the array evaluates one,
+// and any other operand as it stands.
+auto EvaluatedOperand(
+    const ExprLowerer& lowerer, const WalkFrame& frame,
+    support::OperandReading reading, hir::ExprId operand) -> hir::ExprId {
+  switch (reading) {
+    case support::OperandReading::kKey:
+      return IndexAsWritten(lowerer, frame, operand);
+    case support::OperandReading::kPosition:
+    case support::OperandReading::kHeld:
+    case support::OperandReading::kBits:
+    case support::OperandReading::kNumber:
+    case support::OperandReading::kTyped:
+    case support::OperandReading::kElements:
+    case support::OperandReading::kMachine:
+      return operand;
+  }
+  throw InternalError("EvaluatedOperand: unknown operand reading");
+}
+
 // An operand as the entry reads it. One read as a position is an ordinal the
 // source wrote in a type of its own (LRM 6.16.2, 7.10.2), so it is brought to
 // the position type here, where it is written. One the entry holds as an
 // element of the array it acts on is passed into that element as an input is
 // passed into its formal (LRM 7.10.2, 13.5.1), so it is brought to the element
-// type, and an associative array's index to its index type, as the index of
-// an element select is (LRM 7.8.4, 7.9.8). Every other operand is stated as it
-// stands.
+// type, and an associative array's index to the type an access of the array
+// takes one at, as the index of an element select is (LRM 7.8.4). Every other
+// operand is stated as it stands.
 auto StatedAsRead(
     const mir::CompilationUnit& unit, mir::Builder block,
     support::OperandReading reading, const ActedOn& acted_on,
@@ -340,7 +361,7 @@ auto StatedAsRead(
                  : operand;
     case support::OperandReading::kKey:
       return acted_on.index.has_value()
-                 ? ConvertToType(unit, block, operand, *acted_on.index)
+                 ? AsIndexExpression(unit, block, operand, *acted_on.index)
                  : operand;
     case support::OperandReading::kBits:
     case support::OperandReading::kNumber:
@@ -428,7 +449,11 @@ auto LowerBuiltinMethodCall(
       args.push_back(BuildReportHandedOn(unit, frame));
     }
     for (const hir::ExprId operand : RequiredOperands(c)) {
-      auto arg_or = lowerer.LowerExpr(hir_exprs.Get(operand), frame);
+      const support::OperandReading reading =
+          entry.operands.At(leading + args.size());
+      const hir::ExprId evaluated =
+          EvaluatedOperand(lowerer, frame, reading, operand);
+      auto arg_or = lowerer.LowerExpr(hir_exprs.Get(evaluated), frame);
       if (!arg_or) return std::unexpected(std::move(arg_or.error()));
       mir::ExprId lowered = block.Add(*std::move(arg_or));
       // An entry acting on an object it is handed as its first operand is
@@ -438,9 +463,7 @@ auto LowerBuiltinMethodCall(
           args.empty()) {
         lowered = block.AsValue(unit.types, lowered);
       }
-      args.push_back(StatedAsRead(
-          unit, block, entry.operands.At(leading + args.size()), acted_on,
-          lowered));
+      args.push_back(StatedAsRead(unit, block, reading, acted_on, lowered));
     }
     return args;
   };

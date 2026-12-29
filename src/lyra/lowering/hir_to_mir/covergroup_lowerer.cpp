@@ -61,6 +61,7 @@
 #include "lyra/lowering/hir_to_mir/entry_walk.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
+#include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/object_change.hpp"
 #include "lyra/lowering/hir_to_mir/passing.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -154,18 +155,18 @@ auto OptionMember(
 // The type options of the item `key` names, the element of the type record's
 // table `table`, of the library type `table_type`, keys it by.
 auto ItemTypeOptions(
-    UnitLowerer& unit_lowerer, AccessPath table, hir::TypeId table_type,
-    mir::ExprId key) -> std::pair<AccessPath, hir::TypeId> {
+    UnitLowerer& unit_lowerer, mir::Builder block, AccessPath table,
+    hir::TypeId table_type, mir::ExprId key)
+    -> std::pair<AccessPath, hir::TypeId> {
   const hir::TypeId element = unit_lowerer.Hir()
                                   .types.Get(table_type)
                                   .Get<hir::AssociativeArrayType>()
                                   .element_type;
   return std::pair{
       DescendInto(
-          std::move(table),
-          DescentStep{
-              .to = StepToAssocElement{.key = key},
-              .part_type = unit_lowerer.TranslateType(element)}),
+          std::move(table), ElementStep(
+                                unit_lowerer, block, table_type, key,
+                                unit_lowerer.TranslateType(element))),
       element};
 }
 
@@ -2183,7 +2184,8 @@ class ClassWriter {
       AccessPath options = e.LibraryProperty(record(), table);
       const mir::ExprId key = e.Int(LineagePosition(*u_, item));
       return ItemTypeOptions(
-          *u_, std::move(options), library_.PropertyOf(table).type, key);
+          *u_, e.Block(), std::move(options), library_.PropertyOf(table).type,
+          key);
     };
     for (const hir::CoverpointId p : decl_->coverpoints.Ids()) {
       const auto [options, options_type] = item_options(
@@ -3131,7 +3133,7 @@ auto CovergroupOptionsPath(
                     ? library.Members().group_type.cross_type_options
                     : library.Members().group_type.coverpoint_type_options);
             return ItemTypeOptions(
-                       unit_lowerer, std::move(table), held,
+                       unit_lowerer, block, std::move(table), held,
                        mir::BuildIntLiteral(
                            unit, block,
                            LineagePosition(unit_lowerer, *options.item)))

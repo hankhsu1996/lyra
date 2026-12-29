@@ -686,24 +686,20 @@ auto CodeGenValueTypes::GetAddrOfLaidOutType(lir::TypeId type)
       return Defined(
           key, constant, std::move(out).Build(), alignof(value::QueueType));
     }
-    // An associative array's type also states its index type, which what loads
-    // a memory file into one builds its indices at (LRM 21.4.1), and has no
-    // count to be made at.
+    // An associative array's type has no count to be made at.
     case value::ValueTypeKind::kAssociativeArray: {
       const TypeConstantReferences container = ReferencesOf(*unit_, type);
       auto element = GetAddrOfElementType(*container.element_type);
-      auto index = GetAddrOfValueType(*stated.IndexType());
-      if (!element || !index) {
+      if (!element) {
         throw InternalError(
-            "llvm codegen: an associative array's element or index is no "
-            "value the runtime realizes");
+            "llvm codegen: an associative array's element is no value the "
+            "runtime realizes");
       }
       ConstantRecord out(ctx, sizeof(value::AssociativeArrayType));
       PlaceValueType(
           out, table, *support::ObjectStorageOf(library->decl),
           value::ValueTypeKind::kAssociativeArray);
       out.Place(value::AssociativeArrayType::ElementStatedAt(), *element);
-      out.Place(value::AssociativeArrayType::IndexStatedAt(), *index);
       out.Place(
           value::AssociativeArrayType::ElementPlaceStatedAt(),
           OwnBodyWitness(

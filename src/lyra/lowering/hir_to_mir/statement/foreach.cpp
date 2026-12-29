@@ -382,8 +382,8 @@ auto BuildHoldsIndexExpr(
                         PathValue(unit, block, array), {},
                         unit.builtins.int_type))));
           },
-          // The key asked is the index at the array's index type, as an
-          // element select converts it (LRM 7.8.4).
+          // The key asked is the index as an element select hands it, so one
+          // holding x or z names no entry (LRM 7.8.4).
           [&](const KeysHeld&) {
             const mir::ExprId held = PathValue(unit, block, array);
             const mir::TypeId key =
@@ -392,7 +392,7 @@ auto BuildHoldsIndexExpr(
                 unit, block,
                 block.Add(BuildBuiltinMethodCall(
                     unit, block, support::BuiltinFn::kExists, held,
-                    {ConvertToType(unit, block, index, key)},
+                    {AsIndexExpression(unit, block, index, key)},
                     unit.builtins.int_type)));
           }},
       DimensionOf(unit_lowerer, type).indices);

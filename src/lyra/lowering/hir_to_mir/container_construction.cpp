@@ -173,7 +173,7 @@ auto BuildAssociativeConstruction(
       unit.types, element_type, support::Mutability::kMutable);
   for (const auto& [key_id, value_id] : entries) {
     const mir::ExprId index_at =
-        EvaluatedOnce(frame, AtType(unit, block, key_id, key_type));
+        EvaluatedOnce(frame, AsIndexExpression(unit, block, key_id, key_type));
     const mir::ExprId element = block.Add(
         mir::ContainerOperationCall(
             unit, block, support::BuiltinFn::kAssocElementMut,

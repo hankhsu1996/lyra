@@ -44,9 +44,9 @@ struct StepToElement {
   mir::ExprId position;
 };
 
-// One element of an associative array, at the key the program computes: a
-// value of the type the source wrote it in, which names no place in any order
-// (LRM 7.8).
+// One element of an associative array, at the key the program computes, which
+// names no place in any order (LRM 7.8): a value of the type an access of the
+// array takes an index at, so one holding x or z still says so (LRM 7.8.4).
 struct StepToAssocElement {
   mir::ExprId key;
 };

@@ -22,6 +22,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/mir/type_interface.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
@@ -502,6 +503,13 @@ auto ConvertToPropagatedType(
   }
   return block.Add(
       BuildPropagatedConversion(unit, block, operand_id, dst_type));
+}
+
+auto AsIndexExpression(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId index,
+    mir::TypeId index_type) -> mir::ExprId {
+  return ConvertToType(
+      unit, block, index, mir::IndexExpressionType(unit.types, index_type));
 }
 
 }  // namespace lyra::lowering::hir_to_mir

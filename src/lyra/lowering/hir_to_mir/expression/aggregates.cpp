@@ -739,7 +739,8 @@ auto LowerHirAssociativeAssignmentPatternExpr(
         std::vector<std::pair<mir::ExprId, mir::ExprId>> entries;
         entries.reserve(a.entries.size());
         for (const auto& entry : a.entries) {
-          auto key = LowerAndAddOperand(lowerer, at, entry.key);
+          auto key = LowerAndAddOperand(
+              lowerer, at, IndexAsWritten(lowerer, at, entry.key));
           if (!key) return std::unexpected(std::move(key.error()));
           auto value = LowerAndAddOperand(lowerer, at, entry.value);
           if (!value) return std::unexpected(std::move(value.error()));

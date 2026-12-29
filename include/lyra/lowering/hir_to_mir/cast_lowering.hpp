@@ -63,6 +63,14 @@ namespace lyra::lowering::hir_to_mir {
     const mir::CompilationUnit& unit, mir::Builder block,
     mir::ExprId operand_id, mir::TypeId dst_type) -> mir::ExprId;
 
+// `index`, naming an entry of an associative array of the index type
+// `index_type`, as the array's accesses take one: cast toward the index type
+// but keeping each x and z it holds there, since one holding either names no
+// entry (LRM 7.8.4).
+[[nodiscard]] auto AsIndexExpression(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId index,
+    mir::TypeId index_type) -> mir::ExprId;
+
 // Whether `type` is an unpacked array of bytes, of any kind but associative,
 // which stands for text wherever the language reads or writes one (LRM 5.9,
 // 21.2.1.7, 21.3.3, 21.3.4.3, 21.6): its elements eight two-state bits, signed
