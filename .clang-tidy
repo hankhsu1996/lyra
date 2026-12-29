@@ -11,11 +11,10 @@
 # goes to the one of that kind, as an LLVM value's does, or the call names the
 # class, as a visitor's and a template's do.
 #
-# Three ask about what is so on purpose. Which types may be thrown, and where,
-# is `tools/policy/check_exceptions.py`'s to say, the runtime's control effect,
-# which is no error, among them. The standard has `$system` run a command as
-# C's `system` does (LRM 20.17.1). And a test draws the same numbers every run,
-# so that what it says of a tree is always the same.
+# Two ask about what is so on purpose. Which types may be thrown, and where, is
+# `tools/policy/check_exceptions.py`'s to say, the runtime's control effect,
+# which is no error, among them. And a test draws the same numbers every run, so
+# that what it says of a tree is always the same.
 #
 # One asks a base handed its own derived class to be built by that class alone.
 # Every such base is, but a closure's: a closure is made by a braced list of its
@@ -45,7 +44,6 @@ Checks: >
   -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
   -bugprone-easily-swappable-parameters,
   -bugprone-branch-clone,
-  -bugprone-command-processor,
   -bugprone-crtp-constructor-accessibility,
   -bugprone-derived-method-shadowing-base-method,
   -bugprone-random-generator-seed,

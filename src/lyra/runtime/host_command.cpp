@@ -39,6 +39,9 @@ auto RunHostCommand(RuntimeEffects& runtime, const value::String& command)
     if (OutputOperation::StopWaiting()) return value::Int::FromInt(-1);
   }
   const std::string terminal_command_line{command.View()};
+  // The design asks for its command to be run as C's `system` runs one (LRM
+  // 20.17.1), by the host's command processor.
+  // NOLINTNEXTLINE(bugprone-command-processor)
   return value::Int::FromInt(std::system(terminal_command_line.c_str()));
 }
 
