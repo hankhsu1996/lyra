@@ -212,17 +212,6 @@ auto Host() -> std::optional<std::string> {
       static_cast<const char*>(name.machine));
 }
 
-// The tool, as the first line of the run names it.
-auto DescribeTool(const framework::ToolIdentity& tool) -> std::string {
-  std::string text = tool.name;
-  for (const framework::Program& program : tool.programs) {
-    text += fmt::format(
-        "; {} {} ({})", program.role, program.path.string(),
-        program.version.value_or("no version given"));
-  }
-  return text;
-}
-
 // Writes the run beside where it is to go and then moves it there, so a file
 // at that name is always a run that finished.
 auto WriteResults(
@@ -337,7 +326,7 @@ auto main(int argc, char** argv) -> int {
   fmt::print(
       "# {}; {} jobs; time limit {}; address limit {}; memory ceiling of the "
       "whole run {}\n",
-      DescribeTool(results.tool), request->jobs,
+      framework::Describe(results.tool), request->jobs,
       request->time_limit
           ? fmt::format("{} s per case", request->time_limit->count())
           : std::string{"none"},

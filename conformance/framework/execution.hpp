@@ -32,6 +32,9 @@ struct ToolIdentity {
   std::vector<std::string> environment_read;
 };
 
+// The tool and the programs it runs, as the one line a run opens with.
+auto Describe(const ToolIdentity& tool) -> std::string;
+
 // A tool a case is handed to: how it builds and runs the case's program in a
 // directory, and how what it wrote is read. Each tool's reader is one, and a
 // caller that checks more of a tool than the standard asks wraps one.

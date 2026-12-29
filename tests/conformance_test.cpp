@@ -20,7 +20,9 @@
 
 #include <fmt/format.h>
 
+#include "conformance/adapters/lyra/reader.hpp"
 #include "conformance/framework/case.hpp"
+#include "conformance/framework/execution.hpp"
 #include "tests/framework/compiles_at_once.hpp"
 #include "tests/framework/conformance_run.hpp"
 #include "tools/cpp/runfiles/runfiles.h"
@@ -37,20 +39,6 @@ using lyra::test::PathRecords;
 using lyra::test::RunConformanceCase;
 
 namespace {
-
-// The host compiler this ran under. A case can pass under one and fail under
-// another -- a path that builds C++ hands the design to whichever compiler is
-// installed -- so a log that does not say which one ran leaves the reader
-// guessing at the difference between two machines.
-auto HostCompiler() -> std::string {
-#if defined(__clang_version__)
-  return std::string("clang ") + __clang_version__;
-#elif defined(__VERSION__)
-  return std::string("gcc ") + __VERSION__;
-#else
-  return "an unknown compiler";
-#endif
-}
 
 // The cases every tool is held to, the suite's checks of its own helpers, and
 // beside them, in the same shape, the ones holding Lyra to what it chose where
@@ -369,9 +357,14 @@ auto main(int argc, char** argv) -> int {
   static const PathRecords kRecords{
       .refusals = refusals, .defects = defects.Joined(found_by_sanitizer)};
 
+  // A case can pass under one host compiler and fail under another -- every
+  // path links with whichever is installed, and one that builds C++ hands it
+  // the design -- so the log says which one this machine has.
+  const conformance::adapters::lyra::Reader reader(
+      {.exe = kCorpus.lyra_exe, .build_options = kPath.selector});
   fmt::print(
-      "{} cases on the {} path, built with {}\n", kCases.size(), kPath.name,
-      HostCompiler());
+      "{} cases on the {} path, run by {}\n", kCases.size(), kPath.name,
+      Describe(reader.Identity()));
 
   // gtest owns the environment and every test it is handed, and keeps them to
   // the end of the run. A case compiles its units one after another, so a
