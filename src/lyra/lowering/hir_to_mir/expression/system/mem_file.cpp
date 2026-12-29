@@ -19,11 +19,13 @@
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
+#include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/operand.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/mir/builder.hpp"
@@ -82,7 +84,8 @@ auto DescribeMemory(
     return MemoryDescription{
         .element = element,
         .dimensions = 1,
-        .ranges = mir::BuildDimensionRanges(unit, block, {})};
+        .ranges = mir::BuildDimensionRanges(unit, block, {}),
+        .index_width = std::nullopt};
   };
   return unit_lowerer.Hir().types.Get(type).Visit(
       Overloaded{
@@ -97,7 +100,8 @@ auto DescribeMemory(
             return MemoryDescription{
                 .element = shape.element_type,
                 .dimensions = shape.dims.size(),
-                .ranges = RangesOf(unit, block, shape.dims, slice)};
+                .ranges = RangesOf(unit, block, shape.dims, slice),
+                .index_width = std::nullopt};
           },
           [&](const hir::DynamicArrayType& d)
               -> diag::Result<MemoryDescription> {
@@ -120,7 +124,7 @@ auto DescribeMemory(
                   "index type is not yet supported",
                   task);
             }
-            // An address of a memory task is a machine integer.
+            // An address of a memory task has at most 64 bits.
             if (key.Integral().bit_width > 64) {
               return diag::Fail(
                   span, diag::DiagCode::kUnsupportedSubroutineArgument,
@@ -128,7 +132,9 @@ auto DescribeMemory(
                   "than 64 bits is not yet supported",
                   task);
             }
-            return of_no_declared_range(a.element_type);
+            MemoryDescription keyed = of_no_declared_range(a.element_type);
+            keyed.index_width = key.Integral().bit_width;
+            return keyed;
           },
           // LRM 21.4 / 21.5 name a memory as an array of integral elements, and
           // the front end refuses a task given any other form.
@@ -158,6 +164,41 @@ auto DescribeMemory(
           [&](const hir::VoidType&) { return not_a_memory(); },
       });
 }
+
+template <ExprLowerer Lowerer>
+auto BuildMemoryAddresses(
+    Lowerer& lowerer, const WalkFrame& frame, const MemoryDescription& memory,
+    std::span<const hir::ExprId> named) -> diag::Result<mir::ExprId> {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  mir::Builder block = frame.Builder();
+  const mir::TypeId address_type = mir::PositionType(unit.types);
+  std::vector<mir::ExprId> addresses;
+  addresses.reserve(named.size());
+  for (const hir::ExprId id : named) {
+    auto lowered = lowerer.LowerExpr(lowerer.HirExprs().Get(id), frame);
+    if (!lowered) return std::unexpected(std::move(lowered.error()));
+    const mir::ExprId index = block.Add(*std::move(lowered));
+    if (!memory.index_width.has_value()) {
+      addresses.push_back(BuildOrdinalPosition(unit, block, index));
+      continue;
+    }
+    // The index type may have no x of its own to keep.
+    const mir::TypeId index_bits = mir::PackedVectorOf(
+        unit.types, *memory.index_width, mir::IntegralStateKind::kFourState);
+    addresses.push_back(ConvertToType(
+        unit, block, ConvertToType(unit, block, index, index_bits),
+        address_type));
+  }
+  return mir::BuildMachineArray(
+      unit, block, address_type, std::move(addresses));
+}
+
+template auto BuildMemoryAddresses(
+    ProcessLowerer&, const WalkFrame&, const MemoryDescription&,
+    std::span<const hir::ExprId>) -> diag::Result<mir::ExprId>;
+template auto BuildMemoryAddresses(
+    const StructuralScopeLowerer&, const WalkFrame&, const MemoryDescription&,
+    std::span<const hir::ExprId>) -> diag::Result<mir::ExprId>;
 
 template <ExprLowerer Lowerer>
 auto NameMemory(
@@ -256,7 +297,7 @@ auto LowerMemFileSystemSubroutineCallStmt(
     }
     named.push_back(*finish);
   }
-  auto addresses = BuildMachineIntOperands(process, step_frame, named);
+  auto addresses = BuildMemoryAddresses(process, step_frame, *described, named);
   if (!addresses) return std::unexpected(std::move(addresses.error()));
 
   std::vector<mir::ExprId> operands;
@@ -265,8 +306,7 @@ auto LowerMemFileSystemSubroutineCallStmt(
   }
   operands.push_back(*name_or);
   operands.push_back(described->ranges);
-  operands.push_back(
-      mir::BuildMachineIntArray(unit, body, *std::move(addresses)));
+  operands.push_back(*addresses);
   operands.push_back(mir::BuildMachineIntLiteral(unit, body, info.base));
 
   // The words the task moves, which the memory's own code then reads or

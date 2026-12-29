@@ -27,7 +27,9 @@ class RuntimeEffects;
 // A call names the addresses it reaches: none, a start, or a start and a
 // finish. A start alone runs upward to the memory's highest address. A finish
 // lets the run descend, and obliges the file to fill the whole range. What a
-// call names bounds the addresses an `@address` may give (LRM 21.4).
+// call names bounds the addresses an `@address` may give (LRM 21.4). An address
+// is an index into the memory, and one holding x or z names no element (LRM
+// 7.4.5), so a task given one moves no word and says so.
 //
 // Which addresses there are is the memory's: an unpacked array of fixed size
 // has its declared bounds, a dynamic array or a queue the 0-based dense space
@@ -75,7 +77,7 @@ class MemoryWords {
   MemoryWords(
       RuntimeEffects& runtime, WordValues values, const value::String& filename,
       std::span<const std::int64_t> ranges,
-      std::span<const std::int64_t> addresses, std::int64_t base);
+      std::span<const value::Position> addresses, std::int64_t base);
   // LRM 21.3.4.4 $fread into a memory: at most `count` words of `width` bits
   // each, the next ones the open file `fd` holds, read as bytes most
   // significant first. They go toward the highest address from the start
@@ -83,7 +85,7 @@ class MemoryWords {
   // address, index 0 in an associative array.
   MemoryWords(
       FileTable& files, std::int64_t fd, std::span<const std::int64_t> ranges,
-      std::span<const std::int64_t> addresses, std::int64_t count,
+      std::span<const value::Position> addresses, std::int64_t count,
       std::int64_t width);
   MemoryWords(const MemoryWords&) = delete;
   auto operator=(const MemoryWords&) -> MemoryWords& = delete;
@@ -154,14 +156,17 @@ class MemoryWords {
 [[nodiscard]] auto ReadMem(
     RuntimeEffects& runtime, const value::String& filename,
     std::span<const std::int64_t> ranges,
-    std::span<const std::int64_t> addresses, std::int64_t base) -> MemoryWords;
+    std::span<const value::Position> addresses, std::int64_t base)
+    -> MemoryWords;
 [[nodiscard]] auto ReadMem(
     RuntimeEffects& runtime, const value::Enumeration& members,
     const value::String& filename, std::span<const std::int64_t> ranges,
-    std::span<const std::int64_t> addresses, std::int64_t base) -> MemoryWords;
+    std::span<const value::Position> addresses, std::int64_t base)
+    -> MemoryWords;
 [[nodiscard]] auto WriteMem(
     RuntimeEffects& runtime, const value::String& filename,
     std::span<const std::int64_t> ranges,
-    std::span<const std::int64_t> addresses, std::int64_t base) -> MemoryWords;
+    std::span<const value::Position> addresses, std::int64_t base)
+    -> MemoryWords;
 
 }  // namespace lyra::runtime

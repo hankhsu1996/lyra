@@ -2435,6 +2435,31 @@ associative dimension return 0. Begun at the lowest entry, the same file would l
 indices as the array's entries change, and an empty array would have no start at all. Begun at the
 index type's lowest number, a file loaded into an array indexed by `int` would start at -2147483648.
 
+#### What a memory task does with an address holding x or z
+
+```systemverilog
+bit [7:0] grid[4];
+bit [7:0] map[int];
+logic [31:0] s = 'x;
+initial begin
+  $readmemh("two.hex", grid, 1, s);   // from 1 to the last index, or nothing?
+  $readmemh("two.hex", map, s);       // from index 0, or nothing?
+  $writememh("out.hex", grid, s);     // an empty file, or no file?
+end
+```
+
+An address is an index into the memory, and a write through an index holding x or z performs no
+operation (7.4.5), so a load from such a start writes nothing. 21.4 and 21.5 do not say what an
+unknown finish leaves of the range, or whether a dump still opens its file. 7.8.4 has an index
+"evaluated in terms of a cast to the index type", and a cast to `int` makes the x a 0, and says next
+that "a 4-state index expression containing x or z is invalid".
+
+To Lyra such an address, a start or a finish, names no element. The call moves no word, a dump
+leaves the file it names alone, and the text tasks warn; `$fread` answers 0 and `$ferror` says why,
+as for a start outside the memory. An associative array is no exception, whatever its index type,
+since the other reading loads a file over entries the design never named. Of an address wider than
+the index type, the bits a cast to it drops are not looked at.
+
 #### Which operation `$ferror` reports on
 
 ```systemverilog

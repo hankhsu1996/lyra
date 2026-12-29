@@ -391,7 +391,7 @@ auto MemoryRequest(
       static_cast<MemoryWords*>(out), *static_cast<RuntimeEffects*>(runtime),
       std::move(values), *static_cast<const value::String*>(name),
       SpanAt<const std::int64_t>(dims, dims_count),
-      SpanAt<const std::int64_t>(addresses, addresses_count), base);
+      SpanAt<const value::Position>(addresses, addresses_count), base);
 }
 
 // The type of a fixed-size unpacked array an entry is told beside the array's
@@ -1923,8 +1923,8 @@ auto lyra_rt_file_read_words(
       static_cast<lyra::runtime::MemoryWords*>(out),
       static_cast<FileTable*>(files)->ReadWords(
           fd, SpanAt<const std::int64_t>(ranges, ranges_count),
-          SpanAt<const std::int64_t>(addresses, addresses_count), count,
-          word_width));
+          SpanAt<const lyra::value::Position>(addresses, addresses_count),
+          count, word_width));
 }
 
 auto lyra_rt_file_ungetc(

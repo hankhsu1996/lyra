@@ -579,25 +579,27 @@ auto FileTable::ReadInto(const value::IntegralView& dest, std::int64_t fd)
 
 auto FileTable::ReadWords(
     std::int64_t fd, std::span<const std::int64_t> ranges,
-    std::span<const std::int64_t> addresses, std::int64_t count,
+    std::span<const value::Position> addresses, std::int64_t count,
     std::int64_t width) -> MemoryWords {
   return {*this, fd, ranges, addresses, count, width};
 }
 
 auto FileTable::ReadMemoryWords(
     std::int64_t fd, std::uint64_t element_width, std::uint64_t lowest,
-    std::uint64_t highest, std::uint64_t start, std::int64_t count,
+    std::uint64_t highest, std::optional<std::uint64_t> start,
+    std::int64_t count,
     const std::function<void(std::uint64_t, std::span<const char>)>& write_word)
     -> std::int32_t {
   Sentry sentry(*this, fd);
   File* file = ReadableFile(sentry);
   if (file == nullptr) return 0;
 
-  // LRM 21.3.4.4: out-of-range start has no defined behaviour. The operation
-  // meets EINVAL and reads nothing, so the user sees the failure rather than a
-  // silent no-op. A memory holding no element has its lowest address in range
-  // too: a load naming no start begins there, and is full as it begins.
-  if (start < lowest || start > std::max(lowest, highest)) {
+  // LRM 21.3.4.4: a start that is no address of the memory has no defined
+  // behaviour. The operation meets EINVAL and reads nothing, so the user sees
+  // the failure rather than a silent no-op. A memory holding no element has its
+  // lowest address in range too: a load naming no start begins there, and is
+  // full as it begins.
+  if (!start || *start < lowest || *start > std::max(lowest, highest)) {
     sentry.Meet(ErrorCodeOf(EINVAL));
     return 0;
   }
@@ -608,7 +610,7 @@ auto FileTable::ReadMemoryWords(
 
   // The highest address may be the last a 64-bit number has, so it ends the
   // load by itself rather than by a step past it.
-  std::uint64_t address = start;
+  std::uint64_t address = *start;
   for (std::int64_t k = 0; k < count && address <= highest; ++k) {
     std::vector<char> buf(bytes_per_elem, '\0');
     const std::size_t got_this = ReadBytes(*file, buf);
