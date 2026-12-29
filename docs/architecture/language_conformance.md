@@ -875,6 +875,29 @@ starting at its type's value. So a property declared earlier is read with its in
 one declared later with its type's start value, and a base's property with the base's construction
 complete. Write `a`, which 8.7's own example does (`int d2 = c2;`).
 
+#### A formal's default naming an earlier formal
+
+```systemverilog
+int a = 100;
+function automatic int f(int a, int b = a + 1);
+  return b;
+endfunction
+initial $display("%0d", f(4));   // 5, or 101?
+```
+
+13.5.3 evaluates a default "in the scope containing the subroutine declaration each time a call
+using the default is made", and that scope holds no formal. So the default above names the outer
+`a`, and the call gives 101. Where the scope around the subroutine declares no `a`, the text is
+forbidden.
+
+The front end finds the formal first and accepts both texts with no diagnostic, so the call gives 5.
+Its author keeps that reading on purpose (slang #2147). The text is in common use: the UVM class
+library's `uvm_report_object` gives a `verbosity` formal a default that tests its `severity` formal,
+and no outer `severity` exists. Taking the formal only where no outer name exists would let a
+declaration added outside the subroutine change what its calls compute without a word. So Lyra keeps
+one rule for both texts, and a default reads the value the call hands the earlier formal. Give the
+formal a name the outer scope does not use where the outer variable is meant.
+
 #### A net in a stream target
 
 ```systemverilog
@@ -3261,7 +3284,7 @@ endclocking
 
 A skew is "either a time literal or a constant expression that evaluates to a non-negative integer
 value" (14.3), so only a time literal can state an amount below the precision; `#0.01` is forbidden,
-and the front end does not yet refuse it.
+and the front end accepts it.
 
 14.4 samples an input "with explicit #0 skew" in the Observed region, and 14.13 samples every other
 "at the Postponed region of the time step skew time units prior to the clocking event". The amount
