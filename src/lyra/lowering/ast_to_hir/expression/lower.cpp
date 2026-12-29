@@ -377,15 +377,11 @@ auto ExprLowerer::LowerExpr(const slang::ast::Expression& expr, WalkFrame frame)
           span);
 
     case slang::ast::ExpressionKind::TypeReference:
-      // LRM 6.23.
-      return diag::Fail(
-          frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-          "the 'type' operator is not yet supported");
-
     case slang::ast::ExpressionKind::DataType:
-      return diag::Fail(
-          frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-          "a data type in an expression position is not yet supported");
+      throw InternalError(
+          "LowerExpr: a type stands in a comparison of types or as an argument "
+          "of a query (LRM 6.23, 20.6), which the front end answers -- please "
+          "report this as a bug");
 
     case slang::ast::ExpressionKind::ArbitrarySymbol:
       return LowerArbitrarySymbol(
@@ -393,9 +389,9 @@ auto ExprLowerer::LowerExpr(const slang::ast::Expression& expr, WalkFrame frame)
           span);
 
     case slang::ast::ExpressionKind::EmptyArgument:
-      return diag::Fail(
-          frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-          "an omitted subroutine argument is not yet supported");
+      throw InternalError(
+          "LowerExpr: an omitted argument has no value, and the call omitting "
+          "it says what stands for it -- please report this as a bug");
 
     // LRM 11.11: a min:typ:max expression is the one of its three the tool was
     // told to use, and the front end has already chosen it.
@@ -419,10 +415,11 @@ auto ExprLowerer::LowerExpr(const slang::ast::Expression& expr, WalkFrame frame)
     }
 
     case slang::ast::ExpressionKind::Dist:
-      // LRM 18.5.3.
+      // A constraint's own is lowered with the constraint (LRM 18.5.3), so the
+      // one an assertion's expression writes arrives here (LRM 16.14.2).
       return diag::Fail(
           frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-          "a distribution constraint is not yet supported");
+          "'dist' in an assertion is not yet supported");
 
     case slang::ast::ExpressionKind::NewCovergroup: {
       const auto& created = expr.as<slang::ast::NewCovergroupExpression>();
@@ -436,15 +433,19 @@ auto ExprLowerer::LowerExpr(const slang::ast::Expression& expr, WalkFrame frame)
           *this, frame, created, std::move(arguments), span);
     }
 
+    // One a property or a sequence is made of is lowered with it, so what
+    // arrives here asks where one ends (LRM 9.4.2.4, 16.13.5).
     case slang::ast::ExpressionKind::AssertionInstance:
       return diag::Fail(
           frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-          "a sequence or property instance is not yet supported here");
+          "a sequence used as an event, or its 'triggered' or 'matched' "
+          "method, is not yet supported");
 
     case slang::ast::ExpressionKind::ClockingEvent:
-      return diag::Fail(
-          frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-          "a clocking event in an expression is not yet supported");
+      throw InternalError(
+          "LowerExpr: a clocking event is an argument of a sampled value "
+          "function alone (LRM 16.9.3), which reads it itself -- please report "
+          "this as a bug");
 
     // Where the front end built no expression to carry out it leaves this in
     // its place -- past a diagnostic it was asked to relax, and in places it

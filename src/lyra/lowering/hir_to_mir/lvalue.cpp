@@ -320,18 +320,6 @@ auto IsJoin(const ExprLowerer& lowerer, const hir::Expr& expr) -> bool {
   return IsViewJoinName(lowerer, expr) || IsSelectOfViewJoin(lowerer, expr);
 }
 
-auto PlacesNamed(ExprLowerer& lowerer, const hir::Expr& expr, WalkFrame frame)
-    -> diag::Result<std::vector<AccessPath>> {
-  if (!IsJoin(lowerer, expr)) {
-    auto place = lowerer.LowerAccessPath(expr, frame);
-    if (!place) return std::unexpected(std::move(place.error()));
-    return std::vector{*std::move(place)};
-  }
-  auto lvalue = LowerLvalue(lowerer, expr, frame);
-  if (!lvalue) return std::unexpected(std::move(lvalue.error()));
-  return PlacesWritten(lowerer.Owner().Unit(), frame.Builder(), *lvalue);
-}
-
 auto SelectedParts(
     const mir::CompilationUnit& unit, mir::Builder block,
     const LvalueSlice& slice, mir::TypeId type) -> std::vector<AccessPath> {

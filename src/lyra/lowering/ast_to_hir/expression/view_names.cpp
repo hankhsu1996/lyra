@@ -12,7 +12,6 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_builders.hpp"
@@ -79,9 +78,7 @@ auto LowerRoutedViewName(
                        ? std::get_if<InPublishedScope>(&through->place)
                        : nullptr;
   if (on == nullptr) {
-    return diag::Fail(
-        frame.InternSpan(written), diag::DiagCode::kUnsupportedExpressionForm,
-        "a name a modport offers, reached this way, is not yet supported");
+    return NotReachedFromHere(frame.InternSpan(written), hve.symbol.name);
   }
   const hir::ScopeClassId scope_class = on->scope_class;
   const hir::PublishedViewNameId name = PublishedViewNameOf(

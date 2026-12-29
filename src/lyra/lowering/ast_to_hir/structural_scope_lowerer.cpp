@@ -24,6 +24,7 @@
 #include <slang/ast/Symbol.h>
 #include <slang/ast/TimingControl.h>
 #include <slang/ast/symbols/BlockSymbols.h>
+#include <slang/ast/symbols/CheckerSymbols.h>
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
 #include <slang/ast/symbols/MemberSymbols.h>
@@ -839,25 +840,45 @@ auto StructuralScopeLowerer::PopulateMember(
     case SymbolKind::Checker:
       return {};
 
-    // A checker instance, and its body with the formals and the assertions'
-    // local variables it holds, which exist only with an instance (LRM 17.3).
-    case SymbolKind::CheckerInstance:
+    // What a checker instance holds -- its body, the formals and the
+    // assertions' local variables -- stands in the instance's own scope (LRM
+    // 17.3).
     case SymbolKind::CheckerInstanceBody:
     case SymbolKind::AssertionPort:
     case SymbolKind::LocalAssertionVar:
+      throw InternalError(
+          "PopulateMember: what a checker instance holds is no member of the "
+          "scope instantiating it -- please report this as a bug");
+
+    // An instance a procedure makes is a statement of that procedure, which the
+    // front end also lists here.
+    case SymbolKind::CheckerInstance:
+      if (member.as<slang::ast::CheckerInstanceSymbol>().body.isProcedural) {
+        return {};
+      }
       return diag::Fail(
           frame.InternSpan(frontend::PointSpanOf(member.location)),
           diag::DiagCode::kUnsupportedStructuralMember,
           "a checker instantiation is not yet supported");
 
-    // Behavior the design depends on: skipping one would hand the backend a
-    // different design than the source describes.
+    // A production is a member of the block its `randsequence` opens (LRM
+    // 18.17).
     case SymbolKind::RandSeqProduction:
+      throw InternalError(
+          "PopulateMember: a production is no member of a design's scope -- "
+          "please report this as a bug");
+
+    // An option of the front end's admits an instance of a definition the
+    // design does not have, which leaves nothing for the instance to run.
     case SymbolKind::UninstantiatedDef:
-      return diag::Fail(
-          frame.InternSpan(frontend::PointSpanOf(member.location)),
-          diag::DiagCode::kUnsupportedStructuralMember,
-          "this kind of declaration is not yet supported");
+      return std::unexpected(
+          diag::Make(
+              frame.InternSpan(frontend::PointSpanOf(member.location)),
+              diag::DiagCode::kErrorInvalidFrontendSemantics,
+              "instance '{}' cannot be simulated, since the design has no "
+              "definition of '{}'",
+              member.name,
+              member.as<slang::ast::UninstantiatedDefSymbol>().definitionName));
 
     // Naming a type creates no structure. Whatever declares an object of it
     // interns the type at its own declaration.
@@ -1038,10 +1059,9 @@ auto StructuralScopeLowerer::PopulateVariableMember(
     const slang::ast::VariableSymbol& var, WalkFrame frame)
     -> diag::Result<void> {
   if (var.lifetime != slang::ast::VariableLifetime::Static) {
-    return diag::Fail(
-        frame.InternSpan(frontend::PointSpanOf(var.location)),
-        diag::DiagCode::kUnsupportedNonStaticVariableLifetime,
-        "an automatic variable is not yet supported here");
+    throw InternalError(
+        "PopulateVariableMember: the front end admits an automatic variable "
+        "only in a procedural context -- please report this as a bug");
   }
   auto type_id_or =
       Owner().InternType(var.getType(), frontend::PointSpanOf(var.location));
@@ -1056,8 +1076,8 @@ auto StructuralScopeLowerer::PopulateVariableMember(
         "void type");
   }
   hir::StructuralDataObjectKind kind = hir::StructuralVariableDecl{};
-  if (const auto binding = Owner().ReferenceBindingOf(var)) {
-    kind = hir::StructuralReferenceDecl{.binding = *binding};
+  if (Owner().IsRefPortVariable(var)) {
+    kind = hir::StructuralReferenceDecl{};
   } else if (Owner().IsDrivenVariable(var)) {
     kind = hir::StructuralDrivenVariableDecl{};
   } else if (const auto* init = var.getInitializer(); init != nullptr) {
@@ -1103,6 +1123,15 @@ auto StructuralScopeLowerer::PopulateInterfacePortMember(
 auto StructuralScopeLowerer::PopulateNetMember(
     const slang::ast::NetSymbol& net, WalkFrame frame) -> diag::Result<void> {
   const auto written = frontend::PointSpanOf(net.location);
+  // A package, and the compilation-unit scope as one, may declare a net (LRM
+  // 26.2, 3.12.1).
+  const slang::ast::SymbolKind holder = net.getParentScope()->asSymbol().kind;
+  if (holder == slang::ast::SymbolKind::Package ||
+      holder == slang::ast::SymbolKind::CompilationUnit) {
+    return diag::Fail(
+        frame.InternSpan(written), diag::DiagCode::kUnsupportedStructuralMember,
+        "a net declared in a package is not yet supported");
+  }
   auto type_id_or = Owner().InternType(net.getType(), written);
   if (!type_id_or) return std::unexpected(std::move(type_id_or.error()));
   auto declared = NetDeclOf(net, frame.InternSpan(written));
@@ -1156,8 +1185,8 @@ auto StructuralScopeLowerer::PopulateNetMember(
     if (!rhs_or) return std::unexpected(std::move(rhs_or.error()));
     // The net is this scope's own, so the driver reaches it over the route
     // that climbs no edges, and writes the whole of it.
-    auto net_ref =
-        Owner().MakeRoutedValueRef(net, frame_, ScopeRoute::Enclosing({}));
+    auto net_ref = Owner().MakeRoutedValueRef(
+        net, frame_, ScopeRoute::Enclosing({}), written);
     if (!net_ref) return std::unexpected(std::move(net_ref.error()));
     const source::SpanId span = frame.InternSpan(written);
     auto assign = BuildContinuousAssign(
@@ -1530,7 +1559,7 @@ auto StructuralScopeLowerer::RecordExternDefinition(
                 .start = FromReader{},
                 .written = StepsOf(path, frame.expansion_stack.size())};
   auto walked = Owner().RouteToScopeOrRefuse(
-      frame, *defined.getParentScope(), origin, span);
+      frame, *defined.getParentScope(), origin, defined.name, span);
   if (!walked) return std::unexpected(std::move(walked.error()));
   const auto* on = std::get_if<InPublishedScope>(&walked->place);
   if (on == nullptr || !on->within.empty()) {
@@ -1767,7 +1796,8 @@ auto StructuralScopeLowerer::DescribedEntryOf(
                 frame, value, RouteOrigin{.start = FromReader{}, .written = {}},
                 span)
           : Owner()
-                .MakeRoutedValueRef(value, frame_, ScopeRoute::Enclosing({}))
+                .MakeRoutedValueRef(
+                    value, frame_, ScopeRoute::Enclosing({}), span)
                 .transform([](hir::RoutedValueRef ref) {
                   return hir::ValueTarget{ref};
                 });

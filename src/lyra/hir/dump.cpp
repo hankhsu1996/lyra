@@ -190,16 +190,6 @@ auto ProceduralScopeKindLabel(ProceduralScopeKind kind) -> std::string_view {
       "ProceduralScopeKindLabel: unknown hir::ProceduralScopeKind");
 }
 
-auto ReferenceBindingLabel(ReferenceBinding binding) -> std::string_view {
-  switch (binding) {
-    case ReferenceBinding::kRef:
-      return " ref";
-    case ReferenceBinding::kConstRef:
-      return " const ref";
-  }
-  throw InternalError("ReferenceBindingLabel: unknown hir::ReferenceBinding");
-}
-
 auto PullLabel(support::UnconnectedDrive pull) -> std::string_view {
   switch (pull) {
     case support::UnconnectedDrive::kNone:
@@ -407,9 +397,7 @@ auto FormatPublishedStorage(const PublishedStorage& storage) -> std::string {
           [](const ConstantStorage&) { return std::string{" constant"}; },
           [](const DrivenVariableStorage&) { return std::string{" driven"}; },
           [](const NetStorage&) { return std::string{" net"}; },
-          [](const ReferenceStorage& reference) {
-            return std::string{ReferenceBindingLabel(reference.binding)};
-          },
+          [](const ReferenceStorage&) { return std::string{" ref"}; },
           [](const BorrowedObjectStorage&) {
             return std::string{" borrowed"};
           }},
@@ -448,9 +436,7 @@ auto FormatStructuralDataObject(const StructuralDataObjectDecl& decl)
                     : std::string{},
                 net.resolved ? "" : " one-driver");
           },
-          [](const StructuralReferenceDecl& reference) {
-            return std::string{ReferenceBindingLabel(reference.binding)};
-          },
+          [](const StructuralReferenceDecl&) { return std::string{" ref"}; },
           [](const StructuralGenvarDecl&) { return std::string{" genvar"}; },
           [](const StructuralConstructionValueDecl&) {
             return std::string{" given at construction"};

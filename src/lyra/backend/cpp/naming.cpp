@@ -147,6 +147,9 @@ void WriteSteps(TargetText& out, std::span<const support::DefPathData> steps) {
             [&](const support::StaticsStep&) { Write(out, "_S"); },
             [&](const support::ForeignLayoutStep& layout) {
               placed("F", layout.position);
+            },
+            [&](const support::CoverCrossStep& cross) {
+              placed("x", cross.position);
             }},
         step);
   }

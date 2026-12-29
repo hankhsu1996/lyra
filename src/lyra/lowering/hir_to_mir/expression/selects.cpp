@@ -317,17 +317,22 @@ enum class StorageFound : std::uint8_t {
   kBeyondTheSteps
 };
 
+// Where a component of a scope, named by `expr`, lies. A scope is there for the
+// whole run, and a name a view defines is read as what it stands for: storage
+// where that is one place, and otherwise bits joined or a value computed (LRM
+// 25.5.4).
+auto ComponentStorageFoundBy(ExprLowerer& lowerer, const hir::Expr& expr)
+    -> StorageFound {
+  const auto view = ViewNameUseOf(lowerer, expr);
+  return !view || IsOneViewPlace(lowerer.Owner(), *view)
+             ? StorageFound::kBeyondTheSteps
+             : StorageFound::kNone;
+}
+
 // Where the value the place's base is lies. The base is what no select reaches
 // further into, so a select is never one.
 auto BaseStorageFoundBy(ExprLowerer& lowerer, const hir::Expr& expr)
     -> StorageFound {
-  // A name a view defines is read as what it stands for: storage where that is
-  // one place, and otherwise bits joined or a value computed (LRM 25.5.4).
-  if (const auto view = ViewNameUseOf(lowerer, expr)) {
-    return IsOneViewPlace(lowerer.Owner(), *view)
-               ? StorageFound::kBeyondTheSteps
-               : StorageFound::kNone;
-  }
   const auto select = [](std::string_view kind) -> StorageFound {
     throw InternalError(
         std::format(
@@ -337,7 +342,9 @@ auto BaseStorageFoundBy(ExprLowerer& lowerer, const hir::Expr& expr)
   };
   return std::visit(
       Overloaded{
-          [](const hir::PrimaryExpr&) { return StorageFound::kBeyondTheSteps; },
+          [&](const hir::PrimaryExpr&) {
+            return ComponentStorageFoundBy(lowerer, expr);
+          },
           [&](const hir::ElementSelectExpr&) {
             return select("an element select");
           },
@@ -351,8 +358,8 @@ auto BaseStorageFoundBy(ExprLowerer& lowerer, const hir::Expr& expr)
           [&](const hir::StaticMemberAccessExpr&) {
             return select("a static member access");
           },
-          [](const hir::InterfaceMemberAccessExpr&) {
-            return StorageFound::kBeyondTheSteps;
+          [&](const hir::InterfaceMemberAccessExpr&) {
+            return select("an access through a virtual interface");
           },
           [](const hir::UnaryExpr&) { return StorageFound::kNone; },
           [](const hir::BinaryExpr&) { return StorageFound::kNone; },
@@ -432,6 +439,10 @@ auto StorageFoundBy(ExprLowerer& lowerer, hir::ExprId id) -> StorageFound {
     found = std::visit(
         Overloaded{
             [&](const hir::PropertyProjection&) { return in_object(); },
+            [&](const hir::InterfaceComponentProjection&) {
+              return ComponentStorageFoundBy(
+                  lowerer, lowerer.HirExprs().Get(projection.select));
+            },
             [&](const hir::IndexProjection&) { return found; },
             [&](const hir::SubsliceProjection&) { return found; },
             [&](const hir::FieldProjection&) { return found; }},

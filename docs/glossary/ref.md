@@ -1,8 +1,8 @@
 # Ref
 
 **Definition.** A retained alias to a resolved storage entity, written `ref` or `const ref` on a
-subroutine formal (LRM 13.5.2) or a module port (LRM 23.3.3.2), denoting that entity and never the
-expression that found it.
+subroutine formal (LRM 13.5.2) and `ref` on a module port (LRM 23.3.3.2), denoting that entity and
+never the expression that found it.
 
 **Contrast.** Not a reference route (`architecture/reference_resolution.md`), which is a path from a
 referrer to a target across the object graph, classified per segment. Not an

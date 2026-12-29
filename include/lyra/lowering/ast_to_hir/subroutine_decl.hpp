@@ -19,6 +19,7 @@
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace slang::ast {
 class CallExpression;
@@ -243,6 +244,14 @@ auto BaseCallArguments(const slang::ast::Expression& base_call)
 // the front end bound from an extends specifier.
 auto ConstructorEnteredBy(const slang::ast::Expression& base_call)
     -> const slang::ast::SubroutineSymbol*;
+
+// Refuses, at `span`, a constructor passing a value back through an argument.
+// LRM 8.7 gives a constructor the argument conventions of any other subroutine
+// call, but a construction yields the object it built and carries nothing a
+// value could travel back to the caller in.
+auto RefuseValuePassedBack(
+    const slang::ast::SubroutineSymbol& constructor, source::SpanId span)
+    -> diag::Result<void>;
 
 // The arguments of a construction entering `constructor`, in HIR: each the
 // front end filled with a formal's default stands as the callee's default,

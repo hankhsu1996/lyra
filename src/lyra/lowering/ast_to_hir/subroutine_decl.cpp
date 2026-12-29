@@ -816,11 +816,35 @@ auto LowerEvaluatorDecl(
       .span = declared_at};
 }
 
+auto RefuseValuePassedBack(
+    const slang::ast::SubroutineSymbol& constructor, source::SpanId span)
+    -> diag::Result<void> {
+  if (std::ranges::any_of(
+          constructor.getArguments(),
+          [](const slang::ast::FormalArgumentSymbol* formal) {
+            return formal->direction == slang::ast::ArgumentDirection::Out ||
+                   formal->direction == slang::ast::ArgumentDirection::InOut;
+          })) {
+    return diag::Fail(
+        span, diag::DiagCode::kUnsupportedClassFeature,
+        "a constructor with an 'output' or 'inout' argument is not yet "
+        "supported");
+  }
+  return {};
+}
+
 auto AddConstructionActuals(
     ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::SubroutineSymbol* constructor,
     std::span<const slang::ast::Expression* const> actuals, source::Span span)
     -> diag::Result<std::vector<hir::ExprId>> {
+  if (constructor != nullptr) {
+    if (auto taken =
+            RefuseValuePassedBack(*constructor, frame.InternSpan(span));
+        !taken) {
+      return std::unexpected(std::move(taken.error()));
+    }
+  }
   std::vector<hir::ExprId> lowered;
   lowered.reserve(actuals.size());
   for (std::size_t i = 0; i < actuals.size(); ++i) {

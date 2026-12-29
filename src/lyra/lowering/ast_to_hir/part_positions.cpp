@@ -21,7 +21,6 @@
 #include "lyra/base/arena.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/derived_part.hpp"
@@ -684,11 +683,11 @@ auto ViewPlacePositionsOf(
       receiver = selects.back().part_type;
     }
   } else if (chain.selects.size() > 1) {
-    return diag::Fail(
-        frame.Exprs().Get(lowered).span,
-        diag::DiagCode::kUnsupportedExpressionForm,
-        "waiting on a select of a select of a name a modport joins is not yet "
-        "supported");
+    // A concatenation is one packed vector (LRM 11.4.12), so what a select of
+    // it names is a bit or a range, and neither is selected from again.
+    throw InternalError(
+        "ViewPlacePositionsOf: a select of a select of the bits a modport "
+        "joins -- please report this as a bug");
   } else if (!chain.selects.empty()) {
     const WrittenSelect& written_select = chain.selects.front();
     const hir::TypeId join_type = frame.Exprs().Get(chain.name).type;

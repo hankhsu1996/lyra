@@ -486,7 +486,7 @@ auto LowerBuiltinMethodCall(
       if (!ChangedInPlace(*path) &&
           !std::ranges::contains(mir::kOrderingMethods, b.method)) {
         return diag::Fail(
-            diag::DiagCode::kUnsupportedExpressionForm,
+            object.span, diag::DiagCode::kUnsupportedExpressionForm,
             "a method changing how many elements a slice of an array holds is "
             "not yet supported");
       }

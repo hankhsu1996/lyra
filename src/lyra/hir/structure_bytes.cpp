@@ -337,10 +337,7 @@ class Writer {
                     [&](support::StrengthLevel level) { Kind(level); });
                 Number(s.declaration.resolved ? 1 : 0);
               },
-              [&](const ReferenceStorage& s) {
-                Mark('r');
-                Kind(s.binding);
-              },
+              [&](const ReferenceStorage&) { Mark('r'); },
               [&](const BorrowedObjectStorage&) { Mark('b'); }},
           m.storage);
     });

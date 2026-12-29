@@ -1644,6 +1644,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kConstraintChooses:
     case support::BuiltinFn::kConstraintHeldValue:
     case support::BuiltinFn::kConstraintNoObject:
+    case support::BuiltinFn::kConstraintNoInterface:
     case support::BuiltinFn::kConstraintNoElement:
     case support::BuiltinFn::kConstraintWrongTag:
     case support::BuiltinFn::kConstraintPastEndFails:

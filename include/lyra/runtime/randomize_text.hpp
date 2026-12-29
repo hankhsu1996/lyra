@@ -152,10 +152,12 @@ struct TellHeld {
   auto operator==(const TellHeld&) const -> bool = default;
 };
 // Why a value a constraint reads has none (LRM 18.5.12): it is reached through
-// a null object handle (LRM 8.4), it is an element its random array does not
-// hold, or it is a member of a tagged union the tag does not name (LRM 7.3.2).
+// a null object handle (LRM 8.4) or a null virtual interface (LRM 25.9), it is
+// an element its random array does not hold, or it is a member of a tagged
+// union the tag does not name (LRM 7.3.2).
 enum class EvaluationErrorKind : std::uint8_t {
   kNullObject,
+  kNullInterface,
   kNoElement,
   kWrongTag,
 };

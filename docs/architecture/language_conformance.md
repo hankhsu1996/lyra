@@ -2008,6 +2008,12 @@ the constraint solver shall find it"). Answering so is not yet implemented. Boun
 `k < 4`, or guard on the handle, `items[k] != null -> items[k].x == 0`, where such a position is not
 meant.
 
+An array of virtual interfaces is read the same way, a component reached through a null one at a
+position the call chooses being zero, though 25.9 settles there what 8.4 leaves open: "Attempting to
+use a null virtual interface shall result in a fatal run-time error" gives such a component no value
+an answer could rest on, so only the stronger reading conforms. At a position the description holds
+the read is that fatal error, and ends the run.
+
 #### A member of a tagged union whose tag the call chooses
 
 ```systemverilog

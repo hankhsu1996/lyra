@@ -688,6 +688,9 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
           },
           [](const support::ForeignLayoutStep&) -> CppName {
             ThrowNamesNoClass();
+          },
+          [](const support::CoverCrossStep&) -> CppName {
+            ThrowNamesNoClass();
           }},
       steps.back());
 }
@@ -795,7 +798,8 @@ inline void WriteOne(TargetText& out, const ClassPath& path) {
           [&](const support::ClockingBlockStep&) { return from_whole_path(); },
           [&](const support::UnnamedBlockStep&) { return from_whole_path(); },
           [&](const support::StaticsStep&) { return from_whole_path(); },
-          [&](const support::ForeignLayoutStep&) { return from_whole_path(); }},
+          [&](const support::ForeignLayoutStep&) { return from_whole_path(); },
+          [&](const support::CoverCrossStep&) { return from_whole_path(); }},
       steps.front());
 }
 

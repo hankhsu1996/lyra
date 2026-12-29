@@ -684,6 +684,12 @@ struct RouteOrigin {
 // elaboration the front end resolved it in.
 [[nodiscard]] auto NamesOwnDeclaration(const RouteOrigin& origin) -> bool;
 
+// The refusal of a name written at `span` that no route this compiler builds
+// leads to, `name` being what the name ends at.
+[[nodiscard]] auto NotReachedFromHere(
+    source::SpanId span, std::string_view name)
+    -> std::unexpected<diag::Diagnostic>;
+
 // A static variable, or a constant each object built from the scope is handed
 // or works out, that one of the scope's bodies writes in the block or
 // subroutine `lexical_scope` (LRM 6.21): a data object of the scope, minted
@@ -1223,15 +1229,13 @@ class UnitLowerer {
     return *objects;
   }
 
-  // The binding under which `declared` stands for the variable connected to it,
-  // where a `ref` or `const ref` port reaches it (LRM 23.3.3.2). The unit's
-  // ports decide it, so this is answered once they are read, before any
-  // declaration is given storage.
-  [[nodiscard]] auto ReferenceBindingOf(const slang::ast::Symbol& declared)
-      const -> std::optional<hir::ReferenceBinding> {
-    const auto it = reference_bindings_.find(&declared);
-    return it == reference_bindings_.end() ? std::nullopt
-                                           : std::optional{it->second};
+  // Whether `declared` is a `ref` port's internal name, which stands for the
+  // variable connected to it (LRM 23.3.3.2). The unit's ports decide it, so
+  // this is answered once they are read, before any declaration is given
+  // storage.
+  [[nodiscard]] auto IsRefPortVariable(const slang::ast::Symbol& declared) const
+      -> bool {
+    return ref_port_variables_.contains(&declared);
   }
 
   // Whether `declared` is a variable one continuous assignment gives the whole
@@ -1933,12 +1937,12 @@ class UnitLowerer {
   auto RoutedMemberCell(ScopeFrameId owner_frame, hir::ValueRoute route)
       -> hir::RoutedValueRef;
 
-  // The reference to `value` over a route the caller derived: the route says
-  // how the reader reaches it, and what the route ends at follows from the
-  // route alone.
+  // The reference to `value`, named at `span`, over a route the caller derived:
+  // the route says how the reader reaches it, and what the route ends at
+  // follows from the route alone.
   [[nodiscard]] auto MakeRoutedValueRef(
       const slang::ast::ValueSymbol& value, ScopeFrameId owner_frame,
-      ScopeRoute route) -> diag::Result<hir::RoutedValueRef>;
+      ScopeRoute route, source::Span span) -> diag::Result<hir::RoutedValueRef>;
 
   // The reference to the object `route` reaches. Reaching an object across an
   // instance boundary seals like reaching a cell there: the route runs once at
@@ -2041,11 +2045,12 @@ class UnitLowerer {
       const support::QualifiedName& name, source::Span span)
       -> diag::Result<hir::ValueTarget>;
 
-  // The walk below, with the one reason that walk can fail written where it is
-  // known rather than at whichever caller met it.
+  // The walk below on the way to `name`, which `span` names, refused where no
+  // route reaches the scope.
   [[nodiscard]] auto RouteToScopeOrRefuse(
       const WalkFrame& frame, const slang::ast::Scope& target,
-      RouteOrigin origin, source::Span span) -> diag::Result<ScopeRoute>;
+      RouteOrigin origin, std::string_view name, source::Span span)
+      -> diag::Result<ScopeRoute>;
 
   // How this reader reaches `target`, a scope elsewhere on the elaborated
   // hierarchy, from `origin`: the base it anchors at and the descent from
@@ -2332,12 +2337,12 @@ class UnitLowerer {
     std::vector<hir::StaticPrefix> members;
   };
 
-  // What a process waiting on a name a modport offers observes, each member
-  // reached the way the interface was, from `origin` (LRM 25.5.4). The name
-  // is no storage of its own, so nothing waits on it directly.
+  // What a process waiting at `span` on a name a modport offers observes, each
+  // member reached the way the interface was, from `origin` (LRM 25.5.4). The
+  // name is no storage of its own, so nothing waits on it directly.
   auto ObservedThroughModport(
       const slang::ast::ModportPortSymbol& offered, const WalkFrame& frame,
-      RouteOrigin origin) -> diag::Result<ObservedViewName>;
+      RouteOrigin origin, source::Span span) -> diag::Result<ObservedViewName>;
 
   // The route of the use of a name designating storage that `expr` is, or
   // selects from.
@@ -2384,13 +2389,14 @@ class UnitLowerer {
   // declares and through what each scope of another unit published.
   [[nodiscard]] auto TranslateReferenceRoute(
       const WalkFrame& frame, const slang::ast::ValueSymbol& value,
-      RouteOrigin origin) -> diag::Result<std::optional<hir::RoutedValueRef>>;
+      RouteOrigin origin, source::Span span)
+      -> diag::Result<hir::RoutedValueRef>;
 
   // What `route` reaches: a member the scope it landed on published, or this
   // unit's own declaration where it stays in this unit's layout.
   [[nodiscard]] auto ResolveRouteTarget(
-      const slang::ast::ValueSymbol& value, const ScopeRoute& route)
-      -> diag::Result<hir::DataLeaf>;
+      const slang::ast::ValueSymbol& value, const ScopeRoute& route,
+      source::Span span) -> diag::Result<hir::DataLeaf>;
 
   // Declares, as data objects of the scope being declared, each static
   // variable `block` writes and each constant it writes whose value differs
@@ -2523,10 +2529,8 @@ class UnitLowerer {
   // What each of this unit's interface ports stands for.
   std::unordered_map<const slang::ast::Symbol*, hir::TypeId>
       interface_port_types_;
-  // The declarations of this unit standing for the variable a port connects
-  // them to, under the binding the port's direction gives each.
-  std::unordered_map<const slang::ast::Symbol*, hir::ReferenceBinding>
-      reference_bindings_;
+  // The variables of this unit a `ref` port gives a name to.
+  std::unordered_set<const slang::ast::Symbol*> ref_port_variables_;
   // The variables of this unit one continuous assignment gives the whole of
   // their value.
   std::unordered_set<const slang::ast::Symbol*> driven_variables_;

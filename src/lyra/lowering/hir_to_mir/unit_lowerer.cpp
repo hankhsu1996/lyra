@@ -22,7 +22,6 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/translation.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/class_declaration.hpp"
@@ -236,9 +235,10 @@ auto PopulateNamespaceOwnStorage(
     const hir::NamespaceValueRef ref{.owner = own, .variable = id};
     const mir::TypeId cell_type = unit_lowerer.NamespaceCellType(ref);
     if (!unit.types.Get(cell_type).IsDeclaredBy(support::LibraryDecl::kCell)) {
-      return diag::Fail(
-          diag::DiagCode::kUnsupportedExpressionForm,
-          "a package variable of this type is not yet supported");
+      throw InternalError(
+          "a package's variable is kept in no cell, though every type a "
+          "variable may have is a data type (LRM 6.2) -- please report this as "
+          "a bug");
     }
     const mir::StaticVariableId variable = unit.static_variables.Add(
         mir::StaticVariableDecl{
@@ -269,12 +269,11 @@ auto PopulateNamespaceOwnStorage(
     const auto* as_variable =
         std::get_if<hir::StructuralVariableDecl>(&object.kind);
     // A package declares no ports, so nothing here stands for storage another
-    // scope owns; a net is the only other kind a package-scope declaration
-    // reaches this as.
+    // scope owns, and a net a package declares is refused where it is written.
     if (as_variable == nullptr) {
-      return diag::Fail(
-          diag::DiagCode::kUnsupportedExpressionForm,
-          "a net declared in a package is not yet supported");
+      throw InternalError(
+          "a package's declaration reaches here as no variable -- please "
+          "report this as a bug");
     }
     if (!as_variable->initializer.has_value()) continue;
     auto value_or = own_code.LowerExpr(
@@ -521,19 +520,10 @@ auto UnitLowerer::MemberCellType(
                 unit_.types, support::LibraryDecl::kDrivenVariable, value_type,
                 support::Mutability::kMutable);
           },
-          [&](const hir::ReferenceStorage& reference) {
-            const auto mutability = [&] {
-              switch (reference.binding) {
-                case hir::ReferenceBinding::kRef:
-                  return support::Mutability::kMutable;
-                case hir::ReferenceBinding::kConstRef:
-                  return support::Mutability::kReadOnly;
-              }
-              throw InternalError("MemberCellType: unknown reference binding");
-            }();
+          [&](const hir::ReferenceStorage&) {
             return mir::VariableReferenceTo(
                 unit_.types, support::LibraryDecl::kReferenceWrapper,
-                value_type, mutability);
+                value_type, support::Mutability::kMutable);
           },
           [&](const hir::BorrowedObjectStorage&) {
             return BorrowedObjectHandles(unit_.types, value_type);

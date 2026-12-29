@@ -7,6 +7,7 @@
 #include "lyra/base/arena.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/interface_member_access.hpp"
 
 namespace lyra::hir {
 
@@ -36,6 +37,12 @@ auto ProjectionOf(const base::Arena<Expr, ExprId>& exprs, ExprId id)
         .select = id,
         .from = e->base_value,
         .kind = PropertyProjection{.property = e->target}};
+  }
+  if (const auto* e = std::get_if<InterfaceMemberAccessExpr>(&data)) {
+    return Projection{
+        .select = id,
+        .from = e->instance.handle,
+        .kind = InterfaceComponentProjection{}};
   }
   return std::nullopt;
 }

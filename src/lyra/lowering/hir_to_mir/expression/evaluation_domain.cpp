@@ -36,7 +36,6 @@
 #include "lyra/mir/type_interface.hpp"
 #include "lyra/mir/unary_op.hpp"
 #include "lyra/mir/value_operations.hpp"
-#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -227,8 +226,8 @@ auto ConcreteDomain::Null(mir::TypeId type) -> diag::Result<Value> {
 }
 
 auto ConcreteDomain::Convert(
-    hir::ConversionKind kind, Operand operand, mir::TypeId type,
-    source::SpanId span) const -> diag::Result<Value> {
+    hir::ConversionKind kind, Operand operand, mir::TypeId type) const
+    -> diag::Result<Value> {
   const mir::CompilationUnit& unit = *unit_;
   mir::Builder block = frame_.Builder();
   // A bit-stream cast reads its operand where it lies, which a structure's own
@@ -252,7 +251,7 @@ auto ConcreteDomain::Convert(
     // not even be the same kind of value. The clause states it in two steps and
     // this is those two steps.
     case hir::ConversionKind::kBitstreamCast: {
-      auto packed = BuildToBitstream(unit, block, operand, span);
+      auto packed = BuildToBitstream(unit, block, operand, frame_.span);
       if (!packed) return std::unexpected(std::move(packed.error()));
       return block.Get(BuildFromBitstreamCast(unit, frame_, *packed, type));
     }

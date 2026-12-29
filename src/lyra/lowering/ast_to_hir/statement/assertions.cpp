@@ -1717,9 +1717,9 @@ auto LowerPropertyExpr(
     case slang::ast::AssertionExprKind::DisableIff: {
       const auto& clause = expr.as<slang::ast::DisableIffAssertionExpr>();
       if (&clause != frame.open_assertion->disable_clause) {
-        return RefuseAssertionForm(
-            frame.InternSpan(span),
-            "a 'disable iff' clause anywhere but on the property itself");
+        throw InternalError(
+            "LowerPropertyExpr: the front end admits a 'disable iff' clause "
+            "only on the property itself -- please report this as a bug");
       }
       if (const slang::ast::Expression* condition =
               ResolveWrittenDisable(frame, clause.condition)) {
@@ -1813,10 +1813,9 @@ auto LowerPropertySpec(
   if (!body_or) return std::unexpected(std::move(body_or.error()));
   const hir::PropertyExprId body = AddProperty(frame, *std::move(body_or));
   if (assertion.clocks.empty()) {
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedStatementForm,
-        "this concurrent assertion names no clocking event and none is settled "
-        "where it is written, so there are no ticks for it to be evaluated at");
+    throw InternalError(
+        "a concurrent assertion reaches here with no clocking event, which the "
+        "front end refuses (LRM 16.16) -- please report this as a bug");
   }
   const std::set<hir::AssertionClockId> leading = hir::LeadingClocks(
       *frame.current_procedural_body->Trees().properties, body,

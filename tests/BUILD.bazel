@@ -1178,6 +1178,25 @@ cc_test(
     ],
 )
 
+# Each case is one small design Lyra refuses. Most are refused before anything
+# is linked, and one refused as it runs is linked with the host C++ compiler,
+# whichever one the executing machine has.
+parallel_cc_test(
+    name = "refusal_tests",
+    size = "medium",
+    srcs = ["refusal_test.cpp"],
+    compiles_at_once = _COMPILES_AT_ONCE,
+    copts = LYRA_COPTS,
+    data = ["//:lyra_unstamped"] + glob(["refusals/**/*.sv"]),
+    shard_count = 8,
+    deps = [
+        ":framework",
+        "//conformance/framework:process",
+        "@fmt",
+        "@googletest//:gtest",
+    ],
+)
+
 # Each case is built before its edit and after it on both backends, and on the
 # execution backend after it again keeping nothing. That backend links a
 # program each time, with the host C++ compiler, whichever one the executing

@@ -729,6 +729,11 @@ auto TermOf(const ConstraintWriter& w, hir::ExprId id)
 // where `id` is.
 auto NoObjectTerm(const ConstraintWriter& w, hir::ExprId id) -> mir::ExprId;
 
+// The term of a value that cannot be evaluated, `id` reading a component
+// through a virtual interface that is null, which ends the run where the
+// constraint needs the value (LRM 25.9), reported where `id` is.
+auto NoInterfaceTerm(const ConstraintWriter& w, hir::ExprId id) -> mir::ExprId;
+
 // The term of a value that cannot be evaluated, `id` selecting an element the
 // call chooses past those the array holds (LRM 18.5.12), reported where `id`
 // is.

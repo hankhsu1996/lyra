@@ -146,29 +146,6 @@ auto ChildPortDefault(
       span);
 }
 
-// The member and descent a port part reaches, or why no connection can be made
-// to it. A port whose expression names declared elements always reaches one
-// (LRM 23.2.2.2); a port defined to reach nothing inside the unit is the other
-// form the same clause admits.
-auto ConnectedProjection(
-    const hir::ConnectionTarget& target, source::SpanId span)
-    -> diag::Result<const hir::MemberProjection*> {
-  return std::visit(
-      Overloaded{
-          [](const hir::MemberProjection& projection)
-              -> diag::Result<const hir::MemberProjection*> {
-            return &projection;
-          },
-          [&](const hir::NoInternalTarget&)
-              -> diag::Result<const hir::MemberProjection*> {
-            return PortConnectionUnsupported(
-                span,
-                "a port reaching nothing inside the child is not yet "
-                "supported");
-          }},
-      target);
-}
-
 // The correspondence LRM 23.3.3.5 fixes between the positions a port stands for
 // and the objects an actual supplies. One side is what the child published and
 // where the child stands in its instance array, and the other is what this
@@ -344,8 +321,9 @@ auto InterfaceActualRoutes(
   const std::vector<const slang::ast::InstanceSymbol*> instances =
       ConnectedInterfaceOf(conn.getIfaceConn()).instances;
   if (instances.empty()) {
-    return PortConnectionUnsupported(
-        span, "this interface port connection form is not yet supported");
+    throw InternalError(
+        "InterfaceActualRoutes: the front end leaves no interface port "
+        "unconnected (LRM 23.3.3.4) -- please report this as a bug");
   }
   // How many objects the member stands for is what the child published; how
   // many this connection supplies is what the parent worked out from the
@@ -353,10 +331,10 @@ auto InterfaceActualRoutes(
   // from the other would agree with it whatever it said, and the two would then
   // build different layouts with nothing able to report it.
   if (instances.size() != behind.ElementCount()) {
-    return PortConnectionUnsupported(
-        span,
-        "an interface port bound to a number of interface instances other than "
-        "the number it stands for is not yet supported");
+    throw InternalError(
+        "InterfaceActualRoutes: a connection supplies as many interface "
+        "instances as the port stands for (LRM 23.3.3.5) -- please report this "
+        "as a bug");
   }
 
   if (named != nullptr && named->hierRef.isViaIfacePort()) {
@@ -369,10 +347,7 @@ auto InterfaceActualRoutes(
     if (!reached) return std::unexpected(std::move(reached.error()));
     std::optional<ScopeRoute> through = *std::move(reached);
     if (!through.has_value()) {
-      return PortConnectionUnsupported(
-          span,
-          "an interface reached through another interface port by a path of "
-          "this shape is not yet supported");
+      return NotReachedFromHere(span, named->symbol->name);
     }
     return RoutesToPairedObjects(
         unit_lowerer, *through, behind, child, instances);
@@ -392,15 +367,10 @@ auto InterfaceActualRoutes(
   std::vector<hir::ObjectRoute> peers;
   peers.reserve(instances.size());
   for (const slang::ast::InstanceSymbol* instance : instances) {
-    auto walked = unit_lowerer.RouteToScope(frame, instance->body, origin);
-    if (!walked) return std::unexpected(std::move(walked.error()));
-    std::optional<ScopeRoute> route = *std::move(walked);
-    if (!route.has_value()) {
-      return PortConnectionUnsupported(
-          span,
-          "an interface port connected to an instance this scope cannot name "
-          "is not yet supported");
-    }
+    auto route = unit_lowerer.RouteToScopeOrRefuse(
+        frame, instance->body, origin, instance->getArrayName(),
+        ConnectionPlace(child, conn));
+    if (!route) return std::unexpected(std::move(route.error()));
     peers.push_back(
         hir::ObjectRoute{
             .base = std::move(route->base),
@@ -527,12 +497,15 @@ auto ConnectDataPort(
   const auto* port = conn.port.as_if<slang::ast::PortSymbol>();
   const auto* expr = conn.getExpression();
   if (port == nullptr) {
-    return PortConnectionUnsupported(
-        span, "connecting a port of this kind is not yet supported");
+    throw InternalError(
+        "ConnectDataPort: the front end states the connection of each part of "
+        "a port, and every part carrying data is a port of its own -- please "
+        "report this as a bug");
   }
-  auto connected = ConnectedProjection(data.target, span);
-  if (!connected) return std::unexpected(std::move(connected.error()));
-  const hir::MemberProjection* projection = *connected;
+  const auto* projection = std::get_if<hir::MemberProjection>(&data.target);
+  // A port may be defined to connect to nothing inside its module (LRM
+  // 23.2.2.1), and then no value crosses it.
+  if (projection == nullptr) return {};
   // The storage behind the part, as the child states it. Its type is wider
   // than the part's whenever the child named only a piece of it (LRM
   // 23.2.2.2), and the descent between the two is published alongside.
@@ -562,9 +535,7 @@ auto ConnectDataPort(
   }
   if (!unit_lowerer.Unit().types.Get(type_id).IsValueChangeObservable()) {
     return PortConnectionUnsupported(
-        span,
-        "connecting a port whose type is a handle or an event is not yet "
-        "supported");
+        span, "connecting a port of type 'event' is not yet supported");
   }
   // Which cell that member is, is the child's own statement of it, so the
   // parent never reads the child's declaration to find out. The route ends at
@@ -701,7 +672,8 @@ auto ConnectDataPort(
       if (!projection->path.empty()) {
         return PortConnectionUnsupported(
             span,
-            "a ref port naming part of an internal name is not yet supported");
+            "a 'ref' port naming part of an internal name is not yet "
+            "supported");
       }
       endpoint = port_route;
       auto peer_or = scope.LowerExpr(*expr, frame);
@@ -709,13 +681,6 @@ auto ConnectDataPort(
       peer = frame.Exprs().Add(*std::move(peer_or));
       break;
     }
-    // A `const ref` port shares storage but forbids the child writing through
-    // it (LRM 23.3.3.2); the child member is a read-only reference the parent
-    // still rebinds at construction, which is a storage shape of its own and
-    // not the rebindable plain `ref`.
-    case support::PortDirection::kConstRef:
-      return PortConnectionUnsupported(
-          span, "connecting a 'const ref' port is not yet supported");
     case support::PortDirection::kInOut: {
       // An inout port is a non-strength-reducing connection (LRM 23.3.3),
       // which is the nets on its two sides merged into one (LRM 23.3.3.7).

@@ -11,7 +11,6 @@
 #include <slang/ast/symbols/MemberSymbols.h>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/delay3.hpp"
@@ -115,13 +114,9 @@ auto StructuralScopeLowerer::LowerContinuousAssign(
 
   const auto& assignment_expr = sym.getAssignment();
   if (assignment_expr.kind != slang::ast::ExpressionKind::Assignment) {
-    // slang bound the continuous assignment to a form other than a plain
-    // assignment (a legitimate construct Lyra does not lower yet), not a
-    // compiler-invariant violation.
-    return diag::Fail(
-        frame.InternSpan(span),
-        diag::DiagCode::kUnsupportedContinuousAssignForm,
-        "this form of continuous assignment is not yet supported");
+    throw InternalError(
+        "LowerContinuousAssign: a continuous assignment holds an assignment "
+        "(LRM 10.3.2) -- please report this as a bug");
   }
   const auto& assign = assignment_expr.as<slang::ast::AssignmentExpression>();
 
@@ -130,18 +125,6 @@ auto StructuralScopeLowerer::LowerContinuousAssign(
   const hir::ExprId lhs = frame.Exprs().Add(*std::move(lhs_or));
   auto writes = CellsOfDrivenTarget(*this, frame, assign.left(), sym, lhs);
   if (!writes) return std::unexpected(std::move(writes.error()));
-
-  // LRM 7.5.1 admits `new[]` only on the right-hand side of a variable
-  // declaration assignment and of a blocking procedural assignment. The front
-  // end accepts one in a continuous assignment with no diagnostic, and lowering
-  // does not carry it out.
-  if (assign.right().kind == slang::ast::ExpressionKind::NewArray) {
-    return diag::Fail(
-        frame.InternSpan(frontend::SpanOf(assign.right().sourceRange)),
-        diag::DiagCode::kUnsupportedContinuousAssignForm,
-        "sizing a dynamic array with 'new[]' in a continuous assignment is "
-        "not yet supported");
-  }
 
   auto rhs_or = LowerExpr(assign.right(), frame);
   if (!rhs_or) return std::unexpected(std::move(rhs_or.error()));

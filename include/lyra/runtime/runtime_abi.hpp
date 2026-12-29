@@ -595,6 +595,8 @@ void lyra_rt_constraint_primary_may_be(
     const void* problem, std::int64_t placed, std::int64_t part);
 auto lyra_rt_constraint_no_object(const void* problem, const void* location)
     -> std::int64_t;
+auto lyra_rt_constraint_no_interface(const void* problem, const void* location)
+    -> std::int64_t;
 auto lyra_rt_constraint_no_element(const void* problem, const void* location)
     -> std::int64_t;
 auto lyra_rt_constraint_wrong_tag(const void* problem, const void* location)

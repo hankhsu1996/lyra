@@ -224,14 +224,6 @@ void ForEachPlace(const Lvalue& lvalue, Visit visit) {
     const mir::CompilationUnit& unit, mir::Builder block, const Lvalue& lvalue)
     -> std::vector<AccessPath>;
 
-// Each place `expr`, a longest static prefix (LRM 11.5.3), names, in the order
-// a write through it lands on them: the one part of one value it selects, or
-// one place in each declaration a name a view joins several under stands for.
-// Nothing is appended, so a construct that only names parts -- a wait, a
-// report of what a body reads -- asks this.
-auto PlacesNamed(ExprLowerer& lowerer, const hir::Expr& expr, WalkFrame frame)
-    -> diag::Result<std::vector<AccessPath>>;
-
 // The share of `value` each place of `lvalue` takes, where `value` is a value
 // or the place one lies in. One place takes the value, read where it is a
 // place. A join or a stream target cuts it down to the places, taking each

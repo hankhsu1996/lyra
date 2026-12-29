@@ -1306,6 +1306,7 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_constraint_primary_placed_by);
   add("lyra_rt_constraint_primary_may_be", &lyra_rt_constraint_primary_may_be);
   add("lyra_rt_constraint_no_object", &lyra_rt_constraint_no_object);
+  add("lyra_rt_constraint_no_interface", &lyra_rt_constraint_no_interface);
   add("lyra_rt_constraint_no_element", &lyra_rt_constraint_no_element);
   add("lyra_rt_constraint_wrong_tag", &lyra_rt_constraint_wrong_tag);
   add("lyra_rt_constraint_size_open", &lyra_rt_constraint_size_open);

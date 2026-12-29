@@ -335,32 +335,32 @@ a library.
   value read from a variable, a relative tolerance range a random variable decides, a
   pattern-matching condition -- is refused in the constraint where the shared lowering meets it.
 - **An operand reaches its part one way: by the place it names in HIR, from the value its selects
-  begin from through each select, member and property on the way, as rustc's analyses read a place
-  off its typed source tree.** The constraint only tells the place's parts apart: what the way
-  begins from, which positions the call chooses, and where the frame already holds a value. The
-  value the way begins from is storage a name declares, or a value computed -- a parameter's, what a
-  function answers -- which is evaluated once where the constraint is stated and held, as clang
-  materializes a temporary before a member of it is read, so every part of it the constraint reads
-  is a part of that one value. Like a function's answer, it is a value the program computes, so the
-  random variables it reads are chosen before the constraint reading a part of it (LRM 18.3,
-  18.5.11, below), and until they are, which part the way reaches, and whether it reaches one at
-  all, is not known: a constraint reads an unknown value there, an ordering or a disable waits to
-  learn what it names, and another computed value reads that one. An index is known or not by the
-  same rule, so everything on the way to a part is asked in one place whether it is known. The part
-  is a variable of the problem only where the whole way lies in storage a variable is (LRM 18.4);
-  any other part, of a held value included, is read as it is now (LRM 18.3), whatever position it is
-  selected at, so a position a random variable decides chooses among values the description holds.
-  An unpacked array in a set stands for each of its singular elements, those of an array of arrays
-  at any depth (LRM 11.4.13), as one a uniqueness constraint names stands for its leaf elements (LRM
-  18.5.4), so both are stated by one walk to those elements, each read as any other part is. The
-  element a reduction's `with` clause names is the array's own element at the index the clause binds
-  (LRM 7.12.4), so a way that begins at it begins at that element, and a part of it is a part of the
-  array. A static property or method named through a value is the member itself, which the value's
-  type fixes, as clang makes a member naming a static data member that declaration's lvalue and
-  calls a static method directly. The value is still evaluated first, as clang evaluates such a base
-  as an ignored expression, because evaluating it may meet an error that fails the call (LRM
-  18.5.12); it may itself be a null handle, since only a member that is not static needs an object
-  (LRM 8.4).
+  begin from through each select, member, property and component of an interface on the way, as
+  rustc's analyses read a place off its typed source tree.** The constraint only tells the place's
+  parts apart: what the way begins from, which positions the call chooses, and where the frame
+  already holds a value. The value the way begins from is storage a name declares, or a value
+  computed -- a parameter's, what a function answers -- which is evaluated once where the constraint
+  is stated and held, as clang materializes a temporary before a member of it is read, so every part
+  of it the constraint reads is a part of that one value. Like a function's answer, it is a value
+  the program computes, so the random variables it reads are chosen before the constraint reading a
+  part of it (LRM 18.3, 18.5.11, below), and until they are, which part the way reaches, and whether
+  it reaches one at all, is not known: a constraint reads an unknown value there, an ordering or a
+  disable waits to learn what it names, and another computed value reads that one. An index is known
+  or not by the same rule, so everything on the way to a part is asked in one place whether it is
+  known. The part is a variable of the problem only where the whole way lies in storage a variable
+  is (LRM 18.4); any other part, of a held value included, is read as it is now (LRM 18.3), whatever
+  position it is selected at, so a position a random variable decides chooses among values the
+  description holds. An unpacked array in a set stands for each of its singular elements, those of
+  an array of arrays at any depth (LRM 11.4.13), as one a uniqueness constraint names stands for its
+  leaf elements (LRM 18.5.4), so both are stated by one walk to those elements, each read as any
+  other part is. The element a reduction's `with` clause names is the array's own element at the
+  index the clause binds (LRM 7.12.4), so a way that begins at it begins at that element, and a part
+  of it is a part of the array. A static property or method named through a value is the member
+  itself, which the value's type fixes, as clang makes a member naming a static data member that
+  declaration's lvalue and calls a static method directly. The value is still evaluated first, as
+  clang evaluates such a base as an ignored expression, because evaluating it may meet an error that
+  fails the call (LRM 18.5.12); it may itself be a null handle, since only a member that is not
+  static needs an object (LRM 8.4).
 - **A select at a position a random variable decides stands for the part the answer's position
   reaches**, as the element constraint of a constraint library does; LRM 18.4 and 18.5.7.1 list what
   an index may read without naming a random variable or forbidding one, and the ruling is in
@@ -432,7 +432,9 @@ a library.
   the array's size is chosen (LRM 18.4), so where one operand of a deciding operator is an error and
   another reads an element of an array whose size is open, the size is chosen in a step first, as a
   `foreach`'s is, and the operator is asked then; a size the text names itself is a random variable
-  like any other.
+  like any other. An evaluation error a constraint needs fails the call and the run goes on, but for
+  a component read through a null virtual interface, whose use the standard makes fatal wherever it
+  stands (LRM 25.9), so that one ends the run.
 - **A value a constraint reads before anything is solved is evaluated where the description is
   stated, and an evaluation that meets an error stops there**, as a Rust expression with `?` does:
   what consumes the value -- an operator, an index, a function's argument, the object a method acts

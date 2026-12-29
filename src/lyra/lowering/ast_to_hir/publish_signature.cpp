@@ -34,7 +34,6 @@
 #include <slang/ast/symbols/VariableSymbols.h>
 #include <slang/ast/types/AllTypes.h>
 
-#include "lyra/base/diag_message.hpp"
 #include "lyra/base/id_range.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -214,6 +213,16 @@ auto PeelPortExpression(const slang::ast::Expression& expr)
   }
 }
 
+// A select's index is a constant (LRM 23.2.2.1), and the one with no
+// coordinate holds an unknown bit or lies past every coordinate.
+auto PublishedIndexNotYetSupported(source::SpanId span)
+    -> std::unexpected<diag::Diagnostic> {
+  return diag::Fail(
+      span, diag::DiagCode::kUnsupportedStructuralMember,
+      "a port or modport expression selecting at an index that is unknown or "
+      "does not fit in 32 bits is not yet supported");
+}
+
 // The descent a port expression's own selects state, turned from the leaf-first
 // steps a peel collects into the owner-to-leaf order a reader walks. Each step
 // states the type it lands on, in this unit's own types, so a reader needs no
@@ -230,11 +239,7 @@ auto PublishPath(
             step->as_if<slang::ast::ElementSelectExpression>()) {
       const auto index = SelectCoordinate(select->selector());
       if (!index.has_value()) {
-        return diag::Fail(
-            lowerer.InternSpan(span),
-            diag::DiagCode::kUnsupportedStructuralMember,
-            "a port naming an element of an internal name at an index that "
-            "is not constant is not yet supported");
+        return PublishedIndexNotYetSupported(lowerer.InternSpan(span));
       }
       path.emplace_back(
           hir::PublishedElementSelector{
@@ -249,11 +254,7 @@ auto PublishPath(
     }
     auto range = SelectRange(*select);
     if (!range.has_value()) {
-      return diag::Fail(
-          lowerer.InternSpan(span),
-          diag::DiagCode::kUnsupportedStructuralMember,
-          "a port naming a part of an internal name between bounds that are "
-          "not constant is not yet supported");
+      return PublishedIndexNotYetSupported(lowerer.InternSpan(span));
     }
     path.emplace_back(
         hir::PublishedSliceSelector{
@@ -571,7 +572,8 @@ auto UnitLowerer::PublishSignature(const BlockClassConsumer* block_classes)
     if (!peeled.has_value()) {
       return diag::Fail(
           InternSpan(span), diag::DiagCode::kUnsupportedStructuralMember,
-          "a port naming this part of an internal name is not yet supported");
+          "a port expression other than a name and its selects is not yet "
+          "supported");
     }
 
     // A port's direction decides what its declaration holds, so the answer is
@@ -584,11 +586,7 @@ auto UnitLowerer::PublishSignature(const BlockClassConsumer* block_classes)
     // 6.5).
     switch (direction) {
       case support::PortDirection::kRef:
-        reference_bindings_.emplace(peeled->base, hir::ReferenceBinding::kRef);
-        break;
-      case support::PortDirection::kConstRef:
-        reference_bindings_.emplace(
-            peeled->base, hir::ReferenceBinding::kConstRef);
+        ref_port_variables_.insert(peeled->base);
         break;
       case support::PortDirection::kInput:
         if (peeled->steps.empty() &&
@@ -759,19 +757,12 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
 
   // An interface port names instances of another unit that this one neither
   // owns nor builds (LRM 25.3), and publishes how many it stands for.
-  const auto interface_port = [&](const slang::ast::InterfacePortSymbol& port)
-      -> diag::Result<hir::PublishedMember> {
-    const auto span = frontend::PointSpanOf(port.location);
-    const auto refuse = [&](base::DiagFormat<> message) {
-      return diag::Fail(
-          InternSpan(span), diag::DiagCode::kUnsupportedStructuralMember,
-          base::DiagMessage(message));
-    };
+  const auto interface_port = [&](const slang::ast::InterfacePortSymbol& port) {
     const auto declared = port.getDeclaredRange();
     if (!declared.has_value()) {
-      return refuse(
-          "an interface port whose range is not constant is not yet "
-          "supported");
+      throw InternalError(
+          "PublishSignature: the front end refuses an interface port whose "
+          "range is not constant -- please report this as a bug");
     }
     // Which interface instance is bound at each position is settled during
     // elaboration and read where a name reaches through the port, so this
@@ -783,7 +774,9 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
     // any of its views, so the port publishes the same member whichever one
     // names it.
     if (environment_.BindingOf(port).instances.empty()) {
-      return refuse("an unconnected interface port is not yet supported");
+      throw InternalError(
+          "PublishSignature: the front end leaves no interface port "
+          "unconnected (LRM 23.3.3.4) -- please report this as a bug");
     }
     // A port carrying a range stands for as many instances as the range has
     // elements (LRM 25.3).
@@ -812,7 +805,8 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
                 -> diag::Result<hir::PublishedMember> {
               return objects(*instance.symbol, objects_type(instance.ranges));
             },
-            [&](const ScopePublicationRecord::InterfacePort& port) {
+            [&](const ScopePublicationRecord::InterfacePort& port)
+                -> diag::Result<hir::PublishedMember> {
               return interface_port(*port.symbol);
             },
             [&](const ScopePublicationRecord::ClockingVariable& variable)
@@ -928,8 +922,8 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
       if (!peeled.has_value()) {
         return diag::Fail(
             InternSpan(span), diag::DiagCode::kUnsupportedStructuralMember,
-            "a modport naming this part of one of its interface's "
-            "declarations is not yet supported");
+            "a modport expression other than a name, its selects or a "
+            "concatenation of them is not yet supported");
       }
       auto id = viewed_member(*peeled->base, span);
       if (!id) return std::unexpected(std::move(id.error()));
@@ -1075,8 +1069,7 @@ void UnitLowerer::FindVariablesAssignedWhole() {
     if (named == nullptr ||
         named->symbol.kind != slang::ast::SymbolKind::Variable ||
         !Holds(*named->symbol.getParentScope()) ||
-        ReferenceBindingOf(named->symbol).has_value() ||
-        !target.type->isMatching(given)) {
+        IsRefPortVariable(named->symbol) || !target.type->isMatching(given)) {
       return;
     }
     driven_variables_.insert(&named->symbol);
@@ -1140,8 +1133,8 @@ void UnitLowerer::FindVariablesAssignedWhole() {
 
 auto UnitLowerer::DeclarationStorage(const slang::ast::ValueSymbol& value)
     -> diag::Result<hir::PublishedStorage> {
-  if (const auto binding = ReferenceBindingOf(value)) {
-    return hir::PublishedStorage{hir::ReferenceStorage{.binding = *binding}};
+  if (IsRefPortVariable(value)) {
+    return hir::PublishedStorage{hir::ReferenceStorage{}};
   }
   if (DeclaredConstant(value) != nullptr) {
     return hir::PublishedStorage{hir::ConstantStorage{}};
@@ -1483,9 +1476,7 @@ auto UnitLowerer::ParameterValueOf(
           .within = HolderOf(param, Generates()),
           .name = std::string{param.name}});
   if (!found.has_value()) {
-    return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
-        "a constant of this type is not yet supported");
+    return ConstantNotYetSupported(param.getType(), span);
   }
   return published.Get(*found).value;
 }

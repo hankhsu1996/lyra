@@ -9,6 +9,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <variant>
@@ -28,7 +29,6 @@
 #include <slang/ast/types/Type.h>
 
 #include "lyra/base/component_index.hpp"
-#include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
@@ -243,14 +243,14 @@ auto AddCoordinate(DescentHop& hop, std::uint32_t position) -> bool {
       hop);
 }
 
-// What a walk that found no route to a scope answers the name with.
-auto ScopeNotReached(source::SpanId span) -> diag::Result<ScopeRoute> {
+}  // namespace
+
+auto NotReachedFromHere(source::SpanId span, std::string_view name)
+    -> std::unexpected<diag::Diagnostic> {
   return diag::Fail(
       span, diag::DiagCode::kUnsupportedExpressionForm,
-      "a scope reached this way is not yet supported");
+      "reaching '{}' from here is not yet supported", name);
 }
-
-}  // namespace
 
 auto UnitLowerer::PublishedLoopOf(
     const slang::ast::GenerateBlockArraySymbol& loop)
@@ -425,13 +425,10 @@ auto UnitLowerer::PublishedMemberLeafOf(
 }
 
 auto UnitLowerer::ResolveRouteTarget(
-    const slang::ast::ValueSymbol& value, const ScopeRoute& route)
-    -> diag::Result<hir::DataLeaf> {
-  const auto span = frontend::PointSpanOf(value.location);
+    const slang::ast::ValueSymbol& value, const ScopeRoute& route,
+    source::Span span) -> diag::Result<hir::DataLeaf> {
   const auto unsupported = [&] {
-    return diag::Fail(
-        InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-        "reaching '{}' this way is not yet supported", value.name);
+    return NotReachedFromHere(InternSpan(span), value.name);
   };
 
   return std::visit(
@@ -463,7 +460,8 @@ auto UnitLowerer::ResolveRouteTarget(
           // such scope between describes where the source wrote it rather
           // than a step the route takes.
           [&](const InOwnScope&) -> diag::Result<hir::DataLeaf> {
-            auto type = InternType(value.getType(), span);
+            auto type = InternType(
+                value.getType(), frontend::PointSpanOf(value.location));
             if (!type) return std::unexpected(std::move(type.error()));
             if (const auto data_object =
                     LookupStructuralDataObjectBinding(value)) {
@@ -481,8 +479,8 @@ auto UnitLowerer::ResolveRouteTarget(
 
 auto UnitLowerer::MakeRoutedValueRef(
     const slang::ast::ValueSymbol& value, ScopeFrameId owner_frame,
-    ScopeRoute route) -> diag::Result<hir::RoutedValueRef> {
-  auto leaf = ResolveRouteTarget(value, route);
+    ScopeRoute route, source::Span span) -> diag::Result<hir::RoutedValueRef> {
+  auto leaf = ResolveRouteTarget(value, route, span);
   if (!leaf) return std::unexpected(std::move(leaf.error()));
   const hir::RoutedValueRefId id = RoutesOf(owner_frame)
                                        .values.Intern(
@@ -584,6 +582,22 @@ auto DefinitionThrough(
   return nullptr;
 }
 
+// Whether `scope` is a scope of a class or a namespace, so that nothing on
+// the object tree holds it.
+auto IsOutsideEveryInstance(const slang::ast::Scope& scope) -> bool {
+  for (const slang::ast::Scope* around = scope.asSymbol().getParentScope();
+       around != nullptr; around = around->asSymbol().getParentScope()) {
+    const slang::ast::Symbol& holder = around->asSymbol();
+    if (holder.kind == slang::ast::SymbolKind::InstanceBody) return false;
+    if (holder.kind == slang::ast::SymbolKind::ClassType ||
+        holder.kind == slang::ast::SymbolKind::Package ||
+        holder.kind == slang::ast::SymbolKind::CompilationUnit) {
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 auto UnitLowerer::DisableTargetOf(
@@ -620,11 +634,6 @@ auto UnitLowerer::DisableTargetFrom(
     const WalkFrame& frame, const slang::ast::Symbol& target,
     const RouteOrigin& origin, source::Span span)
     -> diag::Result<hir::DisableTarget> {
-  const auto refuse = [&] {
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedStatementForm,
-        "naming a block or task reached this way is not yet supported");
-  };
   // A name leaving the instance or passing a generate block reaches a target
   // only its publication says anything about, whatever this unit minted for
   // the scope it resolved to here.
@@ -661,10 +670,17 @@ auto UnitLowerer::DisableTargetFrom(
           "UnitLowerer::DisableTargetOf: a disable names a block or a task, "
           "each of which defines a scope");
     }
-    auto walked = RouteToScope(frame, *scope, origin);
+    if (IsOutsideEveryInstance(*scope)) {
+      return diag::Fail(
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedStatementForm,
+          "naming '{}', which a package, a class or a compilation unit "
+          "declares, as a scope is not yet supported",
+          target.name);
+    }
+    auto walked =
+        RouteToScopeOrRefuse(frame, *scope, origin, target.name, span);
     if (!walked) return std::unexpected(std::move(walked.error()));
     route = *std::move(walked);
-    if (!route.has_value()) return refuse();
     if (const auto* on = std::get_if<InPublishedScope>(&route->place)) {
       const hir::ScopeClassSignature& signature =
           unit_.scope_classes.Signature(on->scope_class);
@@ -677,7 +693,9 @@ auto UnitLowerer::DisableTargetFrom(
       }
     }
   }
-  if (!leaf.has_value()) return refuse();
+  if (!leaf.has_value()) {
+    return NotReachedFromHere(frame.InternSpan(span), target.name);
+  }
   const hir::RoutedDisableTargetRefId id =
       RoutesOf(frame.Current())
           .disable_targets.Intern(
@@ -855,49 +873,33 @@ auto UnitLowerer::StartsOfNames(
 
 auto UnitLowerer::TranslateReferenceRoute(
     const WalkFrame& frame, const slang::ast::ValueSymbol& value,
-    RouteOrigin origin) -> diag::Result<std::optional<hir::RoutedValueRef>> {
-  // A name that left the reader's instance, or that passes a generate block,
-  // is walked to whatever it reaches in each object.
-  if (!NamesOwnDeclaration(origin)) {
-    auto route =
-        RouteToScope(frame, *value.getHierarchicalParent(), std::move(origin));
-    if (!route) return std::unexpected(std::move(route.error()));
-    if (!route->has_value()) return std::nullopt;
-    auto reference = MakeRoutedValueRef(value, frame.Current(), **route);
-    if (!reference) return std::unexpected(std::move(reference.error()));
-    return *reference;
+    RouteOrigin origin, source::Span span)
+    -> diag::Result<hir::RoutedValueRef> {
+  // Where the target's storage is the reader's own scope's (LRM 23.9), the
+  // route climbs nothing and the leaf names the declaration. One a scope
+  // enclosing the reader declares is reached through what that scope
+  // published, and a name that left the reader's instance, or that passes a
+  // generate block, is walked to whatever it reaches in each object.
+  if (NamesOwnDeclaration(origin)) {
+    const auto data_object = LookupStructuralDataObjectBinding(value);
+    const std::optional<hir::StructuralHops> hops =
+        data_object ? frame.HopsTo(data_object->home_frame) : std::nullopt;
+    if (hops.has_value() && hops->value == 0) {
+      return MakeRoutedValueRef(
+          value, frame.Current(), ScopeRoute::Enclosing(hir::StructuralHops{0}),
+          span);
+    }
   }
-
-  // This unit's own identity for the target, if it declares it.
-  const auto data_object = LookupStructuralDataObjectBinding(value);
-  const std::optional<hir::StructuralHops> data_object_hops =
-      data_object ? frame.HopsTo(data_object->home_frame) : std::nullopt;
-
-  const auto routed_ref = [&](ScopeFrameId owner_frame, ScopeRoute route)
-      -> diag::Result<std::optional<hir::RoutedValueRef>> {
-    auto reference = MakeRoutedValueRef(value, owner_frame, std::move(route));
-    if (!reference) return std::unexpected(std::move(reference.error()));
-    return *reference;
-  };
-
-  // The target's storage is the reader's own scope's (LRM 23.9), so the route
-  // climbs nothing and the leaf names the declaration. One a scope enclosing
-  // the reader declares is reached through what that scope published, below.
-  const auto own_scope = [](const std::optional<hir::StructuralHops>& hops) {
-    return hops.has_value() && hops->value == 0;
-  };
-  if (own_scope(data_object_hops)) {
-    return routed_ref(
-        frame.Current(), ScopeRoute::Enclosing(hir::StructuralHops{0}));
-  }
-
   const slang::ast::Scope* owner = value.getHierarchicalParent();
-  if (owner == nullptr) return std::nullopt;
-
-  auto route = RouteToScope(frame, *owner, std::move(origin));
+  if (owner == nullptr) {
+    throw InternalError(
+        "UnitLowerer::TranslateReferenceRoute: a value a name reaches is "
+        "declared by a scope -- please report this as a bug");
+  }
+  auto route =
+      RouteToScopeOrRefuse(frame, *owner, std::move(origin), value.name, span);
   if (!route) return std::unexpected(std::move(route.error()));
-  if (!route->has_value()) return std::nullopt;
-  return routed_ref(frame.Current(), **std::move(route));
+  return MakeRoutedValueRef(value, frame.Current(), *std::move(route), span);
 }
 
 auto UnitLowerer::ReachThroughInterfacePort(
@@ -944,6 +946,12 @@ auto UnitLowerer::ReachThroughInterfacePort(
   if (!selects) return std::unexpected(std::move(selects.error()));
   const LoopSelectOf& select_of = *selects;
   for (std::size_t hop = 1; hop < path.size(); ++hop) {
+    // An interface port of the interface reached stands for the instance bound
+    // to it there, which is not the instance declaring it (LRM 25.3). Which
+    // instance that is, is no part of what this unit is compiled with.
+    if (path[hop].symbol->kind == slang::ast::SymbolKind::InterfacePort) {
+      return std::nullopt;
+    }
     if (path[hop].symbol == reference.target && !target_is_object) {
       break;
     }
@@ -1066,11 +1074,11 @@ auto UnitLowerer::IsOwnScope(
 
 auto UnitLowerer::RouteToScopeOrRefuse(
     const WalkFrame& frame, const slang::ast::Scope& target, RouteOrigin origin,
-    source::Span span) -> diag::Result<ScopeRoute> {
+    std::string_view name, source::Span span) -> diag::Result<ScopeRoute> {
   auto walked = RouteToScope(frame, target, std::move(origin));
   if (!walked) return std::unexpected(std::move(walked.error()));
   if (!walked->has_value()) {
-    return ScopeNotReached(frame.InternSpan(span));
+    return NotReachedFromHere(frame.InternSpan(span), name);
   }
   return **std::move(walked);
 }
@@ -1536,15 +1544,9 @@ auto UnitLowerer::ResolveValueTarget(
         *unit, support::UnqualifiedName(std::string{value.name}));
   }
   const auto routed = [&] -> diag::Result<hir::ValueTarget> {
-    auto route = TranslateReferenceRoute(frame, value, std::move(origin));
+    auto route = TranslateReferenceRoute(frame, value, std::move(origin), span);
     if (!route) return std::unexpected(std::move(route.error()));
-    if (!route->has_value()) {
-      return diag::Fail(
-          frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-          "reaching the storage '{}' names from here is not yet supported",
-          value.name);
-    }
-    return hir::ValueTarget{*std::move(*route)};
+    return hir::ValueTarget{*std::move(route)};
   };
 
   // A static variable of a class's or a namespace's subroutine (LRM 6.21) is
@@ -1849,13 +1851,7 @@ auto UnitLowerer::ResolveClassStatic(
 
 auto UnitLowerer::ObservedThroughModport(
     const slang::ast::ModportPortSymbol& offered, const WalkFrame& frame,
-    RouteOrigin origin) -> diag::Result<ObservedViewName> {
-  const auto span = frontend::PointSpanOf(offered.location);
-  const auto refuse = [&](base::DiagFormat<> message) {
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-        base::DiagMessage(message));
-  };
+    RouteOrigin origin, source::Span span) -> diag::Result<ObservedViewName> {
   const slang::ast::Scope* view = offered.getParentScope();
   if (view == nullptr) {
     throw InternalError(
@@ -1873,9 +1869,7 @@ auto UnitLowerer::ObservedThroughModport(
                        ? std::get_if<InPublishedScope>(&reached->place)
                        : nullptr;
   if (on == nullptr) {
-    return refuse(
-        "waiting on a name a modport offers, reached by a path of this "
-        "shape, is not yet supported");
+    return NotReachedFromHere(frame.InternSpan(span), offered.name);
   }
   const ScopeRoute& route = *reached;
   const hir::ScopeClassId scope_class = on->scope_class;
@@ -1960,10 +1954,7 @@ auto UnitLowerer::PublishedClockingEntries(
                        ? std::get_if<InPublishedScope>(&reached->place)
                        : nullptr;
   if (on == nullptr) {
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedTimingControlKind,
-        "a clocking block of another instance, reached by a path of this "
-        "shape, is not yet supported");
+    return NotReachedFromHere(frame.InternSpan(span), clock.block->name);
   }
   const ScopeRoute& route = *reached;
   const hir::ScopeClassId scope_class = on->scope_class;
@@ -2152,7 +2143,10 @@ auto UnitLowerer::StaticPrefixesWith(
       continue;
     }
 
-    const auto span = frontend::PointSpanOf(access.symbol->location);
+    const source::Span span =
+        access.reached_by.empty()
+            ? frontend::PointSpanOf(access.symbol->location)
+            : frontend::SpanOf(access.reached_by.front()->sourceRange);
     auto resolved =
         ResolveReferent(*access.symbol, frame, frame.InternSpan(span));
     if (!resolved) return std::unexpected(std::move(resolved.error()));
@@ -2188,7 +2182,7 @@ auto UnitLowerer::StaticPrefixesWith(
         };
         for (RouteOrigin& origin : StartsOfNames(frame, access.reached_by)) {
           auto observed =
-              ObservedThroughModport(offered, frame, std::move(origin));
+              ObservedThroughModport(offered, frame, std::move(origin), span);
           if (!observed) return std::unexpected(std::move(observed.error()));
           const auto* meaning =
               std::get_if<hir::ViewDefinedPlace>(observed->meaning);
@@ -2286,16 +2280,18 @@ auto UnitLowerer::StaticPrefixesWith(
         }
         break;
       }
-      case Referent::kPrimitivePort:
+      // An output clockvar names no value (LRM 14.3): nothing waits for one,
+      // and what a drive of it writes is the signal behind it, at its block's
+      // event (LRM 14.16) rather than where the drive stands.
       case Referent::kClockingOutput:
+        break;
+      case Referent::kPrimitivePort:
       case Referent::kAssertionLocal:
       case Referent::kStructureMember:
-        return FailOnUnsupportedReferent(
-            resolved->kind, frame.InternSpan(span));
       case Referent::kNotAValue:
         throw InternalError(
             "StaticPrefixesWith: an access resolved to a declaration that "
-            "denotes no value");
+            "holds nothing a wait watches -- please report this as a bug");
     }
   }
 

@@ -31,6 +31,7 @@
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/event_edge.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -50,6 +51,22 @@ auto LowerEventEdge(slang::ast::EdgeKind kind) -> support::EventEdge {
 }
 
 namespace {
+
+auto OneStepNotYetSupported(source::SpanId span)
+    -> std::unexpected<diag::Diagnostic> {
+  return diag::Fail(
+      span, diag::DiagCode::kUnsupportedTimingControlKind,
+      "a delay of '#1step' in a procedure is not yet supported");
+}
+
+// LRM 9.4.2.2 fills the list from the statement the control stands before, and
+// a control inside a statement stands before none.
+auto ImplicitListNotYetSupported(source::SpanId span)
+    -> std::unexpected<diag::Diagnostic> {
+  return diag::Fail(
+      span, diag::DiagCode::kUnsupportedTimingControlKind,
+      "'@*' inside an assignment or an event trigger is not yet supported");
+}
 
 // LRM 9.4.2.3: the `iff` qualifier, which an occurrence must hold for to be an
 // event. What it reads is no part of the wait's sensitivity -- the standard
@@ -255,11 +272,16 @@ auto LowerTimingControl(
       throw InternalError(
           "LowerTimingControl: a repeated event control reached statement "
           "timing, where the grammar does not put one");
-    default:
-      return diag::Fail(
-          frame.InternSpan(span), diag::DiagCode::kUnsupportedTimingControlKind,
-          "this kind of timing control is not yet supported");
+    case slang::ast::TimingControlKind::OneStepDelay:
+      return OneStepNotYetSupported(frame.InternSpan(span));
+    case slang::ast::TimingControlKind::Delay3:
+    case slang::ast::TimingControlKind::BlockEventList:
+    case slang::ast::TimingControlKind::Invalid:
+      break;
   }
+  throw InternalError(
+      "LowerTimingControl: a control the grammar puts before no statement -- "
+      "please report this as a bug");
 }
 
 // LRM 15.5.1: when the trigger happens. The grammar puts a control only on the
@@ -355,6 +377,9 @@ auto LowerDelayOrEventControl(
     }
     case slang::ast::TimingControlKind::RepeatedEvent: {
       const auto& repeated = tc.as<slang::ast::RepeatedEventControl>();
+      if (repeated.event.kind == slang::ast::TimingControlKind::ImplicitEvent) {
+        return ImplicitListNotYetSupported(frame.InternSpan(span));
+      }
       // LRM 9.4.5 reads the count once, where the statement is reached, so
       // changing what it read afterwards does not move the number of
       // occurrences still to come.
@@ -366,12 +391,19 @@ auto LowerDelayOrEventControl(
       return hir::DelayOrEventControl{hir::RepeatedEventControl{
           .count = count, .event = *std::move(event_or)}};
     }
-    default:
-      return diag::Fail(
-          frame.InternSpan(span), diag::DiagCode::kUnsupportedTimingControlKind,
-          "this kind of timing control is not yet supported where a delay or "
-          "an event control may stand");
+    case slang::ast::TimingControlKind::OneStepDelay:
+      return OneStepNotYetSupported(frame.InternSpan(span));
+    case slang::ast::TimingControlKind::ImplicitEvent:
+      return ImplicitListNotYetSupported(frame.InternSpan(span));
+    case slang::ast::TimingControlKind::Delay3:
+    case slang::ast::TimingControlKind::CycleDelay:
+    case slang::ast::TimingControlKind::BlockEventList:
+    case slang::ast::TimingControlKind::Invalid:
+      break;
   }
+  throw InternalError(
+      "LowerDelayOrEventControl: a control the grammar puts in no assignment "
+      "(LRM A.6.5) -- please report this as a bug");
 }
 
 auto LowerDelayedAssignStmt(

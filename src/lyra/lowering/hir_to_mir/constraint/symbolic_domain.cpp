@@ -28,7 +28,6 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
-#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -43,7 +42,8 @@ auto Resized(
     const ConstraintWriter& w, SymbolicValue value, mir::TypeId type,
     bool extend_signed) -> diag::Result<SymbolicValue> {
   if (!IsIntegralType(w, value.type) || !IsIntegralType(w, type)) {
-    return Unsupported(w.Frame().span, "a conversion that is not integral");
+    return Unsupported(
+        w.Frame().span, "a conversion to or from a type that is not integral");
   }
   return SymbolicValue{
       .term = w.Term(
@@ -493,8 +493,8 @@ auto SymbolicDomain::AtType(Operand operand, mir::TypeId type) const
 }
 
 auto SymbolicDomain::Convert(
-    hir::ConversionKind kind, Operand operand, mir::TypeId type,
-    source::SpanId span) const -> diag::Result<Value> {
+    hir::ConversionKind kind, Operand operand, mir::TypeId type) const
+    -> diag::Result<Value> {
   const ConstraintWriter w = writer_->At(frame_);
   switch (kind) {
     // An operand the expression's type is propagated to is extended as that
@@ -513,8 +513,10 @@ auto SymbolicDomain::Convert(
     case hir::ConversionKind::kBitstreamCast:
     case hir::ConversionKind::kStreamingConcat: {
       if (!IsIntegralType(w, operand.type) || !IsIntegralType(w, type)) {
-        return Unsupported(
-            span, "a bit-stream conversion that is not integral");
+        throw InternalError(
+            "SymbolicDomain::Convert: a bit-stream cast between types that are "
+            "not both integral is computed by the program, never by the solver "
+            "-- please report this as a bug");
       }
       if (WidthOfType(w, type) != WidthOfType(w, operand.type)) {
         throw InternalError(

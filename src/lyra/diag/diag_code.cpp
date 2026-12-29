@@ -25,11 +25,9 @@ constexpr auto HostError(DiagCode code) -> std::pair<DiagCode, DiagCodeInfo> {
 
 constexpr std::array kEntries{
     Unsupported(DiagCode::kUnsupportedTypeKind),
-    Unsupported(DiagCode::kUnsupportedNonStaticVariableLifetime),
     Unsupported(DiagCode::kUnsupportedStructuralMember),
     Unsupported(DiagCode::kUnsupportedStatementForm),
     Unsupported(DiagCode::kUnsupportedExpressionForm),
-    Unsupported(DiagCode::kUnsupportedNonVariableNamedReference),
     Unsupported(DiagCode::kUnsupportedTimingControlKind),
     Unsupported(DiagCode::kUnsupportedEventTriggerForm),
     Unsupported(DiagCode::kUnsupportedContinuousAssignForm),

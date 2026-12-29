@@ -137,7 +137,8 @@ auto RootOf(const ConstraintWriter& w, hir::ExprId id) -> Root {
 
 // What one select alone settles of whether the part lies in a variable of the
 // problem: a property of an object is storage of its own, whatever handle
-// reaches it; a slice is several elements (LRM 7.4.5); an element or a member
+// reaches it; a component of an interface is never random (LRM 18.4); a slice
+// is several elements (LRM 7.4.5); an element or a member
 // of a value whose parts cannot be random lies in none; any other select
 // leaves it to the selects further in.
 enum class SelectSettles : std::uint8_t {
@@ -157,6 +158,9 @@ auto SettlesOf(const ConstraintWriter& w, const hir::Projection& projection)
       Overloaded{
           [](const hir::PropertyProjection&) {
             return SelectSettles::kInVariable;
+          },
+          [](const hir::InterfaceComponentProjection&) {
+            return SelectSettles::kOutsideVariable;
           },
           [](const hir::SubsliceProjection&) {
             return SelectSettles::kOutsideVariable;
@@ -262,11 +266,18 @@ auto PathAlong(
                       HirExpr(w, projection.from).type),
                   p.field, MirTypeOf(w, projection.select));
             },
-            [&](const hir::PropertyProjection&) -> diag::Result<DescentStep> {
-              return Unsupported(
-                  select.span,
-                  "a property of the object an array method's element leads "
-                  "to");
+            [](const hir::PropertyProjection&) -> diag::Result<DescentStep> {
+              throw InternalError(
+                  "PathAlong: a property is named from the object its handle "
+                  "was bound to, never from the element holding the handle -- "
+                  "please report this as a bug");
+            },
+            [](const hir::InterfaceComponentProjection&)
+                -> diag::Result<DescentStep> {
+              throw InternalError(
+                  "PathAlong: a component of an interface is named from the "
+                  "instance its handle was bound to, never from the element "
+                  "holding the handle -- please report this as a bug");
             }},
         projection.kind);
     if (!step) return std::unexpected(std::move(step.error()));
@@ -338,7 +349,9 @@ auto PositionsOf(const ConstraintWriter& w, const hir::Projection& projection)
           },
           [](const hir::PropertyProjection&) -> std::vector<Position> {
             return {};
-          }},
+          },
+          [](const hir::InterfaceComponentProjection&)
+              -> std::vector<Position> { return {}; }},
       projection.kind);
 }
 
@@ -501,10 +514,10 @@ auto Operands(const ConstraintWriter& w, hir::ExprId id)
             return ReachReads(w, id);
           },
           [&](const hir::StaticMemberAccessExpr&) { return evaluated(); },
-          [](const hir::InterfaceMemberAccessExpr&)
-              -> std::vector<hir::ExprId> { return {}; },
-          [](const hir::InterfaceInstanceAccessExpr&)
-              -> std::vector<hir::ExprId> { return {}; },
+          [&](const hir::InterfaceMemberAccessExpr&) {
+            return ReachReads(w, id);
+          },
+          [&](const hir::InterfaceInstanceAccessExpr&) { return evaluated(); },
           [&](const hir::ConcatExpr&) { return evaluated(); },
           [&](const hir::StreamingConcatExpr&) { return evaluated(); },
           [&](const hir::ReplicationExpr&) { return evaluated(); },
@@ -526,7 +539,10 @@ auto Operands(const ConstraintWriter& w, hir::ExprId id)
           [&](const hir::CovergroupOptionsExpr&) { return evaluated(); },
           [&](const hir::RandomizeExpr&) { return evaluated(); },
           [&](const hir::RandModeSetExpr&) { return evaluated(); },
-          [&](const hir::RandModeGetExpr&) { return evaluated(); },
+          // The call asks the variable's mode, never its value (LRM 18.8).
+          [&](const hir::RandModeGetExpr& e) {
+            return ReachReads(w, e.target.variable);
+          },
           [&](const hir::ConstraintModeSetExpr&) { return evaluated(); },
           [&](const hir::ConstraintModeGetExpr&) { return evaluated(); }},
       expr.data);

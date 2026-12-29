@@ -89,6 +89,7 @@
 #include "lyra/lowering/hir_to_mir/design_root_inputs.hpp"
 #include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/expression/dpi_call.hpp"
+#include "lyra/lowering/hir_to_mir/expression/view_names.hpp"
 #include "lyra/lowering/hir_to_mir/extern_binding.hpp"
 #include "lyra/lowering/hir_to_mir/gate_instance.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
@@ -1614,37 +1615,59 @@ struct JoinedPart {
   std::uint32_t width = 0;
 };
 
+// The parts of nets `operand` names, most significant first: one, or each a
+// modport joins under the name it is (LRM 25.5.4).
+auto NetPartsOf(
+    ExprLowerer lowerer, WalkFrame resolve_frame, const hir::Expr& operand)
+    -> diag::Result<std::vector<AccessPath>> {
+  const std::optional<ViewNameUse> view = ViewNameUseOf(lowerer, operand);
+  if (!view.has_value() || !IsViewJoin(lowerer.Owner(), *view)) {
+    auto named = lowerer.LowerAccessPath(operand, resolve_frame);
+    if (!named) return std::unexpected(std::move(named.error()));
+    return std::vector{*std::move(named)};
+  }
+  auto joined = LowerViewNameParts(lowerer, resolve_frame, *view);
+  if (!joined) return std::unexpected(std::move(joined.error()));
+  std::vector<AccessPath> parts;
+  parts.reserve(joined->size());
+  for (ViewPart& part : *joined) parts.push_back(std::move(part.place));
+  return parts;
+}
+
 // The parts one side of a join names, operand by operand, each counted and
 // with what reaching it computes evaluated in the frame's block, once.
 auto JoinedSideOf(
     const StructuralScopeLowerer& lowerer, WalkFrame resolve_frame,
     const hir::NetSide& side) -> diag::Result<std::vector<JoinedPart>> {
-  std::vector<JoinedPart> operands;
-  operands.reserve(side.size());
+  std::vector<JoinedPart> joined;
+  joined.reserve(side.size());
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   for (const hir::ExprId operand : side) {
-    auto named = lowerer.Expressions().LowerAccessPath(
-        lowerer.HirScope().code.exprs.Get(operand), resolve_frame);
+    auto named = NetPartsOf(
+        lowerer.Expressions(), resolve_frame,
+        lowerer.HirScope().code.exprs.Get(operand));
     if (!named) return std::unexpected(std::move(named.error()));
-    AccessPath part = Settled(unit, resolve_frame, *std::move(named));
-    // A net no net type resolves holds its value whole rather than as positions
-    // a resolution folds, so a connection or an alias reaching one is not yet
-    // carried out (LRM 6.6.7).
-    if (!unit.types.Get(resolve_frame.Builder().Get(OwnerPlace(part)).type)
-             .Defines(support::BuiltinFn::kNetJoin)) {
-      return diag::Fail(
-          resolve_frame.Builder().CurrentSpan(),
-          diag::DiagCode::kUnsupportedPortConnectionForm,
-          "a connection or an alias reaching a net whose data type no net "
-          "type resolves is not yet supported");
+    for (AccessPath& path : *named) {
+      AccessPath part = Settled(unit, resolve_frame, std::move(path));
+      // A net no net type resolves holds its value whole rather than as
+      // positions a resolution folds, so a connection or an alias reaching one
+      // is not yet carried out (LRM 6.6.7).
+      if (!unit.types.Get(resolve_frame.Builder().Get(OwnerPlace(part)).type)
+               .Defines(support::BuiltinFn::kNetJoin)) {
+        return diag::Fail(
+            resolve_frame.Builder().CurrentSpan(),
+            diag::DiagCode::kUnsupportedPortConnectionForm,
+            "a connection or an alias reaching a net whose data type no net "
+            "type resolves is not yet supported");
+      }
+      // Every position of the part takes part, as many as its type numbers
+      // (LRM 6.7.1).
+      const auto width = static_cast<std::uint32_t>(mir::PositionCountOf(
+          unit, PathValueType(unit, resolve_frame.Builder().Body(), part)));
+      joined.push_back(JoinedPart{.part = std::move(part), .width = width});
     }
-    // Every position of the part takes part, as many as its type numbers
-    // (LRM 6.7.1).
-    const auto width = static_cast<std::uint32_t>(mir::PositionCountOf(
-        unit, PathValueType(unit, resolve_frame.Builder().Body(), part)));
-    operands.push_back(JoinedPart{.part = std::move(part), .width = width});
   }
-  return operands;
+  return joined;
 }
 
 // One side of a coupling: the position within its net that lies `offset`
@@ -2189,12 +2212,6 @@ auto InstallPortConnection(
                       unit_lowerer.Unit().builtins.void_type))});
       return {};
     }
-    // A unit publishes every direction the language admits, and AST-to-HIR
-    // refuses this one, so a recorded connection never carries it.
-    case support::PortDirection::kConstRef:
-      throw InternalError(
-          "InstallPortConnection: a refused port direction reached the "
-          "connection switch");
   }
   const auto& cell = std::get<hir::PortCellEndpoint>(data.endpoint);
   const hir::ExprId peer = std::get<hir::ExprId>(data.peer);

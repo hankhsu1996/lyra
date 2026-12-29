@@ -1,5 +1,7 @@
 #pragma once
 
+#include <expected>
+
 #include <slang/ast/types/Type.h>
 #include <slang/numeric/ConstantValue.h>
 
@@ -39,6 +41,11 @@ auto SettledValueOf(const slang::ast::ValueSymbol& constant)
 auto MakeConstantValue(
     const slang::ConstantValue& cv, const slang::ast::Type& type,
     source::SpanId span) -> diag::Result<hir::ConstantValue>;
+
+// The refusal of a constant of `type`, read at `span`, whose value has no HIR
+// form.
+auto ConstantNotYetSupported(const slang::ast::Type& type, source::SpanId span)
+    -> std::unexpected<diag::Diagnostic>;
 
 // The same as an HIR constant of `type`, a `ConstantExpr` carrying its value.
 // Used wherever a slang-folded constant is spliced into the HIR -- type queries
