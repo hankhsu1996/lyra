@@ -11,14 +11,15 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/mir/callable_code.hpp"
+#include "lyra/mir/foreign_linkage.hpp"
 #include "lyra/support/linkage.hpp"
 
 namespace lyra::backend::cpp {
 
 // These specifiers -- `static`, `extern`, `inline`, a weak definition's
-// attribute, a language linkage -- are spelled here and nowhere else, each
-// derived from what the declaration states, as clang's `DeclPrinter` prints a
-// declaration's specifiers from the declaration alone.
+// attribute, the symbol C code spells -- are spelled here and nowhere else,
+// each derived from what the declaration states, as clang's `DeclPrinter`
+// prints a declaration's specifiers from the declaration alone.
 
 // Whether a variable may change after it is defined.
 enum class Constness : std::uint8_t {
@@ -96,22 +97,14 @@ struct DefinedAs {
       *receiver);
 }
 
-// Which language's rules a function's name and call follow: C++'s, or C's for
-// one C code calls by its own name (LRM 35.4).
-enum class LanguageLinkage : std::uint8_t { kCpp, kC };
-
-// What a namespace function's declaration is written with: its language
-// linkage, which every declaration of it states alike.
-inline void WriteFreeFunctionDeclarationSpecifiers(
-    TargetText& out, LanguageLinkage language) {
-  switch (language) {
-    case LanguageLinkage::kCpp:
-      return;
-    case LanguageLinkage::kC:
-      out += R"(extern "C" )";
-      return;
-  }
-  throw InternalError("backend::cpp: unknown language linkage");
+// The symbol a namespace function is linked by where C code spells it (LRM
+// 35.4), ` asm("total")` after the function's type; one C++ names itself has
+// nothing here. GCC takes the label only on a declaration that is not a
+// definition, and every use has to come after it.
+inline void WriteAsmLabel(
+    TargetText& out, const std::optional<mir::ForeignLinkage>& foreign) {
+  if (!foreign.has_value()) return;
+  Write(out, " asm(\"", std::string_view{foreign->foreign_name}, "\")");
 }
 
 // The attribute a function's definition opens with where every call of it stays
@@ -121,12 +114,10 @@ inline void WriteFreeFunctionDeclarationSpecifiers(
   return code.never_inline ? "[[gnu::noinline]] " : "";
 }
 
-// What its definition is written with: its language linkage, then whether it
-// is inlined, then how it is linked where its text is written.
+// What a namespace function's definition is written with: whether it is
+// inlined, then how it is linked where its text is written.
 inline void WriteFreeFunctionDefinitionSpecifiers(
-    TargetText& out, LanguageLinkage language, const mir::CallableCode& code,
-    DefinedAs defined) {
-  WriteFreeFunctionDeclarationSpecifiers(out, language);
+    TargetText& out, const mir::CallableCode& code, DefinedAs defined) {
   Write(out, InlineAttributeOf(code), SpecifiersOf(defined));
 }
 

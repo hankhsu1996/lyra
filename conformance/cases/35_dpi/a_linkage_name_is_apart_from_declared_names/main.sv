@@ -9,7 +9,10 @@
 // several names, each import with argument names and defaults of its own, and
 // all of them reach the one C function. An exported function is reached by the
 // name its export gives it, and the design calls the same function by the name
-// it declares (LRM 35.7).
+// it declares (LRM 35.7). A package may declare a variable or a function under
+// the name one of its own imports or exports is linked by, and a linkage name
+// may be a word another language reserves or the name of a function the C
+// library has, as malloc and free are in the examples of LRM 35.5.4.
 import "DPI-C" scale = function int unit_scale(int uv, int uf = 2);
 
 function automatic int shared_name(int x);
@@ -25,6 +28,50 @@ endmodule
 
 package Pkg;
   import "DPI-C" function int scale(int pv, int pf = 3);
+endpackage
+
+package Shares;
+  typedef struct {
+    int a;
+    int b;
+  } pair_t;
+
+  int import_and_variable = 5;
+  int export_and_variable = 6;
+  import "DPI-C" import_and_variable = function int first_import(int x);
+  import "DPI-C" import_and_function = function int second_import(int x);
+  export "DPI-C" export_and_variable = function first_export;
+  export "DPI-C" export_and_function = function second_export;
+  import "DPI-C" context function int call_the_package_exports(int x);
+  import "DPI-C" pair_sum = function int sum_here(input pair_t p);
+
+  function int import_and_function(int x);
+    return x + 2000;
+  endfunction
+
+  function int export_and_function(int x);
+    return x + 3000;
+  endfunction
+
+  function int first_export(int x);
+    return x + 60;
+  endfunction
+
+  function int second_export(int x);
+    return x + 70;
+  endfunction
+
+  function automatic int doubled(pair_t p);
+    return 2 * sum_here(p);
+  endfunction
+endpackage
+
+package AlsoSums;
+  import "DPI-C" pair_sum = function int sum_there(input Shares::pair_t p);
+
+  function automatic int tripled(Shares::pair_t p);
+    return 3 * sum_there(p);
+  endfunction
 endpackage
 
 interface Ifc;
@@ -47,6 +94,11 @@ module Top;
   import "DPI-C" \begin = function int \init[2] (int x);
   import "DPI-C" function int \module (int x);
   import "DPI-C" function int \plain_name (int x);
+  import "DPI-C" delete = function int reserved_import(int x);
+  import "DPI-C" context function int call_the_reserved_export(int x);
+  export "DPI-C" operator = function reserved_export;
+  import "DPI-C" function chandle malloc(int size);
+  import "DPI-C" function void free(chandle ptr);
 
   import "DPI-C" function int scale(int value, int factor = 8);
   import "DPI-C" scale = function int scale_more(int value, int factor = 9);
@@ -72,6 +124,10 @@ module Top;
     return calls;
   endfunction
 
+  function int reserved_export(int x);
+    return x + 80;
+  endfunction
+
   Other other ();
   Ifc ifc ();
   Sub sub ();
@@ -88,6 +144,8 @@ module Top;
 
   initial begin
     automatic Widget w = new;
+    automatic Shares::pair_t pair = '{3, 4};
+    automatic chandle memory;
     check("a function's name, foreign", foreign_shared(1), 2);
     check("a function's name, native", shared_name(1), 1001);
     check("a class's name", foreign_widget(1), 3);
@@ -120,6 +178,28 @@ module Top;
     check("the exports called from C", call_the_exports(1), 41 * 1000 + 51);
     check("an exported function's third call", tally(), 3);
     check("an exported function by its own name", plus_fifty(4), 54);
+
+    check("an import named as a variable", Shares::first_import(1), 501);
+    check("the variable of that name", Shares::import_and_variable, 5);
+    check("an import named as a function", Shares::second_import(1), 601);
+    check("the function of that name", Shares::import_and_function(1), 2001);
+    check("exports named as a variable and a function",
+          Shares::call_the_package_exports(1), 61 * 1000 + 71);
+    check("the variable an export is named as", Shares::export_and_variable, 6);
+    check("the function an export is named as",
+          Shares::export_and_function(1), 3001);
+    check("a structure given in one package", Shares::doubled(pair), 14);
+    check("the same function in another package", AlsoSums::tripled(pair), 21);
+    check("that function by the first package's name",
+          Shares::sum_here(pair), 7);
+    check("that function by the second package's name",
+          AlsoSums::sum_there(pair), 7);
+
+    check("a word another language reserves", reserved_import(1), 701);
+    check("an export by such a word", call_the_reserved_export(1), 81);
+    memory = malloc(16);
+    check("a function of the C library", int'(memory != null), 1);
+    free(memory);
     #1;
     check("a call inside a generate block", g[0].seen, 50);
     check("a call inside the next", g[1].seen, 55);
