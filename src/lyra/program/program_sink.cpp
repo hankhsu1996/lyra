@@ -1411,17 +1411,14 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_string_bitstream_width", &lyra_rt_string_bitstream_width);
   add("lyra_rt_from_bitstream", &lyra_rt_from_bitstream);
   add("lyra_rt_read_mem", &lyra_rt_read_mem);
-  add("lyra_rt_read_mem_within", &lyra_rt_read_mem_within);
   add("lyra_rt_read_enumerated_mem", &lyra_rt_read_enumerated_mem);
-  add("lyra_rt_read_enumerated_mem_within",
-      &lyra_rt_read_enumerated_mem_within);
   add("lyra_rt_write_mem", &lyra_rt_write_mem);
-  add("lyra_rt_write_mem_within", &lyra_rt_write_mem_within);
   add("lyra_rt_memory_words_read_grid", &lyra_rt_memory_words_read_grid);
   add("lyra_rt_memory_words_read_dense", &lyra_rt_memory_words_read_dense);
   add("lyra_rt_memory_words_read_keyed", &lyra_rt_memory_words_read_keyed);
   add("lyra_rt_memory_words_plan_grid", &lyra_rt_memory_words_plan_grid);
   add("lyra_rt_memory_words_plan_dense", &lyra_rt_memory_words_plan_dense);
+  add("lyra_rt_memory_words_plan_keyed", &lyra_rt_memory_words_plan_keyed);
   add("lyra_rt_memory_words_count", &lyra_rt_memory_words_count);
   add("lyra_rt_memory_words_ordinal", &lyra_rt_memory_words_ordinal);
   add("lyra_rt_memory_words_key", &lyra_rt_memory_words_key);

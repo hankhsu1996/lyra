@@ -6,7 +6,6 @@
 #include <expected>
 #include <limits>
 #include <optional>
-#include <span>
 #include <utility>
 #include <vector>
 
@@ -67,17 +66,11 @@ auto LowerFixedOperandCall(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     support::BuiltinFn builtin_fn, std::size_t operand_count,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
-  const std::vector<hir::ExprId> operands =
-      RequiredOperands(call, operand_count);
-  std::vector<mir::ExprId> lowered;
-  lowered.reserve(operands.size());
-  for (const hir::ExprId operand : operands) {
-    auto operand_or = BuildMachineIntOperand(lowerer, frame, operand);
-    if (!operand_or) return std::unexpected(std::move(operand_or.error()));
-    lowered.push_back(*operand_or);
-  }
+  auto operands = BuildMachineIntOperands(
+      lowerer, frame, RequiredOperands(call, operand_count));
+  if (!operands) return std::unexpected(std::move(operands.error()));
   return BuildFileIoCall(
-      lowerer, frame, builtin_fn, std::move(lowered), result_type);
+      lowerer, frame, builtin_fn, *std::move(operands), result_type);
 }
 
 // Opening with a mode yields a file descriptor and opening without one yields a
@@ -195,19 +188,9 @@ auto LowerFileGetsCall(
               body.LocalPlace(line, text_type), {}, unit.builtins.int_type))));
 }
 
-// A memory `$fread` loads (LRM 21.3.4.4): its own element, which is one word,
-// and where its type declares one, the range its indices run over. A
-// fixed-size array is addressed by its indices; a dynamic array and a queue
-// from 0 across the elements they hold, as a memory task addresses them (LRM
-// 21.4).
-struct FileReadMemory {
-  hir::TypeId element;
-  std::optional<hir::UnpackedRange> declared;
-};
-
 // $fread into a memory -- LRM 21.3.4.4: the words the file holds next, from
-// the start the source named or the lowest index, as many as it named or the
-// whole memory, which the memory's own code then loads as a memory task's.
+// the start the source named or the memory's own, as many as it named or the
+// memory has, which the memory's own code then loads as a memory task's.
 // The memory is read and then written: a word the file does not reach keeps
 // what it held, and the memory takes the whole of what the load made through
 // its own write. A slice is addressed by the indices it holds of the array it
@@ -215,14 +198,25 @@ struct FileReadMemory {
 template <ExprLowerer Lowerer>
 auto LowerFileReadMemory(
     Lowerer& lowerer, BlockBuilder& steps, const hir::CallExpr& call,
-    const hir::Expr& dest_hir, const FileReadMemory& memory,
-    mir::TypeId dest_type) -> diag::Result<mir::Expr> {
+    const hir::Expr& dest_hir, mir::TypeId dest_type)
+    -> diag::Result<mir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const WalkFrame& step_frame = steps.Frame();
   mir::Builder body = steps.Body();
   auto named = NameMemory(lowerer, step_frame, dest_hir);
   if (!named) return std::unexpected(std::move(named.error()));
+  auto memory = DescribeMemory(
+      unit_lowerer, body, dest_hir.type, named->slice, "$fread", dest_hir.span);
+  if (!memory) return std::unexpected(std::move(memory.error()));
+  // LRM 21.3.4.4.
+  if (memory->dimensions != 1 ||
+      !unit_lowerer.Hir().types.Get(memory->element).IsIntegral()) {
+    return diag::Fail(
+        dest_hir.span, diag::DiagCode::kUnsupportedSubroutineArgument,
+        "'$fread' into a memory of more than one dimension, or of words that "
+        "are not integral, is not yet supported");
+  }
   auto changed = ReadThenWrite(
       unit_lowerer, step_frame,
       MemoryWriteTarget(unit_lowerer, named->path, dest_hir));
@@ -231,13 +225,16 @@ auto LowerFileReadMemory(
   const std::vector<hir::ExprId> head = RequiredLeadingOperands(call, 2);
   auto fd = BuildMachineIntOperand(lowerer, step_frame, head[1]);
   if (!fd) return std::unexpected(std::move(fd.error()));
-  std::optional<mir::ExprId> start;
+  std::vector<hir::ExprId> start;
   if (const std::optional<hir::ExprId> given = OptionalOperand(call, 2)) {
-    auto start_or = BuildMachineIntOperand(lowerer, step_frame, *given);
-    if (!start_or) return std::unexpected(std::move(start_or.error()));
-    start = *start_or;
+    start.push_back(*given);
   }
-  std::optional<mir::ExprId> count;
+  auto addresses = BuildMachineIntOperands(lowerer, step_frame, start);
+  if (!addresses) return std::unexpected(std::move(addresses.error()));
+  // The most words a load takes, which one naming no count leaves to the memory
+  // and the file.
+  mir::ExprId count = mir::BuildMachineIntLiteral(
+      unit, body, std::numeric_limits<std::int64_t>::max());
   if (const std::optional<hir::ExprId> given = OptionalOperand(call, 3)) {
     auto count_or = BuildMachineIntOperand(lowerer, step_frame, *given);
     if (!count_or) return std::unexpected(std::move(count_or.error()));
@@ -246,34 +243,15 @@ auto LowerFileReadMemory(
   // The memory, the call's first operand, is read first, as the packed form
   // reads its destination before the descriptor.
   const mir::LocalId loaded = DeclareLocal(step_frame, changed->incoming);
-  // The start the source left out is the lowest index, and the count it left
-  // out is the whole memory -- which the read then clamps to what stands
-  // between the start and the end, so one request serves every form.
-  const MemoryIndices indices =
-      memory.declared.has_value()
-          ? MemoryIndicesOf(
-                unit, step_frame,
-                std::span<const hir::UnpackedRange>{&*memory.declared, 1},
-                named->slice)
-          : MemoryIndicesFromZero(unit, body);
-  const mir::ExprId whole =
-      memory.declared.has_value()
-          ? mir::BuildMachineCount(unit, body, memory.declared->ElementCount())
-          : BuildToInt64Call(
-                unit, body,
-                body.Add(BuildBuiltinMethodCall(
-                    unit, body, support::BuiltinFn::kSize,
-                    body.LocalPlace(loaded, dest_type), {},
-                    unit.builtins.int_type)));
-  const mir::TypeId word_type = unit_lowerer.TranslateType(memory.element);
+  const mir::TypeId word_type = unit_lowerer.TranslateType(memory->element);
   const mir::TypeId words_type =
       mir::LibraryTypeOf(unit.types, support::LibraryDecl::kMemoryWords);
   const mir::LocalId words = DeclareLocal(
       step_frame,
       body.Add(BuildFileIoCall(
           lowerer, step_frame, support::BuiltinFn::kFileReadWords,
-          {*fd, indices.ranges, start.value_or(indices.lowest),
-           count.value_or(whole),
+          {*fd, memory->ranges,
+           mir::BuildMachineIntArray(unit, body, *std::move(addresses)), count,
            mir::BuildMachineIntLiteral(
                unit, body,
                static_cast<std::int64_t>(
@@ -297,25 +275,6 @@ auto LowerFileReadMemory(
       mir::MakeBuiltinCall(
           unit, body.Body(), support::BuiltinFn::kIntegralFromInt, std::nullopt,
           {bytes}, unit.builtins.integer)));
-}
-
-// The memory a `$fread` destination of `type` is, which implements a memory's
-// side of the task; nothing where it is an associative array, whose keyed load
-// is not yet carried out from a file's bytes.
-auto FileReadMemoryOf(const hir::Type& type) -> std::optional<FileReadMemory> {
-  if (const auto* fixed = type.As<hir::UnpackedArrayType>()) {
-    return FileReadMemory{
-        .element = fixed->element_type, .declared = fixed->dim};
-  }
-  if (const auto* dynamic = type.As<hir::DynamicArrayType>()) {
-    return FileReadMemory{
-        .element = dynamic->element_type, .declared = std::nullopt};
-  }
-  if (const auto* queue = type.As<hir::QueueType>()) {
-    return FileReadMemory{
-        .element = queue->element_type, .declared = std::nullopt};
-  }
-  return std::nullopt;
 }
 
 // $fread -- LRM 21.3.4.4. Which destination the source named says which of the
@@ -343,22 +302,7 @@ auto LowerFileReadCall(
   mir::Builder body = steps.Body();
 
   if (is_memory) {
-    const std::optional<FileReadMemory> memory =
-        FileReadMemoryOf(unit_lowerer.Hir().types.Get(dest_hir.type));
-    if (!memory.has_value()) {
-      return diag::Fail(
-          diag::DiagCode::kUnsupportedSubroutineArgument,
-          "'$fread' into an associative array is not yet supported");
-    }
-    // LRM 21.3.4.4.
-    if (!unit_lowerer.Hir().types.Get(memory->element).IsIntegral()) {
-      return diag::Fail(
-          diag::DiagCode::kUnsupportedSubroutineArgument,
-          "'$fread' into a memory whose words are not integral is not yet "
-          "supported");
-    }
-    return LowerFileReadMemory(
-        lowerer, steps, call, dest_hir, *memory, dest_type);
+    return LowerFileReadMemory(lowerer, steps, call, dest_hir, dest_type);
   }
 
   auto dest_or = LowerLvalue(lowerer, dest_hir, step_frame);

@@ -136,18 +136,18 @@ auto lyra_rt_describe_file_error(std::int64_t code, void* out) -> void*;
 // A binary read completes with how many bytes it read and the destination
 // those bytes filled (LRM 21.3.4.4). It is handed the destination as well,
 // because its shape decides how much is read and what the file does not reach
-// keeps what it held; reading into an integral variable and reading into a
-// memory are two requests, and a memory's range and window reach the second as
-// operands of their own. A memory is a fixed-size unpacked array, which crosses
-// as its elements with its type beside them.
+// keeps what it held. Reading into a memory is a request of its own, handed the
+// memory's declared ranges, the start the call names where it names one, and
+// the most words it takes. It answers the words, which the memory's own code
+// then loads.
 auto lyra_rt_file_read(
     void* files, const void* dest, std::int64_t dest_width, bool dest_is_signed,
     bool dest_is_four_state, std::int64_t fd, const void* answer_type,
     void* out) -> void*;
 auto lyra_rt_file_read_words(
     void* files, std::int64_t fd, void* ranges, std::uint64_t ranges_count,
-    std::int64_t start, std::int64_t count, std::int64_t word_width, void* out)
-    -> void*;
+    void* addresses, std::uint64_t addresses_count, std::int64_t count,
+    std::int64_t word_width, void* out) -> void*;
 auto lyra_rt_file_seek(
     void* files, std::int64_t fd, std::int64_t offset, std::int64_t operation,
     void* out) -> void*;
@@ -2469,40 +2469,34 @@ auto lyra_rt_wildcard_index_has_unknown(const void* index) noexcept -> bool;
 // from the file name, the declared ranges of a memory of fixed size -- a
 // sequence of machine integers, each dimension's left bound, its right and its
 // increment (LRM 20.7), the addressed dimension first, and none for any other
-// memory -- the radix, and the addresses the run starts from and, for a window,
-// ends at. A load into a memory of an enumerated type is handed the
-// enumeration's members ahead of the file name, since only a member's value is
-// a word of it (LRM 21.4.2). The memory's own code then reads the file through
-// them, by the addressing of its kind, and takes each word, or hands each word
-// of a dump over and has it written.
+// memory -- the addresses the call names, none, a start, or a start and a
+// finish, and the radix. A load into a memory of an enumerated type is handed
+// the enumeration's members ahead of the file name, since only a member's value
+// is a word of it (LRM 21.4.2). The memory's own code then reads the file
+// through them, by the addresses of its kind, and takes each word, or hands
+// each word of a dump over and has it written.
 auto lyra_rt_read_mem(
     void* runtime, const void* name, void* dims, std::uint64_t dims_count,
-    std::int64_t base, std::int64_t start, void* out) -> void*;
-auto lyra_rt_read_mem_within(
-    void* runtime, const void* name, void* dims, std::uint64_t dims_count,
-    std::int64_t base, std::int64_t start, std::int64_t finish, void* out)
-    -> void*;
+    void* addresses, std::uint64_t addresses_count, std::int64_t base,
+    void* out) -> void*;
 auto lyra_rt_read_enumerated_mem(
     void* runtime, const void* enumeration, const void* name, void* dims,
-    std::uint64_t dims_count, std::int64_t base, std::int64_t start, void* out)
-    -> void*;
-auto lyra_rt_read_enumerated_mem_within(
-    void* runtime, const void* enumeration, const void* name, void* dims,
-    std::uint64_t dims_count, std::int64_t base, std::int64_t start,
-    std::int64_t finish, void* out) -> void*;
+    std::uint64_t dims_count, void* addresses, std::uint64_t addresses_count,
+    std::int64_t base, void* out) -> void*;
 auto lyra_rt_write_mem(
     void* runtime, const void* name, void* dims, std::uint64_t dims_count,
-    std::int64_t base, std::int64_t start, void* out) -> void*;
-auto lyra_rt_write_mem_within(
-    void* runtime, const void* name, void* dims, std::uint64_t dims_count,
-    std::int64_t base, std::int64_t start, std::int64_t finish, void* out)
-    -> void*;
+    void* addresses, std::uint64_t addresses_count, std::int64_t base,
+    void* out) -> void*;
 void lyra_rt_memory_words_read_grid(void* words, const void* location);
 void lyra_rt_memory_words_read_dense(
     void* words, std::int64_t count, const void* location);
-void lyra_rt_memory_words_read_keyed(void* words, const void* location);
+void lyra_rt_memory_words_read_keyed(
+    void* words, std::int64_t lowest, std::int64_t highest,
+    const void* location);
 void lyra_rt_memory_words_plan_grid(void* words);
 void lyra_rt_memory_words_plan_dense(void* words, std::int64_t count);
+void lyra_rt_memory_words_plan_keyed(
+    void* words, std::int64_t lowest, std::int64_t highest);
 auto lyra_rt_memory_words_count(const void* words) noexcept -> std::int64_t;
 auto lyra_rt_memory_words_ordinal(
     const void* words, std::int64_t k, std::int64_t dimension) noexcept

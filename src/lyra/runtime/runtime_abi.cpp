@@ -385,12 +385,13 @@ auto WordsAt(const void* words) -> const MemoryWords& {
 }
 auto MemoryRequest(
     void* runtime, WordValues values, const void* name, void* dims,
-    std::uint64_t dims_count, std::int64_t base, std::int64_t start,
-    std::optional<std::int64_t> finish, void* out) -> void* {
+    std::uint64_t dims_count, void* addresses, std::uint64_t addresses_count,
+    std::int64_t base, void* out) -> void* {
   return std::construct_at(
       static_cast<MemoryWords*>(out), *static_cast<RuntimeEffects*>(runtime),
       std::move(values), *static_cast<const value::String*>(name),
-      SpanAt<const std::int64_t>(dims, dims_count), base, start, finish);
+      SpanAt<const std::int64_t>(dims, dims_count),
+      SpanAt<const std::int64_t>(addresses, addresses_count), base);
 }
 
 // The type of a fixed-size unpacked array an entry is told beside the array's
@@ -1916,12 +1917,13 @@ auto lyra_rt_file_read(
 
 auto lyra_rt_file_read_words(
     void* files, std::int64_t fd, void* ranges, std::uint64_t ranges_count,
-    std::int64_t start, std::int64_t count, std::int64_t word_width, void* out)
-    -> void* {
+    void* addresses, std::uint64_t addresses_count, std::int64_t count,
+    std::int64_t word_width, void* out) -> void* {
   return std::construct_at(
       static_cast<lyra::runtime::MemoryWords*>(out),
       static_cast<FileTable*>(files)->ReadWords(
-          fd, SpanAt<const std::int64_t>(ranges, ranges_count), start, count,
+          fd, SpanAt<const std::int64_t>(ranges, ranges_count),
+          SpanAt<const std::int64_t>(addresses, addresses_count), count,
           word_width));
 }
 
@@ -6935,49 +6937,27 @@ auto lyra_rt_wildcard_index_has_unknown(const void* index) noexcept -> bool {
 
 auto lyra_rt_read_mem(
     void* runtime, const void* name, void* dims, std::uint64_t dims_count,
-    std::int64_t base, std::int64_t start, void* out) -> void* {
+    void* addresses, std::uint64_t addresses_count, std::int64_t base,
+    void* out) -> void* {
   return lyra::runtime::MemoryRequest(
-      runtime, lyra::runtime::AnyNumber{}, name, dims, dims_count, base, start,
-      std::nullopt, out);
-}
-auto lyra_rt_read_mem_within(
-    void* runtime, const void* name, void* dims, std::uint64_t dims_count,
-    std::int64_t base, std::int64_t start, std::int64_t finish, void* out)
-    -> void* {
-  return lyra::runtime::MemoryRequest(
-      runtime, lyra::runtime::AnyNumber{}, name, dims, dims_count, base, start,
-      finish, out);
+      runtime, lyra::runtime::AnyNumber{}, name, dims, dims_count, addresses,
+      addresses_count, base, out);
 }
 auto lyra_rt_read_enumerated_mem(
     void* runtime, const void* enumeration, const void* name, void* dims,
-    std::uint64_t dims_count, std::int64_t base, std::int64_t start, void* out)
-    -> void* {
+    std::uint64_t dims_count, void* addresses, std::uint64_t addresses_count,
+    std::int64_t base, void* out) -> void* {
   return lyra::runtime::MemoryRequest(
       runtime, lyra::runtime::MemberValues{Read<Enumeration>(enumeration)},
-      name, dims, dims_count, base, start, std::nullopt, out);
-}
-auto lyra_rt_read_enumerated_mem_within(
-    void* runtime, const void* enumeration, const void* name, void* dims,
-    std::uint64_t dims_count, std::int64_t base, std::int64_t start,
-    std::int64_t finish, void* out) -> void* {
-  return lyra::runtime::MemoryRequest(
-      runtime, lyra::runtime::MemberValues{Read<Enumeration>(enumeration)},
-      name, dims, dims_count, base, start, finish, out);
+      name, dims, dims_count, addresses, addresses_count, base, out);
 }
 auto lyra_rt_write_mem(
     void* runtime, const void* name, void* dims, std::uint64_t dims_count,
-    std::int64_t base, std::int64_t start, void* out) -> void* {
+    void* addresses, std::uint64_t addresses_count, std::int64_t base,
+    void* out) -> void* {
   return lyra::runtime::MemoryRequest(
-      runtime, lyra::runtime::AnyNumber{}, name, dims, dims_count, base, start,
-      std::nullopt, out);
-}
-auto lyra_rt_write_mem_within(
-    void* runtime, const void* name, void* dims, std::uint64_t dims_count,
-    std::int64_t base, std::int64_t start, std::int64_t finish, void* out)
-    -> void* {
-  return lyra::runtime::MemoryRequest(
-      runtime, lyra::runtime::AnyNumber{}, name, dims, dims_count, base, start,
-      finish, out);
+      runtime, lyra::runtime::AnyNumber{}, name, dims, dims_count, addresses,
+      addresses_count, base, out);
 }
 
 void lyra_rt_memory_words_read_grid(void* words, const void* location) {
@@ -6987,14 +6967,21 @@ void lyra_rt_memory_words_read_dense(
     void* words, std::int64_t count, const void* location) {
   lyra::runtime::WordsAt(words).ReadDense(count, SourceLocationAt(location));
 }
-void lyra_rt_memory_words_read_keyed(void* words, const void* location) {
-  lyra::runtime::WordsAt(words).ReadKeyed(SourceLocationAt(location));
+void lyra_rt_memory_words_read_keyed(
+    void* words, std::int64_t lowest, std::int64_t highest,
+    const void* location) {
+  lyra::runtime::WordsAt(words).ReadKeyed(
+      lowest, highest, SourceLocationAt(location));
 }
 void lyra_rt_memory_words_plan_grid(void* words) {
   lyra::runtime::WordsAt(words).PlanGrid();
 }
 void lyra_rt_memory_words_plan_dense(void* words, std::int64_t count) {
   lyra::runtime::WordsAt(words).PlanDense(count);
+}
+void lyra_rt_memory_words_plan_keyed(
+    void* words, std::int64_t lowest, std::int64_t highest) {
+  lyra::runtime::WordsAt(words).PlanKeyed(lowest, highest);
 }
 auto lyra_rt_memory_words_count(const void* words) noexcept -> std::int64_t {
   return lyra::runtime::WordsAt(words).Count();

@@ -2418,6 +2418,23 @@ That is what the standard means by the word wherever it says which bits go, the 
 fills the most significant location the word has, and a word written out in whole bytes reads back
 as it was. A packed variable read with `$fread` is taken the same way.
 
+#### Where a load naming no address begins in an associative array
+
+```systemverilog
+bit [7:0] words[int] = '{-7: 8'hee, 50: 8'hff};
+initial $readmemh("two.hex", words);   // from -7, from 0, or from the lowest int?
+```
+
+21.4: "the default start address shall be the lowest address in the memory", which `$fread` says of
+a start it is not given too (21.3.4.4). An associative array declares no range, and holds only the
+entries it was given, so neither clause says which address is its lowest.
+
+Lyra begins at index 0, whatever the array holds and whether its index type has negative indices.
+That is where every other memory with no declared range begins, and 20.7 has `$left` of an
+associative dimension return 0. Begun at the lowest entry, the same file would load at different
+indices as the array's entries change, and an empty array would have no start at all. Begun at the
+index type's lowest number, a file loaded into an array indexed by `int` would start at -2147483648.
+
 #### Which operation `$ferror` reports on
 
 ```systemverilog

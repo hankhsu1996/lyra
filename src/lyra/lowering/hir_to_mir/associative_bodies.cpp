@@ -938,6 +938,25 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
         });
   }
 
+  // The lowest and the highest number of the index type, in its own order (LRM
+  // 7.8.4), which are the ends of the addresses a memory task has in an array
+  // of this type (LRM 21.4.1). An address is 64 bits, so each is the 64 bits of
+  // its number, and the index type of an array a task takes has no more.
+  auto AddressEnds(mir::Builder block) -> std::vector<mir::ExprId> {
+    const mir::IntegralType index = Unit().types.Get(index_).Integral();
+    constexpr std::uint64_t kAddressBits = 64;
+    const std::uint64_t beyond = kAddressBits - index.bit_width;
+    const bool is_signed = index.signedness == mir::Signedness::kSigned;
+    const auto end = [&](std::uint64_t bits) {
+      return mir::BuildMachineIntLiteral(
+          Unit(), block, static_cast<std::int64_t>(bits));
+    };
+    const std::uint64_t lowest_signed = ~std::uint64_t{0}
+                                        << (kAddressBits - 1 - beyond);
+    return is_signed ? std::vector{end(lowest_signed), end(~lowest_signed)}
+                     : std::vector{end(0), end(~std::uint64_t{0} >> beyond)};
+  }
+
   // LRM 21.4.1: an associative memory loaded from the words a memory task
   // read, each landing on the entry its address names, built at the index type
   // so it is the entry an ordinary access of that key reaches, and made where
@@ -947,7 +966,9 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
         Declaration(support::BuiltinFn::kLoadWords),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          TellWords(block, p[1], support::BuiltinFn::kMemoryWordsReadKeyed, {});
+          TellWords(
+              block, p[1], support::BuiltinFn::kMemoryWordsReadKeyed,
+              AddressEnds(block));
           const mir::TypeId machine = Unit().builtins.machine_int64;
           const mir::TypeId found_type =
               mir::FoundElementType(Unit(), ElementType());
@@ -1005,6 +1026,9 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
             const std::vector<mir::LocalId>& p) {
           const mir::TypeId address = Address(support::Mutability::kMutable);
           const auto array = [&](mir::Builder at) { return Read(at, p[0]); };
+          TellWords(
+              block, p[1], support::BuiltinFn::kMemoryWordsPlanKeyed,
+              AddressEnds(block));
           ForEachEntry(
               code, block, array, [&](mir::Builder body, mir::LocalId entry) {
                 TellWords(

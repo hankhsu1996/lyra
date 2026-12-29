@@ -1,6 +1,5 @@
 #include "lyra/lowering/hir_to_mir/expression/system/mem_file.hpp"
 
-#include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>
@@ -36,93 +35,100 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
-#include "lyra/support/range_direction.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
-// The leaf element type, the addressing operands a memory shape hands to the
-// runtime call, and the address a run starts from where the source names none.
-// Each shape states its addressing differently -- a fixed array of any depth
-// by every dimension's range, and an associative array, a dynamic array or a
-// queue by no dimensions (its keys are of its declared index type, and its
-// `[0, size-1]` range comes from the container).
-struct MemAddressing {
-  hir::TypeId element;
-  std::vector<mir::ExprId> operands;
-  mir::ExprId lowest_address;
-};
+// The ranges of a fixed-size memory's dimensions `dims`, highest first.
+auto RangesOf(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    std::span<const hir::UnpackedRange> dims,
+    const std::optional<SliceIndices>& slice) -> mir::ExprId {
+  const auto range = [&](const hir::UnpackedRange& dim) {
+    return mir::DimensionRange{
+        .left = mir::BuildMachineIntLiteral(unit, block, dim.left),
+        .right = mir::BuildMachineIntLiteral(unit, block, dim.right),
+        .direction = dim.Direction()};
+  };
+  const hir::UnpackedRange& highest = dims.front();
+  // A slice runs the way the array it is taken from does, which its zero-based
+  // type keeps (LRM 7.4.5); a slice of one element reads the same either way.
+  std::vector<mir::DimensionRange> ranges{
+      slice.has_value() ? mir::DimensionRange{
+                              .left = slice->left,
+                              .right = slice->right,
+                              .direction = highest.Direction()}
+                        : range(highest)};
+  for (const hir::UnpackedRange& below : dims.subspan(1)) {
+    ranges.push_back(range(below));
+  }
+  return mir::BuildDimensionRanges(unit, block, ranges);
+}
+
+}  // namespace
 
 auto DescribeMemory(
-    ProcessLowerer& process, WalkFrame wrapper_frame, hir::TypeId mem_type,
+    UnitLowerer& unit_lowerer, mir::Builder block, hir::TypeId type,
     const std::optional<SliceIndices>& slice, std::string_view task,
-    source::SpanId span) -> diag::Result<MemAddressing> {
-  UnitLowerer& unit_lowerer = process.Owner();
-  mir::CompilationUnit& unit = unit_lowerer.Unit();
-  mir::Builder wrapper = wrapper_frame.Builder();
-  const auto not_a_memory = [&]() -> diag::Result<MemAddressing> {
+    source::SpanId span) -> diag::Result<MemoryDescription> {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const auto not_a_memory = [&]() -> diag::Result<MemoryDescription> {
     throw InternalError(
         std::format(
             "{} reached lowering with a target that is no memory", task));
   };
-  const auto from_zero_with_no_dimensions = [&](hir::TypeId element) {
-    const MemoryIndices from_zero = MemoryIndicesFromZero(unit, wrapper);
-    return MemAddressing{
+  const auto of_no_declared_range = [&](hir::TypeId element) {
+    return MemoryDescription{
         .element = element,
-        .operands = {from_zero.ranges},
-        .lowest_address = from_zero.lowest};
+        .dimensions = 1,
+        .ranges = mir::BuildDimensionRanges(unit, block, {})};
   };
-  return unit_lowerer.Hir().types.Get(mem_type).Visit(
+  return unit_lowerer.Hir().types.Get(type).Visit(
       Overloaded{
-          [&](const hir::UnpackedArrayType&) -> diag::Result<MemAddressing> {
+          [&](const hir::UnpackedArrayType&)
+              -> diag::Result<MemoryDescription> {
             // Every dimension's indices ride in one operand, highest dimension
             // first, so the runtime traverses row-major by ascending address
             // (LRM 21.4.3) and a one-dimensional memory is the one-dimension
             // case of the same traversal.
             const hir::UnpackedShape shape =
-                hir::UnpackedShapeOf(unit_lowerer.Hir().types, mem_type);
-            const MemoryIndices indices =
-                MemoryIndicesOf(unit, wrapper_frame, shape.dims, slice);
-            return MemAddressing{
+                hir::UnpackedShapeOf(unit_lowerer.Hir().types, type);
+            return MemoryDescription{
                 .element = shape.element_type,
-                .operands = {indices.ranges},
-                .lowest_address = indices.lowest};
+                .dimensions = shape.dims.size(),
+                .ranges = RangesOf(unit, block, shape.dims, slice)};
           },
-          // A dynamic array and a queue are laid out by their types as a
-          // fixed-size array is, and are handed to the same entry with no
-          // dimensions, which says each is addressed from 0 across the
-          // elements it holds.
-          [&](const hir::DynamicArrayType& d) -> diag::Result<MemAddressing> {
-            return from_zero_with_no_dimensions(d.element_type);
+          [&](const hir::DynamicArrayType& d)
+              -> diag::Result<MemoryDescription> {
+            return of_no_declared_range(d.element_type);
           },
-          [&](const hir::QueueType& q) -> diag::Result<MemAddressing> {
-            return from_zero_with_no_dimensions(q.element_type);
+          [&](const hir::QueueType& q) -> diag::Result<MemoryDescription> {
+            return of_no_declared_range(q.element_type);
           },
           [&](const hir::AssociativeArrayType& a)
-              -> diag::Result<MemAddressing> {
-            // LRM 21.4.1: an associative memory is addressed by key, and a load
-            // builds its keys at the type the memory declares for them. A
-            // wildcard index (LRM 7.8.1) declares none.
-            const mir::Type& key = unit_lowerer.Unit().types.Get(
-                unit_lowerer.TranslateType(a.key_type));
-            if (key.IsDeclaredBy(support::LibraryDecl::kWildcardIndex)) {
+              -> diag::Result<MemoryDescription> {
+            // LRM 21.4.1: an associative memory is addressed by its index, of
+            // the integral type it declares. A wildcard index (LRM 7.8.1)
+            // declares none.
+            const mir::Type& key =
+                unit.types.Get(unit_lowerer.TranslateType(a.key_type));
+            if (!key.IsIntegral()) {
               return diag::Fail(
                   span, diag::DiagCode::kUnsupportedSubroutineArgument,
-                  "'{}' with an associative memory of wildcard index is not "
-                  "yet supported",
+                  "'{}' with an associative array that declares no integral "
+                  "index type is not yet supported",
                   task);
             }
-            if (!key.IsIntegral()) {
-              throw InternalError(
-                  std::format(
-                      "{} reached lowering with an associative memory whose "
-                      "index type is not integral",
-                      task));
+            // An address of a memory task is a machine integer.
+            if (key.Integral().bit_width > 64) {
+              return diag::Fail(
+                  span, diag::DiagCode::kUnsupportedSubroutineArgument,
+                  "'{}' with an associative array whose index type is wider "
+                  "than 64 bits is not yet supported",
+                  task);
             }
-            // It is laid out by its type as every other memory is, and handed
-            // to the same entry with no dimensions; its addresses are its keys.
-            return from_zero_with_no_dimensions(a.element_type);
+            return of_no_declared_range(a.element_type);
           },
           // LRM 21.4 / 21.5 name a memory as an array of integral elements, and
           // the front end refuses a task given any other form.
@@ -152,25 +158,6 @@ auto DescribeMemory(
           [&](const hir::VoidType&) { return not_a_memory(); },
       });
 }
-
-// Which dump a call means: whether it named a window (LRM 21.5).
-auto DumpTask(bool windowed) -> support::BuiltinFn {
-  return windowed ? support::BuiltinFn::kWriteMemWithin
-                  : support::BuiltinFn::kWriteMem;
-}
-
-// Which load a call means: whether it named a window, and whether its words are
-// an enumeration's members (LRM 21.4, 21.4.2).
-auto LoadTask(bool windowed, bool enumerated) -> support::BuiltinFn {
-  if (enumerated) {
-    return windowed ? support::BuiltinFn::kReadEnumeratedMemWithin
-                    : support::BuiltinFn::kReadEnumeratedMem;
-  }
-  return windowed ? support::BuiltinFn::kReadMemWithin
-                  : support::BuiltinFn::kReadMem;
-}
-
-}  // namespace
 
 template <ExprLowerer Lowerer>
 auto NameMemory(
@@ -204,47 +191,6 @@ auto MemoryWriteTarget(
       .span = memory.span};
 }
 
-auto MemoryIndicesFromZero(mir::CompilationUnit& unit, mir::Builder block)
-    -> MemoryIndices {
-  return MemoryIndices{
-      .ranges = mir::BuildDimensionRanges(unit, block, {}),
-      .lowest = mir::BuildMachineIntLiteral(unit, block, 0)};
-}
-
-auto MemoryIndicesOf(
-    mir::CompilationUnit& unit, const WalkFrame& frame,
-    std::span<const hir::UnpackedRange> dims,
-    const std::optional<SliceIndices>& slice) -> MemoryIndices {
-  mir::Builder block = frame.Builder();
-  const auto number = [&](std::int64_t index) {
-    return mir::BuildMachineIntLiteral(unit, block, index);
-  };
-  const hir::UnpackedRange& highest = dims.front();
-  const SliceIndices top = [&] {
-    if (!slice.has_value()) {
-      return SliceIndices{
-          .left = number(highest.left), .right = number(highest.right)};
-    }
-    return SliceIndices{
-        .left = EvaluatedOnce(frame, slice->left),
-        .right = EvaluatedOnce(frame, slice->right)};
-  }();
-  // A slice runs the way the array it is taken from does, which its zero-based
-  // type keeps (LRM 7.4.5); a slice of one element reads the same either way.
-  std::vector<mir::DimensionRange> ranges{
-      {.left = top.left, .right = top.right, .direction = highest.Direction()}};
-  for (const hir::UnpackedRange& below : dims.subspan(1)) {
-    ranges.push_back(
-        {.left = number(below.left),
-         .right = number(below.right),
-         .direction = below.Direction()});
-  }
-  return MemoryIndices{
-      .ranges = mir::BuildDimensionRanges(unit, block, ranges),
-      .lowest =
-          support::IsDescending(highest.Direction()) ? top.right : top.left};
-}
-
 auto LowerMemFileSystemSubroutineCallStmt(
     ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
     const support::MemFileSystemSubroutineInfo& info)
@@ -273,14 +219,14 @@ auto LowerMemFileSystemSubroutineCallStmt(
 
   auto memory = NameMemory(process, step_frame, mem_hir);
   if (!memory) return std::unexpected(std::move(memory.error()));
-  auto addressing = DescribeMemory(
-      process, step_frame, mem_hir.type, memory->slice, task, mem_hir.span);
-  if (!addressing) return std::unexpected(std::move(addressing.error()));
+  auto described = DescribeMemory(
+      unit_lowerer, body, mem_hir.type, memory->slice, task, mem_hir.span);
+  if (!described) return std::unexpected(std::move(described.error()));
 
   // A word is a single packed vector (LRM 21.4.1 / 21.5.1): a bit vector, or a
   // packed struct / union / enum. The front end also accepts a memory of
   // several dimensions with one of variable size, whose words are then arrays.
-  const mir::TypeId elem_mir = unit_lowerer.TranslateType(addressing->element);
+  const mir::TypeId elem_mir = unit_lowerer.TranslateType(described->element);
   if (!unit.types.Get(elem_mir).IsIntegral()) {
     return diag::Fail(
         mem_hir.span, diag::DiagCode::kUnsupportedSubroutineArgument,
@@ -294,52 +240,46 @@ auto LowerMemFileSystemSubroutineCallStmt(
   const bool enumerated =
       !is_store && unit.types.Get(elem_mir).Is<mir::EnumType>();
 
-  std::vector<mir::ExprId> operands;
-  if (enumerated) {
-    operands.push_back(mir::BuildEnumMemberTable(unit, body, elem_mir));
-  }
-  operands.push_back(*name_or);
-  for (const mir::ExprId operand : addressing->operands) {
-    operands.push_back(operand);
-  }
-  operands.push_back(mir::BuildMachineIntLiteral(unit, body, info.base));
-
-  // The addresses start where the source said, or at the memory's lowest
-  // address where it said nothing -- which is the same addresses the clause's
-  // no-address form describes, so the two need no separate entry. A finish
-  // makes it the other request.
   const std::optional<hir::ExprId> start = OptionalOperand(call, 2);
   const std::optional<hir::ExprId> finish = OptionalOperand(call, 3);
+  std::vector<hir::ExprId> named;
   if (start.has_value()) {
-    auto start_or = BuildMachineIntOperand(process, step_frame, *start);
-    if (!start_or) return std::unexpected(std::move(start_or.error()));
-    operands.push_back(*start_or);
-  } else {
-    if (finish.has_value()) {
+    named.push_back(*start);
+  }
+  if (finish.has_value()) {
+    if (!start.has_value()) {
       throw InternalError(
           std::format(
               "{} reached lowering with a finish address and no start, which "
               "the front end refuses",
               task));
     }
-    operands.push_back(addressing->lowest_address);
+    named.push_back(*finish);
   }
-  if (finish.has_value()) {
-    auto finish_or = BuildMachineIntOperand(process, step_frame, *finish);
-    if (!finish_or) return std::unexpected(std::move(finish_or.error()));
-    operands.push_back(*finish_or);
+  auto addresses = BuildMachineIntOperands(process, step_frame, named);
+  if (!addresses) return std::unexpected(std::move(addresses.error()));
+
+  std::vector<mir::ExprId> operands;
+  if (enumerated) {
+    operands.push_back(mir::BuildEnumMemberTable(unit, body, elem_mir));
   }
+  operands.push_back(*name_or);
+  operands.push_back(described->ranges);
+  operands.push_back(
+      mir::BuildMachineIntArray(unit, body, *std::move(addresses)));
+  operands.push_back(mir::BuildMachineIntLiteral(unit, body, info.base));
 
   // The words the task moves, which the memory's own code then reads or
   // writes.
-  const bool windowed = finish.has_value();
+  const support::BuiltinFn load = enumerated
+                                      ? support::BuiltinFn::kReadEnumeratedMem
+                                      : support::BuiltinFn::kReadMem;
   const mir::TypeId words_type =
       mir::LibraryTypeOf(unit.types, support::LibraryDecl::kMemoryWords);
   const mir::LocalId words = DeclareLocal(
       step_frame,
       body.Add(BuildBuiltinMethodCall(
-          unit, body,
-          is_store ? DumpTask(windowed) : LoadTask(windowed, enumerated),
+          unit, body, is_store ? support::BuiltinFn::kWriteMem : load,
           std::nullopt, std::move(operands), words_type)));
   const mir::TypeId mem_type = unit_lowerer.TranslateType(mem_hir.type);
   // The memory type's own code, entered on the memory, which a load writes

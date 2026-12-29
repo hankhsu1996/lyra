@@ -131,9 +131,12 @@ TEST(FileTableTest, AReadTheSystemRefusesIsNoEndOfFile) {
 // How many bytes a load read, and the code of the error it met.
 using LoadResult = std::pair<std::int32_t, std::int64_t>;
 
-// What loading at most `count` words of 8 bits, from address `start` of a
-// memory of `size` words addressed from 0, answers.
-auto Load(std::int64_t size, std::int64_t start, std::int64_t count)
+// The lowest address of a memory loaded, which others lie below.
+constexpr std::uint64_t kLowest = 10;
+
+// What loading at most `count` words of 8 bits into a memory of `size` words,
+// from the address `start` above its lowest, answers.
+auto Load(std::uint64_t size, std::int64_t start, std::int64_t count)
     -> LoadResult {
   FileTable files;
   const std::string path = ::testing::TempDir() + "loaded.bin";
@@ -141,10 +144,11 @@ auto Load(std::int64_t size, std::int64_t start, std::int64_t count)
   files.Write(writer, ByteString{"abc"});
   files.Close(writer);
   const std::int64_t reader = Opened(files, path, "r");
+  const std::uint64_t first = kLowest + static_cast<std::uint64_t>(start);
   const std::int32_t read = files.ReadMemoryWords(
-      reader, 8, 0, size - 1, start, count,
-      [&](std::int64_t address, std::span<const char>) {
-        EXPECT_TRUE(address >= start && address < size) << address;
+      reader, 8, kLowest, kLowest + size - 1, first, count,
+      [&](std::uint64_t address, std::span<const char>) {
+        EXPECT_TRUE(address >= first && address < kLowest + size) << address;
       });
   return {read, ErrorOf(files, reader).code};
 }
