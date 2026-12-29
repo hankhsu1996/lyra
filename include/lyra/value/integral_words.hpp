@@ -1960,20 +1960,25 @@ inline constexpr std::uint64_t kPositionWidth = 64;
   return at;
 }
 
-// The position an index names as a value of the position type: all x where it
-// names none.
+// The number an index holds as a value of the position type, all x where it
+// holds x or z. A number of a magnitude past every value stays a number, held
+// to the limit on its side: a range reaching there still names what lies
+// before it (LRM 7.10.1, 11.4.14.4).
 template <
     PlaneWord WrittenWord, std::size_t kWrittenValueWords,
     std::size_t kWrittenUnknownWords>
 constexpr void ToPosition(
     IntegralViewOf<WrittenWord, kWrittenValueWords, kWrittenUnknownWords> out,
     AnyConstIntegralView auto index) {
-  const std::optional<std::int64_t> named = PositionNamed(index);
-  if (named) {
-    FromInt(out, *named);
-  } else {
+  if (HasUnknown(index)) {
     FillScalar(out, FourStateBit::kUnknown);
+    return;
   }
+  const bool negative = index.signedness == Signedness::kSigned &&
+                        BitAt(index.value, index.width - 1U);
+  FromInt(
+      out, PositionNamed(index).value_or(
+               negative ? -kPositionLimit : kPositionLimit));
 }
 
 // LRM 11.5.1: as many bits of `src` as `out` holds from the position named,

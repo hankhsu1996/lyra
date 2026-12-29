@@ -1,5 +1,6 @@
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <expected>
 #include <format>
@@ -97,27 +98,83 @@ auto OneElementStep(mir::ExprId position, mir::TypeId part_type)
       .to = StepToElement{.position = position}, .part_type = part_type};
 }
 
-// `base +: w` spans `base` through `base + w - 1`, and `base -: w` spans
-// `base - w + 1` through `base`, both in positions, since a queue is declared
-// zero-based.
+// `lhs op rhs`, a sum or a difference of two integral values, as the number it
+// is: in a type neither the operands nor the result wrap in, and x where an
+// operand holds x or z.
+auto BuildExactArithmetic(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::BinaryOp op,
+    mir::ExprId lhs, mir::ExprId rhs) -> mir::ExprId {
+  const auto width = [&](mir::ExprId value) {
+    return unit.types.Get(block.Get(value).type).Integral().bit_width;
+  };
+  // One bit more holds an unsigned number as a signed one, and another the sum
+  // or difference of two.
+  const mir::TypeId type = unit.types.Intern(
+      mir::Type{mir::IntegralType{
+          .bit_width = std::max(width(lhs), width(rhs)) + 2,
+          .signedness = mir::Signedness::kSigned,
+          .state_kind = mir::IntegralStateKind::kFourState}});
+  const mir::ExprId left = ConvertToType(unit, block, lhs, type);
+  const mir::ExprId right = ConvertToType(unit, block, rhs, type);
+  return block.Add(mir::MakeBinary(unit, block.Body(), op, left, right, type));
+}
+
+// The first and last index a range names, the first the one at the lower
+// position. They are the numbers the source wrote or counted, not yet
+// positions: a number past what a position may be becomes one at the limit,
+// which no longer says how far from another it lies.
+struct RangeEnds {
+  mir::ExprId first;
+  mir::ExprId last;
+};
+
+// The ends of a range as the source wrote it. `[l:r]` is written in the
+// direction its value is declared in (LRM 7.4.5), so `l` is the first;
+// `base +: w` and `base -: w` count up and down the declared indices, which run
+// against the positions where the value is declared `reversed`.
 template <ExprLowerer Lowerer>
-auto QueueSpan(
-    Lowerer& lowerer, WalkFrame frame, hir::ExprId base, hir::ExprId width,
-    bool up) -> diag::Result<StepToQueueSlice> {
-  mir::Builder block = frame.Builder();
-  auto base_or = lowerer.LowerExpr(lowerer.HirExprs().Get(base), frame);
-  if (!base_or) return std::unexpected(std::move(base_or.error()));
+auto LowerRangeEnds(
+    Lowerer& lowerer, const WalkFrame& frame, const hir::RangeBounds& bounds,
+    bool reversed) -> diag::Result<RangeEnds> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  // The base is one end and the other is counted from it, so the position it
-  // names is evaluated once and both read that.
-  const mir::ExprId base_id = EvaluatedOnce(
-      frame, BuildOrdinalPosition(unit, block, block.Add(*std::move(base_or))));
-  auto width_or = lowerer.LowerExpr(lowerer.HirExprs().Get(width), frame);
-  if (!width_or) return std::unexpected(std::move(width_or.error()));
-  const mir::ExprId width_id = block.Add(*std::move(width_or));
-  const mir::ExprId other = BuildSpanEnd(unit, block, base_id, width_id, up);
-  return up ? StepToQueueSlice{.lowest = base_id, .highest = other}
-            : StepToQueueSlice{.lowest = other, .highest = base_id};
+  mir::Builder block = frame.Builder();
+  const auto counted = [&](hir::ExprId base, hir::ExprId width,
+                           bool up) -> diag::Result<RangeEnds> {
+    auto base_value = LowerAndAddOperand(lowerer, frame, base);
+    if (!base_value) return std::unexpected(std::move(base_value.error()));
+    // One end is the base and the other is counted from it.
+    const mir::ExprId from = EvaluatedOnce(frame, *base_value);
+    auto width_value = LowerAndAddOperand(lowerer, frame, width);
+    if (!width_value) return std::unexpected(std::move(width_value.error()));
+    const mir::ExprId one = mir::BuildIntegralLiteral(
+        unit, block,
+        mir::PackedVectorOf(unit.types, 1, mir::IntegralStateKind::kTwoState),
+        mir::IntegralConstant{.value_words = {1}, .state_words = {0}});
+    const mir::ExprId other = BuildExactArithmetic(
+        unit, block, up ? mir::BinaryOp::kAdd : mir::BinaryOp::kSub, from,
+        BuildExactArithmetic(
+            unit, block, mir::BinaryOp::kSub, *width_value, one));
+    return up != reversed ? RangeEnds{.first = from, .last = other}
+                          : RangeEnds{.first = other, .last = from};
+  };
+  return std::visit(
+      Overloaded{
+          [&](const hir::RangeConstantBounds& b) -> diag::Result<RangeEnds> {
+            auto left = LowerAndAddOperand(lowerer, frame, b.left_bound);
+            if (!left) return std::unexpected(std::move(left.error()));
+            // Evaluated before anything the right bound does.
+            const mir::ExprId first = EvaluatedOnce(frame, *left);
+            auto right = LowerAndAddOperand(lowerer, frame, b.right_bound);
+            if (!right) return std::unexpected(std::move(right.error()));
+            return RangeEnds{.first = first, .last = *right};
+          },
+          [&](const hir::RangeIndexedUpBounds& b) {
+            return counted(b.base_index, b.width, true);
+          },
+          [&](const hir::RangeIndexedDownBounds& b) {
+            return counted(b.base_index, b.width, false);
+          }},
+      bounds);
 }
 
 // A queue's slice runs between two positions, which the running program can
@@ -129,33 +186,13 @@ auto QueueSliceStep(
     mir::TypeId result_type) -> diag::Result<DescentStep> {
   mir::Builder block = frame.Builder();
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  auto slice = std::visit(
-      Overloaded{
-          [&](const hir::RangeConstantBounds& c)
-              -> diag::Result<StepToQueueSlice> {
-            auto lo =
-                lowerer.LowerExpr(lowerer.HirExprs().Get(c.left_bound), frame);
-            if (!lo) return std::unexpected(std::move(lo.error()));
-            const mir::ExprId lo_id =
-                BuildOrdinalPosition(unit, block, block.Add(*std::move(lo)));
-            auto hi =
-                lowerer.LowerExpr(lowerer.HirExprs().Get(c.right_bound), frame);
-            if (!hi) return std::unexpected(std::move(hi.error()));
-            return StepToQueueSlice{
-                .lowest = lo_id,
-                .highest = BuildOrdinalPosition(
-                    unit, block, block.Add(*std::move(hi)))};
-          },
-          [&](const hir::RangeIndexedUpBounds& c) {
-            return QueueSpan(lowerer, frame, c.base_index, c.width, true);
-          },
-          [&](const hir::RangeIndexedDownBounds& c) {
-            return QueueSpan(lowerer, frame, c.base_index, c.width, false);
-          },
-      },
-      bounds);
-  if (!slice) return std::unexpected(std::move(slice.error()));
-  return DescentStep{.to = *slice, .part_type = result_type};
+  const auto ends = LowerRangeEnds(lowerer, frame, bounds, false);
+  if (!ends) return std::unexpected(ends.error());
+  const mir::ExprId lowest = BuildOrdinalPosition(unit, block, ends->first);
+  const mir::ExprId highest = BuildOrdinalPosition(unit, block, ends->last);
+  return DescentStep{
+      .to = StepToQueueSlice{.lowest = lowest, .highest = highest},
+      .part_type = result_type};
 }
 
 // The step a slice of `result_type` takes from the index `index_id` its start
@@ -493,106 +530,42 @@ auto LowerArrayRangeStep(
   mir::Builder block = frame.Builder();
   const hir::PositionMap map =
       hir::PositionMapOf(lowerer.Owner().Hir(), array_type);
-  // A bound written in the array's declared numbering as a position in its own,
-  // formed as a select forms one, so a bound holding x or z names none.
-  const auto position = [&](hir::ExprId index) -> diag::Result<mir::ExprId> {
-    auto lowered = lowerer.LowerExpr(lowerer.HirExprs().Get(index), frame);
-    if (!lowered) return std::unexpected(std::move(lowered.error()));
-    return EvaluatedOnce(
-        frame, WrapIndexAsPosition(
-                   unit, block, map, block.Add(*std::move(lowered)), 0));
-  };
-  // The far end of `width` elements counted from `base`, up or down the
-  // declared numbering, which runs against the array's own where it is
-  // reversed.
-  const auto far_end = [&](mir::ExprId base, hir::ExprId width,
-                           bool up) -> diag::Result<mir::ExprId> {
-    auto lowered = lowerer.LowerExpr(lowerer.HirExprs().Get(width), frame);
-    if (!lowered) return std::unexpected(std::move(lowered.error()));
-    return EvaluatedOnce(
-        frame, BuildSpanEnd(
-                   unit, block, base, block.Add(*std::move(lowered)),
-                   up != map.reversed));
-  };
-  // The range's lowest and highest positions in the array's own numbering.
-  struct Ends {
-    mir::ExprId lowest;
-    mir::ExprId highest;
-  };
   auto ends = std::visit(
       Overloaded{
-          [&](hir::ExprId element) -> diag::Result<Ends> {
-            auto at = position(element);
-            if (!at) return std::unexpected(std::move(at.error()));
-            return Ends{.lowest = *at, .highest = *at};
+          [&](hir::ExprId element) -> diag::Result<RangeEnds> {
+            auto index = LowerAndAddOperand(lowerer, frame, element);
+            if (!index) return std::unexpected(std::move(index.error()));
+            const mir::ExprId only = EvaluatedOnce(frame, *index);
+            return RangeEnds{.first = only, .last = only};
           },
-          [&](const hir::RangeBounds& bounds) -> diag::Result<Ends> {
-            return std::visit(
-                Overloaded{
-                    [&](const hir::RangeConstantBounds& b)
-                        -> diag::Result<Ends> {
-                      auto left = position(b.left_bound);
-                      if (!left)
-                        return std::unexpected(std::move(left.error()));
-                      auto right = position(b.right_bound);
-                      if (!right) {
-                        return std::unexpected(std::move(right.error()));
-                      }
-                      return Ends{.lowest = *left, .highest = *right};
-                    },
-                    [&](const hir::RangeIndexedUpBounds& b)
-                        -> diag::Result<Ends> {
-                      auto base = position(b.base_index);
-                      if (!base)
-                        return std::unexpected(std::move(base.error()));
-                      auto other = far_end(*base, b.width, true);
-                      if (!other) {
-                        return std::unexpected(std::move(other.error()));
-                      }
-                      return map.reversed
-                                 ? Ends{.lowest = *other, .highest = *base}
-                                 : Ends{.lowest = *base, .highest = *other};
-                    },
-                    [&](const hir::RangeIndexedDownBounds& b)
-                        -> diag::Result<Ends> {
-                      auto base = position(b.base_index);
-                      if (!base)
-                        return std::unexpected(std::move(base.error()));
-                      auto other = far_end(*base, b.width, false);
-                      if (!other) {
-                        return std::unexpected(std::move(other.error()));
-                      }
-                      return map.reversed
-                                 ? Ends{.lowest = *base, .highest = *other}
-                                 : Ends{.lowest = *other, .highest = *base};
-                    }},
-                bounds);
+          [&](const hir::RangeBounds& bounds) {
+            return LowerRangeEnds(lowerer, frame, bounds, map.reversed);
           }},
       range);
   if (!ends) return std::unexpected(std::move(ends.error()));
+  // Each end says where the range lies and, against the other, how long it is.
+  const mir::ExprId first = EvaluatedOnce(frame, ends->first);
+  const mir::ExprId last = EvaluatedOnce(frame, ends->last);
   // A range behaves as a slice of its array (LRM 11.4.14.4), which names no
   // element where it ends before it starts or a bound holds x or z (LRM
-  // 7.10.1): the positions between the two ends, read as a count, none where
+  // 7.10.1): how far the last lies past the first, read as a count, none where
   // that is not positive, and x read as no position.
-  const mir::TypeId position_type = mir::PositionType(unit.types);
-  const mir::ExprId lhs = block.Add(
-      mir::MakeBinary(
-          unit, block.Body(), mir::BinaryOp::kSub, ends->highest, ends->lowest,
-          position_type));
-  const mir::ExprId rhs = BuildConstantPosition(unit, block, 1);
+  const mir::ExprId between = BuildOrdinalPosition(
+      unit, block,
+      BuildExactArithmetic(
+          unit, block, mir::BinaryOp::kSub, map.reversed ? first : last,
+          map.reversed ? last : first));
+  const mir::ExprId one = BuildConstantPosition(unit, block, 1);
   const mir::ExprId spanned = EvaluatedOnce(
       frame, BuildToInt64Call(
-                 unit, block,
-                 block.Add(
-                     mir::MakeBinary(
-                         unit, block.Body(), mir::BinaryOp::kAdd, lhs, rhs,
-                         position_type))));
+                 unit, block, BuildPositionSum(unit, block, between, one)));
   const mir::ExprId condition = mir::BuildMachineIntComparison(
       unit, block, mir::BinaryOp::kLessEqual, spanned,
       mir::BuildMachineIntLiteral(unit, block, 0));
   const mir::ExprId none = mir::BuildMachineIntLiteral(unit, block, 0);
   return StepToArrayRange{
-      .start = ends->lowest,
+      .start =
+          EvaluatedOnce(frame, WrapIndexAsPosition(unit, block, map, first, 0)),
       .count = EvaluatedOnce(
           frame, mir::BuildMachineIntConditional(
                      unit, block, condition, none, spanned))};

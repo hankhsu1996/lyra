@@ -28,19 +28,11 @@ namespace lyra::lowering::hir_to_mir {
 
 // The position a zero-based ordinal names, in the position type: an index a
 // method takes (LRM 6.16.2, 7.10.2), a bound of a queue's slice (LRM 7.10.1).
-// An ordinal too wide to name a position, or holding x or z, names none.
+// An ordinal holding x or z names none, and one past what a position may be is
+// one outside every value.
 [[nodiscard]] auto BuildOrdinalPosition(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId ordinal)
     -> mir::ExprId;
-
-// The far end of `count` parts in a row that start at position `start` and
-// grows toward higher positions (`up`) or lower ones: `start + count - 1` or
-// `start - count + 1`, in the position type. What a zero-based container's
-// indexed slice spans (LRM 7.10.1), where the count is a constant the source
-// wrote rather than a width a result type states.
-[[nodiscard]] auto BuildSpanEnd(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId start,
-    mir::ExprId count, bool up) -> mir::ExprId;
 
 // The position `offset` positions past `base`, in the position type: where a
 // part of a part starts, counted in the numbering of the value both lie in.

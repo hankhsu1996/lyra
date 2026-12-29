@@ -3102,9 +3102,9 @@ class IntegralBodies : public OperationBodies {
         });
   }
 
-  // LRM 11.5.1, 7.4.5: the position an index names, all x where it names
-  // none: where it holds x or z, a number no machine word holds, or a
-  // magnitude past every value.
+  // LRM 11.5.1, 7.4.5: the number an index holds as a position, all x where
+  // it holds x or z, and held to the limit on its side where no machine word
+  // holds it or its magnitude is past every value.
   auto ToPosition() -> mir::CallableCode {
     return BodyOf(
         IntegralOp::kToPosition,
@@ -3159,12 +3159,18 @@ class IntegralBodies : public OperationBodies {
           const mir::ExprId outside = Or(
               block, beyond(mir::BinaryOp::kGreaterThan, value::kPositionLimit),
               beyond(mir::BinaryOp::kLessThan, -value::kPositionLimit));
-          const mir::ExprId named = Holds(
-              block, mir::BinaryOp::kEquality,
-              Or(block, Or(block, Now(block, any), Now(block, differing)),
-                 outside),
-              WordLiteral(block, 0));
+          const auto is_clear = [&](mir::ExprId word) {
+            return Holds(
+                block, mir::BinaryOp::kEquality, word, WordLiteral(block, 0));
+          };
           const mir::TypeId position = code.result_type;
+          const auto limit = [&](std::int64_t at_limit) {
+            return mir::BuildIntegralLiteral(
+                Unit(), block, position,
+                mir::IntegralConstant{
+                    .value_words = {static_cast<std::uint64_t>(at_limit)},
+                    .state_words = {0}});
+          };
           const mir::ExprId as_position = block.Add(
               mir::MakeBuiltinCall(
                   Unit(), block.Body(), support::BuiltinFn::kIntegralFromInt,
@@ -3174,7 +3180,13 @@ class IntegralBodies : public OperationBodies {
               mir::IntegralConstant{
                   .value_words = {~std::uint64_t{0}},
                   .state_words = {~std::uint64_t{0}}});
-          return Chosen(block, named, as_position, none, position);
+          const mir::ExprId nearest_limit = Chosen(
+              block, is_clear(Now(block, sign)), limit(value::kPositionLimit),
+              limit(-value::kPositionLimit), position);
+          const mir::ExprId held = Chosen(
+              block, is_clear(Or(block, Now(block, differing), outside)),
+              as_position, nearest_limit, position);
+          return Chosen(block, is_clear(Now(block, any)), held, none, position);
         });
   }
 };

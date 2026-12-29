@@ -756,10 +756,12 @@ what the construct means.
   not number from the index's own zero, the index is brought to a 64-bit signed 4-state position,
   where no shift a declaration asks for wraps and an unknown index stays unknown, and the origin,
   direction and element width are applied there as ordinary arithmetic; a position with an x or z
-  bit names no part (LRM 11.5.1, 7.4.5). A queue's `$` is a leaf HIR keeps, which HIR-to-MIR reads
-  as one less than the size of the one evaluation of the queue its select makes (LRM 7.10.1). That
-  numbering is the value's, not a storage layout, the way an LLVM `extractvalue` index or a shift
-  amount is.
+  bit names no part (LRM 11.5.1, 7.4.5). A known index too large for any value to reach is a
+  position outside them all and never an unknown one, since a range with an end there still names
+  the parts before it (LRM 7.10.1, 11.4.14.4). A queue's `$` is a leaf HIR keeps, which HIR-to-MIR
+  reads as one less than the size of the one evaluation of the queue its select makes (LRM 7.10.1).
+  That numbering is the value's, not a storage layout, the way an LLVM `extractvalue` index or a
+  shift amount is.
 - Scheduling, dirty tracking, or wakeup filtering.
 - The frontend's symbol or string identity. MIR carries only MIR's own ids.
 - SystemVerilog source-level syntactic sugar. Sugar collapses to MIR's primitives at HIR-to-MIR.
