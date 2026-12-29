@@ -122,21 +122,6 @@ class OperationBodies {
     return equality_answer_;
   }
 
-  // Whether the stream of an array of `element` is one this lowering builds.
-  // An element holding a class handle streams the object the handle refers to
-  // (LRM 6.24.3), which is not yet supported, so each question about such an
-  // array's stream is a body telling the design so where it is asked,
-  // answering `answer`.
-  [[nodiscard]] auto StreamsItsElements(mir::TypeId element) const -> bool {
-    return !mir::HoldsClassHandle(Unit(), element);
-  }
-  void RefuseTheStream(mir::Builder block, mir::ExprId answer) const {
-    mir::AppendRunTimeCheck(
-        Unit(), block, BuildMachineBool(Unit(), block, false),
-        "streaming the object a class handle refers to is not yet supported");
-    block.AppendStmt(mir::ReturnStmt{.value = answer});
-  }
-
   // `return` of what `answer(taken)` builds where `condition` holds, stated
   // after what `block` holds. A choice among the members is one such statement
   // per member, one after another, as a `switch` is lowered, so nothing is one

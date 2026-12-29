@@ -306,11 +306,13 @@ what the construct means.
   or its type decides -- each the operations it requires, a library declaration lists the traits its
   types implement, and MIR states a type's implementation from it, the type and the traits, as rustc
   resolves an impl of a trait for a type. A type implements a trait only where its parts allow -- a
-  container streams only where its elements stream -- and the implementation states that condition,
-  as a Rust impl states its bound. A fixed-size array, which no declaration states, has as items
-  each operation of its interface some trait requires, since the library asks each item of a value
-  apart from the rest. Each target's library asks the items it needs, however it is told of them,
-  and no target decides which items the type has.
+  container has a stream only where its elements have one, and being a stream's source and being its
+  destination are two more conditions, since an associative array is the one and never the other
+  (LRM 6.24.3) -- and the implementation states that condition, as a Rust impl states its bound, so
+  no body is built for an operation the elements lack. A fixed-size array, which no declaration
+  states, has as items each operation of its interface some trait requires, since the library asks
+  each item of a value apart from the rest. Each target's library asks the items it needs, however
+  it is told of them, and no target decides which items the type has.
 - What a queue's bound does (LRM 7.10.5). A bound is no part of a type, since queues of two bounds
   are equivalent (LRM 6.22.2): it is the variable's, given by its declaration. So one queue type
   serves every bound, as one `std::vector` type serves vectors of every allocator state, and the

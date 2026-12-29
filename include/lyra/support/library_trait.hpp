@@ -84,12 +84,18 @@ inline constexpr auto kWholeValueQuestionsRequirements =
 inline constexpr LibraryTrait kWholeValueQuestions{
     .requirements = kWholeValueQuestionsRequirements};
 
-// A value as a stream of bits (LRM 6.24.3): how wide it streams, how many of
-// its bits hold a value, and the value as bits.
+// The questions about a value's stream of bits (LRM 6.24.3): how wide it is
+// (LRM 20.6.2), and how many of its bits hold a value (LRM 20.9).
 inline constexpr auto kStreamRequirements = std::to_array<ValueOperation>(
-    {StreamItem::kBitstreamWidth, StreamItem::kCountBits,
-     StreamItem::kToBitVec});
+    {StreamItem::kBitstreamWidth, StreamItem::kCountBits});
 inline constexpr LibraryTrait kStream{.requirements = kStreamRequirements};
+
+// A value written out as a stream of bits, which a type that can be a stream's
+// source has (LRM 11.4.14.1).
+inline constexpr auto kStreamWriteRequirements =
+    std::to_array<ValueOperation>({StreamItem::kToBitVec});
+inline constexpr LibraryTrait kStreamWrite{
+    .requirements = kStreamWriteRequirements};
 
 // A value read back out of a stream of bits, which a type that can be a
 // stream's destination has (LRM 11.4.14.3).
@@ -106,10 +112,16 @@ inline constexpr auto kFixedStreamRequirements = std::to_array<ValueOperation>(
 inline constexpr LibraryTrait kFixedStream{
     .requirements = kFixedStreamRequirements};
 
-// When a type of a library declaration implements a trait: always, or
-// where a value of it has a stream of bits (LRM 6.24.3), as a Rust impl may
-// hold only where its type arguments meet a bound.
-enum class ImplementedWhere : std::uint8_t { kAlways, kItStreams };
+// When a type of a library declaration implements a trait: always, or where a
+// value of it has a stream of bits, can be written out as one, or can be read
+// back out of one (LRM 6.24.3), as a Rust impl may hold only where its type
+// arguments meet a bound.
+enum class ImplementedWhere : std::uint8_t {
+  kAlways,
+  kItHasAStream,
+  kItIsAStreamSource,
+  kItIsAStreamDestination,
+};
 
 // A trait a library declaration's types implement, and when.
 struct TraitImplementation {

@@ -200,10 +200,15 @@ auto MayHoldRandomHandle(const CompilationUnit& unit, TypeId type) -> bool {
       });
 }
 
+auto IsStreamSource(const CompilationUnit& unit, TypeId type) -> bool {
+  return HasBitStream(unit, type) && !HoldsClassHandle(unit, type);
+}
+
 auto IsStreamDestination(const CompilationUnit& unit, TypeId type) -> bool {
-  return !HoldsAnywhere(unit, type, [](const Type& part) {
-    return part.Is<ManagedRefType>() || part.IndexType().has_value();
-  });
+  return HasBitStream(unit, type) &&
+         !HoldsAnywhere(unit, type, [](const Type& part) {
+           return part.Is<ManagedRefType>() || part.IndexType().has_value();
+         });
 }
 
 auto IsMachineData(const CompilationUnit& unit, TypeId type) -> bool {

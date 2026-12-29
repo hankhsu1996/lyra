@@ -21,6 +21,14 @@ namespace lyra::value {
   throw SimulationError("a member reached through a null object handle");
 }
 
+// LRM 6.24.3 streams a class object as its members, which is not carried out
+// yet, so a question about its stream is a limit of the tool, told at `at`.
+[[noreturn]] inline void RaiseObjectStreamed(base::SourceLocation at) {
+  const base::SourceLocationScope bound(at);
+  throw SimulationError::LimitOfTheTool(
+      "streaming the object a class handle refers to is not yet supported");
+}
+
 // A reference to an object the simulator owns (LRM 8.3): which object it
 // names, and a share of its ownership. Every operator LRM Table 11-1 gives a
 // handle is the handle's own answer.
@@ -84,21 +92,15 @@ class ObjectRef {
     return ManagedRef::HasUnknown();
   }
 
-  // LRM 6.24.3 streams a class object as its members, which is not carried out
-  // yet; the execution backend answers a handle the same way. A structure with
-  // a handle member asks these only where the program measures it.
+  // The questions about the stream of the object (LRM 20.6.2, 20.9), which a
+  // value holding a handle asks only where the program measures it.
   [[noreturn]] static auto BitstreamWidth(base::SourceLocation at) -> Int {
-    const base::SourceLocationScope bound(at);
-    throw SimulationError::LimitOfTheTool(
-        "'$bits' of a class object is not yet supported");
+    RaiseObjectStreamed(at);
   }
-  // LRM 20.9 counts over the bit stream.
   [[noreturn]] static auto CountBits(
       [[maybe_unused]] const LogicVector<4>& control, base::SourceLocation at)
       -> Int {
-    const base::SourceLocationScope bound(at);
-    throw SimulationError::LimitOfTheTool(
-        "reading a class object as a stream of bits is not yet supported");
+    RaiseObjectStreamed(at);
   }
 
   explicit operator bool() const {
