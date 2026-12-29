@@ -87,8 +87,6 @@ TARGET_SYNTAX = {
     # for a bit pattern in hex, which a signed spelling would narrow.
     "LL",
     "ULL",
-    # The language linkage a DPI-C entry point is declared with (LRM 35.4).
-    "C",
 }
 
 # A library name an emitter still writes, and why it is not yet reachable

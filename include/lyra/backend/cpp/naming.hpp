@@ -800,10 +800,9 @@ inline void WriteOne(TargetText& out, const ClassPath& path) {
 }
 
 // The namespace inside a unit's own that the structs and unions the source
-// declares are declared in, `sv_types`. The unit's namespace also declares the
-// functions its DPI-C names reach (LRM 35.4), whose names are of a name space
-// apart from the unit's types and are written as the user's C spells them; a
-// type of the same name declared beside one would be hidden by it.
+// declares are declared in, `sv_types`. A method of one may be written as a
+// non-member function beside it, under the name the runtime library calls it
+// by, which the source may also give a variable or a subroutine of the unit.
 [[nodiscard]] inline auto CppRecordTypesNamespace() -> MintedWord {
   return MintedWord{.word = "types"};
 }
@@ -1104,12 +1103,13 @@ inline void WriteOne(TargetText& out, const ClassDetailPath& path) {
   return mir::NameOf(named, slot) == nullptr;
 }
 
-// A DPI-C linkage name, written exactly as given. It is a C identifier (LRM
-// 35.4) that the user's own C code also spells, so it cannot be escaped or
-// prefixed.
-[[nodiscard]] inline auto CppForeignSymbolName(std::string_view linkage_name)
-    -> VerbatimName {
-  return VerbatimName{.text = linkage_name};
+// The name a unit's text calls a function C code spells by `linkage_name`,
+// `sv_foreign_total`. A linkage name is of a name space of its own (LRM 35.4),
+// so the design may declare it, C++ may reserve it and a C header may declare
+// it; the function's declaration states it as the function's symbol instead.
+[[nodiscard]] inline auto CppForeignFunctionName(std::string_view linkage_name)
+    -> MintedSourceName {
+  return MintedCppSourceName("foreign", linkage_name);
 }
 
 // The name of one of a namespace unit's bring-up entries, such as
@@ -1139,14 +1139,14 @@ inline void WriteOne(TargetText& out, const ClassDetailPath& path) {
 }
 
 // The name of a function in a unit's namespace, chosen by how other code
-// reaches it: its DPI-C linkage name, its source name, its fixed entry word, or
-// `sv_body_<n>` if nothing outside the unit reaches it.
+// reaches it: one made from its DPI-C linkage name, its source name, its fixed
+// entry word, or `sv_body_<n>` if nothing outside the unit reaches it.
 [[nodiscard]] inline auto CppNamespaceCallableName(
     const mir::CompilationUnit& unit, mir::CallableId body) -> CppName {
   return std::visit(
       Overloaded{
           [](const mir::ReachedByLinkageName& r) -> CppName {
-            return CppForeignSymbolName(r.name);
+            return CppForeignFunctionName(r.name);
           },
           [](const mir::ReachedByName& r) -> CppName {
             return ToCppName(r.name);
@@ -1178,8 +1178,7 @@ inline void WriteOne(TargetText& out, const ClassDetailPath& path) {
 
 // A callable of a unit's namespace as code outside that namespace spells it:
 // qualified by the unit's namespace from the global scope, `::sv_unit_P::f`,
-// this unit's own included, or, for a name in the DPI-C name space, which is
-// program-global (LRM 35.4), unqualified.
+// this unit's own included.
 struct NamespaceCallablePath {
   const mir::CompilationUnit* unit = nullptr;
   mir::CallableId callable;
@@ -1187,23 +1186,10 @@ struct NamespaceCallablePath {
 
 inline void WriteOne(TargetText& out, const NamespaceCallablePath& path) {
   const mir::CompilationUnit& unit = *path.unit;
-  const auto qualified = [&] {
-    Write(
-        out,
-        CppNamespaceMemberScope(CppNamespaceCallableUnit(unit, path.callable)),
-        "::", CppNamespaceCallableName(unit, path.callable));
-  };
-  std::visit(
-      Overloaded{
-          [&](const mir::ReachedByLinkageName& r) {
-            Write(out, CppForeignSymbolName(r.name));
-          },
-          [&](const mir::ReachedByName&) { qualified(); },
-          [&](const mir::ReachedByBringUpEntry&) { qualified(); },
-          [&](const mir::ReachedAsObjectEntry&) { qualified(); },
-          [&](const mir::ReachedInAnotherUnit&) { qualified(); },
-          [&](const mir::ReachedByPosition&) { qualified(); }},
-      mir::NamespaceReachOf(unit, path.callable));
+  Write(
+      out,
+      CppNamespaceMemberScope(CppNamespaceCallableUnit(unit, path.callable)),
+      "::", CppNamespaceCallableName(unit, path.callable));
 }
 
 // A callable of a class, its construction among them, qualified by the class

@@ -6,6 +6,38 @@
 extern int plus_forty(int x);
 extern int always(int x);
 extern int tally(void);
+extern int export_and_variable(int x);
+extern int export_and_function(int x);
+extern int operator(int x);
+
+typedef struct {
+  int a;
+  int b;
+} pair_t;
+
+int import_and_variable(int x) {
+  return x + 500;
+}
+
+int import_and_function(int x) {
+  return x + 600;
+}
+
+int pair_sum(const pair_t* p) {
+  return p->a + p->b;
+}
+
+int delete(int x) {
+  return x + 700;
+}
+
+int call_the_package_exports(int x) {
+  return (export_and_variable(x) * 1000) + export_and_function(x);
+}
+
+int call_the_reserved_export(int x) {
+  return operator(x);
+}
 
 int shared_name(int x) {
   return x + 1;

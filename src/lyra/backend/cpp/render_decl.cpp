@@ -33,6 +33,7 @@
 #include "lyra/mir/dispatch_table.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/field.hpp"
+#include "lyra/mir/foreign_linkage.hpp"
 #include "lyra/mir/linkage.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/record_decl.hpp"
@@ -626,37 +627,27 @@ void RenderClass(
   RenderObjectDefinition(unit, report, id, out, *text.object_definition);
 }
 
-// C's for a body reached by its DPI-C linkage name, whose symbol is global and
-// called from C (LRM 35.4); C++'s for one reached any other way.
-auto LanguageLinkageOf(const mir::NamespaceReach& reach) -> LanguageLinkage {
-  return std::visit(
-      Overloaded{
-          [](const mir::ReachedByLinkageName&) { return LanguageLinkage::kC; },
-          [](const mir::ReachedByName&) { return LanguageLinkage::kCpp; },
-          [](const mir::ReachedByBringUpEntry&) {
-            return LanguageLinkage::kCpp;
-          },
-          [](const mir::ReachedAsObjectEntry&) {
-            return LanguageLinkage::kCpp;
-          },
-          [](const mir::ReachedInAnotherUnit&) {
-            return LanguageLinkage::kCpp;
-          },
-          [](const mir::ReachedByPosition&) { return LanguageLinkage::kCpp; }},
-      reach);
-}
-
-// A namespace function's declaration after its specifiers,
-// `auto name(params) -> R`. Every declaration and definition of one writes it
-// from here, so no two disagree.
+// A namespace function's name and type, `auto name(params) -> R`. Every
+// declaration and definition of one writes it from here, so no two disagree.
 void RenderFreeSignature(
-    const mir::CompilationUnit& unit, const CppName& symbol,
+    const mir::CompilationUnit& unit, const CppName& name,
     const mir::CallableCode& code, TargetText& out) {
-  Write(out, "auto ", symbol, "(");
+  Write(out, "auto ", name, "(");
   WriteParameters(unit, code, code.params, out);
   Write(
       out, ")", ExceptionSpecificationOf(code), " -> ",
       CppType(unit, code.result_type));
+}
+
+// A namespace function's declaration, `auto name(params) -> R;`, with the
+// symbol it is linked by where C code spells one.
+void RenderFreeDeclaration(
+    const mir::CompilationUnit& unit, const CppName& name,
+    const std::optional<mir::ForeignLinkage>& foreign,
+    const mir::CallableCode& code, TargetText& out) {
+  RenderFreeSignature(unit, name, code, out);
+  WriteAsmLabel(out, foreign);
+  out += ";\n";
 }
 
 // A function of the unit's namespace, written as a free function. It has no
@@ -671,7 +662,7 @@ void RenderFreeCallable(
   const support::Linkage linkage =
       mir::LinkageOf(unit, mir::CallableTarget{.callable = id});
   WriteFreeFunctionDefinitionSpecifiers(
-      out, LanguageLinkageOf(mir::NamespaceReachOf(unit, id)), callable.code,
+      out, callable.code,
       DefinedAs{.linkage = linkage, .in = WrittenIn::kCodeFile});
   RenderFreeSignature(
       unit, CppNamespaceCallableName(unit, id), callable.code, out);
@@ -895,9 +886,6 @@ auto RenderUnitClosures(
   return text;
 }
 
-// A DPI-C import is declared inside the unit's namespace like the others. Its
-// symbol is still global (LRM 35.4, 35.7), since `extern "C"` ignores the
-// namespace.
 auto RenderUnitCallables(
     const mir::CompilationUnit& unit, UnitRenderReport& report)
     -> UnitCallables {
@@ -909,7 +897,6 @@ auto RenderUnitCallables(
     const mir::CallableDecl& callable = unit.callables.Get(id);
     // Another unit's header declares a function of its own namespace.
     if (mir::IsDefinedElsewhere(unit, id)) continue;
-    const mir::NamespaceReach reach = mir::NamespaceReachOf(unit, id);
     UnitText& out = std::visit(
         Overloaded{
             [&](const mir::ReachedByLinkageName&) -> UnitText& {
@@ -932,12 +919,11 @@ auto RenderUnitCallables(
             [&](const mir::ReachedByPosition&) -> UnitText& {
               return text.of_artifact;
             }},
-        reach);
-    WriteFreeFunctionDeclarationSpecifiers(
-        out.signature, LanguageLinkageOf(reach));
-    RenderFreeSignature(
-        unit, CppNamespaceCallableName(unit, id), callable.code, out.signature);
-    out.signature += ";\n";
+        mir::NamespaceReachOf(unit, id));
+    RenderFreeDeclaration(
+        unit, CppNamespaceCallableName(unit, id),
+        std::get<mir::DeclaredByNamespace>(unit.OwnerOf(id)).foreign,
+        callable.code, out.signature);
     // Only a body this unit defines is written here; an import's definition
     // is the user's C.
     std::visit(
@@ -1072,15 +1058,15 @@ void RenderForeignScopeSymbols(
   for (const mir::ForeignScopeEntry& entry : unit.foreign_scope_entries) {
     const TargetText::Section defined(out);
     const diag::ApplySpanId declared_at(report.span, entry.definition.span);
+    const CppName name = CppForeignFunctionName(entry.linkage.foreign_name);
+    RenderFreeDeclaration(unit, name, entry.linkage, entry.definition, out);
     const TargetText::ApplyDefinitionLine defined_at(
         out, SourceLineAt(report, entry.definition.span));
     const support::Linkage linkage = mir::ForeignScopeEntryLinkage();
     WriteFreeFunctionDefinitionSpecifiers(
-        out, LanguageLinkage::kC, entry.definition,
+        out, entry.definition,
         DefinedAs{.linkage = linkage, .in = WrittenIn::kCodeFile});
-    RenderFreeSignature(
-        unit, CppForeignSymbolName(entry.linkage.foreign_name),
-        entry.definition, out);
+    RenderFreeSignature(unit, name, entry.definition, out);
     out += " ";
     WriteBody(out, [&] {
       RenderBlockStatements(
@@ -1121,9 +1107,8 @@ void RenderImplItemDefinition(
 void RenderFreeFunctionDeclaration(
     const mir::CompilationUnit& unit, std::string_view name,
     const mir::CallableCode& code, TargetText& out) {
-  WriteFreeFunctionDeclarationSpecifiers(out, LanguageLinkage::kCpp);
-  RenderFreeSignature(unit, VerbatimName{.text = name}, code, out);
-  out += ";\n";
+  RenderFreeDeclaration(
+      unit, VerbatimName{.text = name}, std::nullopt, code, out);
 }
 
 void RenderFreeFunctionDefinition(
@@ -1133,8 +1118,7 @@ void RenderFreeFunctionDefinition(
   const diag::ApplySpanId declared_at(report.span, code.span);
   const TargetText::ApplyDefinitionLine defined_at(
       out, SourceLineAt(report, code.span));
-  WriteFreeFunctionDefinitionSpecifiers(
-      out, LanguageLinkage::kCpp, code, defined);
+  WriteFreeFunctionDefinitionSpecifiers(out, code, defined);
   RenderFreeSignature(unit, VerbatimName{.text = name}, code, out);
   out += " ";
   WriteBody(out, [&] {

@@ -393,10 +393,10 @@ Rules:
 
   A037  The C++ backend writes a declaration's specifiers -- `static`,
         `extern`, `inline`, `constexpr`, `thread_local`, a weak definition's
-        attribute, a language linkage -- in one place, each derived from what
-        the declaration states: what it is a member of, how it is linked,
-        where its text is written, and for a function how it is handed its
-        object and whether C calls it by name. A specifier spelled as a
+        attribute, the symbol C code spells -- in one place, each derived
+        from what the declaration states: what it is a member of, how it is
+        linked, where its text is written, and for a function how it is handed
+        its object and whether C code spells it. A specifier spelled as a
         string elsewhere is chosen by which function reached the
         declaration, which no rule on a branch sees, and every new kind of
         declaration then chooses it again.
@@ -2051,7 +2051,7 @@ A037_ROOTS = ("src/lyra/backend/cpp", "include/lyra/backend/cpp")
 A037_PATTERN = re.compile(
     r'(?:R"[^(\s"]*\(|")(?:\\[nt]|[\s;{}()])*'
     r'(?:(?:static|extern|inline|constexpr|thread_local)\s'
-    r'|\[\[gnu::weak\]\])')
+    r'|\[\[gnu::weak\]\]|asm\()')
 
 
 def check_a037(repo_root: Path) -> list[str]:
@@ -3018,7 +3018,8 @@ def run_self_tests() -> bool:
             '  Write(out, "thread_local ", type);',
             '  Write(out, ";\\n  static ", type);',
             '  out += "} inline ";',
-            '  return R"x(extern "C" )x";'):
+            '  return R"x(extern "C" )x";',
+            '  Write(out, " asm(\\"", name, "\\")");'):
         ok &= expect(A037_PATTERN.search(strip_comment(spelled)),
                      f"A037 spells a specifier: {spelled}")
     for kept in (

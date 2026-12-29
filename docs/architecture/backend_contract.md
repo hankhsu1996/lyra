@@ -270,15 +270,15 @@ ways.
     declaration is written `static`, `extern`, `inline` or weak follows from three facts of what it
     declares: what it is a member of, a class or a namespace; how it is linked; and which file its
     text is written in. A member function's `static` follows from how it is handed its object, and a
-    function's `extern "C"` from whether C code calls it by its own name. clang's `DeclPrinter`
-    prints a `VarDecl`'s specifiers off the `VarDecl` alone, and the same holds here: one writer per
-    target construct takes those facts and writes the specifiers, and no caller chooses one. A
-    render entry is therefore named for the target construct it writes, never for the source concept
-    that reached it, because an entry per concept makes its choices by where it is called, with no
-    branch for any reader or check to see, and every new concept makes them again. What a static
-    datum is a member of and its name there is one answer, which its declaration, its definition and
-    every text naming it read. _Requirement: one MIR means one program on every backend, with no
-    fact decided in more than one place._
+    function's symbol from whether C code spells it (LRM 35.4). clang's `DeclPrinter` prints a
+    `VarDecl`'s specifiers off the `VarDecl` alone, and the same holds here: one writer per target
+    construct takes those facts and writes the specifiers, and no caller chooses one. A render entry
+    is therefore named for the target construct it writes, never for the source concept that reached
+    it, because an entry per concept makes its choices by where it is called, with no branch for any
+    reader or check to see, and every new concept makes them again. What a static datum is a member
+    of and its name there is one answer, which its declaration, its definition and every text naming
+    it read. _Requirement: one MIR means one program on every backend, with no fact decided in more
+    than one place._
 
 ## Boundary to Adjacent Layers
 
@@ -605,8 +605,14 @@ DPI-C declares) and does not begin with the prefix the backend keeps for itself 
 every other name is that prefix, an escape marker and its bytes, each spelled so no two names meet.
 What the compiler mints -- a local, a position where the source wrote no name -- is written into a
 range of that prefix the escaped names never reach. Replacing a bad character instead would turn two
-source names into one C++ name, which no reader of the output could catch. A name foreign C code
-also spells, a DPI-C linkage name (LRM 35.4), is written exactly as given.
+source names into one C++ name, which no reader of the output could catch. A DPI-C linkage name is
+of a name space of its own (LRM 35.4), so the function it links has a minted name in the namespace
+of each unit declaring it, and its declaration states the linkage name as its symbol
+(`asm("total")`), as clang keeps a declaration's name and its `AsmLabelAttr` apart and rustc an
+item's name and its `link_name`. `extern "C"` would not do: it makes the C name the C++ name, which
+the design, C++ and a C header may each have given something else, and makes the functions of that
+name in every namespace one function of one type, where two units that hand it a structure each have
+a type of their own for it.
 
 A namespace and a class the backend writes carry that prefix and a word for their kind before the
 source name -- a unit's namespace, a body's, a scope's class, a class the source declared -- because

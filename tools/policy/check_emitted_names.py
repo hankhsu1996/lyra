@@ -70,7 +70,7 @@ MAPPERS = [
     "CppBringUpEntryName",
     "CppObjectEntryName",
     "CppNamespaceCallableName",
-    "CppForeignSymbolName",
+    "CppForeignFunctionName",
 ]
 
 # An expression an emitter writes without mapping, and why that is right. Each
