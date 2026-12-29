@@ -381,6 +381,12 @@ auto CountOccurrences(std::string_view text, std::string_view needle)
   return count;
 }
 
+auto ErrorIn(const std::string& text) -> std::string {
+  const std::size_t error = text.find("error:");
+  const std::size_t from = error == std::string::npos ? 0 : error;
+  return text.substr(from, text.find('\n', from) - from);
+}
+
 auto CachedActions(const std::filesystem::path& store) -> std::size_t {
   return CountEntries(store / "ac");
 }

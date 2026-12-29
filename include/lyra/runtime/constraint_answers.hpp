@@ -15,6 +15,7 @@
 namespace lyra::runtime {
 
 class CountedSolutions;
+struct DrawKind;
 
 // The questions a call asks of its constraints, each of some conditions over
 // whole values. An answer follows from the text of the question alone -- the
@@ -53,6 +54,8 @@ class ValuesToDraw {
 
  private:
   std::shared_ptr<const CountedSolutions> solutions_;
+  // What a draw is counted as; none in a run that does not count its work.
+  std::shared_ptr<const DrawKind> kind_;
 };
 
 // How many values `asked` take together where every one of `conditions` holds;

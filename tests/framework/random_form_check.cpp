@@ -1,0 +1,288 @@
+#include "tests/framework/random_form_check.hpp"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <format>
+#include <functional>
+#include <map>
+#include <optional>
+#include <ranges>
+#include <set>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#include "conformance/framework/process.hpp"
+#include "tests/framework/cli_fixture.hpp"
+#include "tests/framework/draw_tally.hpp"
+#include "tests/framework/held_record.hpp"
+#include "tests/framework/random_form.hpp"
+
+namespace lyra::test {
+
+namespace {
+
+using conformance::framework::Describe;
+using conformance::framework::ExitCodeOf;
+using conformance::framework::ProcessOutcome;
+using conformance::framework::RunChildProcess;
+
+// A sixteenth of the nodes a diagram may have where a run does not say. The
+// work a call may do is the same with it as without.
+constexpr std::string_view kSmallNodeBudget = "+lyra+randomize+nodes=16384";
+constexpr std::string_view kOnlyEven = "+lyra+randomize+uniform";
+constexpr std::size_t kStates = 8;
+
+// What a run says where a call could not do what was asked of it: draw evenly,
+// or draw at all within its work.
+constexpr std::array<std::string_view, 2> kSaidOfAForm{
+    "cannot give every solution of its constraints an equal chance",
+    "needs more work to solve its constraints"};
+
+auto ProgramOf(
+    const RandomForm& form, std::span<const std::size_t> elements,
+    std::span<const unsigned> widths) -> std::string {
+  // An object left to itself draws from numbers set by what else the program
+  // makes (LRM 18.14), so each is given its own, and a size draws the same
+  // whatever sizes are built beside it.
+  std::string text = std::format(
+      "{}"
+      "module Test;\n"
+      "  int elements, width, state, calls, changes;\n"
+      "  initial begin\n"
+      "    void'($value$plusargs(\"elements=%d\", elements));\n"
+      "    void'($value$plusargs(\"width=%d\", width));\n"
+      "    void'($value$plusargs(\"state=%d\", state));\n"
+      "    void'($value$plusargs(\"calls=%d\", calls));\n"
+      "    void'($value$plusargs(\"changes=%d\", changes));\n"
+      "  end\n",
+      TextOf(form));
+  for (const std::size_t n : elements) {
+    for (const unsigned w : widths) {
+      text += std::format(
+          "  initial #1 if (elements == {0} && width == {1}) begin\n"
+          "    automatic Form #({0}, {1}) form = new;\n"
+          "    form.srandom(1);\n"
+          "    for (int i = 0; i < calls; i++) begin\n"
+          "      form.s = changes && i > 1 ? (i - 1) % {2} : state;\n"
+          "      if (form.randomize()) form.show();\n"
+          "      else $display(\"failed %0h\", form.s);\n"
+          "    end\n"
+          "  end\n",
+          n, w, kStates);
+    }
+  }
+  return text + "endmodule\n";
+}
+
+auto EndOf(const ProcessOutcome& outcome) -> std::string {
+  return std::format(
+      "{}: {}", Describe(outcome.end), ErrorIn(outcome.stderr_text));
+}
+
+auto Shown(std::uint64_t state, std::span<const std::uint64_t> values)
+    -> std::string {
+  std::string text = std::format("s = {}:", state);
+  for (const std::uint64_t value : values) {
+    text += std::format(" {}", value);
+  }
+  return text;
+}
+
+}  // namespace
+
+auto NameOf(FormMiss miss) -> std::string_view {
+  switch (miss) {
+    case FormMiss::kIllegal:
+      return "drew an illegal value";
+    case FormMiss::kFailedWithAnswer:
+      return "failed with an answer";
+    case FormMiss::kNotEven:
+      return "not even";
+    case FormMiss::kWrongShares:
+      return "wrong shares";
+  }
+  std::unreachable();
+}
+
+auto SizeName(std::size_t elements, unsigned width) -> std::string {
+  return std::format("{} of {} bits", elements, width);
+}
+
+auto SizesRecordedNotEven() -> std::map<std::string, std::set<std::string>> {
+  std::map<std::string, std::set<std::string>> by_form;
+  for (const auto& [form, by_width] :
+       LoadByName<std::map<unsigned, std::vector<std::size_t>>>(
+           ResolveDeclaredInput("tests/paths/llvm.randomize_forms.yaml"))) {
+    std::set<std::string>& sizes = by_form[form];
+    for (const auto& [width, counts] : by_width) {
+      for (const std::size_t elements : counts) {
+        sizes.insert(SizeName(elements, width));
+      }
+    }
+  }
+  return by_form;
+}
+
+auto Flat(const FormValues& values) -> std::vector<std::uint64_t> {
+  std::vector<std::uint64_t> out;
+  for (const std::vector<std::uint64_t>& of_variable : values) {
+    out.insert(out.end(), of_variable.begin(), of_variable.end());
+  }
+  return out;
+}
+
+FormProgram::FormProgram(
+    const std::filesystem::path& lyra, const std::filesystem::path& directory,
+    const RandomForm& form, std::span<const std::size_t> elements,
+    std::span<const unsigned> widths)
+    : form_(&form), directory_(directory) {
+  WriteFile(directory / "test.sv", ProgramOf(form, elements, widths));
+  // One compile at a time: how much goes on at once is the caller's to say, by
+  // how many programs it checks together.
+  const std::vector<std::string> arguments{"build", "-j", "1",       "--top",
+                                           "Test",  "-o", "program", "test.sv"};
+  const ProcessOutcome outcome =
+      RunChildProcess(lyra, arguments, std::nullopt, directory);
+  if (ExitCodeOf(outcome) != 0) {
+    throw std::runtime_error(
+        std::format("{} does not build: {}", form.name, EndOf(outcome)));
+  }
+}
+
+auto FormProgram::Run(
+    const FormSize& size, std::size_t calls, bool state_changes,
+    bool only_even) const -> RunResult {
+  std::vector<std::string> arguments{
+      std::format("+elements={}", size.elements),
+      std::format("+width={}", size.width),
+      std::format("+state={}", size.state),
+      std::format("+calls={}", calls),
+      std::format("+changes={}", state_changes ? 1 : 0),
+      std::string{kSmallNodeBudget}};
+  if (only_even) {
+    arguments.emplace_back(kOnlyEven);
+  }
+  const ProcessOutcome outcome = RunChildProcess(
+      directory_ / "program", arguments, std::nullopt, directory_);
+  const bool ended = ExitCodeOf(outcome) == 0;
+  // Any other end -- the clock's, a signal's, an error of its own -- says
+  // nothing of the constraints.
+  if (!ended && std::ranges::none_of(kSaidOfAForm, [&](std::string_view said) {
+        return outcome.stderr_text.contains(said);
+      })) {
+    throw std::runtime_error(
+        std::format(
+            "{}, {}, {}", form_->name, SizeName(size.elements, size.width),
+            EndOf(outcome)));
+  }
+  RunResult run;
+  for (const auto line : std::views::split(outcome.stdout_text, '\n')) {
+    std::string_view what;
+    std::vector<std::uint64_t> numbers;
+    for (const auto word : std::views::split(line, ' ')) {
+      const std::string_view text{word};
+      if (what.empty()) {
+        what = text;
+        continue;
+      }
+      std::uint64_t number = 0;
+      const auto [end, error] =
+          std::from_chars(text.data(), text.data() + text.size(), number, 16);
+      if (error != std::errc{} || end != text.data() + text.size()) {
+        throw std::runtime_error(
+            std::format("{} prints what is no number: {}", form_->name, text));
+      }
+      numbers.push_back(number);
+    }
+    if (what == "failed") {
+      run.calls.push_back({.state = numbers.at(0), .drew = std::nullopt});
+    } else if (what == "drew") {
+      const std::uint64_t state = numbers.at(0);
+      numbers.erase(numbers.begin());
+      run.calls.push_back({.state = state, .drew = std::move(numbers)});
+    }
+  }
+  if (!ended) {
+    run.stopped = EndOf(outcome);
+  } else if (run.calls.size() != calls) {
+    throw std::runtime_error(
+        std::format(
+            "{} made {} calls of {}", form_->name, run.calls.size(), calls));
+  }
+  return run;
+}
+
+auto FormProgram::Judge(const FormSize& size, const std::vector<Call>& calls)
+    const -> std::optional<FormFinding> {
+  for (const Call& call : calls) {
+    const FormSize at{
+        .elements = size.elements, .width = size.width, .state = call.state};
+    if (!call.drew) {
+      if (form_->possible(at)) {
+        return FormFinding{
+            .miss = FormMiss::kFailedWithAnswer,
+            .shown = Shown(call.state, {})};
+      }
+    } else if (
+        call.drew->size() != ValueCountOf(*form_, at) ||
+        !form_->legal(ByVariable(*form_, at, *call.drew), at)) {
+      return FormFinding{
+          .miss = FormMiss::kIllegal, .shown = Shown(call.state, *call.drew)};
+    }
+  }
+  return std::nullopt;
+}
+
+auto FormProgram::MissAt(std::size_t elements, unsigned width) const
+    -> std::optional<FormFinding> {
+  const FormSize size{.elements = elements, .width = width};
+  constexpr std::size_t kCalls = kStates + 2;
+  const RunResult run = Run(size, kCalls, true, true);
+  if (auto found = Judge(size, run.calls); found || run.stopped.empty()) {
+    return found;
+  }
+  return FormFinding{.miss = FormMiss::kNotEven, .shown = run.stopped};
+}
+
+auto FormProgram::WrongAnswerAt(std::size_t elements, unsigned width) const
+    -> std::optional<FormFinding> {
+  const FormSize size{.elements = elements, .width = width};
+  // One call, which may take all the work there is.
+  return Judge(size, Run(size, 1, false, false).calls);
+}
+
+auto FormProgram::DifferenceAt(
+    const FormSize& size, std::size_t draws,
+    const std::function<FormValues(NumberSource&)>& reference) const
+    -> std::optional<FormFinding> {
+  const RunResult run = Run(size, draws, false, true);
+  if (!run.stopped.empty()) {
+    return FormFinding{.miss = FormMiss::kNotEven, .shown = run.stopped};
+  }
+  if (auto found = Judge(size, run.calls)) {
+    return found;
+  }
+  NumberSource from{1};
+  DrawTally drawn{[&] { return Flat(reference(from)); }};
+  DrawTally due = drawn;
+  for (const Call& call : run.calls) {
+    drawn.Add(*call.drew);
+    due.Add(Flat(reference(from)));
+  }
+  if (auto differs = drawn.DifferenceFrom(due)) {
+    return FormFinding{
+        .miss = FormMiss::kWrongShares, .shown = *std::move(differs)};
+  }
+  return std::nullopt;
+}
+
+}  // namespace lyra::test

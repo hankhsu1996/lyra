@@ -106,6 +106,19 @@ INSTANTIATE_TEST_SUITE_P(
       return std::format("From{}To{}", numbers.first, numbers.second - 1);
     });
 
+// A line under any other number is one no class is held to.
+TEST(RandomizeRecord, NamesOnlyClassesThatAreDrawn) {
+  std::set<std::string> drawn;
+  for (std::size_t n = 0; n < NumbersOf(kPrograms).first; ++n) {
+    drawn.insert(std::to_string(n));
+  }
+  for (const auto& [number, said] :
+       lyra::test::LoadByName<std::string>(lyra::test::ResolveDeclaredInput(
+           "tests/paths/llvm.randomize.yaml"))) {
+    EXPECT_TRUE(drawn.contains(number)) << number;
+  }
+}
+
 // Every assignment of two variables of two bits, `a` the lower two, with
 // whether `a < b` holds as bit 0.
 auto TwoOfTwoBits() -> std::vector<Assignment> {

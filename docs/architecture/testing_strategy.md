@@ -157,7 +157,20 @@ today reads against one taken a year ago.
     change; a scheduled run takes numbers no run has had, and what it finds becomes a case or an
     entry.
 
-20. **A run is read by a reader for its tool and judged once for every tool.** The reader asks its
+20. **A promise about a kind of input is held over the sizes it names, by a program for each kind.**
+    Classes small enough to list say nothing of thirty-two values of sixty-four bits, where how a
+    solver counts decides whether it answers at all. So each form of constraint Lyra promises to
+    draw evenly is one program, generic in its size, beside what is legal of it said a second time
+    in C++. At a size that can be listed the draws are held to the list; past that, to the draws of
+    a sampler written for that form alone, where one is short to write. The gate asks a few sizes,
+    and a scheduled run every one up to the largest of them kept. That a call was even is its own
+    word, given on a small node budget, so that word is itself what the comparison checks. The
+    comparison is held to telling samplers made wrong on purpose from right ones, since one that
+    passes everything says nothing. It cannot tell a bias it does not look for, a parity of one
+    choice of many bits, say, at a size nobody can list; the exact counts a solver gives, held to a
+    formula, reach some of those.
+
+21. **A run is read by a reader for its tool and judged once for every tool.** The reader asks its
     tool for what the case needs and reads what it wrote; the judgement gives conforms, does not
     conform, unresolved where the reading cannot decide, or not run where the case never reached the
     tool. A failure of the harness is never read as an answer of the tool.
@@ -329,6 +342,7 @@ The bodies of tests that keep a record, each with the question it asks:
 | What does compiling cost as a design grows?  | `tests/growth/`                                                                | `<path>.growth.yaml`                                                |
 | Which units does an edit make again?         | `tests/incremental/`                                                           | `<path>.incremental.yaml`                                           |
 | What does `randomize()` draw?                | classes made from numbers, `tests/framework/random_class.cpp`                  | `<path>.randomize.yaml`                                             |
+| Is what `randomize()` promises kept?         | forms of constraint over their sizes, `tests/framework/random_form.cpp`        | `<path>.randomize_forms.yaml`                                       |
 | How far does a design written elsewhere get? | the benchmark suite's, and those `tests/external_design_suites.yaml` describes | `<path>.external_designs.yaml`                                      |
 
 The second and third are the same kind of question along two axes: a cost no program can observe and

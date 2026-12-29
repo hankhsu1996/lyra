@@ -122,15 +122,6 @@ auto RunProgram(
   return outcome;
 }
 
-// The line that says what stopped the program, past any warning before it.
-auto ErrorIn(const std::string& text) -> std::string {
-  const std::size_t error = text.find("error:");
-  if (error == std::string::npos) {
-    return text.substr(0, text.find('\n'));
-  }
-  return text.substr(error, text.find('\n', error) - error);
-}
-
 auto IsFoundAgain(Disagreement disagreement, const Finding& finding) -> bool {
   const auto* found = finding ? std::get_if<Disagreement>(&*finding) : nullptr;
   return found != nullptr && *found == disagreement;

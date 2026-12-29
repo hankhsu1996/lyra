@@ -15,8 +15,9 @@ long each tool the build ran took, and for a program's run the procedures that
 took the most time, each named by what the source writes it as and where, the
 same added up over every instance of the text they are written as and over
 every procedure of each construct, the `randomize()` calls that took the most
-time with what one of them asks of the solver, and the scopes that allocated
-the most.
+time with what one of them asks of the solver, what those calls drew by kind of
+constraint with nothing the design names, and the scopes that allocated the
+most.
 
 `compare` holds a run against a base and exits with the number of regressions,
 so a check can be built on it. Counts -- bodies, and for each definition its
@@ -134,6 +135,41 @@ def usage(owner):
     )
 
 
+def kinds_drawn(calls):
+    """What the `randomize()` calls drew, by kind of constraint and with nothing
+    the design names, so a table of a design that is not public may be shown."""
+    kinds = {}
+    for call in calls:
+        for drawn in call["drawn"]:
+            values = ", ".join(
+                f"{count} of {width} bits" for width, count in drawn["widths"].items()
+            )
+            operations = ", ".join(
+                f"{count} {name}" for name, count in drawn["operations"].items()
+            )
+            kind = kinds.setdefault(
+                (values, operations),
+                {"draws": 0, "uneven": 0, "most_finding": 0, "drawing": 0},
+            )
+            for count in ("draws", "uneven", "drawing"):
+                kind[count] += drawn[count]
+            kind["most_finding"] = max(kind["most_finding"], drawn["most_finding"])
+    print()
+    print("what randomize() drew together, with the work of finding the values once and of")
+    print("every draw; one with neither a draw nor a finding ran its call out of work")
+    print(f"  {'draws':>10}{'uneven':>10}{'finding':>14}{'drawing':>14}")
+    for (values, operations), kind in sorted(
+        kinds.items(),
+        key=lambda item: item[1]["most_finding"] + item[1]["drawing"],
+        reverse=True,
+    ):
+        print(
+            f"  {kind['draws']:>10}{kind['uneven']:>10}"
+            f"{kind['most_finding']:>14}{kind['drawing']:>14}"
+            f"  {values}: {operations or 'no constraint'}"
+        )
+
+
 def owners(stats):
     """What a program's run used: itself, each procedure, each place, each
     `randomize()`, each scope."""
@@ -212,6 +248,7 @@ def owners(stats):
                 f"{call['sat_solvers_built'] / made:>9.1f}"
                 f"{call['sat_questions'] / made:>11.1f}"
             )
+        kinds_drawn(calls)
 
     print()
     print("scopes, by memory allocated")

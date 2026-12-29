@@ -242,6 +242,38 @@ per object (LRM 18.8, 18.9), a call may list what it chooses or add constraints 
 extending another adds variables and blocks, often in another compilation unit, and a block of the
 name of one it inherits replaces it (LRM 18.5.2).
 
+**What a call promises is stated of constraints and not of solvers, so it can be read before a run
+and checked without knowing how a call is answered.** No solver known meets LRM 18.5.9 for every
+constraint within a bound (below), so the promise says where it is met:
+
+- Whatever the constraints, the values a call gives meet every one of them, and it returns 0 only
+  where no values do, or none beside a value the standard has chosen first, a cyclic variable's or a
+  function's argument (LRM 18.4.2, 18.5.11). A call that cannot tell within its work stops the run
+  and says so.
+- A call that cannot give every solution its chance says so once for its place in the source.
+- The forms of constraint below are drawn evenly, or by their weights, for 1 to 32 values of 8 to 64
+  bits, whatever state they read, with a sixteenth of the default node budget as with all of it,
+  which leaves room for what else a call asks. The exceptions are the sizes the tests record, which
+  only grow fewer ([testing_strategy.md](testing_strategy.md)). A constraint of no listed form is
+  promised the first two and no more.
+
+| What the listed forms relate      | How                                                                                                                                                                                                                                        |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Each value by itself              | in some ranges                                                                                                                                                                                                                             |
+| Values one after another          | in order, strictly or not; unlike the one before; within a distance of the one before; copied from an earlier one                                                                                                                          |
+| All of the values                 | unlike each other, from many numbers or from few; regions of memory apart, in order or in any                                                                                                                                              |
+| A total                           | equal to a number, under one, around a wrap, with weights; of products; of conditions, as a count                                                                                                                                          |
+| A product, a remainder, a shift   | under a limit, whole or at the operands' width, each pair its own or one factor shared; by a constant or a chosen divisor                                                                                                                  |
+| Bits                              | how many are set, one alone, a parity, a mask, a field of a word                                                                                                                                                                           |
+| A choice                          | of a mode, an element or a position, and what follows from it                                                                                                                                                                              |
+| Weights, an ordering, preferences | a distribution on each value or beside a total, a mode ordered before what follows it, a soft constraint                                                                                                                                   |
+| A start and a length              | a multiple as the start, and an end under a limit; a start aligned by a chosen power of two, and no page crossed                                                                                                                           |
+| Two of these over the same values | an order or unlikeness with a total or with ranges; a total with set bits, a multiple, a product or another total; weights with an order; a mode that says which of two holds; a pair one of which asks nothing new; a pair no values meet |
+
+What a design asks that is on no such list is what a run's statistics are read for: they name the
+kinds of constraint drawn, by their widths and operations, and how many draws of each were not even
+([scheduling.md](scheduling.md)).
+
 **A constraint is code that describes a problem to a solver in the runtime, as a C++ program using a
 constraint library writes it; MIR has no node for a constraint or a random variable.** Every system
 that randomizes under constraints makes the description at run time, by code, from the run's state,
@@ -768,8 +800,9 @@ a library.
 Two conditions decide the solver. A built program runs with nothing installed beside it, so the
 runtime links its solvers -- CUDD and CaDiCaL, built from source by the repository's own build
 files, so a program optimized together with the runtime compiles them too -- rather than piping a
-description to a solver process. And drawing uniformly among the solutions of an arbitrary condition
-is #P-hard, so no solver meets LRM 18.5.9 for every constraint: a decision diagram meets it exactly
+description to a solver process. And whether an arbitrary condition has a solution at all is
+NP-complete, and counting its solutions #P-complete, so no solver known meets LRM 18.5.9 for every
+constraint within a bound, though a uniform draw need not count: a decision diagram meets it exactly
 where it fits (Yuan et al., ICCAD 1999), and the tools that scale past it draw from a distribution
 skewed by how the constraints are written (Kitchen, Berkeley 2010, section 1.2). Lyra draws
 uniformly wherever a count of what fits and a check of the rest reach (a draw from a uniform

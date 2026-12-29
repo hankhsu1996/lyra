@@ -1,5 +1,6 @@
 #include "lyra/runtime/constraint_answers.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <list>
@@ -7,6 +8,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -20,9 +22,11 @@
 #include "lyra/runtime/constraint_sat.hpp"
 #include "lyra/runtime/constraint_term.hpp"
 #include "lyra/runtime/counted_solutions.hpp"
+#include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/natural.hpp"
 #include "lyra/runtime/randomize_work.hpp"
 #include "lyra/runtime/rng.hpp"
+#include "lyra/runtime/run_work.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::runtime {
@@ -440,12 +444,10 @@ class AnswerStore {
   std::size_t kept_ = 0;
 };
 
-// The answer to `ask` about `asked` where every one of `conditions` holds.
-auto AnswerTo(
+// What `ask` asks about `asked` where every one of `conditions` holds.
+auto QuestionOf(
     ConstraintTerms& terms, std::span<const TermId> conditions,
-    std::span<const TermId> asked, Ask ask, RandomizeWork& work)
-    -> std::shared_ptr<const Answer> {
-  static AnswerStore& store = *new AnswerStore();
+    std::span<const TermId> asked, Ask ask) -> Question {
   // A condition that holds whatever is chosen is no part of what is asked.
   std::vector<TermId> roots;
   roots.reserve(conditions.size() + asked.size());
@@ -456,26 +458,136 @@ auto AnswerTo(
   }
   const std::size_t stated = roots.size();
   roots.insert(roots.end(), asked.begin(), asked.end());
-  Question question{
+  return Question{
       .stated = {.text = terms.Numbered(roots), .conditions = stated},
       .ask = ask};
+}
+
+auto AnswerTo(Question question, RandomizeWork& work)
+    -> std::shared_ptr<const Answer> {
+  static AnswerStore& store = *new AnswerStore();
   work.Spend(1 + question.stated.text.list.terms.size());
   return store.Find(std::move(question), work);
+}
+
+auto NameOf(UnaryOperator op) -> std::string_view {
+  switch (op) {
+    case UnaryOperator::kNegate:
+      return "negate";
+    case UnaryOperator::kNot:
+      return "not";
+    case UnaryOperator::kAnyBit:
+      return "any bit";
+    case UnaryOperator::kSignExtend:
+      return "sign extend";
+  }
+  std::unreachable();
+}
+
+auto NameOf(BinaryOperator op) -> std::string_view {
+  switch (op) {
+    case BinaryOperator::kAdd:
+      return "add";
+    case BinaryOperator::kSubtract:
+      return "subtract";
+    case BinaryOperator::kMultiply:
+      return "multiply";
+    case BinaryOperator::kDivide:
+      return "divide";
+    case BinaryOperator::kDivideSigned:
+      return "divide signed";
+    case BinaryOperator::kRemainder:
+      return "remainder";
+    case BinaryOperator::kRemainderSigned:
+      return "remainder signed";
+    case BinaryOperator::kAnd:
+      return "bitwise and";
+    case BinaryOperator::kOr:
+      return "bitwise or";
+    case BinaryOperator::kXor:
+      return "bitwise xor";
+    case BinaryOperator::kShiftLeft:
+      return "shift left";
+    case BinaryOperator::kShiftRight:
+      return "shift right";
+    case BinaryOperator::kShiftRightSigned:
+      return "shift right signed";
+    case BinaryOperator::kEqual:
+      return "equal";
+    case BinaryOperator::kLess:
+      return "less";
+    case BinaryOperator::kLessSigned:
+      return "less signed";
+    case BinaryOperator::kLogicalAnd:
+      return "and";
+    case BinaryOperator::kLogicalOr:
+      return "or";
+    case BinaryOperator::kConcatenate:
+      return "concatenate";
+  }
+  std::unreachable();
+}
+
+auto KindOf(const ConditionedTerms& stated) -> DrawKind {
+  DrawKind kind;
+  const TermList& list = stated.text.list;
+  for (const TermId value :
+       std::span(stated.text.roots).subspan(stated.conditions)) {
+    ++kind.widths[list[value].width];
+  }
+  for (const WideTerm& wide : list.terms) {
+    const auto count = [&](std::string_view name) {
+      bool of_constant = false;
+      VisitOperands(wide.term, [&](TermId read) {
+        of_constant = of_constant || list.ConstantOf(read).has_value();
+      });
+      ++kind.operations[{.name = name, .of_constant = of_constant}];
+    };
+    std::visit(
+        Overloaded{
+            [](const ConstantTerm&) {}, [](const LeafTerm&) {},
+            [&](const UnaryTerm& of) { count(NameOf(of.op)); },
+            [&](const BinaryTerm& of) { count(NameOf(of.op)); },
+            [&](const SelectTerm&) { count("select"); },
+            [&](const SliceTerm&) { count("slice"); },
+            [&](const HoldsPositionTerm&) { count("holds a position"); },
+            [&](const AmongTerm&) { count("is among numbers"); }},
+        wide.term);
+  }
+  return kind;
 }
 
 }  // namespace
 
 ValuesToDraw::ValuesToDraw(
     ConstraintTerms& terms, std::span<const TermId> conditions,
-    std::span<const TermId> asked, RandomizeWork& work)
-    : solutions_(SolutionsOf(AnswerTo(
-          terms, conditions, asked,
-          AskDistribution{.budget = work.NextQuestion()}, work))) {
+    std::span<const TermId> asked, RandomizeWork& work) {
+  Question question = QuestionOf(
+      terms, conditions, asked, AskDistribution{.budget = work.NextQuestion()});
+  DrawsOfAKind* drawn = nullptr;
+  if (kKeepsStatistics) {
+    kind_ = std::allocate_shared<const DrawKind>(
+        UncountedAllocator<DrawKind>(), KindOf(question.stated));
+    drawn = &TheKeptWork().Randomizing().drawn[*kind_];
+  }
+  const std::size_t before = work.Spent();
+  solutions_ = SolutionsOf(AnswerTo(std::move(question), work));
+  if (drawn != nullptr) {
+    drawn->most_finding =
+        std::max<std::uint64_t>(drawn->most_finding, work.Spent() - before);
+  }
 }
 
 auto ValuesToDraw::Draw(DrawRng& rng, RandomizeWork& work) const
     -> std::optional<DrawnValues> {
+  const std::size_t before = work.Spent();
   std::optional<std::vector<TermValue>> values = solutions_->Draw(rng, work);
+  if constexpr (kKeepsStatistics) {
+    DrawsOfAKind& drawn = TheKeptWork().Randomizing().drawn[*kind_];
+    ++drawn.draws;
+    drawn.uneven += values.has_value() && !solutions_->Uniform() ? 1 : 0;
+    drawn.drawing += work.Spent() - before;
+  }
   if (!values.has_value()) {
     return std::nullopt;
   }
@@ -492,7 +604,9 @@ auto CountValues(
     std::span<const TermId> asked, RandomizeWork& work)
     -> std::optional<Natural> {
   const std::shared_ptr<const Answer> answer = AnswerTo(
-      terms, conditions, asked, AskCount{.budget = work.NextQuestion()}, work);
+      QuestionOf(
+          terms, conditions, asked, AskCount{.budget = work.NextQuestion()}),
+      work);
   return std::get<CountAnswer>(*answer).count;
 }
 
@@ -500,8 +614,8 @@ auto ValuesUpTo(
     ConstraintTerms& terms, std::span<const TermId> conditions,
     std::span<const TermId> asked, std::size_t limit, RandomizeWork& work)
     -> std::optional<std::vector<std::vector<TermValue>>> {
-  const std::shared_ptr<const Answer> answer =
-      AnswerTo(terms, conditions, asked, AskValues{.limit = limit}, work);
+  const std::shared_ptr<const Answer> answer = AnswerTo(
+      QuestionOf(terms, conditions, asked, AskValues{.limit = limit}), work);
   return std::get<ValuesAnswer>(*answer).values;
 }
 
@@ -510,7 +624,7 @@ auto PossibleAmong(
     std::span<const TermId> candidates, RandomizeWork& work)
     -> std::vector<bool> {
   const std::shared_ptr<const Answer> answer =
-      AnswerTo(terms, conditions, candidates, AskPossible{}, work);
+      AnswerTo(QuestionOf(terms, conditions, candidates, AskPossible{}), work);
   return std::get<PossibleAnswer>(*answer).possible;
 }
 
@@ -519,7 +633,7 @@ auto KeptAmong(
     std::span<const TermId> ranked, RandomizeWork& work)
     -> std::optional<std::vector<bool>> {
   const std::shared_ptr<const Answer> answer =
-      AnswerTo(terms, conditions, ranked, AskKept{}, work);
+      AnswerTo(QuestionOf(terms, conditions, ranked, AskKept{}), work);
   return std::get<KeptAnswer>(*answer).kept;
 }
 
@@ -528,7 +642,7 @@ auto LargestOfEach(
     std::span<const TermId> numbers, RandomizeWork& work)
     -> std::optional<std::vector<std::uint64_t>> {
   const std::shared_ptr<const Answer> answer =
-      AnswerTo(terms, conditions, numbers, AskLargest{}, work);
+      AnswerTo(QuestionOf(terms, conditions, numbers, AskLargest{}), work);
   return std::get<LargestAnswer>(*answer).largest;
 }
 
