@@ -906,9 +906,6 @@ class HirDumper {
             [](const RoutedViewPlaceRef& r) -> std::string {
               return std::format("RoutedViewPlaceRef[{}]", r.id.value);
             },
-            [](const RoutedViewValueRef& r) -> std::string {
-              return std::format("RoutedViewValueRef[{}]", r.id.value);
-            },
             [](const RoutedObjectRef& r) -> std::string {
               return std::format("RoutedObjectRef[{}]", r.id.value);
             },
@@ -960,6 +957,9 @@ class HirDumper {
             },
             [&](const NamespaceValueRef& r) -> std::string {
               return std::format("NamespaceValue({})", FormatNamespaceValue(r));
+            },
+            [](const OpaqueValueRef& r) -> std::string {
+              return std::format("OpaqueValue(source={})", r.source.value);
             },
         },
         p);
@@ -1554,11 +1554,21 @@ class HirDumper {
                   unit_->scope_classes.Signature(e.scope_class);
               const SubroutinePrototype& callable =
                   published.callables.Get(e.callable).prototype;
+              const std::string view_name =
+                  e.view_name
+                      .transform([&](PublishedViewNameId name) {
+                        const PublishedModport& view =
+                            published.modports.Get(name.modport);
+                        return std::format(
+                            " view={}.{}", view.name,
+                            view.ports.Get(name.port).name);
+                      })
+                      .value_or("");
               return std::format(
-                  "PublishedScopeMethod {} \"{}::{}\" recv={}",
+                  "PublishedScopeMethod {} \"{}::{}\" recv={}{}",
                   SubroutineKindName(callable.interface.kind),
                   support::DisplayOf(published.class_path), callable.name,
-                  FormatUnitObjectReceiver(e.receiver));
+                  FormatUnitObjectReceiver(e.receiver), view_name);
             },
         },
         callee);
@@ -2822,13 +2832,6 @@ class HirDumper {
         r.name.modport.value, r.name.port.value, routes);
   }
 
-  static auto FormatRoute(const ViewValueRoute& r) -> std::string {
-    return std::format(
-        "{}.view[{}].name[{}] RoutedObjectRef[{}]",
-        FormatScopeClassId(r.scope_class), r.name.modport.value,
-        r.name.port.value, r.object.id.value);
-  }
-
   template <typename Walk, typename Id, typename Hash>
   void DumpTable(
       std::string_view label, const base::Interner<Walk, Id, Hash>& table) {
@@ -3031,7 +3034,6 @@ class HirDumper {
     }
     DumpTable("RoutedValueRef", s.routes.values);
     DumpTable("RoutedViewPlaceRef", s.routes.view_places);
-    DumpTable("RoutedViewValueRef", s.routes.view_values);
     DumpTable("RoutedObjectRef", s.routes.objects);
     DumpTable("RoutedDisableTargetRef", s.routes.disable_targets);
     for (const RunTimeClassSlotId id : s.routes.run_time_classes.Ids()) {

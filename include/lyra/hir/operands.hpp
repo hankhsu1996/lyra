@@ -35,8 +35,8 @@ namespace lyra::hir {
 // How a holder names an expression. `kOperand` is an expression the holder
 // evaluates where it stands. A function's report evaluates what it names in
 // an evaluation of its own, ahead of the body; a sensitivity evaluates
-// nothing; a shared name is the value another holder's evaluation gives, the
-// instance a synchronous drive's target reaches; and a sampled value
+// nothing; a shared name is the value another holder's evaluation gives, as
+// the instance a synchronous drive's target reaches; and a sampled value
 // function's clock is evaluated by what keeps its history, at each tick, never
 // where the call stands. Only an operand and a clock are places an expression
 // is evaluated at; the others are held only to naming one the arena has.
@@ -365,7 +365,11 @@ void ForEachExprNamed(const ExprData& data, const auto& reach) {
   };
   std::visit(
       Overloaded{
-          [](const PrimaryExpr&) {},
+          [&](const PrimaryExpr& e) {
+            if (const auto* opaque = std::get_if<OpaqueValueRef>(&e.data)) {
+              reach(opaque->source, OperandSlot::kShared);
+            }
+          },
           [&](const UnaryExpr& e) { operand(e.operand); },
           [&](const BinaryExpr& e) {
             operand(e.lhs);

@@ -3458,7 +3458,8 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   // reads that asked for it (LRM 16.9.3).
   for (const hir::ExprId call : SampledValueCalls(hir_scope.code.exprs)) {
     const diag::FailureContext at(hir_scope.code.exprs.Get(call).span);
-    for (KeptPiece& kept : KeptPieces(hir_scope.code, call)) {
+    for (KeptPiece& kept :
+         KeptPieces(unit_lowerer.Hir().scope_classes, hir_scope.code, call)) {
       const mir::TypeId cell_type = SampledHistoryTypeOf(
           unit_lowerer, hir_scope.code.exprs.Get(kept.piece).type,
           kept.kept_as);

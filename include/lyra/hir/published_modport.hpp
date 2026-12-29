@@ -44,13 +44,20 @@ struct ViewDefinedPlace {
 // the evaluation out in, since the expression names declarations that mean
 // nothing where this signature is read.
 //
-// `observes` is what a process waiting on the name waits on: a call shows
-// nothing to wait on, so the members the expression reads cross beside it, any
-// of them changing being what changes the value. LRM 25.5 confines those names
-// to the interface's own declarations, so each is a member it published.
+// `reads` is each member the expression reads, in the order the subroutine
+// takes them by read-only reference, so that a use of the name says as of when
+// each is read: now, or as it was sampled (LRM 16.5.1). Any of them changing
+// is also what changes the value, which a process waiting on the name waits
+// for. LRM 25.5 confines those names to the interface's own declarations, so
+// each is a member it published.
+//
+// `reads_triggered_state` says whether the expression asks an event for its
+// triggered state, whose past value no member handed over holds: it is what the
+// event answered as the earlier step ended (LRM 15.5.3, 16.5.1).
 struct ViewComputedValue {
   PublishedCallableId evaluate;
-  std::vector<PublishedMemberId> observes;
+  std::vector<PublishedMemberId> reads;
+  bool reads_triggered_state = false;
 
   auto operator==(const ViewComputedValue&) const -> bool = default;
 };
@@ -76,7 +83,7 @@ using ViewDefinedName = std::variant<ViewDefinedPlace, ViewComputedValue>;
             }
             return members;
           },
-          [](const ViewComputedValue& computed) { return computed.observes; }},
+          [](const ViewComputedValue& computed) { return computed.reads; }},
       meaning);
 }
 

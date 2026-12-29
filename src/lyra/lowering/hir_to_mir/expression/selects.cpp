@@ -36,6 +36,8 @@
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/view_names.hpp"
+#include "lyra/lowering/hir_to_mir/sampled_history.hpp"
+#include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
@@ -310,15 +312,14 @@ enum class StorageFound : std::uint8_t {
 };
 
 // Where a component of a scope, named by `expr`, lies. A scope is there for the
-// whole run, and a name a view defines is read as what it stands for: storage
-// where that is one place, and otherwise bits joined or a value computed (LRM
-// 25.5.4).
+// whole run, and a name a view gives to storage is read as what it stands for:
+// that storage where it is one place, and otherwise bits joined (LRM 25.5.4).
 auto ComponentStorageFoundBy(ExprLowerer& lowerer, const hir::Expr& expr)
     -> StorageFound {
   const auto view = ViewNameUseOf(lowerer, expr);
-  return !view || IsOneViewPlace(lowerer.Owner(), *view)
-             ? StorageFound::kBeyondTheSteps
-             : StorageFound::kNone;
+  return view.has_value() && IsViewJoin(lowerer.Owner(), *view)
+             ? StorageFound::kNone
+             : StorageFound::kBeyondTheSteps;
 }
 
 // Where the value the place's base is lies. The base is what no select reaches
@@ -1125,8 +1126,10 @@ auto LowerHirInterfaceMemberAccessExpr(
           [&](hir::PublishedMemberId member) -> diag::Result<mir::Expr> {
             auto object = HeldInterfaceObject(lowerer, frame, sel.instance);
             if (!object) return std::unexpected(std::move(object.error()));
-            return HeldMemberPlace(
-                lowerer.Owner(), frame, *object, sel.scope_class, member);
+            return HeldMemberRead(
+                lowerer, frame, *object,
+                MemberOfEveryScope{
+                    .scope_class = sel.scope_class, .member = member});
           },
           [&](hir::PublishedViewNameId name) -> diag::Result<mir::Expr> {
             return LowerViewNameValue(

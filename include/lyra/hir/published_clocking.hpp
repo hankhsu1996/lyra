@@ -13,8 +13,8 @@
 namespace lyra::hir {
 
 // An entry whose operand is a value, waited on for a change of it taken at
-// `edge`. A call shows nothing to wait on, so the members the operand reads
-// cross beside it, as a name a view computes has them.
+// `edge`. The call evaluating the operand is handed nothing, so the members the
+// operand reads, which a wait on it watches, cross beside it.
 struct PublishedClockingChange {
   support::EventEdge edge{};
   std::vector<PublishedMemberId> observes;

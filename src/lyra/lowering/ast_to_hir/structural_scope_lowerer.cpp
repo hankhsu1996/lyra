@@ -76,6 +76,7 @@
 #include "lyra/lowering/ast_to_hir/clocking_block.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
+#include "lyra/lowering/ast_to_hir/evaluator_parameter.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 #include "lyra/lowering/ast_to_hir/hierarchy_override.hpp"
@@ -1213,8 +1214,8 @@ auto StructuralScopeLowerer::DefineEvaluator(
     const slang::ast::Symbol& holder, std::string name,
     const slang::ast::Expression& expr, EvaluatorAnswer answer,
     hir::TypeId result_type, hir::ParamDirection result_direction,
-    std::span<const slang::ast::FormalArgumentSymbol* const> parameters,
-    WalkFrame frame) -> diag::Result<void> {
+    std::span<const EvaluatorParameter> parameters, WalkFrame frame)
+    -> diag::Result<void> {
   auto evaluator = LowerEvaluatorDecl(
       Owner(), holder, std::move(name), expr, answer, result_type,
       result_direction, parameters, frame);
@@ -1239,7 +1240,7 @@ auto StructuralScopeLowerer::PopulateModportMember(
     auto defined = DefineEvaluator(
         *port, ModportReadName(modport.name, port->name),
         ViewExpressionOf(*port), EvaluatorAnswer::kValue, *type,
-        hir::ParamDirection::kInput, {}, frame);
+        hir::ParamDirection::kInput, EvaluatorParametersOf(*port), frame);
     if (!defined) return std::unexpected(std::move(defined.error()));
   }
   return {};

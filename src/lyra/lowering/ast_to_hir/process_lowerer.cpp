@@ -189,7 +189,7 @@ auto ProcessLowerer::RunConcurrentAssertion(
 
 auto ProcessLowerer::DeclareProceduralVar(
     const WalkFrame& frame, hir::ProceduralBody& body,
-    const slang::ast::VariableSymbol& var) -> hir::ProceduralVarId {
+    const slang::ast::ValueSymbol& var) -> hir::ProceduralVarId {
   const hir::ProceduralVarId id = DeclareVar(body.code, var);
   frame.OpenScope().declarations.push_back(id);
   return id;
@@ -224,7 +224,7 @@ auto ProcessLowerer::AddProceduralVar(
 
 auto ProcessLowerer::AddEvaluatorParameter(
     const WalkFrame& frame, hir::ProceduralBody& body,
-    const slang::ast::VariableSymbol& var, hir::TypeId type)
+    const slang::ast::ValueSymbol& var, hir::TypeId type)
     -> hir::ProceduralVarId {
   const hir::ProceduralVarId id = DeclareProceduralVar(frame, body, var);
   body.code.procedural_vars.Define(

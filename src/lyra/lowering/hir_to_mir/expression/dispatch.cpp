@@ -263,10 +263,8 @@ void RequireSampledPrimary(
           [&](const hir::NamespaceValueRef& r) { require(r); },
           [&](const hir::StaticPropertyRef& r) { require(r); },
           [](const hir::ProceduralVarRef&) {},
+          [](const hir::OpaqueValueRef&) {},
           [](const hir::RoutedViewPlaceRef&) {
-            ThrowNamesNoSampledStorage("a name a modport defines");
-          },
-          [](const hir::RoutedViewValueRef&) {
             ThrowNamesNoSampledStorage("a name a modport defines");
           },
           [](const hir::RoutedObjectRef&) {

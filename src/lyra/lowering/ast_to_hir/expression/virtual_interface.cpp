@@ -5,6 +5,7 @@
 #include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include <slang/ast/Scope.h>
 #include <slang/ast/Symbol.h>
@@ -21,8 +22,11 @@
 #include "lyra/hir/expr_builders.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/interface_member_access.hpp"
+#include "lyra/hir/primary.hpp"
+#include "lyra/hir/published_member.hpp"
 #include "lyra/hir/published_modport.hpp"
 #include "lyra/hir/published_scope.hpp"
+#include "lyra/hir/published_scope_ref.hpp"
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
@@ -48,14 +52,90 @@ struct HeldInstance {
 };
 
 // A variable or net of the held instance, or of one it instantiates, or a name
-// a view of one of them defines.
+// a view of one of them gives to storage.
 struct HeldMember {
   hir::InterfaceMemberAccessExpr access;
   hir::TypeId type;
 };
 
+// A name a view of the held instance, or of one it instantiates, computes.
+struct HeldComputedName {
+  hir::InterfaceInstanceAccessExpr instance;
+  hir::ScopeClassId scope_class;
+  hir::PublishedViewNameId name;
+};
+
 // What a name reaches on the instance a virtual interface holds.
-using ReachedThroughHandle = std::variant<HeldInstance, HeldMember>;
+using ReachedThroughHandle =
+    std::variant<HeldInstance, HeldMember, HeldComputedName>;
+
+// The member `member` the scope class `scope_class` published, of `instance`.
+auto HeldMemberOf(
+    const UnitLowerer& unit_lowerer, hir::InterfaceInstanceAccessExpr instance,
+    hir::ScopeClassId scope_class, hir::PublishedMemberId member)
+    -> HeldMember {
+  return HeldMember{
+      .access =
+          hir::InterfaceMemberAccessExpr{
+              .instance = std::move(instance),
+              .scope_class = scope_class,
+              .component = member},
+      .type = unit_lowerer.Unit()
+                  .scope_classes.Signature(scope_class)
+                  .members.Get(member)
+                  .type};
+}
+
+auto HeldMemberExpr(HeldMember held, source::SpanId span) -> hir::Expr {
+  return hir::Expr{
+      .type = held.type, .data = std::move(held.access), .span = span};
+}
+
+// The instance `access` reaches, named again by the values its evaluation
+// gives.
+auto InstanceAgain(
+    const WalkFrame& frame, hir::InterfaceInstanceAccessExpr access)
+    -> hir::InterfaceInstanceAccessExpr {
+  const auto again = [&](hir::ExprId source) {
+    const hir::Expr& evaluated = frame.Exprs().Get(source);
+    return frame.Exprs().Add(
+        hir::Expr{
+            .type = evaluated.type,
+            .data =
+                hir::PrimaryExpr{.data = hir::OpaqueValueRef{.source = source}},
+            .span = evaluated.span});
+  };
+  access.handle = again(access.handle);
+  for (hir::PublishedStep& step : access.steps) {
+    if (auto* loop = std::get_if<hir::PublishedGenerateLoopRef>(&step.names)) {
+      loop->position = again(loop->position);
+    }
+  }
+  return access;
+}
+
+// The call computing `held`, handed the members it reads of the instance the
+// call is made on, which the call evaluates once.
+auto HeldComputedNameExpr(
+    const UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    HeldComputedName held, source::SpanId span) -> hir::Expr {
+  const hir::ViewComputedValue& computed =
+      unit_lowerer.Unit()
+          .scope_classes.Signature(held.scope_class)
+          .ViewComputed(held.name);
+  std::vector<hir::ExprId> members;
+  members.reserve(computed.reads.size());
+  for (const hir::PublishedMemberId member : computed.reads) {
+    members.push_back(frame.Exprs().Add(HeldMemberExpr(
+        HeldMemberOf(
+            unit_lowerer, InstanceAgain(frame, held.instance), held.scope_class,
+            member),
+        span)));
+  }
+  return MakeViewValueCall(
+      unit_lowerer, std::move(held.instance), held.scope_class, held.name,
+      members, span);
+}
 
 // The interface `held` reaches, as a value a virtual interface of its type can
 // hold.
@@ -91,13 +171,26 @@ auto ReachThroughHandle(
       const hir::ScopeClassId scope_class = held->place.scope_class;
       const hir::PublishedViewNameId name =
           PublishedViewNameOf(unit_lowerer, scope_class, view.name, port->name);
-      return HeldMember{
-          .access =
-              hir::InterfaceMemberAccessExpr{
-                  .instance = std::move(held->instance),
-                  .scope_class = scope_class,
-                  .component = name},
-          .type = PublishedViewNameType(unit_lowerer, scope_class, name)};
+      return std::visit(
+          Overloaded{
+              [&](const hir::ViewDefinedPlace& place) -> ReachedThroughHandle {
+                return HeldMember{
+                    .access =
+                        hir::InterfaceMemberAccessExpr{
+                            .instance = std::move(held->instance),
+                            .scope_class = scope_class,
+                            .component = name},
+                    .type = place.type};
+              },
+              [&](const hir::ViewComputedValue&) -> ReachedThroughHandle {
+                return HeldComputedName{
+                    .instance = std::move(held->instance),
+                    .scope_class = scope_class,
+                    .name = name};
+              }},
+          unit_lowerer.Unit()
+              .scope_classes.Signature(scope_class)
+              .ViewName(name));
     }
     item = port->internalSymbol;
   }
@@ -124,13 +217,8 @@ auto ReachThroughHandle(
   if (!published.has_value()) {
     return NotReachedFromHere(frame.InternSpan(span), item->name);
   }
-  return HeldMember{
-      .access =
-          hir::InterfaceMemberAccessExpr{
-              .instance = std::move(descent->instance),
-              .scope_class = scope_class,
-              .component = *published},
-      .type = scope.members.Get(*published).type};
+  return HeldMemberOf(
+      unit_lowerer, std::move(descent->instance), scope_class, *published);
 }
 
 }  // namespace
@@ -249,10 +337,11 @@ auto LowerVirtualInterfaceMember(
                 unit_lowerer, std::move(held), frame.InternSpan(span));
           },
           [&](HeldMember& held) {
-            return hir::Expr{
-                .type = held.type,
-                .data = std::move(held.access),
-                .span = frame.InternSpan(span)};
+            return HeldMemberExpr(std::move(held), frame.InternSpan(span));
+          },
+          [&](HeldComputedName& held) {
+            return HeldComputedNameExpr(
+                unit_lowerer, frame, std::move(held), frame.InternSpan(span));
           }},
       *reached);
 }

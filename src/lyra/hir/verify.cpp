@@ -121,9 +121,6 @@ auto KindOf(const Primary& primary) -> std::string_view {
           [](const RoutedViewPlaceRef&) -> std::string_view {
             return "a routed view place reference";
           },
-          [](const RoutedViewValueRef&) -> std::string_view {
-            return "a routed view value reference";
-          },
           [](const RoutedObjectRef&) -> std::string_view {
             return "a routed object reference";
           },
@@ -138,6 +135,9 @@ auto KindOf(const Primary& primary) -> std::string_view {
           },
           [](const NamespaceValueRef&) -> std::string_view {
             return "a namespace variable reference";
+          },
+          [](const OpaqueValueRef&) -> std::string_view {
+            return "a value evaluated elsewhere";
           }},
       primary);
 }
@@ -574,9 +574,9 @@ void ForEachClassRead(const Primary& primary, const auto& read) {
                 r.target);
           },
           [](const RoutedValueRef&) {}, [](const RoutedViewPlaceRef&) {},
-          [](const RoutedViewValueRef&) {}, [](const RoutedObjectRef&) {},
-          [](const ScopeArgumentRef&) {}, [](const IterationBindingRef&) {},
-          [](const PatternVarRef&) {}, [](const NamespaceValueRef&) {}},
+          [](const RoutedObjectRef&) {}, [](const ScopeArgumentRef&) {},
+          [](const IterationBindingRef&) {}, [](const PatternVarRef&) {},
+          [](const NamespaceValueRef&) {}, [](const OpaqueValueRef&) {}},
       primary);
 }
 

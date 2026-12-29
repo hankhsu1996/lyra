@@ -12,6 +12,7 @@
 
 namespace slang::ast {
 class CallExpression;
+class Expression;
 }  // namespace slang::ast
 
 namespace lyra::lowering::ast_to_hir {
@@ -24,5 +25,9 @@ auto LowerCallExpr(
 // Whether `call`, a call of a built-in `randomize`, is a class's (LRM 18.6.1)
 // rather than the scope randomize of the `std` package (LRM 18.12).
 auto IsClassRandomize(const slang::ast::CallExpression& call) -> bool;
+
+// Whether the text of `expr` asks an event for its triggered state (LRM
+// 15.5.3).
+auto ReadsTriggeredState(const slang::ast::Expression& expr) -> bool;
 
 }  // namespace lyra::lowering::ast_to_hir

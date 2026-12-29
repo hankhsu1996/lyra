@@ -99,6 +99,7 @@
 #include "lyra/lowering/ast_to_hir/declaration_scopes.hpp"
 #include "lyra/lowering/ast_to_hir/environment.hpp"
 #include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
+#include "lyra/lowering/ast_to_hir/evaluator_parameter.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 #include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
@@ -1378,10 +1379,10 @@ class UnitLowerer {
       -> diag::Result<hir::CalleeInterface>;
 
   // The interface of a function evaluating an expression for a caller that
-  // hands it `parameters`, each taken as an evaluator takes a formal.
+  // hands it `parameters`.
   auto MakeEvaluatorInterface(
-      std::span<const slang::ast::FormalArgumentSymbol* const> parameters,
-      source::Span span) -> diag::Result<hir::CalleeInterface>;
+      std::span<const EvaluatorParameter> parameters, source::Span span)
+      -> diag::Result<hir::CalleeInterface>;
 
   // The type the function evaluating `formal`'s default answers.
   auto InternDefaultType(
@@ -1959,13 +1960,6 @@ class UnitLowerer {
       ScopeFrameId owner_frame, const ScopeRoute& route,
       hir::ScopeClassId scope_class, hir::PublishedViewNameId name,
       const hir::ViewDefinedPlace& place) -> hir::RoutedViewPlaceRef;
-
-  // The reference to the name `name` a view of the interface class
-  // `scope_class` offers as a value, on the instance `route` reaches.
-  [[nodiscard]] auto MakeRoutedViewValueRef(
-      ScopeFrameId owner_frame, const ScopeRoute& route,
-      hir::ScopeClassId scope_class, hir::PublishedViewNameId name)
-      -> hir::RoutedViewValueRef;
 
   // What a `disable` naming `target` by `reference` terminates (LRM 9.6.2,
   // 23.6). A target the body's own declaration scope declares is named by its

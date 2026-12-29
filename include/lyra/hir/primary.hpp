@@ -3,6 +3,7 @@
 #include <string>
 #include <variant>
 
+#include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/integral_constant.hpp"
 #include "lyra/hir/real_bits.hpp"
 #include "lyra/hir/value_ref.hpp"
@@ -59,6 +60,16 @@ struct QueueLastIndex {
   auto operator==(const QueueLastIndex&) const -> bool = default;
 };
 
+// The value the evaluation of `source` gives, named again by the construct that
+// evaluates it, as clang's `OpaqueValueExpr` names one. A call computing a name
+// through a virtual interface (LRM 25.5.4, 25.9) evaluates the handle once and
+// names it so in each argument it reads out of the instance.
+struct OpaqueValueRef {
+  ExprId source;
+
+  auto operator==(const OpaqueValueRef&) const -> bool = default;
+};
+
 // The routed reference to an object is a primary where an interface instance is
 // named as a value (LRM 25.9): the name stands for the instance itself, which a
 // virtual interface may then hold, rather than for a member of it.
@@ -72,8 +83,8 @@ struct QueueLastIndex {
 using Primary = std::variant<
     IntegerLiteral, StringLiteral, RealLiteral, NullLiteral, ThisHandle,
     RandomizedObject, QueueLastIndex, ProceduralVarRef, ClassPropertyRef,
-    StaticPropertyRef, RoutedValueRef, RoutedViewPlaceRef, RoutedViewValueRef,
-    RoutedObjectRef, ScopeArgumentRef, IterationBindingRef, PatternVarRef,
-    NamespaceValueRef>;
+    StaticPropertyRef, RoutedValueRef, RoutedViewPlaceRef, RoutedObjectRef,
+    ScopeArgumentRef, IterationBindingRef, PatternVarRef, NamespaceValueRef,
+    OpaqueValueRef>;
 
 }  // namespace lyra::hir

@@ -32,9 +32,8 @@ struct InterfaceInstanceAccessExpr {
 // A component of an instance reached through a virtual interface, at the
 // position the name was counted out of in `scope_class`, this unit's record of
 // the class the descent lands on: a member, or a name a view of the interface
-// defines (LRM 25.5.4), which the front end holds as a member access as well.
-// What such a name stands for is the translation's to work out, from what the
-// interface published.
+// gives storage (LRM 25.5.4), whose parts that class states. A name a view
+// computes is no component, its use being a call on the instance.
 //
 // An expression reads and writes the component through it, and a wait watches
 // it through the same designation: which instance's variable that is, is known

@@ -128,11 +128,11 @@ auto LowerNamedValue(
     ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::NamedValueExpression& named) -> diag::Result<hir::Expr>;
 
-// A hierarchical reference, which never names a variable of the code it is
-// written in: it resolves into a cross-unit member binding on the referrer's
-// structural scope.
+// A hierarchical reference, which names what a path from the referrer's scope
+// reaches, or, where that is a declaration the code `lowerer` lowers is handed
+// the value of, the parameter standing for it.
 auto LowerHierarchicalValue(
-    UnitLowerer& unit_lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::HierarchicalValueExpression& hve)
     -> diag::Result<hir::Expr>;
 

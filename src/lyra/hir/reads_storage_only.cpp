@@ -105,10 +105,10 @@ auto IsDeclaredByABody(const Primary& primary) -> bool {
           [](const StaticPropertyRef&) { return false; },
           [](const RoutedValueRef&) { return false; },
           [](const RoutedViewPlaceRef&) { return false; },
-          [](const RoutedViewValueRef&) { return false; },
           [](const RoutedObjectRef&) { return false; },
           [](const ScopeArgumentRef&) { return false; },
-          [](const NamespaceValueRef&) { return false; }},
+          [](const NamespaceValueRef&) { return false; },
+          [](const OpaqueValueRef&) { return false; }},
       primary);
 }
 

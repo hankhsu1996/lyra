@@ -1,10 +1,9 @@
 #pragma once
 
-// Lowering of a use of a name a modport defines (LRM 25.5.4). HIR states the
-// use as the front end holds it, and what the name stands for is read here, out
-// of the view the interface published. A name is storage, which is one place or
-// several joined as a concatenation of places is (LRM 11.4.12), or a value the
-// interface computes, which is a call on the instance.
+// Lowering of a use of a name a modport gives to storage (LRM 25.5.4). HIR
+// states the use as the front end holds it, and what the name stands for is
+// read here, out of the view the interface published: one place, or several
+// joined as a concatenation of places is (LRM 11.4.12).
 
 #include <optional>
 #include <variant>
@@ -27,14 +26,12 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-// A use of a name a view defines: which name, and how the instance is reached,
-// over routes a port or a hierarchical name sealed -- one per part of a name
-// that is storage, one to the object of a name that is a value -- or through
-// the virtual interface the use evaluates (LRM 25.9).
+// A use of a name a view gives to storage: which name, and how the instance is
+// reached, over routes a port or a hierarchical name sealed, one per part, or
+// through the virtual interface the use evaluates (LRM 25.9).
 struct ViewNameUse {
   std::variant<
-      const hir::ViewPlaceRoute*, const hir::ViewValueRoute*,
-      const hir::InterfaceInstanceAccessExpr*>
+      const hir::ViewPlaceRoute*, const hir::InterfaceInstanceAccessExpr*>
       reached;
   hir::ScopeClassId scope_class;
   hir::PublishedViewNameId name;
@@ -50,16 +47,8 @@ struct ViewNameUse {
     const ExprLowerer& lowerer, const hir::RoutedViewPlaceRef& reference)
     -> ViewNameUse;
 
-[[nodiscard]] auto ViewNameUseOf(
-    const ExprLowerer& lowerer, const hir::RoutedViewValueRef& reference)
-    -> ViewNameUse;
-
-// Whether `use` names one place, where the name stands for one part of its own
-// type. Any other name is several places joined, or a value.
-[[nodiscard]] auto IsOneViewPlace(
-    const UnitLowerer& unit_lowerer, const ViewNameUse& use) -> bool;
-
-// Whether `use` names several places joined.
+// Whether `use` names several places joined, where any other names one place of
+// its own type.
 [[nodiscard]] auto IsViewJoin(
     const UnitLowerer& unit_lowerer, const ViewNameUse& use) -> bool;
 
@@ -81,8 +70,7 @@ auto LowerViewNameParts(
     ExprLowerer& lowerer, WalkFrame frame, const ViewNameUse& use)
     -> diag::Result<std::vector<ViewPart>>;
 
-// The one place `use` names. A join is several and a value is none, so a
-// construct asking one place of either is not yet carried out.
+// The one place `use` names, asked only where it is no join.
 auto LowerViewNamePlace(
     ExprLowerer& lowerer, WalkFrame frame, const ViewNameUse& use)
     -> diag::Result<AccessPath>;

@@ -329,9 +329,23 @@ endinterface
 `r` is not renamed, so `M` publishes nothing for it and a referrer reaches `r` as the published
 member. `Low` is given an expression that names storage, so it is published as the projection
 `r[3:0]` with type `logic [3:0]`, and every assignment form -- blocking, nonblocking, compound,
-continuous, a force -- reaches it as storage. `Sum` is given an expression that names none, so it is
-published as a subroutine of `Bus` evaluating `r + s`, with `r` and `s` beside it as what a wait on
-`Sum` watches.
+continuous, a force -- reaches it as storage.
+
+`Sum` is given an expression that names none, so it is published as a subroutine of `Bus` evaluating
+`r + s`, with the members it reads, `r` and `s`, which it takes by read-only reference in that
+order. Every use of `Sum` is a call of it handed those members of the instance the use reaches:
+
+```systemverilog
+b = bus.Sum;             // Sum(bus.r, bus.s)
+b = $sampled(bus.Sum);   // Sum($sampled(bus.r), $sampled(bus.s))
+@(bus.Sum);              // waits on bus.r and bus.s
+```
+
+So the members' values are the reader's to state, and the sampled value of `Sum` is the expression
+over the sampled values of what it reads (LRM 16.5.1) with nothing in `Bus` saying so. A use through
+a virtual interface evaluates the handle once, for the call, and each member handed over names that
+evaluated handle again. The source writes no function call at such a use, so a constraint reads
+`Sum` as it reads a member, and orders nothing by it (LRM 18.5.11).
 
 ### Naming a `$unit` scope
 

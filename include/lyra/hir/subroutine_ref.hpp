@@ -15,6 +15,7 @@
 #include "lyra/hir/interface_member_access.hpp"
 #include "lyra/hir/namespace.hpp"
 #include "lyra/hir/published_callable.hpp"
+#include "lyra/hir/published_modport.hpp"
 #include "lyra/hir/randomization_hook.hpp"
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/structural_hops.hpp"
@@ -186,10 +187,14 @@ using UnitObjectReceiver =
 // declaring unit published the scope as, and `callable` the entry the name
 // resolved to, so what the call passes and what it awaits come from what was
 // published rather than from the declaration behind it.
+//
+// `view_name` is the name of a view the call is the value of, where the source
+// wrote that name rather than a call (LRM 25.5.4).
 struct PublishedScopeMethodRef {
   UnitObjectReceiver receiver;
   ScopeClassId scope_class;
   PublishedCallableId callable;
+  std::optional<PublishedViewNameId> view_name;
 
   auto operator==(const PublishedScopeMethodRef&) const -> bool = default;
 };
@@ -273,5 +278,30 @@ using SubroutineRef = std::variant<
     SystemSubroutineRef, BuiltinMethodRef, EnumMethodRef,
     ArrayIteratorMethodRef, PastValueRef, ValueChangeRef, ForeignImportRef,
     NamespaceSubroutineRef, PublishedScopeMethodRef>;
+
+// The instance a call reaches the scope declaring the import `callee` in
+// through a virtual interface (LRM 25.9), null where it reaches none so.
+inline auto HeldInstanceOf(const ForeignImportRef& callee)
+    -> const InterfaceInstanceAccessExpr* {
+  if (!callee.declaring_scope.has_value()) return nullptr;
+  const auto* published =
+      std::get_if<PublishedDeclaringScope>(&*callee.declaring_scope);
+  return published == nullptr
+             ? nullptr
+             : std::get_if<InterfaceInstanceAccessExpr>(&published->receiver);
+}
+
+// The instance a virtual interface holds that a call reaches `callee` in, null
+// where it reaches none so.
+inline auto HeldInstanceOf(const SubroutineRef& callee)
+    -> const InterfaceInstanceAccessExpr* {
+  if (const auto* import = std::get_if<ForeignImportRef>(&callee)) {
+    return HeldInstanceOf(*import);
+  }
+  const auto* published = std::get_if<PublishedScopeMethodRef>(&callee);
+  return published == nullptr
+             ? nullptr
+             : std::get_if<InterfaceInstanceAccessExpr>(&published->receiver);
+}
 
 }  // namespace lyra::hir

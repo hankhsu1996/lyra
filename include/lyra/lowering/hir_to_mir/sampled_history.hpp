@@ -11,6 +11,7 @@
 #include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
 
@@ -49,6 +50,14 @@ void ArmSampledPlaces(
 [[nodiscard]] auto ReadOfKeptPiece(
     ExprLowerer& lowerer, const hir::Expr& expr, const WalkFrame& frame)
     -> std::optional<diag::Result<mir::Expr>>;
+
+// Where the member `member` of the instance `object` points to, which a virtual
+// interface names, lies for a read of `frame`: in that instance, or, as of an
+// earlier tick, where the outermost of the frame's prior ticks keeps what it
+// held then (LRM 16.9.3, 25.9).
+[[nodiscard]] auto HeldMemberRead(
+    ExprLowerer& lowerer, const WalkFrame& frame, mir::ExprId object,
+    const MemberOfEveryScope& member) -> diag::Result<mir::Expr>;
 
 // `$past`: the operand where the call stands, read as of the tick the call
 // names (LRM 16.9.3).

@@ -277,6 +277,14 @@ struct Position {
 auto PositionsOf(const ConstraintWriter& w, const hir::Projection& projection)
     -> std::vector<Position>;
 
+// The select `id` is where a constraint reads it, where it is one. A name a
+// view computes is read through a virtual interface as one it gives storage is:
+// a component of the instance, which the answer may pick (LRM 18.4, 25.5.4).
+// The source calls no function there, so none is called before the constraint
+// is solved (LRM 18.5.11).
+auto SelectOf(const ConstraintWriter& w, hir::ExprId id)
+    -> std::optional<hir::Projection>;
+
 // Whether `projection` takes a part of the value it selects from -- an element,
 // a member, a slice -- rather than bits of an integral value, which are bits
 // of that value's term.

@@ -506,10 +506,12 @@ auto ClassDeclLowerer::DeclareShape(ClassShape* declaring_shape)
   // its home is brought up, which a run-time class has no step for.
   if (std::holds_alternative<RunTimeClassStorage>(class_storage)) {
     const auto refuse_kept_piece =
-        [](const hir::SubroutineDecl& body) -> diag::Result<void> {
+        [&](const hir::SubroutineDecl& body) -> diag::Result<void> {
       const hir::ExpressionArenas& code = body.body.code;
       for (const hir::ExprId call : SampledValueCalls(code.exprs)) {
-        if (KeptPieces(code, call).empty()) continue;
+        if (KeptPieces(unit_lowerer.Hir().scope_classes, code, call).empty()) {
+          continue;
+        }
         return diag::Fail(
             code.exprs.Get(call).span,
             diag::DiagCode::kUnsupportedExpressionForm,

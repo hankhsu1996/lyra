@@ -534,7 +534,8 @@ auto LowerObjectSubroutineCall(
                   hir::PublishedScopeMethodRef{
                       .receiver = std::move(on->receiver),
                       .scope_class = scope_class,
-                      .callable = *callable},
+                      .callable = *callable,
+                      .view_name = std::nullopt},
               .arguments =
                   std::move(actuals).Through(prototype.interface, frame, span)},
       .span = frame.InternSpan(span),
@@ -680,7 +681,8 @@ auto LowerHeldInterfaceCall(
                   hir::PublishedScopeMethodRef{
                       .receiver = std::move(held.receiver),
                       .scope_class = held.scope_class,
-                      .callable = *callable},
+                      .callable = *callable,
+                      .view_name = std::nullopt},
               .arguments =
                   std::move(actuals).Through(prototype.interface, frame, span)},
       .span = frame.InternSpan(span)};
@@ -709,6 +711,24 @@ auto IsTriggeredStateOfEvent(const slang::ast::CallExpression& call) -> bool {
   return call.isSystemCall() && call.getSubroutineName() == "triggered" &&
          call.arguments().size() == 1 && call.arguments()[0]->type->isEvent();
 }
+
+// Whether an expression asks an event for its triggered state.
+class TriggeredStateFinder
+    : public slang::ast::ASTVisitor<
+          TriggeredStateFinder, slang::ast::VisitFlags::Expressions> {
+ public:
+  void handle(const slang::ast::CallExpression& call) {
+    found_ = found_ || IsTriggeredStateOfEvent(call);
+    visitDefault(call);
+  }
+
+  [[nodiscard]] auto Found() const -> bool {
+    return found_;
+  }
+
+ private:
+  bool found_ = false;
+};
 
 // A call to a system task or function (LRM 20, 21), or to a method the
 // language defines on a value of a built-in type, which the front end spells
@@ -1384,6 +1404,12 @@ auto LowerSubroutineCall(
 }
 
 }  // namespace
+
+auto ReadsTriggeredState(const slang::ast::Expression& expr) -> bool {
+  TriggeredStateFinder finder;
+  expr.visit(finder);
+  return finder.Found();
+}
 
 // The front end makes a class's `randomize()` and the scope randomize each a
 // call of a system subroutine of that name, and keeps only the class's on class

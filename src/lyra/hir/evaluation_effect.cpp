@@ -19,9 +19,6 @@ auto EffectOfNaming(const Primary& primary) -> EvaluationEffect {
           // A property named bare is one of the object the method runs on (LRM
           // 8.4).
           [](const ClassPropertyRef&) { return kOther; },
-          // A name a view offers as a value is computed by a call no callee
-          // here names, which may do anything.
-          [](const RoutedViewValueRef&) { return kOther; },
           [](const IntegerLiteral&) { return kNone; },
           [](const StringLiteral&) { return kNone; },
           [](const RealLiteral&) { return kNone; },
@@ -37,7 +34,8 @@ auto EffectOfNaming(const Primary& primary) -> EvaluationEffect {
           [](const ScopeArgumentRef&) { return kNone; },
           [](const IterationBindingRef&) { return kNone; },
           [](const PatternVarRef&) { return kNone; },
-          [](const NamespaceValueRef&) { return kNone; }},
+          [](const NamespaceValueRef&) { return kNone; },
+          [](const OpaqueValueRef&) { return kNone; }},
       primary);
 }
 

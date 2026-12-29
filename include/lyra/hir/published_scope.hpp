@@ -5,9 +5,11 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 
 #include "lyra/base/id.hpp"
 #include "lyra/base/indexed_arena.hpp"
+#include "lyra/base/internal_error.hpp"
 #include "lyra/hir/by_declaration.hpp"
 #include "lyra/hir/published_callable.hpp"
 #include "lyra/hir/published_clocking.hpp"
@@ -228,6 +230,31 @@ struct ScopeClassSignature {
   [[nodiscard]] auto ViewName(PublishedViewNameId id) const
       -> const ViewDefinedName& {
     return modports.Get(id.modport).ports.Get(id.port).meaning;
+  }
+
+  // The storage the name `id` stands for. Only a use of such a name is stated
+  // by the name, a use of a computed one being a call.
+  [[nodiscard]] auto ViewPlace(PublishedViewNameId id) const
+      -> const ViewDefinedPlace& {
+    const auto* place = std::get_if<ViewDefinedPlace>(&ViewName(id));
+    if (place == nullptr) {
+      throw InternalError(
+          "ScopeClassSignature::ViewPlace: a name a view computes was read as "
+          "storage -- please report this as a bug");
+    }
+    return *place;
+  }
+
+  // What evaluates the name `id`, which a call that is the name's value names.
+  [[nodiscard]] auto ViewComputed(PublishedViewNameId id) const
+      -> const ViewComputedValue& {
+    const auto* computed = std::get_if<ViewComputedValue>(&ViewName(id));
+    if (computed == nullptr) {
+      throw InternalError(
+          "ScopeClassSignature::ViewComputed: a name a view gives storage was "
+          "called for its value -- please report this as a bug");
+    }
+    return *computed;
   }
 
   // Whether `place` is one place rather than a join. Joining is what gives a

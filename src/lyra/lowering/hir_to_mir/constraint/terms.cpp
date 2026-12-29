@@ -669,8 +669,7 @@ auto ReachedPartOf(const ConstraintWriter& w, hir::ExprId id)
   if (const std::optional<Reduction> reduction = ReducedArray(w, id)) {
     return ReducedElements{.reduction = *reduction};
   }
-  const std::optional<hir::Projection> projection =
-      hir::ProjectionOf(w.Lowerer().HirExprs(), id);
+  const std::optional<hir::Projection> projection = SelectOf(w, id);
   if (projection.has_value() && SelectsPart(w, *projection)) {
     return HeldPart{};
   }

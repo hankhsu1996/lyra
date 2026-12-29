@@ -377,9 +377,10 @@ class Writer {
                 [&](const ViewComputedValue& computed) {
                   Mark('c');
                   Number(computed.evaluate.value);
-                  List(computed.observes, [&](PublishedMemberId member) {
+                  List(computed.reads, [&](PublishedMemberId member) {
                     Number(member.value);
                   });
+                  Mark(computed.reads_triggered_state ? 't' : 'v');
                 }},
             port.meaning);
       });

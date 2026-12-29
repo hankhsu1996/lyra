@@ -83,19 +83,28 @@ auto HandleReadThrough(const ConstraintWriter& w, hir::ExprId id)
   return handle;
 }
 
-// The virtual interface `id` reaches a component through, where it reaches one.
+// The virtual interface that evaluating `id` tests for null: the one `id`
+// reaches a component through, or calls a subroutine through. One named again
+// was tested by the call that evaluated it.
 auto VirtualInterfaceReadThrough(const ConstraintWriter& w, hir::ExprId id)
     -> std::optional<hir::ExprId> {
   const hir::Expr& expr = HirExpr(w, id);
+  const hir::InterfaceInstanceAccessExpr* instance =
+      std::get_if<hir::InterfaceInstanceAccessExpr>(&expr.data);
   if (const auto* member =
           std::get_if<hir::InterfaceMemberAccessExpr>(&expr.data)) {
-    return member->instance.handle;
+    instance = &member->instance;
+  } else if (const auto* call = std::get_if<hir::CallExpr>(&expr.data)) {
+    instance = hir::HeldInstanceOf(call->callee);
   }
-  if (const auto* instance =
-          std::get_if<hir::InterfaceInstanceAccessExpr>(&expr.data)) {
-    return instance->handle;
+  if (instance == nullptr) return std::nullopt;
+  const auto* primary =
+      std::get_if<hir::PrimaryExpr>(&HirExpr(w, instance->handle).data);
+  if (primary != nullptr &&
+      std::holds_alternative<hir::OpaqueValueRef>(primary->data)) {
+    return std::nullopt;
   }
-  return std::nullopt;
+  return instance->handle;
 }
 
 // A read that may meet an error of its own (LRM 18.5.12): a property read or a
@@ -424,10 +433,20 @@ auto WhereReadsOnTheWaySucceed(
       return then(at);
     }
     const hir::Projection& step = steps[taken];
+    const PartStatement rest = [&](const ConstraintWriter& after) {
+      return past(after, taken + 1);
+    };
     PartStatement read = [&](const ConstraintWriter& in) {
       return WhereReadSucceeds(
           in, step.select, ReachingReadOf(in, step.select),
-          [&](const ConstraintWriter& after) { return past(after, taken + 1); },
+          [&](const ConstraintWriter& after) {
+            // A step a call takes gives a value and no place, so what lies past
+            // it is a part of that value, held.
+            return std::holds_alternative<hir::CallExpr>(
+                       HirExpr(after, step.select).data)
+                       ? WithHeld(after, step.select, rest)
+                       : rest(after);
+          },
           missing);
     };
     const std::vector<Position> positions = PositionsOf(w, step);

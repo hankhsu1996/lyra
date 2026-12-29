@@ -118,7 +118,6 @@ auto RootOf(const ConstraintWriter& w, hir::ExprId id) -> Root {
                        ? storage
                        : held;
           },
-          [&](const hir::RoutedViewValueRef&) { return held; },
           [&](const hir::RoutedObjectRef&) { return held; },
           [&](const hir::ScopeArgumentRef&) { return held; },
           [&](const hir::IterationBindingRef& r) -> Root {
@@ -131,7 +130,8 @@ auto RootOf(const ConstraintWriter& w, hir::ExprId id) -> Root {
             std::unreachable();
           },
           [&](const hir::PatternVarRef&) { return held; },
-          [&](const hir::NamespaceValueRef&) { return storage; }},
+          [&](const hir::NamespaceValueRef&) { return storage; },
+          [&](const hir::OpaqueValueRef&) { return held; }},
       primary->data);
 }
 
@@ -355,6 +355,25 @@ auto PositionsOf(const ConstraintWriter& w, const hir::Projection& projection)
       projection.kind);
 }
 
+auto SelectOf(const ConstraintWriter& w, hir::ExprId id)
+    -> std::optional<hir::Projection> {
+  const auto* call = std::get_if<hir::CallExpr>(&HirExpr(w, id).data);
+  const auto* callee =
+      call == nullptr
+          ? nullptr
+          : std::get_if<hir::PublishedScopeMethodRef>(&call->callee);
+  const auto* held = callee == nullptr || !callee->view_name.has_value()
+                         ? nullptr
+                         : hir::HeldInstanceOf(call->callee);
+  if (held != nullptr) {
+    return hir::Projection{
+        .select = id,
+        .from = held->handle,
+        .kind = hir::InterfaceComponentProjection{}};
+  }
+  return hir::ProjectionOf(w.Lowerer().HirExprs(), id);
+}
+
 auto SelectsPart(const ConstraintWriter& w, const hir::Projection& projection)
     -> bool {
   return !IsIntegral(w, projection.from);
@@ -366,6 +385,14 @@ auto ReachOf(const ConstraintWriter& w, hir::ExprId name) -> Reach {
         .root = BoundRoot(w, name), .projections = {}, .ignored = std::nullopt};
   }
   hir::Place place = hir::PlaceOf(w.Lowerer().HirExprs(), name);
+  while (std::optional<hir::Projection> select = SelectOf(w, place.base)) {
+    hir::Place further = hir::PlaceOf(w.Lowerer().HirExprs(), select->from);
+    place.projections.push_back(*std::move(select));
+    std::ranges::move(
+        further.projections, std::back_inserter(place.projections));
+    place.base = further.base;
+    place.ignored = further.ignored;
+  }
   const auto bound = std::ranges::find_if(
       place.projections,
       [&](const hir::Projection& p) { return w.Frame().Binds(p.from); });
@@ -481,6 +508,9 @@ auto Operands(const ConstraintWriter& w, hir::ExprId id)
             std::vector<hir::ExprId> out;
             if (const auto* m = std::get_if<hir::MethodCallRef>(&e.callee)) {
               out = ReachReads(w, m->receiver);
+            }
+            if (const auto* held = hir::HeldInstanceOf(e.callee)) {
+              out = ReachReads(w, held->handle);
             }
             // An operation over integral values reads the bits of the value
             // it is handed, which a variable of the problem may be, as an

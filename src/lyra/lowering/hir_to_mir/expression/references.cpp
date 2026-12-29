@@ -235,10 +235,9 @@ auto PublishedStorageOf(const ExprLowerer& lowerer, const hir::Expr& expr)
   };
   if (const auto view = ViewNameUseOf(lowerer, expr)) {
     const hir::ScopeClassSignature& scope = signature_of(view->scope_class);
-    const auto* place =
-        std::get_if<hir::ViewDefinedPlace>(&scope.ViewName(view->name));
-    if (place == nullptr || !scope.IsOnePlace(*place)) return std::nullopt;
-    return scope.members.Get(place->parts.front().member).storage;
+    const hir::ViewDefinedPlace& place = scope.ViewPlace(view->name);
+    if (!scope.IsOnePlace(place)) return std::nullopt;
+    return scope.members.Get(place.parts.front().member).storage;
   }
   if (const auto* primary = std::get_if<hir::PrimaryExpr>(&expr.data)) {
     const auto* routed = std::get_if<hir::RoutedValueRef>(&primary->data);
@@ -428,10 +427,6 @@ auto LowerHirPrimaryExpr(
             return LowerViewNameValue(
                 lowerer, frame, ViewNameUseOf(lowerer, v), result_type);
           },
-          [&](const hir::RoutedViewValueRef& v) -> diag::Result<mir::Expr> {
-            return LowerViewNameValue(
-                lowerer, frame, ViewNameUseOf(lowerer, v), result_type);
-          },
           [&](const hir::RoutedObjectRef& o) -> mir::Expr {
             return LowerRoutedObjectRefExpr(
                 lowerer.EnclosingScopeLowerer(), frame, o, result_type);
@@ -448,6 +443,15 @@ auto LowerHirPrimaryExpr(
               return *std::move(made);
             }
             return LowerNamespaceValueRefExpr(lowerer.Owner(), r);
+          },
+          [&](const hir::OpaqueValueRef& r) -> diag::Result<mir::Expr> {
+            if (!frame.Binds(r.source)) {
+              throw InternalError(
+                  "LowerHirPrimaryExpr: a value named again is held by no "
+                  "construct around it -- please report this as a bug");
+            }
+            return lowerer.LowerAsPlace(
+                lowerer.HirExprs().Get(r.source), frame);
           },
       },
       p);

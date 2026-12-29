@@ -25,6 +25,7 @@
 #include "lyra/hir/param_direction.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/lowering/ast_to_hir/covergroup_access.hpp"
+#include "lyra/lowering/ast_to_hir/evaluator_parameter.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
@@ -209,12 +210,12 @@ auto AccessesOfFunctionBody(
 auto AccessesOfEvaluator(
     ProcessLowerer& proc, WalkFrame frame, const slang::ast::Expression& expr,
     hir::ParamDirection result_direction,
-    std::span<const slang::ast::FormalArgumentSymbol* const> parameters)
-    -> hir::AccessSummary {
+    std::span<const EvaluatorParameter> parameters) -> hir::AccessSummary {
   NodeAccesses text = proc.Owner().Sensitivity().AnalyzeActualAccesses(
       expr, proc.ContainingSymbol(), result_direction);
   const auto handed = [&](const AccessedPart& part) {
-    return std::ranges::contains(parameters, part.symbol);
+    return std::ranges::contains(
+        parameters, part.symbol, &EvaluatorParameter::variable);
   };
   std::erase_if(text.reads, handed);
   for (WriteGroup& group : text.writes) {
