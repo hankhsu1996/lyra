@@ -23,10 +23,9 @@
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/binary_op.hpp"
@@ -77,9 +76,8 @@ auto ScanCompletionComponents(
 // The format argument the scan binds. A literal is its characters, a zero one
 // among them, which `$sscanf` counts as white space (LRM 5.9, 21.3.4.3(a)); any
 // other argument is the value it evaluates to.
-template <ExprLowerer Lowerer>
 auto LowerFormatArgument(
-    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId argument)
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId argument)
     -> diag::Result<mir::Expr> {
   const auto& exprs = lowerer.HirExprs();
   if (const hir::StringLiteral* literal =
@@ -125,9 +123,8 @@ auto EmitScanOperandsKnown(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto LowerScanSystemSubroutineCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::ScanSystemSubroutineInfo& info) -> diag::Result<mir::Expr> {
   // $fscanf(fd, format, target...) / $sscanf(str, format, target...) --
   // LRM 21.3.4.3. Source and format, then one output per conversion that
@@ -312,12 +309,5 @@ auto LowerScanSystemSubroutineCall(
   const mir::ExprId count_id = body.LocalPlace(count_var, integer_t);
   return steps.Build(count_id);
 }
-
-template auto LowerScanSystemSubroutineCall(
-    ProcessLowerer&, WalkFrame, const hir::CallExpr&,
-    const support::ScanSystemSubroutineInfo&) -> diag::Result<mir::Expr>;
-template auto LowerScanSystemSubroutineCall(
-    const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&,
-    const support::ScanSystemSubroutineInfo&) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

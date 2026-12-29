@@ -13,7 +13,7 @@
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
-#include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
@@ -132,22 +132,18 @@ auto LowerImplicitMemberExpr(
     const slang::ast::Symbol& member, const slang::ast::Type& type,
     source::Span span) -> diag::Result<hir::Expr>;
 
-auto LowerNamedValueProc(
-    ProcessLowerer& proc, WalkFrame frame,
+// A name: a variable of the code `lowerer` lowers, or a declaration around it.
+auto LowerNamedValue(
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::NamedValueExpression& named) -> diag::Result<hir::Expr>;
 
-// A hierarchical reference has the same shape across procedural and
-// structural contexts (it always resolves into a cross-unit member binding on
-// the referrer's structural scope), so this entry is generic over the calling
-// context rather than split into Proc / Structural variants.
+// A hierarchical reference, which never names a variable of the code it is
+// written in: it resolves into a cross-unit member binding on the referrer's
+// structural scope.
 auto LowerHierarchicalValue(
     UnitLowerer& unit_lowerer, WalkFrame frame,
     const slang::ast::HierarchicalValueExpression& hve)
     -> diag::Result<hir::Expr>;
-
-auto LowerNamedValueStructural(
-    UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::NamedValueExpression& named) -> diag::Result<hir::Expr>;
 
 // A name standing for the thing it names rather than for a value read from
 // it: an interface instance where a value is expected (LRM 25.9), which is

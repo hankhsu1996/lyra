@@ -106,7 +106,7 @@ void ExpectRefused(
 }
 
 auto AddLeaf(CompilationUnit& unit) -> ExprId {
-  return unit.root_scope.exprs.Add(
+  return unit.root_scope.code.exprs.Add(
       Expr{
           .type = unit.builtins.int_type,
           .data = PrimaryExpr{.data = NullLiteral{}},
@@ -114,7 +114,7 @@ auto AddLeaf(CompilationUnit& unit) -> ExprId {
 }
 
 auto AddSum(CompilationUnit& unit, ExprId lhs, ExprId rhs) -> ExprId {
-  return unit.root_scope.exprs.Add(
+  return unit.root_scope.code.exprs.Add(
       Expr{
           .type = unit.builtins.int_type,
           .data = BinaryExpr{.op = BinaryOp::kAdd, .lhs = lhs, .rhs = rhs},
@@ -158,7 +158,7 @@ void Assign(CompilationUnit& unit, ExprId lhs, ExprId rhs) {
 }
 
 auto AddLeaf(const CompilationUnit& unit, ProceduralBody& body) -> ExprId {
-  return body.exprs.Add(
+  return body.code.exprs.Add(
       Expr{
           .type = unit.builtins.int_type,
           .data = PrimaryExpr{.data = NullLiteral{}},
@@ -274,7 +274,7 @@ TEST(HirVerifyTest, ADeclarationAssignmentIsHeldByItsVariable) {
   const auto declaring = [](bool shared_with_a_statement) {
     return UnitWithProcess([=](const CompilationUnit& u, ProceduralBody& b) {
       const ExprId assigned = AddLeaf(u, b);
-      b.procedural_vars.Add(
+      b.code.procedural_vars.Add(
           ProceduralVarDecl{
               .name = std::nullopt,
               .type = u.builtins.int_type,
@@ -293,7 +293,7 @@ TEST(HirVerifyTest, AConstantIsHeldByItsPattern) {
   const auto matching = [](bool shared_with_an_arm) {
     return UnitWithProcess([=](const CompilationUnit& u, ProceduralBody& b) {
       const ExprId constant = AddLeaf(u, b);
-      const PatternId pattern = b.patterns.Add(
+      const PatternId pattern = b.code.patterns.Add(
           Pattern{
               .data = ConstantPattern{.value = constant},
               .subject_type = u.builtins.int_type,
@@ -301,7 +301,7 @@ TEST(HirVerifyTest, AConstantIsHeldByItsPattern) {
       const ExprId subject = AddLeaf(u, b);
       const ExprId then_value = shared_with_an_arm ? constant : AddLeaf(u, b);
       const ExprId else_value = AddLeaf(u, b);
-      return std::vector<ExprId>{b.exprs.Add(
+      return std::vector<ExprId>{b.code.exprs.Add(
           Expr{
               .type = u.builtins.int_type,
               .data =
@@ -520,7 +520,7 @@ TEST(HirVerifyTest, EveryReadOfAClassNeedsItsDeclaration) {
       CompilationUnit&, ProceduralBody&, ClassId)>;
   const auto expr = [](const CompilationUnit& u, ProceduralBody& b,
                        ExprData data) {
-    return b.exprs.Add(
+    return b.code.exprs.Add(
         Expr{
             .type = u.builtins.int_type,
             .data = std::move(data),
@@ -595,7 +595,7 @@ TEST(HirVerifyTest, EveryReadOfAClassNeedsItsDeclaration) {
        }},
       {"a dynamic cast",
        [&](CompilationUnit& u, ProceduralBody& b, ClassId cls) {
-         const ExprId destination = b.exprs.Add(
+         const ExprId destination = b.code.exprs.Add(
              Expr{
                  .type = u.types.Intern(Type{ClassHandleType{.class_id = cls}}),
                  .data = PrimaryExpr{.data = NullLiteral{}},
@@ -777,7 +777,7 @@ TEST(HirVerifyTest, ANamespaceMemberIsNamedThroughAnEntryTheUnitHolds) {
         u.namespaces.SetDeclaration(owner, std::move(declared));
       }
       return std::vector<ExprId>{
-          b.exprs.Add(
+          b.code.exprs.Add(
               Expr{
                   .type = u.builtins.int_type,
                   .data =
@@ -787,7 +787,7 @@ TEST(HirVerifyTest, ANamespaceMemberIsNamedThroughAnEntryTheUnitHolds) {
                                   .owner = owner,
                                   .variable = NamespaceVariableId{variable}}},
                   .span = kReading}),
-          b.exprs.Add(
+          b.code.exprs.Add(
               Expr{
                   .type = u.builtins.void_type,
                   .data =
@@ -854,7 +854,7 @@ TEST(HirVerifyTest, ACoverageItemIsNamedThroughACovergroupTheUnitHolds) {
       };
       const CovergroupId g = covergroup("g", holds);
       const CovergroupId h = covergroup("h", true);
-      return std::vector<ExprId>{b.exprs.Add(
+      return std::vector<ExprId>{b.code.exprs.Add(
           Expr{
               .type = u.builtins.void_type,
               .data =
@@ -971,7 +971,7 @@ TEST(HirVerifyTest, AnExpressionOutsideTheArenaIsRefused) {
   ExpectRefused(UnitWithProcess(stating, kNowhere), {}, kBlock, {kSays});
 
   const auto declaring = [&](CompilationUnit& u, ProceduralBody& b) {
-    b.procedural_vars.Add(
+    b.code.procedural_vars.Add(
         ProceduralVarDecl{
             .name = std::nullopt,
             .type = u.builtins.int_type,

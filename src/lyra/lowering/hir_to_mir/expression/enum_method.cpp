@@ -16,8 +16,7 @@
 #include "lyra/lowering/hir_to_mir/constraint/constraint_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/evaluation_domain.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -142,11 +141,8 @@ auto LowerEnumMethod(
 }
 
 template auto LowerEnumMethod(
-    ProcessLowerer&, WalkFrame, const hir::CallExpr&, hir::EnumMethodRef,
+    ExprLowerer&, WalkFrame, const hir::CallExpr&, hir::EnumMethodRef,
     mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerEnumMethod(
-    const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&,
-    hir::EnumMethodRef, mir::TypeId) -> diag::Result<mir::Expr>;
 template auto LowerEnumMethod(
     const ConstraintLowerer&, WalkFrame, const hir::CallExpr&,
     hir::EnumMethodRef, mir::TypeId) -> diag::Result<SymbolicValue>;

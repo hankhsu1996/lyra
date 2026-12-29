@@ -36,16 +36,14 @@ namespace lyra::lowering::ast_to_hir {
     -> bool;
 
 // The options `options` names, read and written as a variable is.
-template <ExprLowerer Lowerer>
 auto LowerCoverageOptions(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::Expression& options, source::Span span)
     -> diag::Result<hir::Expr>;
 
 // The member `option` names of the options it is reached through.
-template <ExprLowerer Lowerer>
 auto LowerCoverageOption(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::MemberAccessExpression& option, source::Span span)
     -> diag::Result<hir::Expr>;
 
@@ -59,18 +57,16 @@ auto EmbeddingObject(const WalkFrame& frame, source::Span span) -> hir::ExprId;
 
 // `new` of a covergroup (LRM 19.3), given what the source passed, already
 // lowered.
-template <ExprLowerer Lowerer>
 auto LowerNewCovergroup(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::NewCovergroupExpression& expr,
     std::vector<hir::ExprId> arguments, source::Span span)
     -> diag::Result<hir::Expr>;
 
 // A call of a built-in method of a covergroup, a coverpoint or a cross (LRM
 // 19.8), given what the source passed, already lowered.
-template <ExprLowerer Lowerer>
 auto LowerCovergroupMethodCall(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call,
     std::vector<std::optional<hir::ExprId>> arguments, source::Span span)
     -> diag::Result<hir::Expr>;

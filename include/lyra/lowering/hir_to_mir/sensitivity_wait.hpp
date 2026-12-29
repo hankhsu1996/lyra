@@ -31,8 +31,7 @@ namespace lyra::lowering::hir_to_mir {
 
 class AccessSummaryBuilder;
 class ClosureBuilder;
-class ProcessLowerer;
-class StructuralScopeLowerer;
+class ExprLowerer;
 class UnitLowerer;
 
 // What a leaf watching for an event to be triggered watches: the
@@ -82,21 +81,17 @@ struct WholeDestination {};
 using DriveWrites =
     std::variant<std::span<const hir::StaticPrefix>, WholeDestination>;
 
-// Each wait builder below is templated over the lowering the wait is built in
-// -- a procedural body's or a scope's own -- except an implicit list's, which
-// only a procedure has. Only a leaf that is a route asks it for the scope that
-// route is counted from, so a body sitting inside no scope, a class method of
-// a package, builds a wait over the leaves it can have.
+// Only a leaf that is a route asks the lowering a wait is built in for the
+// scope that route is counted from, so a body sitting inside no scope, a class
+// method of a package, builds a wait over the leaves it can have.
 
 // The observable storage one leaf names, as the place an operation on the cell
 // acts through. A leaf reaches either a cell of this design through its route,
 // or the one program-global cell a unit's namespace owns (LRM 26.2); the two
 // are told apart here rather than by everything that needs to name what a leaf
 // watches.
-template <typename Lowerer>
 [[nodiscard]] auto BuildObservableCellExpr(
-    mir::Builder block, const WalkFrame& frame,
-    const mir::CompilationUnit& unit, Lowerer& lowerer,
+    mir::Builder block, const WalkFrame& frame, ExprLowerer& lowerer,
     const hir::ValueTarget& cell) -> mir::ExprId;
 
 // What an evaluation reaches through `object` -- a class handle, or the running
@@ -142,9 +137,8 @@ template <typename Lowerer>
 
 // States each of `cells` as read in the report `report` holds a pointer to,
 // appending to the block `frame` is writing.
-template <typename Lowerer>
 void ReportCells(
-    Lowerer& lowerer, const WalkFrame& frame, mir::LocalId report,
+    ExprLowerer& lowerer, const WalkFrame& frame, mir::LocalId report,
     std::span<const hir::StaticPrefix> cells);
 
 // States in `record` everything `summary` names of a body (LRM 9.2.2.2.1),
@@ -154,9 +148,8 @@ void ReportCells(
 // updates land in (LRM 4.4.2.4); and each body a call enters, which the record
 // follows without running it. A body whose reads cannot be stated says why,
 // and states nothing else.
-template <typename Lowerer>
 auto StateSummary(
-    Lowerer& lowerer, AccessSummaryBuilder& record,
+    ExprLowerer& lowerer, AccessSummaryBuilder& record,
     const hir::AccessSummary& summary) -> diag::Result<void>;
 
 // Tells the report `report` holds a pointer to, as `entry` asks -- everything
@@ -253,28 +246,25 @@ auto BuildStopAtWait(
 // `target_block`. A leaf watching part of its cell names the part by the
 // select the source wrote, whose indices are constants and are lowered here;
 // `lowerer` is the lowering that owns those expressions.
-template <typename Lowerer>
 auto BuildTriggerArray(
-    mir::Builder target_block, const WalkFrame& frame, Lowerer& lowerer,
+    mir::Builder target_block, const WalkFrame& frame, ExprLowerer& lowerer,
     std::span<const ObservedLeaf> leaves) -> diag::Result<mir::ExprId>;
 
 // The wait on `leaves` and the stop at it: reaching a leaf is a candidacy, and
 // the leaf's observation says whether it is an event. The wait is built in
 // `storage_block`, which already declares the leaves' observations, and the
 // returned stop at it is for `stop_block`.
-template <typename Lowerer>
 auto BuildWaitOnStmt(
     mir::Builder storage_block, mir::Builder stop_block, const WalkFrame& frame,
-    Lowerer& lowerer, std::span<const ObservedLeaf> leaves)
+    ExprLowerer& lowerer, std::span<const ObservedLeaf> leaves)
     -> diag::Result<mir::Stmt>;
 
 // The same for a `wait (cond)` reading what `leaves` watch and nothing else
 // (LRM 9.4.3): the returned stop is for the loop in `stop_block` that tests the
 // condition ahead of each stop, and tests it again on a restart (LRM 9.7).
-template <typename Lowerer>
 auto BuildWaitUntilStmt(
     mir::Builder storage_block, mir::Builder stop_block, const WalkFrame& frame,
-    Lowerer& lowerer, std::span<const ObservedLeaf> leaves)
+    ExprLowerer& lowerer, std::span<const ObservedLeaf> leaves)
     -> diag::Result<mir::Stmt>;
 
 // The leaves of a wait sensitive to the variables `sensitivity` names, where a
@@ -289,9 +279,8 @@ auto BuildWaitUntilStmt(
 // The trigger a wait for a change of the whole of `watched` enrols, built in
 // `block`, which is also what a value dump learns of a change by where the
 // wait would.
-template <typename Lowerer>
 auto BuildValueChangeTrigger(
-    mir::Builder block, const WalkFrame& frame, Lowerer& lowerer,
+    mir::Builder block, const WalkFrame& frame, ExprLowerer& lowerer,
     const hir::PrefixCell& watched) -> diag::Result<mir::ExprId>;
 
 // The trigger a wait for a change of the whole of the variable, net or
@@ -305,9 +294,8 @@ auto BuildValueChangeTrigger(
 // does, on the variables `sensitivity_list` names, where a change to any of
 // them once its process waits there is the event (LRM 9.4.2, 9.4.2.2). The
 // stop is for `stop_block`.
-template <typename Lowerer>
 auto BuildValueChangeWaitStmt(
-    mir::Builder stop_block, const WalkFrame& frame, Lowerer& lowerer,
+    mir::Builder stop_block, const WalkFrame& frame, ExprLowerer& lowerer,
     std::span<const hir::StaticPrefix> sensitivity_list)
     -> diag::Result<mir::Stmt>;
 
@@ -316,9 +304,8 @@ auto BuildValueChangeWaitStmt(
 // sensitive to them whenever it executes, its own update included (LRM 4.9.1,
 // 4.9.2), so the wait is the runtime's continuous one; otherwise it is built
 // and stopped at as a timing control's is.
-template <typename Lowerer>
 auto BuildContinuousWaitStmt(
-    mir::Builder stop_block, const WalkFrame& frame, Lowerer& lowerer,
+    mir::Builder stop_block, const WalkFrame& frame, ExprLowerer& lowerer,
     std::span<const hir::StaticPrefix> sensitivity_list)
     -> diag::Result<mir::Stmt>;
 
@@ -329,8 +316,8 @@ auto BuildContinuousWaitStmt(
 // and the wait is built on it. Every statement lands in the block `frame` is
 // writing; the answer is the wait as the body holds it.
 auto HoldImplicitList(
-    const WalkFrame& frame, const ProcessLowerer& lowerer,
-    mir::ConstantId summary) -> HeldWait;
+    const WalkFrame& frame, const ExprLowerer& lowerer, mir::ConstantId summary)
+    -> HeldWait;
 
 // States in `record` what a continuous drive of `lowerer`'s scope writes as it
 // runs, `writes`, and nothing else, each part all of it: where that is the
@@ -338,7 +325,7 @@ auto HoldImplicitList(
 // in, lowered in the record's frame. A place on an object is no variable or
 // net a process reads by name, and is not stated.
 auto StateDriveWritten(
-    const StructuralScopeLowerer& lowerer, AccessSummaryBuilder& record,
+    ExprLowerer& lowerer, AccessSummaryBuilder& record,
     const DriveDestination& destination, const DriveWrites& writes)
     -> diag::Result<void>;
 

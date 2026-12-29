@@ -871,7 +871,7 @@ auto LowerConstraintBlockDecl(
             .data =
                 hir::ConstraintStmt{
                     .constraints =
-                        body.constraints.Add(*std::move(constraints))},
+                        body.code.constraints.Add(*std::move(constraints))},
             .span = declared_at});
   }
   body.root_scope = frame.SealScope(std::move(root));
@@ -1902,7 +1902,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
           hir::StaticPropertyInit{
               .target = StaticPropertyPositionOf(
                   pending.id, support::UnqualifiedName(std::string{prop.name})),
-              .value = static_init.exprs.Add(*std::move(init_expr)),
+              .value = static_init.code.exprs.Add(*std::move(init_expr)),
               .lexical_scope = std::nullopt});
       continue;
     }
@@ -1914,7 +1914,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
     field_inits.push_back(
         hir::FieldInit{
             .target = PropertyPositionOf(pending.id, prop.name),
-            .value = constructor.body.exprs.Add(*std::move(init_expr))});
+            .value = constructor.body.code.exprs.Add(*std::move(init_expr))});
   }
   // A static variable of a method is set once before any process starts, as a
   // static property is (LRM 6.21, 10.5), so its initializer joins theirs; it is
@@ -1932,7 +1932,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
       static_property_inits.push_back(
           hir::StaticPropertyInit{
               .target = StaticPropertyPositionOf(pending.id, local.name),
-              .value = static_init.exprs.Add(*std::move(init_expr)),
+              .value = static_init.code.exprs.Add(*std::move(init_expr)),
               .lexical_scope = LookupProceduralScope(
                   local.var->getParentScope()->asSymbol())});
     }

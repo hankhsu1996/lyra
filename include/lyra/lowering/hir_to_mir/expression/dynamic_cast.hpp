@@ -24,9 +24,8 @@ class ProcessLowerer;
 // classes a handle may refer to are open across compilation units, so the
 // object answers. Where the declared types already settled validity there is no
 // check left and the answer is a constant.
-template <ExprLowerer Lowerer>
 auto LowerHirDynamicCastExpr(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::DynamicCastExpr& c,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::DynamicCastExpr& c,
     mir::TypeId result_type) -> diag::Result<mir::Expr>;
 
 // The task form, typed void: the function's steps, its answer read only to

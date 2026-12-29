@@ -11,6 +11,7 @@
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 
@@ -18,9 +19,8 @@ namespace lyra::lowering::hir_to_mir {
 
 // `expr` evaluated where `statement` stands and held there in a local a body
 // made later reaches by capture.
-template <ExprLowerer L>
-auto EvaluatedAtStatement(
-    L& lowerer, const hir::Expr& expr, const WalkFrame& statement)
+inline auto EvaluatedAtStatement(
+    ExprLowerer& lowerer, const hir::Expr& expr, const WalkFrame& statement)
     -> diag::Result<BindingOriginId> {
   auto value = lowerer.LowerExpr(expr, statement);
   if (!value) return std::unexpected(std::move(value.error()));
@@ -35,10 +35,9 @@ auto EvaluatedAtStatement(
 // `statement` binds already. It is what a procedural concurrent assertion saves
 // where its statement is reached (LRM 16.14.6.1), or a virtual interface one
 // call or one synchronous drive names more than once.
-template <ExprLowerer L>
-auto SaveValues(
-    L& lowerer, std::span<const hir::ExprId> saved, const WalkFrame& statement)
-    -> diag::Result<std::vector<BoundExpr>> {
+inline auto SaveValues(
+    ExprLowerer& lowerer, std::span<const hir::ExprId> saved,
+    const WalkFrame& statement) -> diag::Result<std::vector<BoundExpr>> {
   std::vector<BoundExpr> values(
       statement.bound_exprs.begin(), statement.bound_exprs.end());
   for (const hir::ExprId expr : saved) {

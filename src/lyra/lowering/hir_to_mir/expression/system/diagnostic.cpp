@@ -7,9 +7,9 @@
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/control.hpp"
 #include "lyra/lowering/hir_to_mir/print_items.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -29,16 +29,16 @@ namespace {
 // 21.2.1.4), handed to the diagnostic dispatcher at the severity `entries`
 // names.
 auto BuildReportCall(
-    ProcessLowerer& process, const WalkFrame& frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
     support::ReportEntries entries, std::size_t items_offset)
     -> diag::Result<mir::Expr> {
   auto items_or = BuildDisplayListPrintItems(
-      process, frame, call, support::PrintRadix::kDecimal, items_offset);
+      lowerer, frame, call, support::PrintRadix::kDecimal, items_offset);
   if (!items_or) return std::unexpected(std::move(items_or.error()));
-  auto& unit = process.Owner().Unit();
+  auto& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const auto time_unit_power =
-      static_cast<std::int64_t>(process.Resolution().unit_power);
+      static_cast<std::int64_t>(lowerer.Resolution().unit_power);
   const mir::ExprId items_array =
       block.Add(BuildPrintItemsArray(unit, block, *items_or, time_unit_power));
   const mir::ExprId text_id = block.Add(
@@ -51,30 +51,30 @@ auto BuildReportCall(
 }  // namespace
 
 auto LowerDiagnosticSystemSubroutineCall(
-    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::DiagnosticSystemSubroutineInfo& info)
     -> diag::Result<mir::Expr> {
-  return BuildReportCall(process, frame, call, info.report, 0);
+  return BuildReportCall(lowerer, frame, call, info.report, 0);
 }
 
 auto LowerFatalSystemSubroutineCall(
-    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call)
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call)
     -> diag::Result<mir::Expr> {
   // $fatal takes its first argument as the finish number (LRM 20.10), held in
   // a local before the message's arguments are evaluated, and ends the run
   // with an implicit $finish after the report. The report is a statement of
   // its own, and the $finish is this lowering's expression, which departs from
   // the calling execution rather than returning.
-  auto finish_number = BuildFinishNumber(process, frame, call);
+  auto finish_number = BuildFinishNumber(lowerer, frame, call);
   if (!finish_number) return std::unexpected(std::move(finish_number.error()));
   const mir::ExprId held = EvaluatedOnce(frame, *finish_number);
   auto reported = BuildReportCall(
-      process, frame, call, support::kFatalReport,
+      lowerer, frame, call, support::kFatalReport,
       call.arguments.empty() ? 0 : 1);
   if (!reported) return std::unexpected(std::move(reported.error()));
   mir::Builder block = frame.Builder();
   block.AppendStmt(mir::ExprStmt{.expr = block.Add(*std::move(reported))});
-  return BuildEndRunCall(process, block, support::BuiltinFn::kFinish, held);
+  return BuildEndRunCall(lowerer, block, support::BuiltinFn::kFinish, held);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

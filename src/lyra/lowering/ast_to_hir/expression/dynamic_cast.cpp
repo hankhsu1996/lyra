@@ -17,8 +17,7 @@
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/expression/operators.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
-#include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
 
@@ -118,10 +117,10 @@ auto IsDynamicCast(const slang::ast::CallExpression& call) -> bool {
          info.subroutine->knownNameId == slang::parsing::KnownSystemName::Cast;
 }
 
-template <ExprLowerer Lowerer>
 auto LowerDynamicCastExpr(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call, source::Span span)
+    -> diag::Result<hir::Expr> {
   if (call.arguments().size() != 2) {
     throw InternalError(
         "a dynamic cast reached lowering with other than a destination and a "
@@ -182,14 +181,5 @@ auto LowerDynamicCastExpr(
       .span = frame.InternSpan(span),
   };
 }
-
-template auto LowerDynamicCastExpr(
-    ProcessLowerer& lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, source::Span span)
-    -> diag::Result<hir::Expr>;
-template auto LowerDynamicCastExpr(
-    StructuralScopeLowerer& lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, source::Span span)
-    -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

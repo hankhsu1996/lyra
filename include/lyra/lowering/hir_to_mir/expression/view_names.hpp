@@ -43,17 +43,17 @@ struct ViewNameUse {
 
 // The use of a name a view defines that `expr` is, or nothing where it is
 // another expression.
-template <ExprLowerer L>
-[[nodiscard]] auto ViewNameUseOf(const L& lowerer, const hir::Expr& expr)
+[[nodiscard]] auto ViewNameUseOf(
+    const ExprLowerer& lowerer, const hir::Expr& expr)
     -> std::optional<ViewNameUse>;
 
-template <ExprLowerer L>
 [[nodiscard]] auto ViewNameUseOf(
-    const L& lowerer, const hir::RoutedViewPlaceRef& reference) -> ViewNameUse;
+    const ExprLowerer& lowerer, const hir::RoutedViewPlaceRef& reference)
+    -> ViewNameUse;
 
-template <ExprLowerer L>
 [[nodiscard]] auto ViewNameUseOf(
-    const L& lowerer, const hir::RoutedViewValueRef& reference) -> ViewNameUse;
+    const ExprLowerer& lowerer, const hir::RoutedViewValueRef& reference)
+    -> ViewNameUse;
 
 // Whether `use` names one place, where the name stands for one part of its own
 // type. Any other name is several places joined, or a value.
@@ -66,9 +66,8 @@ template <ExprLowerer L>
 
 // The value `use` stands for. The handle is evaluated once, whatever the name
 // goes on to do with the instance.
-template <ExprLowerer L>
 auto LowerViewNameValue(
-    L& lowerer, WalkFrame frame, const ViewNameUse& use,
+    ExprLowerer& lowerer, WalkFrame frame, const ViewNameUse& use,
     mir::TypeId result_type) -> diag::Result<mir::Expr>;
 
 // A part of what `use` stands for, and the type the part has.
@@ -79,14 +78,14 @@ struct ViewPart {
 
 // Each place `use` joins, the first most significant, with the handle evaluated
 // here, once.
-template <ExprLowerer L>
-auto LowerViewNameParts(L& lowerer, WalkFrame frame, const ViewNameUse& use)
+auto LowerViewNameParts(
+    ExprLowerer& lowerer, WalkFrame frame, const ViewNameUse& use)
     -> diag::Result<std::vector<ViewPart>>;
 
 // The one place `use` names. A join is several and a value is none, so a
 // construct asking one place of either is not yet carried out.
-template <ExprLowerer L>
-auto LowerViewNamePlace(L& lowerer, WalkFrame frame, const ViewNameUse& use)
+auto LowerViewNamePlace(
+    ExprLowerer& lowerer, WalkFrame frame, const ViewNameUse& use)
     -> diag::Result<AccessPath>;
 
 }  // namespace lyra::lowering::hir_to_mir

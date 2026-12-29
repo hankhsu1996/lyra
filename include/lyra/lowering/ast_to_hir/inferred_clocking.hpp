@@ -6,17 +6,13 @@
 // functions that name the clock or the condition as a formal's default (LRM
 // 16.14.7).
 
-#include <concepts>
 #include <cstddef>
-#include <expected>
 #include <optional>
 #include <span>
-#include <utility>
 #include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
 
@@ -97,23 +93,9 @@ auto ResolvedClockingEvent(
 // then the clock an enclosing procedure settles (LRM 16.14.6), and otherwise
 // the default clocking of the scope it is written in (LRM 14.12). Nothing where
 // no rule yields one.
-template <typename Lowerer>
-auto ClockInForce(Lowerer& lowerer, const WalkFrame& frame, source::Span span)
-    -> diag::Result<std::optional<ClockingEvent>> {
-  if (frame.assertion_clock.has_value()) {
-    return frame.assertion_clock;
-  }
-  const slang::ast::TimingControl* written = nullptr;
-  if constexpr (std::same_as<Lowerer, ProcessLowerer>) {
-    written =
-        lowerer.Owner().InferredProcedureClock(lowerer.ContainingSymbol());
-  }
-  if (written == nullptr) written = DefaultClockingEvent(*frame.reader_scope);
-  if (written == nullptr) return std::nullopt;
-  auto clock = ResolvedClockingEvent(frame, *written, span);
-  if (!clock) return std::unexpected(std::move(clock.error()));
-  return *std::move(clock);
-}
+auto ClockInForce(
+    ExprLowerer& lowerer, const WalkFrame& frame, source::Span span)
+    -> diag::Result<std::optional<ClockingEvent>>;
 
 // Whether two expressions, each written within its own sequence and property
 // instances, read the same in every instance of the code holding both.

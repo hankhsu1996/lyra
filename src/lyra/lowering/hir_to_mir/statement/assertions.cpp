@@ -200,12 +200,12 @@ auto LowerDeferredCallInto(
   const auto* call_expr = std::get_if<hir::ExprStmt>(&call_stmt.data);
   // A static method called through an object is that call, the base evaluated
   // as the call runs, as a method's receiver is.
-  const auto* call = call_expr == nullptr
-                         ? nullptr
-                         : std::get_if<hir::CallExpr>(
-                               &hir::IgnoreStaticMemberBase(
-                                    process.HirBody().exprs, call_expr->expr)
-                                    .data);
+  const auto* call =
+      call_expr == nullptr
+          ? nullptr
+          : std::get_if<hir::CallExpr>(&hir::IgnoreStaticMemberBase(
+                                            process.HirExprs(), call_expr->expr)
+                                            .data);
   if (call == nullptr) {
     throw InternalError(
         "LowerDeferredCallInto: a deferred assertion's action is one "
@@ -307,8 +307,8 @@ auto LowerAssertStmt(
   const WalkFrame checked_frame = frame.WithBlock(&checked);
   mir::Builder block = checked_frame.Builder();
 
-  auto cond_or = process.LowerExpr(
-      process.HirBody().exprs.Get(a.condition), checked_frame);
+  auto cond_or =
+      process.LowerExpr(process.HirExprs().Get(a.condition), checked_frame);
   if (!cond_or) return std::unexpected(std::move(cond_or.error()));
   const mir::ExprId condition = block.Add(*std::move(cond_or));
 
@@ -361,8 +361,8 @@ auto LowerCoverStmt(
   const WalkFrame checked_frame = frame.WithBlock(&checked);
   mir::Builder block = checked_frame.Builder();
 
-  auto cond_or = process.LowerExpr(
-      process.HirBody().exprs.Get(c.condition), checked_frame);
+  auto cond_or =
+      process.LowerExpr(process.HirExprs().Get(c.condition), checked_frame);
   if (!cond_or) return std::unexpected(std::move(cond_or.error()));
   const mir::ExprId condition = block.Add(*std::move(cond_or));
 

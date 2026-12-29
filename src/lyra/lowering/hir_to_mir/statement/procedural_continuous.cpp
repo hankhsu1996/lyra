@@ -20,6 +20,7 @@
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/deferred_effect.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
+#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -150,7 +151,7 @@ auto LowerProceduralContinuousAssignStmt(
   UnitLowerer& unit_lowerer = process.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const mir::BuiltinMirTypes& builtins = unit.builtins;
-  const hir::Expr& hir_target = hir_proc.exprs.Get(pca.target);
+  const hir::Expr& hir_target = hir_proc.code.exprs.Get(pca.target);
 
   mir::Block wrapper;
   mir::Builder wrapper_builder(wrapper, frame.span);
@@ -183,7 +184,7 @@ auto LowerProceduralContinuousAssignStmt(
   BlockBuilder pass(closure.Frame());
   mir::Builder driving = pass.Body();
   auto source_or =
-      process.LowerExpr(hir_proc.exprs.Get(pca.source), pass.Frame());
+      process.LowerExpr(hir_proc.code.exprs.Get(pca.source), pass.Frame());
   if (!source_or) return std::unexpected(std::move(source_or.error()));
   auto inner_target = LowerLvalue(process, hir_target, pass.Frame());
   if (!inner_target) return std::unexpected(std::move(inner_target.error()));
@@ -268,8 +269,8 @@ auto LowerProceduralContinuousEndStmt(
   // One end per part the target names, so the statement is a block of them.
   BlockBuilder steps(frame);
   mir::Builder block = steps.Body();
-  auto parts =
-      TakeoverParts(process, steps.Frame(), hir_proc.exprs.Get(pce.target));
+  auto parts = TakeoverParts(
+      process, steps.Frame(), hir_proc.code.exprs.Get(pce.target));
   if (!parts) return std::unexpected(std::move(parts.error()));
   for (const TakenPart& part : *parts) {
     block.AppendStmt(

@@ -25,8 +25,6 @@
 #include "lyra/lowering/ast_to_hir/clocking_block.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/expression/virtual_interface.hpp"
-#include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
@@ -172,9 +170,8 @@ auto ClockingNamingOf(
   return std::nullopt;
 }
 
-template <ExprLowerer Lowerer>
 auto LowerClockingPart(
-    Lowerer& lowerer, WalkFrame frame, const ClockingNaming& naming,
+    ExprLowerer& lowerer, WalkFrame frame, const ClockingNaming& naming,
     const ClockingPart& part, hir::TypeId type, source::Span span)
     -> diag::Result<hir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
@@ -328,26 +325,12 @@ auto LandingOf(
       naming.reach);
 }
 
-template <ExprLowerer Lowerer>
 auto LowerClockingBlockEvent(
-    Lowerer& lowerer, WalkFrame frame, const ClockingNaming& naming,
+    ExprLowerer& lowerer, WalkFrame frame, const ClockingNaming& naming,
     source::Span span) -> diag::Result<hir::Expr> {
   return LowerClockingPart(
       lowerer, frame, naming, ClockingBlockEvent{},
       lowerer.Owner().Unit().types.Intern(hir::Type{hir::EventType{}}), span);
 }
-
-template auto LowerClockingBlockEvent(
-    ProcessLowerer&, WalkFrame, const ClockingNaming&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerClockingBlockEvent(
-    StructuralScopeLowerer&, WalkFrame, const ClockingNaming&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerClockingPart(
-    ProcessLowerer&, WalkFrame, const ClockingNaming&, const ClockingPart&,
-    hir::TypeId, source::Span) -> diag::Result<hir::Expr>;
-template auto LowerClockingPart(
-    StructuralScopeLowerer&, WalkFrame, const ClockingNaming&,
-    const ClockingPart&, hir::TypeId, source::Span) -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

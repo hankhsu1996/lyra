@@ -36,11 +36,9 @@
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/pattern_rendering.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
@@ -97,8 +95,7 @@ auto FormatSpecFields(const FormatSpec& spec, std::int64_t time_unit_power)
 // with a wildcard index is one no traversal reaches: LRM 7.9.4 through 7.9.7
 // each refuse it `first`, `last`, `next` and `prev`, and LRM 7.8.1 refuses it a
 // `foreach`. So the text the clause describes has nothing to be built out of.
-template <ExprLowerer Lowerer>
-auto RefuseAssignmentPatternText(Lowerer& lowerer, hir::ExprId hir_arg)
+auto RefuseAssignmentPatternText(ExprLowerer& lowerer, hir::ExprId hir_arg)
     -> std::unexpected<diag::Diagnostic> {
   return diag::Fail(
       lowerer.HirExprs().Get(hir_arg).span,
@@ -424,8 +421,8 @@ auto UnformattedFormOf(UnitLowerer& owner, hir::TypeId type)
 }
 
 // The returned expression is detached for the caller to intern.
-template <ExprLowerer Lowerer>
-auto LowerFormatOperand(Lowerer& lowerer, WalkFrame frame, hir::ExprId hir_arg)
+auto LowerFormatOperand(
+    ExprLowerer& lowerer, WalkFrame frame, hir::ExprId hir_arg)
     -> diag::Result<mir::Expr> {
   const hir::Expr& hir_expr = lowerer.HirExprs().Get(hir_arg);
   auto lowered_or = lowerer.LowerExpr(hir_expr, frame);
@@ -433,9 +430,8 @@ auto LowerFormatOperand(Lowerer& lowerer, WalkFrame frame, hir::ExprId hir_arg)
   return *std::move(lowered_or);
 }
 
-template <ExprLowerer Lowerer>
 auto BuildPrintValueItem(
-    Lowerer& lowerer, WalkFrame frame, hir::ExprId hir_arg, FormatSpec spec)
+    ExprLowerer& lowerer, WalkFrame frame, hir::ExprId hir_arg, FormatSpec spec)
     -> diag::Result<RuntimePrintItem> {
   mir::Builder block = frame.Builder();
   auto lowered_or = LowerFormatOperand(lowerer, frame, hir_arg);
@@ -532,9 +528,8 @@ auto BuildPrintValueItem(
 // Each operand is named once and every use of it refers to that name, so an
 // operand used twice is evaluated once -- which is what an operand whose
 // evaluation the design can observe requires.
-template <ExprLowerer Lowerer>
 auto BuildRuntimeFormatOperand(
-    Lowerer& lowerer, WalkFrame frame, hir::ExprId hir_arg)
+    ExprLowerer& lowerer, WalkFrame frame, hir::ExprId hir_arg)
     -> diag::Result<mir::ExprId> {
   auto& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
@@ -620,8 +615,7 @@ auto BuildRuntimeFormatOperand(
 // The string LRM 33.7 `%l` names: the library and cell of the text the
 // directive was written in. Every instance of that text has the same one, so
 // it is a constant of the unit and nothing is asked of the run.
-template <ExprLowerer Lowerer>
-auto BuildLibraryBindingExpr(Lowerer& lowerer, const WalkFrame& frame)
+auto BuildLibraryBindingExpr(ExprLowerer& lowerer, const WalkFrame& frame)
     -> mir::ExprId {
   const hir::CompilationUnit& unit = lowerer.Owner().Hir();
   return BuildStringValueExpr(
@@ -631,9 +625,9 @@ auto BuildLibraryBindingExpr(Lowerer& lowerer, const WalkFrame& frame)
 
 // What one directive of a format string contributes. A directive that formats
 // a value takes the argument at `next_argument` and moves past it.
-template <ExprLowerer Lowerer>
 auto LowerPrintItemForDirective(
-    Lowerer& lowerer, WalkFrame frame, const value::FormatDirective& directive,
+    ExprLowerer& lowerer, WalkFrame frame,
+    const value::FormatDirective& directive,
     std::span<const std::optional<hir::ExprId>> arguments,
     std::size_t& next_argument) -> diag::Result<RuntimePrintItem> {
   switch (directive.role) {
@@ -740,9 +734,9 @@ auto BuildPrintItemExpr(
 
 // What a format string contributes: its text, and each argument one of its
 // directives formats, taken from `next_argument` on.
-template <ExprLowerer Lowerer>
 auto LowerFormatStringItems(
-    Lowerer& lowerer, WalkFrame frame, const value::FormatParseResult& parsed,
+    ExprLowerer& lowerer, WalkFrame frame,
+    const value::FormatParseResult& parsed,
     std::span<const std::optional<hir::ExprId>> arguments,
     std::size_t& next_argument) -> diag::Result<std::vector<RuntimePrintItem>> {
   std::vector<RuntimePrintItem> items;
@@ -756,9 +750,8 @@ auto LowerFormatStringItems(
   return items;
 }
 
-template <ExprLowerer Lowerer>
 auto BuildDisplayListPrintItems(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     support::PrintRadix default_radix, std::size_t arg_offset)
     -> diag::Result<std::vector<RuntimePrintItem>> {
   const std::span<const std::optional<hir::ExprId>> arguments{call.arguments};
@@ -806,9 +799,8 @@ namespace {
 // The format string lowers to an SV `string`, and each argument after it
 // becomes a bare type-erased operand, since no directive is known yet to bind
 // it to a conversion.
-template <ExprLowerer Lowerer>
 auto BuildRuntimeFormatCallExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     std::size_t arg_offset, FormattedAs as) -> diag::Result<mir::Expr> {
   auto& unit = lowerer.Owner().Unit();
   std::vector<hir::ExprId> args;
@@ -903,9 +895,8 @@ auto BuildPrintItemsArray(
       .type = array_type};
 }
 
-template <ExprLowerer Lowerer>
 auto BuildFormatStringTextExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     std::size_t arg_offset, FormattedAs as) -> diag::Result<mir::Expr> {
   const std::span<const std::optional<hir::ExprId>> arguments{call.arguments};
   if (arg_offset >= arguments.size() || !arguments[arg_offset].has_value()) {
@@ -943,19 +934,5 @@ auto BuildFormatStringTextExpr(
   }
   return BuildRuntimeFormatCallExpr(lowerer, frame, call, arg_offset, as);
 }
-
-template auto BuildDisplayListPrintItems(
-    ProcessLowerer&, WalkFrame, const hir::CallExpr&, support::PrintRadix,
-    std::size_t) -> diag::Result<std::vector<RuntimePrintItem>>;
-template auto BuildDisplayListPrintItems(
-    const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&,
-    support::PrintRadix, std::size_t)
-    -> diag::Result<std::vector<RuntimePrintItem>>;
-template auto BuildFormatStringTextExpr(
-    ProcessLowerer&, WalkFrame, const hir::CallExpr&, std::size_t, FormattedAs)
-    -> diag::Result<mir::Expr>;
-template auto BuildFormatStringTextExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&, std::size_t,
-    FormattedAs) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

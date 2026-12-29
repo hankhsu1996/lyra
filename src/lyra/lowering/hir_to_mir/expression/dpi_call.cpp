@@ -29,7 +29,6 @@
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/hir/value_ref.hpp"
-#include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
@@ -47,7 +46,6 @@
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/subroutine_call.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_object_access.hpp"
@@ -1033,9 +1031,8 @@ auto MakeImportCall(
 // expression. Each actual is converted to its C scalar, the import is called
 // over them, and a non-void result is converted back to the declared SV type.
 // A task never reaches here; its await needs a coroutine.
-template <ExprLowerer Lowerer>
 auto LowerForeignImportDirect(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     const hir::ForeignImportDecl& import, const hir::ForeignImportRef& ref,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   auto& unit_lowerer = lowerer.Owner();
@@ -1077,9 +1074,8 @@ auto LowerForeignImportDirect(
 // function's value is converted from after the writebacks, or nothing where it
 // returned nothing. Shared by the function and task import lowerings, which
 // differ only in what they wrap the finished boundary in.
-template <ExprLowerer Lowerer>
 auto PopulateForeignImportBoundary(
-    Lowerer& lowerer, const WalkFrame& cframe, const hir::CallExpr& c,
+    ExprLowerer& lowerer, const WalkFrame& cframe, const hir::CallExpr& c,
     const hir::ForeignImportDecl& import, const hir::ForeignImportRef& ref)
     -> diag::Result<std::optional<mir::LocalId>> {
   auto& unit_lowerer = lowerer.Owner();
@@ -1343,9 +1339,8 @@ auto PopulateForeignImportBoundary(
 // the import is (LRM 25.9), so a call that reaches the scope for nothing else
 // is checked here. `bound` holds what the frame answered names, and outlives
 // it.
-template <ExprLowerer Lowerer>
 auto BindDeclaringScope(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::ForeignImportDecl& import, const hir::ForeignImportRef& ref,
     std::vector<BoundExpr>& bound) -> diag::Result<WalkFrame> {
   const hir::InterfaceInstanceAccessExpr* held = DeclaringScopeHeld(ref);
@@ -1366,9 +1361,8 @@ auto BindDeclaringScope(
 // call reaches it: the instance where the declaration is an instance's, and the
 // package or `$unit` scope itself where it stands in one (LRM Annex H.9.2),
 // which the run knows by what it states of itself, having no object.
-template <ExprLowerer Lowerer>
 auto EnterDeclaringScope(
-    Lowerer& lowerer, const WalkFrame& frame, bool is_task,
+    ExprLowerer& lowerer, const WalkFrame& frame, bool is_task,
     const std::optional<hir::ImportDeclaringScope>& declaring_scope)
     -> diag::Result<void> {
   if (!declaring_scope.has_value()) {
@@ -1439,9 +1433,8 @@ auto EnterDeclaringScope(
 // execution leaves if it has been told to, which is the point it regains
 // control at when the foreign side consumed no simulation time and suspended
 // nothing.
-template <ExprLowerer Lowerer>
 auto CloseDpiScopeExtent(
-    Lowerer& lowerer, const WalkFrame& frame, mir::Block&& boundary,
+    ExprLowerer& lowerer, const WalkFrame& frame, mir::Block&& boundary,
     bool is_task,
     const std::optional<hir::ImportDeclaringScope>& declaring_scope)
     -> diag::Result<void> {
@@ -1483,9 +1476,8 @@ auto CloseDpiScopeExtent(
 // Fills `steps` with a function import call whose boundary takes statements:
 // convert, call, convert the result. Answers the result, which lies in that
 // block, or nothing where the function returns none.
-template <ExprLowerer Lowerer>
 auto PopulateForeignImportSteps(
-    Lowerer& lowerer, BlockBuilder& steps, const hir::CallExpr& c,
+    ExprLowerer& lowerer, BlockBuilder& steps, const hir::CallExpr& c,
     const hir::ForeignImportDecl& import, const hir::ForeignImportRef& ref,
     mir::TypeId result_type) -> diag::Result<std::optional<mir::ExprId>> {
   auto& unit_lowerer = lowerer.Owner();
@@ -1533,9 +1525,8 @@ auto PopulateForeignImportSteps(
 
 // That call as an expression, which yields what the function returns. A call of
 // one returning nothing is a statement (LRM 13.5).
-template <ExprLowerer Lowerer>
 auto LowerForeignImportSequenced(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     const hir::ForeignImportDecl& import, const hir::ForeignImportRef& ref,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   BlockBuilder steps(frame);
@@ -1565,9 +1556,8 @@ auto LowerForeignImportSequenced(
 // stops at. Both facts are stated here as ordinary MIR -- a call building that
 // wait over a closure of the whole boundary, and a stop at it -- rather than
 // left for a backend to infer from the callee being a foreign task.
-template <ExprLowerer Lowerer>
 auto LowerForeignImportTask(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     const hir::ForeignImportDecl& import, const hir::ForeignImportRef& ref)
     -> diag::Result<mir::Expr> {
   auto& unit_lowerer = lowerer.Owner();
@@ -1679,9 +1669,8 @@ auto AddForeignImport(
   return unit.AddNamespaceCallable(std::move(code));
 }
 
-template <ExprLowerer Lowerer>
 auto LowerForeignImportCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     const hir::ForeignImportRef& ref, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
   const hir::ForeignImportDecl& import =
@@ -1697,15 +1686,6 @@ auto LowerForeignImportCall(
   }
   return LowerForeignImportDirect(lowerer, frame, c, import, ref, result_type);
 }
-
-template auto LowerForeignImportCall(
-    ProcessLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
-    const hir::ForeignImportRef& ref, mir::TypeId result_type)
-    -> diag::Result<mir::Expr>;
-template auto LowerForeignImportCall(
-    const StructuralScopeLowerer& lowerer, WalkFrame frame,
-    const hir::CallExpr& c, const hir::ForeignImportRef& ref,
-    mir::TypeId result_type) -> diag::Result<mir::Expr>;
 
 auto LowerForeignImportCallStmtForm(
     ProcessLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,

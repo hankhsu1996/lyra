@@ -60,7 +60,6 @@
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
-#include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
@@ -540,7 +539,7 @@ auto LowerSubroutineDeclImpl(
     std::vector<hir::ExprId> handed;
     for (std::size_t k = 0; k < expansion->count; ++k) {
       const hir::SubroutineParam& param = params[expansion->first + k];
-      handed.push_back(body.exprs.Add(
+      handed.push_back(body.code.exprs.Add(
           hir::MakeRefExpr(
               ReferenceToFormal(param.variable), param.type, declared_at)));
     }
@@ -764,8 +763,8 @@ auto LowerEvaluatorDecl(
   const bool names_a_place = result_direction != hir::ParamDirection::kInput;
   std::optional<hir::SubroutineVariable> result_var;
   if (!names_a_place) {
-    const hir::ProceduralVarId var = body.procedural_vars.Declare();
-    body.procedural_vars.Define(
+    const hir::ProceduralVarId var = body.code.procedural_vars.Declare();
+    body.code.procedural_vars.Define(
         var, hir::ProceduralVarDecl{.name = std::nullopt, .type = result_type});
     root.declarations.push_back(var);
     result_var = var;
@@ -785,12 +784,12 @@ auto LowerEvaluatorDecl(
   // reads that scope's own storage.
   hir::AccessSummary summary = AccessesOfEvaluator(
       lowerer, body_frame, evaluated, result_direction, parameters);
-  hir::ExprId returned = body.exprs.Add(*std::move(value));
+  hir::ExprId returned = body.code.exprs.Add(*std::move(value));
   switch (answer) {
     case EvaluatorAnswer::kValue:
       break;
     case EvaluatorAnswer::kCondition:
-      returned = body.exprs.Add(
+      returned = body.code.exprs.Add(
           hir::Expr{
               .type = result_type,
               .data =
@@ -817,9 +816,8 @@ auto LowerEvaluatorDecl(
       .span = declared_at};
 }
 
-template <ExprLowerer Lowerer>
 auto AddConstructionActuals(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::SubroutineSymbol* constructor,
     std::span<const slang::ast::Expression* const> actuals, source::Span span)
     -> diag::Result<std::vector<hir::ExprId>> {
@@ -844,16 +842,6 @@ auto AddConstructionActuals(
   }
   return lowered;
 }
-
-template auto AddConstructionActuals(
-    ProcessLowerer&, const WalkFrame&, const slang::ast::SubroutineSymbol*,
-    std::span<const slang::ast::Expression* const>, source::Span)
-    -> diag::Result<std::vector<hir::ExprId>>;
-template auto AddConstructionActuals(
-    StructuralScopeLowerer&, const WalkFrame&,
-    const slang::ast::SubroutineSymbol*,
-    std::span<const slang::ast::Expression* const>, source::Span)
-    -> diag::Result<std::vector<hir::ExprId>>;
 
 auto ConstructorEnteredBy(const slang::ast::Expression& base_call)
     -> const slang::ast::SubroutineSymbol* {

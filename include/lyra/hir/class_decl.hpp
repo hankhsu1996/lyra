@@ -188,7 +188,7 @@ struct RunTimeClassLinkage {
 // `static_property_inits` pairs each source-written `= value` initializer
 // with what the class keeps that it sets -- its static properties in source
 // order, then its methods' static variables; expressions live in
-// `static_init.exprs`. One without a source initializer takes its type's
+// `static_init.code`. One without a source initializer takes its type's
 // Table 7-1 default and does not appear here.
 //
 // `fixed_name` is the class's name as far as its text fixes it (LRM

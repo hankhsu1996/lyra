@@ -61,9 +61,8 @@ auto AddForeignImport(
 // type is what fixes it -- a fact only the call site holds. A boundary that
 // needs body locals of its own lowers to a statement sequence; one that needs
 // none is a plain expression.
-template <ExprLowerer Lowerer>
 auto LowerForeignImportCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     const hir::ForeignImportRef& ref, mir::TypeId result_type)
     -> diag::Result<mir::Expr>;
 

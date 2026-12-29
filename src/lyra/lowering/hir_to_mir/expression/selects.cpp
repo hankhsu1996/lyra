@@ -36,7 +36,6 @@
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/view_names.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
@@ -146,10 +145,9 @@ struct RangeEnds {
 // direction its value is declared in (LRM 7.4.5), so `l` is the first;
 // `base +: w` and `base -: w` count up and down the declared indices, which run
 // against the positions where the value is declared `reversed`.
-template <ExprLowerer Lowerer>
 auto LowerRangeEnds(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::RangeBounds& bounds,
-    bool reversed) -> diag::Result<RangeEnds> {
+    ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::RangeBounds& bounds, bool reversed) -> diag::Result<RangeEnds> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const auto counted = [&](hir::ExprId base, hir::ExprId width,
@@ -194,9 +192,8 @@ auto LowerRangeEnds(
 // A queue's slice runs between two positions, which the running program can
 // move (`$`, LRM 7.10.1), so how many elements it takes is the queue's to work
 // out.
-template <ExprLowerer Lowerer>
 auto QueueSliceStep(
-    Lowerer& lowerer, WalkFrame frame, const hir::RangeBounds& bounds,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::RangeBounds& bounds,
     mir::TypeId result_type) -> diag::Result<DescentStep> {
   mir::Builder block = frame.Builder();
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
@@ -228,9 +225,8 @@ auto SliceStepAt(
 // (LRM 7.4.5 / 7.10.1 / 11.5.1). A packed value and a fixed-size or
 // dynamic array take a slice of a fixed count, starting at the part of the
 // slice lowest in the receiver's numbering.
-template <ExprLowerer Lowerer>
 auto RangeStep(
-    Lowerer& lowerer, WalkFrame frame, const hir::RangeBounds& bounds,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::RangeBounds& bounds,
     hir::TypeId receiver_type, mir::TypeId result_type)
     -> diag::Result<DescentStep> {
   const UnitLowerer& unit_lowerer = lowerer.Owner();
@@ -323,8 +319,7 @@ enum class StorageFound : std::uint8_t {
 
 // Where the value the place's base is lies. The base is what no select reaches
 // further into, so a select is never one.
-template <ExprLowerer Lowerer>
-auto BaseStorageFoundBy(Lowerer& lowerer, const hir::Expr& expr)
+auto BaseStorageFoundBy(ExprLowerer& lowerer, const hir::Expr& expr)
     -> StorageFound {
   // A name a view defines is read as what it stands for: storage where that is
   // one place, and otherwise bits joined or a value computed (LRM 25.5.4).
@@ -418,8 +413,7 @@ auto BaseStorageFoundBy(Lowerer& lowerer, const hir::Expr& expr)
 // steps hold the only handle to lives while they run, and one a stored handle
 // reaches outlives them. A static member is the type's, whichever value names
 // it, so the place begins from the member.
-template <ExprLowerer Lowerer>
-auto StorageFoundBy(Lowerer& lowerer, hir::ExprId id) -> StorageFound {
+auto StorageFoundBy(ExprLowerer& lowerer, hir::ExprId id) -> StorageFound {
   const hir::Place place = hir::PlaceOf(lowerer.HirExprs(), id);
   StorageFound found =
       BaseStorageFoundBy(lowerer, lowerer.HirExprs().Get(place.base));
@@ -454,9 +448,8 @@ auto StorageFoundBy(Lowerer& lowerer, hir::ExprId id) -> StorageFound {
 // itself is not copied; a value that lies nowhere -- a function's result, a
 // sampled value, a part of either -- is kept in a local, which is then the
 // place it lies in.
-template <ExprLowerer Lowerer>
 auto EvaluateSelectedBase(
-    Lowerer& lowerer, const WalkFrame& at, hir::ExprId base_id)
+    ExprLowerer& lowerer, const WalkFrame& at, hir::ExprId base_id)
     -> diag::Result<SelectedBase> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::Builder block = at.Builder();
@@ -536,9 +529,8 @@ auto SettleSelectedQueue(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto LowerArrayRangeStep(
-    Lowerer& lowerer, const WalkFrame& frame, hir::TypeId array_type,
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::TypeId array_type,
     const hir::StreamRange& range) -> diag::Result<StepToArrayRange> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
@@ -585,10 +577,9 @@ auto LowerArrayRangeStep(
                      unit, block, condition, none, spanned))};
 }
 
-template <ExprLowerer Lowerer>
 auto LowerArrayRange(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::StreamOperand& operand)
-    -> diag::Result<mir::Expr> {
+    ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::StreamOperand& operand) -> diag::Result<mir::Expr> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const hir::Expr& array = lowerer.HirExprs().Get(operand.value);
@@ -801,9 +792,8 @@ auto PublishedSelectorStep(
       selector);
 }
 
-template <ExprLowerer Lowerer>
 auto LowerHirElementSelectExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::ElementSelectExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::ElementSelectExpr& sel,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const auto& exprs = lowerer.HirExprs();
@@ -856,9 +846,8 @@ auto LowerHirElementSelectExpr(
       base_id);
 }
 
-template <ExprLowerer Lowerer>
 auto LowerHirRangeSelectExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::RangeSelectExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::RangeSelectExpr& sel,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   const UnitLowerer& unit_lowerer = lowerer.Owner();
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
@@ -890,9 +879,8 @@ auto LowerHirRangeSelectExpr(
   return StepRead(unit, block, *step, base_id);
 }
 
-template <ExprLowerer Lowerer>
 auto LowerHirMemberAccessExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::MemberAccessExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::MemberAccessExpr& sel,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
@@ -915,22 +903,21 @@ auto LowerHirMemberAccessExpr(
 // owner-qualified -- the class arena that declares the property is stated on
 // the HIR node, so an inherited property (LRM 8.13) lands on the base
 // class's slot, not on the receiver's runtime-class slot.
-template <ExprLowerer Lowerer>
 auto LowerHirClassPropertyAccessExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::ClassPropertyAccessExpr& sel,
-    mir::TypeId result_type) -> diag::Result<mir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const hir::ClassPropertyAccessExpr& sel, mir::TypeId result_type)
+    -> diag::Result<mir::Expr> {
   mir::Builder block = frame.Builder();
   auto base_or =
       lowerer.LowerExpr(lowerer.HirExprs().Get(sel.base_value), frame);
   if (!base_or) return std::unexpected(std::move(base_or.error()));
   const mir::ExprId base_id = block.Add(*std::move(base_or));
   return BuildClassPropertyAccess(
-      lowerer, frame, base_id, sel.target, result_type);
+      lowerer.Owner(), frame, base_id, sel.target, result_type);
 }
 
-template <ExprLowerer Lowerer>
 auto LowerSelectStep(
-    Lowerer& lowerer, WalkFrame frame, const hir::ElementSelectExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::ElementSelectExpr& sel,
     mir::TypeId result_type) -> diag::Result<DescentStep> {
   mir::Builder block = frame.Builder();
   auto index = lowerer.LowerExpr(lowerer.HirExprs().Get(sel.index), frame);
@@ -940,9 +927,8 @@ auto LowerSelectStep(
       block.Add(*std::move(index)), result_type);
 }
 
-template <ExprLowerer Lowerer>
 auto LowerSelectStep(
-    Lowerer& lowerer, WalkFrame frame, const hir::RangeSelectExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::RangeSelectExpr& sel,
     mir::TypeId result_type) -> diag::Result<DescentStep> {
   return RangeStep(
       lowerer, frame, sel.bounds, lowerer.HirExprs().Get(sel.base_value).type,
@@ -955,9 +941,9 @@ auto LowerSelectStep(
 // untagged union names positions of the union's storage, which a write reaches
 // by arithmetic on its index (LRM 7.3), so the path is settled where it is
 // named.
-template <ExprLowerer Lowerer, typename Select>
+template <typename Select>
 auto LowerSelectExprPath(
-    Lowerer& lowerer, WalkFrame frame, const Select& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const Select& sel,
     mir::TypeId result_type) -> diag::Result<AccessPath> {
   const hir::Expr& base_expr = lowerer.HirExprs().Get(sel.base_value);
   auto base = lowerer.LowerAccessPath(base_expr, frame);
@@ -975,23 +961,20 @@ auto LowerSelectExprPath(
   return path;
 }
 
-template <ExprLowerer Lowerer>
 auto LowerHirElementSelectExprPath(
-    Lowerer& lowerer, WalkFrame frame, const hir::ElementSelectExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::ElementSelectExpr& sel,
     mir::TypeId result_type) -> diag::Result<AccessPath> {
   return LowerSelectExprPath(lowerer, frame, sel, result_type);
 }
 
-template <ExprLowerer Lowerer>
 auto LowerHirRangeSelectExprPath(
-    Lowerer& lowerer, WalkFrame frame, const hir::RangeSelectExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::RangeSelectExpr& sel,
     mir::TypeId result_type) -> diag::Result<AccessPath> {
   return LowerSelectExprPath(lowerer, frame, sel, result_type);
 }
 
-template <ExprLowerer Lowerer>
 auto LowerHirArraySliceWithIndices(
-    Lowerer& lowerer, WalkFrame frame, const hir::RangeSelectExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::RangeSelectExpr& sel,
     mir::TypeId result_type) -> diag::Result<NamedMemory> {
   const UnitLowerer& unit_lowerer = lowerer.Owner();
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
@@ -1029,9 +1012,8 @@ auto LowerHirArraySliceWithIndices(
           SliceIndices{.left = offset(to_left), .right = offset(to_right)}};
 }
 
-template <ExprLowerer Lowerer>
 auto LowerHirMemberAccessExprPath(
-    Lowerer& lowerer, WalkFrame frame, const hir::MemberAccessExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::MemberAccessExpr& sel,
     mir::TypeId result_type) -> diag::Result<AccessPath> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const hir::Expr& base_expr = lowerer.HirExprs().Get(sel.base_value);
@@ -1048,9 +1030,8 @@ auto LowerHirMemberAccessExprPath(
 // The path holds the object and which of its properties, and what the path is
 // taken for decides how the object is reached, so the handle the source wrote
 // once is named once.
-template <ExprLowerer Lowerer>
 auto PropertyPath(
-    Lowerer& lowerer, const WalkFrame& frame, mir::ExprId object,
+    ExprLowerer& lowerer, const WalkFrame& frame, mir::ExprId object,
     ObjectIs object_is, const hir::ClassPropertyTarget& target,
     mir::TypeId result_type) -> AccessPath {
   return AccessPath{
@@ -1058,7 +1039,7 @@ auto PropertyPath(
           ObjectProperty{
               .object = ReportedObject(lowerer.Owner().Unit(), frame, object),
               .object_is = object_is,
-              .property = PropertyNameOf(lowerer, target),
+              .property = lowerer.Owner().TranslateClassPropertyTarget(target),
               .type = result_type},
       .descent = {}};
 }
@@ -1066,10 +1047,10 @@ auto PropertyPath(
 // `this.p` names what a bare `p` does (LRM 8.11), so it is reached through the
 // running body's own receiver, as a call made on `this` is, and any other
 // handle is evaluated.
-template <ExprLowerer Lowerer>
 auto LowerHirClassPropertyAccessExprPath(
-    Lowerer& lowerer, WalkFrame frame, const hir::ClassPropertyAccessExpr& sel,
-    mir::TypeId result_type) -> diag::Result<AccessPath> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const hir::ClassPropertyAccessExpr& sel, mir::TypeId result_type)
+    -> diag::Result<AccessPath> {
   const hir::Expr& base = lowerer.HirExprs().Get(sel.base_value);
   if (IsThisHandle(base)) {
     return PropertyPath(
@@ -1127,9 +1108,8 @@ auto PlaceContents(
   return frame.Builder().WrapperContents(unit.types, cell_id, held);
 }
 
-template <ExprLowerer Lowerer>
 auto LowerHirInterfaceMemberAccessExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const hir::InterfaceMemberAccessExpr& sel, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
   return std::visit(
@@ -1152,9 +1132,8 @@ auto LowerHirInterfaceMemberAccessExpr(
       sel.component);
 }
 
-template <ExprLowerer Lowerer>
 auto LowerHirInterfaceInstanceAccessExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const hir::InterfaceInstanceAccessExpr& sel, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
   auto object = HeldInterfaceObject(lowerer, frame, sel);
@@ -1162,116 +1141,5 @@ auto LowerHirInterfaceInstanceAccessExpr(
   return InterfaceValueOf(
       lowerer.Owner().Unit(), frame.Builder(), *object, result_type);
 }
-
-// One concrete instantiation per pass class. The handler templates are defined
-// in this file rather than the header so the file-local helpers stay private,
-// so each pass class's dispatcher links against the symbols emitted here.
-template auto LowerHirElementSelectExpr(
-    ProcessLowerer&, WalkFrame, const hir::ElementSelectExpr&, mir::TypeId)
-    -> diag::Result<mir::Expr>;
-template auto LowerHirElementSelectExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::ElementSelectExpr&,
-    mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerHirRangeSelectExpr(
-    ProcessLowerer&, WalkFrame, const hir::RangeSelectExpr&, mir::TypeId)
-    -> diag::Result<mir::Expr>;
-template auto LowerHirRangeSelectExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::RangeSelectExpr&,
-    mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerHirMemberAccessExpr(
-    ProcessLowerer&, WalkFrame, const hir::MemberAccessExpr&, mir::TypeId)
-    -> diag::Result<mir::Expr>;
-template auto LowerHirMemberAccessExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::MemberAccessExpr&,
-    mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerHirClassPropertyAccessExpr(
-    ProcessLowerer&, WalkFrame, const hir::ClassPropertyAccessExpr&,
-    mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerHirClassPropertyAccessExpr(
-    const StructuralScopeLowerer&, WalkFrame,
-    const hir::ClassPropertyAccessExpr&, mir::TypeId)
-    -> diag::Result<mir::Expr>;
-template auto LowerSelectStep(
-    ProcessLowerer&, WalkFrame, const hir::ElementSelectExpr&, mir::TypeId)
-    -> diag::Result<DescentStep>;
-template auto LowerSelectStep(
-    const StructuralScopeLowerer&, WalkFrame, const hir::ElementSelectExpr&,
-    mir::TypeId) -> diag::Result<DescentStep>;
-template auto LowerSelectStep(
-    ProcessLowerer&, WalkFrame, const hir::RangeSelectExpr&, mir::TypeId)
-    -> diag::Result<DescentStep>;
-template auto LowerSelectStep(
-    const StructuralScopeLowerer&, WalkFrame, const hir::RangeSelectExpr&,
-    mir::TypeId) -> diag::Result<DescentStep>;
-template auto LowerHirElementSelectExprPath(
-    ProcessLowerer&, WalkFrame, const hir::ElementSelectExpr&, mir::TypeId)
-    -> diag::Result<AccessPath>;
-template auto LowerHirElementSelectExprPath(
-    const StructuralScopeLowerer&, WalkFrame, const hir::ElementSelectExpr&,
-    mir::TypeId) -> diag::Result<AccessPath>;
-template auto LowerHirRangeSelectExprPath(
-    ProcessLowerer&, WalkFrame, const hir::RangeSelectExpr&, mir::TypeId)
-    -> diag::Result<AccessPath>;
-template auto LowerHirRangeSelectExprPath(
-    const StructuralScopeLowerer&, WalkFrame, const hir::RangeSelectExpr&,
-    mir::TypeId) -> diag::Result<AccessPath>;
-template auto LowerHirArraySliceWithIndices(
-    ProcessLowerer&, WalkFrame, const hir::RangeSelectExpr&, mir::TypeId)
-    -> diag::Result<NamedMemory>;
-template auto LowerHirArraySliceWithIndices(
-    const StructuralScopeLowerer&, WalkFrame, const hir::RangeSelectExpr&,
-    mir::TypeId) -> diag::Result<NamedMemory>;
-template auto LowerHirMemberAccessExprPath(
-    ProcessLowerer&, WalkFrame, const hir::MemberAccessExpr&, mir::TypeId)
-    -> diag::Result<AccessPath>;
-template auto LowerHirMemberAccessExprPath(
-    const StructuralScopeLowerer&, WalkFrame, const hir::MemberAccessExpr&,
-    mir::TypeId) -> diag::Result<AccessPath>;
-template auto PropertyPath(
-    ProcessLowerer&, const WalkFrame&, mir::ExprId, ObjectIs,
-    const hir::ClassPropertyTarget&, mir::TypeId) -> AccessPath;
-template auto EvaluateSelectedBase(
-    ProcessLowerer&, const WalkFrame&, hir::ExprId)
-    -> diag::Result<SelectedBase>;
-template auto EvaluateSelectedBase(
-    const StructuralScopeLowerer&, const WalkFrame&, hir::ExprId)
-    -> diag::Result<SelectedBase>;
-template auto PropertyPath(
-    const StructuralScopeLowerer&, const WalkFrame&, mir::ExprId, ObjectIs,
-    const hir::ClassPropertyTarget&, mir::TypeId) -> AccessPath;
-template auto LowerHirClassPropertyAccessExprPath(
-    ProcessLowerer&, WalkFrame, const hir::ClassPropertyAccessExpr&,
-    mir::TypeId) -> diag::Result<AccessPath>;
-template auto LowerHirClassPropertyAccessExprPath(
-    const StructuralScopeLowerer&, WalkFrame,
-    const hir::ClassPropertyAccessExpr&, mir::TypeId)
-    -> diag::Result<AccessPath>;
-template auto LowerHirInterfaceMemberAccessExpr(
-    ProcessLowerer&, WalkFrame, const hir::InterfaceMemberAccessExpr&,
-    mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerHirInterfaceMemberAccessExpr(
-    const StructuralScopeLowerer&, WalkFrame,
-    const hir::InterfaceMemberAccessExpr&, mir::TypeId)
-    -> diag::Result<mir::Expr>;
-template auto LowerHirInterfaceInstanceAccessExpr(
-    ProcessLowerer&, WalkFrame, const hir::InterfaceInstanceAccessExpr&,
-    mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerHirInterfaceInstanceAccessExpr(
-    const StructuralScopeLowerer&, WalkFrame,
-    const hir::InterfaceInstanceAccessExpr&, mir::TypeId)
-    -> diag::Result<mir::Expr>;
-
-template auto LowerArrayRangeStep(
-    ProcessLowerer&, const WalkFrame&, hir::TypeId, const hir::StreamRange&)
-    -> diag::Result<StepToArrayRange>;
-template auto LowerArrayRangeStep(
-    const StructuralScopeLowerer&, const WalkFrame&, hir::TypeId,
-    const hir::StreamRange&) -> diag::Result<StepToArrayRange>;
-template auto LowerArrayRange(
-    ProcessLowerer&, const WalkFrame&, const hir::StreamOperand&)
-    -> diag::Result<mir::Expr>;
-template auto LowerArrayRange(
-    const StructuralScopeLowerer&, const WalkFrame&, const hir::StreamOperand&)
-    -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

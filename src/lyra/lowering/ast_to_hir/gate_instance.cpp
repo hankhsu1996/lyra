@@ -186,10 +186,10 @@ auto StructuralScopeLowerer::LowerGateInstance(
   std::vector<AccessedPart> reads;
   for (const slang::ast::Expression* terminal : read) {
     const std::vector<AccessedPart>& of =
-        owner_->Sensitivity().AnalyzeReads(*terminal, gate);
+        Owner().Sensitivity().AnalyzeReads(*terminal, gate);
     reads.insert(reads.end(), of.begin(), of.end());
   }
-  auto sensitivity = owner_->StaticPrefixesOf(*this, reads, frame);
+  auto sensitivity = Owner().StaticPrefixesOf(*this, reads, frame);
   if (!sensitivity) return std::unexpected(std::move(sensitivity.error()));
 
   return hir::GateInstance{

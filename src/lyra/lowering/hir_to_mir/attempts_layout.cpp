@@ -153,7 +153,8 @@ class LayoutBuilder {
     }
     layout_.evaluates_between_ticks =
         spec.disable.has_value() &&
-        !hir::ReadsStorageOnly(*unit_, body_->exprs, spec.disable->condition);
+        !hir::ReadsStorageOnly(
+            *unit_, body_->code.exprs, spec.disable->condition);
     AddPropertyTable();
     if (instances_->has_value()) LayInstances(**instances_, spec);
     const auto asking = [&](Question question) {
@@ -2511,7 +2512,7 @@ class LayoutBuilder {
               if (!abort.synchronous &&
                   (!abort.sensitivity.empty() ||
                    !hir::ReadsStorageOnly(
-                       *unit_, body_->exprs, abort.condition))) {
+                       *unit_, body_->code.exprs, abort.condition))) {
                 std::ranges::copy_if(
                     abort.sensitivity,
                     std::back_inserter(layout_.read_between_ticks),

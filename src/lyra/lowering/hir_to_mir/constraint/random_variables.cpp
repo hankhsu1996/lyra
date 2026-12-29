@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <iterator>
 #include <optional>
 #include <ranges>
@@ -14,13 +15,20 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/array_iterator_method.hpp"
+#include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/interface_member_access.hpp"
 #include "lyra/hir/operands.hpp"
 #include "lyra/hir/param_direction.hpp"
 #include "lyra/hir/place.hpp"
 #include "lyra/hir/primary.hpp"
+#include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_definition.hpp"
+#include "lyra/hir/type_id.hpp"
+#include "lyra/hir/value_ref.hpp"
+#include "lyra/hir/with_clause_depth.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
@@ -29,13 +37,15 @@
 #include "lyra/lowering/hir_to_mir/constraint/randomization.hpp"
 #include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/local.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/random_qualifier.hpp"
 
@@ -438,7 +448,7 @@ auto OperandsEvaluated(const ConstraintWriter& w, hir::ExprId id)
   };
   hir::ForEachOperand(
       expr.data, hir::EvaluatedOperands<decltype(visit)>{
-                     .trees = w.Lowerer().HirBody().Trees(), .visit = &visit});
+                     .trees = w.Lowerer().HirCode().Trees(), .visit = &visit});
   return out;
 }
 
@@ -555,7 +565,7 @@ auto IsArraySlice(const ConstraintWriter& w, hir::ExprId id) -> bool {
 auto PlaceOf(const ConstraintWriter& w, hir::ExprId name)
     -> diag::Result<Place> {
   const Reach reach = ReachOf(w, name);
-  const auto from_text = [&]() -> diag::Result<SettledPath> {
+  const auto from_text = [&] -> diag::Result<SettledPath> {
     auto path = w.Lowerer().LowerLhsExpr(HirExpr(w, name), w.Frame());
     if (!path) return std::unexpected(std::move(path.error()));
     return SettledForRead(w.Unit(), w.Frame(), *std::move(path));

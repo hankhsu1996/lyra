@@ -16,9 +16,8 @@
 #include "lyra/lowering/hir_to_mir/expression/evaluation_domain.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/lowering/hir_to_mir/real_literal.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -126,9 +125,8 @@ auto ToleranceAtCenterType(
   return ConvertToType(unit, block, tolerance, center_type);
 }
 
-template <ExprLowerer Lowerer>
 auto ValueRangeBoundsOf(
-    Lowerer& lowerer, WalkFrame frame, const hir::ValueRangeExpr& range)
+    ExprLowerer& lowerer, WalkFrame frame, const hir::ValueRangeExpr& range)
     -> diag::Result<ValueRangeBounds<mir::ExprId>> {
   using Bounds = ValueRangeBounds<mir::ExprId>;
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
@@ -196,12 +194,5 @@ auto ValueRangeBoundsOf(
           }},
       range.form);
 }
-
-template auto ValueRangeBoundsOf(
-    ProcessLowerer&, WalkFrame, const hir::ValueRangeExpr&)
-    -> diag::Result<ValueRangeBounds<mir::ExprId>>;
-template auto ValueRangeBoundsOf(
-    const StructuralScopeLowerer&, WalkFrame, const hir::ValueRangeExpr&)
-    -> diag::Result<ValueRangeBounds<mir::ExprId>>;
 
 }  // namespace lyra::lowering::hir_to_mir

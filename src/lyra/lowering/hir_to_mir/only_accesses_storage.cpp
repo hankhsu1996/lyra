@@ -141,7 +141,7 @@ class Walk {
             [](const hir::EmptyStmt&) { return true; },
             [&](const hir::VarDeclStmt& s) {
               const std::optional<hir::ExprId>& init =
-                  body_->procedural_vars.Get(s.var).init;
+                  body_->code.procedural_vars.Get(s.var).init;
               return !init.has_value() || Expr(*init);
             },
             [](const hir::ExprStmt&) { return true; },
@@ -180,7 +180,7 @@ class Walk {
   }
 
   [[nodiscard]] auto Expr(hir::ExprId id) const -> bool {
-    const hir::Expr& expr = body_->exprs.Get(id);
+    const hir::Expr& expr = body_->code.exprs.Get(id);
     if (MayReport(expr.type) || !Itself(expr.data)) return false;
     bool only = true;
     const auto operand = [&](hir::ExprId held) { only = only && Expr(held); };

@@ -33,16 +33,11 @@ namespace lyra::lowering::hir_to_mir {
 
 // The wait an event control is, built into `block` (LRM 9.4.2, 15.5.2). What a
 // statement's control and a deferred effect's `delay_or_event_control` share is
-// the wait itself; what differs is only what follows it, so both reach these.
-//
-// A scope's own lowering builds one too: the process that samples a clocking
-// event is synthesized there rather than written by anyone (LRM 16.9.3), and
-// its clock is the same trigger set an `@(...)` is. So this is templated over
-// the pass class for the reason every context-free handler here is -- the two
-// build different things and the wait is not one of them.
-template <ExprLowerer Lowerer>
+// the wait itself; what differs is only what follows it, so both reach these,
+// and so does the process that samples a clocking event, which no one wrote
+// (LRM 16.9.3): its clock is the same trigger set an `@(...)` is.
 auto BuildEventWaitStmt(
-    Lowerer& lowerer, WalkFrame frame, mir::Builder block,
+    ExprLowerer& lowerer, WalkFrame frame, mir::Builder block,
     const hir::EventControl& ec) -> diag::Result<mir::Stmt>;
 
 // Whether a wait that settles its own failures may evaluate an event control
@@ -57,9 +52,8 @@ auto BuildEventWaitStmt(
 // writing: what a wait built from them enrols on. An entry naming an event
 // evaluates the event there, so a wait built from leaves of one is built where
 // the control is reached.
-template <ExprLowerer Lowerer>
 auto BuildEventLeaves(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::EventControl& ec)
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::EventControl& ec)
     -> diag::Result<std::vector<ObservedLeaf>>;
 
 // The observation of the value of the part the select `part` names, declared
@@ -67,19 +61,17 @@ auto BuildEventLeaves(
 // watches a part through where no write says whether the part changed, a
 // change in its value being the event (LRM 9.4.2). It reads the part as the
 // tool does, wherever the wait is asked.
-template <ExprLowerer Lowerer>
 auto DeclarePartObservation(
-    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId part)
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId part)
     -> diag::Result<mir::LocalId>;
 
 // The wait for the next trigger of the event object `event`, a value in
 // `block` evaluated where the wait is reached, built into `block` (LRM 15.5.2):
 // the wait an event control naming that one event is, for a waiter the
 // lowering writes rather than the source.
-template <ExprLowerer Lowerer>
 auto BuildEventObjectWaitStmt(
-    Lowerer& lowerer, WalkFrame frame, mir::Builder block, mir::ExprId event)
-    -> diag::Result<mir::Stmt>;
+    ExprLowerer& lowerer, WalkFrame frame, mir::Builder block,
+    mir::ExprId event) -> diag::Result<mir::Stmt>;
 
 // The value `lower_value` builds in the frame it is handed, evaluated as the
 // evaluation that states what it reaches in `report`. Foreign code reads
@@ -136,16 +128,15 @@ auto BuildTriggerCallExpr(
 // waited on.
 using EventRead =
     std::function<mir::ExprId(mir::Builder block, const WalkFrame& frame)>;
-template <ExprLowerer Lowerer>
 auto BuildOccurrencesWaitStmt(
-    Lowerer& lowerer, const WalkFrame& frame, mir::ExprId trip_count,
+    ExprLowerer& lowerer, const WalkFrame& frame, mir::ExprId trip_count,
     const EventRead& event) -> diag::Result<mir::Stmt>;
 
 // The wait for `trip_count` occurrences of `event`, a machine integer read
 // before the first (LRM 9.4.5), as a statement of `frame`'s block. A count of
 // none waits for nothing.
 auto BuildRepeatedEventWaitStmt(
-    ProcessLowerer& process, const WalkFrame& frame, mir::ExprId trip_count,
+    ExprLowerer& lowerer, const WalkFrame& frame, mir::ExprId trip_count,
     const hir::EventControl& event) -> diag::Result<mir::Stmt>;
 
 auto LowerTimedStmt(

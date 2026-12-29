@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <concepts>
 #include <expected>
 #include <optional>
 #include <utility>
@@ -41,7 +40,6 @@
 #include "lyra/lowering/hir_to_mir/expression/tagged_union.hpp"
 #include "lyra/lowering/hir_to_mir/expression/view_names.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/sampled_history.hpp"
 #include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
@@ -72,9 +70,8 @@ namespace {
 // the class is evaluated on the object, ahead of any of its constructors.
 // Either runs on the object between its creation and its constructor, so such
 // a construction creates the object apart from entering its constructor.
-template <ExprLowerer Lowerer>
 auto LowerClassNew(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::ClassNewExpr& n,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::ClassNewExpr& n,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
@@ -147,10 +144,10 @@ auto LowerClassNew(
 // the object knows, so it is the library's, entered on the object through its
 // class's definition. The handle is opened as an access's receiver is, so a
 // copy of null fails the design (LRM 8.4).
-template <ExprLowerer Lowerer>
 auto LowerCopyClass(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::CopyClassExpr& copy,
-    mir::TypeId result_type) -> diag::Result<mir::Expr> {
+    ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::CopyClassExpr& copy, mir::TypeId result_type)
+    -> diag::Result<mir::Expr> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   auto source = lowerer.LowerExpr(lowerer.HirExprs().Get(copy.source), frame);
@@ -165,9 +162,8 @@ auto LowerCopyClass(
 // member's base ignored before the member. Nothing where the base only reads
 // storage, which leaves nothing to observe, as clang loads no lvalue it
 // ignores.
-template <ExprLowerer Lowerer>
 auto LowerIgnoredBase(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::StaticMemberAccessExpr& e)
     -> diag::Result<std::optional<mir::Expr>> {
   if (hir::ReadsStorageOnly(
@@ -182,9 +178,8 @@ auto LowerIgnoredBase(
 
 // What a member the base's type fixes gives, named through a value of that
 // type: the base evaluated, then the member's value.
-template <ExprLowerer Lowerer>
 auto LowerHirStaticMemberAccessExpr(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::StaticMemberAccessExpr& e) -> diag::Result<mir::Expr> {
   BlockBuilder steps(frame);
   auto base = LowerIgnoredBase(lowerer, steps.Frame(), e);
@@ -202,9 +197,8 @@ auto LowerHirStaticMemberAccessExpr(
 // The storage such a member is, named as a part: the base evaluated, then the
 // member's place, so a write through the expression lands in the class's
 // storage.
-template <ExprLowerer Lowerer>
 auto LowerHirStaticMemberAccessExprPath(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::StaticMemberAccessExpr& e) -> diag::Result<AccessPath> {
   BlockBuilder steps(frame);
   auto base = LowerIgnoredBase(lowerer, steps.Frame(), e);
@@ -231,8 +225,7 @@ auto LowerHirStaticMemberAccessExprPath(
 
 // Whether `expr` names a constant a scope holds (LRM 6.20), by a route or
 // through a virtual interface.
-template <ExprLowerer L>
-auto NamesConstant(const L& lowerer, const hir::Expr& expr) -> bool {
+auto NamesConstant(const ExprLowerer& lowerer, const hir::Expr& expr) -> bool {
   if (const auto* primary = std::get_if<hir::PrimaryExpr>(&expr.data)) {
     const auto* routed = std::get_if<hir::RoutedValueRef>(&primary->data);
     return routed != nullptr &&
@@ -262,8 +255,8 @@ auto NamesConstant(const L& lowerer, const hir::Expr& expr) -> bool {
 // storage kept. A variable a body declares is automatic -- a `ref` formal among
 // them -- and keeps none, its sampled value being its current one (LRM
 // 16.5.1). A constant has one value throughout (LRM 6.20).
-template <ExprLowerer L>
-auto KeepsSampledValue(const L& lowerer, const hir::Expr& expr) -> bool {
+auto KeepsSampledValue(const ExprLowerer& lowerer, const hir::Expr& expr)
+    -> bool {
   return !ProceduralVarRead(expr).has_value() && !NamesConstant(lowerer, expr);
 }
 
@@ -321,9 +314,8 @@ auto RequireSampledPrimary(
 // name, a static property named through a class or an object, or a member
 // reached through a virtual interface, which lies in whichever instance of
 // the interface the handle names, so every one arms it.
-template <ExprLowerer L>
 auto RequireSampledRead(
-    const L& lowerer, const WalkFrame& frame, const hir::Expr& expr)
+    const ExprLowerer& lowerer, const WalkFrame& frame, const hir::Expr& expr)
     -> diag::Result<void> {
   if (const auto* primary = std::get_if<hir::PrimaryExpr>(&expr.data)) {
     return RequireSampledPrimary(frame, primary->data, expr.span);
@@ -364,37 +356,20 @@ auto IsStaticCast(hir::ConversionKind kind) -> bool {
   throw InternalError("expression lowering: unknown hir::ConversionKind");
 }
 
-// A call of randomization reached from a structural expression.
-auto OutsideAProcedure(source::SpanId span) -> diag::Result<mir::Expr> {
-  return diag::Fail(
-      span, diag::DiagCode::kUnsupportedExpressionForm,
-      "randomization outside a procedure is not yet supported");
-}
-
-// The one expression dispatcher, shared by both pass classes. An expression's
-// meaning does not depend on whether a process body or a structural scope
-// encloses it, so every context-free kind routes to one shared handler listed
-// exactly once -- a kind cannot be wired in one context and forgotten in the
-// other. The one real difference is parameterized inline: a bare name resolves
-// to different storage per scope. What an observable cell holds is named by
-// reading the cell, so the result is value-typed. An expression naming storage
-// comes out as that place, unread, as rustc's `as_place` leaves it: an access
-// to a part of it reaches the part where it lies.
-template <ExprLowerer L>
-auto LowerAsPlaceAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
+// The one expression dispatcher. An expression means the same wherever it is
+// written, in a procedure or outside every one, so each kind is lowered in one
+// place. What an observable cell holds is named by reading the cell, so the
+// result is value-typed. An expression naming storage comes out as that place,
+// unread, as rustc's `as_place` leaves it: an access to a part of it reaches
+// the part where it lies.
+auto LowerAsPlaceAt(
+    ExprLowerer& lowerer, const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<mir::Expr> {
-  constexpr bool kProcedural = std::same_as<L, ProcessLowerer>;
   const mir::TypeId result_type = lowerer.Owner().TranslateType(expr.type);
   auto raw_or = std::visit(
       Overloaded{
           [&](const hir::PrimaryExpr& p) -> diag::Result<mir::Expr> {
-            if constexpr (kProcedural) {
-              return LowerHirPrimaryExprProc(
-                  lowerer, frame, p.data, result_type);
-            } else {
-              return LowerHirPrimaryExprStructural(
-                  lowerer, frame, p.data, result_type);
-            }
+            return LowerHirPrimaryExpr(lowerer, frame, p.data, result_type);
           },
           [&](const hir::UnaryExpr& u) -> diag::Result<mir::Expr> {
             return LowerHirUnaryExpr(lowerer, frame, u, result_type);
@@ -540,46 +515,20 @@ auto LowerAsPlaceAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
             return PathAsPlaceExpr(
                 lowerer.Owner().Unit(), frame.Builder(), *path);
           },
-          // A call of `randomize()` in a structural expression -- a continuous
-          // assignment, a port connection -- is refused where it is read, so
-          // only a procedure reaches here with one. A mode call is not, and a
-          // structural one is not yet carried out.
           [&](const hir::RandomizeExpr& r) -> diag::Result<mir::Expr> {
-            if constexpr (kProcedural) {
-              return LowerRandomizeExpr(lowerer, frame, r, result_type);
-            } else {
-              throw InternalError(
-                  "HIR->MIR randomize: a structural expression calls "
-                  "randomize(), which reading the source refuses");
-            }
+            return LowerRandomizeExpr(lowerer, frame, r, result_type);
           },
           [&](const hir::RandModeSetExpr& m) -> diag::Result<mir::Expr> {
-            if constexpr (kProcedural) {
-              return LowerRandModeSetExpr(lowerer, frame, m);
-            } else {
-              return OutsideAProcedure(expr.span);
-            }
+            return LowerRandModeSetExpr(lowerer, frame, m);
           },
           [&](const hir::RandModeGetExpr& m) -> diag::Result<mir::Expr> {
-            if constexpr (kProcedural) {
-              return LowerRandModeGetExpr(lowerer, frame, m, result_type);
-            } else {
-              return OutsideAProcedure(expr.span);
-            }
+            return LowerRandModeGetExpr(lowerer, frame, m, result_type);
           },
           [&](const hir::ConstraintModeSetExpr& m) -> diag::Result<mir::Expr> {
-            if constexpr (kProcedural) {
-              return LowerConstraintModeSetExpr(lowerer, frame, m);
-            } else {
-              return OutsideAProcedure(expr.span);
-            }
+            return LowerConstraintModeSetExpr(lowerer, frame, m);
           },
           [&](const hir::ConstraintModeGetExpr& m) -> diag::Result<mir::Expr> {
-            if constexpr (kProcedural) {
-              return LowerConstraintModeGetExpr(lowerer, frame, m, result_type);
-            } else {
-              return OutsideAProcedure(expr.span);
-            }
+            return LowerConstraintModeGetExpr(lowerer, frame, m, result_type);
           },
       },
       expr.data);
@@ -601,33 +550,27 @@ auto LowerAsPlaceAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
 // reads sampled values: what the block samples at its event (LRM 16.5.1),
 // rather than the input's own cell, which holds the previous event's sample
 // until the block's sampling of this event has written it.
-template <ExprLowerer L>
 auto ReadOfClockingInput(
-    L& lowerer, const hir::Expr& expr, const WalkFrame& frame)
+    ExprLowerer& lowerer, const hir::Expr& expr, const WalkFrame& frame)
     -> std::optional<diag::Result<mir::Expr>> {
-  if (frame.reads_as_of != ReadsAsOf::kPreponed) return std::nullopt;
-  const StructuralScopeLowerer* scope = nullptr;
-  // The signal a block samples is an expression of the scope declaring it.
-  WalkFrame in_scope = frame;
-  if constexpr (std::same_as<L, ProcessLowerer>) {
-    if (!lowerer.HasEnclosingScope()) return std::nullopt;
-    scope = &lowerer.EnclosingScopeLowerer();
-    in_scope = frame.EnteringAnotherBody();
-  } else {
-    scope = &lowerer;
+  if (frame.reads_as_of != ReadsAsOf::kPreponed ||
+      !lowerer.HasEnclosingScope()) {
+    return std::nullopt;
   }
+  const StructuralScopeLowerer& scope = lowerer.EnclosingScopeLowerer();
   const std::optional<ClockingInputRef> input =
-      ClockingInputReadBy(*scope, expr);
+      ClockingInputReadBy(scope, expr);
   if (!input.has_value()) return std::nullopt;
-  return LowerClockingSample(*scope, in_scope, *input);
+  // The signal a block samples is an expression of the scope declaring it.
+  return LowerClockingSample(scope, frame.EnteringAnotherBody(), *input);
 }
 
 // Whether `expr` is an argument of a call `frame` lowers after its statement,
 // which that statement evaluates (LRM 16.4). The lowering is handed the node
 // rather than its id, so an operand is recognized by the node's address.
-template <ExprLowerer L>
 auto IsArgumentEvaluatedEarlier(
-    const L& lowerer, const hir::Expr& expr, const WalkFrame& frame) -> bool {
+    const ExprLowerer& lowerer, const hir::Expr& expr, const WalkFrame& frame)
+    -> bool {
   if (frame.arguments_evaluated_earlier == nullptr) {
     return false;
   }
@@ -639,9 +582,8 @@ auto IsArgumentEvaluatedEarlier(
 
 // Where the argument `expr` lies as the statement evaluated it, in the body
 // the call is made in.
-template <ExprLowerer L>
 auto ArgumentEvaluatedEarlier(
-    L& lowerer, const hir::Expr& expr, const WalkFrame& frame)
+    ExprLowerer& lowerer, const hir::Expr& expr, const WalkFrame& frame)
     -> diag::Result<mir::Expr> {
   auto origin = EvaluatedAtStatement(
       lowerer, expr, *frame.arguments_evaluated_earlier->statement);
@@ -653,8 +595,8 @@ auto ArgumentEvaluatedEarlier(
 // Where the value `expr` is bound to lies in the body `frame` lowers, if the
 // frame binds it: every use of the expression names it, a reference formal
 // binding it included (LRM 13.5.2).
-template <ExprLowerer L>
-auto BoundPlace(const L& lowerer, const hir::Expr& expr, const WalkFrame& frame)
+auto BoundPlace(
+    const ExprLowerer& lowerer, const hir::Expr& expr, const WalkFrame& frame)
     -> std::optional<mir::Expr> {
   for (const BoundExpr& bound : frame.bound_exprs) {
     if (&lowerer.HirExprs().Get(bound.expr) == &expr) {
@@ -667,9 +609,8 @@ auto BoundPlace(const L& lowerer, const hir::Expr& expr, const WalkFrame& frame)
 
 // Where the value of `expr` lies, if the frame binds it: what it is bound to
 // holds the value itself, or refers to the storage holding it.
-template <ExprLowerer L>
 auto BoundContents(
-    const L& lowerer, const hir::Expr& expr, const WalkFrame& frame)
+    const ExprLowerer& lowerer, const hir::Expr& expr, const WalkFrame& frame)
     -> std::optional<mir::Expr> {
   return BoundPlace(lowerer, expr, frame).transform([&](mir::Expr bound) {
     return PlaceContents(
@@ -677,60 +618,17 @@ auto BoundContents(
   });
 }
 
-// An expression where a part of it may be reached, shared by both pass classes:
-// what the frame says was evaluated already is that value, and any other
-// expression is lowered by its kind.
-template <ExprLowerer L>
-auto LowerAsPlaceImpl(L& lowerer, const hir::Expr& expr, WalkFrame frame)
-    -> diag::Result<mir::Expr> {
-  const diag::FailureContext at(expr.span);
-  if (std::optional<mir::Expr> bound = BoundContents(lowerer, expr, frame)) {
-    return *std::move(bound);
-  }
-  if (IsArgumentEvaluatedEarlier(lowerer, expr, frame)) {
-    return ArgumentEvaluatedEarlier(lowerer, expr, frame);
-  }
-  // Read as of an earlier tick, a piece of the operand a history kept is what
-  // that history holds of that tick (LRM 16.9.3).
-  if (auto kept = ReadOfKeptPiece(lowerer, expr, frame.WithSpan(expr.span))) {
-    return mir::LoweredFrom(*std::move(kept), expr.span);
-  }
-  if (auto sample =
-          ReadOfClockingInput(lowerer, expr, frame.WithSpan(expr.span))) {
-    return mir::LoweredFrom(*std::move(sample), expr.span);
-  }
-  return mir::LoweredFrom(
-      LowerAsPlaceAt(lowerer, expr, frame.WithSpan(expr.span)), expr.span);
-}
-
-// The same expression where a value is wanted: a place standing there is read,
-// as Sema wraps an lvalue operand in its lvalue-to-rvalue conversion.
-template <ExprLowerer L>
-auto LowerExprImpl(L& lowerer, const hir::Expr& expr, WalkFrame frame)
-    -> diag::Result<mir::Expr> {
-  auto lowered = LowerAsPlaceImpl(lowerer, expr, frame);
-  if (!lowered) {
-    return lowered;
-  }
-  return mir::LoweredFrom<mir::Expr>(
-      frame.WithSpan(expr.span).Builder().AsValue(
-          lowerer.Owner().Unit().types, *std::move(lowered)),
-      expr.span);
-}
-
-// The dispatcher for an expression named as a part rather than read, shared by
-// both pass classes. Addressable kinds only, and no cell is asked for what it
-// holds, so an observable-cell leaf flows out as the bare cell. It peels rather
-// than composes: a kind that reaches a part of a value adds one step to the
-// descent and recurses, and every other kind is the place the descent bottoms
-// out in. What it answers with is only a statement of which part is named: the
-// part is neither read nor written here, and the one thing appended is the
-// binding of a value the path is reached through where the path takes it more
-// than once.
-template <ExprLowerer L>
-auto LowerAccessPathAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
+// The dispatcher for an expression named as a part rather than read.
+// Addressable kinds only, and no cell is asked for what it holds, so an
+// observable-cell leaf flows out as the bare cell. It peels rather than
+// composes: a kind that reaches a part of a value adds one step to the descent
+// and recurses, and every other kind is the place the descent bottoms out in.
+// What it answers with is only a statement of which part is named: the part is
+// neither read nor written here, and the one thing appended is the binding of a
+// value the path is reached through where the path takes it more than once.
+auto LowerAccessPathAt(
+    ExprLowerer& lowerer, const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<AccessPath> {
-  constexpr bool kProcedural = std::same_as<L, ProcessLowerer>;
   const mir::TypeId result_type = lowerer.Owner().TranslateType(expr.type);
   // A kind that reaches no part of a value is the place that owns one, so what
   // it lowers to is a path that descends nowhere.
@@ -751,21 +649,16 @@ auto LowerAccessPathAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
   return std::visit(
       Overloaded{
           [&](const hir::PrimaryExpr& p) -> diag::Result<AccessPath> {
-            if constexpr (kProcedural) {
-              // A property named bare is one of the object the method runs on
-              // (LRM 8.4), and a write to it is opened on that object.
-              if (const auto* property =
-                      std::get_if<hir::ClassPropertyRef>(&p.data)) {
-                return PropertyPath(
-                    lowerer, frame, frame.Builder().Add(MakeSelfRefExpr(frame)),
-                    ObjectIs::kThis, property->target, result_type);
-              }
-              return as_place(
-                  LowerHirPrimaryExprProc(lowerer, frame, p.data, result_type));
-            } else {
-              return as_place(LowerHirPrimaryExprStructural(
-                  lowerer, frame, p.data, result_type));
+            // A property named bare is one of the object the method runs on
+            // (LRM 8.4), and a write to it is opened on that object.
+            if (const auto* property =
+                    std::get_if<hir::ClassPropertyRef>(&p.data)) {
+              return PropertyPath(
+                  lowerer, frame, frame.Builder().Add(MakeSelfRefExpr(frame)),
+                  ObjectIs::kThis, property->target, result_type);
             }
+            return as_place(
+                LowerHirPrimaryExpr(lowerer, frame, p.data, result_type));
           },
           [&](const hir::ElementSelectExpr& sel) -> diag::Result<AccessPath> {
             return LowerHirElementSelectExprPath(
@@ -851,113 +744,95 @@ auto LowerAccessPathAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
       expr.data);
 }
 
-template <ExprLowerer L>
-auto LowerAccessPathImpl(L& lowerer, const hir::Expr& expr, WalkFrame frame)
+}  // namespace
+
+// What the frame says was evaluated already is that value, and any other
+// expression is lowered by its kind.
+auto ExprLowerer::LowerAsPlace(const hir::Expr& expr, WalkFrame frame)
+    -> diag::Result<mir::Expr> {
+  const diag::FailureContext at(expr.span);
+  if (std::optional<mir::Expr> bound = BoundContents(*this, expr, frame)) {
+    return *std::move(bound);
+  }
+  if (IsArgumentEvaluatedEarlier(*this, expr, frame)) {
+    return ArgumentEvaluatedEarlier(*this, expr, frame);
+  }
+  // Read as of an earlier tick, a piece of the operand a history kept is what
+  // that history holds of that tick (LRM 16.9.3).
+  if (auto kept = ReadOfKeptPiece(*this, expr, frame.WithSpan(expr.span))) {
+    return mir::LoweredFrom(*std::move(kept), expr.span);
+  }
+  if (auto sample =
+          ReadOfClockingInput(*this, expr, frame.WithSpan(expr.span))) {
+    return mir::LoweredFrom(*std::move(sample), expr.span);
+  }
+  return mir::LoweredFrom(
+      LowerAsPlaceAt(*this, expr, frame.WithSpan(expr.span)), expr.span);
+}
+
+// A place standing where a value is wanted is read, as Sema wraps an lvalue
+// operand in its lvalue-to-rvalue conversion.
+auto ExprLowerer::LowerExpr(const hir::Expr& expr, WalkFrame frame)
+    -> diag::Result<mir::Expr> {
+  auto lowered = LowerAsPlace(expr, frame);
+  if (!lowered) {
+    return lowered;
+  }
+  return mir::LoweredFrom<mir::Expr>(
+      frame.WithSpan(expr.span).Builder().AsValue(
+          Owner().Unit().types, *std::move(lowered)),
+      expr.span);
+}
+
+auto ExprLowerer::LowerAccessPath(const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<AccessPath> {
   const diag::FailureContext at(expr.span);
   // A bound value is named where the body reaches it, so a reference formal
   // bound to it reaches that value (LRM 13.5.2, 16.14.6.1).
-  if (std::optional<mir::Expr> bound = BoundPlace(lowerer, expr, frame)) {
+  if (std::optional<mir::Expr> bound = BoundPlace(*this, expr, frame)) {
     return AccessPath{
         .owner = frame.Builder().Add(*std::move(bound)), .descent = {}};
   }
-  if (auto kept = ReadOfKeptPiece(lowerer, expr, frame.WithSpan(expr.span))) {
+  if (auto kept = ReadOfKeptPiece(*this, expr, frame.WithSpan(expr.span))) {
     if (!*kept) return std::unexpected(std::move(kept->error()));
     return AccessPath{
         .owner = frame.WithSpan(expr.span).Builder().Add(**std::move(kept)),
         .descent = {}};
   }
   return diag::WithFallbackSpan(
-      LowerAccessPathAt(lowerer, expr, frame.WithSpan(expr.span)), expr.span);
+      LowerAccessPathAt(*this, expr, frame.WithSpan(expr.span)), expr.span);
 }
 
-// An expression whose value nothing reads, shared by both pass classes. A write
-// is then the write alone, as clang's `EmitIgnoredExpr` emits an assignment
-// without its result; only where the source reads one does the lowering hold
-// what it stored. Every other expression is its value, discarded.
-template <ExprLowerer L>
-auto LowerIgnoredExprImpl(L& lowerer, const hir::Expr& expr, WalkFrame frame)
+// A write whose value nothing reads is the write alone, as clang's
+// `EmitIgnoredExpr` emits an assignment without its result; only where the
+// source reads one does the lowering hold what it stored. Every other
+// expression is its value, discarded.
+auto ExprLowerer::LowerIgnoredExpr(const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<mir::Expr> {
   const diag::FailureContext at(expr.span);
   const WalkFrame written = frame.WithSpan(expr.span);
   if (const auto* assign = std::get_if<hir::AssignExpr>(&expr.data)) {
     return mir::LoweredFrom(
-        LowerHirAssignWrite(lowerer, written, *assign), expr.span);
+        LowerHirAssignWrite(*this, written, *assign), expr.span);
   }
   if (const auto* inc = std::get_if<hir::IncDecExpr>(&expr.data)) {
     return mir::LoweredFrom(
-        LowerHirIncDecWrite(lowerer, written, *inc), expr.span);
+        LowerHirIncDecWrite(*this, written, *inc), expr.span);
   }
-  return LowerExprImpl(lowerer, expr, frame);
+  return LowerExpr(expr, frame);
 }
 
-// The part `expr` names as the target of a write, shared by both pass classes:
-// the path, with whatever the write names more than once evaluated where the
-// statement is reached.
-template <ExprLowerer L>
-auto LowerLhsExprImpl(L& lowerer, const hir::Expr& expr, WalkFrame frame)
+auto ExprLowerer::LowerLhsExpr(const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<AccessPath> {
-  auto target = LowerAccessPathImpl(lowerer, expr, frame);
+  auto target = LowerAccessPath(expr, frame);
   if (!target) return std::unexpected(std::move(target.error()));
   const WalkFrame written = frame.WithSpan(expr.span);
   // A write to bits of a character reads the character before putting it back,
   // so the target is settled once for both (LRM 11.5.1, 6.16.2).
   if (WritesBitsOfACharacter(*target)) {
-    return Settled(lowerer.Owner().Unit(), written, *std::move(target));
+    return Settled(Owner().Unit(), written, *std::move(target));
   }
   return target;
-}
-
-}  // namespace
-
-auto ProcessLowerer::LowerExpr(const hir::Expr& expr, WalkFrame frame)
-    -> diag::Result<mir::Expr> {
-  return LowerExprImpl(*this, expr, frame);
-}
-
-auto ProcessLowerer::LowerAsPlace(const hir::Expr& expr, WalkFrame frame)
-    -> diag::Result<mir::Expr> {
-  return LowerAsPlaceImpl(*this, expr, frame);
-}
-
-auto ProcessLowerer::LowerIgnoredExpr(const hir::Expr& expr, WalkFrame frame)
-    -> diag::Result<mir::Expr> {
-  return LowerIgnoredExprImpl(*this, expr, frame);
-}
-
-auto ProcessLowerer::LowerAccessPath(const hir::Expr& expr, WalkFrame frame)
-    -> diag::Result<AccessPath> {
-  return LowerAccessPathImpl(*this, expr, frame);
-}
-
-auto ProcessLowerer::LowerLhsExpr(const hir::Expr& expr, WalkFrame frame)
-    -> diag::Result<AccessPath> {
-  return LowerLhsExprImpl(*this, expr, frame);
-}
-
-auto StructuralScopeLowerer::LowerExpr(
-    const hir::Expr& expr, WalkFrame frame) const -> diag::Result<mir::Expr> {
-  return LowerExprImpl(*this, expr, frame);
-}
-
-auto StructuralScopeLowerer::LowerAsPlace(
-    const hir::Expr& expr, WalkFrame frame) const -> diag::Result<mir::Expr> {
-  return LowerAsPlaceImpl(*this, expr, frame);
-}
-
-auto StructuralScopeLowerer::LowerIgnoredExpr(
-    const hir::Expr& expr, WalkFrame frame) const -> diag::Result<mir::Expr> {
-  return LowerIgnoredExprImpl(*this, expr, frame);
-}
-
-auto StructuralScopeLowerer::LowerAccessPath(
-    const hir::Expr& expr, WalkFrame frame) const -> diag::Result<AccessPath> {
-  return LowerAccessPathImpl(*this, expr, frame);
-}
-
-auto StructuralScopeLowerer::LowerLhsExpr(
-    const hir::Expr& expr, WalkFrame frame) const -> diag::Result<AccessPath> {
-  return LowerLhsExprImpl(*this, expr, frame);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

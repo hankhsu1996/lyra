@@ -138,6 +138,7 @@ class VariableSymbol;
 
 namespace lyra::lowering::ast_to_hir {
 
+class ExprLowerer;
 class StructuralScopeLowerer;
 struct BuiltScope;
 
@@ -2122,9 +2123,8 @@ class UnitLowerer {
   // An access to part of a bit vector names that part as the source selected
   // it, lowered by `lowerer` into the arena `frame` adds to, so an index that
   // is a value each construction is given stays that value.
-  template <typename Lowerer>
   [[nodiscard]] auto StaticPrefixesOf(
-      Lowerer& lowerer, const std::vector<AccessedPart>& accesses,
+      ExprLowerer& lowerer, const std::vector<AccessedPart>& accesses,
       const WalkFrame& frame) -> diag::Result<std::vector<hir::StaticPrefix>>;
 
   // The same for the accesses of `operand`, an expression lowering already
@@ -2132,9 +2132,8 @@ class UnitLowerer {
   // `signal` rather than by a second lowering, so a reader can tell the part is
   // the operand, and its reader is told of `edge` of it -- the edge a wait on
   // the operand waits for (LRM 9.4.2), or any change.
-  template <typename Lowerer>
   [[nodiscard]] auto StaticPrefixesOf(
-      Lowerer& lowerer, const std::vector<AccessedPart>& accesses,
+      ExprLowerer& lowerer, const std::vector<AccessedPart>& accesses,
       const WalkFrame& frame, const slang::ast::Expression& operand,
       hir::ExprId signal, support::EventEdge edge)
       -> diag::Result<std::vector<hir::StaticPrefix>>;

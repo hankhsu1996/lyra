@@ -9,9 +9,8 @@
 #include "lyra/hir/conversion.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/hir/procedural_body.hpp"
+#include "lyra/hir/expression_arenas.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
-#include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 
@@ -71,24 +70,21 @@ struct KeptPiece {
 [[nodiscard]] auto ProceduralVarRead(const hir::Expr& expr)
     -> std::optional<hir::ProceduralVarId>;
 
-// What the history of the sampled value function `call` keeps. A piece is a
-// largest part of the operand that changes, has a value of its own, and reads
-// nothing as it is now, as an automatic variable and a constant cast are read.
-// A call in a piece is made at the tick, since its answer may follow what no
-// argument names (LRM 16.5.1, 16.9.3); one handed something read as it is now
-// is made where the operand is read, over its arguments' past values. What an
-// iteration or a pattern binds has a value only within what binds it, which is
-// the piece then. A piece asking for the triggered state of an event is
-// recorded whole as the tick's time step ends. A read of a member through a
-// virtual interface is a piece of its own whatever selects it, since which
-// instance it reads is known only where the operand is read; what selects it is
-// evaluated there, over what that member held at the earlier tick, and the
-// handle naming the instance is read as of that tick.
-[[nodiscard]] auto KeptPieces(const hir::ProceduralBody& body, hir::ExprId call)
-    -> std::vector<KeptPiece>;
-// The same, for a function written among a scope's own expressions.
+// What the history of the sampled value function `call`, one of `code`, keeps.
+// A piece is a largest part of the operand that changes, has a value of its
+// own, and reads nothing as it is now, as an automatic variable and a constant
+// cast are read. A call in a piece is made at the tick, since its answer may
+// follow what no argument names (LRM 16.5.1, 16.9.3); one handed something read
+// as it is now is made where the operand is read, over its arguments' past
+// values. What an iteration or a pattern binds has a value only within what
+// binds it, which is the piece then. A piece asking for the triggered state of
+// an event is recorded whole as the tick's time step ends. A read of a member
+// through a virtual interface is a piece of its own whatever selects it, since
+// which instance it reads is known only where the operand is read; what selects
+// it is evaluated there, over what that member held at the earlier tick, and
+// the handle naming the instance is read as of that tick.
 [[nodiscard]] auto KeptPieces(
-    const hir::StructuralScope& scope, hir::ExprId call)
+    const hir::ExpressionArenas& code, hir::ExprId call)
     -> std::vector<KeptPiece>;
 
 // The event whose ticks `call` counts, where it is a sampled value function

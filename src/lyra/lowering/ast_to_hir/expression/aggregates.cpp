@@ -26,8 +26,6 @@
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/expression/selects.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
-#include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
@@ -41,11 +39,10 @@ namespace {
 // bound them: a select of one element, or of a run named by its two ends or by
 // a start and a width, each index lowered as a select of the operand lowers
 // it.
-template <ExprLowerer Lowerer>
 auto LowerStreamRange(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& operand,
-    const slang::ast::Expression& with, source::Span span)
-    -> diag::Result<hir::StreamRange> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::Expression& operand, const slang::ast::Expression& with,
+    source::Span span) -> diag::Result<hir::StreamRange> {
   if (const auto* select = with.as_if<slang::ast::ElementSelectExpression>()) {
     return LowerIndex(lowerer, frame, operand, select->selector(), span)
         .transform([&](hir::Expr element) {
@@ -62,9 +59,8 @@ auto LowerStreamRange(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto LowerConcatExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::ConcatenationExpression& cc, source::Span span)
     -> diag::Result<hir::Expr> {
   auto& unit_lowerer = lowerer.Owner();
@@ -104,9 +100,8 @@ auto LowerConcatExpr(
   };
 }
 
-template <ExprLowerer Lowerer>
 auto LowerStreamingConcatExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::StreamingConcatenationExpression& sc, source::Span span)
     -> diag::Result<hir::Expr> {
   auto type_id = lowerer.Owner().InternExpressionType(sc, span);
@@ -136,9 +131,8 @@ auto LowerStreamingConcatExpr(
   };
 }
 
-template <ExprLowerer Lowerer>
 auto LowerReplicationExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::ReplicationExpression& rp, source::Span span)
     -> diag::Result<hir::Expr> {
   auto& unit_lowerer = lowerer.Owner();
@@ -165,9 +159,8 @@ auto LowerReplicationExpr(
   };
 }
 
-template <ExprLowerer Lowerer>
 auto LowerAssignmentPatternFromElements(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::AssignmentPatternExpressionBase& ap, source::Span span)
     -> diag::Result<hir::Expr> {
   auto type_id = lowerer.Owner().InternExpressionType(ap, span);
@@ -191,9 +184,8 @@ auto LowerAssignmentPatternFromElements(
   };
 }
 
-template <ExprLowerer Lowerer>
 auto LowerAssociativeAssignmentPattern(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::StructuredAssignmentPatternExpression& ap,
     source::Span span) -> diag::Result<hir::Expr> {
   auto type_id = lowerer.Owner().InternExpressionType(ap, span);
@@ -237,9 +229,8 @@ auto TargetsAFixedArray(const slang::ast::AssignmentPatternExpressionBase& ap)
 
 // An array every element of which takes `value`: the keyed form with no key,
 // which stays one expression however many elements there are.
-template <ExprLowerer Lowerer>
 auto LowerArrayOfOneValue(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::AssignmentPatternExpressionBase& ap,
     const slang::ast::Expression& value, source::Span span)
     -> diag::Result<hir::Expr> {
@@ -257,9 +248,8 @@ auto LowerArrayOfOneValue(
   };
 }
 
-template <ExprLowerer Lowerer>
 auto LowerSimpleAssignmentPattern(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::SimpleAssignmentPatternExpression& ap, source::Span span)
     -> diag::Result<hir::Expr> {
   // LRM 10.9.1: a `default` or type key reaching a subarray descends into it,
@@ -298,9 +288,8 @@ auto ValueOfUnkeyedElements(
   return nullptr;
 }
 
-template <ExprLowerer Lowerer>
 auto LowerStructuredAssignmentPattern(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::StructuredAssignmentPatternExpression& ap,
     source::Span span) -> diag::Result<hir::Expr> {
   // LRM 10.9.1 structured assignment pattern `'{key: value, ...}`. An
@@ -353,9 +342,8 @@ auto LowerStructuredAssignmentPattern(
   return LowerAssignmentPatternFromElements(lowerer, frame, ap, span);
 }
 
-template <ExprLowerer Lowerer>
 auto LowerReplicatedAssignmentPatternExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::ReplicatedAssignmentPatternExpression& rp,
     source::Span span) -> diag::Result<hir::Expr> {
   auto type_id = lowerer.Owner().InternExpressionType(rp, span);
@@ -385,10 +373,10 @@ auto LowerReplicatedAssignmentPatternExpr(
 // is the dynamic array type slang resolved for the expression; the optional
 // initializer is `(other)` -- the LRM 7.5.1 source array for the copy-with-
 // pad-or-truncate form.
-template <ExprLowerer Lowerer>
 auto LowerNewArrayExpr(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::NewArrayExpression& na,
-    source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::NewArrayExpression& na, source::Span span)
+    -> diag::Result<hir::Expr> {
   auto type_id = lowerer.Owner().InternExpressionType(na, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
   auto size_or = lowerer.LowerExpr(na.sizeExpr(), frame);
@@ -411,10 +399,10 @@ auto LowerNewArrayExpr(
   };
 }
 
-template <ExprLowerer Lowerer>
 auto LowerNewClassExpr(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::NewClassExpression& nc,
-    source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::NewClassExpression& nc, source::Span span)
+    -> diag::Result<hir::Expr> {
   auto& unit_lowerer = lowerer.Owner();
   if (nc.isSuperClass) {
     // A `super.new(...)` is a construction-protocol fact that AST-to-HIR
@@ -455,82 +443,5 @@ auto LowerNewClassExpr(
       .span = frame.InternSpan(span),
   };
 }
-
-// One concrete instantiation per pass class; the templates are defined here so
-// the dispatchers in lower.cpp link against the symbols emitted in this file.
-template auto LowerConcatExpr(
-    ProcessLowerer&, WalkFrame, const slang::ast::ConcatenationExpression&,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerConcatExpr(
-    StructuralScopeLowerer&, WalkFrame,
-    const slang::ast::ConcatenationExpression&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerStreamingConcatExpr(
-    ProcessLowerer&, WalkFrame,
-    const slang::ast::StreamingConcatenationExpression&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerStreamingConcatExpr(
-    StructuralScopeLowerer&, WalkFrame,
-    const slang::ast::StreamingConcatenationExpression&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerAssignmentPatternFromElements(
-    ProcessLowerer&, WalkFrame,
-    const slang::ast::AssignmentPatternExpressionBase&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerAssignmentPatternFromElements(
-    StructuralScopeLowerer&, WalkFrame,
-    const slang::ast::AssignmentPatternExpressionBase&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerReplicatedAssignmentPatternExpr(
-    ProcessLowerer&, WalkFrame,
-    const slang::ast::ReplicatedAssignmentPatternExpression&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerReplicatedAssignmentPatternExpr(
-    StructuralScopeLowerer&, WalkFrame,
-    const slang::ast::ReplicatedAssignmentPatternExpression&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerAssociativeAssignmentPattern(
-    ProcessLowerer&, WalkFrame,
-    const slang::ast::StructuredAssignmentPatternExpression&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerAssociativeAssignmentPattern(
-    StructuralScopeLowerer&, WalkFrame,
-    const slang::ast::StructuredAssignmentPatternExpression&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerSimpleAssignmentPattern(
-    ProcessLowerer&, WalkFrame,
-    const slang::ast::SimpleAssignmentPatternExpression&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerSimpleAssignmentPattern(
-    StructuralScopeLowerer&, WalkFrame,
-    const slang::ast::SimpleAssignmentPatternExpression&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerStructuredAssignmentPattern(
-    ProcessLowerer&, WalkFrame,
-    const slang::ast::StructuredAssignmentPatternExpression&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerStructuredAssignmentPattern(
-    StructuralScopeLowerer&, WalkFrame,
-    const slang::ast::StructuredAssignmentPatternExpression&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerReplicationExpr(
-    ProcessLowerer&, WalkFrame, const slang::ast::ReplicationExpression&,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerReplicationExpr(
-    StructuralScopeLowerer&, WalkFrame,
-    const slang::ast::ReplicationExpression&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerNewArrayExpr(
-    ProcessLowerer&, WalkFrame, const slang::ast::NewArrayExpression&,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerNewArrayExpr(
-    StructuralScopeLowerer&, WalkFrame, const slang::ast::NewArrayExpression&,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerNewClassExpr(
-    ProcessLowerer&, WalkFrame, const slang::ast::NewClassExpression&,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerNewClassExpr(
-    StructuralScopeLowerer&, WalkFrame, const slang::ast::NewClassExpression&,
-    source::Span) -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

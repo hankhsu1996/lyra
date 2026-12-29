@@ -47,14 +47,12 @@ namespace lyra::lowering::hir_to_mir {
 // The step `sel` takes from its base, landing on a part of `result_type`, with
 // what it computes evaluated where `frame` stands and the base left to the
 // caller.
-template <ExprLowerer Lowerer>
 [[nodiscard]] auto LowerSelectStep(
-    Lowerer& lowerer, WalkFrame frame, const hir::ElementSelectExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::ElementSelectExpr& sel,
     mir::TypeId result_type) -> diag::Result<DescentStep>;
 
-template <ExprLowerer Lowerer>
 [[nodiscard]] auto LowerSelectStep(
-    Lowerer& lowerer, WalkFrame frame, const hir::RangeSelectExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::RangeSelectExpr& sel,
     mir::TypeId result_type) -> diag::Result<DescentStep>;
 
 // The step one selector of a published path takes in a value of `receiver_type`
@@ -96,19 +94,17 @@ template <ExprLowerer Lowerer>
 // 11.4.14.4), what it is handed evaluated once however often it is read.
 // `frame` is where the range is evaluated, as a select of the array, so a `$`
 // in it names a queue's last element.
-template <ExprLowerer Lowerer>
 [[nodiscard]] auto LowerArrayRangeStep(
-    Lowerer& lowerer, const WalkFrame& frame, hir::TypeId array_type,
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::TypeId array_type,
     const hir::StreamRange& range) -> diag::Result<StepToArrayRange>;
 
 // The elements `operand`'s `with` names of the array it streams, as a dynamic
 // array of them, an element outside the array being the element default (LRM
 // 11.4.14.4); the operand streams as that array does. The array and its range
 // are evaluated once.
-template <ExprLowerer Lowerer>
 [[nodiscard]] auto LowerArrayRange(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::StreamOperand& operand)
-    -> diag::Result<mir::Expr>;
+    ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::StreamOperand& operand) -> diag::Result<mir::Expr>;
 
 // `arr[i]` read as a value: the read the element step takes from `base_id`, a
 // value of `base_type`.
@@ -154,25 +150,19 @@ template <ExprLowerer Lowerer>
     const hir::PackedLayout& layout, base::ComponentIndex index,
     mir::TypeId result_type) -> mir::Expr;
 
-// A select's meaning is independent of the enclosing scope, so one template
-// over the pass class serves both the procedural and structural contexts;
-// explicit instantiations live in the implementation file.
-template <ExprLowerer Lowerer>
 auto LowerHirElementSelectExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::ElementSelectExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::ElementSelectExpr& sel,
     mir::TypeId result_type) -> diag::Result<mir::Expr>;
-template <ExprLowerer Lowerer>
 auto LowerHirRangeSelectExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::RangeSelectExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::RangeSelectExpr& sel,
     mir::TypeId result_type) -> diag::Result<mir::Expr>;
-template <ExprLowerer Lowerer>
 auto LowerHirMemberAccessExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::MemberAccessExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::MemberAccessExpr& sel,
     mir::TypeId result_type) -> diag::Result<mir::Expr>;
-template <ExprLowerer Lowerer>
 auto LowerHirClassPropertyAccessExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::ClassPropertyAccessExpr& sel,
-    mir::TypeId result_type) -> diag::Result<mir::Expr>;
+    ExprLowerer& lowerer, WalkFrame frame,
+    const hir::ClassPropertyAccessExpr& sel, mir::TypeId result_type)
+    -> diag::Result<mir::Expr>;
 
 // A select named as a part rather than read: the path its base names, one step
 // deeper. Each adds the same step the read of it takes, so what comes back is
@@ -180,13 +170,11 @@ auto LowerHirClassPropertyAccessExpr(
 // the one statement of the part every use of it is given. A select taken from
 // a queue has what its base computes evaluated where it is reached, once: `$`
 // in its index or bounds reads that queue again (LRM 7.10.1).
-template <ExprLowerer Lowerer>
 auto LowerHirElementSelectExprPath(
-    Lowerer& lowerer, WalkFrame frame, const hir::ElementSelectExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::ElementSelectExpr& sel,
     mir::TypeId result_type) -> diag::Result<AccessPath>;
-template <ExprLowerer Lowerer>
 auto LowerHirRangeSelectExprPath(
-    Lowerer& lowerer, WalkFrame frame, const hir::RangeSelectExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::RangeSelectExpr& sel,
     mir::TypeId result_type) -> diag::Result<AccessPath>;
 // The indices of its array a slice holds, at its left and at its right, as
 // machine integers.
@@ -210,25 +198,22 @@ struct NamedMemory {
 // range may follow the instance or the run, so the indices are the select's
 // own; the index the slice starts at is evaluated once for the part and both
 // indices.
-template <ExprLowerer Lowerer>
 auto LowerHirArraySliceWithIndices(
-    Lowerer& lowerer, WalkFrame frame, const hir::RangeSelectExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::RangeSelectExpr& sel,
     mir::TypeId result_type) -> diag::Result<NamedMemory>;
-template <ExprLowerer Lowerer>
 auto LowerHirMemberAccessExprPath(
-    Lowerer& lowerer, WalkFrame frame, const hir::MemberAccessExpr& sel,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::MemberAccessExpr& sel,
     mir::TypeId result_type) -> diag::Result<AccessPath>;
 // A property of the object `object` reaches, as the target of a write: the
 // property's own place, lying in that object, which the write is opened on.
-template <ExprLowerer Lowerer>
 auto PropertyPath(
-    Lowerer& lowerer, const WalkFrame& frame, mir::ExprId object,
+    ExprLowerer& lowerer, const WalkFrame& frame, mir::ExprId object,
     ObjectIs object_is, const hir::ClassPropertyTarget& target,
     mir::TypeId result_type) -> AccessPath;
-template <ExprLowerer Lowerer>
 auto LowerHirClassPropertyAccessExprPath(
-    Lowerer& lowerer, WalkFrame frame, const hir::ClassPropertyAccessExpr& sel,
-    mir::TypeId result_type) -> diag::Result<AccessPath>;
+    ExprLowerer& lowerer, WalkFrame frame,
+    const hir::ClassPropertyAccessExpr& sel, mir::TypeId result_type)
+    -> diag::Result<AccessPath>;
 
 // The value a construct reads through more than once, as evaluated once for it.
 struct SelectedBase {
@@ -242,9 +227,8 @@ struct SelectedBase {
 // `base`, evaluated here, once, because what reads it names it more than once
 // (LRM 11.4.1): a queue for the part and for each `$` under a select (LRM
 // 7.10.1), an array for each dimension of a `foreach` (LRM 12.7.3).
-template <ExprLowerer Lowerer>
 auto EvaluateSelectedBase(
-    Lowerer& lowerer, const WalkFrame& at, hir::ExprId base)
+    ExprLowerer& lowerer, const WalkFrame& at, hir::ExprId base)
     -> diag::Result<SelectedBase>;
 
 // The object a method changes (LRM 6.16, 7.5.3, 7.9, 7.10.2, 7.12.2): the place
@@ -287,17 +271,15 @@ struct ChangedObject {
 // in either context: a member as its own storage, where a read takes the value
 // it holds and a write lands in it, the way a member reached through a port is;
 // a name a view defines as what it stands for.
-template <ExprLowerer Lowerer>
 auto LowerHirInterfaceMemberAccessExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const hir::InterfaceMemberAccessExpr& sel, mir::TypeId result_type)
     -> diag::Result<mir::Expr>;
 
 // An interface instance declared inside the one a virtual interface holds, as
 // the value a virtual interface of its own type would hold (LRM 25.9).
-template <ExprLowerer Lowerer>
 auto LowerHirInterfaceInstanceAccessExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const hir::InterfaceInstanceAccessExpr& sel, mir::TypeId result_type)
     -> diag::Result<mir::Expr>;
 

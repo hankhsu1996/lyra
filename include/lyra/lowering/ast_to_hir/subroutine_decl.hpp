@@ -247,9 +247,8 @@ auto ConstructorEnteredBy(const slang::ast::Expression& base_call)
 // The arguments of a construction entering `constructor`, in HIR: each the
 // front end filled with a formal's default stands as the callee's default,
 // which the class evaluates (LRM 8.7, 13.5.3), and every other as written.
-template <ExprLowerer Lowerer>
 auto AddConstructionActuals(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::SubroutineSymbol* constructor,
     std::span<const slang::ast::Expression* const> actuals, source::Span span)
     -> diag::Result<std::vector<hir::ExprId>>;

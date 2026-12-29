@@ -1,7 +1,6 @@
 #include "lyra/lowering/hir_to_mir/expression/assignment.hpp"
 
 #include <array>
-#include <concepts>
 #include <expected>
 #include <optional>
 #include <span>
@@ -25,10 +24,8 @@
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/expression/saved_values.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
@@ -141,17 +138,17 @@ auto FreezeShareInto(
 // assignment read once and land every share in the same slot (LRM 9.4.5,
 // 10.4.2).
 auto BuildDeferredStores(
-    ProcessLowerer& process, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const std::optional<hir::NonBlockingControl>& control,
     std::span<const Share> shares) -> diag::Result<mir::Expr> {
   return BuildDeferredEffect(
-      process, frame, control,
+      lowerer, frame, control,
       [&](ClosureBuilder& closure) -> diag::Result<std::vector<Share>> {
         std::vector<Share> frozen;
         frozen.reserve(shares.size());
         for (const Share& share : shares) {
           frozen.push_back(
-              FreezeShareInto(process.Owner(), frame, closure, share));
+              FreezeShareInto(lowerer.Owner(), frame, closure, share));
         }
         return frozen;
       },
@@ -160,7 +157,7 @@ auto BuildDeferredStores(
           body.AppendStmt(
               mir::ExprStmt{
                   .expr = body.Add(BuildStoreExpr(
-                      process.Owner().Unit(), body, share.place,
+                      lowerer.Owner().Unit(), body, share.place,
                       share.value))});
         }
       });
@@ -240,9 +237,8 @@ struct SteppedJoin {
   mir::ExprId after;
 };
 
-template <ExprLowerer Lowerer>
 auto StepJoin(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::IncDecExpr& inc,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::IncDecExpr& inc,
     const hir::Expr& target, std::optional<mir::TypeId> type)
     -> diag::Result<SteppedJoin> {
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
@@ -265,9 +261,8 @@ auto StepJoin(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto AssignToJoin(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::AssignExpr& assign,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::AssignExpr& assign,
     const hir::Expr& lhs) -> diag::Result<mir::ExprId> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
@@ -312,26 +307,18 @@ auto AssignToJoin(
     if (!written) return std::unexpected(std::move(written.error()));
     return value;
   }
-  // Only a procedure has a later region to place a write in (LRM 10.4), and
-  // there every member is frozen where the statement is reached (LRM 10.4.2).
+  // A nonblocking assignment writes in a later region, and every member is
+  // frozen where the statement is reached (LRM 10.4.2).
   auto shares = Shares(unit_lowerer, frame, lvalue, value);
   if (!shares) return std::unexpected(std::move(shares.error()));
-  if constexpr (std::same_as<Lowerer, ProcessLowerer>) {
-    auto update =
-        BuildDeferredStores(lowerer, frame, deferred->control, *shares);
-    if (!update) return std::unexpected(std::move(update.error()));
-    block.AppendStmt(mir::ExprStmt{.expr = block.Add(*std::move(update))});
-    return value;
-  } else {
-    throw InternalError(
-        "AssignToJoin: a nonblocking assignment outside a procedure, which "
-        "the front end refuses (LRM 10.4.2)");
-  }
+  auto update = BuildDeferredStores(lowerer, frame, deferred->control, *shares);
+  if (!update) return std::unexpected(std::move(update.error()));
+  block.AppendStmt(mir::ExprStmt{.expr = block.Add(*std::move(update))});
+  return value;
 }
 
-template <ExprLowerer Lowerer>
 auto LowerHirAssignWrite(
-    Lowerer& lowerer, WalkFrame frame, const hir::AssignExpr& a)
+    ExprLowerer& lowerer, WalkFrame frame, const hir::AssignExpr& a)
     -> diag::Result<mir::Expr> {
   if (a.compound.has_value() &&
       std::holds_alternative<hir::NonBlockingEffect>(a.timing)) {
@@ -343,13 +330,11 @@ auto LowerHirAssignWrite(
   // A drive's target and its landing reach one instance through a virtual
   // interface, evaluated once for both (LRM 14.16).
   std::vector<BoundExpr> bound;
-  if constexpr (std::same_as<Lowerer, ProcessLowerer>) {
-    if (const auto handle = DriveHandleOf(lowerer, a)) {
-      auto saved = SaveValues(lowerer, std::span(&*handle, 1), frame);
-      if (!saved) return std::unexpected(std::move(saved.error()));
-      bound = *std::move(saved);
-      frame = frame.WithBoundExprs(bound);
-    }
+  if (const auto handle = DriveHandleOf(lowerer, a)) {
+    auto saved = SaveValues(lowerer, std::span(&*handle, 1), frame);
+    if (!saved) return std::unexpected(std::move(saved.error()));
+    bound = *std::move(saved);
+    frame = frame.WithBoundExprs(bound);
   }
   // A write to one place is the store itself. A write to a join takes several
   // steps, so it is a sequence of them standing where the expression does.
@@ -372,22 +357,17 @@ auto LowerHirAssignWrite(
   auto [target, stored] =
       StoreOf(lowerer.Owner(), frame, a, *std::move(lhs_or), rhs_id);
   // What a write to the target is belongs to the store, and what belongs here
-  // is when it takes place. Only a procedure has a later region to place one in
-  // (LRM 10.4); a write a construction performs takes place where the
-  // construction reaches it, so there is nothing to choose.
-  if constexpr (std::same_as<Lowerer, ProcessLowerer>) {
-    if (const auto* deferred = std::get_if<hir::NonBlockingEffect>(&a.timing)) {
-      const std::array shares{
-          Share{.place = std::move(target), .value = stored}};
-      return BuildDeferredStores(lowerer, frame, deferred->control, shares);
-    }
+  // is when it takes place, which only a nonblocking assignment puts off (LRM
+  // 10.4.2).
+  if (const auto* deferred = std::get_if<hir::NonBlockingEffect>(&a.timing)) {
+    const std::array shares{Share{.place = std::move(target), .value = stored}};
+    return BuildDeferredStores(lowerer, frame, deferred->control, shares);
   }
   return BuildStoreExpr(unit, block, target, stored);
 }
 
-template <ExprLowerer Lowerer>
 auto LowerHirAssignExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::AssignExpr& a,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::AssignExpr& a,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   if (!std::holds_alternative<hir::ImmediateEffect>(a.timing)) {
     throw InternalError(
@@ -424,9 +404,8 @@ auto LowerHirAssignExpr(
   return steps.Build(read_value());
 }
 
-template <ExprLowerer Lowerer>
 auto LowerHirIncDecWrite(
-    Lowerer& lowerer, WalkFrame frame, const hir::IncDecExpr& inc)
+    ExprLowerer& lowerer, WalkFrame frame, const hir::IncDecExpr& inc)
     -> diag::Result<mir::Expr> {
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
@@ -450,9 +429,8 @@ auto LowerHirIncDecWrite(
           One(unit, block, type), type)));
 }
 
-template <ExprLowerer Lowerer>
 auto LowerHirIncDecExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::IncDecExpr& inc,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::IncDecExpr& inc,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   BlockBuilder steps(frame);
@@ -490,36 +468,5 @@ auto LowerHirIncDecExpr(
               BuildStoreExpr(unit, body, reached.place, read(after)))});
   return steps.Build(read(yields_before ? before : after));
 }
-
-template auto AssignToJoin(
-    ProcessLowerer&, const WalkFrame&, const hir::AssignExpr&, const hir::Expr&)
-    -> diag::Result<mir::ExprId>;
-template auto AssignToJoin(
-    const StructuralScopeLowerer&, const WalkFrame&, const hir::AssignExpr&,
-    const hir::Expr&) -> diag::Result<mir::ExprId>;
-template auto LowerHirAssignWrite(
-    ProcessLowerer&, WalkFrame, const hir::AssignExpr&)
-    -> diag::Result<mir::Expr>;
-template auto LowerHirAssignWrite(
-    const StructuralScopeLowerer&, WalkFrame, const hir::AssignExpr&)
-    -> diag::Result<mir::Expr>;
-template auto LowerHirAssignExpr(
-    ProcessLowerer&, WalkFrame, const hir::AssignExpr&, mir::TypeId)
-    -> diag::Result<mir::Expr>;
-template auto LowerHirAssignExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::AssignExpr&,
-    mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerHirIncDecWrite(
-    ProcessLowerer&, WalkFrame, const hir::IncDecExpr&)
-    -> diag::Result<mir::Expr>;
-template auto LowerHirIncDecWrite(
-    const StructuralScopeLowerer&, WalkFrame, const hir::IncDecExpr&)
-    -> diag::Result<mir::Expr>;
-template auto LowerHirIncDecExpr(
-    ProcessLowerer&, WalkFrame, const hir::IncDecExpr&, mir::TypeId)
-    -> diag::Result<mir::Expr>;
-template auto LowerHirIncDecExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::IncDecExpr&,
-    mir::TypeId) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

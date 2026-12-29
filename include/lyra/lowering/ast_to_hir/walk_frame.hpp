@@ -17,8 +17,9 @@
 #include "lyra/hir/assertion.hpp"
 #include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/clocking_event_id.hpp"
+#include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/hir/pattern_id.hpp"
+#include "lyra/hir/expression_arenas.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
@@ -29,11 +30,6 @@
 #include "lyra/source/span.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/source/span_table.hpp"
-
-namespace lyra::hir {
-struct Expr;
-struct Pattern;
-}  // namespace lyra::hir
 
 namespace slang::ast {
 class AssertionInstanceExpression;
@@ -114,7 +110,7 @@ struct OpenAssertion {
 // one: a name the body writes binds in the scope declaring it, which is the
 // scope that name reached, or in one around that (LRM 16.8, 11.12).
 struct ExpansionInstance {
-  const slang::ast::AssertionInstanceExpression* instance;
+  const slang::ast::AssertionInstanceExpression* instance = nullptr;
   std::optional<ClockingEvent> clock;
 };
 
@@ -123,6 +119,13 @@ struct ExpansionInstance {
 struct CovergroupEmbedding {
   const slang::ast::ClassType* cls = nullptr;
   hir::ProceduralVarId object;
+};
+
+// The operand of a synchronous drive's target that names the clockvar, and what
+// the drive writes where it stands: the output's driving variable (LRM 14.16).
+struct DrivenClockvar {
+  const slang::ast::Expression* operand = nullptr;
+  hir::Expr written;
 };
 
 // A procedural scope while its own contents are still being walked. Its
@@ -190,22 +193,14 @@ struct WalkFrame {
   // is entered.
   const slang::ast::Scope* reader_scope = nullptr;
 
-  // The current expression write target: the expr arena every expression
-  // handler appends lowered sub-expressions into, regardless of procedural or
-  // structural context. Set alongside the owning write target on scope/body
-  // entry. Expression handlers reach it through `Exprs()` and never touch the
-  // owning pointers below.
-  base::Arena<hir::Expr, hir::ExprId>* current_exprs = nullptr;
+  // The code the expressions being lowered are of, a body's or a scope's own:
+  // what every expression handler appends into. Set alongside the owning write
+  // target on scope/body entry. Expression handlers reach it through `Code()`
+  // and `Exprs()` and never touch the owning pointers below.
+  hir::ExpressionArenas* current_code = nullptr;
 
-  // The current pattern write target, set on the same entries and for the
-  // same reason as the expression one above: a pattern's meaning does not
-  // depend on whether a procedural body or a structural scope encloses it, so
-  // one handler serves both and appends here (LRM 12.6).
-  base::Arena<hir::Pattern, hir::PatternId>* current_patterns = nullptr;
-
-  // The current sequence and property write targets, set on the same entries
-  // and for the same reason as the two above: a concurrent assertion means the
-  // same thing wherever it is written, and its trees belong beside the
+  // The current sequence and property write targets, set on entry to a body,
+  // which is where a concurrent assertion's trees belong, beside the
   // expressions they read.
   base::Arena<hir::SequenceExpr, hir::SequenceExprId>* current_sequence_exprs =
       nullptr;
@@ -305,6 +300,10 @@ struct WalkFrame {
   // object is the running method's own.
   const slang::ast::VariableSymbol* randomized_object = nullptr;
 
+  // While the target of a synchronous drive is lowered, what its clockvar
+  // stands for there. Owned by the caller lowering the drive; null elsewhere.
+  const DrivenClockvar* driven_clockvar = nullptr;
+
   // Where a body of a class of instances a namespace holds keeps the run-time
   // classes it references (LRM 6.22, 8.25), which the run-time class of its
   // own class resolves as it is linked. Null for every other body, which
@@ -350,21 +349,19 @@ struct WalkFrame {
     return numbering->Intern(source_owner, span);
   }
 
-  // The expr arena the current scope or body appends lowered sub-expressions
-  // into. Reached by every expression handler regardless of context.
-  [[nodiscard]] auto Exprs() const -> base::Arena<hir::Expr, hir::ExprId>& {
-    if (current_exprs == nullptr) {
-      throw InternalError("WalkFrame::Exprs: no expression write target");
+  // The code the expression being lowered is of, which it appends what it
+  // names into.
+  [[nodiscard]] auto Code() const -> hir::ExpressionArenas& {
+    if (current_code == nullptr) {
+      throw InternalError("WalkFrame::Code: no code is being lowered");
     }
-    return *current_exprs;
+    return *current_code;
   }
 
-  [[nodiscard]] auto Patterns() const
-      -> base::Arena<hir::Pattern, hir::PatternId>& {
-    if (current_patterns == nullptr) {
-      throw InternalError("WalkFrame::Patterns: no pattern write target");
-    }
-    return *current_patterns;
+  // The expressions of that code, which every expression handler adds its
+  // sub-expressions to.
+  [[nodiscard]] auto Exprs() const -> base::Arena<hir::Expr, hir::ExprId>& {
+    return Code().exprs;
   }
 
   [[nodiscard]] auto SequenceExprs() const
@@ -431,8 +428,8 @@ struct WalkFrame {
   // Pushes a new structural scope onto the chain and makes it the write
   // target. The scope is owned by the caller's stack frame (typically a
   // Lowerer's Run); this frame just borrows it for the duration of the walk.
-  // The expression and pattern arenas come off the scope itself, so no caller
-  // can pair one scope with another's arenas. `owner` is the scope's
+  // The scope is the code its own expressions are of, so no caller can pair one
+  // scope with another's. `owner` is the scope's
   // declaration, within which the scope's pieces of source are numbered.
   // `elaboration_constants` is the object's own, null where the scope is no
   // constructed object's.
@@ -444,8 +441,7 @@ struct WalkFrame {
     next.structural_chain.push_back(child_frame);
     next.reader_scope = slang_scope;
     next.current_structural_scope = scope;
-    next.current_exprs = &scope->exprs;
-    next.current_patterns = &scope->patterns;
+    next.current_code = &scope->code;
     next.source_owner = owner;
     next.elaboration_constants = elaboration_constants;
     return next;
@@ -481,17 +477,16 @@ struct WalkFrame {
 
   // Makes a procedural body the write target, for the whole of a process or
   // subroutine walk: nested control flow does not push a second body, because
-  // HIR's procedural body is flat. Its arenas come off the body for the same
-  // reason as above. `owner` is the declaration the body is the code of: the
-  // process, subroutine, constraint block, covergroup or assertion, or the
-  // class for a body the class has without declaring it.
+  // HIR's procedural body is flat. The body is the code its expressions are of,
+  // as a scope is of its own. `owner` is the declaration the body is the code
+  // of: the process, subroutine, constraint block, covergroup or assertion, or
+  // the class for a body the class has without declaring it.
   [[nodiscard]] auto WithProceduralBody(
       hir::ProceduralBody* body, source::OwnerId owner) const -> WalkFrame {
     WalkFrame next = *this;
     next.source_owner = owner;
     next.current_procedural_body = body;
-    next.current_exprs = &body->exprs;
-    next.current_patterns = &body->patterns;
+    next.current_code = &body->code;
     next.current_sequence_exprs = &body->sequence_exprs;
     next.current_property_exprs = &body->property_exprs;
     return next;
@@ -583,6 +578,15 @@ struct WalkFrame {
       const slang::ast::VariableSymbol* object) const -> WalkFrame {
     WalkFrame next = *this;
     next.randomized_object = object;
+    return next;
+  }
+
+  // Enters the target of a synchronous drive, which names its clockvar as
+  // `driven` says.
+  [[nodiscard]] auto WithDrivenClockvar(const DrivenClockvar& driven) const
+      -> WalkFrame {
+    WalkFrame next = *this;
+    next.driven_clockvar = &driven;
     return next;
   }
 

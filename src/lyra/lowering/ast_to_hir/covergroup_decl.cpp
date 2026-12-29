@@ -289,7 +289,7 @@ class DeclBuilder {
       -> diag::Result<hir::ExprId> {
     auto lowered = lowerer_.LowerExpr(expr, frame_);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
-    return decl_.body.exprs.Add(*std::move(lowered));
+    return decl_.body.code.exprs.Add(*std::move(lowered));
   }
 
   auto Variable(const slang::ast::VariableSymbol& variable)
@@ -300,8 +300,8 @@ class DeclBuilder {
   }
 
   auto Anonymous(hir::TypeId type) -> hir::ProceduralVarId {
-    const hir::ProceduralVarId var = decl_.body.procedural_vars.Declare();
-    decl_.body.procedural_vars.Define(
+    const hir::ProceduralVarId var = decl_.body.code.procedural_vars.Declare();
+    decl_.body.code.procedural_vars.Define(
         var, hir::ProceduralVarDecl{.name = std::nullopt, .type = type});
     root_.declarations.push_back(var);
     return var;

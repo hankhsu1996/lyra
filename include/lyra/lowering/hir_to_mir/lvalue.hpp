@@ -132,8 +132,7 @@ struct LvalueReadThenWritten {
 };
 
 // What `expr` names as the target of a write.
-template <ExprLowerer L>
-auto LowerLvalue(L& lowerer, const hir::Expr& expr, WalkFrame frame)
+auto LowerLvalue(ExprLowerer& lowerer, const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<Lvalue>;
 
 template <typename Visit>
@@ -230,8 +229,7 @@ void ForEachPlace(const Lvalue& lvalue, Visit visit) {
 // one place in each declaration a name a view joins several under stands for.
 // Nothing is appended, so a construct that only names parts -- a wait, a
 // report of what a body reads -- asks this.
-template <ExprLowerer L>
-auto PlacesNamed(L& lowerer, const hir::Expr& expr, WalkFrame frame)
+auto PlacesNamed(ExprLowerer& lowerer, const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<std::vector<AccessPath>>;
 
 // The share of `value` each place of `lvalue` takes, where `value` is a value
@@ -276,7 +274,7 @@ auto PlacesNamed(L& lowerer, const hir::Expr& expr, WalkFrame frame)
 // Whether `expr` in target position names several places -- a join of lvalues,
 // a name a view joins them under, a select of that name, or a stream target --
 // rather than one.
-template <ExprLowerer L>
-[[nodiscard]] auto IsJoin(const L& lowerer, const hir::Expr& expr) -> bool;
+[[nodiscard]] auto IsJoin(const ExprLowerer& lowerer, const hir::Expr& expr)
+    -> bool;
 
 }  // namespace lyra::lowering::hir_to_mir

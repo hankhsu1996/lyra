@@ -23,9 +23,8 @@ namespace lyra::lowering::hir_to_mir {
 // to enclose whatever reads them: assignment belongs where the pattern has
 // already matched, while the declaration has to reach the clauses after this
 // one and the arm the predicate selects, and those are not the same block.
-template <ExprLowerer Lowerer>
 auto PatternPredicate(
-    Lowerer& lowerer, const WalkFrame& declared_in, mir::LocalId subject,
+    ExprLowerer& lowerer, const WalkFrame& declared_in, mir::LocalId subject,
     mir::TypeId subject_type, hir::PatternId pattern, hir::CaseKeyword keyword)
     -> Predicate;
 

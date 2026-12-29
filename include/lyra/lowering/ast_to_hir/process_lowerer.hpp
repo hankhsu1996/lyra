@@ -17,8 +17,6 @@
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/assertion.hpp"
-#include "lyra/hir/constraint.hpp"
-#include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
@@ -26,13 +24,13 @@
 #include "lyra/hir/stmt.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/type_id.hpp"
+#include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 
 namespace slang::ast {
 class AssertionInstanceExpression;
 class ConcurrentAssertionStatement;
-class Constraint;
 class StatementBlockSymbol;
 }  // namespace slang::ast
 
@@ -51,12 +49,13 @@ using ConsumedBodyExpressions =
     std::unordered_set<const slang::ast::Expression*>;
 
 // Per-process-body lowerer: walks a slang procedural block or subroutine body
-// into a hir::ProceduralBody. Constructed once per process / subroutine; runs
-// once via Run for a procedural block, or used as a helper for subroutine
-// lowering by StructuralScopeLowerer (which owns the body stack allocation in
-// that case). Holds the procedural-var binding registry; the in-flight body is
-// reached through `frame.current_procedural_body`.
-class ProcessLowerer {
+// into a hir::ProceduralBody, adding to what lowers its expressions what only a
+// body has: statements, the blocks its variables are declared in, and the
+// assertions it holds. Constructed once per process / subroutine; runs once via
+// Run for a procedural block, or used as a helper for subroutine lowering by
+// StructuralScopeLowerer (which owns the body stack allocation in that case).
+// The in-flight body is reached through `frame.current_procedural_body`.
+class ProcessLowerer : public ExprLowerer {
  public:
   ProcessLowerer(
       UnitLowerer& unit_lowerer, const slang::ast::Symbol& containing_symbol,
@@ -131,18 +130,6 @@ class ProcessLowerer {
       const slang::ast::VariableSymbol& var, hir::TypeId type)
       -> hir::ProceduralVarId;
 
-  // A local variable a sequence or property instance declares (LRM 16.10): a
-  // variable of the body, which the instantiation declaring it states rather
-  // than a block's, since each thread evaluating the instance holds its own
-  // copy. An instance entered under another clock too (LRM 16.12.17) declares
-  // the same variables there.
-  auto AddAssertionLocal(
-      hir::ProceduralBody& body, const slang::ast::LocalAssertionVarSymbol& var,
-      hir::TypeId type) -> hir::ProceduralVarId;
-
-  [[nodiscard]] auto LookupProceduralVar(const slang::ast::ValueSymbol& var)
-      const -> std::optional<hir::ProceduralVarId>;
-
   // The identity of what the innermost property instance of `expansion` enters,
   // minted before its body is lowered, as a variable's identity is minted
   // before its initializer, since a recursive instance in the body names it
@@ -156,16 +143,6 @@ class ProcessLowerer {
       std::span<const ExpansionInstance> expansion) const
       -> std::optional<hir::PropertyInstantiationId>;
 
-  [[nodiscard]] auto Owner() -> UnitLowerer& {
-    return *owner_;
-  }
-  [[nodiscard]] auto Owner() const -> const UnitLowerer& {
-    return *owner_;
-  }
-  [[nodiscard]] auto ContainingSymbol() const -> const slang::ast::Symbol& {
-    return *containing_symbol_;
-  }
-
   // Slang AST expressions the enclosing lowering has already consumed as a
   // higher-level semantic fact; the body walker elides any statement whose
   // whole expression matches by pointer identity. Empty for a walk with
@@ -174,14 +151,6 @@ class ProcessLowerer {
       -> const ConsumedBodyExpressions& {
     return consumed_body_exprs_;
   }
-
-  auto LowerExpr(const slang::ast::Expression& expr, WalkFrame frame)
-      -> diag::Result<hir::Expr>;
-  // A constraint (LRM 18.5), the constraints nested in it stored in the arena
-  // of the body being lowered, where it names them.
-  auto LowerConstraint(
-      const slang::ast::Constraint& constraint, WalkFrame frame)
-      -> diag::Result<hir::Constraint>;
 
   auto LowerStmt(const slang::ast::Statement& stmt, WalkFrame frame)
       -> diag::Result<hir::Stmt>;
@@ -197,12 +166,8 @@ class ProcessLowerer {
       const slang::ast::ProceduralBlockSymbol& proc, const WalkFrame& frame)
       -> diag::Result<hir::ProcessKind>;
 
-  UnitLowerer* owner_;
-  const slang::ast::Symbol* containing_symbol_;
   ConsumedBodyExpressions consumed_body_exprs_;
 
-  std::unordered_map<const slang::ast::ValueSymbol*, hir::ProceduralVarId>
-      procedural_var_bindings_;
   std::unordered_set<const slang::ast::VariableSymbol*> lifetime_extended_;
 
   struct InstantiatedProperty {

@@ -11,13 +11,16 @@
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/interface_member_access.hpp"
 #include "lyra/hir/published_member.hpp"
 #include "lyra/hir/published_scope.hpp"
 #include "lyra/hir/published_scope_ref.hpp"
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/structural_scope.hpp"
+#include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/class_definition.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/path_select.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
@@ -100,6 +103,27 @@ auto AddressPublishedSlot(
               mir::Type{mir::PointerType{
                   .pointee = block.Get(access).type,
                   .ownership = mir::PointerOwnership::kBorrowed}})});
+}
+
+// The rest of reaching the instance a virtual interface holds, given the handle
+// already lowered into `steps`: the handle evaluated once, checked to hold an
+// instance, and yielded.
+auto ReachHeldInterface(
+    mir::CompilationUnit& unit, BlockBuilder& steps, mir::Expr handle)
+    -> mir::Expr {
+  mir::Builder body = steps.Body();
+  // The handle is tested and then reached through, and the source wrote it
+  // once.
+  const mir::ExprId held =
+      EvaluatedOnce(steps.Frame(), body.Add(std::move(handle)));
+  const mir::ExprId present = body.Add(
+      mir::Expr{
+          .data = mir::CastExpr{.operand = held},
+          .type = unit.builtins.machine_bool});
+  mir::AppendRunTimeCheck(
+      unit, body, present,
+      base::DiagMessage("use of a null virtual interface").TakeText());
+  return steps.Build(held);
 }
 
 }  // namespace
@@ -240,22 +264,36 @@ auto InterfaceValueOf(
   return mir::Expr{.data = mir::CastExpr{.operand = address}, .type = type};
 }
 
-auto ReachHeldInterface(
-    mir::CompilationUnit& unit, BlockBuilder& steps, mir::Expr handle)
-    -> mir::Expr {
-  mir::Builder body = steps.Body();
-  // The handle is tested and then reached through, and the source wrote it
-  // once.
-  const mir::ExprId held =
-      EvaluatedOnce(steps.Frame(), body.Add(std::move(handle)));
-  const mir::ExprId present = body.Add(
-      mir::Expr{
-          .data = mir::CastExpr{.operand = held},
-          .type = unit.builtins.machine_bool});
-  mir::AppendRunTimeCheck(
-      unit, body, present,
-      base::DiagMessage("use of a null virtual interface").TakeText());
-  return steps.Build(held);
+auto HeldInterfaceObject(
+    ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::InterfaceInstanceAccessExpr& access)
+    -> diag::Result<mir::ExprId> {
+  mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  BlockBuilder steps(frame);
+  auto handle_or =
+      lowerer.LowerExpr(lowerer.HirExprs().Get(access.handle), steps.Frame());
+  if (!handle_or) return std::unexpected(std::move(handle_or.error()));
+  mir::Builder block = frame.Builder();
+  mir::ExprId reached = BuildObjectPointer(
+      unit, block,
+      block.Add(ReachHeldInterface(unit, steps, *std::move(handle_or))));
+  const SelectEvaluator evaluate_select = EvaluateSelectsIn(lowerer, frame);
+  for (const hir::PublishedStep& step : access.steps) {
+    auto next = StepThroughPublished(
+        lowerer.Owner(), block, reached, step.names, step.selects,
+        evaluate_select);
+    if (!next) return std::unexpected(std::move(next.error()));
+    reached = *next;
+  }
+  return reached;
+}
+
+auto ScopeAtRouteEnd(
+    const ExprLowerer& lowerer, const WalkFrame& frame,
+    hir::RoutedObjectRefId id) -> mir::ExprId {
+  return ObjectAs(
+      frame.Builder(), lowerer.EnclosingScopeLowerer().RouteEnd(frame, id),
+      lowerer.Owner().Unit().builtins.scope_ptr);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

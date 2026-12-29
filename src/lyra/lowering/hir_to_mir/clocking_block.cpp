@@ -188,8 +188,8 @@ auto KeepSkewedSample(
   RunDeferredBodyOnNoThread(lowerer.Owner(), frame, sample);
   auto stored = StoreClockingSample(lowerer, sample.Frame(), input);
   if (!stored) return std::unexpected(std::move(stored.error()));
-  auto amount = lowerer.LowerExpr(
-      lowerer.HirScope().exprs.Get(skew.delay.duration), frame);
+  auto amount = lowerer.Expressions().LowerExpr(
+      lowerer.HirScope().code.exprs.Get(skew.delay.duration), frame);
   if (!amount) return std::unexpected(std::move(amount.error()));
   const mir::ExprId no_step = mir::BuildMachineIntComparison(
       unit, block, mir::BinaryOp::kEquality,
@@ -245,8 +245,8 @@ auto BuildPassCommitStmt(
       unit_lowerer, first_frame, support::BuiltinFn::kPassEndEffects,
       [&](const WalkFrame& end_frame) -> diag::Result<void> {
         mir::Builder end = end_frame.Builder();
-        auto signal = lowerer.LowerAccessPath(
-            hir_scope.exprs.Get(output.signal), end_frame);
+        auto signal = lowerer.Expressions().LowerAccessPath(
+            hir_scope.code.exprs.Get(output.signal), end_frame);
         if (!signal) return std::unexpected(std::move(signal.error()));
         const ReadThenWritten settled =
             ReadThenWrite(unit, end_frame, *std::move(signal));
@@ -267,8 +267,9 @@ auto BuildPassCommitStmt(
           unit, body, OwnBitIsSet(lowerer, body, frame, commit.kept)),
       std::move(first));
 
+  ExprLowerer exprs = lowerer.Expressions();
   auto applied = BuildEventObjectWaitStmt(
-      lowerer, frame, body,
+      exprs, frame, body,
       ReadOwnCell(lowerer, body, frame, commit.applying, unit.builtins.event));
   if (!applied) return std::unexpected(std::move(applied.error()));
   body.AppendStmt(*std::move(applied));
@@ -325,8 +326,8 @@ auto LowerClockingSample(
       Overloaded{
           // `#1step` takes the signal's sampled value (LRM 16.5.1).
           [&](const hir::OneStepSkew&) -> diag::Result<mir::Expr> {
-            return scope.LowerExpr(
-                hir_scope.exprs.Get(clockvar.signal),
+            return scope.Expressions().LowerExpr(
+                hir_scope.code.exprs.Get(clockvar.signal),
                 frame.WithReadsAsOf(ReadsAsOf::kPreponed));
           },
           // A delay takes the copy kept that far behind the signal.
@@ -359,8 +360,8 @@ auto LowerClockingSampler(
       lowerer.Owner(), ctor_frame, block.span,
       [&](const WalkFrame& each) -> diag::Result<void> {
         mir::Builder each_block = each.Builder();
-        auto waited =
-            BuildEventWaitStmt(lowerer, each, each_block, block.event);
+        ExprLowerer exprs = lowerer.Expressions();
+        auto waited = BuildEventWaitStmt(exprs, each, each_block, block.event);
         if (!waited) return std::unexpected(std::move(waited.error()));
         each_block.AppendStmt(*std::move(waited));
         TriggerOwnEvent(lowerer, each, fields.occurrence);
@@ -416,11 +417,11 @@ auto LowerClockingFollower(
       lowerer.Owner(), ctor_frame, followed.span,
       [&](const WalkFrame& each) -> diag::Result<void> {
         mir::Builder each_block = each.Builder();
-        auto value =
-            lowerer.LowerExpr(hir_scope.exprs.Get(followed.signal), each);
+        auto value = lowerer.Expressions().LowerExpr(
+            hir_scope.code.exprs.Get(followed.signal), each);
         if (!value) return std::unexpected(std::move(value.error()));
-        auto amount =
-            lowerer.LowerExpr(hir_scope.exprs.Get(skew->delay.duration), each);
+        auto amount = lowerer.Expressions().LowerExpr(
+            hir_scope.code.exprs.Get(skew->delay.duration), each);
         if (!amount) return std::unexpected(std::move(amount.error()));
         auto [entry, arguments] = RegionAfterArguments(
             lowerer, each_block,
@@ -438,8 +439,9 @@ auto LowerClockingFollower(
             mir::ExprStmt{
                 .expr = each_block.Add(BuildEmplacedClosure(
                     unit, each, std::move(keeper), update.BuildVoid()))});
+        ExprLowerer exprs = lowerer.Expressions();
         auto waited = BuildValueChangeWaitStmt(
-            each_block, each, lowerer, followed.signal_reads);
+            each_block, each, exprs, followed.signal_reads);
         if (!waited) return std::unexpected(std::move(waited.error()));
         each_block.AppendStmt(*std::move(waited));
         return {};
@@ -467,8 +469,8 @@ auto LowerClockingLanding(
                                 const std::optional<hir::DelayControl>& delay)
       -> diag::Result<mir::ExprId> {
     if (!delay.has_value()) return mir::BuildIntLiteral(unit, body, 0);
-    auto amount =
-        lowerer.LowerExpr(hir_scope.exprs.Get(delay->duration), frame);
+    auto amount = lowerer.Expressions().LowerExpr(
+        hir_scope.code.exprs.Get(delay->duration), frame);
     if (!amount) return std::unexpected(std::move(amount.error()));
     return body.Add(*std::move(amount));
   };
@@ -477,8 +479,9 @@ auto LowerClockingLanding(
       [&](const WalkFrame& frame,
           std::span<const mir::LocalId> taken) -> diag::Result<void> {
         mir::Builder body = frame.Builder();
+        ExprLowerer exprs = lowerer.Expressions();
         auto matured = BuildOccurrencesWaitStmt(
-            lowerer, frame,
+            exprs, frame,
             BuildToInt64Call(
                 unit, body,
                 body.ReadLocal(taken[0], unit.builtins.longint_type)),
@@ -513,7 +516,7 @@ auto LowerClockingLanding(
                   hir::ValueChange edge = *clock;
                   edge.edge = skew.edge;
                   auto waited = BuildEventWaitStmt(
-                      lowerer, frame, body,
+                      exprs, frame, body,
                       hir::EventControl{
                           .entries = {hir::EventEntry{
                               .occurrence = std::move(edge),

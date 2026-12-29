@@ -9,7 +9,6 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/case_keyword.hpp"
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/hir/procedural_body.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -34,7 +33,7 @@ auto DeclareWhetherHolds(
   const auto lowered = [&action](
                            const WalkFrame& at,
                            hir::ExprId expr) -> diag::Result<mir::ExprId> {
-    auto value = action.LowerExpr(action.HirBody().exprs.Get(expr), at);
+    auto value = action.LowerExpr(action.HirExprs().Get(expr), at);
     if (!value) return std::unexpected(std::move(value.error()));
     return at.Builder().Add(*std::move(value));
   };

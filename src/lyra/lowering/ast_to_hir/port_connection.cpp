@@ -844,23 +844,23 @@ void StructuralScopeLowerer::PopulatePortConnections(
   // them, so it starts from the member the instance was declared as.
   const auto member_step = [&](const slang::ast::Symbol& member) {
     return hir::OwnedChildStep{
-        .names = owner_->InstanceMemberIdOf(member), .selects = {}};
+        .names = Owner().InstanceMemberIdOf(member), .selects = {}};
   };
-  for (const auto& member : owner_->OwnMembersOf(slang_scope)) {
+  for (const auto& member : Owner().OwnMembersOf(slang_scope)) {
     if (member.kind == slang::ast::SymbolKind::Instance) {
       // The instance member is bound in the pre-pass; a downward port reach
       // cannot miss it, so absence is a compiler-bug invariant.
-      const auto binding = owner_->LookupOwnedChildBinding(member);
+      const auto binding = Owner().LookupOwnedChildBinding(member);
       if (!binding.has_value()) {
         throw InternalError(
             "PopulatePortConnections: instance member has no binding");
       }
       const auto& inst = member.as<slang::ast::InstanceSymbol>();
       ConnectElementPorts(
-          *this, *owner_, inst,
-          owner_->Signatures().Instantiated(owner_->Names().NameOf(inst)),
+          *this, Owner(), inst,
+          Owner().Signatures().Instantiated(Owner().Names().NameOf(inst)),
           member_step(member), {}, binding->home_frame,
-          owner_->MemberFrame(member, frame));
+          Owner().MemberFrame(member, frame));
     } else if (member.kind == slang::ast::SymbolKind::InstanceArray) {
       // A zero-element array (`Child c[0]`, LRM 23.3.2) constructs no element
       // and binds no member, so there is nothing to connect; nor does an array
@@ -870,15 +870,15 @@ void StructuralScopeLowerer::PopulatePortConnections(
       if (!shape.has_value()) {
         continue;
       }
-      const auto binding = owner_->LookupOwnedChildBinding(member);
+      const auto binding = Owner().LookupOwnedChildBinding(member);
       if (!binding.has_value()) {
         throw InternalError(
             "PopulatePortConnections: instance array member has no binding");
       }
       ConnectArrayElements(
-          *this, *owner_, array, member_step(member),
+          *this, Owner(), array, member_step(member),
           DeclaredRanges(shape->ranges), binding->home_frame,
-          owner_->MemberFrame(member, frame));
+          Owner().MemberFrame(member, frame));
     }
   }
 }

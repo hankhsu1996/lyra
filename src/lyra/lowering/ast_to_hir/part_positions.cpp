@@ -229,11 +229,11 @@ class DerivingScope {
       }
     }
     WalkFrame in_scope = *read.frame;
-    in_scope.current_exprs = &Holder().scope->exprs;
+    in_scope.current_code = &Holder().scope->code;
     auto lowered = Holder().lowerer->LowerExpr(*read.selector, in_scope);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
     const hir::PerObjectIndexId index = Holder().scope->per_object_indices.Add(
-        Holder().scope->exprs.Add(*std::move(lowered)));
+        in_scope.Exprs().Add(*std::move(lowered)));
     derived.indices.push_back(
         DerivedNumbers::IndexRead{.selector = read.selector, .index = index});
     return index;

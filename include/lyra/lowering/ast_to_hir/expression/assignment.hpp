@@ -16,22 +16,17 @@ class UnaryExpression;
 
 namespace lyra::lowering::ast_to_hir {
 
-// What an assignment writes and what it writes there is the same question
-// wherever it is written, so one template over the pass class serves both the
-// procedural and structural contexts; explicit instantiations live in the
-// implementation file. A loop generate's step is the structural one: LRM 27.4
-// gives it a genvar with an assignment operator, or with an increment or a
-// decrement, so both of these reach a construction that runs before the
-// simulation does.
-template <ExprLowerer Lowerer>
+// Either stands outside a procedure too: a loop generate's step (LRM 27.4)
+// gives a genvar a value with an assignment operator, or with an increment or a
+// decrement, in a construction that runs before the simulation does.
 auto LowerAssignmentExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::AssignmentExpression& as, source::Span span)
     -> diag::Result<hir::Expr>;
 
-template <ExprLowerer Lowerer>
 auto LowerIncDecExpr(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::UnaryExpression& un,
-    source::Span span) -> diag::Result<hir::Expr>;
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::UnaryExpression& un, source::Span span)
+    -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

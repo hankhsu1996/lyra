@@ -209,10 +209,11 @@ auto PopulateNamespaceOwnStorage(
   mir::Builder install_block = install_frame.Builder();
   mir::Builder value_block = value_frame.Builder();
 
-  // The package root scope is an ExprLowerer over its own expressions: a
-  // variable initializer's operands are literals, operators, and by-name
-  // package symbols, none of which reach a class or a `self`.
-  const StructuralScopeLowerer expr_lowerer(unit_lowerer, scope);
+  // An initializer names what its namespace declares as members of it, so it
+  // counts its hops from no scope. None of its sampled value functions keeps a
+  // piece of an operand.
+  const KeptHistories none_kept;
+  ExprLowerer expr_lowerer(unit_lowerer, nullptr, scope.code, none_kept);
 
   const auto make_cell = [&](mir::Builder block, mir::StaticVariableId variable,
                              mir::TypeId cell_type) -> mir::ExprId {
@@ -282,7 +283,7 @@ auto PopulateNamespaceOwnStorage(
     }
     if (!as_variable->initializer.has_value()) continue;
     auto value_or = expr_lowerer.LowerExpr(
-        scope.exprs.Get(*as_variable->initializer),
+        scope.code.exprs.Get(*as_variable->initializer),
         LexicalScopeFrame(value_frame, scopes, object));
     if (!value_or) return std::unexpected(std::move(value_or.error()));
     const mir::ExprId value_id = value_block.Add(*std::move(value_or));
@@ -1426,8 +1427,9 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
     AppendDesignRootProcessRegistration(
         *this, activate_frame, body, process.written_at);
   }
-  const StructuralScopeLowerer scope_lowerer(*this, scope);
-  ArmSampledPlaces(scope_lowerer, activate_frame, sampled_places);
+  const KeptHistories none_kept;
+  ExprLowerer namespace_exprs(*this, nullptr, scope.code, none_kept);
+  ArmSampledPlaces(namespace_exprs, activate_frame, sampled_places);
   for (mir::Stmt& fill : fills) {
     activate_frame.Builder().AppendStmt(std::move(fill));
   }

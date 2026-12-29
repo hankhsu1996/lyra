@@ -15,15 +15,14 @@
 #include "lyra/hir/conversion.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/expression_arenas.hpp"
 #include "lyra/hir/interface_member_access.hpp"
 #include "lyra/hir/operands.hpp"
 #include "lyra/hir/pattern.hpp"
 #include "lyra/hir/pattern_id.hpp"
 #include "lyra/hir/primary.hpp"
-#include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/published_member.hpp"
-#include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/hir/value_ref.hpp"
@@ -78,21 +77,14 @@ struct AsOfTick {
   }
 };
 
-// The arenas the expressions of one operand are in: a body's, or a scope's
-// own.
-struct OperandArenas {
-  const base::Arena<hir::Expr, hir::ExprId>* exprs = nullptr;
-  hir::TreeArenas trees;
-};
-
 // The expressions `expr` is made of, each where `expr` evaluates it.
-auto PartsOf(const OperandArenas& arenas, const hir::Expr& expr)
+auto PartsOf(const hir::ExpressionArenas& code, const hir::Expr& expr)
     -> std::vector<hir::ExprId> {
   std::vector<hir::ExprId> parts;
   const auto collect = [&](hir::ExprId part) { parts.push_back(part); };
   hir::ForEachOperand(
       expr.data, hir::EvaluatedOperands<decltype(collect)>{
-                     .trees = arenas.trees, .visit = &collect});
+                     .trees = code.Trees(), .visit = &collect});
   return parts;
 }
 
@@ -107,21 +99,21 @@ auto IsTriggeredState(const hir::Expr& expr) -> bool {
 // Each expression of an operand as of a tick, classified once.
 class OperandClassifier {
  public:
-  explicit OperandClassifier(const OperandArenas& arenas) : arenas_(&arenas) {
+  explicit OperandClassifier(const hir::ExpressionArenas& code) : code_(&code) {
   }
 
   [[nodiscard]] auto Of(hir::ExprId id) -> const AsOfTick& {
     if (const auto found = known_.find(id); found != known_.end()) {
       return found->second;
     }
-    return known_.emplace(id, Classify(arenas_->exprs->Get(id))).first->second;
+    return known_.emplace(id, Classify(code_->exprs.Get(id))).first->second;
   }
 
  private:
   // An expression that is no more than what it is made of.
   [[nodiscard]] auto OfParts(const hir::Expr& expr) -> AsOfTick {
     AsOfTick whole;
-    for (const hir::ExprId part : PartsOf(*arenas_, expr)) {
+    for (const hir::ExprId part : PartsOf(*code_, expr)) {
       whole.Include(Of(part));
     }
     return whole;
@@ -141,7 +133,7 @@ class OperandClassifier {
   [[nodiscard]] auto OfSelect(const hir::Expr& expr, hir::ExprId base)
       -> AsOfTick {
     AsOfTick whole;
-    for (const hir::ExprId part : PartsOf(*arenas_, expr)) {
+    for (const hir::ExprId part : PartsOf(*code_, expr)) {
       if (part != base) whole.Include(Of(part));
     }
     whole.Bind(hir::QueueLastIndex{});
@@ -165,7 +157,7 @@ class OperandClassifier {
                 BindPattern(field.second, whole);
               }
             }},
-        arenas_->trees.patterns->Get(id).data);
+        code_->patterns.Get(id).data);
   }
 
   [[nodiscard]] auto OfConditional(
@@ -374,7 +366,7 @@ class OperandClassifier {
         expr.data);
   }
 
-  const OperandArenas* arenas_;
+  const hir::ExpressionArenas* code_;
   std::map<hir::ExprId, AsOfTick> known_;
 };
 
@@ -385,15 +377,15 @@ enum class Keeping : std::uint8_t { kTicks, kDefaults };
 // Gathers the pieces an operand is read from.
 class PieceWalk {
  public:
-  PieceWalk(const OperandArenas& arenas, Keeping keeping)
-      : arenas_(&arenas), keeping_(keeping), classified_(arenas) {
+  PieceWalk(const hir::ExpressionArenas& code, Keeping keeping)
+      : code_(&code), keeping_(keeping), classified_(code) {
   }
 
   // Keeps what a read of `id` as of a tick takes from the history: the whole
   // of it where it has a value of its own that a tick can take, and otherwise
   // what its parts take, since the read evaluates it from them.
   void Read(hir::ExprId id) {
-    const hir::Expr& expr = arenas_->exprs->Get(id);
+    const hir::Expr& expr = code_->exprs.Get(id);
     const diag::FailureContext at(expr.span);
     switch (classified_.Of(id).taken) {
       case TakenWhen::kAlways:
@@ -430,7 +422,7 @@ class PieceWalk {
   // it stands in.
   [[nodiscard]] auto StandsAlone(hir::ExprId id) -> bool {
     return !std::holds_alternative<hir::ValueRangeExpr>(
-               arenas_->exprs->Get(id).data) &&
+               code_->exprs.Get(id).data) &&
            classified_.Of(id).unbound.empty();
   }
 
@@ -460,7 +452,7 @@ class PieceWalk {
                 .kept_as = KeptAsValue{
                     .recorded = when, .makes_a_call = makes_a_call}});
         if (!makes_a_call) return;
-        PieceWalk defaults(*arenas_, Keeping::kDefaults);
+        PieceWalk defaults(*code_, Keeping::kDefaults);
         defaults.ReadFromParts(id, expr);
         for (KeptPiece& piece : std::move(defaults).Kept()) {
           Keep(std::move(piece));
@@ -496,7 +488,7 @@ class PieceWalk {
                     .scope_class = access->scope_class, .member = *member}});
       }
     }
-    for (const hir::ExprId part : PartsOf(*arenas_, expr)) Read(part);
+    for (const hir::ExprId part : PartsOf(*code_, expr)) Read(part);
   }
 
   // A sampled value function inside the operand reads what its own history
@@ -507,7 +499,7 @@ class PieceWalk {
     const bool reads_the_current_step =
         std::holds_alternative<hir::ValueChangeRef>(
             std::get<hir::CallExpr>(expr.data).callee);
-    PieceWalk within(*arenas_, keeping_);
+    PieceWalk within(*code_, keeping_);
     within.Read(SampledOperandOf(expr));
     for (KeptPiece& piece : std::move(within).Kept()) {
       if (reads_the_current_step) Keep(piece);
@@ -516,7 +508,7 @@ class PieceWalk {
     }
   }
 
-  const OperandArenas* arenas_;
+  const hir::ExpressionArenas* code_;
   Keeping keeping_;
   OperandClassifier classified_;
   std::vector<KeptPiece> kept_;
@@ -525,29 +517,6 @@ class PieceWalk {
 auto IsMadeByACall(const KeptPiece& kept) -> bool {
   const auto* value = std::get_if<KeptAsValue>(&kept.kept_as);
   return value != nullptr && value->makes_a_call;
-}
-
-auto PiecesOf(const OperandArenas& arenas, hir::ExprId call)
-    -> std::vector<KeptPiece> {
-  const hir::Expr& expr = arenas.exprs->Get(call);
-  const diag::FailureContext at(expr.span);
-  const hir::ExprId operand = SampledOperandOf(expr);
-  PieceWalk walk(arenas, Keeping::kTicks);
-  walk.Read(operand);
-  std::vector<KeptPiece> kept = std::move(walk).Kept();
-  if (std::ranges::any_of(kept, IsMadeByACall)) {
-    kept.push_back(
-        KeptPiece{.piece = operand, .through = {}, .kept_as = KeptTick{}});
-  }
-  return kept;
-}
-
-auto BodyArenas(const hir::ProceduralBody& body) -> OperandArenas {
-  return OperandArenas{.exprs = &body.exprs, .trees = body.Trees()};
-}
-
-auto ScopeArenas(const hir::StructuralScope& scope) -> OperandArenas {
-  return OperandArenas{.exprs = &scope.exprs, .trees = scope.Trees()};
 }
 
 }  // namespace
@@ -577,14 +546,19 @@ auto ProceduralVarRead(const hir::Expr& expr)
   return var->var;
 }
 
-auto KeptPieces(const hir::ProceduralBody& body, hir::ExprId call)
+auto KeptPieces(const hir::ExpressionArenas& code, hir::ExprId call)
     -> std::vector<KeptPiece> {
-  return PiecesOf(BodyArenas(body), call);
-}
-
-auto KeptPieces(const hir::StructuralScope& scope, hir::ExprId call)
-    -> std::vector<KeptPiece> {
-  return PiecesOf(ScopeArenas(scope), call);
+  const hir::Expr& expr = code.exprs.Get(call);
+  const diag::FailureContext at(expr.span);
+  const hir::ExprId operand = SampledOperandOf(expr);
+  PieceWalk walk(code, Keeping::kTicks);
+  walk.Read(operand);
+  std::vector<KeptPiece> kept = std::move(walk).Kept();
+  if (std::ranges::any_of(kept, IsMadeByACall)) {
+    kept.push_back(
+        KeptPiece{.piece = operand, .through = {}, .kept_as = KeptTick{}});
+  }
+  return kept;
 }
 
 auto SampledClockOf(const hir::Expr& call) -> const hir::ClockingEvent* {

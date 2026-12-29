@@ -1,10 +1,8 @@
 #pragma once
 
 #include <cstdint>
-#include <expected>
 #include <functional>
 #include <span>
-#include <utility>
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/interface_member_access.hpp"
@@ -14,10 +12,8 @@
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/value_ref.hpp"
-#include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/path_select.hpp"
-#include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
@@ -62,13 +58,6 @@ auto ReachPublishedDisableTarget(
     UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId object,
     const hir::PublishedDisableTargetLeaf& leaf) -> mir::ExprId;
 
-// The rest of reaching the instance a virtual interface holds, given the handle
-// already lowered into `steps`: the handle evaluated once, checked to hold an
-// instance, and yielded.
-auto ReachHeldInterface(
-    mir::CompilationUnit& unit, BlockBuilder& steps, mir::Expr handle)
-    -> mir::Expr;
-
 // An interface instance reached through a virtual interface, as a pointer to
 // its unit's object: the object the handle refers to, which its type names as
 // an object of the unit the access was resolved against, then each step of the
@@ -76,30 +65,10 @@ auto ReachHeldInterface(
 // so the handle is checked before the instance is reached, and it is evaluated
 // once whatever the access does with the answer -- which is why it is lowered
 // here, into the steps that bind it, rather than handed in lowered.
-template <ExprLowerer Lowerer>
 auto HeldInterfaceObject(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::InterfaceInstanceAccessExpr& access)
-    -> diag::Result<mir::ExprId> {
-  mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  BlockBuilder steps(frame);
-  auto handle_or =
-      lowerer.LowerExpr(lowerer.HirExprs().Get(access.handle), steps.Frame());
-  if (!handle_or) return std::unexpected(std::move(handle_or.error()));
-  mir::Builder block = frame.Builder();
-  mir::ExprId reached = BuildObjectPointer(
-      unit, block,
-      block.Add(ReachHeldInterface(unit, steps, *std::move(handle_or))));
-  const SelectEvaluator evaluate_select = EvaluateSelectsIn(lowerer, frame);
-  for (const hir::PublishedStep& step : access.steps) {
-    auto next = StepThroughPublished(
-        lowerer.Owner(), block, reached, step.names, step.selects,
-        evaluate_select);
-    if (!next) return std::unexpected(std::move(next.error()));
-    reached = *next;
-  }
-  return reached;
-}
+    -> diag::Result<mir::ExprId>;
 
 // Runs `visit` for every scope of the design hierarchy whose class is the one
 // `scope_class` records or extends it -- each instance a virtual interface of
@@ -123,13 +92,8 @@ auto InterfaceValueOf(
 // instance as: what a call handing the run an instance a name reaches -- a
 // task acting on the scopes it names, a foreign call's declaring scope --
 // passes.
-template <ExprLowerer Lowerer>
 auto ScopeAtRouteEnd(
-    Lowerer& lowerer, const WalkFrame& frame, hir::RoutedObjectRefId id)
-    -> mir::ExprId {
-  return ObjectAs(
-      frame.Builder(), lowerer.EnclosingScopeLowerer().RouteEnd(frame, id),
-      lowerer.Owner().Unit().builtins.scope_ptr);
-}
+    const ExprLowerer& lowerer, const WalkFrame& frame,
+    hir::RoutedObjectRefId id) -> mir::ExprId;
 
 }  // namespace lyra::lowering::hir_to_mir

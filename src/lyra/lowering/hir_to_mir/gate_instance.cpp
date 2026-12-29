@@ -150,8 +150,8 @@ auto BuildGateValue(
   const mir::TypeId type = TerminalType(unit);
   mir::ExprId folded = BuildFilledValue(unit, block, type, logic.identity);
   for (const hir::ExprId input : inputs) {
-    auto lowered =
-        lowerer.LowerExpr(lowerer.HirScope().exprs.Get(input), frame);
+    auto lowered = lowerer.Expressions().LowerExpr(
+        lowerer.HirScope().code.exprs.Get(input), frame);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
     const mir::ExprId read = ConvertToType(
         unit, block, block.AsValue(unit.types, block.Add(*std::move(lowered))),
@@ -230,7 +230,7 @@ auto DriveOf(
           // (LRM 22.9), so its value is already at its target's type.
           [&](const hir::PullGate& p) {
             const mir::TypeId connected = lowerer.Owner().TranslateType(
-                lowerer.HirScope().exprs.Get(p.output.target).type);
+                lowerer.HirScope().code.exprs.Get(p.output.target).type);
             return GateDrive{
                 .outputs = std::span(&p.output, 1),
                 .source = ValueOnly(
@@ -246,17 +246,18 @@ auto LowerGateInstance(
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
     const hir::GateInstance& gate) -> diag::Result<std::vector<LoweredDrive>> {
   const diag::FailureContext at(gate.span);
+  ExprLowerer exprs = lowerer.Expressions();
   std::vector<LoweredDrive> drives;
   const GateDrive drive = DriveOf(lowerer, gate);
   for (const hir::GateOutput& output : drive.outputs) {
-    const hir::Expr& target = lowerer.HirScope().exprs.Get(output.target);
+    const hir::Expr& target = lowerer.HirScope().code.exprs.Get(output.target);
     auto code = LowerContinuousDrive(
         lowerer, ctor_frame.WithSpan(gate.span),
         resolve_frame.WithSpan(gate.span), init_frame.WithSpan(gate.span),
         ContinuousDrive{
             .destination =
                 [&](const WalkFrame& frame) {
-                  return LowerLvalue(lowerer, target, frame);
+                  return LowerLvalue(exprs, target, frame);
                 },
             .source = drive.source,
             .strength = gate.strength,

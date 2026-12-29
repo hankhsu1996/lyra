@@ -19,10 +19,9 @@
 namespace lyra::lowering::hir_to_mir {
 
 // What `stream` names as the target of a write.
-template <ExprLowerer L>
 [[nodiscard]] auto LowerStreamTarget(
-    L& lowerer, const hir::StreamingConcatExpr& stream, WalkFrame frame)
-    -> diag::Result<StreamTarget>;
+    ExprLowerer& lowerer, const hir::StreamingConcatExpr& stream,
+    WalkFrame frame) -> diag::Result<StreamTarget>;
 
 // The bits `value` makes as a stream, re-ordered as `stream` says and cut
 // among its operands, each share handed to `sink` before the next operand is

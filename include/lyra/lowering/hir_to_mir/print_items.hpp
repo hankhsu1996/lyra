@@ -62,9 +62,8 @@ using RuntimePrintItem = std::variant<RuntimePrintLiteral, RuntimePrintValue>;
 // `arg_offset` passes over what a task takes before its list: the descriptor
 // of a file-output task, the output variable of `$swrite`, the finish number
 // of `$fatal`.
-template <ExprLowerer Lowerer>
 auto BuildDisplayListPrintItems(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     support::PrintRadix default_radix, std::size_t arg_offset)
     -> diag::Result<std::vector<RuntimePrintItem>>;
 
@@ -76,9 +75,8 @@ auto BuildDisplayListPrintItems(
 // only then, and a literal that leaves arguments over, for which the clause
 // asks a warning and that execution continue -- what that parse does with a
 // surplus.
-template <ExprLowerer Lowerer>
 auto BuildFormatStringTextExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     std::size_t arg_offset, FormattedAs as) -> diag::Result<mir::Expr>;
 
 // The print items as MIR, an element list of print items each constructed

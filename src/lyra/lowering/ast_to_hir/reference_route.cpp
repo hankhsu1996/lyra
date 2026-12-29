@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -70,7 +69,6 @@
 #include "lyra/lowering/ast_to_hir/inferred_clocking.hpp"
 #include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
 #include "lyra/lowering/ast_to_hir/part_positions.hpp"
-#include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
@@ -340,10 +338,10 @@ auto UnitLowerer::LoopSelect(
   }
   const ScopeUnderConstruction& holder = RouteHolderOf(frame);
   WalkFrame in_holder = frame;
-  in_holder.current_exprs = &holder.scope->exprs;
+  in_holder.current_code = &holder.scope->code;
   auto expr = holder.lowerer->LowerExpr(select, in_holder);
   if (!expr) return std::unexpected(std::move(expr.error()));
-  const hir::ExprId lowered = holder.scope->exprs.Add(*std::move(expr));
+  const hir::ExprId lowered = in_holder.Exprs().Add(*std::move(expr));
   selects.written.emplace(
       hash,
       LoopBlockSelects::Written{
@@ -379,7 +377,7 @@ auto UnitLowerer::LoopSelects(
   return LoopSelectOf{
       [lowered = std::move(lowered),
        indices = &loop_selects_by_frame_[frame.Current()].indices,
-       exprs = &RouteHolderOf(frame).scope->exprs,
+       exprs = &RouteHolderOf(frame).scope->code.exprs,
        int_type = unit_.builtins.int_type](
           const slang::ast::GenerateBlockSymbol& block) -> hir::ExprId {
         for (const auto& [picked, position] : lowered) {
@@ -2341,23 +2339,10 @@ auto StatedPartsOf(const AccessedPart& access, SelectOf select_of)
       access.part);
 }
 
-// The variable of the procedure `lowerer` lowers that `symbol` names; none
-// where `lowerer` lowers no procedure.
-template <typename Lowerer>
-auto ProceduralVarNamed(Lowerer& lowerer, const slang::ast::ValueSymbol& symbol)
-    -> std::optional<hir::ProceduralVarId> {
-  if constexpr (std::same_as<Lowerer, ProcessLowerer>) {
-    return lowerer.LookupProceduralVar(symbol);
-  } else {
-    return std::nullopt;
-  }
-}
-
 }  // namespace
 
-template <typename Lowerer>
 auto UnitLowerer::StaticPrefixesOf(
-    Lowerer& lowerer, const std::vector<AccessedPart>& accesses,
+    ExprLowerer& lowerer, const std::vector<AccessedPart>& accesses,
     const WalkFrame& frame) -> diag::Result<std::vector<hir::StaticPrefix>> {
   return StaticPrefixesWith(
       accesses, frame,
@@ -2375,13 +2360,12 @@ auto UnitLowerer::StaticPrefixesOf(
             });
       },
       [&](const slang::ast::ValueSymbol& symbol) {
-        return ProceduralVarNamed(lowerer, symbol);
+        return lowerer.LookupProceduralVar(symbol);
       });
 }
 
-template <typename Lowerer>
 auto UnitLowerer::StaticPrefixesOf(
-    Lowerer& lowerer, const std::vector<AccessedPart>& accesses,
+    ExprLowerer& lowerer, const std::vector<AccessedPart>& accesses,
     const WalkFrame& frame, const slang::ast::Expression& operand,
     hir::ExprId signal, support::EventEdge edge)
     -> diag::Result<std::vector<hir::StaticPrefix>> {
@@ -2405,24 +2389,9 @@ auto UnitLowerer::StaticPrefixesOf(
             });
       },
       [&](const slang::ast::ValueSymbol& symbol) {
-        return ProceduralVarNamed(lowerer, symbol);
+        return lowerer.LookupProceduralVar(symbol);
       });
 }
-
-template auto UnitLowerer::StaticPrefixesOf(
-    ProcessLowerer&, const std::vector<AccessedPart>&, const WalkFrame&)
-    -> diag::Result<std::vector<hir::StaticPrefix>>;
-template auto UnitLowerer::StaticPrefixesOf(
-    StructuralScopeLowerer&, const std::vector<AccessedPart>&, const WalkFrame&)
-    -> diag::Result<std::vector<hir::StaticPrefix>>;
-template auto UnitLowerer::StaticPrefixesOf(
-    ProcessLowerer&, const std::vector<AccessedPart>&, const WalkFrame&,
-    const slang::ast::Expression&, hir::ExprId, support::EventEdge)
-    -> diag::Result<std::vector<hir::StaticPrefix>>;
-template auto UnitLowerer::StaticPrefixesOf(
-    StructuralScopeLowerer&, const std::vector<AccessedPart>&, const WalkFrame&,
-    const slang::ast::Expression&, hir::ExprId, support::EventEdge)
-    -> diag::Result<std::vector<hir::StaticPrefix>>;
 
 auto UnitLowerer::CellsReachedBy(
     const WalkFrame& frame, const slang::ast::ValueSymbol& target,

@@ -12,7 +12,7 @@
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -28,7 +28,7 @@ namespace lyra::lowering::hir_to_mir {
 // one `delay` names. The closure is made where that region's effects say and
 // kept by them, and the procedure carries on (LRM 4.4.2.4, 9.4.5).
 auto KeepInDueRegion(
-    ProcessLowerer& process, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const std::optional<hir::DelayControl>& delay, mir::Expr closure)
     -> diag::Result<mir::Expr>;
 
@@ -38,7 +38,7 @@ auto KeepInDueRegion(
 // handed over beside an execution that waits the control out. A count is read
 // once, here, and one of none makes the effect due in this slot.
 auto SubmitOnceDue(
-    ProcessLowerer& process, WalkFrame frame, const hir::EventControl& event,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::EventControl& event,
     std::optional<hir::ExprId> repeat_count, mir::Expr closure)
     -> diag::Result<mir::Expr>;
 
@@ -47,7 +47,7 @@ auto SubmitOnceDue(
 // holds (LRM 14.16, 25.9), and each names the handle. Nothing for every other
 // assignment.
 [[nodiscard]] auto DriveHandleOf(
-    const ProcessLowerer& process, const hir::AssignExpr& assign)
+    const ExprLowerer& lowerer, const hir::AssignExpr& assign)
     -> std::optional<hir::ExprId>;
 
 // The wait for `drive` to land, in `carrier`'s body: the scope declaring its
@@ -57,16 +57,15 @@ auto SubmitOnceDue(
 // the instance are read in `outer_frame`, where the statement is reached, as
 // every operand of a deferred effect is.
 [[nodiscard]] auto BuildDriveLandingStmt(
-    ProcessLowerer& process, const WalkFrame& outer_frame,
-    ClosureBuilder& carrier, const hir::ClockingDriveControl& drive)
-    -> diag::Result<mir::Stmt>;
+    ExprLowerer& lowerer, const WalkFrame& outer_frame, ClosureBuilder& carrier,
+    const hir::ClockingDriveControl& drive) -> diag::Result<mir::Stmt>;
 
 // Takes `started`, the coroutine a body answers once called, on as an execution
 // of no lineage, run by the entry `run`: the standard makes no process of what
 // it carries out, so nothing that names processes may find it (LRM 9.6.1,
 // 9.6.3).
 auto RunWithoutLineage(
-    ProcessLowerer& process, const WalkFrame& frame, support::BuiltinFn run,
+    ExprLowerer& lowerer, const WalkFrame& frame, support::BuiltinFn run,
     mir::Expr started) -> mir::Expr;
 
 // The two halves a deferred effect is written as, which the standard's own
@@ -100,13 +99,13 @@ concept DeferredEffectPlan = requires(
 template <typename Capture, typename Apply>
   requires DeferredEffectPlan<Capture, Apply>
 auto BuildDeferredEffect(
-    ProcessLowerer& process, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const std::optional<hir::NonBlockingControl>& control, Capture capture,
     Apply apply) -> diag::Result<mir::Expr> {
-  AppendScheduleAfterReturnRequirement(process.Owner(), frame);
+  AppendScheduleAfterReturnRequirement(lowerer.Owner(), frame);
   const auto effect = [&] -> diag::Result<mir::Expr> {
     ClosureBuilder closure(
-        process.Owner().Unit(), frame, support::ClosureKind::kFn);
+        lowerer.Owner().Unit(), frame, support::ClosureKind::kFn);
     auto captured = capture(closure);
     if (!captured) return std::unexpected(std::move(captured.error()));
     apply(closure.Body(), *captured);
@@ -116,7 +115,7 @@ auto BuildDeferredEffect(
       -> diag::Result<mir::Expr> {
     auto closure = effect();
     if (!closure) return std::unexpected(std::move(closure.error()));
-    return KeepInDueRegion(process, frame, delay, *std::move(closure));
+    return KeepInDueRegion(lowerer, frame, delay, *std::move(closure));
   };
   const auto submit_once_due =
       [&](const hir::EventControl& event,
@@ -124,7 +123,7 @@ auto BuildDeferredEffect(
     auto closure = effect();
     if (!closure) return std::unexpected(std::move(closure.error()));
     return SubmitOnceDue(
-        process, frame, event, repeat_count, *std::move(closure));
+        lowerer, frame, event, repeat_count, *std::move(closure));
   };
   if (!control.has_value()) return keep_in_region(std::nullopt);
   return std::visit(
@@ -146,16 +145,16 @@ auto BuildDeferredEffect(
           [&](const hir::ClockingDriveControl& drive)
               -> diag::Result<mir::Expr> {
             ClosureBuilder carrier(
-                process.Owner().Unit(), frame, support::ClosureKind::kFnOnce);
+                lowerer.Owner().Unit(), frame, support::ClosureKind::kFnOnce);
             auto captured = capture(carrier);
             if (!captured) return std::unexpected(std::move(captured.error()));
             auto landing =
-                BuildDriveLandingStmt(process, frame, carrier, drive);
+                BuildDriveLandingStmt(lowerer, frame, carrier, drive);
             if (!landing) return std::unexpected(std::move(landing.error()));
             carrier.Body().AppendStmt(*std::move(landing));
             apply(carrier.Body(), *captured);
             return RunWithoutLineage(
-                process, frame, support::BuiltinFn::kRunObserving,
+                lowerer, frame, support::BuiltinFn::kRunObserving,
                 carrier.BuildCallOnce());
           }},
       *control);

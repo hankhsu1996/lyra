@@ -316,7 +316,8 @@ auto PrototypeOf(
                     ? std::nullopt
                     : std::optional{BodyVariable{
                           .var = *var,
-                          .name = decl.body.procedural_vars.Get(*var).name}}});
+                          .name =
+                              decl.body.code.procedural_vars.Get(*var).name}}});
   }
   return BuildPrototype(
       unit_lowerer, self, decl.kind, formals,

@@ -78,15 +78,15 @@ auto PropertyLocalUses::Of(std::span<const hir::MatchItem> items) const
     use.reads.saved.merge(reads.saved);
   };
   for (const hir::MatchItem& item : items) {
-    const hir::Expr& expr = body_->exprs.Get(item.expr);
+    const hir::Expr& expr = body_->code.exprs.Get(item.expr);
     const auto* assign = std::get_if<hir::AssignExpr>(&expr.data);
     const auto* step = std::get_if<hir::IncDecExpr>(&expr.data);
     std::optional<hir::ProceduralVarId> var;
     bool whole = false;
     if (assign != nullptr || step != nullptr) {
       const hir::Place place = hir::PlaceOf(
-          body_->exprs, assign != nullptr ? assign->lhs : step->target);
-      var = ProceduralVarRead(body_->exprs.Get(place.base));
+          body_->code.exprs, assign != nullptr ? assign->lhs : step->target);
+      var = ProceduralVarRead(body_->code.exprs.Get(place.base));
       if (var.has_value() && !locals_->contains(*var)) var.reset();
       whole = place.projections.empty();
     }
@@ -116,7 +116,7 @@ void PropertyLocalUses::ReadBy(const Walks& walk, AttemptReads& reads) const {
       return false;
     }
     const std::optional<hir::ProceduralVarId> var =
-        ProceduralVarRead(body_->exprs.Get(id));
+        ProceduralVarRead(body_->code.exprs.Get(id));
     if (var.has_value() && locals_->contains(*var)) reads.locals.insert(*var);
     return true;
   };

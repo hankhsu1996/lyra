@@ -17,6 +17,7 @@
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/statement/disable.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -46,12 +47,12 @@ auto VariablesDeclaredBy(
 }
 
 void OpenActivationScope(
-    ProcessLowerer& process, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     std::span<const hir::ProceduralVarId> declared) {
-  const hir::ProceduralBody& body = process.HirBody();
+  const auto& vars = lowerer.HirCode().procedural_vars;
   std::vector<hir::ProceduralVarId> promoted;
   for (const hir::ProceduralVarId var : declared) {
-    if (body.procedural_vars.Get(var).lifetime_extended) {
+    if (vars.Get(var).lifetime_extended) {
       promoted.push_back(var);
     }
   }
@@ -59,7 +60,7 @@ void OpenActivationScope(
     return;
   }
 
-  UnitLowerer& unit_lowerer = process.Owner();
+  UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
 
   // Each handle is a synthesized carrier declared in this body, before the
@@ -72,8 +73,7 @@ void OpenActivationScope(
   mir::Builder block = frame.Builder();
   for (std::size_t i = 0; i < promoted.size(); ++i) {
     const mir::TypeId cell_type = mir::ObservableCellOf(
-        unit.types,
-        unit_lowerer.TranslateType(body.procedural_vars.Get(promoted[i]).type));
+        unit.types, unit_lowerer.TranslateType(vars.Get(promoted[i]).type));
     const mir::TypeId handle_type = unit.types.Intern(
         mir::Type{mir::PointerType{
             .pointee = cell_type,
@@ -88,7 +88,7 @@ void OpenActivationScope(
             .target = handle,
             .init = block.Add(
                 mir::MakeCallExpr(mir::Construct{}, {}, handle_type))});
-    process.RecordPendingActivation(
+    lowerer.RecordPendingActivation(
         promoted[i],
         PromotedVarBinding{
             .handle_origin = handle_origin, .cell_type = cell_type});

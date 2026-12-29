@@ -345,7 +345,7 @@ auto InitializeStaticProperties(
     // The initializer is written in the class, or in the block or method of it
     // declaring the variable, whose name a construct in it reports (LRM
     // 21.2.1.5).
-    const hir::Expr& value = hir_class.static_init.exprs.Get(init.value);
+    const hir::Expr& value = hir_class.static_init.code.exprs.Get(init.value);
     const WalkFrame named = frame.WithScopeName(
         init.lexical_scope.has_value() ? scopes.Get(*init.lexical_scope).name
                                        : hir_class.fixed_name);
@@ -507,8 +507,8 @@ auto ClassDeclLowerer::DeclareShape(ClassShape* declaring_shape)
   if (std::holds_alternative<RunTimeClassStorage>(class_storage)) {
     const auto keeps = [&](const hir::SubroutineDecl& body) {
       return std::ranges::any_of(
-          SampledValueCalls(body.body.exprs), [&](hir::ExprId call) {
-            return !KeptPieces(body.body, call).empty();
+          SampledValueCalls(body.body.code.exprs), [&](hir::ExprId call) {
+            return !KeptPieces(body.body.code, call).empty();
           });
     };
     const hir::SubroutineDecl* keeping =
@@ -1374,7 +1374,7 @@ void ClassDeclLowerer::PopulateBodies(
   }
   for (const hir::FieldInit& init : hir_class.field_inits) {
     auto value_or =
-        ctor_lowerer.LowerExpr(ctor.body.exprs.Get(init.value), reporting);
+        ctor_lowerer.LowerExpr(ctor.body.code.exprs.Get(init.value), reporting);
     if (!value_or) {
       lowered(std::unexpected(std::move(value_or.error())));
       continue;

@@ -10,6 +10,7 @@
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr_id.hpp"
@@ -32,9 +33,8 @@ inline auto NamedInstance(const hir::Expr& operand)
 // source may write a string or an integral value whose bytes are the
 // characters (LRM 6.16), and these subroutines take either (LRM 21.3.1, 21.4,
 // 21.6, 20.4.3).
-template <ExprLowerer Lowerer>
-auto BuildStringOperand(
-    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId operand)
+inline auto BuildStringOperand(
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId operand)
     -> diag::Result<mir::ExprId> {
   auto lowered = lowerer.LowerExpr(lowerer.HirExprs().Get(operand), frame);
   if (!lowered) return std::unexpected(std::move(lowered.error()));
@@ -47,9 +47,8 @@ auto BuildStringOperand(
 // An operand of a system subroutine the runtime keeps as a number of its own
 // -- a descriptor, a position, a count, a setting -- as the machine integer the
 // value holds, rather than as a value of the design.
-template <ExprLowerer Lowerer>
-auto BuildMachineIntOperand(
-    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId operand)
+inline auto BuildMachineIntOperand(
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId operand)
     -> diag::Result<mir::ExprId> {
   auto lowered = lowerer.LowerExpr(lowerer.HirExprs().Get(operand), frame);
   if (!lowered) return std::unexpected(std::move(lowered.error()));

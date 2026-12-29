@@ -425,25 +425,25 @@ struct ArenaReaches {
   const base::Arena<Pattern, PatternId>* patterns;
   // The trees a property is written in, which only a procedural body has.
   std::optional<PropertyTrees> properties;
-  // The constraints written in it (LRM 18.5, 18.7), which only a procedural
-  // body has.
-  const base::Arena<Constraint, ConstraintId>* constraints = nullptr;
+  // The constraints written in it (LRM 18.5, 18.7).
+  const base::Arena<Constraint, ConstraintId>* constraints;
   std::vector<std::vector<Reach>> at;
 
   ArenaReaches(const ProceduralBody& body, std::function<std::string()> where)
       : where(std::move(where)),
-        exprs(&body.exprs),
-        patterns(&body.patterns),
+        exprs(&body.code.exprs),
+        patterns(&body.code.patterns),
         properties(body.Trees().properties),
-        constraints(&body.constraints),
-        at(body.exprs.size()) {
+        constraints(&body.code.constraints),
+        at(body.code.exprs.size()) {
   }
 
   ArenaReaches(const StructuralScope& scope, std::function<std::string()> where)
       : where(std::move(where)),
-        exprs(&scope.exprs),
-        patterns(&scope.patterns),
-        at(scope.exprs.size()) {
+        exprs(&scope.code.exprs),
+        patterns(&scope.code.patterns),
+        constraints(&scope.code.constraints),
+        at(scope.code.exprs.size()) {
   }
 };
 
@@ -515,10 +515,6 @@ struct Reacher {
   }
 
   void ThroughConstraint(ConstraintId id) const {
-    if (reaches->constraints == nullptr) {
-      throw InternalError(
-          "hir verify: a constraint was written where no body holds its tree");
-    }
     const Reacher from_constraint{
         .reaches = reaches, .from = std::nullopt, .holder = "a constraint"};
     ForEachConstraintOperand(*reaches->constraints, id, [&](ExprId e) {
@@ -1241,13 +1237,13 @@ void VerifyBody(
   }
   const auto from_variable =
       ReachFrom(reaches, std::nullopt, "a variable's declaration");
-  for (const ProceduralVarId id : body.procedural_vars.Ids()) {
+  for (const ProceduralVarId id : body.code.procedural_vars.Ids()) {
     // A variable declared and never defined holds no expression, and saying so
     // is not this check's to do.
-    if (!body.procedural_vars.IsDefined(id)) {
+    if (!body.code.procedural_vars.IsDefined(id)) {
       continue;
     }
-    const ProceduralVarDecl& variable = body.procedural_vars.Get(id);
+    const ProceduralVarDecl& variable = body.code.procedural_vars.Get(id);
     if (variable.init.has_value()) {
       from_variable(*variable.init, OperandSlot::kOperand);
     }

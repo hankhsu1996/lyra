@@ -25,9 +25,9 @@
 #include "lyra/hir/timing.hpp"
 #include "lyra/lowering/ast_to_hir/accesses.hpp"
 #include "lyra/lowering/ast_to_hir/expression/clocking_reach.hpp"
+#include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/inferred_clocking.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
@@ -55,9 +55,8 @@ namespace {
 // event. What it reads is no part of the wait's sensitivity -- the standard
 // evaluates it where the occurrence happens and not when the qualifier itself
 // moves, so a change in the qualifier alone reaches nothing.
-template <typename Lowerer>
 auto LowerEventCondition(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::SignalEventControl& sig)
     -> diag::Result<std::optional<hir::Expr>> {
   if (sig.iffCondition == nullptr) {
@@ -69,9 +68,8 @@ auto LowerEventCondition(
 }
 
 // What a value entry waits for: a change in the value of its operand.
-template <typename Lowerer>
 auto LowerValueChange(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::SignalEventControl& sig, source::Span span)
     -> diag::Result<hir::ValueChange> {
   auto expr_or = lowerer.LowerExpr(sig.expr, frame);
@@ -110,9 +108,8 @@ auto LowerValueChange(
 // reads, which is no occurrence (LRM 15.5.1). An edge needs an integral
 // operand, which an event is not, so binding refuses one and no polarity
 // reaches this far.
-template <typename Lowerer>
 auto LowerNamedEventTrigger(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::SignalEventControl& sig)
     -> diag::Result<hir::NamedEventTrigger> {
   auto expr_or = lowerer.LowerExpr(sig.expr, frame);
@@ -123,9 +120,8 @@ auto LowerNamedEventTrigger(
 
 // The entry `sig` is: what it waits for, decided by the type of its operand
 // (LRM 9.4.2, 15.5.2), which slang gives the same shape, and its qualifier.
-template <typename Lowerer>
 auto LowerEventEntry(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::SignalEventControl& sig, source::Span span)
     -> diag::Result<hir::EventEntry> {
   using Occurrence = std::variant<hir::ValueChange, hir::NamedEventTrigger>;
@@ -162,9 +158,8 @@ auto LowerEventEntry(
 // Qualifies each of `entries` by `gate` too, as the LRM 9.4.2.3 `iff` it is
 // written like: one the source already qualified ticks only where both hold,
 // and each reads the gate for itself.
-template <typename Lowerer>
 auto GateEntries(
-    Lowerer& lowerer, WalkFrame frame, const ClockGate& gate,
+    ExprLowerer& lowerer, WalkFrame frame, const ClockGate& gate,
     std::vector<hir::EventEntry>& entries, source::Span span)
     -> diag::Result<void> {
   frame.expansion_stack = gate.written_within;
@@ -193,9 +188,9 @@ auto GateEntries(
 // LRM 9.4.1 `#N`. The amount is an ordinary expression, read where the control
 // is, so nothing about the scope's time unit is decided here.
 auto LowerDelayControl(
-    ProcessLowerer& proc, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::DelayControl& delay) -> diag::Result<hir::DelayControl> {
-  auto duration = proc.LowerExpr(delay.expr, frame);
+  auto duration = lowerer.LowerExpr(delay.expr, frame);
   if (!duration) return std::unexpected(std::move(duration.error()));
   return hir::DelayControl{.duration = frame.Exprs().Add(*std::move(duration))};
 }
@@ -303,9 +298,8 @@ auto LowerTriggerTiming(
 // and the wait ends on the first of them, another instance's clocking block
 // through what that instance publishes. The names an entry holds bind where it
 // was written, wherever the control is.
-template <typename Lowerer>
 auto LowerEventControl(
-    Lowerer& lowerer, WalkFrame frame, const ClockingEvent& clock,
+    ExprLowerer& lowerer, WalkFrame frame, const ClockingEvent& clock,
     source::Span span) -> diag::Result<hir::EventControl> {
   hir::EventControl control;
   for (const ClockEntry& entry : clock) {
@@ -334,41 +328,28 @@ auto LowerEventControl(
   return control;
 }
 
-template <typename Lowerer>
 auto LowerEventControl(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::TimingControl& written,
-    source::Span span) -> diag::Result<hir::EventControl> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::TimingControl& written, source::Span span)
+    -> diag::Result<hir::EventControl> {
   auto clock = ResolvedClockingEvent(frame, written, span);
   if (!clock) return std::unexpected(std::move(clock.error()));
   return LowerEventControl(lowerer, std::move(frame), *clock, span);
 }
 
-template auto LowerEventControl(
-    ProcessLowerer&, WalkFrame, const ClockingEvent&, source::Span)
-    -> diag::Result<hir::EventControl>;
-template auto LowerEventControl(
-    StructuralScopeLowerer&, WalkFrame, const ClockingEvent&, source::Span)
-    -> diag::Result<hir::EventControl>;
-template auto LowerEventControl(
-    ProcessLowerer&, WalkFrame, const slang::ast::TimingControl&, source::Span)
-    -> diag::Result<hir::EventControl>;
-template auto LowerEventControl(
-    StructuralScopeLowerer&, WalkFrame, const slang::ast::TimingControl&,
-    source::Span) -> diag::Result<hir::EventControl>;
-
 auto LowerDelayOrEventControl(
-    ProcessLowerer& proc, WalkFrame frame, const slang::ast::TimingControl& tc,
+    ExprLowerer& lowerer, WalkFrame frame, const slang::ast::TimingControl& tc,
     source::Span span) -> diag::Result<hir::DelayOrEventControl> {
   switch (tc.kind) {
     case slang::ast::TimingControlKind::Delay: {
       auto delay_or =
-          LowerDelayControl(proc, frame, tc.as<slang::ast::DelayControl>());
+          LowerDelayControl(lowerer, frame, tc.as<slang::ast::DelayControl>());
       if (!delay_or) return std::unexpected(std::move(delay_or.error()));
       return hir::DelayOrEventControl{*delay_or};
     }
     case slang::ast::TimingControlKind::SignalEvent:
     case slang::ast::TimingControlKind::EventList: {
-      auto event_or = LowerEventControl(proc, frame, tc, span);
+      auto event_or = LowerEventControl(lowerer, frame, tc, span);
       if (!event_or) return std::unexpected(std::move(event_or.error()));
       return hir::DelayOrEventControl{*std::move(event_or)};
     }
@@ -377,10 +358,10 @@ auto LowerDelayOrEventControl(
       // LRM 9.4.5 reads the count once, where the statement is reached, so
       // changing what it read afterwards does not move the number of
       // occurrences still to come.
-      auto count_or = proc.LowerExpr(repeated.expr, frame);
+      auto count_or = lowerer.LowerExpr(repeated.expr, frame);
       if (!count_or) return std::unexpected(std::move(count_or.error()));
       const hir::ExprId count = frame.Exprs().Add(*std::move(count_or));
-      auto event_or = LowerEventControl(proc, frame, repeated.event, span);
+      auto event_or = LowerEventControl(lowerer, frame, repeated.event, span);
       if (!event_or) return std::unexpected(std::move(event_or.error()));
       return hir::DelayOrEventControl{hir::RepeatedEventControl{
           .count = count, .event = *std::move(event_or)}};

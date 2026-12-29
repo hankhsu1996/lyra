@@ -14,9 +14,8 @@ namespace lyra::lowering::hir_to_mir {
 // its output arguments, which are written back in the steps of a block
 // expression. That yields what `$q_full` returns, and for a task, which returns
 // nothing, the completion itself.
-template <ExprLowerer Lowerer>
 auto LowerStochasticAnalysisSystemSubroutineCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::StochasticAnalysisSystemSubroutineInfo& info)
     -> diag::Result<mir::Expr>;
 

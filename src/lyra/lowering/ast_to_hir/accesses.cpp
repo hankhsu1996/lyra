@@ -1,7 +1,6 @@
 #include "lyra/lowering/ast_to_hir/accesses.hpp"
 
 #include <algorithm>
-#include <concepts>
 #include <expected>
 #include <iterator>
 #include <optional>
@@ -26,10 +25,10 @@
 #include "lyra/hir/param_direction.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/lowering/ast_to_hir/covergroup_access.hpp"
+#include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
-#include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
@@ -158,41 +157,25 @@ auto CodeOfProcedure(
 
 }  // namespace
 
-template <typename Lowerer>
 auto CellsOfWaitedExpression(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& expr,
+    ExprLowerer& lowerer, WalkFrame frame, const slang::ast::Expression& expr,
     hir::ExprId lowered, support::EventEdge edge)
     -> diag::Result<std::vector<hir::StaticPrefix>> {
-  // A read is analyzed in the symbol whose code holds it: the procedure, or
-  // outside any the scope itself.
-  const slang::ast::Symbol& holder = [&] -> const slang::ast::Symbol& {
-    if constexpr (std::same_as<Lowerer, ProcessLowerer>) {
-      return lowerer.ContainingSymbol();
-    } else {
-      return frame.reader_scope->asSymbol();
-    }
-  }();
   // What it reads may be something the front end declares with no span of its
   // own, so a refusal of it stands at the expression.
   return diag::WithFallbackSpan(
       lowerer.Owner().StaticPrefixesOf(
-          lowerer, lowerer.Owner().Sensitivity().AnalyzeReads(expr, holder),
+          lowerer,
+          lowerer.Owner().Sensitivity().AnalyzeReads(
+              expr, lowerer.ContainingSymbol()),
           frame, expr, lowered, edge),
       frame.InternSpan(frontend::SpanOf(expr.sourceRange)));
 }
 
-template auto CellsOfWaitedExpression(
-    ProcessLowerer&, WalkFrame, const slang::ast::Expression&, hir::ExprId,
-    support::EventEdge) -> diag::Result<std::vector<hir::StaticPrefix>>;
-template auto CellsOfWaitedExpression(
-    StructuralScopeLowerer&, WalkFrame, const slang::ast::Expression&,
-    hir::ExprId, support::EventEdge)
-    -> diag::Result<std::vector<hir::StaticPrefix>>;
-
 auto CellsOfDrivenTarget(
-    StructuralScopeLowerer& lowerer, WalkFrame frame,
-    const slang::ast::Expression& target, const slang::ast::Symbol& containing,
-    hir::ExprId lowered) -> diag::Result<std::vector<hir::StaticPrefix>> {
+    ExprLowerer& lowerer, WalkFrame frame, const slang::ast::Expression& target,
+    const slang::ast::Symbol& containing, hir::ExprId lowered)
+    -> diag::Result<std::vector<hir::StaticPrefix>> {
   const NodeAccesses& accesses =
       lowerer.Owner().Sensitivity().AnalyzeActualAccesses(
           target, containing, hir::ParamDirection::kOutput);

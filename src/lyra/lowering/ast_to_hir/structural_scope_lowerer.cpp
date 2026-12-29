@@ -504,9 +504,9 @@ auto StructuralScopeLowerer::BuildInstanceMember(
       alternative_of;
   for (const slang::ast::InstanceSymbol* element : elements) {
     InstanceConstruction built =
-        ConstructionOf(*element, owner_->Names(), owner_->Generates());
+        ConstructionOf(*element, Owner().Names(), Owner().Generates());
     built_member.made.push_back(built.made);
-    std::vector<hir::TypeId> types = HandedTypes(*owner_, built, *element);
+    std::vector<hir::TypeId> types = HandedTypes(Owner(), built, *element);
     const auto [known, first] = alternative_of.try_emplace(
         AlternativeKeyOf(built, types),
         static_cast<std::uint32_t>(member.alternatives.size()));
@@ -523,7 +523,7 @@ auto StructuralScopeLowerer::BuildInstanceMember(
 
 void StructuralScopeLowerer::Refuse(diag::Diagnostic refused) {
   refused_ = true;
-  owner_->Report(std::move(refused));
+  Owner().Report(std::move(refused));
 }
 
 auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
@@ -533,13 +533,13 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
   });
   hir::StructuralScope scope;
   const auto [scope_owner, declared_at] =
-      owner_->EnterOwner(slang_scope_->asSymbol());
+      Owner().EnterOwner(slang_scope_->asSymbol());
   scope.span = declared_at;
   const diag::FailureContext at(declared_at);
-  owner_->BeginScope(frame_, *this, scope);
+  Owner().BeginScope(frame_, *this, scope);
   // Filling a declaration is defining the identity a peer may already hold,
   // which is why this scope takes the pools rather than growing its own.
-  ScopeDeclarations declarations = owner_->TakeScopeDeclarations(*slang_scope_);
+  ScopeDeclarations declarations = Owner().TakeScopeDeclarations(*slang_scope_);
   scope.structural_data_objects =
       std::move(declarations.structural_data_objects);
   scope.structural_subroutines = std::move(declarations.structural_subroutines);
@@ -555,7 +555,7 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
       parent_frame
           .WithStructuralFrame(
               frame_, slang_scope_, &scope, scope_owner,
-              hir::RootsAnObject(owner_->Unit().definition)
+              hir::RootsAnObject(Owner().Unit().definition)
                   ? &construction_.elaboration_constants
                   : nullptr)
           .WithProceduralScopeOwner(slang_scope_, &scope.procedural_scopes);
@@ -575,11 +575,11 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
   // assigns, gates, and the aliases that state which of this scope's nets are
   // one physical net), so such a member resolves a reference to a declaration
   // it textually precedes -- declarations are scope-wide (LRM 27).
-  for (const auto& member : owner_->OwnMembersOf(*slang_scope_)) {
+  for (const auto& member : Owner().OwnMembersOf(*slang_scope_)) {
     if (NamesDeclarations(member)) {
       continue;
     }
-    if (auto r = PopulateMember(member, owner_->MemberFrame(member, frame));
+    if (auto r = PopulateMember(member, Owner().MemberFrame(member, frame));
         !r) {
       Refuse(std::move(r.error()));
     }
@@ -587,7 +587,7 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
 
   // A definition reaches the interface through a port or an instance, either
   // of which the source may declare after it, so it is recorded once both are.
-  for (const auto& member : owner_->OwnMembersOf(*slang_scope_)) {
+  for (const auto& member : Owner().OwnMembersOf(*slang_scope_)) {
     const auto* subroutine = member.as_if<slang::ast::SubroutineSymbol>();
     if (subroutine == nullptr ||
         subroutine->getInterfaceQualifier() == nullptr) {
@@ -603,15 +603,15 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
   // references it records against this scope are recorded before the scope
   // takes them.
   scope.replicated_classes =
-      owner_->PopulateClassBodiesReplicatedBy(*slang_scope_);
+      Owner().PopulateClassBodiesReplicatedBy(*slang_scope_);
   scope.replicated_covergroups =
-      owner_->PopulateCovergroupsReplicatedBy(*slang_scope_);
+      Owner().PopulateCovergroupsReplicatedBy(*slang_scope_);
 
-  for (const auto& member : owner_->OwnMembersOf(*slang_scope_)) {
+  for (const auto& member : Owner().OwnMembersOf(*slang_scope_)) {
     if (!NamesDeclarations(member)) {
       continue;
     }
-    if (auto r = PopulateMember(member, owner_->MemberFrame(member, frame));
+    if (auto r = PopulateMember(member, Owner().MemberFrame(member, frame));
         !r) {
       Refuse(std::move(r.error()));
     }
@@ -632,8 +632,8 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
   // describes what it declares, the statics and constants its bodies write
   // among them; a class lowered alone and a text of the tool's are reached by
   // no name.
-  if (hir::RootsAnObject(owner_->Unit().definition) ||
-      hir::IsNamespaceObject(owner_->Unit().definition)) {
+  if (hir::RootsAnObject(Owner().Unit().definition) ||
+      hir::IsNamespaceObject(Owner().Unit().definition)) {
     DescribeScope(
         scope, DescribedPortsOf(*slang_scope_), declarations.written_constants,
         frame);
@@ -641,8 +641,8 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
     std::ranges::move(written, std::back_inserter(scope.described));
   }
 
-  scope.routes = owner_->TakeRoutesForFrame(frame_);
-  scope.published = owner_->TakePublication(*slang_scope_);
+  scope.routes = Owner().TakeRoutesForFrame(frame_);
+  scope.published = Owner().TakePublication(*slang_scope_);
   scope.elaboration_constant_count =
       static_cast<std::uint32_t>(construction_.elaboration_constants.size());
   return BuiltScope{
@@ -664,7 +664,7 @@ void StructuralScopeLowerer::DeclareDifferingParameters(
     hir::StructuralScope& scope, WalkFrame frame) {
   const auto declare =
       [&](const slang::ast::ParameterSymbol& parameter) -> diag::Result<void> {
-    switch (owner_->ValueSourceOf(parameter)) {
+    switch (Owner().ValueSourceOf(parameter)) {
       case ParameterValueSource::kSettledAtElaboration:
         return {};
       case ParameterValueSource::kSuppliedAtConstruction: {
@@ -692,7 +692,7 @@ void StructuralScopeLowerer::DeclareDifferingParameters(
     }
     std::unreachable();
   };
-  for (const auto& member : owner_->OwnMembersOf(*slang_scope_)) {
+  for (const auto& member : Owner().OwnMembersOf(*slang_scope_)) {
     const auto* parameter = member.as_if<slang::ast::ParameterSymbol>();
     if (parameter == nullptr) continue;
     if (auto declared = declare(*parameter); !declared) {
@@ -732,12 +732,12 @@ auto StructuralScopeLowerer::DeclareSettledValue(
     hir::StructuralScope& scope, const slang::ast::ValueSymbol& value,
     hir::StructuralDataObjectKind kind) -> diag::Result<void> {
   const auto span = frontend::PointSpanOf(value.location);
-  auto type_or = owner_->InternType(value.getType(), span);
+  auto type_or = Owner().InternType(value.getType(), span);
   if (!type_or) return std::unexpected(std::move(type_or.error()));
-  auto typespec = TypespecOf(*owner_, value.getType(), span);
+  auto typespec = TypespecOf(Owner(), value.getType(), span);
   if (!typespec) return std::unexpected(std::move(typespec.error()));
   scope.structural_data_objects.Define(
-      owner_->ReservedDataObject(value), hir::StructuralDataObjectDecl{
+      Owner().ReservedDataObject(value), hir::StructuralDataObjectDecl{
                                              .name = std::string{value.name},
                                              .type = *type_or,
                                              .kind = std::move(kind),
@@ -888,7 +888,7 @@ auto StructuralScopeLowerer::PopulateMember(
     // static properties initialized before any procedure starts whether or not
     // anything names it (LRM 10.5), so the scope makes its run-time class.
     case SymbolKind::ClassType: {
-      auto made = owner_->RunTimeClassOf(
+      auto made = Owner().RunTimeClassOf(
           member.as<slang::ast::ClassType>(), frame,
           frontend::PointSpanOf(member.location));
       if (!made) return std::unexpected(std::move(made.error()));
@@ -1014,7 +1014,7 @@ auto StructuralScopeLowerer::PopulateMember(
 auto StructuralScopeLowerer::PopulateTransparentScopeMembers(
     const slang::ast::Scope& transparent, WalkFrame frame)
     -> diag::Result<void> {
-  for (const auto& item : owner_->OwnMembersOf(transparent)) {
+  for (const auto& item : Owner().OwnMembersOf(transparent)) {
     auto r = PopulateMember(item, frame);
     if (!r) return std::unexpected(std::move(r.error()));
   }
@@ -1031,21 +1031,21 @@ auto StructuralScopeLowerer::PopulateVariableMember(
         "an automatic variable is not yet supported here");
   }
   auto type_id_or =
-      owner_->InternType(var.getType(), frontend::PointSpanOf(var.location));
+      Owner().InternType(var.getType(), frontend::PointSpanOf(var.location));
   if (!type_id_or) return std::unexpected(std::move(type_id_or.error()));
   // Slang rejects `void` in any variable-declaration position before
   // elaboration, so a void-typed VariableSymbol can only reach this path
   // via a slang/Lyra integration bug.
-  if (owner_->Unit().types.Get(*type_id_or).Is<hir::VoidType>()) {
+  if (Owner().Unit().types.Get(*type_id_or).Is<hir::VoidType>()) {
     throw InternalError(
         "StructuralScopeLowerer::PopulateVariableMember: variable declaration "
         "produced "
         "void type");
   }
   hir::StructuralDataObjectKind kind = hir::StructuralVariableDecl{};
-  if (const auto binding = owner_->ReferenceBindingOf(var)) {
+  if (const auto binding = Owner().ReferenceBindingOf(var)) {
     kind = hir::StructuralReferenceDecl{.binding = *binding};
-  } else if (owner_->IsDrivenVariable(var)) {
+  } else if (Owner().IsDrivenVariable(var)) {
     kind = hir::StructuralDrivenVariableDecl{};
   } else if (const auto* init = var.getInitializer(); init != nullptr) {
     auto init_or = LowerExpr(*init, frame);
@@ -1054,10 +1054,10 @@ auto StructuralScopeLowerer::PopulateVariableMember(
         .initializer = frame.Exprs().Add(*std::move(init_or))};
   }
   auto typespec =
-      TypespecOf(*owner_, var.getType(), frontend::PointSpanOf(var.location));
+      TypespecOf(Owner(), var.getType(), frontend::PointSpanOf(var.location));
   if (!typespec) return std::unexpected(std::move(typespec.error()));
   frame.current_structural_scope->structural_data_objects.Define(
-      owner_->ReservedDataObject(var), hir::StructuralDataObjectDecl{
+      Owner().ReservedDataObject(var), hir::StructuralDataObjectDecl{
                                            .name = std::string{var.name},
                                            .type = *type_id_or,
                                            .kind = std::move(kind),
@@ -1079,7 +1079,7 @@ auto StructuralScopeLowerer::PopulateInterfacePortMember(
         "signature was published, so it evaluates here too");
   }
   frame.current_structural_scope->interface_ports.Define(
-      owner_->ReservedInterfacePort(port),
+      Owner().ReservedInterfacePort(port),
       hir::InterfacePortDecl{
           .name = std::string{port.name},
           .array_dims = DeclaredRanges(*declared)});
@@ -1089,7 +1089,7 @@ auto StructuralScopeLowerer::PopulateInterfacePortMember(
 auto StructuralScopeLowerer::PopulateNetMember(
     const slang::ast::NetSymbol& net, WalkFrame frame) -> diag::Result<void> {
   const auto written = frontend::PointSpanOf(net.location);
-  auto type_id_or = owner_->InternType(net.getType(), written);
+  auto type_id_or = Owner().InternType(net.getType(), written);
   if (!type_id_or) return std::unexpected(std::move(type_id_or.error()));
   auto declared = NetDeclOf(net, frame.InternSpan(written));
   if (!declared) return std::unexpected(std::move(declared.error()));
@@ -1121,10 +1121,10 @@ auto StructuralScopeLowerer::PopulateNetMember(
         "'input var' declares the variable port");
   }
 
-  auto typespec = TypespecOf(*owner_, net.getType(), written);
+  auto typespec = TypespecOf(Owner(), net.getType(), written);
   if (!typespec) return std::unexpected(std::move(typespec.error()));
   frame.current_structural_scope->structural_data_objects.Define(
-      owner_->ReservedDataObject(net), hir::StructuralDataObjectDecl{
+      Owner().ReservedDataObject(net), hir::StructuralDataObjectDecl{
                                            .name = std::string{net.name},
                                            .type = *type_id_or,
                                            .kind = *declared,
@@ -1142,7 +1142,7 @@ auto StructuralScopeLowerer::PopulateNetMember(
     // The net is this scope's own, so the driver reaches it over the route
     // that climbs no edges, and writes the whole of it.
     auto net_ref =
-        owner_->MakeRoutedValueRef(net, frame_, ScopeRoute::Enclosing({}));
+        Owner().MakeRoutedValueRef(net, frame_, ScopeRoute::Enclosing({}));
     if (!net_ref) return std::unexpected(std::move(net_ref.error()));
     const source::SpanId span = frame.InternSpan(written);
     auto assign = BuildContinuousAssign(
@@ -1167,11 +1167,11 @@ auto StructuralScopeLowerer::DefineEvaluator(
     std::span<const slang::ast::FormalArgumentSymbol* const> parameters,
     WalkFrame frame) -> diag::Result<void> {
   auto evaluator = LowerEvaluatorDecl(
-      *owner_, holder, std::move(name), expr, answer, result_type,
+      Owner(), holder, std::move(name), expr, answer, result_type,
       result_direction, parameters, frame);
   if (!evaluator) return std::unexpected(std::move(evaluator.error()));
   frame.current_structural_scope->structural_subroutines.Define(
-      owner_->EvaluatorOf(expr), *std::move(evaluator));
+      Owner().EvaluatorOf(expr), *std::move(evaluator));
   return {};
 }
 
@@ -1186,7 +1186,7 @@ auto StructuralScopeLowerer::PopulateModportMember(
     const auto* port = item.as_if<slang::ast::ModportPortSymbol>();
     if (port == nullptr || !ViewDefinesTheName(*port)) continue;
     if (ViewNameDesignatesStorage(*port)) continue;
-    auto type = owner_->InternDeclaredType(*port);
+    auto type = Owner().InternDeclaredType(*port);
     if (!type) return std::unexpected(std::move(type.error()));
     auto defined = DefineEvaluator(
         *port, ModportReadName(modport.name, port->name),
@@ -1381,8 +1381,8 @@ auto ClockvarOutputOf(
 auto StructuralScopeLowerer::PopulateClockingEvaluators(
     const slang::ast::ClockingBlockSymbol& block, WalkFrame frame)
     -> diag::Result<void> {
-  for (const auto* clocking : owner_->ClockingExpressionsOf(block)) {
-    auto type = owner_->InternClockingAnswerType(*clocking);
+  for (const auto* clocking : Owner().ClockingExpressionsOf(block)) {
+    auto type = Owner().InternClockingAnswerType(*clocking);
     if (!type) return std::unexpected(std::move(type.error()));
     if (auto r = DefineEvaluator(
             block, clocking->name, *clocking->expression, clocking->answer,
@@ -1409,11 +1409,11 @@ auto StructuralScopeLowerer::PopulateClockingMember(
   if (auto r = PopulateClockingEvaluators(block, frame); !r) return r;
   if (block.isGlobal) return {};
   const auto span = frontend::PointSpanOf(block.location);
-  const DeclaredClocking& declared = owner_->DeclaredClockingOf(block);
+  const DeclaredClocking& declared = Owner().DeclaredClockingOf(block);
   hir::StructuralScope& scope = *frame.current_structural_scope;
   DefineBlockVariable(
       scope, declared.block_event, std::string(ClockingBlockEventName()),
-      owner_->Unit().types.Intern(hir::Type{hir::EventType{}}), {});
+      Owner().Unit().types.Intern(hir::Type{hir::EventType{}}), {});
   auto event = LowerEventControl(*this, frame, block.getEvent(), span);
   if (!event) return std::unexpected(std::move(event.error()));
   std::vector<hir::Clockvar> clockvars;
@@ -1424,7 +1424,7 @@ auto StructuralScopeLowerer::PopulateClockingMember(
     const source::SpanId written_at = frame.InternSpan(written);
     const diag::FailureContext at(written_at);
     const DeclaredClockvar& parts = declared.clockvars.at(&clockvar);
-    auto type = owner_->InternType(clockvar.getType(), written);
+    auto type = Owner().InternType(clockvar.getType(), written);
     if (!type) return std::unexpected(std::move(type.error()));
     const slang::ast::Expression* signal = clockvar.getInitializer();
     if (signal == nullptr) {
@@ -1482,7 +1482,7 @@ auto StructuralScopeLowerer::PopulatePortMember(
     const slang::ast::PortSymbol& port, WalkFrame frame) -> diag::Result<void> {
   const slang::ast::Expression* initializer = port.getInitializer();
   if (initializer == nullptr) return {};
-  auto type = owner_->InternDeclaredType(port);
+  auto type = Owner().InternDeclaredType(port);
   if (!type) return std::unexpected(std::move(type.error()));
   return DefineEvaluator(
       port, PortDefaultName(port.name), *initializer, EvaluatorAnswer::kValue,
@@ -1510,11 +1510,11 @@ auto StructuralScopeLowerer::RecordExternDefinition(
   // staying inside it is, and a port is reached as whatever it was bound to.
   const RouteOrigin origin =
       written.isViaIfacePort()
-          ? owner_->StartOf(frame, defined, written)
+          ? Owner().StartOf(frame, defined, written)
           : RouteOrigin{
                 .start = FromReader{},
                 .written = StepsOf(path, frame.expansion_stack.size())};
-  auto walked = owner_->RouteToScopeOrRefuse(
+  auto walked = Owner().RouteToScopeOrRefuse(
       frame, *defined.getParentScope(), origin, span);
   if (!walked) return std::unexpected(std::move(walked.error()));
   const auto* on = std::get_if<InPublishedScope>(&walked->place);
@@ -1525,7 +1525,7 @@ auto StructuralScopeLowerer::RecordExternDefinition(
   }
   const hir::ScopeClassId scope_class = on->scope_class;
   const hir::ScopeClassSignature& published =
-      owner_->Unit().scope_classes.Signature(scope_class);
+      Owner().Unit().scope_classes.Signature(scope_class);
   const std::optional<hir::PublishedCallableId> callable =
       published.callables.IdOf(std::string{defined.name});
   const std::optional<hir::PublishedExternId> extern_id =
@@ -1536,15 +1536,15 @@ auto StructuralScopeLowerer::RecordExternDefinition(
         "leaves to a connected module under the defined name -- please report "
         "this as a bug");
   }
-  const auto binding = owner_->LookupSubroutineBinding(definition);
+  const auto binding = Owner().LookupSubroutineBinding(definition);
   if (!binding.has_value()) {
     throw InternalError(
         "RecordExternDefinition: the definition was not minted by the "
         "declaration pass -- please report this as a bug");
   }
-  const hir::RoutedObjectRef target = owner_->MakeRoutedObjectRef(
+  const hir::RoutedObjectRef target = Owner().MakeRoutedObjectRef(
       frame.Current(), *std::move(walked),
-      owner_->ScopeClassTypeOf(scope_class));
+      Owner().ScopeClassTypeOf(scope_class));
   frame.current_structural_scope->extern_definitions.push_back(
       hir::ExternDefinition{
           .definition = binding->subroutine_id,
@@ -1562,7 +1562,7 @@ auto StructuralScopeLowerer::PopulateArgumentDefaults(
   for (const slang::ast::FormalArgumentSymbol* formal : sym.getArguments()) {
     const slang::ast::Expression* default_value = formal->getDefaultValue();
     if (default_value == nullptr) continue;
-    auto type = owner_->InternDefaultType(
+    auto type = Owner().InternDefaultType(
         *formal, frontend::PointSpanOf(formal->location));
     if (!type) return std::unexpected(std::move(type.error()));
     auto defined = DefineEvaluator(
@@ -1577,10 +1577,10 @@ auto StructuralScopeLowerer::PopulateArgumentDefaults(
 auto StructuralScopeLowerer::PopulateSubroutineMember(
     const slang::ast::SubroutineSymbol& sym, WalkFrame frame)
     -> diag::Result<void> {
-  auto decl_or = LowerSubroutineDecl(*owner_, sym, frame);
+  auto decl_or = LowerSubroutineDecl(Owner(), sym, frame);
   if (!decl_or) return std::unexpected(std::move(decl_or.error()));
 
-  const auto binding = owner_->LookupSubroutineBinding(sym);
+  const auto binding = Owner().LookupSubroutineBinding(sym);
   if (!binding.has_value()) {
     throw InternalError(
         "StructuralScopeLowerer::PopulateSubroutineMember: the subroutine was "
@@ -1598,7 +1598,7 @@ auto StructuralScopeLowerer::PopulateSubroutineMember(
   // additionally recorded here to drive a foreign-linkage entry.
   if (sym.isDPIExport()) {
     auto export_or = LowerForeignExport(
-        *owner_, sym, binding->subroutine_id, sym.getDPICIdentifier());
+        Owner(), sym, binding->subroutine_id, sym.getDPICIdentifier());
     if (!export_or) return std::unexpected(std::move(export_or.error()));
     frame.current_structural_scope->foreign_exports.push_back(
         *std::move(export_or));
@@ -1613,7 +1613,7 @@ auto StructuralScopeLowerer::PopulateForeignImportMember(
   // so a signature outside the DPI-C type mapping (LRM 35.5.6) is reported
   // against the declaration that wrote it rather than against a call site far
   // away, or nowhere at all.
-  auto id_or = owner_->EnsureForeignImport(sym);
+  auto id_or = Owner().EnsureForeignImport(sym);
   if (!id_or) return std::unexpected(std::move(id_or.error()));
   frame.current_structural_scope->declared_imports.push_back(*id_or);
   return PopulateArgumentDefaults(sym, frame);
@@ -1624,7 +1624,7 @@ auto StructuralScopeLowerer::PopulateProceduralBlockMember(
     -> diag::Result<void> {
   if (const StaticConcurrentAssertion found = StaticConcurrentAssertionOf(proc);
       found.assertion != nullptr) {
-    ProcessLowerer assertion_lowerer(*owner_, proc);
+    ProcessLowerer assertion_lowerer(Owner(), proc);
     auto decl = assertion_lowerer.RunConcurrentAssertion(
         proc, *found.assertion, found.named_block, frame);
     if (!decl) return std::unexpected(std::move(decl.error()));
@@ -1634,10 +1634,10 @@ auto StructuralScopeLowerer::PopulateProceduralBlockMember(
     }
     return {};
   }
-  ProcessLowerer proc_lowerer(*owner_, proc);
+  ProcessLowerer proc_lowerer(Owner(), proc);
   auto p = proc_lowerer.Run(proc, frame);
   if (!p) return std::unexpected(std::move(p.error()));
-  const auto reserved = owner_->LookupProcessBinding(proc);
+  const auto reserved = Owner().LookupProcessBinding(proc);
   if (!reserved.has_value()) {
     throw InternalError(
         "StructuralScopeLowerer::PopulateProceduralBlockMember: the process "
@@ -1740,19 +1740,20 @@ auto StructuralScopeLowerer::DescribedEntryOf(
     return std::nullopt;
   }
   const auto span = frontend::PointSpanOf(value.location);
-  auto typespec = TypespecOf(*owner_, value.getType(), span);
+  auto typespec = TypespecOf(Owner(), value.getType(), span);
   if (!typespec) return std::unexpected(std::move(typespec.error()));
   if (!typespec->has_value()) return std::nullopt;
-  auto type = owner_->InternType(value.getType(), span);
+  auto type = Owner().InternType(value.getType(), span);
   if (!type) return std::unexpected(std::move(type.error()));
   // A namespace's variables are named by the namespace wherever they are read
   // (LRM 26.2, 6.21); a design element's are storage of this scope's object.
   diag::Result<hir::ValueTarget> cell =
-      !hir::RootsAnObject(owner_->Unit().definition)
-          ? owner_->ResolveValueTarget(
+      !hir::RootsAnObject(Owner().Unit().definition)
+          ? Owner().ResolveValueTarget(
                 frame, value, RouteOrigin{.start = FromReader{}, .written = {}},
                 span)
-          : owner_->MakeRoutedValueRef(value, frame_, ScopeRoute::Enclosing({}))
+          : Owner()
+                .MakeRoutedValueRef(value, frame_, ScopeRoute::Enclosing({}))
                 .transform([](hir::RoutedValueRef ref) {
                   return hir::ValueTarget{ref};
                 });
@@ -1784,7 +1785,7 @@ auto StructuralScopeLowerer::DescribedConstantOf(
       value.getType().isUnbounded()
           ? value.getParentScope()->getCompilation().getIntType()
           : value.getType();
-  auto typespec = TypespecOf(*owner_, declared, span);
+  auto typespec = TypespecOf(Owner(), declared, span);
   if (!typespec) return std::unexpected(std::move(typespec.error()));
   if (!typespec->has_value()) return std::nullopt;
   // A reader finds the constant whatever type VPI describes it with; only a
@@ -1813,7 +1814,7 @@ auto StructuralScopeLowerer::DescribedTypeParameterOf(
     std::optional<hir::ProceduralScopeId> lexical_scope)
     -> diag::Result<hir::DescribedTypeParameter> {
   const auto span = frontend::PointSpanOf(parameter.location);
-  auto typespec = TypespecOf(*owner_, parameter.targetType.getType(), span);
+  auto typespec = TypespecOf(Owner(), parameter.targetType.getType(), span);
   if (!typespec) return std::unexpected(std::move(typespec.error()));
   // A default an instantiation overrode is not checked against the types the
   // other parameters were given, so one that does not hold there has no type
@@ -1821,7 +1822,7 @@ auto StructuralScopeLowerer::DescribedTypeParameterOf(
   std::optional<hir::TypespecId> default_typespec;
   if (const slang::ast::Type* declared = parameter.getDefaultType();
       declared != nullptr && !declared->isError()) {
-    auto described = TypespecOf(*owner_, *declared, span);
+    auto described = TypespecOf(Owner(), *declared, span);
     if (!described) return std::unexpected(std::move(described.error()));
     default_typespec = *described;
   }
@@ -1850,7 +1851,7 @@ auto StructuralScopeLowerer::DescribeParamAssigns(
     -> diag::Result<void> {
   const slang::ast::InstanceBodySymbol* body = BodyOfFirstInstance(instance);
   if (body == nullptr) return {};
-  const hir::InstanceMemberId id = owner_->InstanceMemberIdOf(instance);
+  const hir::InstanceMemberId id = Owner().InstanceMemberIdOf(instance);
   const auto span = frontend::PointSpanOf(instance.location);
   for (const slang::ast::ParameterSymbolBase* parameter :
        body->getParameters()) {
@@ -1868,7 +1869,7 @@ auto StructuralScopeLowerer::DescribeParamAssigns(
     if (const auto* overridden =
             parameter->symbol.as_if<slang::ast::TypeParameterSymbol>()) {
       auto described =
-          TypespecOf(*owner_, overridden->targetType.getType(), span);
+          TypespecOf(Owner(), overridden->targetType.getType(), span);
       if (!described) return std::unexpected(std::move(described.error()));
       assigned = hir::AssignedType{.typespec = *described};
     }
@@ -1907,7 +1908,7 @@ auto StructuralScopeLowerer::DescribeMember(
   // A specify block opens no scope, so its specparams are this scope's (LRM
   // 30.3).
   if (const auto* specify = member.as_if<slang::ast::SpecifyBlockSymbol>()) {
-    for (const slang::ast::Symbol& item : owner_->OwnMembersOf(*specify)) {
+    for (const slang::ast::Symbol& item : Owner().OwnMembersOf(*specify)) {
       if (auto r = DescribeMember(item, lexical_scope, ports, scope, frame);
           !r) {
         return r;
@@ -1922,8 +1923,8 @@ auto StructuralScopeLowerer::DescribeMember(
   // A parameter every object of the unit holds alike is read as the constant
   // it settled to, as the body's own code reads it.
   if (const auto* parameter = member.as_if<slang::ast::ParameterSymbol>();
-      parameter != nullptr && (!owner_->HeldByEachObject(*parameter) ||
-                               owner_->HeldAlike(*parameter))) {
+      parameter != nullptr && (!Owner().HeldByEachObject(*parameter) ||
+                               Owner().HeldAlike(*parameter))) {
     return take(DescribedConstantOf(
         *parameter, parameter->getValue(), lexical_scope, frame));
   }
@@ -1940,10 +1941,10 @@ auto StructuralScopeLowerer::DescribeMember(
 void StructuralScopeLowerer::DescribeScope(
     hir::StructuralScope& scope, const DescribedPorts& ports,
     std::span<const WrittenConstant> written, WalkFrame frame) {
-  for (const slang::ast::Symbol& member : owner_->OwnMembersOf(*slang_scope_)) {
+  for (const slang::ast::Symbol& member : Owner().OwnMembersOf(*slang_scope_)) {
     if (auto r = DescribeMember(
             member, std::nullopt, ports, scope,
-            owner_->MemberFrame(member, frame));
+            Owner().MemberFrame(member, frame));
         !r) {
       Refuse(std::move(r.error()));
     }
@@ -1951,7 +1952,7 @@ void StructuralScopeLowerer::DescribeScope(
   for (const WrittenConstant& constant : written) {
     if (auto r = DescribeMember(
             *constant.symbol,
-            owner_->LookupProceduralScope(*constant.lexical_scope), {}, scope,
+            Owner().LookupProceduralScope(*constant.lexical_scope), {}, scope,
             frame);
         !r) {
       Refuse(std::move(r.error()));
@@ -1978,7 +1979,7 @@ auto StructuralScopeLowerer::DefineWrittenStatic(
     -> diag::Result<std::optional<hir::DescribedDataObject>> {
   const slang::ast::ValueSymbol& value = *written.symbol;
   const auto span = frontend::PointSpanOf(value.location);
-  auto type = owner_->InternType(value.getType(), span);
+  auto type = Owner().InternType(value.getType(), span);
   if (!type) return std::unexpected(std::move(type.error()));
   const slang::ast::Expression* init = value.getInitializer();
   std::optional<hir::ExprId> initializer;
@@ -1998,8 +1999,8 @@ auto StructuralScopeLowerer::DefineWrittenStatic(
     kind = hir::StructuralLocalparamDecl{.initializer = *initializer};
   }
   const hir::ProceduralScopeId scope =
-      owner_->LookupProceduralScope(*written.lexical_scope);
-  auto typespec = TypespecOf(*owner_, value.getType(), span);
+      Owner().LookupProceduralScope(*written.lexical_scope);
+  auto typespec = TypespecOf(Owner(), value.getType(), span);
   if (!typespec) return std::unexpected(std::move(typespec.error()));
   frame.current_structural_scope->structural_data_objects.Define(
       written.id, hir::StructuralDataObjectDecl{
@@ -2016,7 +2017,7 @@ auto StructuralScopeLowerer::PopulateGenerateArrayMember(
     -> diag::Result<void> {
   auto g = BuildGenerateFromArray(array, frame);
   if (!g) return std::unexpected(std::move(g.error()));
-  const hir::GenerateId id = owner_->GenerateIdOf(array);
+  const hir::GenerateId id = Owner().GenerateIdOf(array);
   frame.current_structural_scope->generates.Define(id, std::move(g->generate));
   construction_.generates[id.value] = std::move(g->blocks);
   return {};
@@ -2028,10 +2029,10 @@ auto StructuralScopeLowerer::PopulateGenerateBlockMember(
   // A conditional generate is one construct however many alternatives it holds
   // (LRM 27.5), so it is built once, where the first of them stands; a block
   // no conditional produced is its own construct and the same rule reaches it.
-  if (!owner_->Generates().OpensItsConstruct(block)) return {};
+  if (!Owner().Generates().OpensItsConstruct(block)) return {};
   auto g = BuildGenerateFromBlock(block, frame);
   if (!g) return std::unexpected(std::move(g.error()));
-  const hir::GenerateId id = owner_->GenerateIdOf(block);
+  const hir::GenerateId id = Owner().GenerateIdOf(block);
   frame.current_structural_scope->generates.Define(id, std::move(g->generate));
   construction_.generates[id.value] = std::move(g->blocks);
   return {};
@@ -2043,7 +2044,7 @@ auto StructuralScopeLowerer::PopulateInstanceMember(
   const std::array<const slang::ast::InstanceSymbol*, 1> one{&inst};
   auto built = BuildInstanceMember(inst, one, {}, frame);
   if (!built) return std::unexpected(std::move(built.error()));
-  const hir::InstanceMemberId id = owner_->InstanceMemberIdOf(inst);
+  const hir::InstanceMemberId id = Owner().InstanceMemberIdOf(inst);
   frame.current_structural_scope->instance_members.Define(
       id, std::move(built->member));
   construction_.instances[id.value] = std::move(built->made);
@@ -2060,7 +2061,7 @@ auto StructuralScopeLowerer::PopulateInstanceArrayMember(
   auto built = BuildInstanceMember(
       array, shape->elements, DeclaredRanges(shape->ranges), frame);
   if (!built) return std::unexpected(std::move(built.error()));
-  const hir::InstanceMemberId id = owner_->InstanceMemberIdOf(array);
+  const hir::InstanceMemberId id = Owner().InstanceMemberIdOf(array);
   frame.current_structural_scope->instance_members.Define(
       id, std::move(built->member));
   construction_.instances[id.value] = std::move(built->made);

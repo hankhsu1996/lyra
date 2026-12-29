@@ -18,7 +18,7 @@ struct OperandWalk {
 
   void operator()(hir::ExprId id) const {
     if (!(*visit)(id)) return;
-    hir::ForEachOperand(body->exprs.Get(id).data, Evaluated());
+    hir::ForEachOperand(body->code.exprs.Get(id).data, Evaluated());
   }
   // The reach handing this walk what the holder it is given evaluates.
   [[nodiscard]] auto Evaluated() const -> hir::EvaluatedOperands<OperandWalk> {

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <format>
 #include <functional>
 #include <map>
 #include <optional>
@@ -10,17 +9,10 @@
 #include <variant>
 #include <vector>
 
-#include "lyra/base/arena.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/base/registry.hpp"
-#include "lyra/base/symbol_table.hpp"
-#include "lyra/base/time.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/callee_interface.hpp"
-#include "lyra/hir/expr.hpp"
-#include "lyra/hir/pattern.hpp"
-#include "lyra/hir/pattern_id.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/procedural_var.hpp"
@@ -32,13 +24,11 @@
 #include "lyra/hir/subroutine.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/hir/type_id.hpp"
-#include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/class_shape.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
-#include "lyra/lowering/hir_to_mir/expression/evaluation_domain.hpp"
-#include "lyra/lowering/hir_to_mir/kept_piece.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/passing.hpp"
 #include "lyra/lowering/hir_to_mir/process_code.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
@@ -53,45 +43,9 @@
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
-#include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
-
-struct AutomaticVarBinding {
-  // The slot's declared MIR type. A `ref` / `const ref` formal's slot is the
-  // library's reference, so a use of it reaches the place that reference
-  // stands for rather than reading the slot as a value. The binding's
-  // cross-body identity is its HIR procedural-var id, materialized through the
-  // callable's binding context, not stored here.
-  mir::TypeId type;
-};
-
-// LRM 6.21: an automatic variable -- a local, a formal, a function's result --
-// a detached fork branch borrows and can outlive is promoted into a cell of its
-// own, held by a shared pointer. Its reads and writes reach the cell through
-// the pointer; a branch captures the pointer by value to keep the cell alive
-// across the declaring frame's return.
-struct PromotedVarBinding {
-  BindingOriginId handle_origin;
-  // The cell the handle holds, the observable cell every variable a body
-  // declares is.
-  mir::TypeId cell_type;
-};
-
-// The place a lifetime-extended automatic is: its cell, reached through the
-// handle the body holds.
-[[nodiscard]] auto PromotedVarPlace(
-    const mir::TypePool& types, const WalkFrame& frame,
-    const PromotedVarBinding& binding) -> mir::Expr;
-
-// Where one HIR procedural var of this body keeps its storage: an in-frame
-// local for an automatic, or a cell behind a shared pointer for a
-// lifetime-extended automatic (LRM 6.21). Every var the body reaches has
-// exactly one of these, so a reader visits the answer rather than probing one
-// registry and falling back to another.
-using ProceduralVarBinding =
-    std::variant<AutomaticVarBinding, PromotedVarBinding>;
 
 // A variable a subroutine keeps for every call, as the body a constant function
 // call runs makes it anew (LRM 13.4.3): how a reference to it names it, and its
@@ -164,7 +118,10 @@ struct ConstantForm {
 // storage. What differs between one point of the walk and another -- the block
 // being written, the class in scope, the bindings a reference resolves against
 // -- travels down the walk instead, so nothing here changes as the walk moves.
-class ProcessLowerer {
+//
+// The body's expressions are lowered as any code's are; what is added here is
+// what only a body has, its statements and what runs them.
+class ProcessLowerer : public ExprLowerer {
  public:
   // What writes the body of a subroutine that states no statements of its own,
   // because what it runs follows from what it is. Everything else about the
@@ -173,19 +130,14 @@ class ProcessLowerer {
   using BodyWriter =
       std::function<diag::Result<void>(ProcessLowerer&, WalkFrame)>;
 
-  // `enclosing_scope_lowerer` resolves every reference to a declaration of the
-  // structural scope this body counts its hops from, and is null for a body
-  // that counts from none -- a callable of a namespace unit, whose names
-  // resolve against the unit rather than an instance. A method of a class the
-  // scope declares counts from that scope like any body of it, reaching the
-  // instance through what the object records rather than through `self`.
-  // `callable_name` names the artifacts the body emits, never the declaration
-  // the caller wraps this code in; that declaration's own name and visibility
-  // are the caller's to attach, since what is produced here is code and not a
-  // declaration. `owner_ctor_frame` carries the owner class into the body --
-  // a frame naming no class is a namespace context, whose body has no `self`.
-  // `scopes` is what each procedural scope of the declaration scope owns at run
-  // time, and `statics` the cells this body keeps past an activation.
+  // `enclosing_scope_lowerer` is the structural scope the body counts its hops
+  // from, null for a body that counts from none. A method of a class the scope
+  // declares counts from that scope like any body of it, reaching the instance
+  // through what the object records rather than through `self`.
+  // `owner_ctor_frame` carries the owner class into the body -- a frame naming
+  // no class is a namespace context, whose body has no `self`. `scopes` is what
+  // each procedural scope of the declaration scope owns at run time, and
+  // `statics` the cells this body keeps past an activation.
   ProcessLowerer(
       UnitLowerer& unit_lowerer,
       const StructuralScopeLowerer* enclosing_scope_lowerer,
@@ -193,8 +145,9 @@ class ProcessLowerer {
       std::optional<hir::StmtId> hir_root_stmt, WalkFrame owner_ctor_frame,
       const DeclaredScopes& scopes, std::span<const StaticCellBinding> statics,
       BodyWriter body_writer = {})
-      : owner_(&unit_lowerer),
-        enclosing_scope_lowerer_(enclosing_scope_lowerer),
+      : ExprLowerer(
+            unit_lowerer, enclosing_scope_lowerer, hir_body.code,
+            kept_histories_),
         hir_body_(&hir_body),
         hir_root_stmt_(hir_root_stmt),
         owner_ctor_frame_(std::move(owner_ctor_frame)),
@@ -228,6 +181,11 @@ class ProcessLowerer {
           binding.of);
     }
   }
+
+  auto operator=(const ProcessLowerer&) -> ProcessLowerer& = delete;
+  ProcessLowerer(ProcessLowerer&&) = delete;
+  auto operator=(ProcessLowerer&&) -> ProcessLowerer& = delete;
+  ~ProcessLowerer() = default;
 
   // Lowers an entire HIR process (initial / final / always / always_ff /
   // always_comb / always_latch) into its code -- a coroutine body the caller
@@ -304,54 +262,6 @@ class ProcessLowerer {
       const hir::SubroutineDecl& ctor, const WalkFrame& frame,
       mir::LocalId report) -> diag::Result<void>;
 
-  // Central expression dispatcher. One switch over `hir::Expr::data` routing
-  // each kind to its per-family handler; handlers recurse through this
-  // method, so sub-expressions reach `frame` through it. A capability-wrapper
-  // leaf is dereferenced, so the result is a value-typed expression naming the
-  // storage the wrapper stands for.
-  auto LowerExpr(const hir::Expr& expr, WalkFrame frame)
-      -> diag::Result<mir::Expr>;
-
-  // The same expression where a part of it is reached: storage it names is
-  // that place, unread, and any other expression is its value.
-  auto LowerAsPlace(const hir::Expr& expr, WalkFrame frame)
-      -> diag::Result<mir::Expr>;
-
-  // A body a program runs evaluates what it computes as the program runs.
-  using Domain = ConcreteDomain;
-  [[nodiscard]] auto DomainAt(const WalkFrame& frame) const -> ConcreteDomain {
-    return {owner_->Unit(), frame};
-  }
-  // The operand `id` read, and named, as the shared handlers recurse into it.
-  auto LowerOperand(hir::ExprId id, WalkFrame frame)
-      -> diag::Result<mir::Expr> {
-    return LowerExpr(HirExprs().Get(id), std::move(frame));
-  }
-  auto LowerNamedOperand(hir::ExprId id, WalkFrame frame)
-      -> diag::Result<mir::Expr> {
-    return LowerAsPlace(HirExprs().Get(id), std::move(frame));
-  }
-
-  // The same expression where nothing reads its value: a statement or a loop's
-  // initializer. A write is then the write alone.
-  auto LowerIgnoredExpr(const hir::Expr& expr, WalkFrame frame)
-      -> diag::Result<mir::Expr>;
-
-  // Dispatcher for an expression named as a part rather than read: same
-  // dispatch as `LowerExpr` but peeling rather than composing, so what comes
-  // out is the place that owns the value and the descent that reaches the
-  // part. A capability wrapper leaf flows out as the bare wrapper, which is
-  // what a destination re-roots from and what a reference binds to. Nothing is
-  // appended, so a construct that only names the part -- a wait, a join of
-  // nets -- asks this.
-  auto LowerAccessPath(const hir::Expr& expr, WalkFrame frame)
-      -> diag::Result<AccessPath>;
-
-  // The same part as the target of a write, with whatever the write names more
-  // than once evaluated where the statement is reached.
-  auto LowerLhsExpr(const hir::Expr& expr, WalkFrame frame)
-      -> diag::Result<AccessPath>;
-
   // Central statement dispatcher. One switch over `hir::Stmt::data` routing
   // each kind to its per-family handler.
   auto LowerStmt(const hir::Stmt& stmt, WalkFrame frame)
@@ -372,64 +282,6 @@ class ProcessLowerer {
           "its owner names, not from the top");
     }
     return *hir_root_stmt_;
-  }
-
-  // The expression arena of the body being lowered. The uniform sub-expression
-  // accessor the context-free expression handler templates reach through; both
-  // lowering pass classes expose it with the same shape so those templates bind
-  // to either.
-  [[nodiscard]] auto HirExprs() const
-      -> const base::Arena<hir::Expr, hir::ExprId>& {
-    return hir_body_->exprs;
-  }
-
-  // The pattern arena of the body being lowered, exposed with the same shape
-  // on both pass classes for the same reason the expression arena is.
-  [[nodiscard]] auto HirPatterns() const
-      -> const base::Arena<hir::Pattern, hir::PatternId>& {
-    return hir_body_->patterns;
-  }
-
-  [[nodiscard]] auto Owner() -> UnitLowerer& {
-    return *owner_;
-  }
-  [[nodiscard]] auto Owner() const -> const UnitLowerer& {
-    return *owner_;
-  }
-
-  // Whether this body stands in a structural scope it counts hops from.
-  [[nodiscard]] auto HasEnclosingScope() const -> bool {
-    return enclosing_scope_lowerer_ != nullptr;
-  }
-
-  // The lowering pass for the structural scope this body sits inside; its
-  // registries resolve every reference to an enclosing-scope declaration (a
-  // structural variable, a generate loop variable, a cross-unit reference, a
-  // peer subroutine). Absent for a body of a namespace unit, a method of a
-  // class a package declares among them, because the source forms resolved
-  // through this pass are meaningless there: such a body reaches what its
-  // namespace declares as members of it. Reaching this from one is a compiler
-  // bug.
-  [[nodiscard]] auto EnclosingScopeLowerer() const
-      -> const StructuralScopeLowerer& {
-    if (enclosing_scope_lowerer_ == nullptr) {
-      throw InternalError(
-          "ProcessLowerer::EnclosingScopeLowerer: this body counts its hops "
-          "from no structural scope; a namespace unit replicates nothing, so a "
-          "callable of one reaches its declarations through the namespace");
-    }
-    return *enclosing_scope_lowerer_;
-  }
-
-  // The time scope the body is declared in (LRM 3.14.2.2), which what it
-  // waits for and reports is read in.
-  [[nodiscard]] auto Resolution() const -> TimeResolution {
-    return TimeScopeOf(*owner_, enclosing_scope_lowerer_);
-  }
-
-  void MapProceduralVar(
-      hir::ProceduralVarId hir_id, ProceduralVarBinding binding) {
-    bindings_.Define(hir_id, binding);
   }
 
   // The cell holding the control the assertion control tasks set for one
@@ -470,61 +322,12 @@ class ProcessLowerer {
     return process_activation_;
   }
 
-  // Where the sampled value functions of this body keep the pieces of their
-  // operands (LRM 16.9.3).
-  [[nodiscard]] auto Histories() const -> const KeptHistories& {
-    return kept_histories_;
-  }
-
   // A `ref` formal `var`, declared `declared`: it names its actual's storage,
   // which reports its own writes (LRM 13.5.2), so it is the parameter itself,
   // of `type`, in `bindings`.
   auto DeclareReferenceFormal(
       CallableBindings& bindings, hir::ProceduralVarId var,
       const hir::ProceduralVarDecl& declared, mir::TypeId type) -> mir::LocalId;
-
-  // Where the named var keeps its storage. Every var a reference can name is
-  // bound before anything reads it -- a formal by the signature, any other by
-  // its declaration -- so an unbound var is a reference reaching a declaration
-  // the walk has not passed, which is a compiler bug rather than an answer.
-  [[nodiscard]] auto LookupProceduralVar(hir::ProceduralVarId hir_id) const
-      -> const ProceduralVarBinding& {
-    const ProceduralVarBinding* binding = bindings_.Find(hir_id);
-    if (binding == nullptr) {
-      const std::optional<std::string>& name =
-          hir_body_->procedural_vars.Get(hir_id).name;
-      throw InternalError(
-          std::format(
-              "a reference to {} reaches it before its declaration has been "
-              "passed",
-              name.has_value() ? std::format("variable `{}`", *name)
-                               : std::string{"a variable the lowering made"}));
-    }
-    return *binding;
-  }
-
-  // An activation scope is opened at block entry -- each promoted var's cell
-  // and its handle are built then -- but a promoted var's binding must register
-  // in HIR id order at its declaration like any other. So block entry leaves
-  // the slot here and the declaration takes it back out, which is where the
-  // binding lands in order.
-  void RecordPendingActivation(
-      hir::ProceduralVarId hir_id, PromotedVarBinding binding) {
-    pending_activation_.insert_or_assign(hir_id, binding);
-  }
-
-  [[nodiscard]] auto TakePendingActivation(hir::ProceduralVarId hir_id)
-      -> PromotedVarBinding {
-    const auto it = pending_activation_.find(hir_id);
-    if (it == pending_activation_.end()) {
-      throw InternalError(
-          "ProcessLowerer::TakePendingActivation: var was not opened into an "
-          "activation scope");
-    }
-    const PromotedVarBinding binding = it->second;
-    pending_activation_.erase(it);
-    return binding;
-  }
 
   // The owner class's constructor-time frame -- the base each body lowering
   // extends with its own block / bindings. Carries the outer-class context
@@ -581,6 +384,11 @@ class ProcessLowerer {
       -> std::optional<mir::ExprId>;
 
  private:
+  // A lowering of the same body beside this one, for a form or a record of it
+  // built while this one stands. Its expressions read the histories this one
+  // holds, so it does not outlive this one.
+  ProcessLowerer(const ProcessLowerer&) = default;
+
   // The frame a body of `src` is lowered in, in `code` and its `bindings`,
   // with what it takes ahead of its formals bound.
   auto EnterSubroutineBody(
@@ -617,15 +425,12 @@ class ProcessLowerer {
       std::span<const mir::LocalId> params, mir::LocalId report,
       mir::DirectTarget recording, std::optional<mir::DirectTarget> constant);
 
-  UnitLowerer* owner_;
-  const StructuralScopeLowerer* enclosing_scope_lowerer_;
   const hir::ProceduralBody* hir_body_;
   std::optional<hir::StmtId> hir_root_stmt_;
   WalkFrame owner_ctor_frame_;
   // Owned by the enclosing declaration scope's lowerer; borrowed here for the
   // body lowering's lifetime.
   const DeclaredScopes* scopes_;
-  base::SymbolTable<hir::ProceduralVarId, ProceduralVarBinding> bindings_;
   // The cell each controlled statement of the body was given, by its id.
   std::map<hir::ControlledAssertionId, StaticCellBinding> controls_;
   std::map<hir::ControlledAssertionId, mir::CallableId> matures_;
@@ -651,8 +456,6 @@ class ProcessLowerer {
   // of its formals is bound; absent where it takes none.
   std::optional<mir::LocalId> runs_on_;
   BodyWriter body_writer_;
-
-  std::map<hir::ProceduralVarId, PromotedVarBinding> pending_activation_;
 };
 
 }  // namespace lyra::lowering::hir_to_mir

@@ -16,9 +16,8 @@ namespace lyra::lowering::hir_to_mir {
 // makes `$urandom_range` carry the zero the standard defines it to be. The
 // generator itself is the calling process's and the runtime reaches it
 // ambiently, so it is never an operand.
-template <ExprLowerer Lowerer>
 auto LowerRandomSystemSubroutineCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::RandomSystemSubroutineInfo& info) -> diag::Result<mir::Expr>;
 
 // Lower a probabilistic distribution read ($random / $dist_*, LRM 20.14) into
@@ -27,9 +26,8 @@ auto LowerRandomSystemSubroutineCall(
 // seed that draw advanced, and the sequence that binds the completion, writes
 // the seed back to the design's variable, and yields the value is built here.
 // A `$random` carrying no seed has no stream to advance and stays a plain draw.
-template <ExprLowerer Lowerer>
 auto LowerDistributionSystemSubroutineCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::DistributionSystemSubroutineInfo& info)
     -> diag::Result<mir::Expr>;
 

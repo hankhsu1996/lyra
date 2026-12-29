@@ -110,9 +110,9 @@ void OmitEveryInput(
           .path = reached.path,
           .part =
               [&] {
-                return root.root_scope.exprs.Add(
+                return root.root_scope.code.exprs.Add(
                     lowering::ast_to_hir::ProjectPublishedPath(
-                        root.root_scope.exprs, root.builtins.int_type,
+                        root.root_scope.code.exprs, root.builtins.int_type,
                         reached.path, hir::MakeRefExpr(cell, member.type, span),
                         span));
               }};
@@ -122,7 +122,7 @@ void OmitEveryInput(
         return hir::DataPortConnection{
             .direction = support::PortDirection::kInput,
             .endpoint = std::move(landing.endpoint),
-            .peer = root.root_scope.exprs.Add(
+            .peer = root.root_scope.code.exprs.Add(
                 lowering::ast_to_hir::PortDefault(
                     imported, scope_class, *port.default_value, onto_top(),
                     span)),

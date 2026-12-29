@@ -14,10 +14,8 @@ namespace lyra::lowering::hir_to_mir {
 // and an unpacked array for every single value it holds at any depth. The set
 // operator and a `case ... inside` item (LRM 12.5.4) ask it of each member and
 // combine the answers. The comparisons are the domain's to carry out; what the
-// pass class decides is how a range's bounds are evaluated and how an array's
-// elements are reached. One template over the pass class serves every
-// context, a constraint's among them; explicit instantiations live in the
-// implementation file.
+// lowerer decides is how a range's bounds are evaluated and how an array's
+// elements are reached.
 template <ValueLowerer Lowerer>
 auto SetMemberTest(
     Lowerer& lowerer, WalkFrame frame, OperandOf<Lowerer> left,

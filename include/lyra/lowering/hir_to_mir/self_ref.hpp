@@ -2,13 +2,10 @@
 
 #include <cstdint>
 #include <optional>
-#include <variant>
 #include <vector>
 
-#include "lyra/base/overloaded.hpp"
 #include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/expr.hpp"
-#include "lyra/hir/structural_hops.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/class_shape.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -31,6 +28,7 @@ struct SuppliedPositions;
 
 namespace lyra::lowering::hir_to_mir {
 
+class ExprLowerer;
 class UnitLowerer;
 
 // A body once the parameters it takes ahead of its formals are bound: the
@@ -198,51 +196,17 @@ auto BuildLoadRunTimeClass(
 // The run-time class `reach` names from where `frame` stands: one the scope
 // the body counts from loaded as it resolved, which `lowerer` keeps a member
 // for, or one the run-time class the body runs as names.
-template <typename Lowerer>
 auto BuildReachedRunTimeClass(
-    const Lowerer& lowerer, const WalkFrame& frame,
-    const hir::RunTimeClassReach& reach) -> mir::ExprId {
-  const auto& unit = lowerer.Owner().Unit();
-  return std::visit(
-      Overloaded{
-          [&](const hir::ScopeRunTimeClass& made) {
-            return lowerer.EnclosingScopeLowerer().ScopeRunTimeClass(
-                frame, made.slot);
-          },
-          [&](const hir::ClassRunTimeClass& named) {
-            return BuildRunTimeClassResolvedClass(
-                unit, frame.Builder(), BuildOwnRunTimeClass(frame, unit),
-                named.reference);
-          }},
-      reach);
-}
+    const ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::RunTimeClassReach& reach) -> mir::ExprId;
 
 // The instance a new object of a covergroup's class records, or a
 // type-associated call hands the class, reached from where `frame` stands -- a
 // climb, or the end of a route `lowerer` holds -- and handed over as the scope
 // every instance is, which is how the class takes it.
-template <typename Lowerer>
 auto BuildImplicitInstanceArgument(
-    const Lowerer& lowerer, const WalkFrame& frame,
-    const hir::InstanceReach& reach) -> mir::ExprId {
-  const auto& unit = lowerer.Owner().Unit();
-  const mir::ExprId reached = std::visit(
-      Overloaded{
-          [&](hir::StructuralHops hops) {
-            return BuildEnclosingScopeReceiver(
-                frame, unit, mir::EnclosingHops{hops.value});
-          },
-          [&](const hir::RoutedObjectRef& routed) {
-            return lowerer.EnclosingScopeLowerer().RouteEnd(frame, routed.id);
-          }},
-      reach);
-  return frame.Builder().Add(
-      mir::Expr{
-          .data =
-              mir::CastExpr{
-                  .operand = frame.Builder().AsValue(unit.types, reached)},
-          .type = unit.builtins.scope_ptr});
-}
+    const ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::InstanceReach& reach) -> mir::ExprId;
 
 // Appends to `block` the recording, in the new object `reaches` designates -- a
 // handle or a pointer reaching an object of the covergroup's class `cls` -- of

@@ -99,7 +99,7 @@ auto LowerCaseStmt(
     source::Span span) -> diag::Result<hir::Stmt> {
   const auto label_test = LowerLabelTest(cs.condition);
   const auto case_check = LowerUniquePriorityCheck(frame, cs, cs.check, span);
-  auto cond_expr = proc.LowerExpr(cs.expr, frame);
+  auto cond_expr = LowerCaseOperand(proc, frame, cs.expr, cs.expr);
   if (!cond_expr) return std::unexpected(std::move(cond_expr.error()));
   const hir::ExprId cond_id = frame.Exprs().Add(*std::move(cond_expr));
   const hir::TypePool& types = proc.Owner().Unit().types;
@@ -110,7 +110,7 @@ auto LowerCaseStmt(
     std::vector<hir::ExprId> label_ids;
     label_ids.reserve(item.expressions.size());
     for (const auto* label_expr : item.expressions) {
-      auto label_or = proc.LowerExpr(*label_expr, frame);
+      auto label_or = LowerCaseOperand(proc, frame, cs.expr, *label_expr);
       if (!label_or) return std::unexpected(std::move(label_or.error()));
       label_ids.push_back(NullAsTypeOf(
           types, frame, frame.Exprs().Add(*std::move(label_or)), cond_type));

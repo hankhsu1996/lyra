@@ -13,9 +13,8 @@ namespace lyra::lowering::hir_to_mir {
 // the calling scope's time-unit power (LRM 3.14.2), which the runtime uses to
 // scale the design-global tick back to that unit. The result type follows the
 // kind: 64-bit time, 32-bit int, or real.
-template <ExprLowerer Lowerer>
 auto LowerTimeSystemSubroutineCall(
-    const Lowerer& lowerer, const WalkFrame& frame,
+    const ExprLowerer& lowerer, const WalkFrame& frame,
     const support::TimeSystemSubroutineInfo& info) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

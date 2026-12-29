@@ -15,7 +15,6 @@
 #include "lyra/hir/timing.hpp"
 #include "lyra/lowering/ast_to_hir/clocking_block.hpp"
 #include "lyra/lowering/ast_to_hir/expression/clocking_reach.hpp"
-#include "lyra/lowering/ast_to_hir/expression/drive_target.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
@@ -128,8 +127,9 @@ auto LowerClockingDrive(
       proc, frame, *naming, ClockingDrivingVariable{.clockvar = &clockvar},
       *type, span);
   if (!written) return std::unexpected(std::move(written.error()));
-  DriveTargetLowerer targets(proc, operand, *std::move(written));
-  auto target = targets.LowerExpr(as.left(), frame);
+  const DrivenClockvar driven{
+      .operand = &operand, .written = *std::move(written)};
+  auto target = proc.LowerExpr(as.left(), frame.WithDrivenClockvar(driven));
   if (!target) return std::unexpected(std::move(target.error()));
   const hir::ExprId lhs = frame.Exprs().Add(*std::move(target));
   auto landing = LandingOf(

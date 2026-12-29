@@ -11,12 +11,11 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
 #include "lyra/lowering/hir_to_mir/concatenation.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/operand.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/unit_object_access.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -31,7 +30,7 @@
 namespace lyra::lowering::hir_to_mir {
 
 auto LowerTimeFormatSystemSubroutineCall(
-    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     source::SpanId span) -> diag::Result<mir::Expr> {
   mir::Builder body = frame.Builder();
   const auto& args = call.arguments;
@@ -42,7 +41,7 @@ auto LowerTimeFormatSystemSubroutineCall(
         "'$timeformat' takes either no arguments or exactly four");
   }
 
-  const auto& unit = process.Owner().Unit();
+  const auto& unit = lowerer.Owner().Unit();
   // Every argument but the suffix is a number the runtime keeps as its own
   // setting (LRM 20.4.3).
   constexpr std::size_t kSuffixPosition = 2;
@@ -50,8 +49,8 @@ auto LowerTimeFormatSystemSubroutineCall(
   std::vector<mir::ExprId> call_args;
   for (std::size_t i = 0; i < operands.size(); ++i) {
     auto value = i == kSuffixPosition
-                     ? BuildStringOperand(process, frame, operands[i])
-                     : BuildMachineIntOperand(process, frame, operands[i]);
+                     ? BuildStringOperand(lowerer, frame, operands[i])
+                     : BuildMachineIntOperand(lowerer, frame, operands[i]);
     if (!value) return std::unexpected(std::move(value.error()));
     call_args.push_back(*value);
   }
@@ -70,20 +69,20 @@ namespace {
 // 20.4.2): an instance's path, which the run gives it, or the name the
 // elaboration settled.
 auto ElementName(
-    ProcessLowerer& process, const WalkFrame& frame, hir::ExprId element)
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId element)
     -> diag::Result<mir::ExprId> {
   const hir::RoutedObjectRef* instance =
-      NamedInstance(process.HirBody().exprs.Get(element));
-  if (instance == nullptr) return BuildStringOperand(process, frame, element);
+      NamedInstance(lowerer.HirExprs().Get(element));
+  if (instance == nullptr) return BuildStringOperand(lowerer, frame, element);
   return BuildNameBelowInstanceExpr(
-      process.Owner().Unit(), frame.Builder(),
-      ScopeAtRouteEnd(process, frame, instance->id), "");
+      lowerer.Owner().Unit(), frame.Builder(),
+      ScopeAtRouteEnd(lowerer, frame, instance->id), "");
 }
 
 }  // namespace
 
 auto LowerPrintTimescaleSystemSubroutineCall(
-    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call)
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call)
     -> diag::Result<mir::Expr> {
   const std::vector<hir::ExprId> operands = RequiredOperands(call);
   if (operands.size() != 2) {
@@ -91,17 +90,17 @@ auto LowerPrintTimescaleSystemSubroutineCall(
         "$printtimescale reaches MIR holding the element it names and the "
         "unit and precision the elaboration settles for it");
   }
-  auto name = ElementName(process, frame, operands[0]);
+  auto name = ElementName(lowerer, frame, operands[0]);
   if (!name) return std::unexpected(std::move(name.error()));
-  auto scale = BuildStringOperand(process, frame, operands[1]);
+  auto scale = BuildStringOperand(lowerer, frame, operands[1]);
   if (!scale) return std::unexpected(std::move(scale.error()));
-  const auto& unit = process.Owner().Unit();
+  const auto& unit = lowerer.Owner().Unit();
   mir::Builder body = frame.Builder();
   const std::array<mir::ExprId, 4> parts{
       BuildStringValueExpr(unit, body, "Time scale of ("), *name,
       BuildStringValueExpr(unit, body, ") is "), *scale};
   return BuildStdoutLineCallExpr(
-      process.Owner(), body, BuildStringJoin(unit, body, parts));
+      lowerer.Owner(), body, BuildStringJoin(unit, body, parts));
 }
 
 }  // namespace lyra::lowering::hir_to_mir

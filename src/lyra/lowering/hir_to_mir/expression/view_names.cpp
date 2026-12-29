@@ -27,7 +27,6 @@
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
@@ -61,9 +60,9 @@ auto PlaceOf(const UnitLowerer& unit_lowerer, const ViewNameUse& use)
 // reads sampled values, each member is one the scope whose bodies are lowered
 // arms (LRM 16.5.1): the one its route names, or, through a virtual interface,
 // the one every instance of the interface holds.
-template <ExprLowerer L, typename Visit>
+template <typename Visit>
 auto ForEachPartMember(
-    L& lowerer, const WalkFrame& frame, const ViewNameUse& use,
+    ExprLowerer& lowerer, const WalkFrame& frame, const ViewNameUse& use,
     const hir::ViewDefinedPlace& place, Visit visit) -> diag::Result<void> {
   const bool sampled = frame.reads_as_of == ReadsAsOf::kPreponed;
   return std::visit(
@@ -126,9 +125,8 @@ auto PartValue(
   return value;
 }
 
-template <ExprLowerer L>
 auto LowerPlaceValue(
-    L& lowerer, const WalkFrame& frame, const ViewNameUse& use,
+    ExprLowerer& lowerer, const WalkFrame& frame, const ViewNameUse& use,
     const hir::ViewDefinedPlace& place, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
@@ -156,9 +154,8 @@ auto LowerPlaceValue(
 }
 
 // The call a computed name stands for, on the instance `use` reaches.
-template <ExprLowerer L>
 auto LowerComputedValue(
-    L& lowerer, const WalkFrame& frame, const ViewNameUse& use,
+    ExprLowerer& lowerer, const WalkFrame& frame, const ViewNameUse& use,
     const hir::ViewComputedValue& computed, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
   const hir::UnitObjectReceiver receiver = std::visit(
@@ -187,8 +184,8 @@ auto LowerComputedValue(
 
 }  // namespace
 
-template <ExprLowerer L>
-auto ViewNameUseOf(const L& lowerer, const hir::RoutedViewPlaceRef& reference)
+auto ViewNameUseOf(
+    const ExprLowerer& lowerer, const hir::RoutedViewPlaceRef& reference)
     -> ViewNameUse {
   const hir::ViewPlaceRoute& route =
       lowerer.EnclosingScopeLowerer().HirScope().routes.view_places.Get(
@@ -197,8 +194,8 @@ auto ViewNameUseOf(const L& lowerer, const hir::RoutedViewPlaceRef& reference)
       .reached = &route, .scope_class = route.scope_class, .name = route.name};
 }
 
-template <ExprLowerer L>
-auto ViewNameUseOf(const L& lowerer, const hir::RoutedViewValueRef& reference)
+auto ViewNameUseOf(
+    const ExprLowerer& lowerer, const hir::RoutedViewValueRef& reference)
     -> ViewNameUse {
   const hir::ViewValueRoute& route =
       lowerer.EnclosingScopeLowerer().HirScope().routes.view_values.Get(
@@ -207,8 +204,7 @@ auto ViewNameUseOf(const L& lowerer, const hir::RoutedViewValueRef& reference)
       .reached = &route, .scope_class = route.scope_class, .name = route.name};
 }
 
-template <ExprLowerer L>
-auto ViewNameUseOf(const L& lowerer, const hir::Expr& expr)
+auto ViewNameUseOf(const ExprLowerer& lowerer, const hir::Expr& expr)
     -> std::optional<ViewNameUse> {
   if (const auto* primary = std::get_if<hir::PrimaryExpr>(&expr.data)) {
     if (const auto* place =
@@ -243,9 +239,8 @@ auto IsViewJoin(const UnitLowerer& unit_lowerer, const ViewNameUse& use)
   return place != nullptr && !SignatureOf(unit_lowerer, use).IsOnePlace(*place);
 }
 
-template <ExprLowerer L>
 auto LowerViewNameValue(
-    L& lowerer, WalkFrame frame, const ViewNameUse& use,
+    ExprLowerer& lowerer, WalkFrame frame, const ViewNameUse& use,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   return std::visit(
       Overloaded{
@@ -259,8 +254,8 @@ auto LowerViewNameValue(
       SignatureOf(lowerer.Owner(), use).ViewName(use.name));
 }
 
-template <ExprLowerer L>
-auto LowerViewNameParts(L& lowerer, WalkFrame frame, const ViewNameUse& use)
+auto LowerViewNameParts(
+    ExprLowerer& lowerer, WalkFrame frame, const ViewNameUse& use)
     -> diag::Result<std::vector<ViewPart>> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const hir::ScopeClassSignature& scope = SignatureOf(unit_lowerer, use);
@@ -295,8 +290,8 @@ auto LowerViewNameParts(L& lowerer, WalkFrame frame, const ViewNameUse& use)
   return parts;
 }
 
-template <ExprLowerer L>
-auto LowerViewNamePlace(L& lowerer, WalkFrame frame, const ViewNameUse& use)
+auto LowerViewNamePlace(
+    ExprLowerer& lowerer, WalkFrame frame, const ViewNameUse& use)
     -> diag::Result<AccessPath> {
   if (!IsOneViewPlace(lowerer.Owner(), use)) {
     return diag::Fail(
@@ -308,36 +303,5 @@ auto LowerViewNamePlace(L& lowerer, WalkFrame frame, const ViewNameUse& use)
   if (!parts) return std::unexpected(std::move(parts.error()));
   return std::move(parts->front().place);
 }
-
-template auto ViewNameUseOf(
-    const ProcessLowerer&, const hir::RoutedViewPlaceRef&) -> ViewNameUse;
-template auto ViewNameUseOf(
-    const StructuralScopeLowerer&, const hir::RoutedViewPlaceRef&)
-    -> ViewNameUse;
-template auto ViewNameUseOf(
-    const ProcessLowerer&, const hir::RoutedViewValueRef&) -> ViewNameUse;
-template auto ViewNameUseOf(
-    const StructuralScopeLowerer&, const hir::RoutedViewValueRef&)
-    -> ViewNameUse;
-template auto ViewNameUseOf(const ProcessLowerer&, const hir::Expr&)
-    -> std::optional<ViewNameUse>;
-template auto ViewNameUseOf(const StructuralScopeLowerer&, const hir::Expr&)
-    -> std::optional<ViewNameUse>;
-template auto LowerViewNameValue(
-    ProcessLowerer&, WalkFrame, const ViewNameUse&, mir::TypeId)
-    -> diag::Result<mir::Expr>;
-template auto LowerViewNameValue(
-    const StructuralScopeLowerer&, WalkFrame, const ViewNameUse&, mir::TypeId)
-    -> diag::Result<mir::Expr>;
-template auto LowerViewNameParts(ProcessLowerer&, WalkFrame, const ViewNameUse&)
-    -> diag::Result<std::vector<ViewPart>>;
-template auto LowerViewNameParts(
-    const StructuralScopeLowerer&, WalkFrame, const ViewNameUse&)
-    -> diag::Result<std::vector<ViewPart>>;
-template auto LowerViewNamePlace(ProcessLowerer&, WalkFrame, const ViewNameUse&)
-    -> diag::Result<AccessPath>;
-template auto LowerViewNamePlace(
-    const StructuralScopeLowerer&, WalkFrame, const ViewNameUse&)
-    -> diag::Result<AccessPath>;
 
 }  // namespace lyra::lowering::hir_to_mir

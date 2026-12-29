@@ -29,7 +29,6 @@ constexpr std::array kEntries{
     Unsupported(DiagCode::kUnsupportedStructuralMember),
     Unsupported(DiagCode::kUnsupportedStatementForm),
     Unsupported(DiagCode::kUnsupportedExpressionForm),
-    Unsupported(DiagCode::kUnsupportedStructuralExpressionForm),
     Unsupported(DiagCode::kUnsupportedNonVariableNamedReference),
     Unsupported(DiagCode::kUnsupportedTimingControlKind),
     Unsupported(DiagCode::kUnsupportedEventTriggerForm),

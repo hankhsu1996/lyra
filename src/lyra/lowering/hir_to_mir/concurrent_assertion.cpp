@@ -336,7 +336,7 @@ auto LowerMatchItemInto(
   mir::CompilationUnit& unit = action.Owner().Unit();
   const hir::ProceduralBody& body = action.HirBody();
   const auto* call = std::get_if<hir::CallExpr>(
-      &hir::IgnoreStaticMemberBase(body.exprs, item.expr).data);
+      &hir::IgnoreStaticMemberBase(body.code.exprs, item.expr).data);
   if (call == nullptr) {
     auto made = LowerExprStmt(action, frame, hir::ExprStmt{.expr = item.expr});
     if (!made) return std::unexpected(std::move(made.error()));
@@ -402,8 +402,8 @@ auto UnsavedReadBetweenTicks(
     const bool is_saved =
         var != nullptr &&
         std::ranges::any_of(saved, [&](const SavedOperand& operand) {
-          return ProceduralVarRead(action.HirBody().exprs.Get(
-                     operand.reads.front())) == var->var;
+          return ProceduralVarRead(
+                     action.HirExprs().Get(operand.reads.front())) == var->var;
         });
     if (!is_saved) unsaved.push_back(static_prefix);
   }
@@ -450,7 +450,7 @@ auto ConditionHolds(
     ProcessLowerer& action, const WalkFrame& frame, hir::ExprId condition)
     -> diag::Result<mir::ExprId> {
   const auto evaluated = [&](const WalkFrame& at) -> diag::Result<mir::ExprId> {
-    auto value = action.LowerExpr(action.HirBody().exprs.Get(condition), at);
+    auto value = action.LowerExpr(action.HirExprs().Get(condition), at);
     if (!value) return std::unexpected(std::move(value.error()));
     return at.Builder().Add(*std::move(value));
   };
@@ -1639,7 +1639,7 @@ auto LowerExpectStmt(
   // process could decide has nothing to watch it.
   for (const hir::AssertionClockId clock : layout.clocks) {
     if (!ReadsStorageOrFails(
-            process.HirBody().exprs, expect.spec.clocks.Get(clock).control)) {
+            process.HirExprs(), expect.spec.clocks.Get(clock).control)) {
       return diag::Fail(
           span, diag::DiagCode::kUnsupportedStatementForm,
           "an 'expect' whose clocking event calls a function or reads through "
@@ -1763,7 +1763,7 @@ auto LowerProceduralConcurrentAssertionStmt(
     mir::Builder in = matured.Builder();
     std::vector<mir::ExprId> values;
     for (const hir::ExprId operand : operands) {
-      auto value = process.LowerExpr(body.exprs.Get(operand), matured);
+      auto value = process.LowerExpr(body.code.exprs.Get(operand), matured);
       if (!value) return std::unexpected(std::move(value.error()));
       values.push_back(in.Add(*std::move(value)));
     }

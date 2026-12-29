@@ -20,9 +20,8 @@
 #include "lyra/lowering/hir_to_mir/constraint/constraint_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/binary_op.hpp"
@@ -562,38 +561,23 @@ auto LowerHirConversionExpr(
       cv.kind, *operand, result_type, source.span);
 }
 
-// One instantiation per pass class. The templates are defined in this file
-// rather than the header so the file-local helpers stay private.
+// One instantiation per lowerer that reads the form. The templates are defined
+// in this file rather than the header so the file-local helpers stay private.
 template auto LowerHirUnaryExpr(
-    ProcessLowerer&, WalkFrame, const hir::UnaryExpr&, mir::TypeId)
-    -> diag::Result<ValueOf<ProcessLowerer>>;
-template auto LowerHirUnaryExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::UnaryExpr&,
-    mir::TypeId) -> diag::Result<ValueOf<const StructuralScopeLowerer>>;
+    ExprLowerer&, WalkFrame, const hir::UnaryExpr&, mir::TypeId)
+    -> diag::Result<ValueOf<ExprLowerer>>;
 template auto LowerHirBinaryExpr(
-    ProcessLowerer&, WalkFrame, const hir::BinaryExpr&, mir::TypeId)
-    -> diag::Result<ValueOf<ProcessLowerer>>;
-template auto LowerHirBinaryExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::BinaryExpr&,
-    mir::TypeId) -> diag::Result<ValueOf<const StructuralScopeLowerer>>;
+    ExprLowerer&, WalkFrame, const hir::BinaryExpr&, mir::TypeId)
+    -> diag::Result<ValueOf<ExprLowerer>>;
 template auto LowerHirConditionalExpr(
-    ProcessLowerer&, WalkFrame, const hir::ConditionalExpr&, mir::TypeId)
-    -> diag::Result<ValueOf<ProcessLowerer>>;
-template auto LowerHirConditionalExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::ConditionalExpr&,
-    mir::TypeId) -> diag::Result<ValueOf<const StructuralScopeLowerer>>;
+    ExprLowerer&, WalkFrame, const hir::ConditionalExpr&, mir::TypeId)
+    -> diag::Result<ValueOf<ExprLowerer>>;
 template auto LowerNullAt(
-    ProcessLowerer&, WalkFrame, const hir::Expr&, mir::TypeId)
-    -> diag::Result<ValueOf<ProcessLowerer>>;
-template auto LowerNullAt(
-    const StructuralScopeLowerer&, WalkFrame, const hir::Expr&, mir::TypeId)
-    -> diag::Result<ValueOf<const StructuralScopeLowerer>>;
+    ExprLowerer&, WalkFrame, const hir::Expr&, mir::TypeId)
+    -> diag::Result<ValueOf<ExprLowerer>>;
 template auto LowerHirConversionExpr(
-    ProcessLowerer&, WalkFrame, const hir::ConversionExpr&, mir::TypeId)
-    -> diag::Result<ValueOf<ProcessLowerer>>;
-template auto LowerHirConversionExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::ConversionExpr&,
-    mir::TypeId) -> diag::Result<ValueOf<const StructuralScopeLowerer>>;
+    ExprLowerer&, WalkFrame, const hir::ConversionExpr&, mir::TypeId)
+    -> diag::Result<ValueOf<ExprLowerer>>;
 template auto LowerHirUnaryExpr(
     const ConstraintLowerer&, WalkFrame, const hir::UnaryExpr&, mir::TypeId)
     -> diag::Result<ValueOf<const ConstraintLowerer>>;

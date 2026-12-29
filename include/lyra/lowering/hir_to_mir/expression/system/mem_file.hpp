@@ -26,9 +26,8 @@
 namespace lyra::lowering::hir_to_mir {
 
 // The memory a task names to load or dump by its indices.
-template <ExprLowerer Lowerer>
 [[nodiscard]] auto NameMemory(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::Expr& memory)
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::Expr& memory)
     -> diag::Result<NamedMemory>;
 
 // The memory a load writes, as the target of that write.
@@ -61,10 +60,10 @@ struct MemoryDescription {
 // holding x or z stays unknown, and one past every index a declared or 0-based
 // range can have stays outside it (LRM 7.4.5). An associative array takes the
 // bits its index type has (LRM 7.8.4).
-template <ExprLowerer Lowerer>
 [[nodiscard]] auto BuildMemoryAddresses(
-    Lowerer& lowerer, const WalkFrame& frame, const MemoryDescription& memory,
-    std::span<const hir::ExprId> named) -> diag::Result<mir::ExprId>;
+    ExprLowerer& lowerer, const WalkFrame& frame,
+    const MemoryDescription& memory, std::span<const hir::ExprId> named)
+    -> diag::Result<mir::ExprId>;
 
 // LRM 21.4 / 21.5 memory file transfer. A void task appearing only in statement
 // position, over an unpacked-array memory whose element lowers to a packed

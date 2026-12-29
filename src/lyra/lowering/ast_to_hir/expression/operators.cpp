@@ -7,11 +7,14 @@
 #include <slang/ast/Expression.h>
 #include <slang/ast/Scope.h>
 #include <slang/ast/expressions/ConversionExpression.h>
+#include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/expressions/OperatorExpressions.h>
 #include <slang/ast/statements/ConditionalStatements.h>
 #include <slang/ast/types/Type.h>
+#include <slang/numeric/SVInt.h>
 
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/conversion.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_builders.hpp"
@@ -21,9 +24,9 @@
 #include "lyra/hir/unary_op.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
+#include "lyra/lowering/ast_to_hir/integral_constant.hpp"
 #include "lyra/lowering/ast_to_hir/pattern.hpp"
-#include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
 
@@ -44,6 +47,23 @@ auto ComparesForEquality(slang::ast::BinaryOperator op) -> bool {
          op == BinaryOperator::CaseInequality ||
          op == BinaryOperator::WildcardEquality ||
          op == BinaryOperator::WildcardInequality;
+}
+
+// Whether the types two type references refer to match, which is what the two
+// being equal means (LRM 6.23, 6.22.1).
+auto ReferredTypesMatch(
+    const slang::ast::Expression& lhs, const slang::ast::Expression& rhs)
+    -> bool {
+  return lhs.as<slang::ast::TypeReferenceExpression>().targetType.isMatching(
+      rhs.as<slang::ast::TypeReferenceExpression>().targetType);
+}
+
+auto MakeBitLiteral(
+    const ExprLowerer& lowerer, const WalkFrame& frame, bool value,
+    source::Span span) -> hir::Expr {
+  return MakeIntegralLiteralExpr(
+      slang::SVInt(1, value ? 1 : 0, false),
+      lowerer.Owner().Unit().builtins.scalar_bit, frame.InternSpan(span));
 }
 
 }  // namespace
@@ -75,9 +95,8 @@ auto ComparandsOf(
       .rhs = NullAsTypeOf(types, frame, rhs, lhs_type)};
 }
 
-template <ExprLowerer Lowerer>
 auto LowerConversionExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::ConversionExpression& conv, source::Span span)
     -> diag::Result<hir::Expr> {
   const hir::ConversionKind kind = LowerConversionKind(conv);
@@ -100,10 +119,10 @@ auto LowerConversionExpr(
   };
 }
 
-template <ExprLowerer Lowerer>
 auto LowerUnaryExpr(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::UnaryExpression& un,
-    source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::UnaryExpression& un, source::Span span)
+    -> diag::Result<hir::Expr> {
   const hir::UnaryOp op = LowerUnaryOp(un.op);
   auto operand_or = lowerer.LowerExpr(un.operand(), frame);
   if (!operand_or) return std::unexpected(std::move(operand_or.error()));
@@ -117,10 +136,19 @@ auto LowerUnaryExpr(
   };
 }
 
-template <ExprLowerer Lowerer>
 auto LowerBinaryExpr(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::BinaryExpression& bin,
-    source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::BinaryExpression& bin, source::Span span)
+    -> diag::Result<hir::Expr> {
+  if (bin.left().type->isTypeRefType()) {
+    const bool asks_whether_equal =
+        bin.op == slang::ast::BinaryOperator::Equality ||
+        bin.op == slang::ast::BinaryOperator::CaseEquality;
+    return MakeBitLiteral(
+        lowerer, frame,
+        ReferredTypesMatch(bin.left(), bin.right()) == asks_whether_equal,
+        span);
+  }
   auto lhs_or = lowerer.LowerExpr(bin.left(), frame);
   if (!lhs_or) return std::unexpected(std::move(lhs_or.error()));
   const hir::ExprId lhs_id = frame.Exprs().Add(*std::move(lhs_or));
@@ -145,9 +173,20 @@ auto LowerBinaryExpr(
   };
 }
 
-template <ExprLowerer Lowerer>
+auto LowerCaseOperand(
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::Expression& selector,
+    const slang::ast::Expression& operand) -> diag::Result<hir::Expr> {
+  if (selector.type->isTypeRefType()) {
+    return MakeBitLiteral(
+        lowerer, frame, ReferredTypesMatch(selector, operand),
+        frontend::SpanOf(operand.sourceRange));
+  }
+  return lowerer.LowerExpr(operand, frame);
+}
+
 auto LowerConditionalExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::ConditionalExpression& cond, source::Span span)
     -> diag::Result<hir::Expr> {
   auto clauses_or = LowerConditionClauses(lowerer, frame, cond.conditions);
@@ -174,34 +213,5 @@ auto LowerConditionalExpr(
       .span = frame.InternSpan(span),
   };
 }
-
-// One concrete instantiation per pass class. The handler templates are defined
-// in this file rather than the header so the file-local helpers stay private;
-// the dispatchers in lower.cpp link against the symbols emitted here.
-template auto LowerConversionExpr(
-    ProcessLowerer&, WalkFrame, const slang::ast::ConversionExpression&,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerConversionExpr(
-    StructuralScopeLowerer&, WalkFrame, const slang::ast::ConversionExpression&,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerUnaryExpr(
-    ProcessLowerer&, WalkFrame, const slang::ast::UnaryExpression&,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerUnaryExpr(
-    StructuralScopeLowerer&, WalkFrame, const slang::ast::UnaryExpression&,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerBinaryExpr(
-    ProcessLowerer&, WalkFrame, const slang::ast::BinaryExpression&,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerBinaryExpr(
-    StructuralScopeLowerer&, WalkFrame, const slang::ast::BinaryExpression&,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerConditionalExpr(
-    ProcessLowerer&, WalkFrame, const slang::ast::ConditionalExpression&,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerConditionalExpr(
-    StructuralScopeLowerer&, WalkFrame,
-    const slang::ast::ConditionalExpression&, source::Span)
-    -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

@@ -10,12 +10,9 @@ namespace lyra::lowering::hir_to_mir {
 
 // `$stacktrace` called as a function (LRM 20.17.2): the SV `string` the
 // runtime makes of the hierarchical name of the scope the call is written in
-// and of where it is written. It reads where the call is and sequences
-// nothing, so it is legal wherever a function call is and one template serves
-// both pass classes.
-template <ExprLowerer Lowerer>
+// and of where it is written.
 [[nodiscard]] auto LowerStacktraceSystemSubroutineCall(
-    const Lowerer& lowerer, const WalkFrame& frame) -> mir::Expr;
+    const ExprLowerer& lowerer, const WalkFrame& frame) -> mir::Expr;
 
 // `$stacktrace` called as a task (LRM 20.17.2): the same text, written to
 // standard output as a line, as `$display` writes one.

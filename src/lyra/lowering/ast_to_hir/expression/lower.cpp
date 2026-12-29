@@ -1,4 +1,3 @@
-#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <optional>
@@ -43,8 +42,6 @@
 #include "lyra/lowering/ast_to_hir/expression/selects.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/integral_constant.hpp"
-#include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
@@ -122,9 +119,8 @@ auto MakeNullLiteralExpr(hir::TypeId type, source::SpanId span) -> hir::Expr {
 // center to the type the range is compared at, and the tolerance stands at its
 // own; a relative tolerance multiplies the two at the type the front end fixes
 // for a binary operator over them, which is how it reads the range itself.
-template <ExprLowerer Lowerer>
 auto LowerValueRangeForm(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::ValueRangeExpression& range, source::Span span)
     -> diag::Result<hir::ValueRangeForm> {
   const WalkFrame operand_frame = frame.OutsideQueueSelect();
@@ -181,24 +177,17 @@ auto LowerValueRangeForm(
   throw InternalError("LowerValueRangeForm: unknown kind of value range");
 }
 
-// The one expression dispatcher, shared by both pass classes. An expression's
-// meaning does not depend on whether a process body or a structural scope
-// encloses it, so every context-free kind routes to one template handler listed
-// exactly once -- a kind cannot be wired in one context and forgotten in the
-// other. The only two real differences are parameterized inline: name
-// resolution (a bare name maps to different storage per scope) and the queue
-// `$` (LRM 7.10), which only a procedural walk carries. Constructor-time
-// constness is enforced upstream by slang, so a structural expression never
-// carries a simulation-time call / `$isunknown` even though this dispatcher
-// would lower one.
-template <ExprLowerer Lowerer>
-auto LowerExprImpl(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& expr)
+}  // namespace
+
+auto ExprLowerer::LowerExpr(const slang::ast::Expression& expr, WalkFrame frame)
     -> diag::Result<hir::Expr> {
-  auto& unit_lowerer = lowerer.Owner();
+  if (frame.driven_clockvar != nullptr &&
+      &expr == frame.driven_clockvar->operand) {
+    return frame.driven_clockvar->written;
+  }
+  auto& unit_lowerer = Owner();
   const auto span = frontend::SpanOf(expr.sourceRange);
   const diag::FailureContext at(frame.InternSpan(span));
-  constexpr bool kProcedural = std::same_as<Lowerer, ProcessLowerer>;
 
   switch (expr.kind) {
     case slang::ast::ExpressionKind::IntegerLiteral: {
@@ -255,15 +244,10 @@ auto LowerExprImpl(
     case slang::ast::ExpressionKind::NamedValue:
       // A covergroup's options named alone (LRM 19.7, 19.10).
       if (NamesCoverageOptions(expr)) {
-        return LowerCoverageOptions(lowerer, frame, expr, span);
+        return LowerCoverageOptions(*this, frame, expr, span);
       }
-      if constexpr (kProcedural) {
-        return LowerNamedValueProc(
-            lowerer, frame, expr.as<slang::ast::NamedValueExpression>());
-      } else {
-        return LowerNamedValueStructural(
-            unit_lowerer, frame, expr.as<slang::ast::NamedValueExpression>());
-      }
+      return LowerNamedValue(
+          *this, frame, expr.as<slang::ast::NamedValueExpression>());
 
     case slang::ast::ExpressionKind::HierarchicalValue:
       return LowerHierarchicalValue(
@@ -279,35 +263,35 @@ auto LowerExprImpl(
 
     case slang::ast::ExpressionKind::Conversion:
       return LowerConversionExpr(
-          lowerer, frame, expr.as<slang::ast::ConversionExpression>(), span);
+          *this, frame, expr.as<slang::ast::ConversionExpression>(), span);
 
     case slang::ast::ExpressionKind::UnaryOp: {
       const auto& un = expr.as<slang::ast::UnaryExpression>();
       if (slang::ast::OpInfo::isLValue(un.op)) {
-        return LowerIncDecExpr(lowerer, frame, un, span);
+        return LowerIncDecExpr(*this, frame, un, span);
       }
-      return LowerUnaryExpr(lowerer, frame, un, span);
+      return LowerUnaryExpr(*this, frame, un, span);
     }
 
     case slang::ast::ExpressionKind::BinaryOp:
       return LowerBinaryExpr(
-          lowerer, frame, expr.as<slang::ast::BinaryExpression>(), span);
+          *this, frame, expr.as<slang::ast::BinaryExpression>(), span);
 
     case slang::ast::ExpressionKind::ConditionalOp:
       return LowerConditionalExpr(
-          lowerer, frame, expr.as<slang::ast::ConditionalExpression>(), span);
+          *this, frame, expr.as<slang::ast::ConditionalExpression>(), span);
 
     case slang::ast::ExpressionKind::Call:
       return LowerCallExpr(
-          lowerer, frame, expr.as<slang::ast::CallExpression>(), span);
+          *this, frame, expr.as<slang::ast::CallExpression>(), span);
 
     case slang::ast::ExpressionKind::Assignment:
       return LowerAssignmentExpr(
-          lowerer, frame, expr.as<slang::ast::AssignmentExpression>(), span);
+          *this, frame, expr.as<slang::ast::AssignmentExpression>(), span);
 
     case slang::ast::ExpressionKind::ValueRange: {
       auto form = LowerValueRangeForm(
-          lowerer, frame, expr.as<slang::ast::ValueRangeExpression>(), span);
+          *this, frame, expr.as<slang::ast::ValueRangeExpression>(), span);
       if (!form) return std::unexpected(std::move(form.error()));
       auto type_id = unit_lowerer.InternExpressionType(expr, span);
       if (!type_id) return std::unexpected(std::move(type_id.error()));
@@ -319,73 +303,61 @@ auto LowerExprImpl(
 
     case slang::ast::ExpressionKind::Inside:
       return LowerInsideExpr(
-          lowerer, frame, expr.as<slang::ast::InsideExpression>(), span);
+          *this, frame, expr.as<slang::ast::InsideExpression>(), span);
 
     case slang::ast::ExpressionKind::ElementSelect:
       return LowerElementSelectExpr(
-          lowerer, frame, expr.as<slang::ast::ElementSelectExpression>(), span);
+          *this, frame, expr.as<slang::ast::ElementSelectExpression>(), span);
 
     case slang::ast::ExpressionKind::RangeSelect:
       return LowerRangeSelectExpr(
-          lowerer, frame, expr.as<slang::ast::RangeSelectExpression>(), span);
+          *this, frame, expr.as<slang::ast::RangeSelectExpression>(), span);
 
     case slang::ast::ExpressionKind::MemberAccess:
       return LowerMemberAccessExpr(
-          lowerer, frame, expr.as<slang::ast::MemberAccessExpression>(), span);
+          *this, frame, expr.as<slang::ast::MemberAccessExpression>(), span);
 
     case slang::ast::ExpressionKind::UnboundedLiteral:
-      if constexpr (kProcedural) {
-        return LowerUnboundedLiteralProc(lowerer, frame, span);
-      } else {
-        // LRM 7.10 makes `$` the last index of a queue and says nothing about
-        // where it may be written, and the front end admits it here, so what
-        // is missing is this walk's reach rather than the source's right to
-        // write it.
-        return diag::Fail(
-            frame.InternSpan(span),
-            diag::DiagCode::kUnsupportedStructuralExpressionForm,
-            "a queue index of '$' is not yet supported outside procedural "
-            "code");
-      }
+      return LowerUnboundedLiteral(*this, frame, span);
 
     case slang::ast::ExpressionKind::Concatenation:
       return LowerConcatExpr(
-          lowerer, frame, expr.as<slang::ast::ConcatenationExpression>(), span);
+          *this, frame, expr.as<slang::ast::ConcatenationExpression>(), span);
 
     case slang::ast::ExpressionKind::Replication:
       return LowerReplicationExpr(
-          lowerer, frame, expr.as<slang::ast::ReplicationExpression>(), span);
+          *this, frame, expr.as<slang::ast::ReplicationExpression>(), span);
 
     case slang::ast::ExpressionKind::SimpleAssignmentPattern:
       return LowerSimpleAssignmentPattern(
-          lowerer, frame,
+          *this, frame,
           expr.as<slang::ast::SimpleAssignmentPatternExpression>(), span);
 
     case slang::ast::ExpressionKind::StructuredAssignmentPattern:
       return LowerStructuredAssignmentPattern(
-          lowerer, frame,
+          *this, frame,
           expr.as<slang::ast::StructuredAssignmentPatternExpression>(), span);
 
     case slang::ast::ExpressionKind::ReplicatedAssignmentPattern:
       return LowerReplicatedAssignmentPatternExpr(
-          lowerer, frame,
+          *this, frame,
           expr.as<slang::ast::ReplicatedAssignmentPatternExpression>(), span);
 
     case slang::ast::ExpressionKind::NewArray:
       return LowerNewArrayExpr(
-          lowerer, frame, expr.as<slang::ast::NewArrayExpression>(), span);
+          *this, frame, expr.as<slang::ast::NewArrayExpression>(), span);
 
     case slang::ast::ExpressionKind::NewClass:
       return LowerNewClassExpr(
-          lowerer, frame, expr.as<slang::ast::NewClassExpression>(), span);
+          *this, frame, expr.as<slang::ast::NewClassExpression>(), span);
 
     case slang::ast::ExpressionKind::TaggedUnion: {
       const auto& tu = expr.as<slang::ast::TaggedUnionExpression>();
-      auto type_id = lowerer.Owner().InternExpressionType(tu, span);
+      auto type_id = unit_lowerer.InternExpressionType(tu, span);
       if (!type_id) return std::unexpected(std::move(type_id.error()));
       std::optional<hir::ExprId> payload_id;
       if (tu.valueExpr != nullptr) {
-        auto payload_or = lowerer.LowerExpr(*tu.valueExpr, frame);
+        auto payload_or = LowerExpr(*tu.valueExpr, frame);
         if (!payload_or) {
           return std::unexpected(std::move(payload_or.error()));
         }
@@ -409,8 +381,8 @@ auto LowerExprImpl(
 
     case slang::ast::ExpressionKind::Streaming:
       return LowerStreamingConcatExpr(
-          lowerer, frame,
-          expr.as<slang::ast::StreamingConcatenationExpression>(), span);
+          *this, frame, expr.as<slang::ast::StreamingConcatenationExpression>(),
+          span);
 
     case slang::ast::ExpressionKind::TypeReference:
       // LRM 6.23.
@@ -425,8 +397,8 @@ auto LowerExprImpl(
 
     case slang::ast::ExpressionKind::ArbitrarySymbol:
       return LowerArbitrarySymbol(
-          lowerer.Owner(), frame,
-          expr.as<slang::ast::ArbitrarySymbolExpression>(), span);
+          unit_lowerer, frame, expr.as<slang::ast::ArbitrarySymbolExpression>(),
+          span);
 
     case slang::ast::ExpressionKind::EmptyArgument:
       return diag::Fail(
@@ -436,15 +408,14 @@ auto LowerExprImpl(
     // LRM 11.11: a min:typ:max expression is the one of its three the tool was
     // told to use, and the front end has already chosen it.
     case slang::ast::ExpressionKind::MinTypMax:
-      return LowerExprImpl(
-          lowerer, frame,
-          expr.as<slang::ast::MinTypMaxExpression>().selected());
+      return LowerExpr(
+          expr.as<slang::ast::MinTypMaxExpression>().selected(), frame);
 
     case slang::ast::ExpressionKind::CopyClass: {
       const auto& copy = expr.as<slang::ast::CopyClassExpression>();
-      auto type_id = lowerer.Owner().InternExpressionType(copy, span);
+      auto type_id = unit_lowerer.InternExpressionType(copy, span);
       if (!type_id) return std::unexpected(std::move(type_id.error()));
-      auto source = LowerExprImpl(lowerer, frame, copy.sourceExpr());
+      auto source = LowerExpr(copy.sourceExpr(), frame);
       if (!source) return std::unexpected(std::move(source.error()));
       return hir::Expr{
           .type = *type_id,
@@ -465,12 +436,12 @@ auto LowerExprImpl(
       const auto& created = expr.as<slang::ast::NewCovergroupExpression>();
       std::vector<hir::ExprId> arguments;
       for (const slang::ast::Expression* argument : created.arguments) {
-        auto lowered = LowerExprImpl(lowerer, frame, *argument);
+        auto lowered = LowerExpr(*argument, frame);
         if (!lowered) return std::unexpected(std::move(lowered.error()));
         arguments.push_back(frame.Exprs().Add(*std::move(lowered)));
       }
       return LowerNewCovergroup(
-          lowerer, frame, created, std::move(arguments), span);
+          *this, frame, created, std::move(arguments), span);
     }
 
     case slang::ast::ExpressionKind::AssertionInstance:
@@ -494,24 +465,6 @@ auto LowerExprImpl(
           "this expression has no behaviour to simulate");
   }
   throw InternalError("LowerExpr: unknown slang ExpressionKind");
-}
-
-}  // namespace
-
-// Class method wrappers. Both pass-class entries delegate to the one
-// dispatcher template above; this keeps per-kind handlers free from
-// class-method declaration growth and forces the two instantiations here.
-
-auto ProcessLowerer::LowerExpr(
-    const slang::ast::Expression& expr, WalkFrame frame)
-    -> diag::Result<hir::Expr> {
-  return LowerExprImpl(*this, frame, expr);
-}
-
-auto StructuralScopeLowerer::LowerExpr(
-    const slang::ast::Expression& expr, WalkFrame frame)
-    -> diag::Result<hir::Expr> {
-  return LowerExprImpl(*this, frame, expr);
 }
 
 }  // namespace lyra::lowering::ast_to_hir

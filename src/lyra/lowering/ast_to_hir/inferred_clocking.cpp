@@ -7,6 +7,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -30,7 +31,9 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
+#include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
 
@@ -195,6 +198,21 @@ auto ResolvedClockingEvent(
         "force where its sequence or property is instantiated");
   }
   return *instance->clock;
+}
+
+auto ClockInForce(
+    ExprLowerer& lowerer, const WalkFrame& frame, source::Span span)
+    -> diag::Result<std::optional<ClockingEvent>> {
+  if (frame.assertion_clock.has_value()) {
+    return frame.assertion_clock;
+  }
+  const slang::ast::TimingControl* written =
+      lowerer.Owner().InferredProcedureClock(lowerer.ContainingSymbol());
+  if (written == nullptr) written = DefaultClockingEvent(*frame.reader_scope);
+  if (written == nullptr) return std::nullopt;
+  auto clock = ResolvedClockingEvent(frame, *written, span);
+  if (!clock) return std::unexpected(std::move(clock.error()));
+  return *std::move(clock);
 }
 
 namespace {

@@ -2,7 +2,7 @@
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/source/span_id.hpp"
@@ -15,14 +15,14 @@ namespace lyra::lowering::hir_to_mir {
 // no-argument form selects the reset method, which restores the LRM Table
 // 20-3 defaults the runtime resolves.
 auto LowerTimeFormatSystemSubroutineCall(
-    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     source::SpanId span) -> diag::Result<mir::Expr>;
 
 // Lower `$printtimescale` (LRM 20.4.2) into the write of its line to standard
 // output, the sink `$display` writes to. The elaboration settles every part of
 // the line, so the call holds it whole.
 auto LowerPrintTimescaleSystemSubroutineCall(
-    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call)
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call)
     -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

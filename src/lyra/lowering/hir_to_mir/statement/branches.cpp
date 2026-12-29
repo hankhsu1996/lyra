@@ -154,7 +154,7 @@ auto SnapshotCaseSubject(
     hir::ExprId subject) -> diag::Result<CaseSubject> {
   mir::Builder wrapper = wrapper_frame.Builder();
   auto lowered =
-      process.LowerExpr(process.HirBody().exprs.Get(subject), wrapper_frame);
+      process.LowerExpr(process.HirExprs().Get(subject), wrapper_frame);
   if (!lowered) return std::unexpected(std::move(lowered.error()));
   const mir::ExprId value = wrapper.Add(*std::move(lowered));
   const mir::TypeId type = wrapper.Get(value).type;
@@ -197,7 +197,7 @@ auto LowerComparedCase(
     return [&, label_expr](const WalkFrame& at) -> diag::Result<mir::ExprId> {
       mir::Builder block = at.Builder();
       auto written =
-          process.LowerAsPlace(process.HirBody().exprs.Get(label_expr), at);
+          process.LowerAsPlace(process.HirExprs().Get(label_expr), at);
       if (!written) return std::unexpected(std::move(written.error()));
       return OperandAtHandleType(
           unit, block, block.Add(*std::move(written)), subject.type);
@@ -379,7 +379,7 @@ auto LowerCaseStmt(
                 lowering.conditions.emplace_back(
                     [&process, &unit, subject,
                      label_expr](const WalkFrame& at) {
-                      return SetMemberTest(
+                      return SetMemberTest<ExprLowerer>(
                           process, at,
                           at.Builder().ReadLocal(subject.local, subject.type),
                           label_expr, unit.builtins.bit1);
@@ -568,8 +568,8 @@ auto LowerRandCaseStmt(
   weights.reserve(r.items.size());
   std::uint64_t width = 0;
   for (const hir::RandCaseItem& item : r.items) {
-    auto lowered = process.LowerExpr(
-        process.HirBody().exprs.Get(item.weight), wrapper_frame);
+    auto lowered =
+        process.LowerExpr(process.HirExprs().Get(item.weight), wrapper_frame);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
     const mir::ExprId weight =
         EvaluatedOnce(wrapper_frame, block.Add(*std::move(lowered)));

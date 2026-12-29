@@ -26,7 +26,7 @@ namespace lyra::lowering::hir_to_mir {
 
 auto TypeOfSaved(const hir::ProceduralBody& body, const SavedOperand& operand)
     -> hir::TypeId {
-  return body.exprs.Get(operand.reads.front()).type;
+  return body.code.exprs.Get(operand.reads.front()).type;
 }
 
 auto SavedOperandsOf(
@@ -46,7 +46,7 @@ auto SavedOperandsOf(
   std::map<hir::ProceduralVarId, SavedOperandId> of_variable;
   std::set<hir::ExprId> seen;
   const std::function<bool(hir::ExprId)> visit = [&](hir::ExprId id) {
-    const hir::Expr& expr = body.exprs.Get(id);
+    const hir::Expr& expr = body.code.exprs.Get(id);
     const auto* conversion = std::get_if<hir::ConversionExpr>(&expr.data);
     const std::optional<hir::ProceduralVarId> var = ProceduralVarRead(expr);
     const bool is_variable = var.has_value() && around.contains(*var);

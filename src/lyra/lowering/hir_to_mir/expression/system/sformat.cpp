@@ -10,7 +10,6 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/hir/procedural_body.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
@@ -18,7 +17,7 @@
 #include "lyra/lowering/hir_to_mir/print_items.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
@@ -30,9 +29,8 @@ namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
-template <ExprLowerer Lowerer>
 auto BuildSFormatCallExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::SFormatSystemSubroutineInfo& info, std::size_t arg_offset,
     FormattedAs as) -> diag::Result<mir::Expr> {
   // LRM 21.3.3: `$sformat` / `$sformatf` read one argument as the format
@@ -58,9 +56,8 @@ auto BuildSFormatCallExpr(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto LowerSFormatSystemSubroutineCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::SFormatSystemSubroutineInfo& info)
     -> diag::Result<mir::Expr> {
   if (info.has_output_arg) {
@@ -78,7 +75,6 @@ auto LowerSFormatSystemSubroutineCallStmt(
     ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
     const support::SFormatSystemSubroutineInfo& info)
     -> diag::Result<mir::Stmt> {
-  const auto& hir_proc = process.HirBody();
   mir::Builder block = frame.Builder();
 
   if (!info.has_output_arg) {
@@ -98,7 +94,7 @@ auto LowerSFormatSystemSubroutineCallStmt(
   BlockBuilder steps(frame);
   mir::Builder body = steps.Body();
   auto out_or =
-      LowerLvalue(process, hir_proc.exprs.Get(operands[0]), steps.Frame());
+      LowerLvalue(process, process.HirExprs().Get(operands[0]), steps.Frame());
   if (!out_or) return std::unexpected(std::move(out_or.error()));
 
   auto call_expr_or = BuildSFormatCallExpr(
@@ -113,12 +109,5 @@ auto LowerSFormatSystemSubroutineCallStmt(
   if (!stored) return std::unexpected(std::move(stored.error()));
   return steps.BuildStatement();
 }
-
-template auto LowerSFormatSystemSubroutineCall(
-    ProcessLowerer&, WalkFrame, const hir::CallExpr&,
-    const support::SFormatSystemSubroutineInfo&) -> diag::Result<mir::Expr>;
-template auto LowerSFormatSystemSubroutineCall(
-    const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&,
-    const support::SFormatSystemSubroutineInfo&) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

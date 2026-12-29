@@ -393,7 +393,8 @@ auto EveryDeclarationKind() -> std::vector<DeclarationKind> {
              source::SpanId written;
              EditEach(code.methods, [&](hir::SubroutineDecl& block) {
                EditEach(
-                   block.body.constraints, [&](hir::Constraint& constraint) {
+                   block.body.code.constraints,
+                   [&](hir::Constraint& constraint) {
                      if (auto* relation =
                              std::get_if<hir::ExpressionConstraint>(
                                  &constraint.data)) {
@@ -432,7 +433,7 @@ auto EveryDeclarationKind() -> std::vector<DeclarationKind> {
        .breaks = [](hir::CompilationUnit& unit) {
          source::SpanId written;
          EditEach(unit.root_scope.processes, [&](hir::Process& process) {
-           EditEach(process.body.patterns, [&](hir::Pattern& pattern) {
+           EditEach(process.body.code.patterns, [&](hir::Pattern& pattern) {
              if (auto* constant =
                      std::get_if<hir::ConstantPattern>(&pattern.data)) {
                constant->value = hir::ExprId{kMissing};
@@ -544,7 +545,7 @@ TEST(HirToMirFailureSpan, EachPatternIsPlacedWhereItIsWritten) {
       places.insert(lowered->spans->SpanOf(stmt.span));
       ++placed;
     }
-    for (const hir::Pattern& pattern : body.patterns) {
+    for (const hir::Pattern& pattern : body.code.patterns) {
       places.insert(lowered->spans->SpanOf(pattern.span));
       ++placed;
     }
@@ -563,7 +564,7 @@ TEST(HirToMirFailureSpan, AFailureStandsAtThePatternBeingMatched) {
         .breaks = [breaks](hir::CompilationUnit& unit) {
           source::SpanId written;
           EditEach(unit.root_scope.processes, [&](hir::Process& process) {
-            EditEach(process.body.patterns, [&](hir::Pattern& pattern) {
+            EditEach(process.body.code.patterns, [&](hir::Pattern& pattern) {
               if (!written.IsValid() && breaks(pattern)) {
                 written = pattern.span;
               }

@@ -114,11 +114,10 @@ struct EvaluatedDefault {
 // import `ref` names answers, called on the scope declaring the import (LRM
 // 13.5.3, 35.5.4), with what `held` holds of each formal before it but an open
 // array, whose shape only the call has (LRM 35.6.1.1).
-template <ExprLowerer Lowerer>
 auto EvaluateImportDefault(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::ForeignImportRef& ref,
-    std::size_t position, const HeldActuals& held)
-    -> diag::Result<EvaluatedDefault>;
+    ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::ForeignImportRef& ref, std::size_t position,
+    const HeldActuals& held) -> diag::Result<EvaluatedDefault>;
 
 // A call of the method `callee` names where no source expression stands for
 // it: on the object the handle `receiver` holds, or on none for a
@@ -154,9 +153,8 @@ auto BuildMethodCall(
 // `result_type` is the call's own result type (the enclosing expression's
 // type); it is the completion payload's result component unless it is void, in
 // which case the callee is a task or void function that contributes none.
-template <ExprLowerer Lowerer>
 auto LowerSubroutineCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     mir::TypeId result_type) -> std::optional<diag::Result<mir::Expr>>;
 
 // The call above written as a statement, where it takes steps of its own and
@@ -183,9 +181,8 @@ struct ResolvedCallee {
 // What a body accesses is fixed by its text and what it runs on, so nothing a
 // call hands it is evaluated. A DPI-C import's foreign body reads nothing a
 // list can hold, so only its defaults are entered.
-template <ExprLowerer Lowerer>
 auto ResolveBodiesEntered(
-    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call)
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId call)
     -> diag::Result<std::vector<ResolvedCallee>>;
 
 // Emits into `frame` the argument an `input` or a `ref` formal declared at
@@ -197,9 +194,8 @@ auto ResolveBodiesEntered(
 // as C++ initializes a parameter in the calling function ([expr.call]). A
 // formal generic over a type takes the actual seen as any. A return binds its
 // value to the result the same way.
-template <ExprLowerer Lowerer>
 auto EmitBoundActual(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::Expr& actual,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::Expr& actual,
     Passing passing, hir::TypeId formal) -> diag::Result<mir::ExprId>;
 
 // Emits into `frame` the arguments a construction of `cls` is entered with
@@ -208,9 +204,8 @@ auto EmitBoundActual(
 // same for `new` and for a constructor's call of its base's. Those the source
 // wrote come first, then each it left to a default, evaluated in order on the
 // object `object` answers a pointer to, which is asked only where there is one.
-template <ExprLowerer Lowerer>
 auto EmitConstructionActuals(
-    Lowerer& lowerer, const WalkFrame& frame, hir::ClassId cls,
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ClassId cls,
     std::span<const hir::ExprId> actuals,
     const std::function<mir::ExprId()>& object)
     -> diag::Result<std::vector<mir::ExprId>>;

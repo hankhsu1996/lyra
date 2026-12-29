@@ -11,8 +11,7 @@
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"  // IWYU pragma: keep
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
@@ -24,9 +23,8 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-template <ExprLowerer Lowerer>
 auto LowerRealConversionCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     const hir::BuiltinMethodRef& b, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
   const auto& unit_lowerer = lowerer.Owner();
@@ -67,12 +65,5 @@ auto LowerRealConversionCall(
       unit_lowerer.Unit(), block.Body(), support::BuiltinFn::kIntegralFromInt,
       std::nullopt, {read_out}, result_type);
 }
-
-template auto LowerRealConversionCall(
-    ProcessLowerer&, WalkFrame, const hir::CallExpr&,
-    const hir::BuiltinMethodRef&, mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerRealConversionCall(
-    const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&,
-    const hir::BuiltinMethodRef&, mir::TypeId) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

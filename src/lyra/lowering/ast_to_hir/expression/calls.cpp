@@ -1,7 +1,6 @@
 #include "lyra/lowering/ast_to_hir/expression/calls.hpp"
 
 #include <algorithm>
-#include <concepts>
 #include <cstddef>
 #include <expected>
 #include <optional>
@@ -74,10 +73,8 @@
 #include "lyra/lowering/ast_to_hir/expression/timescale.hpp"
 #include "lyra/lowering/ast_to_hir/expression/virtual_interface.hpp"
 #include "lyra/lowering/ast_to_hir/inferred_clocking.hpp"
-#include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/statement/timing.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
-#include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
@@ -175,9 +172,8 @@ auto RunningClass(const WalkFrame& frame) -> const slang::ast::ClassType& {
 
 // The object a call is made on: the one `handle` names, and `this` where the
 // call named none (LRM 8.6, 8.11).
-template <ExprLowerer Lowerer>
 auto ObjectOfCall(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::Expression* handle, source::Span span)
     -> diag::Result<hir::ExprId> {
   if (handle != nullptr) {
@@ -193,9 +189,8 @@ auto ObjectOfCall(
 
 // The object an instance-method call runs on. A covergroup a class embeds calls
 // the embedding object's methods as if it were that object (LRM 19.4).
-template <ExprLowerer Lowerer>
 auto ObjectOfMethodCall(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call) -> diag::Result<hir::ExprId> {
   const auto span = frontend::SpanOf(call.sourceRange);
   const auto* this_class = call.thisClass();
@@ -211,9 +206,8 @@ auto ObjectOfMethodCall(
 // A call of a static method (LRM 8.10) as the source wrote it: where it is
 // written through an object, that object is still an operand, evaluated before
 // the call and its value discarded (LRM 11.3.5).
-template <ExprLowerer Lowerer>
 auto BuildStaticMemberCall(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call, hir::Expr called)
     -> diag::Result<hir::Expr> {
   const slang::ast::Expression* base = call.thisClass();
@@ -232,9 +226,8 @@ auto BuildStaticMemberCall(
 // member, and the call runs it (LRM 8.15, 8.23); one qualified by the object's
 // own class names the member an unqualified name would, and dispatches as that
 // one does (LRM 8.20), as Java's `super` and `this` forms of a call do.
-template <ExprLowerer Lowerer>
 auto InvocationModeOf(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call, hir::ExprId receiver,
     source::Span span) -> diag::Result<hir::InvocationMode> {
   if (call.classQualifier == nullptr) return hir::InvocationMode::kVirtual;
@@ -285,9 +278,8 @@ auto WrittenArgument(
 // at the call, or else the clock in force where it is called (LRM 16.9.3). A
 // context settling none is refused, which is the error the standard requires;
 // sampling against a guess would answer wrongly rather than not at all.
-template <typename Lowerer>
 auto CountedClockingEvent(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call, std::size_t clock_arg,
     std::string_view name, source::Span span) -> diag::Result<ClockingEvent> {
   if (const slang::ast::Expression* written = WrittenArgument(call, clock_arg);
@@ -308,10 +300,10 @@ auto CountedClockingEvent(
 
 // How far back `$past` reaches: the expression the source wrote, or the 1 the
 // standard defaults it to (LRM 16.9.3).
-template <typename Lowerer>
 auto LowerTicksBack(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression* ticks_back,
-    source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::Expression* ticks_back, source::Span span)
+    -> diag::Result<hir::Expr> {
   if (ticks_back == nullptr) {
     return hir::MakeIntLiteral(
         1, lowerer.Owner().Unit().builtins.int_type, frame.InternSpan(span));
@@ -322,9 +314,8 @@ auto LowerTicksBack(
 // The event a sampled value function counts the ticks of, written at
 // `clock_arg` or settled where the call is, gated by `gate` where `$past` was
 // given one: which ticks count is part of which event it is.
-template <typename Lowerer>
 auto LowerSampledClock(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call, std::size_t clock_arg,
     const slang::ast::Expression* gate, std::string_view name,
     source::Span span) -> diag::Result<hir::ClockingEvent> {
@@ -354,9 +345,8 @@ auto LowerSampledClock(
 // how far back, the gate and the event; a value change function its operand
 // and the event (LRM 16.9.3). So this resolves before the generic argument
 // loop, for the same reason the LRM 20.6 / 20.7 queries do.
-template <ExprLowerer Lowerer>
 auto LowerSampledHistoryExpr(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call, source::Span span)
     -> diag::Result<std::optional<hir::Expr>> {
   if (!call.isSystemCall()) {
@@ -457,9 +447,8 @@ struct ObjectOfScope {
 // instantiates (LRM 25.9). The front end carries the virtual interface where a
 // method call carries its handle and resolves the name in the interface
 // declaring the subroutine.
-template <ExprLowerer Lowerer>
 auto ObjectHeld(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::Expression& held,
     const slang::ast::VirtualInterfaceType& handle_type,
     const slang::ast::SubroutineSymbol& sym, source::Span span)
@@ -723,9 +712,9 @@ auto IsTriggeredStateOfEvent(const slang::ast::CallExpression& call) -> bool {
 // language defines on a value of a built-in type, which the front end spells
 // as a system call on that value. `receiver_type` is the type of the first
 // operand where it has one, which is what picks a built-in type's method.
-template <ExprLowerer Lowerer>
 auto LowerSystemCall(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call,
     std::vector<std::optional<hir::ExprId>> arg_ids,
     std::optional<hir::TypeId> receiver_type, source::Span span)
     -> diag::Result<hir::Expr> {
@@ -1067,9 +1056,9 @@ auto LowerSystemCall(
 
 // A call of a method every class has (LRM 18.6.2, 18.8, 18.9, 18.13.3 --
 // 18.13.5), on the object the call reaches or the running method's own.
-template <ExprLowerer Lowerer>
 auto LowerBuiltinClassMethodCall(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call,
     const slang::ast::SubroutineSymbol& sym,
     const slang::ast::ClassType& declaring,
     std::vector<std::optional<hir::ExprId>> arg_ids, source::Span span)
@@ -1150,10 +1139,10 @@ auto LowerBuiltinClassMethodCall(
 // A call to a subroutine the source declared: a method of a class or one the
 // runtime carries out, one of an interface instance, a DPI-C
 // import, one another unit's namespace declares, or one of this unit's scopes.
-template <ExprLowerer Lowerer>
 auto LowerSubroutineCall(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    WrittenActuals actuals, source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call, WrittenActuals actuals,
+    source::Span span) -> diag::Result<hir::Expr> {
   auto& unit_lowerer = lowerer.Owner();
   const auto* sym =
       std::get<const slang::ast::SubroutineSymbol*>(call.subroutine);
@@ -1449,10 +1438,10 @@ auto ConstraintBlockOf(const slang::ast::Expression& named)
 // whose arguments name variables and blocks rather than values, so they are
 // recognized before the arguments are lowered as values are. Nothing where the
 // call is none of them.
-template <ExprLowerer Lowerer>
 auto LowerRandomizationCall(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    source::Span span) -> diag::Result<std::optional<hir::Expr>> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call, source::Span span)
+    -> diag::Result<std::optional<hir::Expr>> {
   if (!call.isSystemCall()) {
     return std::nullopt;
   }
@@ -1479,59 +1468,51 @@ auto LowerRandomizationCall(
   };
 
   if (known == slang::parsing::KnownSystemName::Randomize) {
-    if constexpr (!std::same_as<Lowerer, ProcessLowerer>) {
-      return diag::Fail(
-          frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-          "randomization outside a procedure is not yet supported");
-    } else {
-      const bool on_class = IsClassRandomize(call);
-      const auto* details =
-          std::get_if<slang::ast::CallExpression::RandomizeCallInfo>(
-              &info.extraInfo);
-      std::span<const slang::ast::Expression* const> args = call.arguments();
-      const slang::ast::Expression* handle =
-          on_class ? HandleOfClassRandomize(args, details) : nullptr;
-      if (handle != nullptr) args = args.subspan(1);
-      // The names a call lists, and those its inline constraints read, reach
-      // the object it randomizes through the variable the front end gives that
-      // object (LRM 18.7, 18.11).
-      const WalkFrame within = frame.WithRandomizedObject(
-          details != nullptr ? details->thisVar : nullptr);
-      std::vector<hir::ExprId> listed;
-      for (const slang::ast::Expression* arg : args) {
-        // `randomize(null)` lists no variable (LRM 18.11.1).
-        if (arg->type->isNull()) {
-          continue;
-        }
-        auto variable = place(*arg, within);
-        if (!variable) return std::unexpected(std::move(variable.error()));
-        listed.push_back(*variable);
+    const bool on_class = IsClassRandomize(call);
+    const auto* details =
+        std::get_if<slang::ast::CallExpression::RandomizeCallInfo>(
+            &info.extraInfo);
+    std::span<const slang::ast::Expression* const> args = call.arguments();
+    const slang::ast::Expression* handle =
+        on_class ? HandleOfClassRandomize(args, details) : nullptr;
+    if (handle != nullptr) args = args.subspan(1);
+    // The names a call lists, and those its inline constraints read, reach the
+    // object it randomizes through the variable the front end gives that
+    // object (LRM 18.7, 18.11).
+    const WalkFrame within = frame.WithRandomizedObject(
+        details != nullptr ? details->thisVar : nullptr);
+    std::vector<hir::ExprId> listed;
+    for (const slang::ast::Expression* arg : args) {
+      // `randomize(null)` lists no variable (LRM 18.11.1).
+      if (arg->type->isNull()) {
+        continue;
       }
-      hir::RandomizeTarget target;
-      if (on_class) {
-        auto object = ObjectOfCall(lowerer, frame, handle, span);
-        if (!object) return std::unexpected(std::move(object.error()));
-        hir::RandomVariables variables = hir::DeclaredRandomVariables{};
-        if (!args.empty()) {
-          variables =
-              hir::ListedRandomVariables{.variables = std::move(listed)};
-        }
-        target = hir::RandomizedClassObject{
-            .object = *object, .variables = std::move(variables)};
-      } else {
-        target = hir::RandomizedScopeVariables{.variables = std::move(listed)};
-      }
-      std::optional<hir::ConstraintId> constraints;
-      if (details != nullptr && details->inlineConstraints != nullptr) {
-        auto lowered =
-            lowerer.LowerConstraint(*details->inlineConstraints, within);
-        if (!lowered) return std::unexpected(std::move(lowered.error()));
-        constraints = within.current_procedural_body->constraints.Add(
-            *std::move(lowered));
-      }
-      return make(
-          hir::RandomizeExpr{.target = std::move(target), .with = constraints});
+      auto variable = place(*arg, within);
+      if (!variable) return std::unexpected(std::move(variable.error()));
+      listed.push_back(*variable);
     }
+    hir::RandomizeTarget target;
+    if (on_class) {
+      auto object = ObjectOfCall(lowerer, frame, handle, span);
+      if (!object) return std::unexpected(std::move(object.error()));
+      hir::RandomVariables variables = hir::DeclaredRandomVariables{};
+      if (!args.empty()) {
+        variables = hir::ListedRandomVariables{.variables = std::move(listed)};
+      }
+      target = hir::RandomizedClassObject{
+          .object = *object, .variables = std::move(variables)};
+    } else {
+      target = hir::RandomizedScopeVariables{.variables = std::move(listed)};
+    }
+    std::optional<hir::ConstraintId> constraints;
+    if (details != nullptr && details->inlineConstraints != nullptr) {
+      auto lowered =
+          lowerer.LowerConstraint(*details->inlineConstraints, within);
+      if (!lowered) return std::unexpected(std::move(lowered.error()));
+      constraints = within.Code().constraints.Add(*std::move(lowered));
+    }
+    return make(
+        hir::RandomizeExpr{.target = std::move(target), .with = constraints});
   }
 
   if (known == slang::parsing::KnownSystemName::RandMode) {
@@ -1597,10 +1578,10 @@ auto LowerRandomizationCall(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto LowerCallExpr(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call, source::Span span)
+    -> diag::Result<hir::Expr> {
   // The LRM 20.6 / 20.7 queries are resolved before the argument loop: their
   // operand is never evaluated and may be a data type, which has no value form
   // to lower.
@@ -1702,14 +1683,5 @@ auto LowerCallExpr(
   }
   return LowerSubroutineCall(lowerer, frame, call, std::move(actuals), span);
 }
-
-template auto LowerCallExpr(
-    ProcessLowerer& lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, source::Span span)
-    -> diag::Result<hir::Expr>;
-template auto LowerCallExpr(
-    StructuralScopeLowerer& lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, source::Span span)
-    -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

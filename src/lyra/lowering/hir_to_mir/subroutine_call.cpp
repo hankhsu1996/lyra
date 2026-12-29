@@ -335,9 +335,8 @@ auto PlanTypeAssociatedMethodCall(
 }
 
 // How a call names a subroutine of its own scope, on that scope's object.
-template <ExprLowerer Lowerer>
 auto FormOfOwnSubroutine(
-    const Lowerer& lowerer, const hir::StructuralSubroutineRef& ref)
+    const ExprLowerer& lowerer, const hir::StructuralSubroutineRef& ref)
     -> CalleeForm {
   return NamedCallee{
       .callee = lowerer.EnclosingScopeLowerer().TranslateStructuralSubroutine(
@@ -385,10 +384,9 @@ auto FormOfPublishedSubroutine(
 // interface the callee's definition does not have. The visit is exhaustive, so
 // a callee kind added later is classified here rather than falling silently to
 // one side.
-template <ExprLowerer Lowerer>
 auto PlanSubroutineCall(
-    Lowerer& lowerer, const hir::CallExpr& call, mir::TypeId call_result_type)
-    -> std::optional<SubroutineCallee> {
+    ExprLowerer& lowerer, const hir::CallExpr& call,
+    mir::TypeId call_result_type) -> std::optional<SubroutineCallee> {
   auto& unit_lowerer = lowerer.Owner();
   // The payload's result component is the call's own result type, unless the
   // callee is a task or void function, which yields none.
@@ -526,9 +524,8 @@ struct EmittedCall {
 // is the running body's own self binding, which is already such a pointer;
 // any other handle is evaluated and the managed wrapper opened to reach the
 // object.
-template <ExprLowerer Lowerer>
 auto BuildReceiverPointer(
-    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId receiver)
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId receiver)
     -> diag::Result<mir::ExprId> {
   mir::Builder block = frame.Builder();
   const hir::Expr& expr = lowerer.HirExprs().Get(receiver);
@@ -543,9 +540,8 @@ auto BuildReceiverPointer(
 
 // Evaluates the ambient handle a callee's first parameter binds, in the block
 // the call is being emitted into.
-template <ExprLowerer Lowerer>
 auto BuildAmbientHandle(
-    Lowerer& lowerer, const WalkFrame& frame, const AmbientHandle& handle)
+    ExprLowerer& lowerer, const WalkFrame& frame, const AmbientHandle& handle)
     -> diag::Result<mir::ExprId> {
   return std::visit(
       Overloaded{
@@ -629,9 +625,8 @@ auto TakesSteps(
 
 // The value the handle of `form` names, evaluated in the block `frame` is
 // writing, or nothing for a callee taking none.
-template <ExprLowerer Lowerer>
 auto EvaluateHandle(
-    Lowerer& lowerer, const WalkFrame& frame, const CalleeForm& form)
+    ExprLowerer& lowerer, const WalkFrame& frame, const CalleeForm& form)
     -> diag::Result<std::optional<mir::ExprId>> {
   const std::optional<AmbientHandle> handle = AmbientHandleOf(form);
   if (!handle.has_value()) return std::nullopt;
@@ -680,9 +675,8 @@ auto ResolveCalleeOn(
 // and opens it once on it: a default may let go of every other handle to the
 // object, or point the one the source named at another, and the call is still
 // made on the object it began with (LRM 8.4, 13.5.3).
-template <ExprLowerer Lowerer>
 auto EvaluateSharedHandle(
-    Lowerer& lowerer, const WalkFrame& frame, const CalleeForm& form,
+    ExprLowerer& lowerer, const WalkFrame& frame, const CalleeForm& form,
     std::optional<hir::ExprId> held)
     -> diag::Result<std::optional<mir::ExprId>> {
   if (held.has_value()) {
@@ -910,10 +904,9 @@ namespace {
 
 // The function the scope declaring the import `ref` names evaluates the default
 // of its formal at `position` with (LRM 13.5.3, 35.5.4).
-template <ExprLowerer Lowerer>
 auto ImportDefaultEvaluation(
-    Lowerer& lowerer, const hir::ForeignImportRef& ref, std::size_t position)
-    -> DefaultEvaluation {
+    ExprLowerer& lowerer, const hir::ForeignImportRef& ref,
+    std::size_t position) -> DefaultEvaluation {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   if (!ref.declaring_scope.has_value()) {
     throw InternalError(
@@ -978,11 +971,10 @@ auto ImportDefaultEvaluation(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto EvaluateImportDefault(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::ForeignImportRef& ref,
-    std::size_t position, const HeldActuals& held)
-    -> diag::Result<EvaluatedDefault> {
+    ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::ForeignImportRef& ref, std::size_t position,
+    const HeldActuals& held) -> diag::Result<EvaluatedDefault> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const hir::ForeignImportDecl& import =
       unit_lowerer.Hir().foreign_imports.Get(ref.id);
@@ -1005,17 +997,8 @@ auto EvaluateImportDefault(
       .type = evaluation.type};
 }
 
-template auto EvaluateImportDefault(
-    ProcessLowerer&, const WalkFrame&, const hir::ForeignImportRef&,
-    std::size_t, const HeldActuals&) -> diag::Result<EvaluatedDefault>;
-template auto EvaluateImportDefault(
-    const StructuralScopeLowerer&, const WalkFrame&,
-    const hir::ForeignImportRef&, std::size_t, const HeldActuals&)
-    -> diag::Result<EvaluatedDefault>;
-
-template <ExprLowerer Lowerer>
 auto EmitBoundActual(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::Expr& actual,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::Expr& actual,
     Passing passing, hir::TypeId formal) -> diag::Result<mir::ExprId> {
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
@@ -1052,13 +1035,6 @@ auto EmitBoundActual(
   throw InternalError("EmitBoundActual: unknown passing");
 }
 
-template auto EmitBoundActual(
-    ProcessLowerer&, const WalkFrame&, const hir::Expr&, Passing, hir::TypeId)
-    -> diag::Result<mir::ExprId>;
-template auto EmitBoundActual(
-    const StructuralScopeLowerer&, const WalkFrame&, const hir::Expr&, Passing,
-    hir::TypeId) -> diag::Result<mir::ExprId>;
-
 namespace {
 
 // What a call binds its formals to: the arguments handed the callee, in order,
@@ -1070,9 +1046,8 @@ struct BoundFormals {
 
 // Binds each formal to what the call wrote or to what `answered` evaluates of
 // its default, in the order a call evaluates them.
-template <ExprLowerer Lowerer>
 auto BindFormals(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     std::span<const CompletionLayout::Formal> formals,
     std::span<const hir::ExprId> operands,
     const std::function<diag::Result<EvaluatedDefault>(
@@ -1198,9 +1173,8 @@ auto BindFormals(
 // `input` value, an `inout`'s incoming value, an `output`'s nothing, a `ref`
 // cell alias. The call is typed with the protocol its callee states, so whether
 // the caller awaits it is readable from the call alone.
-template <ExprLowerer Lowerer>
 auto EmitSubroutineCall(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
     const SubroutineCallee& plan) -> diag::Result<EmittedCall> {
   if (call.arguments.size() != plan.completion.formals.size()) {
     throw InternalError("EmitSubroutineCall: argument / formal count mismatch");
@@ -1275,9 +1249,8 @@ struct BoundCompletion {
 // Emits the call, binds its completion, and writes each output component back
 // to its actual, into whichever body `frame` is currently writing, which is
 // the scope of the call's own: what the call holds ends with it.
-template <ExprLowerer Lowerer>
 auto EmitCallSteps(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
     const SubroutineCallee& plan) -> diag::Result<BoundCompletion> {
   auto emitted = EmitSubroutineCall(lowerer, frame, call, plan);
   if (!emitted) return std::unexpected(std::move(emitted.error()));
@@ -1291,9 +1264,8 @@ auto EmitCallSteps(
       .completion = *completion, .payload_type = payload_type};
 }
 
-template <ExprLowerer Lowerer>
 auto LowerCallInItsOwnScope(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
     const SubroutineCallee& plan) -> diag::Result<mir::Expr> {
   // A call that settles no value, a task's or a void function's, is a statement
   // (LRM 13.5), whose own steps await it and write back, so none reaches an
@@ -1405,9 +1377,8 @@ auto LowerSubroutineCallStmtForm(
   return diag::Result<mir::Stmt>{steps.BuildStatement()};
 }
 
-template <ExprLowerer Lowerer>
 auto LowerSubroutineCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     mir::TypeId result_type) -> std::optional<diag::Result<mir::Expr>> {
   const std::optional<SubroutineCallee> planned =
       PlanSubroutineCall(lowerer, call, result_type);
@@ -1440,9 +1411,8 @@ namespace {
 // The bodies a call of a function enters: the function, and the function
 // evaluating each default the call leaves to it, which is made on the handle
 // the function is (LRM 13.5.3).
-template <ExprLowerer Lowerer>
 auto FunctionBodiesEntered(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::Expr& hir_call,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::Expr& hir_call,
     const hir::CallExpr& call) -> diag::Result<std::vector<ResolvedCallee>> {
   const std::optional<SubroutineCallee> planned = PlanSubroutineCall(
       lowerer, call, lowerer.Owner().TranslateType(hir_call.type));
@@ -1476,9 +1446,8 @@ auto FunctionBodiesEntered(
 // The bodies a call of a DPI-C import enters: none of its foreign body, which
 // reads nothing a list can hold, and the function the declaring scope evaluates
 // each default the call leaves with (LRM 35.5.4, 13.5.3).
-template <ExprLowerer Lowerer>
 auto ImportBodiesEntered(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
     const hir::ForeignImportRef& ref)
     -> diag::Result<std::vector<ResolvedCallee>> {
   mir::Builder block = frame.Builder();
@@ -1501,9 +1470,8 @@ auto ImportBodiesEntered(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto ResolveBodiesEntered(
-    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call_id)
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId call_id)
     -> diag::Result<std::vector<ResolvedCallee>> {
   // What the base a static method is called through reads is the list's own,
   // from the text; the call is what the list follows.
@@ -1542,9 +1510,8 @@ auto ResolveBodiesEntered(
       call->callee);
 }
 
-template <ExprLowerer Lowerer>
 auto EmitConstructionActuals(
-    Lowerer& lowerer, const WalkFrame& frame, hir::ClassId cls,
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ClassId cls,
     std::span<const hir::ExprId> actuals,
     const std::function<mir::ExprId()>& object)
     -> diag::Result<std::vector<mir::ExprId>> {
@@ -1600,28 +1567,5 @@ auto EmitConstructionActuals(
   if (!bound) return std::unexpected(std::move(bound.error()));
   return std::move(bound->arguments);
 }
-
-template auto EmitConstructionActuals(
-    ProcessLowerer&, const WalkFrame&, hir::ClassId,
-    std::span<const hir::ExprId>, const std::function<mir::ExprId()>&)
-    -> diag::Result<std::vector<mir::ExprId>>;
-template auto EmitConstructionActuals(
-    const StructuralScopeLowerer&, const WalkFrame&, hir::ClassId,
-    std::span<const hir::ExprId>, const std::function<mir::ExprId()>&)
-    -> diag::Result<std::vector<mir::ExprId>>;
-
-template auto ResolveBodiesEntered(
-    ProcessLowerer&, const WalkFrame&, hir::ExprId)
-    -> diag::Result<std::vector<ResolvedCallee>>;
-template auto ResolveBodiesEntered(
-    const StructuralScopeLowerer&, const WalkFrame&, hir::ExprId)
-    -> diag::Result<std::vector<ResolvedCallee>>;
-
-template auto LowerSubroutineCall(
-    ProcessLowerer&, WalkFrame, const hir::CallExpr&, mir::TypeId)
-    -> std::optional<diag::Result<mir::Expr>>;
-template auto LowerSubroutineCall(
-    const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&, mir::TypeId)
-    -> std::optional<diag::Result<mir::Expr>>;
 
 }  // namespace lyra::lowering::hir_to_mir

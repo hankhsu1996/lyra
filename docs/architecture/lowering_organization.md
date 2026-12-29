@@ -159,16 +159,12 @@ Position").
    methods (see invariant 5).
 
    _Current implementation:_ AST-to-HIR splits the walk position's write target by what the write
-   needs, not into one uniform handle. Lowering an expression is a single arena append and is
-   identical in either pass class, so the frame carries one shared expression sink (the current expr
-   arena, reached through `Exprs()` and set on scope/body entry) that every expression handler
-   appends into regardless of context -- this is precisely what lets the expression handlers be one
-   template per kind rather than a procedural/structural pair (invariant 13). Statements, locals,
-   and members stay behind the owning write target (the procedural body or the structural scope)
-   because their writes are compound, not bare arena appends: declaring a local also registers a
-   symbol binding on the pass class, and a member append feeds scope-specific arenas. The asymmetry
-   is intended -- the expression sink is shared because the write is context-free; the statement and
-   member targets stay context-bound because the writes are not.
+   needs, not into one uniform handle. An expression and what its text holds -- its operands, its
+   patterns, a variable it declares, a constraint a call is given -- go into one set of arenas,
+   which a procedural body, a structural scope and a namespace each hold one of, and the frame
+   carries whichever the walk has entered (invariant 13). Statements and members stay behind the
+   owning write target, the procedural body or the structural scope, because only one of the two has
+   them.
 
 7. Adding a new fact is a class-member addition and a constructor-parameter addition. It does not
    change dispatcher or per-kind-handler signatures. Adding a new traversal-time concept is a
@@ -200,11 +196,10 @@ Position").
     the pass class header so the header does not grow per kind. Per-kind handlers form a layer the
     pass class delegates to; they are not part of the class's public surface.
 
-    _Current implementation:_ the expression dispatcher is a method on each pass class whose body
-    calls one template shared by both pass classes, a visit over node kind routing to per-kind
-    handler free functions in subsystem files; the template lives in the boundary's expression
-    dispatch file (`expression/lower.cpp` at AST-to-HIR, `expression/dispatch.cpp` at HIR-to-MIR).
-    Per-kind handlers have signature
+    _Current implementation:_ the expression dispatcher is one method of the class that lowers
+    expressions, a visit over node kind routing to per-kind handler free functions in subsystem
+    files, and is defined in the boundary's expression dispatch file (`expression/lower.cpp` at
+    AST-to-HIR, `expression/dispatch.cpp` at HIR-to-MIR). Per-kind handlers have signature
     `(PassClass&, WalkFrame, const NodeKind&, source::Span) -> diag::Result<T>`. Adding a kind
     touches the visit (in the dispatch file), the subsystem header (declaration), and the subsystem
     `.cpp` (definition) -- the class header is not touched.
@@ -227,37 +222,26 @@ Position").
     `lowerer.Owner().InternType(...)`. `proc.Owner()` returns the `UnitLowerer&` the
     `ProcessLowerer` captured at construction.
 
-13. A per-kind handler whose logic is shared across pass classes is one function template
-    parameterized over the pass class, never a per-pass-class twin. A node's meaning that does not
-    depend on which pass class encloses it -- an expression operating on already-lowered operands --
-    is context-free, and its handler reaches the pass class through a uniform duck-typed surface
-    (the recursion entry point, the sub-node accessor) rather than a shared base class. A handler
-    stays per-pass-class only where the two genuinely differ: name resolution, where a bare name
-    maps to different storage depending on the enclosing scope, and kinds that exist in only one
-    context. The program's pass classes stay two, and the node types stay typed: a procedural body
-    lowers to a callable and a structural scope to a class, a distinction MIR carries, so merging
-    them would push a which-kind branch into every consumer the type system now carries. What a
-    handler builds is the pass class's evaluation domain's to decide: a program's carries each
-    operation out as MIR, and a constraint's, whose expression means what it means anywhere else
-    (LRM 18.3), as a term of the problem the call solves, so the handler states an operation once
-    for both.
+13. An expression means the same wherever it is written, in a body's code or in what a scope is
+    declared with outside every body (LRM 11), so one class lowers expressions and each kind has one
+    handler taking it. What differs between the two places is what a name written there resolves to,
+    and that is state the class holds -- the variables the code itself declares, and the
+    declarations around it -- so a handler never asks which of the two it stands in. What only a
+    process can do is a statement, or takes the walk of a body in its signature. The walks around
+    expressions stay two, since a body lowers to a callable and a scope to a class. Which operation
+    a handler builds is the evaluation domain's to decide: a program's carries it out as MIR, and a
+    constraint's, whose expression means what it means anywhere else (LRM 18.3), as a term of the
+    problem the call solves, so the handler states an operation once for both. _Requirement: a form
+    supported in one place and missing in the other cannot be written, whatever the forms around
+    it._
 
-    _Current implementation:_ the context-free expression handlers (operators, selects, aggregate
-    value-builds) are single function templates over the pass class on both lowering boundaries. At
-    HIR-to-MIR the template recurses through `LowerExpr` / `LowerAccessPath` and reaches
-    sub-expressions through a uniform `HirExprs()` accessor; at AST-to-HIR it recurses through
-    `LowerExpr` and interns through the walk position's single expression arena, so the pass class's
-    own surface is just `LowerExpr` and the accessor reaching the enclosing unit. At HIR-to-MIR a
-    handler that builds a value from values is constrained on a `ValueLowerer` concept, whose pass
-    class names its `Domain` and hands out a domain where an operation is written, and one that also
-    names storage on `ExprLowerer`, with explicit instantiations for each pass class it serves in
-    the subsystem `.cpp`. Name resolution (`references.cpp` on each boundary) stays a per-pass-class
-    pair, because a name is the one thing that means something different in the two contexts. An
-    expression that writes is not: what a write puts where is decided by the write, so an assignment
-    and an increment are shared like everything else, and a loop generate's step is the structural
-    one (LRM 27.4). The kinds still handled in one context alone are a queue's `$` bound and, at
-    HIR-to-MIR, a call of `rand_mode()` or `constraint_mode()`, and that is this walk's reach rather
-    than anything the language confines to a procedure.
+    _Current implementation:_ each boundary has an `ExprLowerer`. At AST-to-HIR the walk of a body
+    and the walk of a scope each are one. At HIR-to-MIR the walk of a body is one, and the walk of a
+    scope hands one out for each piece of code it writes, because what a scope is declared with runs
+    in several callables that share no local. What an expression is made of is one set of arenas,
+    which a body, a scope and a namespace each hold one of. A HIR-to-MIR handler of a form a
+    constraint can hold as well is one template constrained on a `ValueLowerer` concept, whose
+    lowerer names its `Domain` and hands out a domain where an operation is written.
 
 14. Whoever walks says what it is working on, and nothing at a failing site does. The unit step
     names the unit; every walk over a body -- a lowering, a verification, a rewrite and the search a
@@ -587,7 +571,9 @@ guarantee.
   both name: a stateless boundary one pass declares and another consumes is a different thing. Even
   then, prefer a fact that models the relationship as it is -- a body that has no enclosing
   structural scope holds a null scope, it does not implement a scope interface that throws -- over
-  an interface that makes a pass answer for a capability it does not have.
+  an interface that makes a pass answer for a capability it does not have. A walk that is an
+  expression lowering and more -- a body's, whose code is expressions and the statements around them
+  -- is not this shape: it uses everything the class it extends holds (invariant 13).
 - **A dispatcher method or per-kind handler that mutates the class's fact members** fails invariant
   2: facts are mutated only by the constructor.
 - **A bundle of multiple kinds (facts + registry + builder) into one type** fails invariant 5's
@@ -610,9 +596,9 @@ guarantee.
 - **Per-kind handlers requiring narrowed access** -- separate facts / registry / builder references
   in the signature -- fail invariant 4: the pass class instance is the single access channel, and
   narrowing reproduces the signature explosion this contract exists to escape.
-- **A per-kind handler twin** -- two near-identical handlers for one node kind, one per pass class,
-  differing only in the pass type and how a sub-node is reached -- fails invariant 13: the twin lets
-  the two drift, which one function template over the pass class makes impossible.
+- **A per-kind handler twin** -- two handlers for one expression kind, one for a body's code and one
+  for a scope's own -- fails invariant 13: the two drift, and a form added to one is missing in the
+  other. So does a handler that branches on, or refuses by, which of the two it stands in.
 - **A lowering that orders declarations so that a base settles first, in place of taking identities
   first**, fails the staging's order independence: an order is a property of the whole dependency
   graph, stated in one place every new cross-declaration reference has to revisit.
@@ -638,13 +624,13 @@ When a layer's expression / statement dispatch grows past a single readable file
 into the pass class itself and one subsystem file per expression / statement family. The shape is
 fixed:
 
-- The pass class header (`process_lowerer.hpp`, `structural_scope_lowerer.hpp`, `unit_lowerer.hpp`)
-  declares the dispatcher methods (`LowerExpr`, `LowerStmt`, etc.), the registry operations, and the
-  fact accessors. Per-kind handler declarations are not on the class.
+- The pass class header (`process_lowerer.hpp`, `structural_scope_lowerer.hpp`, `unit_lowerer.hpp`,
+  and `expression/expr_lowerer.hpp` for the expressions the first two are written with) declares the
+  dispatcher methods (`LowerExpr`, `LowerStmt`, etc.), the registry operations, and the fact
+  accessors. Per-kind handler declarations are not on the class.
 - The dispatcher methods are defined in one file per node category -- the pass class implementation
-  (`process_lowerer.cpp`) or the expression directory's dispatch file. Each dispatcher method body
-  forwards to the one template the two pass classes share (invariant 10), whose dispatch over node
-  kind routes each kind to a per-kind handler in a subsystem file.
+  (`process_lowerer.cpp`) or the expression directory's dispatch file. Its dispatch over node kind
+  routes each kind to a per-kind handler in a subsystem file (invariant 10).
 - One subsystem header per family declares the per-kind handlers for that family as free functions
   (`operators.hpp` for unary / binary / conditional / conversion; `calls.hpp` for the call
   expression; `selects.hpp` for element-select / range-select / member-access; `aggregates.hpp` for

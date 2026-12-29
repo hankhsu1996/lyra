@@ -15,7 +15,7 @@ void WalkStmt(const OperandWalk& walk, hir::StmtId id) {
   const hir::Stmt& stmt = walk.body->stmts.Get(id);
   if (const auto* declared = std::get_if<hir::VarDeclStmt>(&stmt.data)) {
     const std::optional<hir::ExprId> init =
-        walk.body->procedural_vars.Get(declared->var).init;
+        walk.body->code.procedural_vars.Get(declared->var).init;
     if (init.has_value()) walk(*init);
   }
   hir::ForEachExpr(stmt.data, walk.Evaluated());

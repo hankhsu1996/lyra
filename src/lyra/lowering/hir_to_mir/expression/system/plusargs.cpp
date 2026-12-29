@@ -16,9 +16,8 @@
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/operand.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/condition.hpp"
@@ -38,10 +37,9 @@ namespace {
 // whether a plusarg matched.
 constexpr base::ComponentIndex kConvertedValue{1};
 
-template <ExprLowerer Lowerer>
 auto LowerTestPlusargs(
-    Lowerer& lowerer, WalkFrame frame, std::span<const hir::ExprId> operands)
-    -> diag::Result<mir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    std::span<const hir::ExprId> operands) -> diag::Result<mir::Expr> {
   auto& unit = lowerer.Owner().Unit();
   mir::Builder body = frame.Builder();
 
@@ -52,10 +50,9 @@ auto LowerTestPlusargs(
       {*user_or}, unit.builtins.int_type);
 }
 
-template <ExprLowerer Lowerer>
 auto LowerValuePlusargs(
-    Lowerer& lowerer, WalkFrame frame, std::span<const hir::ExprId> operands)
-    -> diag::Result<mir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    std::span<const hir::ExprId> operands) -> diag::Result<mir::Expr> {
   const auto& hir_exprs = lowerer.HirExprs();
   auto& unit_lowerer = lowerer.Owner();
   auto& unit = unit_lowerer.Unit();
@@ -115,9 +112,8 @@ auto LowerValuePlusargs(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto LowerPlusargsSystemSubroutineCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::PlusargsSystemSubroutineInfo& info)
     -> diag::Result<mir::Expr> {
   switch (info.kind) {
@@ -133,12 +129,5 @@ auto LowerPlusargsSystemSubroutineCall(
   throw InternalError(
       "LowerPlusargsSystemSubroutineCall: unknown PlusargsKind");
 }
-
-template auto LowerPlusargsSystemSubroutineCall(
-    ProcessLowerer&, WalkFrame, const hir::CallExpr&,
-    const support::PlusargsSystemSubroutineInfo&) -> diag::Result<mir::Expr>;
-template auto LowerPlusargsSystemSubroutineCall(
-    const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&,
-    const support::PlusargsSystemSubroutineInfo&) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

@@ -15,7 +15,6 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
@@ -30,7 +29,6 @@
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
@@ -173,10 +171,10 @@ auto DescribeMemory(
       });
 }
 
-template <ExprLowerer Lowerer>
 auto BuildMemoryAddresses(
-    Lowerer& lowerer, const WalkFrame& frame, const MemoryDescription& memory,
-    std::span<const hir::ExprId> named) -> diag::Result<mir::ExprId> {
+    ExprLowerer& lowerer, const WalkFrame& frame,
+    const MemoryDescription& memory, std::span<const hir::ExprId> named)
+    -> diag::Result<mir::ExprId> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const mir::TypeId address_type = mir::PositionType(unit.types);
@@ -201,16 +199,8 @@ auto BuildMemoryAddresses(
       unit, block, address_type, std::move(addresses));
 }
 
-template auto BuildMemoryAddresses(
-    ProcessLowerer&, const WalkFrame&, const MemoryDescription&,
-    std::span<const hir::ExprId>) -> diag::Result<mir::ExprId>;
-template auto BuildMemoryAddresses(
-    const StructuralScopeLowerer&, const WalkFrame&, const MemoryDescription&,
-    std::span<const hir::ExprId>) -> diag::Result<mir::ExprId>;
-
-template <ExprLowerer Lowerer>
 auto NameMemory(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::Expr& memory)
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::Expr& memory)
     -> diag::Result<NamedMemory> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const auto* sel = std::get_if<hir::RangeSelectExpr>(&memory.data);
@@ -223,12 +213,6 @@ auto NameMemory(
   if (!path) return std::unexpected(std::move(path.error()));
   return NamedMemory{.path = *std::move(path), .slice = std::nullopt};
 }
-
-template auto NameMemory(ProcessLowerer&, const WalkFrame&, const hir::Expr&)
-    -> diag::Result<NamedMemory>;
-template auto NameMemory(
-    const StructuralScopeLowerer&, const WalkFrame&, const hir::Expr&)
-    -> diag::Result<NamedMemory>;
 
 auto MemoryWriteTarget(
     const UnitLowerer& unit_lowerer, AccessPath path, const hir::Expr& memory)
@@ -246,7 +230,6 @@ auto LowerMemFileSystemSubroutineCallStmt(
     -> diag::Result<mir::Stmt> {
   auto& unit_lowerer = process.Owner();
   auto& unit = unit_lowerer.Unit();
-  const auto& hir_proc = process.HirBody();
   const bool is_store = info.direction == support::MemFileDirection::kStore;
   const bool is_binary = info.base == 2U;
   const std::string_view task = [&] -> std::string_view {
@@ -257,7 +240,7 @@ auto LowerMemFileSystemSubroutineCallStmt(
   // LRM 21.4 / 21.5: arg[0] is the file name, arg[1] the memory, arg[2] /
   // arg[3] the optional start / finish addresses.
   const std::vector<hir::ExprId> head = RequiredLeadingOperands(call, 2);
-  const auto& mem_hir = hir_proc.exprs.Get(head[1]);
+  const auto& mem_hir = process.HirExprs().Get(head[1]);
 
   BlockBuilder steps(frame);
   const WalkFrame& step_frame = steps.Frame();

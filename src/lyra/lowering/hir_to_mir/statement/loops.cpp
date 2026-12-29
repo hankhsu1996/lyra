@@ -60,7 +60,7 @@ auto LowerLoopCondition(
     -> diag::Result<mir::Expr> {
   BlockBuilder steps(frame);
   auto lowered =
-      process.LowerExpr(process.HirBody().exprs.Get(condition), steps.Frame());
+      process.LowerExpr(process.HirExprs().Get(condition), steps.Frame());
   if (!lowered) return std::unexpected(std::move(lowered.error()));
   mir::Builder body = steps.Body();
   return steps.Build(ReduceToCondition(
@@ -147,7 +147,8 @@ auto LowerForStmt(
   std::vector<mir::ForInit> mir_init;
   mir_init.reserve(f.init.size());
   for (const hir::ExprId init : f.init) {
-    auto expr_or = process.LowerIgnoredExpr(hir_proc.exprs.Get(init), frame);
+    auto expr_or =
+        process.LowerIgnoredExpr(hir_proc.code.exprs.Get(init), frame);
     if (!expr_or) return std::unexpected(std::move(expr_or.error()));
     mir_init.emplace_back(
         mir::ForInitExpr{.expr = block.Add(*std::move(expr_or))});
@@ -538,7 +539,7 @@ auto LowerRepeatStmt(
   const WalkFrame wrapper_frame = frame.WithBlock(&wrapper);
 
   auto count_or =
-      process.LowerExpr(process.HirBody().exprs.Get(r.count), wrapper_frame);
+      process.LowerExpr(process.HirExprs().Get(r.count), wrapper_frame);
   if (!count_or) {
     return std::unexpected(std::move(count_or.error()));
   }
