@@ -70,13 +70,14 @@ auto BuildRangeLoopStmt(
     mir::BlockId body_scope, std::optional<mir::LabelId> break_label)
     -> mir::Stmt;
 
-// How many times a repeat runs its body for the count the source writes (LRM
-// 12.7.2, and the repeat event control of LRM 9.4.5), as a machine integer:
-// none where the value holds an unknown or high-impedance bit or is negative,
-// and otherwise the number it is -- a real's the integer it rounds to (LRM
-// 6.12.1) -- or the most a machine integer holds where it is more. The count
-// is evaluated once, into a local of `frame`'s block.
-[[nodiscard]] auto BuildRepeatTripCount(
+// How many times the count the source writes says something happens -- a repeat
+// loop's body (LRM 12.7.2), the event of a repeat event control (LRM 9.4.5) or
+// of a cycle delay (LRM 14.11) -- as a machine integer: none where the value
+// holds an unknown or high-impedance bit or is negative, and otherwise the
+// number it is -- a real's the integer it rounds to (LRM 6.12.1) -- or the most
+// a machine integer holds where it is more. The count is evaluated once, into a
+// local of `frame`'s block.
+[[nodiscard]] auto BuildTripCount(
     const mir::CompilationUnit& unit, const WalkFrame& frame, mir::ExprId count)
     -> mir::ExprId;
 

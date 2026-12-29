@@ -11,7 +11,6 @@
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
-#include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/class_shape.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -28,6 +27,8 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/mir/type.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -143,7 +144,7 @@ auto BuildDueWaitStmt(
   if (!count) return std::unexpected(std::move(count.error()));
   const mir::ExprId trip_count = SnapshotValueIntoClosure(
       unit_lowerer, outer_frame, due,
-      BuildRepeatTripCount(
+      BuildTripCount(
           unit, outer_frame, outer_frame.Builder().Add(*std::move(count))));
   return BuildRepeatedEventWaitStmt(process, due_frame, trip_count, event);
 }
@@ -191,16 +192,23 @@ auto BuildDriveLandingStmt(
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder outer = outer_frame.Builder();
   mir::Builder body = carrier.Body();
-  mir::ExprId count = mir::BuildIntLiteral(unit, outer, 0);
+  const mir::TypeId count_type = unit.builtins.longint_type;
+  mir::ExprId count = mir::BuildIntegralLiteral(
+      unit, outer, count_type,
+      mir::BlankIntegralConstant(unit.types.Get(count_type).Integral()));
   if (drive.cycles.has_value()) {
     auto cycles = process.LowerExpr(
         process.HirBody().exprs.Get(*drive.cycles), outer_frame);
     if (!cycles) return std::unexpected(std::move(cycles.error()));
-    count = outer.Add(*std::move(cycles));
+    const mir::ExprId trip_count =
+        BuildTripCount(unit, outer_frame, outer.Add(*std::move(cycles)));
+    count = outer.Add(
+        mir::MakeBuiltinCall(
+            unit, outer.Body(), support::BuiltinFn::kIntegralFromInt,
+            std::nullopt, {trip_count}, count_type));
   }
-  const mir::ExprId cycles = SnapshotValueIntoClosure(
-      unit_lowerer, outer_frame, carrier,
-      ConvertToType(unit, outer, count, unit.builtins.int_type));
+  const mir::ExprId cycles =
+      SnapshotValueIntoClosure(unit_lowerer, outer_frame, carrier, count);
   const mir::ExprId landed = body.Add(
       mir::MakeCallExpr(
           BuildLandingCallee(process, outer_frame, carrier, drive.landing),

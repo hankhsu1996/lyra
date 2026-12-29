@@ -232,6 +232,7 @@ using UnitContent =
 struct BuiltinMirTypes {
   TypeId int_type;
   TypeId int_unsigned;
+  TypeId longint_type;
   TypeId integer;
   TypeId bit1;
   TypeId machine_bool;
@@ -425,6 +426,11 @@ struct CompilationUnit {
                 Type{IntegralType{
                     .bit_width = 32,
                     .signedness = Signedness::kUnsigned,
+                    .state_kind = IntegralStateKind::kTwoState}}),
+            .longint_type = types.Intern(
+                Type{IntegralType{
+                    .bit_width = 64,
+                    .signedness = Signedness::kSigned,
                     .state_kind = IntegralStateKind::kTwoState}}),
             .integer = types.Intern(
                 Type{IntegralType{
