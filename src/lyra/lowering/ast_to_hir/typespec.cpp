@@ -17,6 +17,7 @@
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/typespec.hpp"
+#include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
@@ -294,23 +295,21 @@ class TypespecBuilder {
     return fields;
   }
 
-  // The typespec of each member of `fields`, in order, none where one of them
-  // has none.
+  // Each member of `fields`, in order, none where one of them has no typespec.
   auto MembersOf(std::span<const slang::ast::FieldSymbol* const> fields)
-      -> diag::Result<std::optional<std::vector<hir::TypespecId>>> {
-    std::vector<hir::TypespecId> members;
+      -> diag::Result<std::optional<std::vector<hir::TypedName>>> {
+    std::vector<hir::TypedName> members;
     members.reserve(fields.size());
     for (const slang::ast::FieldSymbol* field : fields) {
       auto typespec = Of(field->getType());
       if (!typespec) return std::unexpected(std::move(typespec.error()));
       if (!typespec->has_value()) return std::nullopt;
-      members.push_back(**typespec);
+      members.push_back({.name = NameInAPath(*field), .typespec = **typespec});
     }
     return members;
   }
 
-  // An unpacked structure or union: its type, which states its members, and
-  // each member's typespec.
+  // An unpacked structure or union: its type and each of its members.
   auto OfUnpackedAggregate(
       const slang::ast::Type& type,
       std::span<const slang::ast::FieldSymbol* const> fields) -> MaybeTypespec {
@@ -352,6 +351,16 @@ auto TypespecOf(
     UnitLowerer& owner, const slang::ast::Type& declared, source::Span span)
     -> diag::Result<std::optional<hir::TypespecId>> {
   return TypespecBuilder(owner, span).Of(declared);
+}
+
+auto TypedNameOf(
+    UnitLowerer& owner, const slang::ast::ValueSymbol& value, source::Span span)
+    -> diag::Result<std::optional<hir::TypedName>> {
+  auto typespec = TypespecOf(owner, value.getType(), span);
+  if (!typespec) return std::unexpected(std::move(typespec.error()));
+  return typespec->transform([&](hir::TypespecId id) {
+    return hir::TypedName{.name = NameInAPath(value), .typespec = id};
+  });
 }
 
 }  // namespace lyra::lowering::ast_to_hir

@@ -910,10 +910,10 @@ auto Settled(VariableObject object) -> VariableObject {
 
 auto NamesOf(const VariableObject& object) -> std::optional<PartNames> {
   const abi::DataObjectRecord& record = RecordOf(object);
-  PartNames names{.name = record.identifier, .decompile = record.identifier};
-  const auto member = [&](const char* identifier) {
-    names.decompile.append(".").append(identifier);
-    names.name = identifier;
+  PartNames names{.name = record.name, .decompile = record.name};
+  const auto member = [&](const char* name) {
+    names.decompile.append(".").append(name);
+    names.name = name;
   };
   const auto index = [&](const std::string& text) {
     const std::string written = "[" + text + "]";
@@ -926,7 +926,7 @@ auto NamesOf(const VariableObject& object) -> std::optional<PartNames> {
       member(
           at->members
               .Entries()[static_cast<std::size_t>(std::get<std::int64_t>(step))]
-              ->identifier);
+              ->name);
     } else {
       const std::optional<std::string> text = IndexText(step);
       if (!text.has_value()) return std::nullopt;
@@ -938,7 +938,7 @@ auto NamesOf(const VariableObject& object) -> std::optional<PartNames> {
     std::visit(
         Overloaded{
             [&](const PackedMemberStep& stepped) {
-              member(at->members.Entries()[stepped.member]->identifier);
+              member(at->members.Entries()[stepped.member]->name);
               at = at->members.Entries()[stepped.member]->typespec;
             },
             [&](const PackedIndexStep& stepped) {
@@ -1594,7 +1594,7 @@ auto FullNamesByWrittenStorage(RuntimeEffects& run)
                                        : WrittenStorage{watched.observable};
     names.try_emplace(
         written,
-        DeclarationPrefix(object.holder, record.enclosing) + record.identifier);
+        DeclarationPrefix(object.holder, record.enclosing) + record.name);
   });
   return names;
 }
@@ -2187,7 +2187,7 @@ auto VariablePartStringProperty(
   }
   if (const auto* member = std::get_if<TypespecMemberObject>(&of)) {
     if (property != vpiName) return VpiNotAProperty();
-    return std::string(member->member->identifier);
+    return std::string(member->member->name);
   }
   if (const auto* constant = std::get_if<EnumConstantObject>(&of)) {
     if (property != vpiName) return VpiNotAProperty();

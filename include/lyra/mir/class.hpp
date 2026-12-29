@@ -106,15 +106,16 @@ using DescribedValue = std::variant<
     UnboundedValue, NoValue>;
 
 // One data object a scope describes (LRM 21.7.1.2, 37.28): what its
-// declaration states -- the identifier it is declared under, the net type it
-// is declared with, none for a variable, how a constant is declared, none for
-// what is not one, whether it is a variable declared `const`, whether it is
-// the name a `ref` port gives the variable connected to it, and the address of
-// its type as the source declared it -- each port of the scope connecting it,
-// the position among the scope's lexical scopes of the block, task or function
-// enclosing it, and where its value is found.
+// declaration states -- the name it is declared under as a hierarchical name
+// writes it (LRM 23.6), the net type it is declared with, none for a variable,
+// how a constant is declared, none for what is not one, whether it is a
+// variable declared `const`, whether it is the name a `ref` port gives the
+// variable connected to it, and the address of its type as the source declared
+// it -- each port of the scope connecting it, the position among the scope's
+// lexical scopes of the block, task or function enclosing it, and where its
+// value is found.
 struct DescribedDataObject {
-  std::string identifier;
+  std::string name;
   std::optional<support::NetType> net_type;
   std::optional<support::DeclaredParameter> parameter;
   bool constant = false;
@@ -127,13 +128,14 @@ struct DescribedDataObject {
   auto operator==(const DescribedDataObject&) const -> bool = default;
 };
 
-// A type parameter a scope declares (LRM 6.20.3, 37.28): the identifier it is
-// declared under, the position among the scope's lexical scopes of the block,
-// task or function enclosing it, the type it settled to with its typedef
-// aliases kept, none for a covergroup's, the type its declaration defaults to,
-// none where it states none, each by its address, and whether it is local.
+// A type parameter a scope declares (LRM 6.20.3, 37.28): the name it is
+// declared under as a hierarchical name writes it (LRM 23.6), the position
+// among the scope's lexical scopes of the block, task or function enclosing it,
+// the type it settled to with its typedef aliases kept, none for a
+// covergroup's, the type its declaration defaults to, none where it states
+// none, each by its address, and whether it is local.
 struct DescribedTypeParameter {
-  std::string identifier;
+  std::string name;
   std::optional<LexicalScopeOrdinal> enclosing;
   std::optional<PointerValue> typespec;
   std::optional<PointerValue> default_typespec;

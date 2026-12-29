@@ -15,7 +15,13 @@ package Pk;
   import "DPI-C" context function int package_found_by(input string name);
 endpackage
 
+package \Pk+ ;
+  import "DPI-C" context function string package_name();
+  import "DPI-C" context function int package_found_by(input string name);
+endpackage
+
 module Top;
+  string of_escaped;
   string of_package;
   string of_unit;
 
@@ -35,6 +41,11 @@ module Top;
       $fatal(1, "a package of no name in the design was found");
     if (Pk::package_found_by("Pk::package_name") !== 0)
       $fatal(1, "a subroutine of the package was found as a scope");
+    of_escaped = \Pk+ ::package_name();
+    if (of_escaped != "\\Pk+ ::")
+      $fatal(1, "the escaped package's scope is named '%s'", of_escaped);
+    if (\Pk+ ::package_found_by(of_escaped) !== 1)
+      $fatal(1, "the escaped package was not found by its full name");
     if (unit_found_by_its_name() !== 0)
       $fatal(1, "a compilation unit was found by its name");
     $display("All checks passed");

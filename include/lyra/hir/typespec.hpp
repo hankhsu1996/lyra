@@ -17,6 +17,16 @@ namespace lyra::hir {
 
 using TypespecId = base::Id<struct TypespecIdTag>;
 
+// What a reader reaching the design by name finds a declaration as: the name it
+// is declared under as a hierarchical name writes it (LRM 23.6), and its type
+// as the source declared it.
+struct TypedName {
+  std::string name;
+  TypespecId typespec;
+
+  auto operator==(const TypedName&) const -> bool = default;
+};
+
 // The keyword a predefined integer type is written with (LRM 6.11), which
 // fixes its width.
 enum class IntegerKeyword : std::uint8_t {
@@ -65,13 +75,12 @@ struct PackedArrayTypespec {
 
 // A packed structure (LRM 7.2.1): the type, which states its members and its
 // width; whether it is signed where it stands, which an element of a packed
-// array is not unless it is of a named type declared signed (LRM 7.4.1); and,
-// for each member in the order the type states them, the typespec the
-// declaration wrote it with.
+// array is not unless it is of a named type declared signed (LRM 7.4.1); and
+// each member, in the order the type states them.
 struct PackedStructTypespec {
   TypeId type;
   bool is_signed = false;
-  std::vector<TypespecId> members;
+  std::vector<TypedName> members;
 
   auto operator==(const PackedStructTypespec&) const -> bool = default;
 };
@@ -82,7 +91,7 @@ struct PackedStructTypespec {
 struct PackedUnionTypespec {
   TypeId type;
   bool is_signed = false;
-  std::vector<TypespecId> members;
+  std::vector<TypedName> members;
   bool soft = false;
 
   auto operator==(const PackedUnionTypespec&) const -> bool = default;
@@ -125,14 +134,13 @@ struct ClassTypespec {
 };
 
 // An unpacked structure or union (LRM 7.2, 7.3): the type, whose declaration
-// states its members -- their identifiers, their order, how each is declared
-// random, and whether a union is tagged -- and, for each member in that order,
-// its typespec, which is how the declaration wrote its type. The typespec is
-// this unit's spelling of a type another unit may declare, so it lists its own
-// members' typespecs where the type lists the members.
+// states its members' order, how each is declared random, and whether a union
+// is tagged; and each member in that order, as a reader finds it. The typespec
+// is this unit's spelling of a type another unit may declare, so it lists the
+// members itself where the type lists them too.
 struct UnpackedAggregateTypespec {
   TypeId type;
-  std::vector<TypespecId> members;
+  std::vector<TypedName> members;
 
   auto operator==(const UnpackedAggregateTypespec&) const -> bool = default;
 };

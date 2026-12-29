@@ -70,7 +70,7 @@ class RecordingWriter final : public DumpWriter {
     Record("upscope");
   }
   void Var(DumpCode code, const DumpVarDeclaration& variable) override {
-    Record(std::format("var {} {}", code.value, variable.identifier));
+    Record(std::format("var {} {}", code.value, variable.name));
   }
   void EndDefinitions() override {
     Record("enddefinitions");

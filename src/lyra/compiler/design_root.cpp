@@ -168,8 +168,11 @@ auto BuildDesignRootHir(
       .fingerprint = {}};
   hir::CompilationUnit& root = lowered.body;
   root.source_name = support::kDesignRootName;
-  root.definition =
-      hir::UnitDefinition{.library = {}, .cell = {}, .form = hir::DesignRoot{}};
+  root.definition = hir::UnitDefinition{
+      .name = std::string{support::kDesignRootName},
+      .library = {},
+      .cell = {},
+      .form = hir::DesignRoot{}};
   // Like any module, its object is published as the class an instance of the
   // unit is, and what it publishes is every instance it builds (LRM 23.6).
   hir::ScopeClassSignature published{

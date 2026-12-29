@@ -92,7 +92,7 @@ static void Internal(int* d, vpiHandle top) {
         break;
     }
   }
-  ExpectInt(d, instances, 4, "the instances among Top's internal scopes");
+  ExpectInt(d, instances, 5, "the instances among Top's internal scopes");
   ExpectInt(d, generated, 2, "the generate scopes among them");
   ExpectInt(d, arrays, 0, "the arrays among them");
 }
@@ -101,24 +101,65 @@ int walk_plus(void) {
   return 0;
 }
 
-/* Two scopes declared under escaped identifiers, an import and a clocking
-   block, answer the names a hierarchical name writes for them. */
+/* Objects declared under escaped identifiers -- an import, a clocking block, a
+   parameter, a type parameter, a variable, an element of it, a variable named
+   by a keyword, a member of a structure, a package and a module's definition --
+   answer the names a hierarchical name writes for them; a typedef and an
+   enumeration's constant answer the bare identifier. */
 static void Escaped(int* d, vpiHandle top) {
-  const char* names[] = {"\\walk+ ", "\\cb+ "};
-  for (size_t i = 0; i < sizeof names / sizeof names[0]; ++i) {
-    vpiHandle h = vpi_handle_by_name((PLI_BYTE8*)names[i], top);
+  const struct {
+    const char* lookup;
+    const char* name;
+  } objects[] = {
+      {"\\walk+ ", "\\walk+ "},   {"\\cb+ ", "\\cb+ "},
+      {"\\P+ ", "\\P+ "},         {"\\T+ ", "\\T+ "},
+      {"\\v+ ", "\\v+ "},         {"\\v+ [1]", "\\v+ [1]"},
+      {"\\begin ", "\\begin "},   {"s.\\m+ ", "\\m+ "},
+  };
+  for (size_t i = 0; i < sizeof objects / sizeof objects[0]; ++i) {
+    vpiHandle h = vpi_handle_by_name((PLI_BYTE8*)objects[i].lookup, top);
     if (h == NULL) {
       char line[64];
-      snprintf(line, sizeof line, "%s is not reached", names[i]);
+      snprintf(line, sizeof line, "%s is not reached", objects[i].lookup);
       Differ(d, line);
       continue;
     }
-    ExpectStr(d, vpi_get_str(vpiName, h), names[i], "an escaped scope's name");
-    char full[64];
-    snprintf(full, sizeof full, "Top.%s", names[i]);
     ExpectStr(
-        d, vpi_get_str(vpiFullName, h), full, "an escaped scope's full name");
+        d, vpi_get_str(vpiName, h), objects[i].name,
+        "an escaped object's name");
+    char full[64];
+    snprintf(full, sizeof full, "Top.%s", objects[i].lookup);
+    ExpectStr(
+        d, vpi_get_str(vpiFullName, h), full,
+        "an escaped object's full name");
   }
+  vpiHandle package = vpi_handle_by_name((PLI_BYTE8*)"\\pk+ ", NULL);
+  vpiHandle odd = vpi_handle_by_name((PLI_BYTE8*)"odd", top);
+  vpiHandle s = vpi_handle_by_name((PLI_BYTE8*)"s", top);
+  vpiHandle record = s == NULL ? NULL : vpi_handle(vpiTypespec, s);
+  vpiHandle members =
+      record == NULL ? NULL : vpi_iterate(vpiTypespecMember, record);
+  vpiHandle member = members == NULL ? NULL : vpi_scan(members);
+  if (package == NULL || odd == NULL || member == NULL) {
+    Differ(d, "an escaped package, definition or member is not reached");
+    return;
+  }
+  ExpectStr(d, vpi_get_str(vpiName, package), "\\pk+ ", "an escaped package");
+  ExpectStr(
+      d, vpi_get_str(vpiFullName, package), "\\pk+ ::",
+      "an escaped package's full name");
+  ExpectStr(d, vpi_get_str(vpiDefName, odd), "\\Def+ ", "an escaped module");
+  ExpectStr(d, vpi_get_str(vpiName, member), "\\m+ ", "an escaped member");
+  vpiHandle painted = vpi_handle_by_name((PLI_BYTE8*)"painted", top);
+  vpiHandle paint = painted == NULL ? NULL : vpi_handle(vpiTypespec, painted);
+  vpiHandle constants = paint == NULL ? NULL : vpi_iterate(vpiEnumConst, paint);
+  vpiHandle red = constants == NULL ? NULL : vpi_scan(constants);
+  if (red == NULL) {
+    Differ(d, "the constant of an escaped typedef is not reached");
+    return;
+  }
+  ExpectStr(d, vpi_get_str(vpiName, paint), "paint+", "an escaped typedef");
+  ExpectStr(d, vpi_get_str(vpiName, red), "RED+", "an escaped constant");
 }
 
 /* A parameter holding `$` answers the constant type of `$` and no value. */

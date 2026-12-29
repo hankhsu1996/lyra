@@ -60,6 +60,29 @@ static int ValueOf(const char* lookup) {
   return value.value.integer;
 }
 
+/* `lookup` names an object. Looking up the full name that object answers
+   reaches the same object, and so does looking up its decompiled name from
+   `scope`, which declares it. */
+static void ExpectNamesReachIt(const char* lookup, vpiHandle scope) {
+  vpiHandle h = vpi_handle_by_name((PLI_BYTE8*)lookup, NULL);
+  if (h == NULL) {
+    Differ("nothing is reached", lookup);
+    return;
+  }
+  char full[128];
+  char part[128];
+  strncpy(full, vpi_get_str(vpiFullName, h), sizeof full - 1);
+  full[sizeof full - 1] = '\0';
+  strncpy(part, vpi_get_str(vpiDecompile, h), sizeof part - 1);
+  part[sizeof part - 1] = '\0';
+  vpiHandle again = vpi_handle_by_name((PLI_BYTE8*)full, NULL);
+  if (again == NULL || !vpi_compare_objects(h, again))
+    Differ("its full name reaches another object or none", lookup);
+  again = vpi_handle_by_name((PLI_BYTE8*)part, scope);
+  if (again == NULL || !vpi_compare_objects(h, again))
+    Differ("its decompiled name reaches another object or none", lookup);
+}
+
 int finds(const char* name) {
   return vpi_handle_by_name((PLI_BYTE8*)name, NULL) != NULL;
 }
@@ -111,6 +134,33 @@ int look(void) {
   if (ValueOf("Top.\\P::counter ") != 15)
     Differ("the value differs", "\\P::counter");
   if (ValueOf("P::counter") != 7) Differ("the value differs", "P::counter");
+  ExpectNamesReachIt("Top.word", top);
+  ExpectNamesReachIt("Top.str1.vec[5]", top);
+  ExpectNamesReachIt("Top.\\odd.name ", top);
+  ExpectNamesReachIt("Top.held.\\odd.member ", top);
+  ExpectNamesReachIt("Top.packed_held.\\odd.bits ", top);
+  ExpectNamesReachIt("Top.\\\\slash ", top);
+  ExpectNamesReachIt("Top.\\row[2] ", top);
+  ExpectNamesReachIt("Top.\\odd.row [1]", top);
+  ExpectNamesReachIt("Top.\\begin ", top);
+  ExpectNamesReachIt("Top.either.\\odd.arm ", top);
+  ExpectNamesReachIt("Top.packed_either.\\odd.bits ", top);
+  ExpectNamesReachIt(
+      "Top.\\odd.block .\\odd.name ",
+      vpi_handle_by_name((PLI_BYTE8*)"Top.\\odd.block ", NULL));
+  ExpectNamesReachIt(
+      "Top.\\odd.named .\\odd.name ",
+      vpi_handle_by_name((PLI_BYTE8*)"Top.\\odd.named ", NULL));
+  /* In a package declared escaped, one of them beginning with a backslash. */
+  ExpectNamesReachIt(
+      "\\odd.pkg ::plain", vpi_handle_by_name((PLI_BYTE8*)"\\odd.pkg ", NULL));
+  ExpectNamesReachIt(
+      "\\odd.pkg ::\\odd.name ",
+      vpi_handle_by_name((PLI_BYTE8*)"\\odd.pkg ", NULL));
+  ExpectNamesReachIt(
+      "\\\\P ::counter", vpi_handle_by_name((PLI_BYTE8*)"\\\\P ", NULL));
+  if (ValueOf("\\\\P ::counter") != 8)
+    Differ("the value differs", "\\\\P ::counter");
   /* Asked, released and asked again. */
   vpi_release_handle(vpi_handle_by_name((PLI_BYTE8*)"Top.word", NULL));
   Expect("Top.word", NULL, "Top.word", "word", "word", vpiLogicVar);

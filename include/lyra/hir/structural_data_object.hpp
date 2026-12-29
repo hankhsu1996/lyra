@@ -142,6 +142,7 @@ using StructuralDataObjectKind = std::variant<
     StructuralLocalparamDecl>;
 
 struct StructuralDataObjectDecl {
+  // The identifier alone, as a message names the declaration.
   std::string name;
   TypeId type;
   StructuralDataObjectKind kind;
@@ -150,10 +151,9 @@ struct StructuralDataObjectDecl {
   // static variables are the scope's own as much as one written beside them
   // (LRM 6.21), and absent for one written in the scope itself.
   std::optional<ProceduralScopeId> lexical_scope;
-  // The type as the source declared it, among the unit's typespecs, for a
-  // declaration a reader reaching the design by name finds; none for any
-  // other, and for one the lowering introduced.
-  std::optional<TypespecId> typespec = std::nullopt;
+  // What a reader reaching the design by name finds the declaration as; none
+  // for one no such reader finds, and for one the lowering introduced.
+  std::optional<TypedName> typed_name = std::nullopt;
 
   auto operator==(const StructuralDataObjectDecl&) const -> bool = default;
 };

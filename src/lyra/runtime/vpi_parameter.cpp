@@ -194,10 +194,9 @@ auto ParameterPartStringProperty(PLI_INT32 property, const VpiObject& of)
   const abi::TypeParameterRecord& record = RecordOf(*type);
   switch (property) {
     case vpiName:
-      return std::string(record.identifier);
+      return std::string(record.name);
     case vpiFullName:
-      return DeclarationPrefix(type->holder, record.enclosing) +
-             record.identifier;
+      return DeclarationPrefix(type->holder, record.enclosing) + record.name;
     default:
       return VpiNotAProperty();
   }

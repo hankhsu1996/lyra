@@ -31,15 +31,15 @@ struct DumpedPort {
   std::uint32_t position;
 };
 
-// One data object as a dump declares it (LRM 21.7.2.1 `$var`): the name it is
-// written under, the keyword of its kind, its size, and the range a vector
-// declares, written beside the name (LRM 21.7.2.3); and, where an extended
-// dump declares it as a port of its scope that carries a value, the port's
-// direction and position among the ports, which that dump reads its values by
-// and records them in (LRM 21.7.3.1, 21.7.4.2), the name then being the
-// port's.
+// One data object as a dump declares it (LRM 21.7.2.1 `$var`): its name as a
+// hierarchical name writes it (LRM 23.6), the keyword of its kind, its size,
+// and the range a vector declares, written beside the name (LRM 21.7.2.3); and,
+// where an extended dump declares it as a port of its scope that carries a
+// value, the port's direction and position among the ports, which that dump
+// reads its values by and records them in (LRM 21.7.3.1, 21.7.4.2), the name
+// then being the port's.
 struct DumpVarDeclaration {
-  const char* identifier = nullptr;
+  const char* name = nullptr;
   DumpVarKind kind = DumpVarKind::kWire;
   std::uint32_t width = 0;
   std::optional<support::Range> range;

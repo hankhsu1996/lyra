@@ -188,7 +188,7 @@ auto DescribedPortsOf(const slang::ast::Scope& scope) -> DescribedPorts {
     if (port.internalSymbol != nullptr) {
       ports[port.internalSymbol].push_back(
           support::DescribedPort{
-              .name = std::string(name),
+              .name = NameInAPath(name, scope.getCompilation()),
               .direction = PortDirectionOf(port),
               .position = at});
     }
@@ -746,15 +746,16 @@ auto StructuralScopeLowerer::DeclareSettledValue(
   const auto span = frontend::PointSpanOf(value.location);
   auto type_or = Owner().InternType(value.getType(), span);
   if (!type_or) return std::unexpected(std::move(type_or.error()));
-  auto typespec = TypespecOf(Owner(), value.getType(), span);
-  if (!typespec) return std::unexpected(std::move(typespec.error()));
+  auto typed_name = TypedNameOf(Owner(), value, span);
+  if (!typed_name) return std::unexpected(std::move(typed_name.error()));
   scope.structural_data_objects.Define(
-      Owner().ReservedDataObject(value), hir::StructuralDataObjectDecl{
-                                             .name = std::string{value.name},
-                                             .type = *type_or,
-                                             .kind = std::move(kind),
-                                             .lexical_scope = std::nullopt,
-                                             .typespec = *typespec});
+      Owner().ReservedDataObject(value),
+      hir::StructuralDataObjectDecl{
+          .name = std::string{value.name},
+          .type = *type_or,
+          .kind = std::move(kind),
+          .lexical_scope = std::nullopt,
+          .typed_name = *std::move(typed_name)});
   return {};
 }
 
@@ -1065,16 +1066,17 @@ auto StructuralScopeLowerer::PopulateVariableMember(
     kind = hir::StructuralVariableDecl{
         .initializer = frame.Exprs().Add(*std::move(init_or))};
   }
-  auto typespec =
-      TypespecOf(Owner(), var.getType(), frontend::PointSpanOf(var.location));
-  if (!typespec) return std::unexpected(std::move(typespec.error()));
+  auto typed_name =
+      TypedNameOf(Owner(), var, frontend::PointSpanOf(var.location));
+  if (!typed_name) return std::unexpected(std::move(typed_name.error()));
   frame.current_structural_scope->structural_data_objects.Define(
-      Owner().ReservedDataObject(var), hir::StructuralDataObjectDecl{
-                                           .name = std::string{var.name},
-                                           .type = *type_id_or,
-                                           .kind = std::move(kind),
-                                           .lexical_scope = std::nullopt,
-                                           .typespec = *typespec});
+      Owner().ReservedDataObject(var),
+      hir::StructuralDataObjectDecl{
+          .name = std::string{var.name},
+          .type = *type_id_or,
+          .kind = std::move(kind),
+          .lexical_scope = std::nullopt,
+          .typed_name = *std::move(typed_name)});
   return {};
 }
 
@@ -1133,15 +1135,16 @@ auto StructuralScopeLowerer::PopulateNetMember(
         "'input var' declares the variable port");
   }
 
-  auto typespec = TypespecOf(Owner(), net.getType(), written);
-  if (!typespec) return std::unexpected(std::move(typespec.error()));
+  auto typed_name = TypedNameOf(Owner(), net, written);
+  if (!typed_name) return std::unexpected(std::move(typed_name.error()));
   frame.current_structural_scope->structural_data_objects.Define(
-      Owner().ReservedDataObject(net), hir::StructuralDataObjectDecl{
-                                           .name = std::string{net.name},
-                                           .type = *type_id_or,
-                                           .kind = *declared,
-                                           .lexical_scope = std::nullopt,
-                                           .typespec = *typespec});
+      Owner().ReservedDataObject(net),
+      hir::StructuralDataObjectDecl{
+          .name = std::string{net.name},
+          .type = *type_id_or,
+          .kind = *declared,
+          .lexical_scope = std::nullopt,
+          .typed_name = *std::move(typed_name)});
 
   // A net-declaration assignment (`wire w = expr;`, LRM 6.5) is a single
   // continuous driver of the net. slang carries it as the net's initializer
@@ -1814,8 +1817,8 @@ auto StructuralScopeLowerer::DescribedConstantOf(
   return hir::DescribedDataObject{
       .object =
           hir::DescribedConstant{
-              .identifier = std::string{value.name},
-              .typespec = **typespec,
+              .typed_name =
+                  {.name = NameInAPath(value), .typespec = **typespec},
               .lexical_scope = lexical_scope,
               .value = std::move(held)},
       .parameter = DeclaredParameterOf(value)};
@@ -1839,7 +1842,7 @@ auto StructuralScopeLowerer::DescribedTypeParameterOf(
     default_typespec = *described;
   }
   return hir::DescribedTypeParameter{
-      .identifier = std::string{parameter.name},
+      .name = NameInAPath(parameter),
       .lexical_scope = lexical_scope,
       .typespec = *typespec,
       .default_typespec = default_typespec,
@@ -2007,15 +2010,15 @@ auto StructuralScopeLowerer::DefineWrittenStatic(
   }
   const hir::ProceduralScopeId scope =
       Owner().LookupProceduralScope(*written.lexical_scope);
-  auto typespec = TypespecOf(Owner(), value.getType(), span);
-  if (!typespec) return std::unexpected(std::move(typespec.error()));
+  auto typed_name = TypedNameOf(Owner(), value, span);
+  if (!typed_name) return std::unexpected(std::move(typed_name.error()));
   frame.current_structural_scope->structural_data_objects.Define(
       written.id, hir::StructuralDataObjectDecl{
                       .name = std::string{value.name},
                       .type = *type,
                       .kind = std::move(kind),
                       .lexical_scope = scope,
-                      .typespec = *typespec});
+                      .typed_name = *std::move(typed_name)});
   return DescribedEntryOf(value, {}, frame);
 }
 

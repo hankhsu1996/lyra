@@ -246,7 +246,7 @@ auto DumpVarDeclarationOf(const abi::DataObjectRecord& object)
     throw InternalError("dump: unknown value");
   }();
   return DumpVarDeclaration{
-      .identifier = object.identifier,
+      .name = object.name,
       .kind = kind,
       .width = width,
       .range = DumpedRangeOf(*object.typespec),
@@ -268,7 +268,7 @@ auto DumpPortDeclarationOf(
     case DumpValueForm::kReal:
       break;
   }
-  declared.identifier = port.name;
+  declared.name = port.name;
   declared.port = DumpedPortOf(port, position);
   if (!declared.port.has_value()) {
     return std::nullopt;
@@ -277,7 +277,7 @@ auto DumpPortDeclarationOf(
 }
 
 auto DumpReference(const DumpVarDeclaration& variable) -> std::string {
-  std::string reference = variable.identifier;
+  std::string reference = variable.name;
   if (variable.range.has_value()) {
     reference +=
         std::format(" [{}:{}]", variable.range->left, variable.range->right);
@@ -623,8 +623,7 @@ class ExtendedVcdWriter final : public VcdCommandWriter {
     }
     File().Put(
         std::format(
-            "$var port {} <{} {} $end\n", size, code.value,
-            variable.identifier));
+            "$var port {} <{} {} $end\n", size, code.value, variable.name));
   }
 
   void Time(SimTime time) override {
@@ -738,7 +737,7 @@ class TextWriter final : public DumpWriter {
     if (names_.size() <= code.value) {
       names_.resize(code.value + 1);
     }
-    names_[code.value] = MemberPath(variable.identifier);
+    names_[code.value] = MemberPath(variable.name);
   }
 
   void EndDefinitions() override {
