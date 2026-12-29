@@ -1,0 +1,32 @@
+$timescale 1ns $end
+$scope module Top.c $end
+$var port [7:0] <0 b $end
+$var port [15:0] <1 s $end
+$var port [31:0] <2 i $end
+$var port [63:0] <3 l $end
+$var port [31:0] <4 g $end
+$var port [63:0] <5 t $end
+$var port [4:0] <6 pair $end
+$var port [4:0] <7 either $end
+$var port 1 <8 single $end
+$var port [31:0] <9 state $end
+$var port 1 <10 level $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpports
+pDDDDDDUD 6 6 <0
+pDDDDDDDDDDDDDDUU 6 6 <1
+pDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDU 6 6 <2
+pDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDUDD 6 6 <3
+pDDDDDDDDDDDDDDDDDDDDDDDDDDDDDUDU 6 6 <4
+pDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDUUD 6 6 <5
+pUDUDU 6 6 <6
+pUDUDU 6 6 <7
+pU 0 6 <8
+pDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDU 6 6 <9
+r2.5 <10
+$end
+#1
+pDUDUD 6 6 <6
+pDUDUD 6 6 <7

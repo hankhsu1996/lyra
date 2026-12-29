@@ -2566,6 +2566,41 @@ exception, since 7.8.4 speaks of the index a select writes, and the task's argum
 integer when it is used as one. The four text tasks take a real; `$fread` does not, since the front
 end asks for an integral start and count there.
 
+#### What a port dump writes for a port naming part of a vector
+
+```systemverilog
+module Child(input .a(v[0]));   // an entry of one bit, or all of v?
+  logic [2:0] v;
+endmodule
+```
+
+21.7.4.2 gives the size of an entry as "the number of bits in the port", and this port has one.
+21.7.4.1 says of the same file: "The extended VCD format does not support a mechanism to dump part
+of a vector. For example, bits 8 to 15 ([8:15]) of a 16-bit vector cannot be dumped in VCD file;
+instead, the entire vector ([0:15]) has to be dumped."
+
+Lyra writes the entire vector, `[2:0]`, under the port's name, or the vector's own where the port
+has none. A call names instances and never a vector, so a port naming part of one is the only thing
+the second sentence can speak of here. The size and the value of the entry are then both the entire
+vector's.
+
+#### The size a port dump gives a port whose type writes no range
+
+```systemverilog
+module Child(input int i);   // `$var port 1` or `$var port [31:0]`?
+endmodule
+```
+
+21.7.4.2: "If no vector_index is found, the port is considered scalar (1-bit wide)", and nothing in
+`int i` writes an index. The same clause gives the size as "the number of bits in the port", and
+says "If the port is a bus, the actual index is printed". A type with a predefined width matches a
+packed array type with a single `[n-1:0]` dimension (7.4.1), so `int i` is `bit signed [31:0] i`
+written another way.
+
+Lyra writes `[31:0]`, and in the same way the range of the bits of a packed structure or a packed
+union (7.2.1, 7.3.1). The entry's value has a character for each of the 32 bits, which a reader told
+that the port is one bit wide cannot place. A port of one bit keeps the size 1, and so does a real.
+
 #### Which operation `$ferror` reports on
 
 ```systemverilog

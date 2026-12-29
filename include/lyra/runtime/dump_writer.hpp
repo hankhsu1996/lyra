@@ -33,7 +33,8 @@ struct DumpedPort {
 
 // One data object as a dump declares it (LRM 21.7.2.1 `$var`): its name as a
 // hierarchical name writes it (LRM 23.6), the keyword of its kind, its size,
-// and the range a vector declares, written beside the name (LRM 21.7.2.3); and,
+// and the index range of a vector, where it declares one or is dumped as a
+// port, written beside the name (LRM 21.7.2.3) or as a port's size; and,
 // where an extended dump declares it as a port of its scope that carries a
 // value, the port's direction and position among the ports, which that dump
 // reads its values by and records them in (LRM 21.7.3.1, 21.7.4.2), the name
@@ -60,9 +61,10 @@ auto DumpVarDeclarationOf(const abi::DataObjectRecord& object)
 
 // How an extended dump declares the port `port` at `position` among its
 // scope's ports (LRM 21.7.4.2): as `connects`, the object it connects, under
-// the port's name, none for a port bound by reference, which carries no value
-// across it, and for one connecting an event, which the format has no value
-// for.
+// the port's name, a vector with the index range of its bits whether or not its
+// declaration writes one; none for a port bound by reference, which carries no
+// value across it, and for one connecting an event, which the format has no
+// value for.
 auto DumpPortDeclarationOf(
     const abi::DataObjectRecord& connects, const abi::DescribedPort& port,
     std::uint32_t position) -> std::optional<DumpVarDeclaration>;
