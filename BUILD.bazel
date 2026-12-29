@@ -22,6 +22,12 @@ exports_files(
     visibility = ["//third_party/licenses:__pkg__"],
 )
 
+# What clang-tidy is asked, for the build to run it as an editor does.
+exports_files(
+    [".clang-tidy"],
+    visibility = ["//tools/bazel:__pkg__"],
+)
+
 filegroup(
     name = "runtime_headers",
     srcs = glob([

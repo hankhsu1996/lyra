@@ -15,6 +15,7 @@ bazel test //... --config=full           # that set plus the host-compile group
 clang-format -i <files>
 npm run format
 buildifier -r .
+python3 tools/tidy/tidy.py --changed-since origin/main   # clang-tidy, as an action of the build
 ```
 
 ## Build configuration
