@@ -4,7 +4,7 @@
     tidy.py                             every C++ file
     tidy.py src/lyra/mir include        the files under these paths
     tidy.py --changed-since main        the files changed since then
-    tidy.py --check misc-include-cleaner ...     what this check finds alone
+    tidy.py --missing-includes ...      the missing includes alone
     tidy.py --add-includes ...          add each missing include
 
 It exits with 1 where something is found. `.clang-tidy` says what is asked.
@@ -48,6 +48,9 @@ FINDING = re.compile(
     re.MULTILINE | re.VERBOSE,
 )
 STARTS = re.compile(r"^  - DiagnosticName:", re.MULTILINE)
+# How the include check opens what it says of a missing include. It reports one
+# that looks unused as well.
+MISSING = "no header providing "
 ADDED_INCLUDE = re.compile(
     r'ReplacementText: "#include (<[^>]+>|\\"[^"\\]+\\")\\n"$', re.MULTILINE
 )
@@ -165,7 +168,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("paths", nargs="*", help="files or directories, all when none")
     parser.add_argument("--changed-since", metavar="REVISION")
-    parser.add_argument("--check", metavar="NAME", help="what this check finds alone")
+    parser.add_argument("--missing-includes", action="store_true")
     parser.add_argument("--add-includes", action="store_true")
     args = parser.parse_args()
 
@@ -190,7 +193,7 @@ def main() -> int:
             continue
         text = (REPO / file).read_bytes()
         for f in found:
-            if args.check in (None, f.check):
+            if f.message.startswith(MISSING) or not args.missing_includes:
                 count += 1
                 line = text.count(b"\n", 0, f.offset) + 1
                 needs = f" (include {f.header})" if f.header else ""
