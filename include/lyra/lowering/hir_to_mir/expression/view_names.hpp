@@ -2,10 +2,9 @@
 
 // Lowering of a use of a name a modport defines (LRM 25.5.4). HIR states the
 // use as the front end holds it, and what the name stands for is read here, out
-// of the view the interface published. A name the view admits a write to is
-// storage: one place, or several joined as a concatenation of places is (LRM
-// 11.4.12). A name it offers only for reading is a value the interface
-// computes, which is a call on the instance.
+// of the view the interface published. A name is storage, which is one place or
+// several joined as a concatenation of places is (LRM 11.4.12), or a value the
+// interface computes, which is a call on the instance.
 
 #include <optional>
 #include <variant>

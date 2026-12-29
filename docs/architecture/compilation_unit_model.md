@@ -137,19 +137,20 @@ signature and from nothing else.
     closed path of selectors into it, the whole member being the empty path, or nothing where the
     port connects to nothing inside the unit (LRM 23.2.2.1). A port bundling several names is one
     part per name, each with its own direction and type. An input port's default (LRM 23.2.2.4) and
-    a name a view offers only for reading (LRM 25.5.4) are expressions of the declaring unit, so
-    each crosses as a published subroutine the declaring unit evaluates it in, beside the members it
+    a name a view gives a computed value (LRM 25.5.4) are expressions of the declaring unit, so each
+    crosses as a published subroutine the declaring unit evaluates it in, beside the members it
     reads where a wait has to watch them. Whether an input an instance leaves unconnected is pulled,
     and to which value, is the directive the declaring definition was written under (LRM 22.9), so
     it crosses beside the ports, and the instantiating side, which alone knows the input is left
     unconnected, writes the pull as that connection's source.
 15. A view (LRM 25.5) publishes only the names it defines for itself. An identifier it did not
     rename is the interface item, resolved against the published members as on an unrestricted port,
-    so nothing about the view crosses for it. A name it renamed and admits a write to designates
-    storage (LRM 25.5.4 through 23.3.3), so it is published as one projection per declaration the
-    expression joins, most significant first, together with the name's own type. A name offered only
-    for reading is the subroutine of invariant 14. The direction a view declares is on no signature,
-    since no lowering reads it: it decides which of the two a name is.
+    so nothing about the view crosses for it. A name it gave an expression is whichever of two
+    things the expression is. One naming storage, or a vector of several such names, is published as
+    one projection per declaration it joins, most significant first, together with the name's own
+    type; a name the view admits a write to always is one (LRM 25.5.4 through 23.3.3). Any other
+    expression is the subroutine of invariant 14. The direction a view declares is on no signature,
+    since no lowering reads it.
 16. Every name a scope declares is known before any body of that scope is walked, since a
     subroutine, a variable initializer or a class body of the scope may name any declaration of it
     in any direction (LRM 13.7, 8.27); and a class appears in a signature by its declaring unit and
@@ -322,10 +323,11 @@ endinterface
 ```
 
 `r` is not renamed, so `M` publishes nothing for it and a referrer reaches `r` as the published
-member. `Low` is renamed and writable, so it is published as the projection `r[3:0]` with type
-`logic [3:0]`, and every assignment form -- blocking, nonblocking, compound, continuous, a force --
-reaches it as storage. `Sum` is offered only for reading, so it is published as a subroutine of
-`Bus` evaluating `r + s`, with `r` and `s` beside it as what a wait on `Sum` watches.
+member. `Low` is given an expression that names storage, so it is published as the projection
+`r[3:0]` with type `logic [3:0]`, and every assignment form -- blocking, nonblocking, compound,
+continuous, a force -- reaches it as storage. `Sum` is given an expression that names none, so it is
+published as a subroutine of `Bus` evaluating `r + s`, with `r` and `s` beside it as what a wait on
+`Sum` watches.
 
 ### Naming a `$unit` scope
 

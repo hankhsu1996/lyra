@@ -72,10 +72,10 @@ auto ParamDirectionOf(const slang::ast::FormalArgumentSymbol& formal)
 // view defines.
 auto ViewDefinesTheName(const slang::ast::Symbol& item) -> bool;
 
-// True when a name a view defines designates storage. LRM 25.5.4 sends a
-// modport expression to LRM 23.3.3, which makes every direction but `input`
-// bound it to an lvalue; one offered only for reading may be any expression
-// the interface computes.
+// True when a name a view defines designates storage rather than a value the
+// interface computes. LRM 25.5.4 sends a modport expression to LRM 23.3.3,
+// which bounds every direction but `input` to an lvalue; an `input` may be any
+// expression, and designates storage where that expression names some.
 auto ViewNameDesignatesStorage(const slang::ast::ModportPortSymbol& port)
     -> bool;
 
@@ -85,7 +85,7 @@ auto ViewExpressionOf(const slang::ast::ModportPortSymbol& port)
     -> const slang::ast::Expression&;
 
 // The subroutines a unit makes up to evaluate an expression of its own for
-// another unit: one name a view offers only for reading (LRM 25.5.4), one
+// another unit: one name a view gives a computed value (LRM 25.5.4), one
 // port's default (LRM 23.2.2.4), one formal's default (LRM 13.5.3), which a
 // caller omitting the formal asks the subroutine's own scope or class for, and
 // the operand and the `iff` qualifier of one event of a clocking block's

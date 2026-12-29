@@ -610,11 +610,11 @@ void DeclareLoopGenerate(
       ScopePublicationRecord::Loop{.id = generate, .loop = &array});
 }
 
-// A name a view defines and offers only for reading stands for an expression
-// this unit evaluates (LRM 25.5.4), which is a subroutine of this scope and
-// takes its identity here with every other, so the signature can name it
-// before any body is lowered. Every other name a view offers designates
-// storage, which is reached rather than asked for.
+// A name a view defines may stand for a value this unit computes (LRM 25.5.4),
+// which is a subroutine of this scope and takes its identity here with every
+// other, so the signature can name it before any body is lowered. Every other
+// name a view offers designates storage, which is reached rather than asked
+// for.
 //
 // What a view publishes is only the names it defines: an item written as a
 // plain identifier is the interface's own item serving twice (LRM 25.5.4),

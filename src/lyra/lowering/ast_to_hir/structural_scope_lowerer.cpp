@@ -1219,10 +1219,9 @@ auto StructuralScopeLowerer::DefineEvaluator(
   return {};
 }
 
-// A name a view offers only for reading (LRM 25.5.4): nothing bounds it to an
-// lvalue, so a module written against the view asks this interface for its
-// value. Every other name a view offers designates storage the referrer
-// reaches, so it has nothing to build here.
+// A name a view gives a computed value (LRM 25.5.4): a module written against
+// the view asks this interface for it. Every other name a view offers
+// designates storage the referrer reaches, so it has nothing to build here.
 auto StructuralScopeLowerer::PopulateModportMember(
     const slang::ast::ModportSymbol& modport, WalkFrame frame)
     -> diag::Result<void> {

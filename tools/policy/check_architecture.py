@@ -1267,7 +1267,7 @@ A023_CONSTNESS_PATTERN = re.compile(
 # other.
 A023_EXEMPT = (
     "src/lyra/lowering/ast_to_hir/part_positions.cpp",
-    "src/lyra/lowering/ast_to_hir/publish_signature.cpp",
+    "src/lyra/lowering/ast_to_hir/port_expression.cpp",
     "src/lyra/lowering/ast_to_hir/type.cpp",
 )
 

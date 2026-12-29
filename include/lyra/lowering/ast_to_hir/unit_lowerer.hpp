@@ -300,7 +300,7 @@ struct ScopePublicationRecord {
     const slang::ast::PortSymbol* port = nullptr;
     hir::StructuralSubroutineId id;
   };
-  // The subroutine evaluating a name a view offers only for reading (LRM
+  // The subroutine evaluating a name a view gives a computed value (LRM
   // 25.5.4).
   struct ViewRead {
     const slang::ast::ModportSymbol* modport = nullptr;
@@ -375,8 +375,8 @@ struct ScopePublicationRecord {
   };
 
   // A name a view defines with an expression of its own (LRM 25.5.4): one
-  // designating storage, or one offered only for reading, which the scope's
-  // callable for it computes.
+  // designating storage, or one whose value the scope's callable for it
+  // computes.
   struct ViewPlace {
     const slang::ast::ModportPortSymbol* port = nullptr;
   };
@@ -1560,7 +1560,7 @@ class UnitLowerer {
 
   // The subroutine this unit evaluates an expression of its own in, for
   // another unit that asks for the value because the expression names
-  // declarations it cannot see: a name a view offers only for reading (LRM
+  // declarations it cannot see: a name a view gives a computed value (LRM
   // 25.5.4), a port's default (LRM 23.2.2.4), a formal's default (LRM 13.5.3),
   // and an event of a clocking block's clocking event with its qualifier (LRM
   // 14.3). The identity is minted with every other structural identity so the

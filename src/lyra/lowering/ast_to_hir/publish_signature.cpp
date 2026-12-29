@@ -76,6 +76,7 @@
 #include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
 #include "lyra/lowering/ast_to_hir/net_type.hpp"
 #include "lyra/lowering/ast_to_hir/port_direction.hpp"
+#include "lyra/lowering/ast_to_hir/port_expression.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/statement/timing.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
@@ -113,26 +114,6 @@ auto DeclaredSubroutineOf(
   }
   return hir::DeclaredSubroutine<Id>{
       .prototype = std::move(published), .defaults = std::move(defaults)};
-}
-
-// One coordinate a port expression wrote. LRM 23.2.2.1 gives a port reference a
-// `constant_select`, so the language itself has fixed the coordinate before the
-// program runs and the front end's answer is what is read. It crosses the
-// boundary as a number because a number is what a descent step can carry: an
-// expression names declarations of the unit that wrote it and would mean
-// nothing where the signature is read.
-auto SelectCoordinate(const slang::ast::Expression& bound)
-    -> std::optional<std::int32_t> {
-  const slang::ConstantValue* value = bound.getConstant();
-  if (value == nullptr || !value->isInteger()) return std::nullopt;
-  return value->integer().as<std::int32_t>();
-}
-
-// Whether a declaration holds a cell (LRM 6.5) -- what an expression over a
-// unit's declarations can be waited on through.
-auto HoldsCell(const slang::ast::Symbol& symbol) -> bool {
-  return symbol.kind == slang::ast::SymbolKind::Variable ||
-         symbol.kind == slang::ast::SymbolKind::Net;
 }
 
 // The members an expression of the scope reads, which is what a change of its
@@ -179,40 +160,6 @@ auto SelectRange(const slang::ast::RangeSelectExpression& select)
   throw InternalError("SelectRange: unknown slang RangeSelectionKind");
 }
 
-// The declaration a port expression bottoms out at, and the selects standing
-// between the two (LRM 23.2.2.1, 23.2.2.2). Selects peel from the outside in,
-// so `steps` is leaf-first and a reader walks it in reverse to descend. Nothing
-// when the expression takes a form no descent step spells, which the caller
-// refuses as the port form it is.
-struct PeeledPortExpression {
-  const slang::ast::ValueSymbol* base;
-  std::vector<const slang::ast::Expression*> steps;
-};
-
-auto PeelPortExpression(const slang::ast::Expression& expr)
-    -> std::optional<PeeledPortExpression> {
-  std::vector<const slang::ast::Expression*> steps;
-  for (const slang::ast::Expression* step = &expr;;) {
-    if (const auto* value = step->as_if<slang::ast::ValueExpressionBase>()) {
-      return PeeledPortExpression{
-          .base = &value->symbol, .steps = std::move(steps)};
-    }
-    if (const auto* select = step->as_if<slang::ast::ElementSelectExpression>();
-        select != nullptr) {
-      steps.push_back(step);
-      step = &select->value();
-      continue;
-    }
-    if (const auto* select = step->as_if<slang::ast::RangeSelectExpression>();
-        select != nullptr) {
-      steps.push_back(step);
-      step = &select->value();
-      continue;
-    }
-    return std::nullopt;
-  }
-}
-
 // A select's index is a constant (LRM 23.2.2.1), and the one with no
 // coordinate holds an unknown bit or lies past every coordinate.
 auto PublishedIndexNotYetSupported(source::SpanId span)
@@ -226,14 +173,16 @@ auto PublishedIndexNotYetSupported(source::SpanId span)
 // The descent a port expression's own selects state, turned from the leaf-first
 // steps a peel collects into the owner-to-leaf order a reader walks. Each step
 // states the type it lands on, in this unit's own types, so a reader needs no
-// knowledge of what selecting from a type produces.
+// knowledge of what selecting from a type produces. The type a range select
+// lands on keeps the range the select was written with, since a select of the
+// name given to the expression is read against that range.
 auto PublishPath(
     UnitLowerer& lowerer, std::span<const slang::ast::Expression* const> steps,
     source::Span span) -> diag::Result<std::vector<hir::PublishedSelector>> {
   std::vector<hir::PublishedSelector> path;
   path.reserve(steps.size());
   for (const auto* step : std::views::reverse(steps)) {
-    auto projected = lowerer.InternExpressionType(*step, span);
+    auto projected = lowerer.InternType(*step->type, span);
     if (!projected) return std::unexpected(std::move(projected.error()));
     if (const auto* select =
             step->as_if<slang::ast::ElementSelectExpression>()) {
@@ -897,24 +846,14 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
     return *id;
   };
 
-  // The storage a name the view admits a write to designates. LRM 25.5.4
-  // sends what such a name may be to LRM 23.3.3, where a connection is a
-  // continuous assignment and its sink is an lvalue, so the expression always
-  // designates storage. A concatenation joins several declarations under one
-  // name, which LRM 23.2.2.1 orders most significant first; a designator is
-  // that shape with one part.
+  // The storage a name of the view designates. A concatenation joins several
+  // declarations under one name, which LRM 23.2.2.1 orders most significant
+  // first; a designator is that shape with one part.
   const auto designated_parts = [&](const slang::ast::Expression& written,
                                     source::Span span)
       -> diag::Result<std::vector<hir::MemberProjection>> {
-    std::vector<const slang::ast::Expression*> written_parts;
-    if (const auto* joined =
-            written.as_if<slang::ast::ConcatenationExpression>()) {
-      for (const auto* operand : joined->operands()) {
-        written_parts.push_back(operand);
-      }
-    } else {
-      written_parts.push_back(&written);
-    }
+    const std::vector<const slang::ast::Expression*> written_parts =
+        LeafOperands(written);
     std::vector<hir::MemberProjection> parts;
     parts.reserve(written_parts.size());
     for (const auto* written_part : written_parts) {
@@ -936,10 +875,9 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
   };
 
   // A modport is a named view of what the interface publishes (LRM 25.5).
-  // For a name the view wrote an expression for, what it publishes is decided
-  // by the direction it declared, which is why no direction is on this
-  // signature -- a referrer never asks which way the name runs, it asks what
-  // the name is.
+  // For a name the view wrote an expression for, it publishes what the name is,
+  // storage or a computed value. No direction is on this signature, since a
+  // referrer never asks which way the name runs.
   const auto view_name = [&](const ScopePublicationRecord::ViewName& name)
       -> diag::Result<hir::PublishedModportPort> {
     const slang::ast::ModportPortSymbol& port =
@@ -961,18 +899,17 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
                   .meaning = hir::ViewDefinedPlace{
                       .parts = *std::move(parts), .type = *interned}};
             },
-            // Nothing bounds a name offered only for reading to an lvalue, so
-            // what crosses is the subroutine this interface evaluates it in,
-            // and what the expression reads, which is what a process waiting
-            // on the name observes.
+            // Of a computed value, what crosses is the subroutine this
+            // interface evaluates it in, and what the expression reads, which
+            // is what a process waiting on the name observes.
             [&](const ScopePublicationRecord::ViewComputed&)
                 -> diag::Result<hir::PublishedModportPort> {
               const std::optional<hir::PublishedCallableId> evaluate =
                   published.callables.IdOf(&port);
               if (!evaluate.has_value()) {
                 throw InternalError(
-                    "PublishSignature: a name a view offers only for reading "
-                    "is evaluated by a callable its scope publishes");
+                    "PublishSignature: a name a view computes is evaluated by "
+                    "a callable its scope publishes");
               }
               auto observes = ObservedMembers(
                   *connection, [&](const slang::ast::Symbol& symbol) {
@@ -1078,8 +1015,7 @@ void UnitLowerer::FindVariablesAssignedWhole() {
   const auto names_whole = [](const slang::ast::Expression& source) {
     const auto* value = source.as_if<slang::ast::ValueExpressionBase>();
     return value != nullptr &&
-           (value->symbol.kind == slang::ast::SymbolKind::Variable ||
-            value->symbol.kind == slang::ast::SymbolKind::Net ||
+           (HoldsCell(value->symbol) ||
             value->symbol.kind == slang::ast::SymbolKind::ModportPort);
   };
   // Every scope the unit holds: its own, and each generate block built in it.

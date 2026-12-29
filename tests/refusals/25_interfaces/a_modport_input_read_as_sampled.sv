@@ -10,8 +10,8 @@ module Child (
   initial $display(bus.next);
   assert property (@(posedge bus.clk) bus.v == 0);
   assert property (@(posedge bus.clk) bus.both == 0);
-  assert property (@(posedge bus.clk) bus.next == 1);  // refused: a sampled value of an 'input' a modport gives an expression for is not yet supported
-  initial $display($past(bus.next, 1, , @(posedge bus.clk)));  // refused: a sampled value of an 'input' a modport gives an expression for is not yet supported
+  assert property (@(posedge bus.clk) bus.next == 1);  // refused: a sampled value of a modport 'input' whose expression computes a value is not yet supported
+  initial $display($past(bus.next, 1, , @(posedge bus.clk)));  // refused: a sampled value of a modport 'input' whose expression computes a value is not yet supported
 endmodule
 
 module Top;

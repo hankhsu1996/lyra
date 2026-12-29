@@ -18,11 +18,12 @@ namespace lyra::hir {
 // The storage a name a view defines designates. LRM 25.5.4 sends a modport
 // expression to LRM 23.3.3 for what it may be, and a connection there is a
 // continuous assignment whose sink is an lvalue -- so a name the view admits a
-// write to designates storage rather than computing anything, whatever it is
-// spelled as. The parts are that storage: one per declaration the expression
-// joins, most significant first, as LRM 23.2.2.1 orders the names a
-// concatenation bundles. A name designating one declaration has one part, which
-// is this shape with one entry rather than a case of its own.
+// write to always designates storage, and a name it offers only for reading
+// does where its expression names some. The parts are that storage: one per
+// declaration the expression joins, most significant first, as LRM 23.2.2.1
+// orders the names a concatenation bundles. A name designating one declaration
+// has one part, which is this shape with one entry rather than a case of its
+// own.
 struct ViewDefinedPlace {
   std::vector<MemberProjection> parts;
 
@@ -37,12 +38,11 @@ struct ViewDefinedPlace {
   auto operator==(const ViewDefinedPlace&) const -> bool = default;
 };
 
-// The value a name a view offers only for reading stands for. Nothing bounds
-// that expression to an lvalue, so it may be a constant, an arithmetic over the
-// interface's members, or a designator -- and the one representation covering
-// all of them is the subroutine the interface carries the evaluation out in,
-// since the expression names declarations that mean nothing where this
-// signature is read.
+// The value of a name that designates no storage, which only a name offered for
+// reading may be: a constant, an arithmetic over the interface's members, an
+// element a variable picks. It crosses as the subroutine the interface carries
+// the evaluation out in, since the expression names declarations that mean
+// nothing where this signature is read.
 //
 // `observes` is what a process waiting on the name waits on: a call shows
 // nothing to wait on, so the members the expression reads cross beside it, any
@@ -56,8 +56,8 @@ struct ViewComputedValue {
 };
 
 // What one port identifier of a modport means (LRM 25.5). Which of the two it
-// is follows from the direction the view declared, which is why the direction
-// itself is on no signature: a referrer never asks for it, it asks what the
+// is follows from the expression the view wrote. The direction the view
+// declared is on no signature: a referrer never asks for it, it asks what the
 // name is, and that is this.
 using ViewDefinedName = std::variant<ViewDefinedPlace, ViewComputedValue>;
 

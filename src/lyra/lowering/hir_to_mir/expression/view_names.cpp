@@ -163,8 +163,8 @@ auto LowerComputedValue(
   if (frame.reads_as_of == ReadsAsOf::kPreponed) {
     return diag::Fail(
         frame.span, diag::DiagCode::kUnsupportedExpressionForm,
-        "a sampled value of an 'input' a modport gives an expression for is "
-        "not yet supported");
+        "a sampled value of a modport 'input' whose expression computes a "
+        "value is not yet supported");
   }
   const hir::UnitObjectReceiver receiver = std::visit(
       Overloaded{
@@ -270,8 +270,8 @@ auto LowerViewNameParts(
   const hir::ViewDefinedPlace* place = PlaceOf(unit_lowerer, use);
   if (place == nullptr) {
     throw InternalError(
-        "LowerViewNameParts: a name a view offers only for reading is a value, "
-        "and the front end refuses a write to it");
+        "LowerViewNameParts: a name a view computes is offered only for "
+        "reading, and the front end refuses a write to it");
   }
   mir::Builder block = frame.Builder();
   std::vector<ViewPart> parts;
