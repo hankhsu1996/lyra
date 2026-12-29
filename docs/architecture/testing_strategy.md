@@ -347,3 +347,9 @@ The bodies of tests that keep a record, each with the question it asks:
 
 The second and third are the same kind of question along two axes: a cost no program can observe and
 no single compile shows, measured by compiling twice and holding one run to the other.
+
+One more body, `tests/refusals/`, asks what is said of a construct not yet carried out, and keeps
+its answers in its designs: `// refused: <message>` ends each line a refusal belongs to, and a
+design says those and nothing else. The lines beside them hold what is nearest to the refused form
+and is carried out, so a refusal that grows wider than its reason fails there. A form that starts
+being carried out fails its line too, and becomes a conformance case.

@@ -301,10 +301,12 @@ class RandomizeCall final : public GcObject {
   [[nodiscard]] auto Constant(const void* value, const value::ValueType& type)
       -> std::int64_t;
   // A term with no value: a member or a method reached through a handle that
-  // is null, an element of an array the call chooses the elements of that
-  // the array does not hold, or a member of a tagged union its tag does not
-  // name (LRM 11.9), each an evaluation error at `at` (LRM 18.5.12).
+  // is null, a component reached through a virtual interface that is null, an
+  // element of an array the call chooses the elements of that the array does
+  // not hold, or a member of a tagged union its tag does not name (LRM 11.9),
+  // each an evaluation error at `at` (LRM 18.5.12).
   [[nodiscard]] auto NoObject(base::SourceLocation at) -> std::int64_t;
+  [[nodiscard]] auto NoInterface(base::SourceLocation at) -> std::int64_t;
   [[nodiscard]] auto NoElement(base::SourceLocation at) -> std::int64_t;
   [[nodiscard]] auto WrongTag(base::SourceLocation at) -> std::int64_t;
 

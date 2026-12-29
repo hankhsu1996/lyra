@@ -1083,8 +1083,6 @@ A020_STANDING = frozenset({
      "slang::ast::UnaryOperator"),
     ("src/lyra/lowering/ast_to_hir/expression/slang_atoms.cpp",
      "KnownSystemName"),
-    ("src/lyra/lowering/ast_to_hir/statement/timing.cpp",
-     "slang::ast::TimingControlKind"),
     ("src/lyra/lowering/ast_to_hir/type.cpp", "slang::ast::SymbolKind"),
     ("src/lyra/lowering/ast_to_hir/unit_identity.cpp", "SymbolKind"),
     ("src/lyra/lowering/hir_to_mir/expression/system/file_io.cpp",

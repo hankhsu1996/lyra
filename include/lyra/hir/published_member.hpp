@@ -50,11 +50,8 @@ struct NetStorage {
 };
 
 // A member that is a `ref` port's internal name, holding no value of its own
-// and bound during elaboration to the variable it stands for (LRM 23.3.3.2),
-// where the binding says whether writing through it is permitted.
+// and bound during elaboration to the variable it stands for (LRM 23.3.3.2).
 struct ReferenceStorage {
-  ReferenceBinding binding{};
-
   auto operator==(const ReferenceStorage&) const -> bool = default;
 };
 
@@ -104,8 +101,8 @@ struct PublishedMember {
           [](const StructuralNetDecl& net) -> PublishedStorage {
             return NetStorage{.declaration = net};
           },
-          [](const StructuralReferenceDecl& reference) -> PublishedStorage {
-            return ReferenceStorage{.binding = reference.binding};
+          [](const StructuralReferenceDecl&) -> PublishedStorage {
+            return ReferenceStorage{};
           },
           // The four below hold a value settled before the simulation runs,
           // which nothing it does changes. What differs among them is who may

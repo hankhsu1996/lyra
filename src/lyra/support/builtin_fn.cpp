@@ -3341,6 +3341,10 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "constraint_no_object",
           .declaration = RuntimeFunction("ConstraintNoObject")};
+    case BuiltinFn::kConstraintNoInterface:
+      return {
+          .name = "constraint_no_interface",
+          .declaration = RuntimeFunction("ConstraintNoInterface")};
     case BuiltinFn::kConstraintNoElement:
       return {
           .name = "constraint_no_element",

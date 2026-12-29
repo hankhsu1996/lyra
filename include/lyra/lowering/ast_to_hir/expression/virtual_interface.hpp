@@ -8,6 +8,8 @@
 // published where this unit compiles, every constant is the value the type
 // fixes, and only the instance is chosen when the access runs.
 
+#include <string_view>
+
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
@@ -37,10 +39,12 @@ struct HeldDescent {
   InPublishedScope place;
 };
 
+// `name` is what the source names in `scope`, or `scope` itself, for a refusal
+// to say.
 auto DescendThroughHandle(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, hir::ExprId handle,
     const slang::ast::VirtualInterfaceType& handle_type,
-    const slang::ast::Scope& scope, source::Span span)
+    const slang::ast::Scope& scope, std::string_view name, source::Span span)
     -> diag::Result<HeldDescent>;
 
 // A member of the interface instance `handle` holds, `handle` being the already

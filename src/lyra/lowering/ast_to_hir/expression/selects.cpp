@@ -16,7 +16,6 @@
 
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/elaboration_constant_id.hpp"
@@ -50,10 +49,9 @@ auto LowerUnboundedLiteral(
     ExprLowerer& lowerer, WalkFrame frame, source::Span span)
     -> diag::Result<hir::Expr> {
   if (!frame.within_queue_select) {
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-        "'$' is not yet supported except as a queue index, a slice bound, or "
-        "a bound of a value range");
+    throw InternalError(
+        "LowerUnboundedLiteral: the front end admits '$' only in a select of a "
+        "queue and as a bound of a value range -- please report this as a bug");
   }
   return hir::Expr{
       .type = lowerer.Owner().Unit().builtins.int_type,
@@ -196,10 +194,9 @@ auto LowerElementSelectExpr(
   const auto& base_canonical = sel.value().type->getCanonicalType();
   if (!base_canonical.isString() && !sel.value().type->isIntegral() &&
       !sel.value().type->isUnpackedArray()) {
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-        "an element select of a value that is not integral, a string, or an "
-        "unpacked array is not yet supported");
+    throw InternalError(
+        "LowerElementSelectExpr: a value with elements is integral, a string "
+        "or an unpacked array -- please report this as a bug");
   }
   auto base_or = lowerer.LowerExpr(sel.value(), frame);
   if (!base_or) return std::unexpected(std::move(base_or.error()));
@@ -227,10 +224,9 @@ auto LowerRangeSelectExpr(
     const slang::ast::RangeSelectExpression& sel, source::Span span)
     -> diag::Result<hir::Expr> {
   if (!sel.value().type->isIntegral() && !sel.value().type->isUnpackedArray()) {
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-        "a range select of a value that is neither integral nor an unpacked "
-        "array is not yet supported");
+    throw InternalError(
+        "LowerRangeSelectExpr: a value with a range of elements is integral or "
+        "an unpacked array -- please report this as a bug");
   }
 
   auto base_or = lowerer.LowerExpr(sel.value(), frame);
@@ -342,10 +338,10 @@ auto LowerMemberAccessExpr(
         .span = frame.InternSpan(span),
     };
   }
-  return diag::Fail(
-      frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-      "a member access naming neither a structure member nor a class "
-      "property is not yet supported");
+  throw InternalError(
+      "LowerMemberAccessExpr: a member of a value is a structure's member, a "
+      "class's property or what a virtual interface reaches -- please report "
+      "this as a bug");
 }
 
 }  // namespace lyra::lowering::ast_to_hir

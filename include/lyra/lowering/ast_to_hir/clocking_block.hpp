@@ -70,7 +70,8 @@ struct DrivingVariableNaming {
 
 // Why the input half of `clockvar`, or its output half, is not carried, or
 // nothing where it is. A half not carried is no part of the block, and a use
-// reaching it is refused with this.
+// reaching it is refused with this at the clockvar, which is what it is about,
+// so any number of uses say it once.
 [[nodiscard]] auto InputRefusal(const slang::ast::ClockVarSymbol& clockvar)
     -> std::optional<base::DiagMessage>;
 [[nodiscard]] auto OutputRefusal(const slang::ast::ClockVarSymbol& clockvar)

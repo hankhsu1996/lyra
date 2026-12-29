@@ -27,7 +27,6 @@
 #include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/type_id.hpp"
-#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -92,8 +91,8 @@ class SymbolicDomain {
   [[nodiscard]] auto AtType(Operand operand, mir::TypeId type) const
       -> diag::Result<Operand>;
   [[nodiscard]] auto Convert(
-      hir::ConversionKind kind, Operand operand, mir::TypeId type,
-      source::SpanId span) const -> diag::Result<Value>;
+      hir::ConversionKind kind, Operand operand, mir::TypeId type) const
+      -> diag::Result<Value>;
   [[nodiscard]] auto ValueConversion(Operand operand, mir::TypeId type) const
       -> diag::Result<Value>;
 

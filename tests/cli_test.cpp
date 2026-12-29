@@ -4498,7 +4498,8 @@ TEST(LyraDump, ARefusalSaysTheUncheckedBuildGetsPastItOnlyWhereItDoes) {
         std::format("dump hir --assertions {} --top Test {}", policy, source));
   };
   constexpr std::string_view kSequenceEnd =
-      "error: a sequence or property instance is not yet supported here";
+      "error: a sequence used as an event, or its 'triggered' or 'matched' "
+      "method, is not yet supported";
   constexpr std::string_view kNote =
       "note: pass '--assertions skip' to leave the assertion out";
 

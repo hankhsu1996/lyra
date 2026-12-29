@@ -1,13 +1,14 @@
 #include <algorithm>
 #include <expected>
+#include <format>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/conversion.hpp"
@@ -55,7 +56,6 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
-#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -260,11 +260,13 @@ auto KeepsSampledValue(const ExprLowerer& lowerer, const hir::Expr& expr)
   return !ProceduralVarRead(expr).has_value() && !NamesConstant(lowerer, expr);
 }
 
-// A read of storage whose sampled value Lyra does not yet keep.
-auto SampledReadNotKept(source::SpanId span) -> diag::Result<void> {
-  return diag::Fail(
-      span, diag::DiagCode::kUnsupportedExpressionForm,
-      "a sampled value of storage reached this way is not yet supported");
+// `what` read as its sampled value, which is no storage of its own.
+[[noreturn]] void ThrowNamesNoSampledStorage(std::string_view what) {
+  throw InternalError(
+      std::format(
+          "RequireSampledRead: {} is read as storage that keeps a sampled "
+          "value -- please report this as a bug",
+          what));
 }
 
 // States, to the scope whose bodies are lowered, the storage `primary` names,
@@ -272,40 +274,36 @@ auto SampledReadNotKept(source::SpanId span) -> diag::Result<void> {
 // the storage held in the Preponed region (LRM 16.5.1). A property lies in an
 // object, whose class its access states it to; nothing else a primary names
 // here is storage the scope arms.
-auto RequireSampledPrimary(
-    const WalkFrame& frame, const hir::Primary& primary, source::SpanId span)
-    -> diag::Result<void> {
-  const auto require = [&](hir::ValueTarget cell) -> diag::Result<void> {
+void RequireSampledPrimary(
+    const WalkFrame& frame, const hir::Primary& primary) {
+  const auto require = [&](hir::ValueTarget cell) {
     frame.SampledPlacesOfScope().Require(std::move(cell));
-    return {};
   };
-  const auto scope_arms_nothing = [] -> diag::Result<void> { return {}; };
-  return std::visit(
+  std::visit(
       Overloaded{
-          [&](const hir::RoutedValueRef& r) { return require(r); },
-          [&](const hir::NamespaceValueRef& r) { return require(r); },
-          [&](const hir::StaticPropertyRef& r) { return require(r); },
-          [&](const hir::ProceduralVarRef&) { return scope_arms_nothing(); },
-          [&](const hir::RoutedViewPlaceRef&) {
-            return SampledReadNotKept(span);
+          [&](const hir::RoutedValueRef& r) { require(r); },
+          [&](const hir::NamespaceValueRef& r) { require(r); },
+          [&](const hir::StaticPropertyRef& r) { require(r); },
+          [](const hir::ProceduralVarRef&) {},
+          [](const hir::RoutedViewPlaceRef&) {
+            ThrowNamesNoSampledStorage("a name a modport defines");
           },
-          [&](const hir::RoutedViewValueRef&) {
-            return SampledReadNotKept(span);
+          [](const hir::RoutedViewValueRef&) {
+            ThrowNamesNoSampledStorage("a name a modport defines");
           },
-          [&](const hir::RoutedObjectRef&) { return SampledReadNotKept(span); },
-          [&](const hir::ClassPropertyRef&) { return scope_arms_nothing(); },
-          [&](const hir::ScopeArgumentRef&) {
-            return SampledReadNotKept(span);
+          [](const hir::RoutedObjectRef&) {
+            ThrowNamesNoSampledStorage("an instance");
           },
-          [&](const hir::IntegerLiteral&) { return scope_arms_nothing(); },
-          [&](const hir::StringLiteral&) { return scope_arms_nothing(); },
-          [&](const hir::RealLiteral&) { return scope_arms_nothing(); },
-          [&](const hir::NullLiteral&) { return scope_arms_nothing(); },
-          [&](const hir::ThisHandle&) { return scope_arms_nothing(); },
-          [&](const hir::RandomizedObject&) { return scope_arms_nothing(); },
-          [&](const hir::QueueLastIndex&) { return scope_arms_nothing(); },
-          [&](const hir::IterationBindingRef&) { return scope_arms_nothing(); },
-          [&](const hir::PatternVarRef&) { return scope_arms_nothing(); }},
+          [](const hir::ClassPropertyRef&) {},
+          [](const hir::ScopeArgumentRef&) {
+            ThrowNamesNoSampledStorage("a scope");
+          },
+          [](const hir::IntegerLiteral&) {}, [](const hir::StringLiteral&) {},
+          [](const hir::RealLiteral&) {}, [](const hir::NullLiteral&) {},
+          [](const hir::ThisHandle&) {}, [](const hir::RandomizedObject&) {},
+          [](const hir::QueueLastIndex&) {},
+          [](const hir::IterationBindingRef&) {},
+          [](const hir::PatternVarRef&) {}},
       primary);
 }
 
@@ -314,16 +312,16 @@ auto RequireSampledPrimary(
 // name, a static property named through a class or an object, or a member
 // reached through a virtual interface, which lies in whichever instance of
 // the interface the handle names, so every one arms it.
-auto RequireSampledRead(
-    const ExprLowerer& lowerer, const WalkFrame& frame, const hir::Expr& expr)
-    -> diag::Result<void> {
+void RequireSampledRead(
+    const ExprLowerer& lowerer, const WalkFrame& frame, const hir::Expr& expr) {
   if (const auto* primary = std::get_if<hir::PrimaryExpr>(&expr.data)) {
-    return RequireSampledPrimary(frame, primary->data, expr.span);
+    RequireSampledPrimary(frame, primary->data);
+    return;
   }
   if (const auto* access =
           std::get_if<hir::StaticMemberAccessExpr>(&expr.data)) {
-    return RequireSampledRead(
-        lowerer, frame, lowerer.HirExprs().Get(access->member));
+    RequireSampledRead(lowerer, frame, lowerer.HirExprs().Get(access->member));
+    return;
   }
   if (const auto* access =
           std::get_if<hir::InterfaceMemberAccessExpr>(&expr.data)) {
@@ -332,10 +330,10 @@ auto RequireSampledRead(
       frame.SampledPlacesOfScope().Require(
           MemberOfEveryScope{
               .scope_class = access->scope_class, .member = *member});
-      return {};
+      return;
     }
   }
-  return SampledReadNotKept(expr.span);
+  ThrowNamesNoSampledStorage("an expression naming no cell");
 }
 
 // Whether the source wrote the conversion as a cast to a type, whose value is
@@ -538,9 +536,7 @@ auto LowerAsPlaceAt(
   // scope samples, so the two are decided here together.
   if (frame.reads_as_of == ReadsAsOf::kPreponed && keeps_sampled_value &&
       lowerer.Owner().Unit().types.Get(raw_or->type).DereferencesToStorage()) {
-    if (auto required = RequireSampledRead(lowerer, frame, expr); !required) {
-      return std::unexpected(std::move(required.error()));
-    }
+    RequireSampledRead(lowerer, frame, expr);
   }
   return PlaceContents(
       lowerer.Owner().Unit(), frame, *std::move(raw_or), keeps_sampled_value);

@@ -9,6 +9,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/stmt.hpp"
@@ -110,8 +111,8 @@ auto LowerClockingDrive(
   }
   if (const auto refused = OutputRefusal(clockvar)) {
     return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-        *refused);
+        frame.InternSpan(frontend::PointSpanOf(clockvar.location)),
+        diag::DiagCode::kUnsupportedExpressionForm, *refused);
   }
   if (under.selects_a_member) {
     return diag::Fail(

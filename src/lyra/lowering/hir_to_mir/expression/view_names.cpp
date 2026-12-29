@@ -158,6 +158,14 @@ auto LowerComputedValue(
     ExprLowerer& lowerer, const WalkFrame& frame, const ViewNameUse& use,
     const hir::ViewComputedValue& computed, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
+  // What computes the value reads the members as they stand now, where a
+  // sampled value is computed from the members' sampled values (LRM 16.5.1).
+  if (frame.reads_as_of == ReadsAsOf::kPreponed) {
+    return diag::Fail(
+        frame.span, diag::DiagCode::kUnsupportedExpressionForm,
+        "a sampled value of an 'input' a modport gives an expression for is "
+        "not yet supported");
+  }
   const hir::UnitObjectReceiver receiver = std::visit(
       Overloaded{
           [](const hir::ViewValueRoute* route) -> hir::UnitObjectReceiver {
@@ -294,10 +302,9 @@ auto LowerViewNamePlace(
     ExprLowerer& lowerer, WalkFrame frame, const ViewNameUse& use)
     -> diag::Result<AccessPath> {
   if (!IsOneViewPlace(lowerer.Owner(), use)) {
-    return diag::Fail(
-        frame.span, diag::DiagCode::kUnsupportedExpressionForm,
-        "naming one place of a name a modport joins or computes is not yet "
-        "supported");
+    throw InternalError(
+        "LowerViewNamePlace: a name a modport joins or computes is asked for "
+        "as one place -- please report this as a bug");
   }
   auto parts = LowerViewNameParts(lowerer, frame, use);
   if (!parts) return std::unexpected(std::move(parts.error()));

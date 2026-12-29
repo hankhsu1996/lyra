@@ -138,6 +138,18 @@ struct ForeignLayoutStep {
       -> std::strong_ordering = default;
 };
 
+// A cross of a covergroup (LRM 19.6), which declares the types of its value
+// tuples in a scope of its own (LRM 19.6.1.3), told from the others of its
+// covergroup by where it stands among that covergroup's declarations, since a
+// cross need not be labelled.
+struct CoverCrossStep {
+  std::uint32_t position = 0;
+
+  auto operator==(const CoverCrossStep&) const -> bool = default;
+  auto operator<=>(const CoverCrossStep&) const
+      -> std::strong_ordering = default;
+};
+
 // One scope on the way from a compilation unit down to a declaration: what
 // kind of scope it is, and what tells it from the others of that kind in the
 // scope holding it. The kind is part of the step because one scope may give a
@@ -145,7 +157,7 @@ struct ForeignLayoutStep {
 using DefPathData = std::variant<
     GenerateBlockStep, ClassStep, SubroutineStep, NamedBlockStep,
     ClockingBlockStep, UnnamedBlockStep, TypeStep, UnnamedTypeStep, StaticsStep,
-    ForeignLayoutStep>;
+    ForeignLayoutStep, CoverCrossStep>;
 
 // Which declaration of a compilation unit one is, as the scopes the source
 // nests it in, outermost first, the declaration itself last. Every identifier
@@ -202,7 +214,8 @@ struct DefPath {
           [](const TypeStep&) { return false; },
           [](const UnnamedTypeStep&) { return false; },
           [](const StaticsStep&) { return false; },
-          [](const ForeignLayoutStep&) { return false; }},
+          [](const ForeignLayoutStep&) { return false; },
+          [](const CoverCrossStep&) { return false; }},
       path.data.back());
 }
 
@@ -222,7 +235,8 @@ struct DefPath {
             [](const TypeStep&) { return true; },
             [](const UnnamedTypeStep&) { return false; },
             [](const StaticsStep&) { return false; },
-            [](const ForeignLayoutStep&) { return false; }},
+            [](const ForeignLayoutStep&) { return false; },
+            [](const CoverCrossStep&) { return false; }},
         step);
   };
   return std::ranges::all_of(path.data, spelled);
@@ -272,6 +286,9 @@ struct DefPath {
             [](const StaticsStep&) { return std::string{"<statics>"}; },
             [](const ForeignLayoutStep& layout) {
               return std::format("<C structure {}>", layout.position);
+            },
+            [](const CoverCrossStep& cross) {
+              return std::format("<cross {}>", cross.position);
             }},
         step);
   }
@@ -355,6 +372,9 @@ struct QualifiedName {
             [](const StaticsStep&) { return std::string{"S;"}; },
             [&](const ForeignLayoutStep& layout) {
               return placed('F', layout.position);
+            },
+            [&](const CoverCrossStep& cross) {
+              return placed('x', cross.position);
             }},
         step);
   }
@@ -403,6 +423,9 @@ struct std::hash<lyra::support::DefPath> {
               [](const lyra::support::StaticsStep&) {},
               [&](const lyra::support::ForeignLayoutStep& layout) {
                 HashField(seed, layout.position);
+              },
+              [&](const lyra::support::CoverCrossStep& cross) {
+                HashField(seed, cross.position);
               }},
           step);
     }

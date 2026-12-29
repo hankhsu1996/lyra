@@ -2,6 +2,7 @@
 
 #include <expected>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -15,7 +16,6 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_builders.hpp"
@@ -86,7 +86,7 @@ auto ReachThroughHandle(
       const slang::ast::Symbol& view = port->getParentScope()->asSymbol();
       auto held = DescendThroughHandle(
           unit_lowerer, frame, handle, handle_type, *view.getParentScope(),
-          span);
+          port->name, span);
       if (!held) return std::unexpected(std::move(held.error()));
       const hir::ScopeClassId scope_class = held->place.scope_class;
       const hir::PublishedViewNameId name =
@@ -107,7 +107,8 @@ auto ReachThroughHandle(
   const auto* instance = item->as_if<slang::ast::InstanceSymbol>();
   auto descent = DescendThroughHandle(
       unit_lowerer, frame, handle, handle_type,
-      instance != nullptr ? instance->body : *item->getParentScope(), span);
+      instance != nullptr ? instance->body : *item->getParentScope(),
+      item->name, span);
   if (!descent) return std::unexpected(std::move(descent.error()));
   if (instance != nullptr) {
     return HeldInstance{
@@ -121,11 +122,7 @@ auto ReachThroughHandle(
   const auto published = scope.FindMember(
       item->name, support::Extended(scope.class_path, descent->place.within));
   if (!published.has_value()) {
-    // LRM 25.9.
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-        "reaching anything but a variable, a net or a constant of an "
-        "interface through a virtual interface is not yet supported");
+    return NotReachedFromHere(frame.InternSpan(span), item->name);
   }
   return HeldMember{
       .access =
@@ -141,7 +138,7 @@ auto ReachThroughHandle(
 auto DescendThroughHandle(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, hir::ExprId handle,
     const slang::ast::VirtualInterfaceType& handle_type,
-    const slang::ast::Scope& scope, source::Span span)
+    const slang::ast::Scope& scope, std::string_view name, source::Span span)
     -> diag::Result<HeldDescent> {
   // Every scope between the instance the handle holds and `scope` -- an
   // interface it instantiates, a generate block, a named block or subroutine --
@@ -162,11 +159,7 @@ auto DescendThroughHandle(
   std::optional<PublishedDescent> descended = unit_lowerer.DescendPublished(
       held, handle_type.iface.body, scope, select_of);
   if (!descended.has_value()) {
-    // LRM 25.9.
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-        "reaching this name through a virtual interface is not yet "
-        "supported");
+    return NotReachedFromHere(frame.InternSpan(span), name);
   }
   // A descent to a scope selects one object at every step, since a scope is
   // inside one of them.

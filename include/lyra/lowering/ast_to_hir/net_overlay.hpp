@@ -20,11 +20,13 @@ class UnitLowerer;
 
 // For each operand of `expr`, in the order written, the declaration of the net
 // it names part of: a net or a constant select of one, with selects folded
-// against `eval_scope`, and nothing for an operand that names no net. A
-// concatenation nested in another contributes its own operands, so `expr` is a
-// net lvalue (LRM 10.11 `net_lvalue`) exactly where every one names a net. A
-// net named twice is listed twice. A net whose kind no declaration here can
-// hold is refused where it is declared.
+// against `eval_scope`, and nothing for an operand that names no net or names
+// no one net -- a select of a name a modport joins several under. A
+// concatenation nested in another contributes its own operands, and such a
+// name whole contributes each net it joins, so where every one names a net
+// `expr` is a net lvalue (LRM 10.11 `net_lvalue`). A net named twice is listed
+// twice. A net whose kind no declaration here can hold is refused where it is
+// declared.
 auto NetsOfOperands(
     UnitLowerer& unit_lowerer, const slang::ast::Symbol& eval_scope,
     const slang::ast::Expression& expr)

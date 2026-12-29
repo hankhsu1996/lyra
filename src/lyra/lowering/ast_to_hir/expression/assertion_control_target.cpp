@@ -7,11 +7,13 @@
 #include <variant>
 
 #include <slang/ast/Expression.h>
+#include <slang/ast/SemanticFacts.h>
 #include <slang/ast/Symbol.h>
 #include <slang/ast/expressions/CallExpression.h>
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/symbols/BlockSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
+#include <slang/ast/symbols/SubroutineSymbols.h>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
@@ -42,8 +44,8 @@ auto InstanceObject(
   const auto& instance = named.symbol->as<slang::ast::InstanceSymbol>();
   const RouteOrigin origin =
       unit_lowerer.StartOf(frame, *named.symbol, named.hierRef);
-  auto route =
-      unit_lowerer.RouteToScopeOrRefuse(frame, instance.body, origin, span);
+  auto route = unit_lowerer.RouteToScopeOrRefuse(
+      frame, instance.body, origin, instance.getArrayName(), span);
   if (!route) return std::unexpected(std::move(route.error()));
   const hir::TypeId object_type = unit_lowerer.ScopeClassTypeOf(
       unit_lowerer.ScopeClassOfInstance(instance));
@@ -59,7 +61,8 @@ auto GenerateBlockObject(
   const auto& block = named.symbol->as<slang::ast::GenerateBlockSymbol>();
   const RouteOrigin origin =
       unit_lowerer.StartOf(frame, *named.symbol, named.hierRef);
-  auto route = unit_lowerer.RouteToScopeOrRefuse(frame, block, origin, span);
+  auto route =
+      unit_lowerer.RouteToScopeOrRefuse(frame, block, origin, block.name, span);
   if (!route) return std::unexpected(std::move(route.error()));
   const hir::TypeId object_type =
       unit_lowerer.ScopeClassTypeOf(unit_lowerer.PublishedClassOf(block));
@@ -81,8 +84,8 @@ auto ArrayObjects(
   if (const std::optional<InstanceArrayShape> shape =
           ResolveInstanceArrayShape(array)) {
     for (const slang::ast::InstanceSymbol* element : shape->elements) {
-      auto route =
-          unit_lowerer.RouteToScopeOrRefuse(frame, element->body, origin, span);
+      auto route = unit_lowerer.RouteToScopeOrRefuse(
+          frame, element->body, origin, array.name, span);
       if (!route) return std::unexpected(std::move(route.error()));
       const hir::TypeId object_type = unit_lowerer.ScopeClassTypeOf(
           unit_lowerer.ScopeClassOfInstance(*element));
@@ -104,7 +107,8 @@ auto LoopBlocks(
   const slang::ast::Scope& holder = *loop.getParentScope();
   const RouteOrigin origin =
       unit_lowerer.StartOf(frame, *named.symbol, named.hierRef);
-  auto route = unit_lowerer.RouteToScopeOrRefuse(frame, holder, origin, span);
+  auto route =
+      unit_lowerer.RouteToScopeOrRefuse(frame, holder, origin, loop.name, span);
   if (!route) return std::unexpected(std::move(route.error()));
   const auto [scope_class, published] = unit_lowerer.PublishedLoopOf(loop);
   const hir::TypeId holder_type = unit_lowerer.ScopeClassTypeOf(scope_class);
@@ -157,7 +161,14 @@ auto TargetOf(
     case slang::ast::SymbolKind::GenerateBlock:
       return GenerateBlockObject(unit_lowerer, frame, named, span);
     case slang::ast::SymbolKind::StatementBlock:
+      return ExtentOf(unit_lowerer, frame, named, span);
+    // The body of an import is foreign code (LRM 35.5), which holds no
+    // assertion.
     case slang::ast::SymbolKind::Subroutine:
+      if (named.symbol->as<slang::ast::SubroutineSymbol>().flags.has(
+              slang::ast::MethodFlags::DPIImport)) {
+        return nothing();
+      }
       return ExtentOf(unit_lowerer, frame, named, span);
 
     // No statement the tasks control can stand in these: a clocking block

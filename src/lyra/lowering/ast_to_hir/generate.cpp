@@ -129,7 +129,7 @@ auto BuildTheLoop(
       frame.current_structural_scope->structural_data_objects.Get(variable)
           .type;
   auto index_ref = unit_lowerer.MakeRoutedValueRef(
-      loop_variable, lowerer.Frame(), ScopeRoute::Enclosing({}));
+      loop_variable, lowerer.Frame(), ScopeRoute::Enclosing({}), span);
   if (!index_ref) return std::unexpected(std::move(index_ref.error()));
   const hir::ExprId index_read = frame.Exprs().Add(
       hir::MakeRefExpr(*index_ref, variable_type, frame.InternSpan(span)));

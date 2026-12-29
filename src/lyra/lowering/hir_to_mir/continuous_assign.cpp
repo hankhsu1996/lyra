@@ -339,7 +339,8 @@ auto NamesCarriableObject(
                 },
                 [](const hir::FieldProjection&) { return true; },
                 [](const hir::IndexProjection&) { return false; },
-                [](const hir::PropertyProjection&) { return false; }},
+                [](const hir::PropertyProjection&) { return false; },
+                [](const hir::InterfaceComponentProjection&) { return false; }},
             projection.kind);
       });
   const hir::Expr& base = scope.code.exprs.Get(place.base);

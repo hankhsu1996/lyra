@@ -17,7 +17,6 @@
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/type_id.hpp"
-#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -104,8 +103,8 @@ class ConcreteDomain {
   [[nodiscard]] static auto Null(mir::TypeId type) -> diag::Result<Value>;
   // The conversion of `kind` of `operand` to `type` (LRM 6.24, 11.8.2).
   [[nodiscard]] auto Convert(
-      hir::ConversionKind kind, Operand operand, mir::TypeId type,
-      source::SpanId span) const -> diag::Result<Value>;
+      hir::ConversionKind kind, Operand operand, mir::TypeId type) const
+      -> diag::Result<Value>;
   // `operand` converted to `type` as an assignment converts it (LRM 10.7).
   [[nodiscard]] auto ValueConversion(Operand operand, mir::TypeId type) const
       -> diag::Result<Value>;

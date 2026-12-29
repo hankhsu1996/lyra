@@ -5,6 +5,7 @@
 #include <utility>
 #include <variant>
 
+#include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
@@ -547,7 +548,9 @@ auto AtEachElement(
   mir::Builder block = w.Block();
   const std::optional<hir::TypeId> element = ElementTypeOf(w, type);
   if (!element.has_value()) {
-    return Unsupported(span, "this kind of array");
+    throw InternalError(
+        "AtEachElement: iterates a type that is no unpacked array -- please "
+        "report this as a bug");
   }
   const std::optional<mir::TypeId> held_index = IndexTypeOf(unit_lowerer, type);
   if (!held_index.has_value()) {

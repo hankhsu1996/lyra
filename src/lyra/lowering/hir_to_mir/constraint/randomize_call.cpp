@@ -153,6 +153,10 @@ auto ListedDeclarationOf(const ConstraintWriter& w, hir::ExprId variable)
             std::get_if<hir::PropertyProjection>(&projection.kind)) {
       return instance(property->property);
     }
+    if (std::holds_alternative<hir::InterfaceComponentProjection>(
+            projection.kind)) {
+      return declared(std::nullopt, support::RandomQualifier::kNone);
+    }
   }
   const auto* primary =
       std::get_if<hir::PrimaryExpr>(&HirExpr(w, place.base).data);

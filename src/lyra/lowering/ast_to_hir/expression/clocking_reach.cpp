@@ -8,7 +8,6 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/clocking_block_id.hpp"
 #include "lyra/hir/expr.hpp"
@@ -29,7 +28,6 @@
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
-#include "lyra/source/span_id.hpp"
 #include "lyra/support/def_path.hpp"
 #include "slang/ast/HierarchicalReference.h"
 #include "slang/ast/expressions/MiscExpressions.h"
@@ -91,12 +89,6 @@ auto OwnPart(const DeclaredClocking& declared, const ClockingPart& part)
             return *found->second.driving;
           }},
       part);
-}
-
-auto NotReached(source::SpanId span) -> std::unexpected<diag::Diagnostic> {
-  return diag::Fail(
-      span, diag::DiagCode::kUnsupportedExpressionForm,
-      "reaching a clocking block through this name is not yet supported");
 }
 
 // Whether `origin` reaches `block` where this unit's own scope declares it,
@@ -191,7 +183,7 @@ auto LowerClockingPart(
         unit_lowerer, frame, handle_id,
         through.handle->type->getCanonicalType()
             .as<slang::ast::VirtualInterfaceType>(),
-        *naming.block, span);
+        *naming.block, naming.block->name, span);
     if (!descent) return std::unexpected(std::move(descent.error()));
     const hir::ScopeClassSignature& published =
         unit_lowerer.Unit().scope_classes.Signature(descent->place.scope_class);
@@ -200,7 +192,9 @@ auto LowerClockingPart(
         HolderPath(
             published_as,
             support::Extended(published.class_path, descent->place.within)));
-    if (!member.has_value()) return NotReached(frame.InternSpan(span));
+    if (!member.has_value()) {
+      return NotReachedFromHere(frame.InternSpan(span), naming.block->name);
+    }
     return hir::Expr{
         .type = type,
         .data =
@@ -222,10 +216,10 @@ auto LowerClockingPart(
               .leaf = own_leaf(*own)},
           frame.InternSpan(span));
     }
-    auto route = unit_lowerer.RouteToScope(frame, *naming.block, origin);
+    auto route = unit_lowerer.RouteToScopeOrRefuse(
+        frame, *naming.block, origin, naming.block->name, span);
     if (!route) return std::unexpected(std::move(route.error()));
-    if (!route->has_value()) return NotReached(frame.InternSpan(span));
-    ScopeRoute& reached = **route;
+    ScopeRoute& reached = *route;
     auto leaf = std::visit(
         Overloaded{
             [&](const InPublishedScope& on) -> std::optional<hir::DataLeaf> {
@@ -250,7 +244,9 @@ auto LowerClockingPart(
               return std::nullopt;
             }},
         reached.place);
-    if (!leaf.has_value()) return NotReached(frame.InternSpan(span));
+    if (!leaf.has_value()) {
+      return NotReachedFromHere(frame.InternSpan(span), naming.block->name);
+    }
     return unit_lowerer.MakeRoutedMemberRef(
         frame.Current(),
         hir::ValueRoute{
@@ -275,7 +271,9 @@ auto LandingOf(
     const auto callable = unit_lowerer.Unit()
                               .scope_classes.Signature(scope_class)
                               .callables.IdOf(std::string{name});
-    if (!callable.has_value()) return NotReached(frame.InternSpan(span));
+    if (!callable.has_value()) {
+      return NotReachedFromHere(frame.InternSpan(span), naming.block->name);
+    }
     return hir::PublishedLanding{
         .scope_class = scope_class,
         .callable = *callable,
@@ -304,22 +302,19 @@ auto LandingOf(
                   .block = own->id,
                   .clockvar = own->clockvars.at(&clockvar).position};
             }
-            auto route = unit_lowerer.RouteToScope(
-                frame, *naming.block->getParentScope(), origin);
+            auto route = unit_lowerer.RouteToScopeOrRefuse(
+                frame, *naming.block->getParentScope(), origin,
+                naming.block->name, span);
             if (!route) return std::unexpected(std::move(route.error()));
-            if (!route->has_value()) return NotReached(frame.InternSpan(span));
-            const auto* on = std::get_if<InPublishedScope>(&(*route)->place);
+            const auto* on = std::get_if<InPublishedScope>(&route->place);
             if (on == nullptr) {
-              return diag::Fail(
-                  frame.InternSpan(span),
-                  diag::DiagCode::kUnsupportedExpressionForm,
-                  "a drive of a clocking block another scope of the same "
-                  "design element declares is not yet supported");
+              return NotReachedFromHere(
+                  frame.InternSpan(span), naming.block->name);
             }
             const hir::ScopeClassId scope_class = on->scope_class;
             return published(
                 scope_class, unit_lowerer.MakeRoutedObjectRef(
-                                 frame.Current(), **std::move(route),
+                                 frame.Current(), *std::move(route),
                                  unit_lowerer.ScopeClassTypeOf(scope_class)));
           }},
       naming.reach);

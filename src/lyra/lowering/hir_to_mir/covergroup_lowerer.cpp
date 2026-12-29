@@ -19,7 +19,6 @@
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/callee_interface.hpp"
@@ -1855,10 +1854,10 @@ class ClassWriter {
         decl_->sampling);
     if (!sampler.has_value()) return {};
     if (!decl_->sample_formals.empty()) {
-      return diag::Fail(
-          decl_->span, diag::DiagCode::kUnsupportedClassFeature,
-          "a covergroup sampled on an event whose 'sample' takes arguments is "
-          "not yet supported");
+      throw InternalError(
+          "StartSampling: a covergroup is sampled on an event or declares what "
+          "its 'sample' takes, never both (LRM 19.3) -- please report this as "
+          "a bug");
     }
     mir::CompilationUnit& unit = Unit();
     ClosureBuilder closure(unit, e.Frame(), support::ClosureKind::kFnOnce);
@@ -3025,11 +3024,9 @@ auto LowerCovergroupMethodCallExpr(
       const CovergroupClass cls =
           CovergroupClassOf(unit_lowerer, call.covergroup);
       if (given.size() != call.arguments.size()) {
-        return diag::Fail(
-            lowerer.HirExprs().Get(through->instance).span,
-            diag::DiagCode::kUnsupportedClassFeature,
-            "a default argument of a covergroup's 'sample' is not yet "
-            "supported");
+        throw InternalError(
+            "LowerCovergroupMethodCallExpr: a call of 'sample' states every "
+            "argument, a default among them -- please report this as a bug");
       }
       auto object = instance();
       if (!object) return std::unexpected(std::move(object.error()));

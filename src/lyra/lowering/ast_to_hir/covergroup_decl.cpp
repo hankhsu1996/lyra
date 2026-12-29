@@ -661,17 +661,12 @@ class DeclBuilder {
                                  ? nullptr
                                  : element->getCanonicalType()
                                        .as_if<slang::ast::UnpackedStructType>();
-        if (fields == nullptr) {
+        if (fields == nullptr ||
+            fields->fields.size() != cross.targets.size()) {
           throw InternalError(
               "DeclBuilder::Select: the front end admits only the cross's "
-              "queue of value tuples as its set expression");
-        }
-        // The front end declares the tuple's structure with no fields, so
-        // there is no component of a tuple to read.
-        if (fields->fields.size() != cross.targets.size()) {
-          return Fail(
-              frame_.InternSpan(span_),
-              "a cross bin given by a set expression of value tuples");
+              "queue of value tuples as its set expression, each tuple holding "
+              "a value per crossed item (LRM 19.6.1.3)");
         }
         auto tuples = AddLowered(set.expr);
         if (!tuples) return std::unexpected(std::move(tuples.error()));
@@ -684,7 +679,7 @@ class DeclBuilder {
         for (const slang::ast::CoverpointSymbol* point : cross.targets) {
           if (point->getType().isFloating()) {
             return Fail(
-                frame_.InternSpan(span_),
+                frame_.InternSpan(frontend::SpanOf(with.sourceRange)),
                 "a cross's 'with' filter over a coverpoint of real values");
           }
         }

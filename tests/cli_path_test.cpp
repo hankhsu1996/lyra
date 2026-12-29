@@ -8664,68 +8664,6 @@ TEST(LyraRun, ASecondDriverOfANetNoNetTypeResolvesIsTheDesignsError) {
   }
 }
 
-// A net of a type no net type resolves has no positions a resolution reaches,
-// so an alias or a bidirectional connection that would place them in one with
-// another net's is not yet carried out, and says so where it is written,
-// rather than reaching either.
-TEST(LyraRun, AJoinOfANetNoNetTypeResolvesIsNotYetSupported) {
-  const std::string& backend = ThePathName();
-  const auto lyra = ResolveLyra();
-  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
-  auto tmp_or = MakeScratchDir();
-  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
-  const auto src = *tmp_or / "aliased.sv";
-  std::ofstream(src) << "module Mid (input real q, input real z);\n"
-                        "  alias q = z;\n"
-                        "endmodule\n"
-                        "module Test;\n"
-                        "  Mid m (.q(1.5), .z());\n"
-                        "endmodule\n";
-  const std::vector<std::string> args = {
-      "run", "--backend", backend, "--no-color", "--top", "Test", src.string()};
-  const auto run = RunChildProcess(lyra, args);
-  EXPECT_THAT(run, ExitedWithCode(Ne(0)))
-      << backend << run.stdout_text << run.stderr_text;
-  EXPECT_NE(
-      run.stderr_text.find(
-          "aliased.sv:2:3: error: a connection or an alias reaching a net "
-          "whose data type no net type resolves is not yet supported"),
-      std::string::npos)
-      << backend << run.stderr_text;
-  EXPECT_EQ(run.stderr_text.find("internal error"), std::string::npos)
-      << backend << run.stderr_text;
-}
-
-// An inout port may be connected to a net of another width (LRM 23.3.3.3), and
-// joining only the positions both sides have is not yet carried out.
-TEST(LyraRun, AnInoutPortConnectedToANetOfAnotherWidthIsNotYetSupported) {
-  const std::string& backend = ThePathName();
-  const auto lyra = ResolveLyra();
-  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
-  auto tmp_or = MakeScratchDir();
-  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
-  const auto src = *tmp_or / "widths.sv";
-  std::ofstream(src) << "module Leaf (inout wire [3:0] p);\n"
-                        "endmodule\n"
-                        "module Test;\n"
-                        "  wire [7:0] q;\n"
-                        "  Leaf leaf (.p(q));\n"
-                        "endmodule\n";
-  const std::vector<std::string> args = {
-      "run", "--backend", backend, "--no-color", "--top", "Test", src.string()};
-  const auto run = RunChildProcess(lyra, args);
-  EXPECT_THAT(run, ExitedWithCode(Ne(0)))
-      << backend << run.stdout_text << run.stderr_text;
-  EXPECT_NE(
-      run.stderr_text.find(
-          "widths.sv:5:17: error: an inout port connected to a net of a "
-          "different width is not yet supported"),
-      std::string::npos)
-      << backend << run.stderr_text;
-  EXPECT_EQ(run.stderr_text.find("internal error"), std::string::npos)
-      << backend << run.stderr_text;
-}
-
 // The lines of `stderr_text` that report an error, each without its source
 // excerpt.
 auto ErrorLines(std::string_view stderr_text) -> std::vector<std::string_view> {

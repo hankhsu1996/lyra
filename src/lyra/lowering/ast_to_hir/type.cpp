@@ -1786,21 +1786,10 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   // so they are not worked out a second time.
   bool constructor_refused = false;
   if (constructor_sym != nullptr) {
-    // LRM 8.7 gives a constructor the argument conventions of any other
-    // subroutine call, but a construction yields the object it built and so
-    // carries nothing a value could travel back to the caller in.
-    const bool passes_back = std::ranges::any_of(
-        constructor_sym->getArguments(), [](const auto* formal) {
-          return formal->direction == slang::ast::ArgumentDirection::Out ||
-                 formal->direction == slang::ast::ArgumentDirection::InOut;
-        });
-    if (passes_back) {
-      Report(
-          diag::Make(
-              class_frame.InternSpan(span),
-              diag::DiagCode::kUnsupportedClassFeature,
-              "a constructor with an 'output' or 'inout' argument is not yet "
-              "supported"));
+    if (auto taken = RefuseValuePassedBack(
+            *constructor_sym, class_frame.InternSpan(span));
+        !taken) {
+      Report(std::move(taken.error()));
       constructor_refused = true;
     } else if (auto ctor_or = LowerConstructorDecl(
                    *this, *constructor_sym, class_frame,

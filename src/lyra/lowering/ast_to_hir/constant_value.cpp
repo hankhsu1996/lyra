@@ -1,5 +1,6 @@
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <utility>
@@ -41,6 +42,22 @@ auto PartType(const slang::ast::Type& type, std::size_t index)
       "that places none -- please report this as a bug");
 }
 
+// Whether a value of `type` holds an array whose size a construction settles,
+// at any depth.
+auto HoldsArrayWithNoSize(const slang::ast::Type& type) -> bool {
+  const slang::ast::Type& held = type.getCanonicalType();
+  if (held.isDynamicallySizedArray()) return true;
+  if (held.isUnpackedArray()) {
+    return HoldsArrayWithNoSize(*held.getArrayElementType());
+  }
+  const auto* structure = held.as_if<slang::ast::UnpackedStructType>();
+  return structure != nullptr &&
+         std::ranges::any_of(
+             structure->fields, [](const slang::ast::FieldSymbol* field) {
+               return HoldsArrayWithNoSize(field->getType());
+             });
+}
+
 }  // namespace
 
 auto DeclaredConstant(const slang::ast::Symbol& symbol)
@@ -59,6 +76,19 @@ auto SettledValueOf(const slang::ast::ValueSymbol& constant)
   return constant.as<slang::ast::ParameterSymbol>().getValue();
 }
 
+auto ConstantNotYetSupported(const slang::ast::Type& type, source::SpanId span)
+    -> std::unexpected<diag::Diagnostic> {
+  if (HoldsArrayWithNoSize(type)) {
+    return diag::Fail(
+        span, diag::DiagCode::kUnsupportedExpressionForm,
+        "a constant holding a dynamic array, a queue or an associative array "
+        "is not yet supported");
+  }
+  return diag::Fail(
+      span, diag::DiagCode::kUnsupportedExpressionForm,
+      "a constant of type '{}' is not yet supported", type.toString());
+}
+
 auto MakeConstantValue(
     const slang::ConstantValue& cv, const slang::ast::Type& type,
     source::SpanId span) -> diag::Result<hir::ConstantValue> {
@@ -66,10 +96,7 @@ auto MakeConstantValue(
   // A settled value is lowered as data or as its parts composed, and an array
   // with no size of its own is neither: a construction settles its size.
   if (held.isDynamicallySizedArray()) {
-    return diag::Fail(
-        span, diag::DiagCode::kUnsupportedExpressionForm,
-        "a constant holding a dynamic array, a queue or an associative array "
-        "is not yet supported");
+    return ConstantNotYetSupported(type, span);
   }
   if (cv.isInteger()) {
     return hir::ConstantValue{
@@ -96,9 +123,7 @@ auto MakeConstantValue(
     }
     return hir::ConstantValue{.data = std::move(components)};
   }
-  return diag::Fail(
-      span, diag::DiagCode::kUnsupportedExpressionForm,
-      "a constant of this type is not yet supported");
+  return ConstantNotYetSupported(type, span);
 }
 
 auto MakeConstantValueExpr(

@@ -616,6 +616,11 @@ auto ConstraintNoObject(const value::ObjectRef& p, base::SourceLocation at)
   return CallOf(p).NoObject(at);
 }
 
+auto ConstraintNoInterface(const value::ObjectRef& p, base::SourceLocation at)
+    -> std::int64_t {
+  return CallOf(p).NoInterface(at);
+}
+
 auto ConstraintNoElement(const value::ObjectRef& p, base::SourceLocation at)
     -> std::int64_t {
   return CallOf(p).NoElement(at);

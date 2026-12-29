@@ -318,10 +318,13 @@ template <value::LyraValue T>
 }
 
 // The terms with no value (LRM 18.5.12): a member read or a method called
-// through a null handle, an element a random array does not hold, and a member
-// of a tagged union its tag does not name (LRM 11.9), each an evaluation error
-// where the operation was written.
+// through a null handle, a component read through a null virtual interface, an
+// element a random array does not hold, and a member of a tagged union its tag
+// does not name (LRM 11.9), each an evaluation error where the operation was
+// written, and the virtual interface's one that ends the run (LRM 25.9).
 [[nodiscard]] auto ConstraintNoObject(
+    const value::ObjectRef& p, base::SourceLocation at) -> std::int64_t;
+[[nodiscard]] auto ConstraintNoInterface(
     const value::ObjectRef& p, base::SourceLocation at) -> std::int64_t;
 [[nodiscard]] auto ConstraintNoElement(
     const value::ObjectRef& p, base::SourceLocation at) -> std::int64_t;

@@ -16,8 +16,6 @@ auto PortDirectionKeyword(PortDirection direction) -> std::string_view {
       return "inout";
     case PortDirection::kRef:
       return "ref";
-    case PortDirection::kConstRef:
-      return "const ref";
   }
   throw InternalError("PortDirectionKeyword: unknown direction");
 }

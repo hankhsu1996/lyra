@@ -474,6 +474,9 @@ auto ClassKeyOf(const slang::ast::ClassType& cls, const InstanceNames& names)
             },
             [](const support::ForeignLayoutStep&) -> std::string {
               ThrowClassDeclaredIn("what the compiler made");
+            },
+            [](const support::CoverCrossStep&) -> std::string {
+              ThrowClassDeclaredIn("a cross");
             }},
         enclosing);
     definition += '_';
@@ -814,14 +817,21 @@ auto TypeStepOf(const slang::ast::Type& type) -> support::DefPathData {
 
 // The step `scope` is on the path to whatever it holds, or nothing for a scope
 // no declaration stands in: a loop generate, whose blocks each already answer
-// to the loop's label (LRM 27.4), and an anonymous program, whose items share
-// the name space of the scope around it (LRM 24.6).
+// to the loop's label (LRM 27.4), an anonymous program, whose items share the
+// name space of the scope around it (LRM 24.6), and the body of a covergroup or
+// a cross, which the front end makes a scope inside the one it is the body of.
 auto StepOf(const slang::ast::Symbol& scope, const InstanceNames& names)
     -> std::optional<support::DefPathData> {
   using slang::ast::SymbolKind;
   if (scope.kind == SymbolKind::GenerateBlockArray ||
-      scope.kind == SymbolKind::AnonymousProgram) {
+      scope.kind == SymbolKind::AnonymousProgram ||
+      scope.kind == SymbolKind::CovergroupBody ||
+      scope.kind == SymbolKind::CoverCrossBody) {
     return std::nullopt;
+  }
+  if (scope.kind == SymbolKind::CoverCross) {
+    return support::CoverCrossStep{
+        .position = static_cast<std::uint32_t>(scope.getIndex())};
   }
   if (const auto* block = scope.as_if<slang::ast::GenerateBlockSymbol>()) {
     return names.BlockStepOf(*block);

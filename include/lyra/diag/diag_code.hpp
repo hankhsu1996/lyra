@@ -16,11 +16,9 @@ namespace lyra::diag {
 enum class DiagCode : std::uint32_t {
   kUnsupportedTypeKind,
 
-  kUnsupportedNonStaticVariableLifetime,
   kUnsupportedStructuralMember,
   kUnsupportedStatementForm,
   kUnsupportedExpressionForm,
-  kUnsupportedNonVariableNamedReference,
   kUnsupportedTimingControlKind,
   kUnsupportedEventTriggerForm,
   kUnsupportedContinuousAssignForm,

@@ -146,9 +146,9 @@ auto LowerProceduralContinuousAssignStmt(
     const slang::ast::ProceduralAssignStatement& pa, source::Span span)
     -> diag::Result<hir::Stmt> {
   if (pa.assignment.kind != slang::ast::ExpressionKind::Assignment) {
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedStatementForm,
-        "this form of procedural continuous assignment is not yet supported");
+    throw InternalError(
+        "LowerProceduralContinuousAssignStmt: an 'assign' and a 'force' hold "
+        "an assignment (LRM 10.6) -- please report this as a bug");
   }
   const auto& assign = pa.assignment.as<slang::ast::AssignmentExpression>();
   auto target_or = proc.LowerExpr(assign.left(), frame);

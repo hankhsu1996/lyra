@@ -1709,15 +1709,17 @@ enum class BuiltinFn : std::uint16_t {
   kConstraintChooses,
   kConstraintHeldValue,
   // LRM 18.5.12: the terms that have no value -- a member read through a null
-  // handle, an element a random array does not hold, a member of a tagged
-  // union its tag does not name (LRM 11.9) -- and whether reading past an
-  // array is one. LRM 18.4 and 18.5.7.1: whether an array's size is open, the
-  // bit saying it holds a position or passes what the array holds, a value
-  // nothing chooses, and an iteration over an array, which waits for its
-  // size. Whether a guard lets the constraints under it be stated, whether a
-  // term is held at a truth, and whether a condition leaves out what it
-  // selects at a truth (LRM 11.3.5, 11.4.11).
+  // handle or a null virtual interface (LRM 25.9), an element a random array
+  // does not hold, a member of a tagged union its tag does not name (LRM
+  // 11.9) -- and whether reading past an array is one. LRM 18.4 and 18.5.7.1:
+  // whether an array's size is open, the bit saying it holds a position or
+  // passes what the array holds, a value nothing chooses, and an iteration
+  // over an array, which waits for its size. Whether a guard lets the
+  // constraints under it be stated, whether a term is held at a truth, and
+  // whether a condition leaves out what it selects at a truth (LRM 11.3.5,
+  // 11.4.11).
   kConstraintNoObject,
+  kConstraintNoInterface,
   kConstraintNoElement,
   kConstraintWrongTag,
   kConstraintPastEndFails,

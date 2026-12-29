@@ -165,7 +165,6 @@ auto DumpedPortOf(const abi::DescribedPort& described, std::uint32_t position)
     case support::PortDirection::kInOut:
       return port(DumpPortDirection::kInOut);
     case support::PortDirection::kRef:
-    case support::PortDirection::kConstRef:
       return std::nullopt;
   }
   throw InternalError("dump: unknown port direction");

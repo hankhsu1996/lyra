@@ -138,6 +138,8 @@ auto MessageOf(EvaluationErrorKind kind) -> base::DiagMessage {
     case EvaluationErrorKind::kNullObject:
       return base::DiagMessage(
           "a constraint reaches through a null object handle");
+    case EvaluationErrorKind::kNullInterface:
+      return base::DiagMessage("use of a null virtual interface");
     case EvaluationErrorKind::kNoElement:
       return base::DiagMessage(
           "a constraint reads an element its random array does not hold");
@@ -145,6 +147,21 @@ auto MessageOf(EvaluationErrorKind kind) -> base::DiagMessage {
       return base::DiagMessage(
           "a constraint reads a member of a tagged union its tag does not "
           "name");
+  }
+  throw InternalError(
+      "randomize: unknown evaluation error -- please report this as a bug");
+}
+
+// Whether the error ends the run, as any use of a null virtual interface does
+// (LRM 25.9), where another fails the call alone (LRM 18.5.12).
+auto EndsTheRun(EvaluationErrorKind kind) -> bool {
+  switch (kind) {
+    case EvaluationErrorKind::kNullInterface:
+      return true;
+    case EvaluationErrorKind::kNullObject:
+    case EvaluationErrorKind::kNoElement:
+    case EvaluationErrorKind::kWrongTag:
+      return false;
   }
   throw InternalError(
       "randomize: unknown evaluation error -- please report this as a bug");
@@ -583,6 +600,10 @@ auto RandomizeCall::UnnamedPart(std::int64_t why, std::int64_t width)
 }
 
 void RandomizeCall::Fail(const EvaluationError& error) {
+  if (EndsTheRun(error.kind)) {
+    const base::SourceLocationScope bound(error.at);
+    throw SimulationError(MessageOf(error.kind));
+  }
   failed_ = true;
   runtime_->Diagnostic().ReportAt(
       error.at, Severity::kError, MessageOf(error.kind));
@@ -897,6 +918,13 @@ auto RandomizeCall::NoObject(base::SourceLocation at) -> std::int64_t {
   return NumberOf(statement_.Tell(
       TellNoValue{
           .kind = EvaluationErrorKind::kNullObject, .at = WrittenPlace{at}}));
+}
+
+auto RandomizeCall::NoInterface(base::SourceLocation at) -> std::int64_t {
+  return NumberOf(statement_.Tell(
+      TellNoValue{
+          .kind = EvaluationErrorKind::kNullInterface,
+          .at = WrittenPlace{at}}));
 }
 
 auto RandomizeCall::NoElement(base::SourceLocation at) -> std::int64_t {

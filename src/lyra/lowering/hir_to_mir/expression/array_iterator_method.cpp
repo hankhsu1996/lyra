@@ -1,6 +1,5 @@
 #include "lyra/lowering/hir_to_mir/expression/array_iterator_method.hpp"
 
-#include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <optional>
@@ -292,28 +291,36 @@ auto Renumbered(
 // a resize or an assignment ends (LRM 13.5.2), a member of a tagged union,
 // which writing another member ends (LRM 7.3.2), or a property of an object,
 // whose last handle the program may drop (LRM 8.29), or a part of any of them.
+// An interface instance is there for the whole run, whatever the handle to it
+// is read from, so only what is selected past one is asked of.
 auto LiesWhereTheProgramCanLetGo(ExprLowerer& lowerer, hir::ExprId id) -> bool {
   UnitLowerer& owner = lowerer.Owner();
-  const auto ends_storage = [&](const hir::Projection& projection) {
+  const hir::Place place = hir::PlaceOf(lowerer.HirExprs(), id);
+  for (const hir::Projection& projection : place.projections) {
+    if (std::holds_alternative<hir::InterfaceComponentProjection>(
+            projection.kind)) {
+      return false;
+    }
     const hir::TypeId from = lowerer.HirExprs().Get(projection.from).type;
-    return std::visit(
+    const bool ends_storage = std::visit(
         Overloaded{
             [&](const hir::IndexProjection&) {
               const hir::Type& array = owner.Hir().types.Get(from);
-              return array.template As<hir::DynamicArrayType>() != nullptr ||
-                     array.template As<hir::QueueType>() != nullptr ||
-                     array.template As<hir::AssociativeArrayType>() != nullptr;
+              return array.Is<hir::DynamicArrayType>() ||
+                     array.Is<hir::QueueType>() ||
+                     array.Is<hir::AssociativeArrayType>();
             },
             [](const hir::SubsliceProjection&) { return false; },
             [&](const hir::FieldProjection&) {
               return mir::IsTaggedUnion(
                   owner.Unit(), owner.TranslateType(from));
             },
-            [](const hir::PropertyProjection&) { return true; }},
+            [](const hir::PropertyProjection&) { return true; },
+            [](const hir::InterfaceComponentProjection&) { return false; }},
         projection.kind);
-  };
-  return std::ranges::any_of(
-      hir::PlaceOf(lowerer.HirExprs(), id).projections, ends_storage);
+    if (ends_storage) return true;
+  }
+  return false;
 }
 
 // The object an ordering changes at `path`, kept until the call returns (LRM

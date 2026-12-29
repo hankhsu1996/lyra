@@ -17,7 +17,6 @@
 #include <slang/ast/types/Type.h>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
@@ -71,11 +70,9 @@ auto LowerConcatExpr(
       !result_ty.Is<hir::QueueType>() &&
       !result_ty.Is<hir::UnpackedArrayType>() &&
       !result_ty.Is<hir::DynamicArrayType>()) {
-    // LRM 11.4.12, 10.10.
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-        "a concatenation whose result is not a string, a packed value, or an "
-        "unpacked array is not yet supported");
+    throw InternalError(
+        "LowerConcatExpr: a concatenation makes a string, a packed value or an "
+        "unpacked array (LRM 11.4.12, 10.10) -- please report this as a bug");
   }
   std::vector<hir::ExprId> operand_ids;
   operand_ids.reserve(cc.operands().size());
@@ -140,11 +137,9 @@ auto LowerReplicationExpr(
   if (!type_id) return std::unexpected(std::move(type_id.error()));
   const hir::Type& result_ty = unit_lowerer.Unit().types.Get(*type_id);
   if (!result_ty.IsIntegral() && !result_ty.Is<hir::StringType>()) {
-    // LRM 11.4.12.1.
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-        "a replication whose result is neither a string nor a packed value is "
-        "not yet supported");
+    throw InternalError(
+        "LowerReplicationExpr: a replication makes a string or a packed value "
+        "(LRM 11.4.12.1) -- please report this as a bug");
   }
   auto count_or = lowerer.LowerExpr(rp.count(), frame);
   if (!count_or) return std::unexpected(std::move(count_or.error()));

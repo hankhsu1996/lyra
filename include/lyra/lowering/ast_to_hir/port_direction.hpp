@@ -6,9 +6,7 @@
 
 namespace lyra::lowering::ast_to_hir {
 
-// The direction `port` is declared with (LRM 23.2.2.3), a `ref` port reaching
-// a declaration that forbids writing through it being a `const ref` (LRM
-// 23.3.3.2).
+// The direction `port` is declared with (LRM 23.2.2.3).
 auto PortDirectionOf(const slang::ast::PortSymbol& port)
     -> support::PortDirection;
 

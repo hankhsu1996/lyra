@@ -2702,6 +2702,12 @@ auto lyra_rt_constraint_no_object(const void* problem, const void* location)
       Read<ObjectRef>(problem), SourceLocationAt(location));
 }
 
+auto lyra_rt_constraint_no_interface(const void* problem, const void* location)
+    -> std::int64_t {
+  return lyra::runtime::ConstraintNoInterface(
+      Read<ObjectRef>(problem), SourceLocationAt(location));
+}
+
 auto lyra_rt_constraint_no_element(const void* problem, const void* location)
     -> std::int64_t {
   return lyra::runtime::ConstraintNoElement(

@@ -557,8 +557,7 @@ auto LowerHirConversionExpr(
   auto operand =
       LowerAndAddNamed(lowerer, OperandFrameOf(cv.kind, frame), cv.operand);
   if (!operand) return std::unexpected(std::move(operand.error()));
-  return lowerer.DomainAt(frame).Convert(
-      cv.kind, *operand, result_type, source.span);
+  return lowerer.DomainAt(frame).Convert(cv.kind, *operand, result_type);
 }
 
 // One instantiation per lowerer that reads the form. The templates are defined

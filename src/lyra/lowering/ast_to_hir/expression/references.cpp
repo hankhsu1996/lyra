@@ -184,7 +184,8 @@ auto ResolveReferent(
       }
       if (const auto refused = InputRefusal(clockvar)) {
         return diag::Fail(
-            span, diag::DiagCode::kUnsupportedExpressionForm, *refused);
+            frame.InternSpan(frontend::PointSpanOf(clockvar.location)),
+            diag::DiagCode::kUnsupportedExpressionForm, *refused);
       }
       // Read for its sampled value, an input is what its block samples at its
       // event (LRM 16.5.1), which the scope declaring the block computes. One
@@ -301,58 +302,6 @@ auto ResolveReferent(
       return declared(Referent::kNotAValue);
   }
   throw InternalError("ResolveReferent: unknown slang SymbolKind");
-}
-
-namespace {
-
-// The refusal for a declaration a value reference may denote and that nothing
-// here lowers. Every kind the classification sends here is a construct, so
-// every one names itself -- a reader who meets one can search for the
-// construct and ask for it, which a shared sentence gives nobody. The set is
-// closed by the classification above; a kind arriving from outside it has been
-// misclassified there.
-auto UnsupportedReferentMessage(Referent referent) -> base::DiagMessage {
-  switch (referent) {
-    // LRM 29.
-    case Referent::kPrimitivePort:
-      return base::DiagMessage(
-          "a port of a user-defined primitive is not yet supported");
-    // LRM 14.3.
-    case Referent::kClockingOutput:
-      return base::DiagMessage(
-          "this use of a clocking block's output is not yet supported");
-    // LRM 16.10.
-    case Referent::kAssertionLocal:
-      return base::DiagMessage(
-          "a local variable of an assertion is not yet supported");
-    // LRM 7.2.
-    case Referent::kStructureMember:
-      return base::DiagMessage(
-          "a structure or union member named on its own, rather than through "
-          "the value that holds it, is not yet supported");
-    case Referent::kPatternBinding:
-    case Referent::kParameterConstant:
-    case Referent::kEnumConstant:
-    case Referent::kClassProperty:
-    case Referent::kThisHandle:
-    case Referent::kVariableStorage:
-    case Referent::kNetStorage:
-    case Referent::kViewDefinedName:
-    case Referent::kNotAValue:
-      break;
-  }
-  throw InternalError(
-      "UnsupportedReferentMessage: a classification that is not a refusal was "
-      "asked for the construct it refuses");
-}
-
-}  // namespace
-
-auto FailOnUnsupportedReferent(Referent referent, source::SpanId span)
-    -> std::unexpected<diag::Diagnostic> {
-  return diag::Fail(
-      span, diag::DiagCode::kUnsupportedNonVariableNamedReference,
-      UnsupportedReferentMessage(referent));
 }
 
 namespace {
@@ -623,11 +572,11 @@ auto LowerImplicitMemberExpr(
   if (const auto* param = member.as_if<slang::ast::ParameterSymbol>()) {
     return MakeParameterConstantExpr(unit_lowerer, frame, *param, type, span);
   }
-  // LRM 8.11.
-  return diag::Fail(
-      frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-      "'this' qualifies a property, a value parameter, or a method of the "
-      "current object, and this member is none of them");
+  // LRM 8.11 has `this` name nothing else, and the front end holds a design to
+  // it.
+  throw InternalError(
+      "LowerImplicitMemberExpr: 'this' names a property or a value parameter "
+      "of the current object -- please report this as a bug");
 }
 
 auto LowerNamedValue(
@@ -737,11 +686,10 @@ auto LowerNamedValue(
     case Referent::kPrimitivePort:
     case Referent::kClockingOutput:
     case Referent::kStructureMember:
-      return FailOnUnsupportedReferent(referent, frame.InternSpan(span));
     case Referent::kNotAValue:
       throw InternalError(
-          "LowerNamedValue: a named value resolved to a declaration that "
-          "denotes no value");
+          "LowerNamedValue: a named value resolved to a declaration no "
+          "expression reads by its name -- please report this as a bug");
   }
   throw InternalError("LowerNamedValue: unknown Referent");
 }
@@ -802,11 +750,10 @@ auto LowerHierarchicalValue(
     case Referent::kClockingOutput:
     case Referent::kAssertionLocal:
     case Referent::kStructureMember:
-      return FailOnUnsupportedReferent(referent, frame.InternSpan(span));
     case Referent::kNotAValue:
       throw InternalError(
-          "hierarchical value lowering: a path resolved to a declaration that "
-          "denotes no value");
+          "LowerHierarchicalValue: a path resolved to a declaration no "
+          "expression reads by its name -- please report this as a bug");
     case Referent::kPatternBinding:
       return MakePatternVarRefExpr(
           unit_lowerer, frame, target.as<slang::ast::PatternVarSymbol>(),
@@ -832,11 +779,12 @@ auto LowerArbitrarySymbol(
     -> diag::Result<hir::Expr> {
   const RouteOrigin origin =
       unit_lowerer.StartOf(frame, *named.symbol, named.hierRef);
-  const auto refuse = [&] {
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-        "a name standing for a declaration other than a variable, a net or "
-        "an instance is not yet supported here");
+  // A system call taking a declaration rather than its value takes a scope, a
+  // variable or a net (LRM 21.7.1.2), and the front end holds it to those.
+  const auto throw_not_taken = [] [[noreturn]] {
+    throw InternalError(
+        "LowerArbitrarySymbol: a declaration passed by its name is a "
+        "variable, a net or an instance -- please report this as a bug");
   };
   if (const auto* value = named.symbol->as_if<slang::ast::ValueSymbol>()) {
     auto resolved = ResolveReferent(*value, frame, frame.InternSpan(span));
@@ -863,7 +811,7 @@ auto LowerArbitrarySymbol(
       case Referent::kAssertionLocal:
       case Referent::kStructureMember:
       case Referent::kNotAValue:
-        return refuse();
+        throw_not_taken();
     }
     throw InternalError("LowerArbitrarySymbol: unknown Referent");
   }
@@ -871,11 +819,9 @@ auto LowerArbitrarySymbol(
       named.type->getCanonicalType().as_if<slang::ast::VirtualInterfaceType>();
   if (handle_type == nullptr) {
     const auto* instance = named.symbol->as_if<slang::ast::InstanceSymbol>();
-    if (instance == nullptr) {
-      return refuse();
-    }
-    auto route =
-        unit_lowerer.RouteToScopeOrRefuse(frame, instance->body, origin, span);
+    if (instance == nullptr) throw_not_taken();
+    auto route = unit_lowerer.RouteToScopeOrRefuse(
+        frame, instance->body, origin, instance->getArrayName(), span);
     if (!route) return std::unexpected(std::move(route.error()));
     const hir::TypeId object_type = unit_lowerer.ScopeClassTypeOf(
         unit_lowerer.ScopeClassOfInstance(*instance));
@@ -900,7 +846,7 @@ auto LowerArbitrarySymbol(
         "supported");
   }
   auto route = unit_lowerer.RouteToScopeOrRefuse(
-      frame, handle_type->iface.body, origin, span);
+      frame, handle_type->iface.body, origin, named.symbol->name, span);
   if (!route) return std::unexpected(std::move(route.error()));
   auto type_id = unit_lowerer.InternExpressionType(named, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));

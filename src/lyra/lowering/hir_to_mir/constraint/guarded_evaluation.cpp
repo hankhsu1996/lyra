@@ -18,6 +18,7 @@
 #include "lyra/hir/case_keyword.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/interface_member_access.hpp"
 #include "lyra/hir/pattern.hpp"
 #include "lyra/hir/place.hpp"
 #include "lyra/hir/primary.hpp"
@@ -48,16 +49,22 @@ namespace {
 
 using support::BuiltinFn;
 
-// The handle `id` reads a property through or calls a method on, where the
-// object it names may be none: `this` names the object the constraint is
-// evaluated in, and the object a call of `randomize()` is made on is one (LRM
-// 8.4, 18.7).
+// The handle `id` reads a property through, calls a method on or asks a
+// constraint block's mode through, where it may be null (LRM 8.4): `this` names
+// the object the constraint is evaluated in, and the object a call of
+// `randomize()` is made on is one (LRM 18.7).
 auto HandleReadThrough(const ConstraintWriter& w, hir::ExprId id)
     -> std::optional<hir::ExprId> {
   const hir::Expr& expr = HirExpr(w, id);
   std::optional<hir::ExprId> handle;
   if (const auto* e = std::get_if<hir::ClassPropertyAccessExpr>(&expr.data)) {
     handle = e->base_value;
+  } else if (
+      const auto* mode = std::get_if<hir::ConstraintModeGetExpr>(&expr.data)) {
+    if (const auto* block =
+            std::get_if<hir::ConstraintBlockMode>(&mode->target)) {
+      handle = block->object;
+    }
   } else if (const auto* call = std::get_if<hir::CallExpr>(&expr.data)) {
     if (const auto* method = std::get_if<hir::MethodCallRef>(&call->callee)) {
       handle = method->receiver;
@@ -76,24 +83,48 @@ auto HandleReadThrough(const ConstraintWriter& w, hir::ExprId id)
   return handle;
 }
 
+// The virtual interface `id` reaches a component through, where it reaches one.
+auto VirtualInterfaceReadThrough(const ConstraintWriter& w, hir::ExprId id)
+    -> std::optional<hir::ExprId> {
+  const hir::Expr& expr = HirExpr(w, id);
+  if (const auto* member =
+          std::get_if<hir::InterfaceMemberAccessExpr>(&expr.data)) {
+    return member->instance.handle;
+  }
+  if (const auto* instance =
+          std::get_if<hir::InterfaceInstanceAccessExpr>(&expr.data)) {
+    return instance->handle;
+  }
+  return std::nullopt;
+}
+
 // A read that may meet an error of its own (LRM 18.5.12): a property read or a
 // method call through a handle, which has no object to act on where the handle
-// is null (LRM 8.4), and a member read of a tagged union, which has no value
-// where the tag names another member (LRM 11.9).
+// is null (LRM 8.4), a read of a component through a virtual interface, which
+// has no instance to read where it is null (LRM 25.9), and a member read of a
+// tagged union, which has no value where the tag names another member (LRM
+// 11.9).
 struct HandleRead {
   hir::ExprId handle;
+};
+struct InterfaceRead {
+  hir::ExprId virtual_interface;
 };
 struct TaggedMemberRead {
   hir::ExprId tagged;
   base::ComponentIndex member;
 };
-using FallibleRead = std::variant<HandleRead, TaggedMemberRead>;
+using FallibleRead = std::variant<HandleRead, InterfaceRead, TaggedMemberRead>;
 
 // The read `id` is, where it may meet an error of its own.
 auto FallibleReadOf(const ConstraintWriter& w, hir::ExprId id)
     -> std::optional<FallibleRead> {
   if (const std::optional<hir::ExprId> handle = HandleReadThrough(w, id)) {
     return HandleRead{.handle = *handle};
+  }
+  if (const std::optional<hir::ExprId> virtual_interface =
+          VirtualInterfaceReadThrough(w, id)) {
+    return InterfaceRead{.virtual_interface = *virtual_interface};
   }
   const auto* member = std::get_if<hir::MemberAccessExpr>(&HirExpr(w, id).data);
   if (member == nullptr) {
@@ -212,10 +243,10 @@ auto WithHeld(
   return WithBound(w, id, *value, then);
 }
 
-// `then` written where the handle `handle` names an object, and `absent` where
-// it names none (LRM 8.4). The handle is evaluated once and bound for `then`,
-// so every read through it reaches the object tested.
-auto WhereObjectIsNamed(
+// `then` written where `handle`, a class handle or a virtual interface, is not
+// null, and `absent` where it is (LRM 8.4, 25.9). The handle is evaluated once
+// and bound for `then`, so every read through it reaches what was tested.
+auto WhereNotNull(
     const ConstraintWriter& w, hir::ExprId handle, const PartStatement& then,
     const PartStatement& absent) -> diag::Result<void> {
   return WithHeld(
@@ -239,10 +270,10 @@ auto WhereObjectIsNamed(
 
 // `then` written where the read `read` that `id` carries out succeeds, and
 // `absent` where what it reads is not there, handed the error the read is: a
-// handle naming no object (LRM 8.4), a tag naming another member (LRM 11.9).
-// The handle or the union is evaluated once and bound for `then`, so the value
-// tested is the one read. Where there is no such read, `then` is written as
-// it is.
+// handle or a virtual interface that is null (LRM 8.4, 25.9), a tag naming
+// another member (LRM 11.9). The handle or the union is evaluated once and
+// bound for `then`, so the value tested is the one read. Where there is no such
+// read, `then` is written as it is.
 auto WhereReadSucceeds(
     const ConstraintWriter& w, hir::ExprId id,
     const std::optional<FallibleRead>& read, const PartStatement& then,
@@ -253,9 +284,15 @@ auto WhereReadSucceeds(
   return std::visit(
       Overloaded{
           [&](const HandleRead& r) {
-            return WhereObjectIsNamed(
+            return WhereNotNull(
                 w, r.handle, then, [&](const ConstraintWriter& in) {
                   return absent(in, NoObjectTerm(in, id));
+                });
+          },
+          [&](const InterfaceRead& r) {
+            return WhereNotNull(
+                w, r.virtual_interface, then, [&](const ConstraintWriter& in) {
+                  return absent(in, NoInterfaceTerm(in, id));
                 });
           },
           [&](const TaggedMemberRead& r) {

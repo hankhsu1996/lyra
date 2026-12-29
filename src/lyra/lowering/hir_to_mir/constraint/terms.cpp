@@ -2,9 +2,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <functional>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -147,8 +149,7 @@ auto PositionTerm(const ConstraintWriter& w, hir::ExprId id)
 auto VariableTerm(const ConstraintWriter& w, hir::ExprId id)
     -> diag::Result<mir::ExprId> {
   if (!IsIntegral(w, id)) {
-    return Unsupported(
-        HirExpr(w, id).span, "a random variable that is not integral");
+    return Unsupported(HirExpr(w, id).span, "a variable that is not integral");
   }
   return ReachedTerm(
       w, id, WidthOf(w, id),
@@ -694,20 +695,19 @@ auto ArraySizeTerm(const ConstraintWriter& w, hir::ExprId id, hir::ExprId array)
 // The term of the part `id` selects of a value no random variable lies in --
 // of a parameter or what a function returns, within a union (LRM 18.4), a
 // character of a string -- read as the description is stated: the value is
-// reached, and the part read there. A position a variable of the problem
-// decides cannot yet select such a part.
+// reached, and the part read there.
 auto HeldPartTerm(const ConstraintWriter& w, hir::ExprId id)
     -> diag::Result<mir::ExprId> {
+  auto width = IntegralWidthOf(w, id);
+  if (!width) return std::unexpected(std::move(width.error()));
   if (std::ranges::any_of(
           PositionsOf(w, ReachOf(w, id)),
           [](const Position& position) { return position.chosen; })) {
-    return Unsupported(
-        HirExpr(w, id).span,
-        "reaching a part of a value no random variable lies in at a position "
-        "a variable of the problem decides");
+    throw InternalError(
+        "HeldPartTerm: an integral part at a position a variable of the "
+        "problem decides is read at each position it may take -- please "
+        "report this as a bug");
   }
-  auto width = IntegralWidthOf(w, id);
-  if (!width) return std::unexpected(std::move(width.error()));
   return ReachedTerm(w, id, *width, [&](const ConstraintWriter& at) {
     return ValueTerm(at, id);
   });
@@ -991,6 +991,11 @@ auto NoObjectTerm(const ConstraintWriter& w, hir::ExprId id) -> mir::ExprId {
       .Term(BuiltinFn::kConstraintNoObject, {});
 }
 
+auto NoInterfaceTerm(const ConstraintWriter& w, hir::ExprId id) -> mir::ExprId {
+  return w.At(w.Frame().WithSpan(HirExpr(w, id).span))
+      .Term(BuiltinFn::kConstraintNoInterface, {});
+}
+
 auto NoElementTerm(const ConstraintWriter& w, hir::ExprId id) -> mir::ExprId {
   return w.At(w.Frame().WithSpan(HirExpr(w, id).span))
       .Term(BuiltinFn::kConstraintNoElement, {});
@@ -1130,6 +1135,19 @@ auto DistItemBounds(
   return std::pair{lo, hi};
 }
 
+namespace {
+
+// `what` met in a constraint, where the front end refuses it.
+[[noreturn]] void ThrowRefusedInConstraint(std::string_view what) {
+  throw InternalError(
+      std::format(
+          "TermOf: {} in a constraint, which the front end refuses -- please "
+          "report this as a bug",
+          what));
+}
+
+}  // namespace
+
 auto ConditionTerm(const ConstraintWriter& w, hir::ExprId id)
     -> diag::Result<mir::ExprId> {
   if (IsSolverValue(w, id)) {
@@ -1260,11 +1278,12 @@ auto TermOf(const ConstraintWriter& w, hir::ExprId id)
                 "Term: a leaf that is neither a variable nor a value -- please "
                 "report this as a bug");
           },
-          [&](const hir::AssignExpr&) -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "an assignment");
+          // An operator with side effects is not allowed (LRM 18.5).
+          [](const hir::AssignExpr&) -> diag::Result<mir::ExprId> {
+            ThrowRefusedInConstraint("an assignment");
           },
-          [&](const hir::IncDecExpr&) -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "an increment or a decrement");
+          [](const hir::IncDecExpr&) -> diag::Result<mir::ExprId> {
+            ThrowRefusedInConstraint("an increment or a decrement");
           },
           [](const hir::CalleeDefaultExpr&) -> diag::Result<mir::ExprId> {
             throw InternalError(
@@ -1281,9 +1300,11 @@ auto TermOf(const ConstraintWriter& w, hir::ExprId id)
                 "Term: a leaf that is neither a variable nor a value -- please "
                 "report this as a bug");
           },
-          [&](const hir::ValueRangeExpr&) -> diag::Result<mir::ExprId> {
-            return Unsupported(
-                expr.span, "a value range outside a set membership");
+          [](const hir::ValueRangeExpr&) -> diag::Result<mir::ExprId> {
+            throw InternalError(
+                "Term: a value range stands only in a set membership or a "
+                "distribution, which read its bounds -- please report this as "
+                "a bug");
           },
           [](const hir::ClassPropertyAccessExpr&) -> diag::Result<mir::ExprId> {
             throw InternalError(
@@ -1303,13 +1324,18 @@ auto TermOf(const ConstraintWriter& w, hir::ExprId id)
                   return TermOf(at, e.member);
                 });
           },
-          [&](const hir::InterfaceMemberAccessExpr&)
+          [](const hir::InterfaceMemberAccessExpr&)
               -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "a member of an interface");
+            throw InternalError(
+                "Term: a leaf that is neither a variable nor a value -- please "
+                "report this as a bug");
           },
-          [&](const hir::InterfaceInstanceAccessExpr&)
+          [](const hir::InterfaceInstanceAccessExpr&)
               -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "an interface instance");
+            throw InternalError(
+                "Term: an interface instance is no integral value, so only "
+                "what the program computes reads one -- please report this as "
+                "a bug");
           },
           [](const hir::StreamingConcatExpr&) -> diag::Result<mir::ExprId> {
             throw InternalError(
@@ -1328,53 +1354,51 @@ auto TermOf(const ConstraintWriter& w, hir::ExprId id)
             return term_of(LowerHirIntegralAssignmentPatternReplicationExpr(
                 lowerer, at, e, MirTypeOf(w, id)));
           },
-          [&](const hir::DynamicArrayNewExpr&) -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "a new[] expression");
+          [](const hir::DynamicArrayNewExpr&) -> diag::Result<mir::ExprId> {
+            ThrowRefusedInConstraint("a 'new[]' expression");
           },
-          [&](const hir::ClassNewExpr&) -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "a new expression");
+          [](const hir::ClassNewExpr&) -> diag::Result<mir::ExprId> {
+            ThrowRefusedInConstraint("a 'new' expression");
           },
-          [&](const hir::CopyClassExpr&) -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "a new expression");
+          [](const hir::CopyClassExpr&) -> diag::Result<mir::ExprId> {
+            ThrowRefusedInConstraint("a copy of an object");
           },
-          [&](const hir::AssociativeAssignmentPatternExpr&)
+          [](const hir::AssociativeAssignmentPatternExpr&)
               -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "an assignment pattern");
+            throw InternalError(
+                "Term: an associative array is no integral value, so only a "
+                "call the program computes takes one -- please report this as "
+                "a bug");
           },
           [&](const hir::AssignmentPatternKeyedExpr& e) {
             return term_of(LowerHirAssignmentPatternKeyedExpr(
                 lowerer, at, e, expr.type, MirTypeOf(w, id)));
           },
-          [&](const hir::TaggedUnionExpr&) -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "a tagged union expression");
+          [](const hir::TaggedUnionExpr&) -> diag::Result<mir::ExprId> {
+            ThrowRefusedInConstraint("a value of a tagged union type");
           },
-          [&](const hir::DynamicCastExpr&) -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "a dynamic cast");
+          [](const hir::DynamicCastExpr&) -> diag::Result<mir::ExprId> {
+            ThrowRefusedInConstraint("a '$cast'");
           },
-          [&](const hir::CovergroupNewExpr&) -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "a covergroup construction");
+          [](const hir::CovergroupNewExpr&) -> diag::Result<mir::ExprId> {
+            ThrowRefusedInConstraint("a 'new' expression");
           },
-          [&](const hir::CovergroupMethodCallExpr&)
-              -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "a covergroup method call");
+          [&](const hir::CovergroupMethodCallExpr&) {
+            return ComputedValueTerm(w, id);
           },
-          [&](const hir::CovergroupOptionsExpr&) -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "a covergroup's options");
+          [&](const hir::CovergroupOptionsExpr&) {
+            return ComputedValueTerm(w, id);
           },
-          [&](const hir::RandomizeExpr&) -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "a call of randomize()");
+          [&](const hir::RandomizeExpr&) { return ComputedValueTerm(w, id); },
+          [](const hir::RandModeSetExpr&) -> diag::Result<mir::ExprId> {
+            ThrowRefusedInConstraint("a call that sets a mode");
           },
-          [&](const hir::RandModeSetExpr&) -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "rand_mode()");
+          [&](const hir::RandModeGetExpr&) { return ComputedValueTerm(w, id); },
+          [](const hir::ConstraintModeSetExpr&) -> diag::Result<mir::ExprId> {
+            ThrowRefusedInConstraint("a call that sets a mode");
           },
-          [&](const hir::RandModeGetExpr&) -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "rand_mode()");
-          },
-          [&](const hir::ConstraintModeSetExpr&) -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "constraint_mode()");
-          },
-          [&](const hir::ConstraintModeGetExpr&) -> diag::Result<mir::ExprId> {
-            return Unsupported(expr.span, "constraint_mode()");
+          [&](const hir::ConstraintModeGetExpr&) {
+            return ComputedValueTerm(w, id);
           }},
       expr.data);
 }

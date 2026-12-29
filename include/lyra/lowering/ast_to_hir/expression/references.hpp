@@ -9,8 +9,6 @@
 // it is settled here as well, because a read a process is sensitive to builds
 // no Expr and asks the same question.
 
-#include <expected>
-
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
@@ -88,13 +86,6 @@ struct NamedReferent {
 auto ResolveReferent(
     const slang::ast::ValueSymbol& value, const WalkFrame& frame,
     source::SpanId span) -> diag::Result<NamedReferent>;
-
-// The refusal for a declaration a value reference may denote and that nothing
-// here lowers. Every kind sent here is a construct, so every one names itself
-// and cites the clause that defines it -- a reader who meets one can search for
-// the construct and ask for it, which a shared sentence gives nobody.
-auto FailOnUnsupportedReferent(Referent referent, source::SpanId span)
-    -> std::unexpected<diag::Diagnostic>;
 
 // A member's value is part of what its enumeration declares (LRM 6.19), so it
 // is read off the definition the unit declaring the enumeration states, by the

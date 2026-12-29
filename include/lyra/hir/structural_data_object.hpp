@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstdint>
 #include <optional>
 #include <string>
 #include <variant>
@@ -19,11 +18,6 @@ struct StructuralDataObjectIdTag {
   static constexpr bool kStableWithinBody = true;
 };
 using StructuralDataObjectId = base::Id<StructuralDataObjectIdTag>;
-
-// Whether the variable a port's internal name stands for may be written through
-// that name: a `ref` port's may, and a `const ref` port's may not (LRM
-// 23.3.3.2).
-enum class ReferenceBinding : std::uint8_t { kRef, kConstRef };
 
 // A variable (LRM 6.5): it owns mutable storage written by procedural
 // assignments or a single continuous driver, with an optional LRM 10.5
@@ -78,8 +72,6 @@ struct StructuralNetDecl {
 // continuous one included, so nothing the module does to the name changes what
 // the name is.
 struct StructuralReferenceDecl {
-  ReferenceBinding binding;
-
   auto operator==(const StructuralReferenceDecl&) const -> bool = default;
 };
 

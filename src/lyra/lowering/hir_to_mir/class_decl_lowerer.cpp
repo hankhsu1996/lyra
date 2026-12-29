@@ -505,25 +505,27 @@ auto ClassDeclLowerer::DeclareShape(ClassShape* declaring_shape)
   // What a sampled value function keeps is filled by a process started where
   // its home is brought up, which a run-time class has no step for.
   if (std::holds_alternative<RunTimeClassStorage>(class_storage)) {
-    const auto keeps = [&](const hir::SubroutineDecl& body) {
-      return std::ranges::any_of(
-          SampledValueCalls(body.body.code.exprs), [&](hir::ExprId call) {
-            return !KeptPieces(body.body.code, call).empty();
-          });
-    };
-    const hir::SubroutineDecl* keeping =
-        keeps(hir_class.constructor) ? &hir_class.constructor : nullptr;
-    for (const hir::MethodId id : hir_class.methods.Ids()) {
-      if (keeps(hir_class.methods.Get(id))) {
-        keeping = &hir_class.methods.Get(id);
+    const auto refuse_kept_piece =
+        [](const hir::SubroutineDecl& body) -> diag::Result<void> {
+      const hir::ExpressionArenas& code = body.body.code;
+      for (const hir::ExprId call : SampledValueCalls(code.exprs)) {
+        if (KeptPieces(code, call).empty()) continue;
+        return diag::Fail(
+            code.exprs.Get(call).span,
+            diag::DiagCode::kUnsupportedExpressionForm,
+            "a sampled value function reading as of an earlier tick, in a "
+            "method of a package's class specialized by a type an instance "
+            "declares, is not yet supported");
       }
+      return {};
+    };
+    if (auto kept = refuse_kept_piece(hir_class.constructor); !kept) {
+      return std::unexpected(std::move(kept.error()));
     }
-    if (keeping != nullptr) {
-      return diag::Fail(
-          keeping->span, diag::DiagCode::kUnsupportedExpressionForm,
-          "a sampled value function reading as of an earlier tick, in a "
-          "method of a package's class specialized by a type an instance "
-          "declares, is not yet supported");
+    for (const hir::MethodId id : hir_class.methods.Ids()) {
+      if (auto kept = refuse_kept_piece(hir_class.methods.Get(id)); !kept) {
+        return std::unexpected(std::move(kept.error()));
+      }
     }
   }
 

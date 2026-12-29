@@ -457,7 +457,7 @@ auto ObjectHeld(
   if (!handle) return std::unexpected(std::move(handle.error()));
   auto descent = DescendThroughHandle(
       lowerer.Owner(), frame, frame.Exprs().Add(*std::move(handle)),
-      handle_type, *sym.getParentScope(), span);
+      handle_type, *sym.getParentScope(), sym.name, span);
   if (!descent) return std::unexpected(std::move(descent.error()));
   return ObjectOfScope{
       .receiver = std::move(descent->instance),
@@ -472,20 +472,17 @@ auto ObjectDeclaring(
     -> diag::Result<ObjectOfScope> {
   const slang::ast::Scope* owner = sym.getParentScope();
   if (owner == nullptr) {
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-        "a subroutine declared in this kind of scope is not yet supported");
+    throw InternalError(
+        "ObjectDeclaring: a subroutine a call names is declared by a scope -- "
+        "please report this as a bug");
   }
-  auto walked =
-      unit_lowerer.RouteToScopeOrRefuse(frame, *owner, std::move(origin), span);
+  auto walked = unit_lowerer.RouteToScopeOrRefuse(
+      frame, *owner, std::move(origin), sym.name, span);
   if (!walked) return std::unexpected(std::move(walked.error()));
   ScopeRoute route = *std::move(walked);
   const auto* on = std::get_if<InPublishedScope>(&route.place);
   if (on == nullptr || !on->within.empty()) {
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-        "a subroutine of another instance reached this way is not yet "
-        "supported");
+    return NotReachedFromHere(frame.InternSpan(span), sym.name);
   }
   const hir::ScopeClassId scope_class = on->scope_class;
   return ObjectOfScope{
@@ -506,11 +503,6 @@ auto LowerObjectSubroutineCall(
     UnitLowerer& unit_lowerer, WalkFrame frame, RouteOrigin origin,
     const slang::ast::SubroutineSymbol& sym, WrittenActuals actuals,
     source::Span span) -> diag::Result<hir::Expr> {
-  const auto refuse = [&](base::DiagFormat<> message) {
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-        base::DiagMessage(message));
-  };
   auto on = ObjectDeclaring(unit_lowerer, frame, std::move(origin), sym, span);
   if (!on) return std::unexpected(std::move(on.error()));
   const hir::ScopeClassId scope_class = on->scope_class;
@@ -518,9 +510,7 @@ auto LowerObjectSubroutineCall(
       unit_lowerer.Unit().scope_classes.Signature(scope_class);
   const auto callable = published.callables.IdOf(std::string{sym.name});
   if (!callable.has_value()) {
-    return refuse(
-        "a subroutine of another instance reached this way is not yet "
-        "supported");
+    return NotReachedFromHere(frame.InternSpan(span), sym.name);
   }
   const hir::SubroutinePrototype& prototype =
       published.callables.Get(*callable).prototype;
@@ -1130,10 +1120,9 @@ auto LowerBuiltinClassMethodCall(
     return expr(
         hir::ConstraintModeSetExpr{.target = target, .on = *arg_ids.front()});
   }
-  return diag::Fail(
-      frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-      "the built-in method '{}' of '{}' is not yet supported", sym.name,
-      declaring.name);
+  throw InternalError(
+      "LowerBuiltinClassMethodCall: the call names none of the methods every "
+      "class has -- please report this as a bug");
 }
 
 // A call to a subroutine the source declared: a method of a class or one the

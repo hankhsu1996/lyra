@@ -1,4 +1,4 @@
-// @reports: error count=15
+// @reports: error count=16
 //
 // A constraint no guard keeps from being created that needs a value it can
 // reach only through a handle that is null is an evaluation error: an error is
@@ -9,14 +9,15 @@
 // wherever in the expression it stands: a position an element is selected at,
 // an array a set membership is over, a function's argument, the object a
 // method acts on, the value a static property or a static method is named
-// through, or the object a virtual method is called on (LRM 8.4); that value
-// may itself be a null handle, since only a member that is not static needs an
-// object (LRM 8.4), but a handle it is read through may not. A
-// conditional operator evaluates the operand its condition selects (LRM
-// 11.4.11), and a logical operator whose other operand is a random variable,
-// and so has no value yet, needs this one (LRM 18.5.12). The conditions of
-// `&&&` are evaluated in order up to the first that is not true, so one that
-// cannot be evaluated is the answer though a later one is false (LRM 12.6.2).
+// through, the object whose constraint block's mode is asked, or the object a
+// virtual method is called on (LRM 8.4); that value may itself be a null
+// handle, since only a member that is not static needs an object (LRM 8.4), but
+// a handle it is read through may not. A conditional operator evaluates the
+// operand its condition selects (LRM 11.4.11), and a logical operator whose
+// other operand is a random variable, and so has no value yet, needs this one
+// (LRM 18.5.12). The conditions of `&&&` are evaluated in order up to the first
+// that is not true, so one that cannot be evaluated is the answer though a
+// later one is false (LRM 12.6.2).
 // A part an ordering or a `disable soft` names at a position that cannot be
 // evaluated cannot be found.
 module Top;
@@ -95,6 +96,12 @@ module Top;
     constraint c { x == g.size(); }
   endclass
 
+  class Mode;
+    Node g;
+    rand int x;
+    constraint c { x == g.sort.constraint_mode(); }
+  endclass
+
   class Selected;
     Item g;
     rand int x;
@@ -151,6 +158,7 @@ module Top;
     ArgumentIndex ai;
     Receiver re;
     Virtual vi;
+    Mode mo;
     Selected se;
     Sequenced sq;
     BesideRandom br;
@@ -210,6 +218,12 @@ module Top;
     answered = vi.randomize();
     if (answered !== 0) $fatal(1, "a virtual method: randomize answered %0d", answered);
     if (vi.x !== 9) $fatal(1, "a virtual method: x became %0d", vi.x);
+
+    mo = new;
+    mo.x = 9;
+    answered = mo.randomize();
+    if (answered !== 0) $fatal(1, "a block's mode: randomize answered %0d", answered);
+    if (mo.x !== 9) $fatal(1, "a block's mode: x became %0d", mo.x);
 
     se = new;
     se.x = 9;
