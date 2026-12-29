@@ -60,8 +60,8 @@ struct Predicate {
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value)
     -> mir::ExprId;
 
-// The logical negation of an integral value (LRM 11.4.7): one bit, which can
-// be x exactly where the value can hold one, however wide the value is.
+// The logical negation of the truth `value`, as BuildTruth makes it (LRM
+// 11.4.7): one bit, which can be x exactly where the truth can.
 [[nodiscard]] auto BuildLogicalNot(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value)
     -> mir::ExprId;

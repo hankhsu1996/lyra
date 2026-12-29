@@ -128,7 +128,7 @@ auto BuildDecidedSelection(
 //   answer = default; answered = false; ended = false
 //   for each arm, and then for `otherwise` as an arm that is always selected:
 //     if (!ended) {
-//       p = predicate
+//       p = truth(predicate)
 //       if (p is not known false) {
 //         v = value
 //         answer = answered ? combined(answer, v) : v
@@ -186,8 +186,9 @@ auto BuildMergingSelection(
     const WalkFrame at = steps.Frame().WithBlock(&reached);
     auto predicate_or = arm.predicate.evaluate(at);
     if (!predicate_or) return std::unexpected(std::move(predicate_or.error()));
-    const mir::TypeId predicate_type = reached.exprs.Get(*predicate_or).type;
-    const mir::LocalId predicate = DeclareLocal(at, *predicate_or);
+    const mir::ExprId truth = BuildTruth(unit, reached_builder, *predicate_or);
+    const mir::TypeId truth_type = reached.exprs.Get(truth).type;
+    const mir::LocalId held_truth = DeclareLocal(at, truth);
 
     mir::Block taken;
     mir::Builder taken_builder = reached_builder.Into(taken);
@@ -197,12 +198,12 @@ auto BuildMergingSelection(
         unit, taken_builder, ended,
         BuildIsKnownTrue(
             unit, taken_builder,
-            taken_builder.ReadLocal(predicate, predicate_type)));
+            taken_builder.ReadLocal(held_truth, truth_type)));
     const mir::ExprId not_known_false = BuildConditionNot(
         unit, reached_builder,
         BuildIsKnownFalse(
             unit, reached_builder,
-            reached_builder.ReadLocal(predicate, predicate_type)));
+            reached_builder.ReadLocal(held_truth, truth_type)));
     reached_builder.AppendIfThen(not_known_false, std::move(taken));
     append_unless_ended(std::move(reached));
   }

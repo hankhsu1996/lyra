@@ -18,7 +18,6 @@
 #include "lyra/lowering/hir_to_mir/expression/enum_method.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
-#include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
@@ -218,8 +217,8 @@ auto LowerHirDynamicCastStmt(
           "unchanged"));
   body.AppendStmt(
       mir::IfStmt{
-          .condition = ReduceToCondition(
-              unit, body, BuildLogicalNot(unit, body, answered)),
+          .condition = BuildConditionNot(
+              unit, body, ReduceToCondition(unit, body, answered)),
           .then_scope = body.AddScope(std::move(invalid)),
           .else_scope = std::nullopt});
   return steps.BuildStatement();
