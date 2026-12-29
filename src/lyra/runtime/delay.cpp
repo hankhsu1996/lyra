@@ -104,17 +104,11 @@ auto DelayTicksReal(
     const value::Real& duration, std::int64_t unit_power,
     std::int64_t precision_power) -> SimDuration {
   constexpr auto kWidest = std::numeric_limits<SimDuration>::max();
-  const auto units = static_cast<long double>(duration.Value());
-  if (!std::isfinite(units)) {
-    return kWidest;
-  }
-  const long double factor =
-      std::pow(10.0L, static_cast<long double>(unit_power - precision_power));
-  const long double steps = std::roundl(units * factor);
-  if (steps < 0.0L) {
-    return kWidest;
-  }
-  if (steps >= static_cast<long double>(kWidest)) {
+  const auto steps_per_unit = static_cast<double>(
+      MultiplyByPowerOfTen(1, static_cast<int>(unit_power - precision_power)));
+  const double steps = std::round(duration.Value() * steps_per_unit);
+  if (!std::isfinite(steps) || steps < 0.0 ||
+      steps >= static_cast<double>(kWidest)) {
     return kWidest;
   }
   return static_cast<SimDuration>(steps);
