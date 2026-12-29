@@ -582,16 +582,11 @@ class Writer {
                             Mark('d');
                             Kind(data.direction);
                             Type(data.type);
-                            std::visit(
-                                Overloaded{
-                                    [&](const MemberProjection& projection) {
-                                      Mark('m');
-                                      Projection(projection);
-                                    },
-                                    [&](const NoInternalTarget&) {
-                                      Mark('-');
-                                    }},
-                                data.target);
+                            List(
+                                data.target,
+                                [&](const MemberProjection& joined) {
+                                  Projection(joined);
+                                });
                           },
                           [&](const InterfacePortPart& iface) {
                             Mark('i');

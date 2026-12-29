@@ -2948,11 +2948,12 @@ TEST(LyraRun, TheRunNamesTheDefaultCompatibilityMode) {
 
 // A port with a `uwire` net on either side is warned of where the nets on its
 // two sides are not merged into one (LRM 23.3.3.6): where they are of
-// different net types, and where the connection holds a variable beside the
-// net; not where both are `uwire` nets of one width. It is told where the
-// source writes the connection: at the expression, or where it writes none, at
-// the port's name or the `.*` standing for it (LRM 23.3.2.3, 23.3.2.4). A
-// warning is told whatever the lowering that found it goes on to meet.
+// different net types, and where the connection or the port holds a variable
+// beside the net; not where both are `uwire` nets of one width. It is told
+// where the source writes the connection: at the expression, or where it writes
+// none, at the port's name or the `.*` standing for it
+// (LRM 23.3.2.3, 23.3.2.4). A warning is told whatever the lowering that found
+// it goes on to meet.
 TEST(LyraRun, AUwirePortWhoseNetsAreNotMergedIsWarnedOf) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -2975,15 +2976,20 @@ TEST(LyraRun, AUwirePortWhoseNetsAreNotMergedIsWarnedOf) {
           "module Test;\n"
           "  wire apart, o;\n"
           "  uwire together, to_uwire, beside_variable;\n"
-          "  logic variable;\n"
+          "  logic variable; wire [1:0] pair = 2'b10;\n"
           "  UwireOut a (.o(apart));\n"
           "  UwireOut b (.o(together));\n"
           "  WireOut c (.p(to_uwire));\n"
           "  PairOut d (.q({beside_variable, variable}));\n"
           "  UwireOut e (.o);\n"
           "  UwireOut f (.*);\n"
+          "  JoinedIn g (.j(pair));\n"
           "  initial #1 $display(\"%b %b %b %b\", apart, together, to_uwire,\n"
           "                      beside_variable);\n"
+          "endmodule\n"
+          "module JoinedIn (input .j({v, u}));\n"
+          "  logic v;\n"
+          "  uwire u;\n"
           "endmodule\n");
   const auto run = RunLyraFrom(
       lyra, *tmp_or, "run --backend llvm --top Test uwire_ports.sv");
@@ -3015,6 +3021,10 @@ TEST(LyraRun, AUwirePortWhoseNetsAreNotMergedIsWarnedOf) {
       << run.stderr_text;
   EXPECT_EQ(
       CountOccurrences(run.stderr_text, warned("uwire_ports.sv:19:15", "o")),
+      1U)
+      << run.stderr_text;
+  EXPECT_EQ(
+      CountOccurrences(run.stderr_text, warned("uwire_ports.sv:20:18", "j")),
       1U)
       << run.stderr_text;
 

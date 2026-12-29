@@ -37,4 +37,12 @@ auto ProjectPublishedPath(
     std::span<const hir::PublishedSelector> path, hir::Expr base,
     source::SpanId span) -> hir::Expr;
 
+// The expression of type `type` a port stands for, given the reference to each
+// part its expression joins, most significant first (LRM 23.2.2.2). A single
+// part already of that type is the port, and any other is a concatenation,
+// which gives what it joins a type of its own (LRM 11.4.12).
+auto JoinPublishedParts(
+    base::Arena<hir::Expr, hir::ExprId>& exprs, hir::TypeId type,
+    std::vector<hir::ExprId> parts, source::SpanId span) -> hir::ExprId;
+
 }  // namespace lyra::lowering::ast_to_hir

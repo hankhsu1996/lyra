@@ -1,0 +1,19 @@
+$timescale 1ns $end
+$scope module Top.adder $end
+$var port 1 <0 A $end
+$var port 1 <1 b $end
+$var port 1 <2 ci $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpports
+pU 0 6 <0
+pD 6 0 <1
+pD 6 0 <2
+$end
+#1
+pU 0 6 <2
+#2
+pD 6 0 <2
+#3
+pU 0 6 <2

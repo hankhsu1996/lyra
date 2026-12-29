@@ -35,6 +35,11 @@ module Twin (
   input wire x;
 endmodule
 
+// A concatenated port is an entry for each name it joins (LRM 21.7.4.2).
+module Addbit ({A, b}, ci);
+  input A, b, ci;
+endmodule
+
 module Top;
   logic clk = 0;
   logic [3:0] d = 4'h5;
@@ -50,8 +55,11 @@ module Top;
       .b(clk)
   );
 
+  Addbit adder ({1'b1, 1'b0}, clk);
+
   initial begin
     $dumpports(Top.u, "ports.evcd");
+    $dumpports(Top.adder, "concatenated.evcd");
     #1 clk = 1;
     #1 clk = 0;
     d = 4'ha;

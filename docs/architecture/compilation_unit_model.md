@@ -133,16 +133,20 @@ signature and from nothing else.
     that records each read ([`incremental_build.md`](incremental_build.md) invariant 11).
 14. A signature carries names, types, positions, coordinates and folded values, and never an
     expression, since an expression is a graph over the publishing unit's storage that no consumer
-    can take into its own. So what a module port reaches is a projection: a published member and a
-    closed path of selectors into it, the whole member being the empty path, or nothing where the
-    port connects to nothing inside the unit (LRM 23.2.2.1). A port bundling several names is one
-    part per name, each with its own direction and type. An input port's default (LRM 23.2.2.4) and
-    a name a view gives a computed value (LRM 25.5.4) are expressions of the declaring unit, so each
-    crosses as a published subroutine the declaring unit evaluates it in, beside the members it
-    reads where a wait has to watch them. Whether an input an instance leaves unconnected is pulled,
-    and to which value, is the directive the declaring definition was written under (LRM 22.9), so
-    it crosses beside the ports, and the instantiating side, which alone knows the input is left
-    unconnected, writes the pull as that connection's source.
+    can take into its own. So what a module port reaches is a list of projections, each a published
+    member and a closed path of selectors into it, the whole member being the empty path. The list
+    holds one projection per declaration the port's expression joins, most significant first, and
+    none where the port connects to nothing inside the unit (LRM 23.2.2.1). A concatenation arrives
+    in two forms. In an ANSI header it is one port of one direction, whose type is the
+    concatenation's (LRM 23.2.2.2), and one connection writes or reads all it joins. In a non-ANSI
+    header each name is declared with a direction and a type of its own (LRM 23.2.2.1), so the port
+    is one part per name and each part is a connection of its own. An input port's default (LRM
+    23.2.2.4) and a name a view gives a computed value (LRM 25.5.4) are expressions of the declaring
+    unit, so each crosses as a published subroutine the declaring unit evaluates it in, beside the
+    members it reads where a wait has to watch them. Whether an input an instance leaves unconnected
+    is pulled, and to which value, is the directive the declaring definition was written under (LRM
+    22.9), so it crosses beside the ports, and the instantiating side, which alone knows the input
+    is left unconnected, writes the pull as that connection's source.
 15. A view (LRM 25.5) publishes only the names it defines for itself. An identifier it did not
     rename is the interface item, resolved against the published members as on an unrestricted port,
     so nothing about the view crosses for it. A name it gave an expression is whichever of two

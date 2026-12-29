@@ -15,8 +15,15 @@ module Member (
 endmodule
 
 module Joined (
-    output .p({a, b})  // refused: a port expression other than a name and its selects is not yet supported
+    output .p({a, b})
 );
+  logic a, b;
+endmodule
+
+module Pattern (
+    output .p(two_t'{a, b})  // refused: a port expression other than a name, its selects or a concatenation of them is not yet supported
+);
+  typedef logic two_t[2];
   logic a, b;
 endmodule
 
@@ -38,6 +45,8 @@ module Top;
   Selected selected (.low(low), .top(top));
   Member member_child (.p(member));
   Joined joined_child (.p(joined));
+  wire pair[2];
+  Pattern pattern_child (.p(pair));
   Unknown unknown_child (.p(unknown));
   Empty unconnected (.p());
 endmodule

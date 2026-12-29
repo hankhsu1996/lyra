@@ -106,35 +106,50 @@ void OmitEveryInput(
           data->direction != support::PortDirection::kInput) {
         continue;
       }
-      const auto* projection =
-          std::get_if<hir::MemberProjection>(&data->target);
-      if (projection == nullptr) continue;
-      const hir::MemberProjection reached =
-          hir::ImportProjection(importer, *projection);
-      const hir::PublishedMember& member = imported.members.Get(reached.member);
-      const hir::ValueRoute route{
-          .base = hir::InUnitBase{.hops = {}},
-          .steps = {hir::AsPathStep(step)},
-          .leaf = hir::PublishedMemberLeaf{
-              .scope_class = scope_class,
-              .member = reached.member,
-              .storage = member.storage,
-              .type = member.type}};
-      const hir::RoutedValueRef cell{
-          .id = root.root_scope.routes.values.Intern(route)};
-      const lowering::ast_to_hir::InputPart input{
+      if (data->target.empty()) continue;
+      std::vector<lowering::ast_to_hir::PortMemberPart> parts;
+      parts.reserve(data->target.size());
+      for (const hir::MemberProjection& joined : data->target) {
+        hir::MemberProjection reached = hir::ImportProjection(importer, joined);
+        const hir::PublishedMember& member =
+            imported.members.Get(reached.member);
+        parts.push_back(
+            lowering::ast_to_hir::PortMemberPart{
+                .route =
+                    hir::ValueRoute{
+                        .base = hir::InUnitBase{.hops = {}},
+                        .steps = {hir::AsPathStep(step)},
+                        .leaf =
+                            hir::PublishedMemberLeaf{
+                                .scope_class = scope_class,
+                                .member = reached.member,
+                                .storage = member.storage,
+                                .type = member.type}},
+                .path = std::move(reached.path)});
+      }
+      const auto cell =
+          [&](const lowering::ast_to_hir::PortMemberPart& joined) {
+            return hir::RoutedValueRef{
+                .id = root.root_scope.routes.values.Intern(joined.route)};
+          };
+      const lowering::ast_to_hir::ConnectedInput input{
           .unit = &root,
-          .route = &route,
-          .cell = [&] { return cell; },
-          .path = reached.path,
+          .exprs = &root.root_scope.code.exprs,
+          .type = importer.Import(data->type),
+          .parts = parts,
+          .cell = cell,
           .part =
-              [&] {
+              [&](const lowering::ast_to_hir::PortMemberPart& joined) {
                 return root.root_scope.code.exprs.Add(
                     lowering::ast_to_hir::ProjectPublishedPath(
                         root.root_scope.code.exprs, root.builtins.int_type,
-                        reached.path, hir::MakeRefExpr(cell, member.type, span),
+                        joined.path,
+                        hir::MakeRefExpr(
+                            cell(joined), hir::CellOf(joined.route.leaf).type,
+                            span),
                         span));
-              }};
+              },
+          .span = span};
       const auto defaulted = [&] {
         lowering::ast_to_hir::InputLanding landing =
             lowering::ast_to_hir::InputPortLanding(input);

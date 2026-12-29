@@ -58,6 +58,12 @@ module Bundle (.p({hi, lo}));
   input wire lo;
 endmodule
 
+// A port of an ANSI header joining a net and a part of a variable pulls each.
+module Joined (input .p({joined_net, joined_variable[1:0]}));
+  wire joined_net;
+  logic [3:0] joined_variable;
+endmodule
+
 module Ends (output wire o, inout wire io);
 endmodule
 
@@ -110,6 +116,7 @@ module Top;
   Part part ();
   PartOfVar part_of_var ();
   Bundle bundle ();
+  Joined joined ();
   Ends ends ();
   UpIf up_if ();
   UpProg up_prog ();
@@ -164,6 +171,9 @@ module Top;
       $fatal(1, "a port naming part of a variable read %b, expected 0111", part_of_var.x);
     if (bundle.hi !== 1'b1 || bundle.lo !== 1'b1)
       $fatal(1, "a bundling port read %b %b, expected 1 1", bundle.hi, bundle.lo);
+    if (joined.joined_net !== 1'b1 || joined.joined_variable !== 4'bxx11)
+      $fatal(1, "a joining port read %b %b, expected 1 xx11", joined.joined_net,
+             joined.joined_variable);
     if (ends.o !== 1'bz || ends.io !== 1'bz)
       $fatal(1, "an unconnected output and inout read %b %b, expected z z", ends.o, ends.io);
     if (up_if.clk !== 1'b1)

@@ -1,0 +1,13 @@
+$timescale 1ns $end
+$scope module Top.non_ansi $end
+$var port 1 <0 pair $end
+$var port [3:0] <1 pair $end
+$var port 1 <2 last $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpports
+pU 0 6 <0
+pDUDU 6 6 <1
+pD 6 0 <2
+$end

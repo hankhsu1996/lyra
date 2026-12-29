@@ -124,11 +124,11 @@ enum class DataObjectValue : std::uint8_t {
 [[nodiscard]] auto IsSingleDriver(NetType net_type) -> bool;
 
 // A port of a scope connecting a data object the scope declares (LRM
-// 23.2.2): the port's name as a hierarchical name writes it (LRM 23.6), the
-// direction data flows across it, and its position among the scope's ports in
-// the order the declaration gives them, a port written as a concatenation being
-// one position for each part (LRM 21.7.4.2). Two ports may connect one object,
-// and each is a port of its own.
+// 23.2.2): the port's name, or the object's where the port was given none, as a
+// hierarchical name writes it (LRM 23.6), the direction data flows across it,
+// and its position among the scope's ports in the order the declaration gives
+// them, a port written as a concatenation being one position for each part (LRM
+// 21.7.4.2). Two ports may connect one object, and each is a port of its own.
 struct DescribedPort {
   std::string name;
   PortDirection direction;
