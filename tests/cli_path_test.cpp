@@ -1393,9 +1393,9 @@ TEST(LyraRun, TheShippedUvmReachesTheDesignAsItDocuments) {
               "UVM_ERROR UVM/DPI/HDL_GET get: unable to read hdl path "
               "(Test)\n It holds no value of bits\n"
               "UVM_ERROR UVM/DPI/HDL_GET get: unable to locate hdl path "
-              "(Test.n)\n a net is not yet supported\n"
+              "(Test.n)\n a handle to a net is not yet supported\n"
               "UVM_ERROR UVM/DPI/HDL_GET get: unable to locate hdl path "
-              "(Test.n[3:0])\n a net is not yet supported\n"
+              "(Test.n[3:0])\n a handle to a net is not yet supported\n"
               "UVM_ERROR UVM/DPI/HDL_SET set: unable to locate hdl path "
               "(Test.nope)\n" +
               misnamed +

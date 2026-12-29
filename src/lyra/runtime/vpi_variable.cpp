@@ -577,8 +577,9 @@ auto ForeignCallSite() -> base::SourceLocation {
 // foreign code is leaving, disabled or having ended the run (LRM 9.6.2, 20.2),
 // and the design runs nothing past that, as a call foreign code makes into it
 // runs nothing then (LRM 35.9). What answers from the records alone -- a name,
-// a type, a relation, a selection settled by the types -- enters none, and a
-// parameter whose record gives its value has no storage to enter.
+// a type, a relation, a selection settled by the types -- enters none. A
+// parameter whose record gives its value has no storage to enter, and is asked
+// for some only to count the elements the run would settle.
 auto Entered(const VariableObject& object) -> VpiAnswer<ReachedDataObject> {
   switch (RecordOf(object).Value()) {
     case support::DataObjectValue::kStored:
@@ -589,7 +590,7 @@ auto Entered(const VariableObject& object) -> VpiAnswer<ReachedDataObject> {
     case support::DataObjectValue::kUnbounded:
     case support::DataObjectValue::kNone:
       return VpiNotYet(
-          "a question of a parameter's value beyond the whole value");
+          "how many elements a parameter holds is not yet supported");
   }
   if (RunningDepartureIsDue(AmbientRunContext::Current().Effects())) {
     return std::unexpected<std::string>(
@@ -701,7 +702,7 @@ auto ElementStepsOf(const VariableObject& object)
       if (array.index == nullptr) {
         return VpiNotYet(
             "listing the entries of an associative array with a wildcard "
-            "index");
+            "index is not yet supported");
       }
       CapturedRead captured = CapturedRead::OfKeys();
       VpiAnswer<void> read = ReadInto(object, captured);
@@ -891,7 +892,7 @@ auto IndexObjectOf(const Selection::Step& step) -> VpiAnswer<VpiObject> {
   }
   return VpiNotYet(
       "the index of an entry of an associative array indexed by a string, a "
-      "class, a chandle or a value wider than 64 bits");
+      "class, a chandle or a value wider than 64 bits is not yet supported");
 }
 
 // `object` naming each entry of an associative array by the key the array
@@ -988,7 +989,7 @@ auto IndexInto(const VariableObject& object, std::int64_t index)
           if (index < std::numeric_limits<std::int32_t>::min()) {
             return VpiNotYet(
                 "a negative index wider than 32 bits of an associative array "
-                "with a wildcard index");
+                "with a wildcard index is not yet supported");
           }
           return WithStep(object, index + (std::int64_t{1} << 32));
         }
@@ -1043,7 +1044,7 @@ auto WideInto(const VariableObject& object, const value::BitVec& bits)
   if (typespec->index == nullptr) {
     return VpiNotYet(
         "an index of an associative array with a wildcard index that no "
-        "64-bit integer holds");
+        "64-bit integer holds is not yet supported");
   }
   if (FactsOf(*typespec->index).shape != Shape::kIntegral) {
     return std::nullopt;
@@ -1057,7 +1058,9 @@ auto WideInto(const VariableObject& object, const value::BitVec& bits)
 auto IndexedBy(const VariableObject& object, std::span<const NameIndex> indices)
     -> VpiAnswer<std::optional<VpiObject>> {
   if (RecordOf(object).Parameter().has_value()) {
-    if (!indices.empty()) return VpiNotYet("a select of a parameter");
+    if (!indices.empty()) {
+      return VpiNotYet("a select of a parameter is not yet supported");
+    }
     return std::optional<VpiObject>{object};
   }
   std::optional<VariableObject> at = object;
@@ -1412,7 +1415,9 @@ auto ReadVariable(const VariableObject& object) -> VpiAnswer<HeldValue> {
       return std::unexpected<std::string>(
           "the parameter is '$', which is no value");
     case support::DataObjectValue::kNone:
-      return VpiNotYet("the value of a parameter of this type");
+      throw InternalError(
+          "vpi: a parameter of a type whose values VPI reads states no value "
+          "-- please report this as a bug");
   }
   CapturedRead captured = CapturedRead::OfValue();
   VpiAnswer<void> read = ReadInto(object, captured);
@@ -1629,7 +1634,9 @@ auto DataObjectAt(
     std::span<const NameIndex> indices) -> VpiAnswer<std::optional<VpiObject>> {
   const VariableObject object{
       .holder = holder, .row = row.value, .selection = {}, .packed = {}};
-  if (RecordOf(object).NetType().has_value()) return VpiNotYet("a net");
+  if (RecordOf(object).NetType().has_value()) {
+    return VpiNotYet("a handle to a net is not yet supported");
+  }
   return IndexedBy(object, indices);
 }
 
@@ -1772,7 +1779,7 @@ auto RelatedToVariablePart(
         return indices;
       }
       default:
-        return VpiNotYet("this relation from a variable");
+        return VpiNotYet("this relation from a variable is not yet supported");
     }
   }
   if (const auto* typespec = std::get_if<TypespecObject>(&from)) {
@@ -1803,10 +1810,12 @@ auto RelatedToVariablePart(
         return ranges;
       }
       default:
-        return VpiNotYet("this relation from a typespec");
+        return VpiNotYet("this relation from a typespec is not yet supported");
     }
   }
-  return VpiNotYet("this relation from this object");
+  return VpiNotYet(
+      "this relation from a constant, a range or a member of a typespec is "
+      "not yet supported");
 }
 
 auto OneRelatedToVariablePart(
@@ -1831,7 +1840,8 @@ auto OneRelatedToVariablePart(
         case vpiScope:
           break;
         case vpiExpr:
-          return VpiNotYet("a parameter's default expression");
+          return VpiNotYet(
+              "a parameter's default expression is not yet supported");
         default:
           return std::unexpected<std::string>(
               "a parameter is related to no such object");
@@ -1874,9 +1884,10 @@ auto OneRelatedToVariablePart(
         return std::optional<VpiObject>{*actual};
       }
       case vpiExpr:
-        return VpiNotYet("a variable's initialization expression");
+        return VpiNotYet(
+            "a variable's initialization expression is not yet supported");
       default:
-        return VpiNotYet("this relation from a variable");
+        return VpiNotYet("this relation from a variable is not yet supported");
     }
   }
   if (const auto* typespec = std::get_if<TypespecObject>(&from)) {
@@ -1902,7 +1913,7 @@ auto OneRelatedToVariablePart(
         return BoundOf(*leftmost, relation == vpiLeftRange);
       }
       default:
-        return VpiNotYet("this relation from a typespec");
+        return VpiNotYet("this relation from a typespec is not yet supported");
     }
   }
   if (const auto* member = std::get_if<TypespecMemberObject>(&from)) {
@@ -1910,9 +1921,11 @@ auto OneRelatedToVariablePart(
       case vpiTypespec:
         return typespec_object(member->member->typespec);
       case vpiExpr:
-        return VpiNotYet("a member's default value");
+        return VpiNotYet(
+            "the default value of a member of a typespec is not yet supported");
       default:
-        return VpiNotYet("this relation from a typespec member");
+        return VpiNotYet(
+            "this relation from a member of a typespec is not yet supported");
     }
   }
   if (const auto* range = std::get_if<RangeObject>(&from)) {
@@ -1921,10 +1934,10 @@ auto OneRelatedToVariablePart(
       case vpiRightRange:
         return BoundOf(*range, relation == vpiLeftRange);
       default:
-        return VpiNotYet("this relation from a range");
+        return VpiNotYet("this relation from a range is not yet supported");
     }
   }
-  return VpiNotYet("this relation from this object");
+  return VpiNotYet("this relation from a constant is not yet supported");
 }
 
 auto IndexOfStep(const Selection::Step& step) -> std::optional<std::int64_t> {
@@ -2157,7 +2170,7 @@ auto VariablePartStringProperty(
     if (!spelled.has_value()) {
       return VpiNotYet(
           "the name of an entry of an associative array indexed by a class "
-          "or a chandle");
+          "or a chandle is not yet supported");
     }
     const PartNames& names = *spelled;
     switch (property) {
@@ -2374,7 +2387,8 @@ auto TakeoverOutcome(std::int64_t answer, std::string_view what)
       return std::unexpected<std::string>(
           std::string(what) + " takes no part of a variable");
     case support::TakeoverAnswer::kNotCarriedOut:
-      return VpiNotYet(std::string(what) + " of this part of a variable");
+      return VpiNotYet(
+          "forcing or releasing this part of a variable is not yet supported");
   }
   throw InternalError("vpi: a takeover answered nothing it can answer");
 }

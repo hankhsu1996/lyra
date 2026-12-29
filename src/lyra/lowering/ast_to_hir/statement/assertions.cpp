@@ -8,7 +8,6 @@
 #include <set>
 #include <span>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -32,7 +31,6 @@
 #include <slang/parsing/KnownSystemName.h>
 
 #include "lyra/base/arena.hpp"
-#include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
@@ -297,14 +295,6 @@ auto NodeSpan(const slang::ast::AssertionExpr& expr, source::Span enclosing)
     return enclosing;
   }
   return frontend::SpanOf(expr.sourceRange);
-}
-
-auto RefuseAssertionForm(source::SpanId span, base::DiagFormat<> what)
-    -> std::unexpected<diag::Diagnostic> {
-  return diag::Fail(
-      span, diag::DiagCode::kUnsupportedStatementForm,
-      "{} is not yet supported in a concurrent assertion",
-      base::DiagMessage(what).Text());
 }
 
 auto TickRangeOf(const slang::ast::SequenceRange& range) -> hir::TickRange {
@@ -1540,10 +1530,10 @@ auto LowerRecursiveInstance(
     enclosing.pop_back();
   }
   if (enclosing.empty()) {
-    return RefuseAssertionForm(
-        frame.InternSpan(span),
+    return diag::Fail(
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedStatementForm,
         "a recursive property whose arguments do not repeat within a few "
-        "steps");
+        "steps is not yet supported");
   }
   const slang::ast::AssertionInstanceExpression& expansion =
       *enclosing.back().instance;
@@ -2086,8 +2076,9 @@ auto LowerConcurrentAssertion(
     // A cover sequence counts every match of an attempt rather than the
     // attempt (LRM 16.14.3).
     case slang::ast::AssertionKind::CoverSequence:
-      return RefuseAssertionForm(
-          frame.InternSpan(span), "a 'cover sequence' statement");
+      return diag::Fail(
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedStatementForm,
+          "a 'cover sequence' statement is not yet supported");
     case slang::ast::AssertionKind::Restrict:
       throw InternalError(
           "LowerConcurrentAssertion: a restrict is not checked in simulation, "

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <iterator>
 #include <limits>
 #include <optional>
@@ -18,10 +19,8 @@
 #include "lyra/backend/llvm/fn_abi.hpp"
 #include "lyra/backend/llvm/runtime_entry.hpp"
 #include "lyra/backend/llvm/type_realization.hpp"
-#include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
@@ -32,20 +31,13 @@
 #include "lyra/runtime/object_layout.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/declared_member_storage.hpp"
+#include "lyra/support/integral_operation.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/value_domain.hpp"
 
 namespace lyra::backend::llvm_backend {
 
 namespace {
-
-template <typename... Args>
-auto Unsupported(base::DiagFormatFor<Args...> format, Args&&... args)
-    -> std::unexpected<diag::Diagnostic> {
-  return diag::Fail(
-      diag::DiagCode::kUnsupportedExpressionForm, format,
-      std::forward<Args>(args)...);
-}
 
 // Where a position naming no element of an array of `element` reads or writes,
 // which is the element type's to answer, so the entry is asked of that type
@@ -143,6 +135,15 @@ auto TargetLowering::CallFormOf(
     return ForwardedOperand{};
   }
   if (const auto* builtin = std::get_if<lir::BuiltinTarget>(&call.target)) {
+    // An operation generic over the type it answers at is called at that type,
+    // and any other answers at the type its operands settle, which the call
+    // has.
+    if (const std::optional<support::IntegralOp> op =
+            support::RuntimeEntryOf(builtin->fn).integral) {
+      return IntegralCall{
+          .op = *op,
+          .result = builtin->OptionalTypeArgument().value_or(result_type)};
+    }
     if (builtin->fn == support::BuiltinFn::kDynamicArrayPlace) {
       return GenerationElementAddress{};
     }
@@ -443,15 +444,7 @@ auto TargetLowering::StorageAt(const lir::Place& place) const
       }
     }
   }
-  const std::optional<support::DeclaredMemberStorage> storage =
-      DeclaredStorageOf(*unit_, type, role);
-  if (!storage) {
-    return diag::Fail(
-        diag::DiagCode::kUnsupportedTypeKind,
-        "storage of type '{}' is not yet supported with '--backend llvm'",
-        stated.KindName());
-  }
-  return storage;
+  return RealizedStorageOf(*unit_, type, role);
 }
 
 auto TargetLowering::WrapperPlaceOf(const lir::Place& place) const
@@ -614,16 +607,17 @@ auto TargetLowering::EntryOf(
                 .realization = std::nullopt};
           },
           [&](const OverIntegralValues&) -> Named {
-            return Unsupported(
-                "the operation '{}' over integral values is not yet supported "
-                "with '--backend llvm'",
-                support::RuntimeEntryOf(target.fn).name);
+            throw InternalError(
+                std::format(
+                    "llvm codegen: '{}' over integral values is emitted as "
+                    "that operation, never as a call of an entry",
+                    support::RuntimeEntryOf(target.fn).name));
           },
           [&](const NotRealized& unrealized) -> Named {
-            return Unsupported(
-                "the operation '{}', which {}, is not yet supported with "
-                "'--backend llvm'",
-                support::RuntimeEntryOf(target.fn).name, unrealized.shape);
+            throw InternalError(
+                std::format(
+                    "llvm codegen: '{}' {}, so no call of it names an entry",
+                    support::RuntimeEntryOf(target.fn).name, unrealized.shape));
           }},
       EntryNamingOf(target.fn));
 }
@@ -661,10 +655,11 @@ auto TargetLowering::ConstructionOf(
         .answer_told = AnswerToldOf(op)};
   };
   const auto no_construct = [&] -> Built {
-    return Unsupported(
-        "building a value of type '{}' is not yet supported with "
-        "'--backend llvm'",
-        types.Get(result).KindName());
+    throw InternalError(
+        std::format(
+            "llvm codegen: a construction builds a value of type '{}', which "
+            "comes into existence some other way",
+            types.Get(result).KindName()));
   };
   return types.Get(result).Visit(
       Overloaded{
@@ -857,16 +852,19 @@ auto TargetLowering::ConstructorEntryOf(
                 "please report this as a bug");
           },
           [&](const OverIntegralValues&) -> Built {
-            return Unsupported(
-                "the construction '{}' over integral values is not yet "
-                "supported with '--backend llvm'",
-                declared.name);
+            throw InternalError(
+                std::format(
+                    "llvm codegen: the constructor '{}' over integral values "
+                    "is emitted as that operation, never as a call of an "
+                    "entry",
+                    declared.name));
           },
           [&](const NotRealized& unrealized) -> Built {
-            return Unsupported(
-                "the construction '{}', which {}, is not yet supported with "
-                "'--backend llvm'",
-                declared.name, unrealized.shape);
+            throw InternalError(
+                std::format(
+                    "llvm codegen: the constructor '{}' {}, so no call of it "
+                    "names an entry",
+                    declared.name, unrealized.shape));
           }},
       EntryNamingOf(constructor));
 }

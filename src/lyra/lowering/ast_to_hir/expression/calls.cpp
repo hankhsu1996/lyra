@@ -275,13 +275,14 @@ auto WrittenArgument(
 }
 
 // The clocking event a sampled value function counts ticks of: the one written
-// at the call, or else the clock in force where it is called (LRM 16.9.3). A
-// context settling none is refused, which is the error the standard requires;
-// sampling against a guess would answer wrongly rather than not at all.
+// at the call, or else the clock in force where it is called (LRM 16.9.3). The
+// front end infers a procedure's clock without reading the action of a deferred
+// assertion, so a call there may have a clock nothing has settled, and is
+// refused: sampling against a guess would answer wrongly.
 auto CountedClockingEvent(
     ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call, std::size_t clock_arg,
-    std::string_view name, source::Span span) -> diag::Result<ClockingEvent> {
+    source::Span span) -> diag::Result<ClockingEvent> {
   if (const slang::ast::Expression* written = WrittenArgument(call, clock_arg);
       written != nullptr) {
     return ResolvedClockingEvent(
@@ -291,11 +292,14 @@ auto CountedClockingEvent(
   auto clock_or = ClockInForce(lowerer, frame, span);
   if (!clock_or) return std::unexpected(std::move(clock_or.error()));
   if (clock_or->has_value()) return **std::move(clock_or);
-  return diag::Fail(
-      frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-      "'{}' names no clocking event and none is settled where it is "
-      "written, so there is no event whose ticks it could count",
-      name);
+  return std::unexpected(
+      diag::Make(
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
+          base::DiagMessage(
+              "inferring the clocking event of '{}' here is not yet supported",
+              call.getSubroutineName()))
+          .WithNote(
+              "write the clocking event as the function's last argument"));
 }
 
 // How far back `$past` reaches: the expression the source wrote, or the 1 the
@@ -317,10 +321,9 @@ auto LowerTicksBack(
 auto LowerSampledClock(
     ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call, std::size_t clock_arg,
-    const slang::ast::Expression* gate, std::string_view name,
-    source::Span span) -> diag::Result<hir::ClockingEvent> {
-  auto clock_or =
-      CountedClockingEvent(lowerer, frame, call, clock_arg, name, span);
+    const slang::ast::Expression* gate, source::Span span)
+    -> diag::Result<hir::ClockingEvent> {
+  auto clock_or = CountedClockingEvent(lowerer, frame, call, clock_arg, span);
   if (!clock_or) return std::unexpected(std::move(clock_or.error()));
   if (gate != nullptr) {
     for (ClockEntry& entry : *clock_or) {
@@ -352,8 +355,7 @@ auto LowerSampledHistoryExpr(
   if (!call.isSystemCall()) {
     return std::optional<hir::Expr>{std::nullopt};
   }
-  const std::string_view name = call.getSubroutineName();
-  const auto* desc = support::FindSystemSubroutine(name);
+  const auto* desc = support::FindSystemSubroutine(call.getSubroutineName());
   if (desc == nullptr) {
     return std::optional<hir::Expr>{std::nullopt};
   }
@@ -366,14 +368,24 @@ auto LowerSampledHistoryExpr(
     return std::optional<hir::Expr>{std::nullopt};
   }
 
-  auto operand_or =
-      lowerer.LowerExpr(*call.arguments()[0], frame.ReadingSampledValues());
+  const slang::ast::Expression& written = *call.arguments()[0];
+  if (change != nullptr && support::ReadsLeastSignificantBit(change->reading) &&
+      !written.type->isIntegral()) {
+    return diag::Fail(
+        frame.InternSpan(frontend::SpanOf(written.sourceRange)),
+        diag::DiagCode::kErrorEdgeOfAValueWithoutBits,
+        "'{}' reports a change of the least significant bit, which a value of "
+        "type '{}' does not have",
+        support::ValueChangeReadingName(change->reading),
+        written.type->toString());
+  }
+
+  auto operand_or = lowerer.LowerExpr(written, frame.ReadingSampledValues());
   if (!operand_or) return std::unexpected(std::move(operand_or.error()));
   const hir::ExprId operand = frame.Exprs().Add(*std::move(operand_or));
 
   if (change != nullptr) {
-    auto clock_or =
-        LowerSampledClock(lowerer, frame, call, 1, nullptr, name, span);
+    auto clock_or = LowerSampledClock(lowerer, frame, call, 1, nullptr, span);
     if (!clock_or) return std::unexpected(std::move(clock_or.error()));
     return std::optional<hir::Expr>{hir::Expr{
         .type = lowerer.Owner().Unit().builtins.scalar_bit,
@@ -393,7 +405,7 @@ auto LowerSampledHistoryExpr(
   if (!ticks_or) return std::unexpected(std::move(ticks_or.error()));
   const hir::ExprId ticks = frame.Exprs().Add(*std::move(ticks_or));
   auto clock_or = LowerSampledClock(
-      lowerer, frame, call, 3, WrittenArgument(call, 2), name, span);
+      lowerer, frame, call, 3, WrittenArgument(call, 2), span);
   if (!clock_or) return std::unexpected(std::move(clock_or.error()));
   // The result follows the operand's type.
   return std::optional<hir::Expr>{hir::Expr{
@@ -1026,6 +1038,15 @@ auto LowerSystemCall(
                 "'$dumpports' names no module and is called from code that no "
                 "module contains"))
             .WithNote("call it in the module whose ports it dumps"));
+  }
+
+  // The task states all four settings or none of them (LRM 20.4.3).
+  if (std::holds_alternative<support::TimeFormatSystemSubroutineInfo>(
+          desc->semantic) &&
+      !arg_ids.empty() && arg_ids.size() != 4) {
+    return diag::Fail(
+        frame.InternSpan(span), diag::DiagCode::kErrorTimeFormatArguments,
+        "'$timeformat' takes either no arguments or exactly four");
   }
 
   // The call is of the type the front end gave it, which is the standard's

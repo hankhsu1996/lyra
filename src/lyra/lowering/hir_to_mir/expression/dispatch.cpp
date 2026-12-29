@@ -383,7 +383,7 @@ auto LowerAsPlaceAt(
                 frame, c.constant);
           },
           [&](const hir::CallExpr& c) -> diag::Result<mir::Expr> {
-            return LowerHirCallExpr(lowerer, frame, c, expr.span, result_type);
+            return LowerHirCallExpr(lowerer, frame, c, result_type);
           },
           // An omitted argument's default is the callee's to evaluate, on the
           // callee's receiver, so the call holding it lowers it.

@@ -278,6 +278,21 @@ enum class ValueChangeReading : std::uint8_t {
   return "";
 }
 
+// Whether the reading is of the least significant bit alone, which only an
+// integral value has.
+[[nodiscard]] constexpr auto ReadsLeastSignificantBit(
+    ValueChangeReading reading) -> bool {
+  switch (reading) {
+    case ValueChangeReading::kRoseToOne:
+    case ValueChangeReading::kFellToZero:
+      return true;
+    case ValueChangeReading::kUnchanged:
+    case ValueChangeReading::kChanged:
+      return false;
+  }
+  return false;
+}
+
 // A sampled value function whose answer is a comparison across two ticks of a
 // clocking event (LRM 16.9.3): `$rose`, `$fell`, `$stable`, `$changed`. Both
 // comparands are sampled values -- the one for the current time step, which is

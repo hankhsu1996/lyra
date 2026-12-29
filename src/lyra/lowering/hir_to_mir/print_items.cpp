@@ -794,8 +794,9 @@ auto ParseWrittenFormat(const std::string& format, source::SpanId span)
     case value::FormatParseError::kWidthOverflow:
     case value::FormatParseError::kPrecisionOverflow:
       return diag::Fail(
-          span, diag::DiagCode::kUnsupportedSubroutineArgument, "{}",
-          value::kFieldNumberTooGreat);
+          span, diag::DiagCode::kUnsupportedSubroutineArgument,
+          "a field width or a precision above 2147483647 in a format string is "
+          "not yet supported");
     case value::FormatParseError::kUnknownSpecifier:
     case value::FormatParseError::kModifierNotPermitted:
       throw InternalError(

@@ -21,7 +21,6 @@
 #include <slang/ast/types/Type.h>
 #include <slang/numeric/ConstantValue.h>
 
-#include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
@@ -62,13 +61,6 @@
 namespace lyra::lowering::ast_to_hir {
 
 namespace {
-
-auto PortConnectionUnsupported(source::SpanId span, base::DiagFormat<> message)
-    -> std::unexpected<diag::Diagnostic> {
-  return diag::Fail(
-      span, diag::DiagCode::kUnsupportedPortConnectionForm,
-      base::DiagMessage(message));
-}
 
 // The child instance one set of connections reaches, and how this scope reaches
 // it: the typed step onto the instance, the instance array it is an element of,
@@ -423,9 +415,7 @@ auto MergedPortJoin(
     StructuralScopeLowerer& scope, const slang::ast::Symbol& eval_scope,
     const slang::ast::Expression& actual, hir::ExprId inside, source::Span span,
     WalkFrame frame) -> diag::Result<hir::NetJoin> {
-  auto outside = NetSideOfLvalue(
-      scope, eval_scope, actual, span,
-      diag::DiagCode::kUnsupportedPortConnectionForm, frame);
+  auto outside = NetSideOfLvalue(scope, eval_scope, actual, span, frame);
   if (!outside) return std::unexpected(std::move(outside.error()));
   return hir::NetJoin{
       .span = frame.InternSpan(span), .sides = {*outside, inside}};
@@ -539,8 +529,9 @@ auto ConnectDataPort(
     }
   }
   if (!unit_lowerer.Unit().types.Get(type_id).IsValueChangeObservable()) {
-    return PortConnectionUnsupported(
-        span, "connecting a port of type 'event' is not yet supported");
+    return diag::Fail(
+        span, diag::DiagCode::kUnsupportedPortConnectionForm,
+        "connecting a port of type 'event' is not yet supported");
   }
 
   // A part of a child's member the port stands for. An input or an output
@@ -680,8 +671,8 @@ auto ConnectDataPort(
       // 23.3.3.2), so what the route reaches has to be the whole of the child's
       // declaration rather than a part of it.
       if (parts.size() != 1 || !parts.front().path.empty()) {
-        return PortConnectionUnsupported(
-            span,
+        return diag::Fail(
+            span, diag::DiagCode::kUnsupportedPortConnectionForm,
             "a 'ref' port naming part of an internal name is not yet "
             "supported");
       }

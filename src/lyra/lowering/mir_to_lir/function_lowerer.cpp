@@ -17,10 +17,8 @@
 #include <vector>
 
 #include "lyra/base/component_index.hpp"
-#include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/lir/compilation_unit.hpp"
@@ -67,12 +65,12 @@ namespace lyra::lowering::mir_to_lir {
 
 namespace {
 
-template <typename... Args>
-auto Unsupported(base::DiagFormatFor<Args...> format, Args&&... args)
-    -> std::unexpected<diag::Diagnostic> {
-  return diag::Fail(
-      diag::DiagCode::kUnsupportedExpressionForm, format,
-      std::forward<Args>(args)...);
+// A place is asked of `form`, which only a value is, and MIR states which of
+// the two each expression is.
+[[noreturn]] void NamesNoPlace(std::string_view form) {
+  throw InternalError(
+      std::format(
+          "mir_to_lir: a place is asked of {}, which names none", form));
 }
 
 // The position a call names, where the part it names is a component of a
@@ -2006,9 +2004,9 @@ auto FunctionLowerer::ReferencePlace(
           [&](const mir::LocalRef& ref) -> diag::Result<lir::Place> {
             const std::optional<lir::LocalId> slot = locals_[ref.var.value];
             if (!slot.has_value()) {
-              return Unsupported(
-                  "a reference to a local variable that has no storage at "
-                  "this point");
+              throw InternalError(
+                  "mir_to_lir: a reference names a local variable before its "
+                  "declaration gave it storage");
             }
             return LocalPlace(*slot);
           },
@@ -2039,22 +2037,22 @@ auto FunctionLowerer::ReferencePlace(
           // A function is code the unit holds, not storage anything writes
           // through.
           [](const mir::FunctionRef&) -> diag::Result<lir::Place> {
-            return Unsupported("a function names no place");
+            NamesNoPlace("a function");
           },
           [](const mir::DispatchEntryRef&) -> diag::Result<lir::Place> {
-            return Unsupported("a function names no place");
+            NamesNoPlace("a function");
           },
           [](const mir::DestructorRef&) -> diag::Result<lir::Place> {
-            return Unsupported("a function names no place");
+            NamesNoPlace("a function");
           },
           [](const mir::DispatchTableRef&) -> diag::Result<lir::Place> {
-            return Unsupported("a table names no place");
+            NamesNoPlace("a table");
           },
           [](const mir::InterfaceTableRef&) -> diag::Result<lir::Place> {
-            return Unsupported("a table names no place");
+            NamesNoPlace("a table");
           },
           [](const mir::ExternalObjectEntryRef&) -> diag::Result<lir::Place> {
-            return Unsupported("a function names no place");
+            NamesNoPlace("a function");
           }},
       target);
 }
@@ -2065,7 +2063,7 @@ auto FunctionLowerer::LowerPlace(const mir::Block& block, mir::ExprId id)
   const diag::ApplySpanId from(span_, expr.span);
   const auto names_no_place =
       [](std::string_view form) -> diag::Result<lir::Place> {
-    return Unsupported("{} names no place", form);
+    NamesNoPlace(form);
   };
   diag::Result<lir::Place> lowered = std::visit(
       Overloaded{
@@ -2199,8 +2197,8 @@ auto FunctionLowerer::LowerRead(const mir::Block& block, mir::ExprId place)
     -> diag::Result<lir::Operand> {
   const lir::TypeId type = unit_->TranslateType(block.exprs.Get(place).type);
   if (unit_->Types().Get(type).IsAddressOnly()) {
-    return Unsupported(
-        "a storage cell has no value to read; it is reached "
+    throw InternalError(
+        "mir_to_lir: a value is read of a storage cell, which is reached only "
         "through its address");
   }
   auto named = LowerPlace(block, place);
@@ -2496,7 +2494,9 @@ auto FunctionLowerer::LowerCellNew(
   if (construction == nullptr ||
       !std::holds_alternative<mir::Construct>(construction->callee) ||
       !construction->arguments.empty()) {
-    return Unsupported("a cell is made only empty, as a variable is declared");
+    throw InternalError(
+        "mir_to_lir: a cell is made of an initializer, where one is made only "
+        "empty, as a variable is declared");
   }
   const lir::Operand storage =
       AllocateStorage(unit_->TranslateType(initializer.type));
@@ -2527,7 +2527,9 @@ auto FunctionLowerer::LowerObjectNew(
   const auto* construction = std::get_if<mir::CallExpr>(&initializer.data);
   if (construction == nullptr ||
       !std::holds_alternative<mir::Construct>(construction->callee)) {
-    return Unsupported("an object is initialized only by its constructor");
+    throw InternalError(
+        "mir_to_lir: an object is initialized by something other than its "
+        "constructor");
   }
   // The arguments come first, so a way out while they are evaluated owes
   // nothing for an object.

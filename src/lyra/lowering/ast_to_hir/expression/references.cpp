@@ -182,10 +182,11 @@ auto ResolveReferent(
       if (!IsClockingInput(clockvar)) {
         return declared(Referent::kClockingOutput);
       }
-      if (const auto refused = InputRefusal(clockvar)) {
-        return diag::Fail(
-            frame.InternSpan(frontend::PointSpanOf(clockvar.location)),
-            diag::DiagCode::kUnsupportedExpressionForm, *refused);
+      if (auto refused = InputRefusal(clockvar)) {
+        return std::unexpected(
+            diag::WithFallbackSpan(
+                *std::move(refused),
+                frame.InternSpan(frontend::PointSpanOf(clockvar.location))));
       }
       // Read for its sampled value, an input is what its block samples at its
       // event (LRM 16.5.1), which the scope declaring the block computes. One
@@ -524,18 +525,6 @@ auto MakeCurrentInstanceHandleExpr(
   return hir::MakeRefExpr(hir::ThisHandle{}, *type_id, frame.InternSpan(span));
 }
 
-// The same keyword at the end of a hierarchical path, which reaches a scope
-// rather than an invocation, so there is no receiver for the handle to refer
-// to.
-auto FailOnCurrentInstanceHandle(source::SpanId span)
-    -> diag::Result<hir::Expr> {
-  // LRM 8.11.
-  return diag::Fail(
-      span, diag::DiagCode::kUnsupportedExpressionForm,
-      "'this' names the object a method was called on, and there is none "
-      "here");
-}
-
 // Lowers a reference to a value that has a cell -- a variable or a net --
 // wherever that cell lives, through the one resolver. Shared by every
 // named-value entry once each has classified what the name denotes, which is
@@ -744,8 +733,9 @@ auto LowerHierarchicalValue(
       throw InternalError(
           "LowerHierarchicalValue: a hierarchical path ends at an object, not "
           "at a property of one");
+    // `this` stands on its own or first in a name (LRM 8.11), never at the end
+    // of a path.
     case Referent::kThisHandle:
-      return FailOnCurrentInstanceHandle(frame.InternSpan(span));
     case Referent::kPrimitivePort:
     case Referent::kClockingOutput:
     case Referent::kAssertionLocal:

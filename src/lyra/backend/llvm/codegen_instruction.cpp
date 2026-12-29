@@ -1669,20 +1669,6 @@ auto CodeGenFunction::LowerOperandRefs(std::span<const lir::Operand> operands)
   return lowered;
 }
 
-auto CodeGenFunction::LowerIntegralCall(
-    support::IntegralOp op, const lir::BuiltinTarget& target,
-    const lir::CallInstr& call, lir::TypeId result_type, llvm::Value* out)
-    -> diag::Result<llvm::Value*> {
-  auto operands = LowerOperandRefs(call.args);
-  if (!operands) {
-    return std::unexpected(std::move(operands.error()));
-  }
-  // An operation generic over the type it answers at is called at that type,
-  // and any other answers at the type its operands settle, which the call has.
-  return LowerIntegral(
-      op, *operands, target.OptionalTypeArgument().value_or(result_type), out);
-}
-
 auto CodeGenFunction::EmitCallOrInvoke(
     llvm::FunctionCallee callee, std::span<llvm::Value* const> args,
     llvm::AttributeList attributes) -> llvm::Value* {
@@ -1739,6 +1725,15 @@ auto CodeGenFunction::LowerCall(
       Overloaded{
           [&](const OrdinaryCall&) {
             return LowerOrdinaryCall(call, destination);
+          },
+          [&](const IntegralCall& integral) -> Lowered {
+            auto operands = LowerOperandRefs(call.args);
+            if (!operands) {
+              return std::unexpected(std::move(operands.error()));
+            }
+            return LowerIntegral(
+                integral.op, *operands, integral.result,
+                StorageOf(destination));
           },
           [&](const ForwardedOperand&) {
             return LowerOperand(call.args.at(0));
@@ -1838,17 +1833,7 @@ auto CodeGenFunction::LowerOrdinaryCall(
   };
   return std::visit(
       Overloaded{
-          // An operation over integral values is the instructions it is on
-          // planes, or a call on the library's entry.
-          [&](const lir::BuiltinTarget& builtin) -> Lowered {
-            const std::optional<support::IntegralOp> integral =
-                support::RuntimeEntryOf(builtin.fn).integral;
-            if (!integral.has_value()) {
-              return called(builtin);
-            }
-            return LowerIntegralCall(
-                *integral, builtin, call, result_type, StorageOf(destination));
-          },
+          [&](const lir::BuiltinTarget& t) { return called(t); },
           // Ending a value, copying one and moving one are steps of its life,
           // which its type says how to carry out.
           [&](const lir::EndValueTarget&) -> Lowered {
@@ -2212,11 +2197,8 @@ auto CodeGenFunction::ResolveCallee(
                   "llvm codegen: a dispatched call states no value to dispatch "
                   "on");
             }
-            auto iface = module_->DefinitionOf(t.requirement.introduced_by);
-            if (!iface) {
-              return std::unexpected(std::move(iface.error()));
-            }
-            const std::array<llvm::Value*, 2> found{args[0], *iface};
+            const std::array<llvm::Value*, 2> found{
+                args[0], module_->DefinitionOf(t.requirement.introduced_by)};
             llvm::Type* const result = module_->Types().Ptr();
             llvm::Value* table = CallEntry(
                 RuntimeSymbol(RuntimeOp::kInterfaceTable), result, Addresses(2),
@@ -2488,12 +2470,9 @@ auto CodeGenFunction::LowerSetClosureVTable(
   if (!address) {
     return std::unexpected(std::move(address.error()));
   }
-  auto vtable =
-      module_->DefinitionOf(lir::PlaceType(module_->Unit(), *fn_, set.place));
-  if (!vtable) {
-    return std::unexpected(std::move(vtable.error()));
-  }
-  builder_.CreateStore(*vtable, *address);
+  builder_.CreateStore(
+      module_->DefinitionOf(lir::PlaceType(module_->Unit(), *fn_, set.place)),
+      *address);
   return nullptr;
 }
 

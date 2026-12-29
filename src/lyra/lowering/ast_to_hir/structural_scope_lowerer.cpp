@@ -1769,9 +1769,8 @@ auto StructuralScopeLowerer::PopulateNetAliasMember(
   }
   std::vector<hir::ExprId> sides;
   for (const slang::ast::Expression* member : members) {
-    auto side = NetSideOfLvalue(
-        *this, slang_scope_->asSymbol(), *member, span,
-        diag::DiagCode::kUnsupportedStructuralMember, frame);
+    auto side =
+        NetSideOfLvalue(*this, slang_scope_->asSymbol(), *member, span, frame);
     if (!side) return std::unexpected(std::move(side.error()));
     sides.push_back(*std::move(side));
   }

@@ -20,7 +20,6 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/type_id.hpp"
-#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -55,6 +54,6 @@ namespace lyra::lowering::hir_to_mir {
 // returns, at the type the front end gave the call.
 auto LowerHirCallExpr(
     ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
-    source::SpanId span, mir::TypeId result_type) -> diag::Result<mir::Expr>;
+    mir::TypeId result_type) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

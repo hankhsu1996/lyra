@@ -7,7 +7,6 @@
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
@@ -24,23 +23,14 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/expr_id.hpp"
-#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
 auto LowerTimeFormatSystemSubroutineCall(
-    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
-    source::SpanId span) -> diag::Result<mir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call)
+    -> diag::Result<mir::Expr> {
   mir::Builder body = frame.Builder();
-  const auto& args = call.arguments;
-  if (!args.empty() && args.size() != 4) {
-    // LRM 20.4.3.
-    return diag::Fail(
-        span, diag::DiagCode::kUnsupportedSubroutineArgument,
-        "'$timeformat' takes either no arguments or exactly four");
-  }
-
   const auto& unit = lowerer.Owner().Unit();
   // Every argument but the suffix is a number the runtime keeps as its own
   // setting (LRM 20.4.3).
@@ -55,7 +45,7 @@ auto LowerTimeFormatSystemSubroutineCall(
     call_args.push_back(*value);
   }
 
-  const support::BuiltinFn builtin = args.empty()
+  const support::BuiltinFn builtin = operands.empty()
                                          ? support::BuiltinFn::kResetTimeFormat
                                          : support::BuiltinFn::kSetTimeFormat;
   return mir::MakeRuntimeCall(

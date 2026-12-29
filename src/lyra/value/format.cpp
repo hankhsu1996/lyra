@@ -297,7 +297,9 @@ auto FormatRuntime(
       break;
     case FormatParseError::kWidthOverflow:
     case FormatParseError::kPrecisionOverflow:
-      throw SimulationError::LimitOfTheTool("{}", kFieldNumberTooGreat);
+      throw SimulationError::LimitOfTheTool(
+          "a field width or a precision above 2147483647 in a format string is "
+          "not yet supported");
     case FormatParseError::kUnknownSpecifier:
     case FormatParseError::kModifierNotPermitted:
       throw SimulationError(

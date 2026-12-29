@@ -4,9 +4,10 @@
 #include <optional>
 #include <variant>
 
-#include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/diagnostic.hpp"
 #include "lyra/lowering/ast_to_hir/port_expression.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "slang/ast/Expression.h"
@@ -151,36 +152,41 @@ auto DrivingVariableNamingOf(const slang::ast::ClockVarSymbol& clockvar)
 }
 
 auto InputRefusal(const slang::ast::ClockVarSymbol& clockvar)
-    -> std::optional<base::DiagMessage> {
+    -> std::optional<diag::Diagnostic> {
   if (std::holds_alternative<EdgeSkewed>(InputSkewOf(clockvar))) {
-    return base::DiagMessage(
+    return diag::Make(
+        diag::DiagCode::kUnsupportedExpressionForm,
         "an input skew written as an edge is not yet supported");
   }
   return std::nullopt;
 }
 
 auto OutputRefusal(const slang::ast::ClockVarSymbol& clockvar)
-    -> std::optional<base::DiagMessage> {
+    -> std::optional<diag::Diagnostic> {
   const OutputSignal signal = OutputSignalOf(clockvar);
   if (std::holds_alternative<UncarriedSignal>(signal)) {
-    return base::DiagMessage(
+    return diag::Make(
+        diag::DiagCode::kUnsupportedExpressionForm,
         "a clocking output whose signal is not nets alone or one variable "
         "of the scope declaring the block is not yet supported");
   }
   if (std::holds_alternative<NetSignal>(signal) &&
       (!clockvar.getType().isIntegral() || !clockvar.getType().isFourState())) {
-    return base::DiagMessage(
+    return diag::Make(
+        diag::DiagCode::kUnsupportedExpressionForm,
         "a clocking output driving a net of a type other than a 4-state "
         "packed vector is not yet supported");
   }
   const OutputSkewKind skew = OutputSkewOf(clockvar);
   if (std::holds_alternative<OneStepSkewed>(skew)) {
-    return base::DiagMessage(
+    return diag::Make(
+        diag::DiagCode::kUnsupportedExpressionForm,
         "a clocking output skew of '#1step' is not yet supported");
   }
   if (std::holds_alternative<EdgeSkewed>(skew) &&
       !IsOneSignalsEdge(BlockOf(clockvar).getEvent())) {
-    return base::DiagMessage(
+    return diag::Make(
+        diag::DiagCode::kUnsupportedExpressionForm,
         "an output skew written as an edge, where the clocking event is not "
         "an edge of one signal, is not yet supported");
   }

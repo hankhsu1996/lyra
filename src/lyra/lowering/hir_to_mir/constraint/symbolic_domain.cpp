@@ -43,7 +43,9 @@ auto Resized(
     bool extend_signed) -> diag::Result<SymbolicValue> {
   if (!IsIntegralType(w, value.type) || !IsIntegralType(w, type)) {
     return Unsupported(
-        w.Frame().span, "a conversion to or from a type that is not integral");
+        w.Frame().span,
+        "a conversion to or from a type that is not integral in a constraint "
+        "is not yet supported");
   }
   return SymbolicValue{
       .term = w.Term(

@@ -70,7 +70,6 @@
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"
 #include "lyra/mir/value_operations.hpp"
-#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/mutability.hpp"
@@ -168,8 +167,7 @@ auto LowerAssociativeEdgeQuery(
 // an arm here.
 auto LowerSystemSubroutineCall(
     ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
-    const hir::SystemSubroutineRef& ref, source::SpanId span)
-    -> diag::Result<mir::Expr> {
+    const hir::SystemSubroutineRef& ref) -> diag::Result<mir::Expr> {
   const auto& desc = support::LookupSystemSubroutine(ref.id);
   return std::visit(
       Overloaded{
@@ -217,8 +215,7 @@ auto LowerSystemSubroutineCall(
           },
           [&](const support::TimeFormatSystemSubroutineInfo&)
               -> diag::Result<mir::Expr> {
-            return LowerTimeFormatSystemSubroutineCall(
-                lowerer, frame, call, span);
+            return LowerTimeFormatSystemSubroutineCall(lowerer, frame, call);
           },
           [&](const support::PrintTimescaleSystemSubroutineInfo&)
               -> diag::Result<mir::Expr> {
@@ -697,7 +694,7 @@ auto BuildAssociativeTraversal(
 
 auto LowerHirCallExpr(
     ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
-    source::SpanId span, mir::TypeId result_type) -> diag::Result<mir::Expr> {
+    mir::TypeId result_type) -> diag::Result<mir::Expr> {
   // A user subroutine call carries its completion through a payload the caller
   // projects its result and its writebacks out of (LRM 13.4, 13.5). The
   // dispatch below covers the callees that are not user subroutines and have
@@ -716,8 +713,7 @@ auto LowerHirCallExpr(
               return LowerCoverageDatabaseCall(
                   lowerer, frame, database->call, c);
             }
-            auto lowered =
-                LowerSystemSubroutineCall(lowerer, frame, c, sys, span);
+            auto lowered = LowerSystemSubroutineCall(lowerer, frame, c, sys);
             // Every operator around the call was typed against the type the
             // front end gave it, so a call stated at another type hands them
             // an operand they were not typed for. None stands around a call
@@ -770,8 +766,7 @@ auto LowerHirCallExpr(
             return LowerPastValueCall(lowerer, frame, c);
           },
           [&](const hir::ValueChangeRef& v) -> diag::Result<mir::Expr> {
-            return LowerValueChangeCall(
-                lowerer, frame, c, v, result_type, span);
+            return LowerValueChangeCall(lowerer, frame, c, v, result_type);
           },
           [&](const hir::ForeignImportRef& imp) -> diag::Result<mir::Expr> {
             return LowerForeignImportCall(lowerer, frame, c, imp, result_type);

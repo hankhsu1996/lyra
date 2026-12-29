@@ -4,7 +4,7 @@
 #include <string>
 #include <variant>
 
-#include "lyra/base/diag_message.hpp"
+#include "lyra/diag/diagnostic.hpp"
 #include "slang/ast/SemanticFacts.h"
 
 namespace slang::ast {
@@ -69,13 +69,13 @@ struct DrivingVariableNaming {
     const slang::ast::ClockVarSymbol& clockvar) -> DrivingVariableNaming;
 
 // Why the input half of `clockvar`, or its output half, is not carried, or
-// nothing where it is. A half not carried is no part of the block, and a use
-// reaching it is refused with this at the clockvar, which is what it is about,
-// so any number of uses say it once.
+// nothing where it is, standing at no span. A half not carried is no part of
+// the block, and a use reaching it is refused with this at the clockvar, which
+// is what it is about, so any number of uses say it once.
 [[nodiscard]] auto InputRefusal(const slang::ast::ClockVarSymbol& clockvar)
-    -> std::optional<base::DiagMessage>;
+    -> std::optional<diag::Diagnostic>;
 [[nodiscard]] auto OutputRefusal(const slang::ast::ClockVarSymbol& clockvar)
-    -> std::optional<base::DiagMessage>;
+    -> std::optional<diag::Diagnostic>;
 
 // Whether a clockvar has an input half (LRM 14.3: input and inout).
 [[nodiscard]] auto IsClockingInput(const slang::ast::ClockVarSymbol& clockvar)

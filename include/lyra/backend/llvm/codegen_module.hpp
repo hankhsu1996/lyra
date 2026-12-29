@@ -159,7 +159,7 @@ class CodeGenModule {
   // emits, which every unit reaches by the symbol it is linked under. A use
   // forwards its address without inspecting it, and a declaration of this unit
   // and one of another are named the same way.
-  auto DefinitionOf(lir::TypeId type) -> diag::Result<llvm::Constant*>;
+  auto DefinitionOf(lir::TypeId type) -> llvm::Constant*;
 
   // A function something outside this module defines -- an entry the runtime
   // publishes, a body of another artifact, a function of the host -- declared
@@ -274,12 +274,10 @@ class CodeGenModule {
       -> diag::Result<void>;
 
   // Members of the types `members`, each in the slot `role` asks for, laid out
-  // after `after`, naming each as `what` where it has no storage on this
-  // backend.
+  // after `after`.
   auto PlaceMembers(
       std::span<const lir::TypeId> members, MemberSlotRole role,
-      const PlacedMembers& after, std::string_view what)
-      -> diag::Result<PlacedMembers>;
+      const PlacedMembers& after) -> diag::Result<PlacedMembers>;
 
   // Which of the bodies the table of a value's class holds answers `behavior`
   // (LRM 8.20): those of the introducer's lineage come first, so it lies where
@@ -335,10 +333,10 @@ class CodeGenModule {
   [[nodiscard]] auto MemberLayout(
       lir::TypeId type, support::DeclaredMemberStorage storage)
       -> support::ObjectLayout;
-  // How a variable's cell of the type `cell` is held, which is how a body holds
-  // one of its variables. Fails where the library realizes no variable of the
-  // type.
-  [[nodiscard]] auto CellStorage(lir::TypeId cell) const
+  // How a variable of `type` is held: a body's own, a cell built in storage it
+  // is handed, and storage the whole program shares are all held so. Fails
+  // where this target has no storage for the type.
+  [[nodiscard]] auto VariableStorageOf(lir::TypeId type) const
       -> diag::Result<support::DeclaredMemberStorage>;
   // The arguments that tell an entry how wide an integral type is, and whether
   // it is four-state.
@@ -381,10 +379,6 @@ class CodeGenModule {
   // when that is -- a linker collects it, a session runs it on the way up --
   // and the unit states the same thing either way.
   auto EmitSharedStorageConstruction() -> diag::Result<void>;
-  // What one storage this unit shares holds; refused where its type has no
-  // storage on this backend.
-  auto SharedStorageOf(const lir::StaticStorage& storage)
-      -> diag::Result<support::DeclaredMemberStorage>;
   // Defines the storage itself under its symbol, which is what every reference
   // to it names.
   auto DefineSharedStorage(const lir::StaticStorage& storage)

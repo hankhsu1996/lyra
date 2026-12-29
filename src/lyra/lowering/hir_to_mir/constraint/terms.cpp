@@ -91,7 +91,9 @@ auto SizeNow(const ConstraintWriter& w, const NamedReference& named)
 auto IntegralWidthOf(const ConstraintWriter& w, hir::ExprId id)
     -> diag::Result<std::int64_t> {
   if (!IsIntegral(w, id)) {
-    return Unsupported(HirExpr(w, id).span, "a value that is not integral");
+    return Unsupported(
+        HirExpr(w, id).span,
+        "a value that is not integral in a constraint is not yet supported");
   }
   return WidthOf(w, id);
 }
@@ -149,7 +151,10 @@ auto PositionTerm(const ConstraintWriter& w, hir::ExprId id)
 auto VariableTerm(const ConstraintWriter& w, hir::ExprId id)
     -> diag::Result<mir::ExprId> {
   if (!IsIntegral(w, id)) {
-    return Unsupported(HirExpr(w, id).span, "a variable that is not integral");
+    return Unsupported(
+        HirExpr(w, id).span,
+        "a variable that is not integral in a constraint is not yet "
+        "supported");
   }
   return ReachedTerm(
       w, id, WidthOf(w, id),
@@ -358,7 +363,9 @@ auto EvaluatedBounds(
     if (!bound.has_value()) return std::nullopt;
     const mir::TypeId type = w.Block().Get(*bound).type;
     if (!IsIntegralType(w, type)) {
-      return Unsupported(span, "a value that is not integral");
+      return Unsupported(
+          span,
+          "a value that is not integral in a constraint is not yet supported");
     }
     return SymbolicValue{
         .term = w.Term(BuiltinFn::kConstraintConstant, {*bound}), .type = type};
@@ -476,7 +483,8 @@ auto RangeBounds(const ConstraintWriter& w, hir::ExprId id)
               -> diag::Result<ValueRangeBounds<SymbolicValue>> {
             return Unsupported(
                 expr.span,
-                "a relative tolerance range a random variable decides");
+                "a relative tolerance range a random variable decides in a "
+                "constraint is not yet supported");
           }},
       range.form);
 }
@@ -536,7 +544,8 @@ auto ArrayTerm(
     const ArrayForm& form) -> diag::Result<mir::ExprId> {
   if (IsArraySlice(w, array_id)) {
     return Unsupported(
-        HirExpr(w, array_id).span, "a slice of an unpacked array");
+        HirExpr(w, array_id).span,
+        "a slice of an unpacked array in a constraint is not yet supported");
   }
   return ReachedTerm(
       w, array_id, width,
@@ -874,7 +883,7 @@ auto ReductionTerm(
         return Unsupported(
             HirExpr(w, reduction.array).span,
             "a reduction with a 'with' clause over an array whose index is "
-            "not integral");
+            "not integral in a constraint is not yet supported");
       }
       const ConstraintWriter bound = BindIteration(at, clause, e);
       auto term = TermOf(bound, clause.expr);

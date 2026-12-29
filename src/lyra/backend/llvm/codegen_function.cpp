@@ -557,11 +557,7 @@ auto CodeGenFunction::LowerSetObjectClass(const lir::SetObjectClassInstr& set)
   if (!object) {
     return std::unexpected(std::move(object.error()));
   }
-  auto definition = module_->DefinitionOf(set.cls);
-  if (!definition) {
-    return std::unexpected(std::move(definition.error()));
-  }
-  builder_.CreateStore(*definition, *object);
+  builder_.CreateStore(module_->DefinitionOf(set.cls), *object);
   return nullptr;
 }
 

@@ -726,7 +726,8 @@ auto vpi_put_value(
             case vpiInertialDelay:
             case vpiTransportDelay:
             case vpiPureTransportDelay:
-              return lyra::runtime::VpiNotYet("a toggle after a delay");
+              return lyra::runtime::VpiNotYet(
+                  "a toggle after a delay is not yet supported");
             default:
               return std::unexpected<std::string>(
                   "a named event is toggled, never forced or released");
@@ -759,7 +760,8 @@ auto vpi_put_value(
             if (time_p == nullptr) {
               return std::unexpected<std::string>("no delay was given");
             }
-            return lyra::runtime::VpiNotYet("a write after a delay");
+            return lyra::runtime::VpiNotYet(
+                "a write after a delay is not yet supported");
           default:
             return std::unexpected<std::string>("the flags name no delay mode");
         }

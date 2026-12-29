@@ -1,7 +1,6 @@
 #include "lyra/value/library_value_types.hpp"
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/base/simulation_error.hpp"
 #include "lyra/value/any.hpp"
 #include "lyra/value/any_value.hpp"
 #include "lyra/value/bit_vec.hpp"
@@ -16,14 +15,8 @@ namespace lyra::value {
 
 void LacksOperation() {
   throw InternalError(
-      "value type: an operation is asked of a type the language does not "
-      "define it for -- please report this as a bug");
-}
-
-void StreamNotYetSupported() {
-  throw SimulationError::LimitOfTheTool(
-      "reading this value as a stream of bits, or building one from it, is "
-      "not yet supported with '--backend llvm'");
+      "value type: an operation is asked of a type that does not have it, "
+      "which no design is built asking -- please report this as a bug");
 }
 
 extern "C" {

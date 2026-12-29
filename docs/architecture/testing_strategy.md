@@ -352,4 +352,9 @@ One more body, `tests/refusals/`, asks what is said of a construct not yet carri
 its answers in its designs: `// refused: <message>` ends each line a refusal belongs to, and a
 design says those and nothing else. The lines beside them hold what is nearest to the refused form
 and is carried out, so a refusal that grows wider than its reason fails there. A form that starts
-being carried out fails its line too, and becomes a conformance case.
+being carried out fails its line too, and becomes a conformance case. A refusal that answers foreign
+code, through the VPI, is marked in a C source beside the design, on the line that asks.
+
+Every refusal Lyra can say is held this way, and a change adding one with no test does not land:
+each text the source writes in the form of a refusal has to be said by a mark there, or by a unit
+test where no design reaches it, such as a target asked for a type it has no form of yet.

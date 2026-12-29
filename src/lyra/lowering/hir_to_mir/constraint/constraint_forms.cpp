@@ -66,7 +66,10 @@ auto SingularElementWidth(const ConstraintWriter& w, hir::ExprId array)
   }
   const mir::TypeId type = unit_lowerer.TranslateType(element);
   if (!IsIntegralType(w, type)) {
-    return Unsupported(named.span, "an array whose elements are not integral");
+    return Unsupported(
+        named.span,
+        "an array whose elements are not integral in a constraint is not yet "
+        "supported");
   }
   return WidthOfType(w, type);
 }
@@ -591,7 +594,9 @@ auto LowerConstraintInto(
                 if (!element.has_value()) {
                   if (IsArraySlice(at, item)) {
                     return Unsupported(
-                        HirExpr(at, item).span, "a slice of an unpacked array");
+                        HirExpr(at, item).span,
+                        "a slice of an unpacked array in a constraint is not "
+                        "yet supported");
                   }
                   // Each leaf element of the array is a member (LRM 18.5.4).
                   // A row past the array's elements is bound to the value a
@@ -628,7 +633,7 @@ auto LowerConstraintInto(
                   return Unsupported(
                       HirExpr(at, item).span,
                       "a unique array at a position a variable of the problem "
-                      "decides");
+                      "decides in a constraint is not yet supported");
                 }
                 auto array = PlaceOf(at, element->from);
                 if (!array) return std::unexpected(std::move(array.error()));

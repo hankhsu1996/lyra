@@ -12,7 +12,6 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/binary_op.hpp"
@@ -46,7 +45,6 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/value_operations.hpp"
-#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/mutability.hpp"
 #include "lyra/support/system_subroutine.hpp"
@@ -636,8 +634,8 @@ auto LowerPastValueCall(
 
 auto LowerValueChangeCall(
     ExprLowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
-    const hir::ValueChangeRef& ref, mir::TypeId result_type,
-    source::SpanId span) -> diag::Result<mir::Expr> {
+    const hir::ValueChangeRef& ref, mir::TypeId result_type)
+    -> diag::Result<mir::Expr> {
   if (call.arguments.size() != 1 || !call.arguments.front().has_value()) {
     throw InternalError(
         "LowerValueChangeCall: a value change function states the expression "
@@ -672,11 +670,10 @@ auto LowerValueChangeCall(
             const std::optional<mir::TypeId> bit_type =
                 LeastSignificantBitType(unit, value_type);
             if (!bit_type.has_value()) {
-              return diag::Fail(
-                  span, diag::DiagCode::kUnsupportedExpressionForm,
-                  "'{}' reports on the least significant bit, which a value "
-                  "of this type does not have",
-                  support::ValueChangeReadingName(ref.reading));
+              throw InternalError(
+                  "LowerValueChangeCall: a change of the least significant bit "
+                  "is asked of a value that is not integral, which is refused "
+                  "where the call is read -- please report this as a bug");
             }
             const mir::ExprId target = mir::BuildIntegralLiteral(
                 unit, block, *bit_type,

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <span>
 #include <utility>
@@ -10,6 +11,7 @@
 
 #include "lyra/backend/llvm/entry_realizations.hpp"
 #include "lyra/backend/llvm/runtime_entry.hpp"
+#include "lyra/backend/llvm/type_realization.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/type.hpp"
@@ -251,16 +253,20 @@ auto ValuesHeldByMember(const lir::CompilationUnit& unit, lir::TypeId type)
 auto WrapperOf(const lir::Type& type)
     -> std::optional<std::pair<support::LibraryDecl, lir::TypeId>>;
 
+// The refusal of a value of `type`, which this target realizes in no form.
+auto UnrealizedValue(const lir::CompilationUnit& unit, lir::TypeId type)
+    -> std::unexpected<diag::Diagnostic>;
+
 // The value domain a value of `type` is realized in, which names the entries
 // acting on it; a type realized in no domain is one this backend does not
 // carry.
 auto RealizedDomainOf(const lir::CompilationUnit& unit, lir::TypeId type)
     -> diag::Result<support::ValueDomain>;
 
-// What a variable of `type` is held as, none where this target has no storage
-// for one: a body's variable, a cell built in storage it is handed, and storage
-// the whole program shares are all held so.
-auto VariableStorageOf(const lir::CompilationUnit& unit, lir::TypeId type)
-    -> std::optional<support::DeclaredMemberStorage>;
+// What storage of `type` in the slot `role` asks for is held as; a type this
+// target has no storage for is refused.
+auto RealizedStorageOf(
+    const lir::CompilationUnit& unit, lir::TypeId type, MemberSlotRole role)
+    -> diag::Result<support::DeclaredMemberStorage>;
 
 }  // namespace lyra::backend::llvm_backend

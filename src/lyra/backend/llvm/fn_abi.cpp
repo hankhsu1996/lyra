@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <expected>
 #include <format>
 #include <iterator>
 #include <optional>
@@ -517,14 +518,9 @@ auto ArrangeMemberBuild(
       std::nullopt, {});
 }
 
-auto VariableStorageOf(const lir::CompilationUnit& unit, lir::TypeId type)
-    -> std::optional<support::DeclaredMemberStorage> {
-  return DeclaredStorageOf(unit, type, MemberSlotRole::kVariable);
-}
-
 auto ArrangeVariableBuild(const lir::CompilationUnit& unit, lir::TypeId type)
     -> std::optional<FnAbi> {
-  return VariableStorageOf(unit, type)
+  return DeclaredStorageOf(unit, type, MemberSlotRole::kVariable)
       .transform([&](const support::DeclaredMemberStorage& storage) {
         return ArrangeMemberBuild(unit, type, storage);
       });
@@ -551,16 +547,35 @@ auto ArrangeLibraryStep(
   return ArrangeEntryCall(types, op, stated, realization, std::nullopt);
 }
 
+auto UnrealizedValue(const lir::CompilationUnit& unit, lir::TypeId type)
+    -> std::unexpected<diag::Diagnostic> {
+  return diag::Fail(
+      diag::DiagCode::kUnsupportedTypeKind,
+      "a value of type '{}' is not yet supported with '--backend llvm'",
+      unit.types.Get(type).KindName());
+}
+
 auto RealizedDomainOf(const lir::CompilationUnit& unit, lir::TypeId type)
     -> diag::Result<support::ValueDomain> {
   const std::optional<support::ValueDomain> domain = ValueDomainOf(unit, type);
   if (!domain) {
-    return diag::Fail(
-        diag::DiagCode::kUnsupportedTypeKind,
-        "a value of type '{}' is not yet supported with '--backend llvm'",
-        unit.types.Get(type).KindName());
+    return UnrealizedValue(unit, type);
   }
   return *domain;
+}
+
+auto RealizedStorageOf(
+    const lir::CompilationUnit& unit, lir::TypeId type, MemberSlotRole role)
+    -> diag::Result<support::DeclaredMemberStorage> {
+  const std::optional<support::DeclaredMemberStorage> storage =
+      DeclaredStorageOf(unit, type, role);
+  if (!storage) {
+    return diag::Fail(
+        diag::DiagCode::kUnsupportedTypeKind,
+        "storage of type '{}' is not yet supported with '--backend llvm'",
+        unit.types.Get(type).KindName());
+  }
+  return *storage;
 }
 
 }  // namespace lyra::backend::llvm_backend

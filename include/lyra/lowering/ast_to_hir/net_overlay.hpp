@@ -6,7 +6,6 @@
 #include <slang/ast/Expression.h>
 #include <slang/ast/Symbol.h>
 
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/structural_data_object.hpp"
@@ -35,12 +34,10 @@ auto NetsOfOperands(
 
 // The net lvalue `expr`, as one side of a join (LRM 10.11 `net_lvalue`), or a
 // refusal where some operand names no part of a net. `eval_scope` is the symbol
-// the selects are folded against, and `code` is the construct's own diagnostic
-// code, since what reaches this is a port connection or an alias and a refusal
-// belongs to whichever one it is.
+// the selects are folded against.
 auto NetSideOfLvalue(
     StructuralScopeLowerer& scope, const slang::ast::Symbol& eval_scope,
-    const slang::ast::Expression& expr, source::Span span, diag::DiagCode code,
-    WalkFrame frame) -> diag::Result<hir::ExprId>;
+    const slang::ast::Expression& expr, source::Span span, WalkFrame frame)
+    -> diag::Result<hir::ExprId>;
 
 }  // namespace lyra::lowering::ast_to_hir
