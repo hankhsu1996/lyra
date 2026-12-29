@@ -1,0 +1,172 @@
+{
+ "base": "e0e7980d7580fdfc313fa19360b07b9c9becfacd",
+ "note_version": 1,
+ "results": {
+  "base": [
+   {
+    "backend": "llvm",
+    "case": "VeeR-EH1:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 165917372903.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 494313623,
+     "emit LLVM IR": 11248964872,
+     "front end": 940021822,
+     "generate object": 105869380861,
+     "lower to HIR": 2787973106,
+     "lower to LIR": 6957883944,
+     "lower to MIR": 16772713514,
+     "rest": 20846121161
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EH1:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 1008012797.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EL2:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 194492126898.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 1008342045,
+     "emit LLVM IR": 13186881776,
+     "front end": 1597652865,
+     "generate object": 121624023346,
+     "lower to HIR": 4543260317,
+     "lower to LIR": 8408198786,
+     "lower to MIR": 19499838782,
+     "rest": 24623928981
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EL2:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 2492817223.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "XuanTie-E902:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 77769359831.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 846894911,
+     "emit LLVM IR": 6104222658,
+     "front end": 893379007,
+     "generate object": 41681605694,
+     "lower to HIR": 3082337595,
+     "lower to LIR": 4001693360,
+     "lower to MIR": 9340010628,
+     "rest": 11819215978
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "XuanTie-E902:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 1409374718.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   }
+  ],
+  "head": [
+   {
+    "backend": "llvm",
+    "case": "VeeR-EH1:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 165918508581.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 494308305,
+     "emit LLVM IR": 11250016552,
+     "front end": 940219597,
+     "generate object": 105880197065,
+     "lower to HIR": 2786921819,
+     "lower to LIR": 6957483138,
+     "lower to MIR": 16769243913,
+     "rest": 20840118192
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EH1:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 1008012797.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EL2:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 194492136416.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 1008342045,
+     "emit LLVM IR": 13186881776,
+     "front end": 1597652440,
+     "generate object": 121624023346,
+     "lower to HIR": 4543260309,
+     "lower to LIR": 8408198786,
+     "lower to MIR": 19499838782,
+     "rest": 24623938932
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EL2:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 2492817223.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "XuanTie-E902:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 77767967050.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 850034112,
+     "emit LLVM IR": 6104368898,
+     "front end": 893006754,
+     "generate object": 41675008299,
+     "lower to HIR": 3082738255,
+     "lower to LIR": 4001771463,
+     "lower to MIR": 9340527232,
+     "rest": 11820512037
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "XuanTie-E902:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 1409374718.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   }
+  ]
+ }
+}
