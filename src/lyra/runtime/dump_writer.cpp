@@ -264,6 +264,14 @@ auto DumpPortDeclarationOf(
     case DumpValueForm::kTriggered:
       return std::nullopt;
     case DumpValueForm::kBits:
+      // A type that is a vector without its declaration writing a range -- an
+      // int, a packed structure -- numbers its bits from n-1 down to 0 (LRM
+      // 7.2.1, 7.4.1).
+      if (!declared.range.has_value() && declared.width > 1) {
+        declared.range = support::Range{
+            .left = std::int64_t{declared.width} - 1, .right = 0};
+      }
+      break;
     case DumpValueForm::kReal:
       break;
   }
@@ -602,9 +610,8 @@ class ExtendedVcdWriter final : public VcdCommandWriter {
  public:
   using VcdCommandWriter::VcdCommandWriter;
 
-  // LRM 21.7.4.2: the size is the index range the declaration states, and
-  // where it states none -- a single bit, a real, an int -- the port is
-  // written as scalar, 1.
+  // LRM 21.7.4.2: the size is the port's index range, and 1 for a port that has
+  // none.
   void Var(DumpCode code, const DumpVarDeclaration& variable) override {
     const std::optional<DumpedPort>& port = variable.port;
     if (!port.has_value()) {

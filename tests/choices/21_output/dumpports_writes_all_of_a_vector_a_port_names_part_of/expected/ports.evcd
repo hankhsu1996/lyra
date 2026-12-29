@@ -1,0 +1,16 @@
+$timescale 1ns $end
+$scope module Top.c $end
+$var port [2:0] <0 bit_of $end
+$var port [2:0] <1 range_of $end
+$var port [2:0] <2 member_of $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpports
+pUDU 6 6 <0
+pUDU 6 6 <1
+pUDN 6 6 <2
+$end
+#1
+pUDD 6 6 <0
+pUDD 6 6 <1
