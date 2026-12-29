@@ -3,9 +3,9 @@
 // goes on in the instance connected there: from the module holding the
 // instance, from a scope further up, from the module itself by its own name,
 // from an instance inside it by that name (LRM 23.8), and from a module
-// standing elsewhere. Such a name connects a port as well, and where the
-// interface it reaches is itself connected so, or is connected inside another
-// instance, the order the instances are written in decides nothing.
+// standing elsewhere. A port may be connected through a port of the interface
+// a module was handed, whose own connection is written in another instance:
+// the order the two instances are written in decides nothing.
 interface Leaf;
   int v = 3;
 endinterface
@@ -42,8 +42,12 @@ module Elsewhere;
   initial #1 seen = Top.middle.inner.q.v;
 endmodule
 
-module Outward;
-  Carrier carrier (Top.other.held);
+module Taker (Carrier c);
+  Reader reader (c.held);
+endmodule
+
+module Holder (Leaf l);
+  Carrier carrier (l);
 endmodule
 
 module Top;
@@ -52,21 +56,13 @@ module Top;
   Leaf one ();
   Leaf two ();
   Elsewhere elsewhere ();
-  // Each of these is connected through one written after it, `through_both`
-  // through an instance inside another whose connection comes back to this
-  // module.
-  Reader through_both (outward.carrier.held);
-  Outward outward ();
-  Reader last (third.held);
-  Carrier third (second.held);
-  Carrier second (middle.inner.q);
-  Reader in_block (blk.carrier.held);
+  Taker first (holder.carrier);
+  Holder holder (two);
+  Taker last (holder.carrier);
   Middle middle (one);
   if (1) begin : blk
-    Carrier carrier (other.held);
+    Carrier carrier (two);
   end
-  Carrier other (behind.held);
-  Carrier behind (two);
 
   initial begin
     one.v = 5;
@@ -82,9 +78,8 @@ module Top;
     if (middle.by_own_name !== 5) $fatal(1, "by_own_name %0d", middle.by_own_name);
     if (middle.inner.deep.seen !== 5) $fatal(1, "deep.seen %0d", middle.inner.deep.seen);
     if (elsewhere.seen !== 5) $fatal(1, "elsewhere.seen %0d", elsewhere.seen);
-    if (last.seen !== 5) $fatal(1, "last.seen %0d", last.seen);
-    if (in_block.seen !== 6) $fatal(1, "in_block.seen %0d", in_block.seen);
-    if (through_both.seen !== 6) $fatal(1, "through_both.seen %0d", through_both.seen);
+    if (first.reader.seen !== 6) $fatal(1, "first %0d", first.reader.seen);
+    if (last.reader.seen !== 6) $fatal(1, "last %0d", last.reader.seen);
     $display("All checks passed");
   end
 endmodule

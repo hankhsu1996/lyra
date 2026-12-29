@@ -962,20 +962,6 @@ auto StepToOwnedChild(
       .place = InPublishedScope{}};
 }
 
-// Where the interface port `port` of `scope` stands among the members the scope
-// published, which the scope around it knows the port by.
-auto PublishedPortOf(
-    const hir::StructuralScope& scope, hir::InterfacePortId port)
-    -> hir::PublishedMemberId {
-  const auto& members = scope.Publication().members;
-  for (const hir::PublishedMemberId id : members.Ids()) {
-    if (members.Get(id) == hir::PublishedDecl{port}) return id;
-  }
-  throw InternalError(
-      "PublishedPortOf: a scope publishes every interface port it declares -- "
-      "please report this as a bug");
-}
-
 // Descends one element through an interface port of the scope `from` stands
 // in: the borrowed reference the parent bound there (LRM 25.3), selected, since
 // a port carrying a range is one member standing for every instance bound to
@@ -988,20 +974,17 @@ auto StepThroughInterfacePort(
     UnitLowerer& unit_lowerer, mir::Builder block, const ReachedPlace& from,
     hir::InterfacePortId port, std::span<const std::uint32_t> selects)
     -> ReachedPlace {
-  const StructuralScopeLowerer& scope =
-      OwnScopeOf(from, "StepThroughInterfacePort");
+  const InterfacePortMember& member =
+      OwnScopeOf(from, "StepThroughInterfacePort").TranslateInterfacePort(port);
   const ReachedPlace holding_port{
       .expr = ObjectAs(
           block,
-          WithPortBound(
-              unit_lowerer, block, from.expr,
-              PublishedPortOf(scope.HirScope(), port)),
+          WithPortBound(unit_lowerer, block, from.expr, member.published),
           block.Get(from.expr).type),
       .place = from.place};
   return ReachedPlace{
       .expr = SelectedMember(
-          unit_lowerer, block, holding_port, scope.TranslateInterfacePort(port),
-          selects),
+          unit_lowerer, block, holding_port, member.field, selects),
       .place = InPublishedScope{}};
 }
 
@@ -3428,7 +3411,7 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
       hir_scope.structural_data_objects.size());
   std::vector<std::optional<mir::ClassFieldTarget>> instance_fields(
       hir_scope.instance_members.size());
-  std::vector<std::optional<mir::ClassFieldTarget>> interface_port_fields(
+  std::vector<std::optional<InterfacePortMember>> interface_port_members(
       hir_scope.interface_ports.size());
   std::map<hir::CovergroupId, mir::ClassFieldTarget> covergroup_events;
   // What each published generate construct built, and what each published
@@ -3438,10 +3421,10 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   std::vector<std::optional<mir::ClassFieldTarget>> disable_cells(
       hir_scope.procedural_scopes.size());
 
-  std::uint32_t published_member = 0;
-  for (const hir::PublishedDecl& decl : hir_scope.Publication().members) {
-    const mir::ClassFieldTarget field = on_published(
-        layout.members.Get(hir::PublishedMemberId{published_member++}));
+  const auto& published_members = hir_scope.Publication().members;
+  for (const hir::PublishedMemberId member : published_members.Ids()) {
+    const mir::ClassFieldTarget field =
+        on_published(layout.members.Get(member));
     std::visit(
         Overloaded{
             [&](hir::StructuralDataObjectId id) {
@@ -3456,9 +3439,10 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
               instance_fields[id.value] = field;
             },
             [&](hir::InterfacePortId id) {
-              interface_port_fields[id.value] = field;
+              interface_port_members[id.value] =
+                  InterfacePortMember{.published = member, .field = field};
             }},
-        decl);
+        published_members.Get(member));
   }
   std::uint32_t published_loop = 0;
   for (const hir::GenerateId id : hir_scope.Publication().loops) {
@@ -3493,17 +3477,17 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   // Every instance, interface port and generate construct the scope declares
   // is published, and every data object was placed by the loop above.
   const auto settled =
-      [](std::vector<std::optional<mir::ClassFieldTarget>>& fields) {
-        std::vector<mir::ClassFieldTarget> out;
-        out.reserve(fields.size());
-        for (const std::optional<mir::ClassFieldTarget>& field : fields) {
-          if (!field.has_value()) {
+      []<typename Placed>(const std::vector<std::optional<Placed>>& members) {
+        std::vector<Placed> out;
+        out.reserve(members.size());
+        for (const std::optional<Placed>& member : members) {
+          if (!member.has_value()) {
             throw InternalError(
                 "hir_to_mir: a scope publishes every instance, interface port "
                 "and generate construct it declares, and places every data "
                 "object it holds");
           }
-          out.push_back(*field);
+          out.push_back(*member);
         }
         return out;
       };
@@ -3604,8 +3588,8 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
 
   instance_member_fields_ = {
       hir_scope.instance_members.size(), settled(instance_fields)};
-  interface_port_fields_ = {
-      hir_scope.interface_ports.size(), settled(interface_port_fields)};
+  interface_port_members_ = {
+      hir_scope.interface_ports.size(), settled(interface_port_members)};
 
   mir::TypePool& types = unit_lowerer.Unit().types;
   const hir::ScopeRoutes& routes = hir_scope.routes;

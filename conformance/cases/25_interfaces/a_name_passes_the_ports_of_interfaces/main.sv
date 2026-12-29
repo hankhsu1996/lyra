@@ -42,6 +42,19 @@ endinterface
 interface Row (Leaf cells[2]);
 endinterface
 
+interface Viewed (Leaf.view leaf);
+endinterface
+
+module ViewSink (Leaf.view leaf);
+  int seen;
+  always_comb seen = leaf.p;
+endmodule
+
+module OfViewed (Viewed viewed);
+  int seen;
+  always_comb seen = viewed.leaf.p;
+endmodule
+
 module Sink (Leaf leaf);
   int seen = 0;
   int width = 0;
@@ -62,6 +75,7 @@ module Child (Outer outer);
   int changes = 0;
   int width;
   Sink sink (outer.mid.leaf);
+  ViewSink view_sink (outer.mid.leaf.view);
 
   always @(outer.mid.leaf.v) changes++;
 
@@ -105,6 +119,9 @@ module Top;
   Row row (cells);
   OfRow of_row (row);
 
+  Viewed viewed (narrow);
+  OfViewed of_viewed (viewed);
+
   initial #5 clk = 1;
 
   final begin
@@ -122,6 +139,9 @@ module Top;
     if (on_narrow.clocked !== 9) $fatal(1, "clocked %0d", on_narrow.clocked);
     if (on_narrow.changes < 1) $fatal(1, "changes %0d", on_narrow.changes);
     if (on_narrow.sink.seen !== 9) $fatal(1, "sink.seen %0d", on_narrow.sink.seen);
+    if (on_narrow.view_sink.seen !== 30)
+      $fatal(1, "view_sink.seen %0d", on_narrow.view_sink.seen);
+    if (of_viewed.seen !== 30) $fatal(1, "of_viewed.seen %0d", of_viewed.seen);
     if (of_row.sum !== 23) $fatal(1, "sum %0d", of_row.sum);
     if (cells[1].v !== 20) $fatal(1, "cells[1].v %0d", cells[1].v);
     if (of_row.first.seen !== 3) $fatal(1, "first.seen %0d", of_row.first.seen);

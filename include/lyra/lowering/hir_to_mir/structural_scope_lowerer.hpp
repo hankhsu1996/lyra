@@ -24,6 +24,7 @@
 #include "lyra/hir/owned_child_step.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/process.hpp"
+#include "lyra/hir/published_member.hpp"
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/structural_hops.hpp"
 #include "lyra/hir/structural_scope.hpp"
@@ -150,6 +151,14 @@ struct ClockvarFields {
 struct ClockingFields {
   mir::ClassFieldTarget occurrence;
   base::Translation<hir::ClockvarId, ClockvarFields> clockvars;
+};
+
+// The member an interface port of a scope became: which of the members the
+// scope published it is, by which the scope around it knows the port, and the
+// field.
+struct InterfacePortMember {
+  hir::PublishedMemberId published;
+  mir::ClassFieldTarget field;
 };
 
 // An input of one of a scope's clocking blocks.
@@ -392,10 +401,10 @@ class StructuralScopeLowerer {
     return data_object_fields_.Get(hir_id);
   }
 
-  // The MIR field an interface port of this scope became.
+  // The member an interface port of this scope became.
   [[nodiscard]] auto TranslateInterfacePort(hir::InterfacePortId hir_id) const
-      -> mir::ClassFieldTarget {
-    return interface_port_fields_.Get(hir_id);
+      -> const InterfacePortMember& {
+    return interface_port_members_.Get(hir_id);
   }
 
   // Registry identity of the class this scope lowers to.
@@ -537,8 +546,8 @@ class StructuralScopeLowerer {
   // and its storage are the same scope's.
   KeptHistories kept_histories_;
   base::Translation<hir::ClockingBlockId, ClockingFields> clocking_fields_;
-  base::Translation<hir::InterfacePortId, mir::ClassFieldTarget>
-      interface_port_fields_;
+  base::Translation<hir::InterfacePortId, InterfacePortMember>
+      interface_port_members_;
   base::Translation<hir::RoutedValueRefId, RouteReach> value_reaches_;
   base::Translation<hir::RoutedObjectRefId, RouteReach> object_reaches_;
   base::Translation<hir::RoutedDisableTargetRefId, RouteReach>

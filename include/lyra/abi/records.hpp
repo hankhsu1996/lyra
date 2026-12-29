@@ -432,15 +432,15 @@ struct ScopeDeclarations {
 };
 
 // What a class of the design hierarchy tells the library about its instances:
-// what they state of themselves, what an instance connects the interface ports
-// of the instances it holds to (LRM 25.3), which the library has it do for each
-// before anything reaches through it and which is null where it connects none,
-// and what it does in each phase the library drives it through. The phases are
-// listed in the order they run -- every route and alias is bound, then every
-// cell takes the value its declaration gives it (LRM 10.5), then every process
-// is created (LRM 9.2); each is entered on the instance, as every entry of a
-// class's definition is. What a unit publishes of its object has none of this,
-// since no instance is built of it.
+// what they state of themselves; the entry connecting the interface ports of
+// the instances one holds (LRM 25.3), null where it connects none, which the
+// library runs whenever one of those ports is asked for; and what an instance
+// does in each phase the library drives it through. The phases are listed in
+// the order they run -- every route and alias is bound, then every cell takes
+// the value its declaration gives it (LRM 10.5), then every process is created
+// (LRM 9.2); each is entered on the instance, as every entry of a class's
+// definition is. What a unit publishes of its object has none of this, since no
+// instance is built of it.
 //
 // The summary of what each method the scope's published class introduces
 // accesses is listed at the method's position there, as the body the
