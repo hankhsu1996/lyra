@@ -532,13 +532,13 @@ auto PriorTicksOfOperand(const WalkFrame& frame, hir::ExprId call)
 }  // namespace
 
 void ArmSampledPlaces(
-    ExprLowerer& scope, const WalkFrame& activate_frame,
+    ExprLowerer& lowerer, const WalkFrame& activate_frame,
     const SampledPlaces& places) {
-  const mir::CompilationUnit& unit = scope.Owner().Unit();
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = activate_frame.Builder();
   for (const hir::ValueTarget& sampled : places.Cells()) {
     const mir::ExprId cell =
-        BuildObservableCellExpr(block, activate_frame, scope, sampled);
+        BuildObservableCellExpr(block, activate_frame, lowerer, sampled);
     block.AppendStmt(
         mir::ExprStmt{
             .expr = block.Add(
@@ -547,7 +547,7 @@ void ArmSampledPlaces(
   }
   for (const MemberOfEveryScope& sampled : places.Members()) {
     ForEachMemberOfEveryScope(
-        scope.Owner(), activate_frame, sampled,
+        lowerer.Owner(), activate_frame, sampled,
         [&](const WalkFrame& at, mir::ExprId cell) {
           mir::Builder in = at.Builder();
           in.AppendStmt(

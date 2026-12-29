@@ -198,9 +198,10 @@ auto UnitsReadBy(const mir::CompilationUnit& unit, const mir::Block& body)
 // always reaches installed storage. Neither this unit's cells nor another's sit
 // on an instance, so an initializer here lowers with no enclosing scope and no
 // receiver: a sibling cell is this unit's own, and another unit's is the cell
-// declared here for it.
+// declared here for it. `own_code` lowers those initializers.
 auto PopulateNamespaceOwnStorage(
     UnitLowerer& unit_lowerer, const hir::StructuralScope& scope,
+    ExprLowerer& own_code,
     const base::Translation<hir::StructuralSubroutineId, StaticCellBindings>&
         subroutine_statics,
     const DeclaredScopes& scopes, const WalkFrame& install_frame,
@@ -208,12 +209,6 @@ auto PopulateNamespaceOwnStorage(
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder install_block = install_frame.Builder();
   mir::Builder value_block = value_frame.Builder();
-
-  // An initializer names what its namespace declares as members of it, so it
-  // counts its hops from no scope. None of its sampled value functions keeps a
-  // piece of an operand.
-  const KeptHistories none_kept;
-  ExprLowerer expr_lowerer(unit_lowerer, nullptr, scope.code, none_kept);
 
   const auto make_cell = [&](mir::Builder block, mir::StaticVariableId variable,
                              mir::TypeId cell_type) -> mir::ExprId {
@@ -282,7 +277,7 @@ auto PopulateNamespaceOwnStorage(
           "a net declared in a package is not yet supported");
     }
     if (!as_variable->initializer.has_value()) continue;
-    auto value_or = expr_lowerer.LowerExpr(
+    auto value_or = own_code.LowerExpr(
         scope.code.exprs.Get(*as_variable->initializer),
         LexicalScopeFrame(value_frame, scopes, object));
     if (!value_or) return std::unexpected(std::move(value_or.error()));
@@ -1307,9 +1302,13 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
   }
   if (Reported()) return std::nullopt;
 
+  // The code the namespace is written with outside its bodies names what the
+  // namespace declares as members of it, so it counts its hops from no scope.
+  const KeptHistories no_histories;
+  ExprLowerer own_code(*this, nullptr, scope.code, no_histories);
   if (auto own = PopulateNamespaceOwnStorage(
-          *this, scope, subroutine_statics, package_scopes, install_frame,
-          value_frame);
+          *this, scope, own_code, subroutine_statics, package_scopes,
+          install_frame, value_frame);
       !own) {
     // Every body below reads the namespace's variables through their storage.
     Report(std::move(own.error()));
@@ -1427,9 +1426,7 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
     AppendDesignRootProcessRegistration(
         *this, activate_frame, body, process.written_at);
   }
-  const KeptHistories none_kept;
-  ExprLowerer namespace_exprs(*this, nullptr, scope.code, none_kept);
-  ArmSampledPlaces(namespace_exprs, activate_frame, sampled_places);
+  ArmSampledPlaces(own_code, activate_frame, sampled_places);
   for (mir::Stmt& fill : fills) {
     activate_frame.Builder().AppendStmt(std::move(fill));
   }

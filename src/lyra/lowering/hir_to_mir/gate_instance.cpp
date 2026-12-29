@@ -246,7 +246,6 @@ auto LowerGateInstance(
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
     const hir::GateInstance& gate) -> diag::Result<std::vector<LoweredDrive>> {
   const diag::FailureContext at(gate.span);
-  ExprLowerer exprs = lowerer.Expressions();
   std::vector<LoweredDrive> drives;
   const GateDrive drive = DriveOf(lowerer, gate);
   for (const hir::GateOutput& output : drive.outputs) {
@@ -257,7 +256,8 @@ auto LowerGateInstance(
         ContinuousDrive{
             .destination =
                 [&](const WalkFrame& frame) {
-                  return LowerLvalue(exprs, target, frame);
+                  ExprLowerer expr_lowerer = lowerer.Expressions();
+                  return LowerLvalue(expr_lowerer, target, frame);
                 },
             .source = drive.source,
             .strength = gate.strength,

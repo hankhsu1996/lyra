@@ -349,8 +349,8 @@ struct WalkFrame {
     return numbering->Intern(source_owner, span);
   }
 
-  // The code the expression being lowered is of, which it appends what it
-  // names into.
+  // The arenas of the code being lowered, which hold what its expressions
+  // name.
   [[nodiscard]] auto Code() const -> hir::ExpressionArenas& {
     if (current_code == nullptr) {
       throw InternalError("WalkFrame::Code: no code is being lowered");
@@ -428,9 +428,9 @@ struct WalkFrame {
   // Pushes a new structural scope onto the chain and makes it the write
   // target. The scope is owned by the caller's stack frame (typically a
   // Lowerer's Run); this frame just borrows it for the duration of the walk.
-  // The scope is the code its own expressions are of, so no caller can pair one
-  // scope with another's. `owner` is the scope's
-  // declaration, within which the scope's pieces of source are numbered.
+  // The scope's own expressions go into the scope's arenas, so no caller can
+  // pair one scope with another's. `owner` is the scope's declaration, within
+  // which the scope's pieces of source are numbered.
   // `elaboration_constants` is the object's own, null where the scope is no
   // constructed object's.
   [[nodiscard]] auto WithStructuralFrame(
@@ -477,8 +477,8 @@ struct WalkFrame {
 
   // Makes a procedural body the write target, for the whole of a process or
   // subroutine walk: nested control flow does not push a second body, because
-  // HIR's procedural body is flat. The body is the code its expressions are of,
-  // as a scope is of its own. `owner` is the declaration the body is the code
+  // HIR's procedural body is flat. The body's expressions go into the body's
+  // own arenas. `owner` is the declaration the body is the code
   // of: the process, subroutine, constraint block, covergroup or assertion, or
   // the class for a body the class has without declaring it.
   [[nodiscard]] auto WithProceduralBody(

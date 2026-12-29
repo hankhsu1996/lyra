@@ -377,15 +377,17 @@ encloses it.
 ## Why this matters for lowering
 
 HIR carries the split explicitly. A **structural scope** holds generate constructs, parameter
-expressions, and child scopes. No procedural variables. No assignment beyond a loop's step. A
-**process scope** holds an `initial` or `always*` body. Procedural variables. Assignments. It may
-read structural variables but does not own them.
+expressions, and child scopes. No procedural variables but the ones an expression declares for
+itself (LRM 18.5.7). No assignment beyond a loop's step. A **process scope** holds an `initial` or
+`always*` body. Procedural variables. Assignments. It may read structural variables but does not own
+them.
 
-HIR-to-MIR lowers the two scopes through different functions because they target different runtime
-contexts. A process body cannot run constructor code; it cannot instantiate a child. A constructor
-body cannot run process code; it cannot wait for an event. A single lowering path that erased the
-distinction would force one side to carry information the other side does not need, or hide a
-constraint that the type system should be enforcing.
+HIR-to-MIR walks the two scopes apart because they target different runtime contexts. A process body
+cannot run constructor code; it cannot instantiate a child. A constructor body cannot run process
+code; it cannot wait for an event. A single walk that erased the distinction would force one side to
+carry information the other side does not need, or hide a constraint that the type system should be
+enforcing. An expression carries no such distinction, so the expressions of both are lowered one way
+([lowering_organization.md](lowering_organization.md)).
 
 ## What this rules out
 
@@ -394,7 +396,7 @@ Each shape names the requirement it fails.
 - A process that instantiates a child, evaluates a generate construct, or otherwise changes the
   object graph. It fails [north_star.md](north_star.md) invariant 2: the graph is built by
   constructor-time logic at time zero, and references bound against it would go stale.
-- A structural expression that reads or writes a procedural variable, or depends on simulation-time
+- A structural expression that reads or writes a process's variable, or depends on simulation-time
   state (the current time, an event, a process activation). It fails the same invariant: structural
   code runs before any process or time exists.
 - A write in a structural scope to anything but a loop generate's own index. It fails the structural

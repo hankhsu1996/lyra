@@ -1146,9 +1146,9 @@ auto ContinuousDriveLowerer::AppendUndelayed(const WalkFrame& body_frame) const
   if (!given) return std::unexpected(std::move(given.error()));
   if (auto stored = Store(body_frame, *given); !stored) return stored;
   mir::Builder block = body_frame.Builder();
-  ExprLowerer exprs = lowerer_->Expressions();
-  auto waited =
-      BuildContinuousWaitStmt(block, body_frame, exprs, drive_->sensitivity);
+  ExprLowerer expr_lowerer = lowerer_->Expressions();
+  auto waited = BuildContinuousWaitStmt(
+      block, body_frame, expr_lowerer, drive_->sensitivity);
   if (!waited) return std::unexpected(std::move(waited.error()));
   block.AppendStmt(*std::move(waited));
   return {};
@@ -1249,9 +1249,9 @@ auto ContinuousDriveLowerer::AppendRescheduled(
     const ScheduledFields& scheduled) const -> diag::Result<void> {
   mir::CompilationUnit& unit = Unit();
   mir::Builder body = body_frame.Builder();
-  ExprLowerer exprs = lowerer_->Expressions();
-  auto waited =
-      BuildContinuousWaitStmt(body, body_frame, exprs, drive_->sensitivity);
+  ExprLowerer expr_lowerer = lowerer_->Expressions();
+  auto waited = BuildContinuousWaitStmt(
+      body, body_frame, expr_lowerer, drive_->sensitivity);
   if (!waited) return std::unexpected(std::move(waited.error()));
   body.AppendStmt(*std::move(waited));
   auto now = Evaluate(body_frame);
@@ -1342,9 +1342,9 @@ auto ContinuousDriveLowerer::BuildSummary(const WalkFrame& ctor_frame) const
             unit_lowerer.GetClassShape(ctor_frame.current_class.id),
             CallableForm::kInstanceMember, on);
       });
-  ExprLowerer exprs = lowerer_->Expressions();
-  if (auto stated =
-          StateDriveWritten(exprs, record, drive_->destination, drive_->writes);
+  ExprLowerer expr_lowerer = lowerer_->Expressions();
+  if (auto stated = StateDriveWritten(
+          expr_lowerer, record, drive_->destination, drive_->writes);
       !stated) {
     return std::unexpected(std::move(stated.error()));
   }
@@ -1372,13 +1372,13 @@ auto LowerContinuousAssign(
         "value are not yet supported, since the standard chooses among them "
         "only for a scalar or a vector net");
   }
-  ExprLowerer exprs = lowerer.Expressions();
   return LowerContinuousDrive(
       lowerer, ctor_frame, resolve_frame, init_frame,
       ContinuousDrive{
           .destination =
               [&](const WalkFrame& frame) {
-                return LowerLvalue(exprs, hir_lhs, frame);
+                ExprLowerer expr_lowerer = lowerer.Expressions();
+                return LowerLvalue(expr_lowerer, hir_lhs, frame);
               },
           .source = src.rhs,
           .strength = src.strength,

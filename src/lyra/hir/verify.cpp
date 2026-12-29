@@ -36,6 +36,7 @@
 #include "lyra/hir/delay3.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/expression_arenas.hpp"
 #include "lyra/hir/gate_instance.hpp"
 #include "lyra/hir/interface_member_access.hpp"
 #include "lyra/hir/method_id.hpp"
@@ -429,21 +430,15 @@ struct ArenaReaches {
   const base::Arena<Constraint, ConstraintId>* constraints;
   std::vector<std::vector<Reach>> at;
 
-  ArenaReaches(const ProceduralBody& body, std::function<std::string()> where)
+  ArenaReaches(
+      const ExpressionArenas& code, std::optional<PropertyTrees> properties,
+      std::function<std::string()> where)
       : where(std::move(where)),
-        exprs(&body.code.exprs),
-        patterns(&body.code.patterns),
-        properties(body.Trees().properties),
-        constraints(&body.code.constraints),
-        at(body.code.exprs.size()) {
-  }
-
-  ArenaReaches(const StructuralScope& scope, std::function<std::string()> where)
-      : where(std::move(where)),
-        exprs(&scope.code.exprs),
-        patterns(&scope.code.patterns),
-        constraints(&scope.code.constraints),
-        at(scope.code.exprs.size()) {
+        exprs(&code.exprs),
+        patterns(&code.patterns),
+        properties(properties),
+        constraints(&code.constraints),
+        at(code.exprs.size()) {
   }
 };
 
@@ -1231,7 +1226,7 @@ void VerifyBody(
     const CompilationUnit& unit, const ProceduralBody& body,
     std::span<const StmtId> entered_at, const auto& reach_from_owner,
     const auto& where) {
-  ArenaReaches reaches{body, where};
+  ArenaReaches reaches{body.code, body.Trees().properties, where};
   for (const StmtId id : entered_at) {
     ReachFromStmt(body, reaches, id);
   }
@@ -1815,7 +1810,7 @@ void VerifyScope(
     const CompilationUnit& unit, const StructuralScope& scope,
     const std::string& label) {
   const diag::FailureContext at(scope.span);
-  ArenaReaches reaches{scope, [&] { return label; }};
+  ArenaReaches reaches{scope.code, std::nullopt, [&] { return label; }};
   ReachFromDataObjects(reaches, scope);
   const auto reach_delay3 = [](const Delay3& delay, const auto& from) {
     std::visit(

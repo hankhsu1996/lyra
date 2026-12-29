@@ -1069,8 +1069,9 @@ auto BuildRouteWalk(
     -> diag::Result<ReachedPlace> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::Builder block = frame.Builder();
-  ExprLowerer exprs = lowerer.Expressions();
-  const SelectEvaluator evaluate_select = EvaluateSelectsIn(exprs, frame);
+  ExprLowerer expr_lowerer = lowerer.Expressions();
+  const SelectEvaluator evaluate_select =
+      EvaluateSelectsIn(expr_lowerer, frame);
   ReachedPlace reached = BuildRouteAnchor(lowerer, frame, base);
   for (const hir::PathStep& step : steps) {
     auto next = std::visit(
@@ -1927,12 +1928,14 @@ auto InstallUnconnectedInputPart(
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const hir::Expr& part = lowerer.HirScope().code.exprs.Get(cell.cell);
   const mir::TypeId part_type = unit_lowerer.TranslateType(part.type);
-  ExprLowerer exprs = lowerer.Expressions();
   auto drive = LowerContinuousDrive(
       lowerer, frame, resolve_frame, init_frame,
       ContinuousDrive{
           .destination =
-              [&](const WalkFrame& in) { return LowerLvalue(exprs, part, in); },
+              [&](const WalkFrame& in) {
+                ExprLowerer expr_lowerer = lowerer.Expressions();
+                return LowerLvalue(expr_lowerer, part, in);
+              },
           .source =
               BuiltDrive{
                   .value =
@@ -2051,7 +2054,6 @@ void InstallClockingBlocks(
       auto driven = std::visit(
           Overloaded{
               [&](const hir::NetSignal& nets) -> diag::Result<void> {
-                ExprLowerer exprs = lowerer.Expressions();
                 auto driver = LowerContinuousDrive(
                     lowerer, frames.ctor.WithSpan(clockvar.span),
                     frames.resolve.WithSpan(clockvar.span),
@@ -2059,8 +2061,9 @@ void InstallClockingBlocks(
                     ContinuousDrive{
                         .destination =
                             [&](const WalkFrame& frame) {
+                              ExprLowerer expr_lowerer = lowerer.Expressions();
                               return LowerLvalue(
-                                  exprs,
+                                  expr_lowerer,
                                   hir_scope.code.exprs.Get(clockvar.signal),
                                   frame);
                             },

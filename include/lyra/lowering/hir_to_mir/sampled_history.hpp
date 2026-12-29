@@ -17,10 +17,9 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-class StructuralScopeLowerer;
-
-// Arms, in `activate_frame`'s block, each place the code of the scope `scope`
-// lowers reads the sampled value of (LRM 16.5.1, 16.9.3). A cell answers for a
+// Arms, in `activate_frame`'s block, each of `places`, those the code of a
+// scope reads the sampled values of (LRM 16.5.1, 16.9.3), which `lowerer`
+// names as that scope's own expressions do. A cell answers for a
 // sampled value only once armed, and what arming installs is its default
 // sampled value -- for a static variable, the value its declaration assigns.
 // That value is in the cell once every initializer in the design has run,
@@ -30,7 +29,7 @@ class StructuralScopeLowerer;
 // runs, since each states the places it reads as it is lowered, and what reads
 // a sampled value at activation comes after it.
 void ArmSampledPlaces(
-    ExprLowerer& scope, const WalkFrame& activate_frame,
+    ExprLowerer& lowerer, const WalkFrame& activate_frame,
     const SampledPlaces& places);
 
 // Keeps what every sampled value function `reader` lowers declares it keeps

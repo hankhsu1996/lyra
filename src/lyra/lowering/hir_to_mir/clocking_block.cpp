@@ -267,9 +267,9 @@ auto BuildPassCommitStmt(
           unit, body, OwnBitIsSet(lowerer, body, frame, commit.kept)),
       std::move(first));
 
-  ExprLowerer exprs = lowerer.Expressions();
+  ExprLowerer expr_lowerer = lowerer.Expressions();
   auto applied = BuildEventObjectWaitStmt(
-      exprs, frame, body,
+      expr_lowerer, frame, body,
       ReadOwnCell(lowerer, body, frame, commit.applying, unit.builtins.event));
   if (!applied) return std::unexpected(std::move(applied.error()));
   body.AppendStmt(*std::move(applied));
@@ -360,8 +360,9 @@ auto LowerClockingSampler(
       lowerer.Owner(), ctor_frame, block.span,
       [&](const WalkFrame& each) -> diag::Result<void> {
         mir::Builder each_block = each.Builder();
-        ExprLowerer exprs = lowerer.Expressions();
-        auto waited = BuildEventWaitStmt(exprs, each, each_block, block.event);
+        ExprLowerer expr_lowerer = lowerer.Expressions();
+        auto waited =
+            BuildEventWaitStmt(expr_lowerer, each, each_block, block.event);
         if (!waited) return std::unexpected(std::move(waited.error()));
         each_block.AppendStmt(*std::move(waited));
         TriggerOwnEvent(lowerer, each, fields.occurrence);
@@ -439,9 +440,9 @@ auto LowerClockingFollower(
             mir::ExprStmt{
                 .expr = each_block.Add(BuildEmplacedClosure(
                     unit, each, std::move(keeper), update.BuildVoid()))});
-        ExprLowerer exprs = lowerer.Expressions();
+        ExprLowerer expr_lowerer = lowerer.Expressions();
         auto waited = BuildValueChangeWaitStmt(
-            each_block, each, exprs, followed.signal_reads);
+            each_block, each, expr_lowerer, followed.signal_reads);
         if (!waited) return std::unexpected(std::move(waited.error()));
         each_block.AppendStmt(*std::move(waited));
         return {};
@@ -479,9 +480,9 @@ auto LowerClockingLanding(
       [&](const WalkFrame& frame,
           std::span<const mir::LocalId> taken) -> diag::Result<void> {
         mir::Builder body = frame.Builder();
-        ExprLowerer exprs = lowerer.Expressions();
+        ExprLowerer expr_lowerer = lowerer.Expressions();
         auto matured = BuildOccurrencesWaitStmt(
-            exprs, frame,
+            expr_lowerer, frame,
             BuildToInt64Call(
                 unit, body,
                 body.ReadLocal(taken[0], unit.builtins.longint_type)),
@@ -516,7 +517,7 @@ auto LowerClockingLanding(
                   hir::ValueChange edge = *clock;
                   edge.edge = skew.edge;
                   auto waited = BuildEventWaitStmt(
-                      exprs, frame, body,
+                      expr_lowerer, frame, body,
                       hir::EventControl{
                           .entries = {hir::EventEntry{
                               .occurrence = std::move(edge),

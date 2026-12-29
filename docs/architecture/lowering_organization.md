@@ -219,8 +219,8 @@ Position").
     _Current implementation:_ the dispatcher is a method on the pass class declared in its header.
     Subsystem `.cpp` files include the pass class header to accept the instance by reference and to
     recurse via `lowerer.LowerExpr(...)` / `lowerer.LowerStmt(...)` /
-    `lowerer.Owner().InternType(...)`. `proc.Owner()` returns the `UnitLowerer&` the
-    `ProcessLowerer` captured at construction.
+    `lowerer.Owner().InternType(...)`. `lowerer.Owner()` returns the `UnitLowerer&` the lowerer
+    captured at construction.
 
 13. An expression means the same wherever it is written, in a body's code or in what a scope is
     declared with outside every body (LRM 11), so one class lowers expressions and each kind has one
@@ -572,8 +572,9 @@ guarantee.
   then, prefer a fact that models the relationship as it is -- a body that has no enclosing
   structural scope holds a null scope, it does not implement a scope interface that throws -- over
   an interface that makes a pass answer for a capability it does not have. A walk that is an
-  expression lowering and more -- a body's, whose code is expressions and the statements around them
-  -- is not this shape: it uses everything the class it extends holds (invariant 13).
+  expression lowering and more -- a body's, whose code is expressions and the statements around
+  them, or at AST-to-HIR a scope's -- is not this shape: it uses everything the class it extends
+  holds (invariant 13).
 - **A dispatcher method or per-kind handler that mutates the class's fact members** fails invariant
   2: facts are mutated only by the constructor.
 - **A bundle of multiple kinds (facts + registry + builder) into one type** fails invariant 5's

@@ -1596,9 +1596,7 @@ class UnitLowerer {
 
   // Pattern-bound identifiers (LRM 12.6). The declaration is the
   // `VariablePattern` node itself, so a reference resolves to that node's
-  // `PatternId`. The map lives on the unit rather than on either pass class
-  // because a pattern reads the same in a procedural body and in a structural
-  // expression, and neither owns a declaration arena for it.
+  // `PatternId`, and the code holding the pattern declares no variable for it.
   void MapPatternVar(
       const slang::ast::PatternVarSymbol& sym, hir::PatternId pattern);
   [[nodiscard]] auto LookupPatternVar(const slang::ast::PatternVarSymbol& sym)
