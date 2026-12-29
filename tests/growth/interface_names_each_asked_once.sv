@@ -6,8 +6,8 @@
 // of one of them is that one, so the work each kind of read does follows N.
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
-// @each-adds: bytes, mir.callables 5, mir.constants 5, mir.fields 5,
-// @each-adds: mir.statements 33, lir.functions 4, lir.constants 5,
+// @each-adds: bytes, mir.callables 4, mir.constants 3, mir.fields 5,
+// @each-adds: mir.statements 29, lir.functions 3, lir.constants 3,
 // @each-adds: lir.definitions 1, lir.members 5, mir.static data 3
 interface bus(input logic clk);
   logic [7:0] [[d{i}|, ]];

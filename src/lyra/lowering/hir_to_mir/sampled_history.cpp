@@ -17,7 +17,6 @@
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/hir/interface_member_access.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
@@ -155,20 +154,6 @@ auto ReadThroughInner(const KeptPiece& kept) -> KeptPiece {
       .kept_as = kept.kept_as};
 }
 
-// The cell of the member a kept piece reaches through a virtual interface, on
-// the instance the handle names where the piece is read.
-auto HeldMemberCell(
-    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId piece,
-    const MemberOfEveryScope& kept_member) -> diag::Result<mir::ExprId> {
-  const auto& access = std::get<hir::InterfaceMemberAccessExpr>(
-      lowerer.HirExprs().Get(piece).data);
-  auto object = HeldInterfaceObject(lowerer, frame, access.instance);
-  if (!object) return std::unexpected(std::move(object.error()));
-  return frame.Builder().Add(HeldMemberPlace(
-      lowerer.Owner(), frame, *object, kept_member.scope_class,
-      kept_member.member));
-}
-
 auto PriorTickRead(
     ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId call,
     const KeptPiece& kept) -> diag::Result<mir::Expr>;
@@ -214,64 +199,63 @@ auto RecordedOrMadeHere(
       .type = type};
 }
 
-// What the history of `call` holds of `kept` at the tick the call names,
-// counting from 1 for the most recent (LRM 16.9.3): the piece's value, or what
-// the member of the instance a virtual interface names now held then. The
-// history answers with a reference to where it keeps that, so a read of a part
-// of it reaches only that part, as a read of a sampled value does.
-auto PriorTickRead(
+// What the history of `call` holds of `kept` at the tick the call names, by the
+// history's `entry` answering a value of type `value`, which finds it by
+// `found_by`, where it has to, and how many ticks back it lies, counting from 1
+// for the most recent (LRM 16.9.3). The history answers with a reference to
+// where it keeps that, so a read of a part of it reaches only that part, as a
+// read of a sampled value does.
+auto HistoryAt(
     ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId call,
-    const KeptPiece& kept) -> diag::Result<mir::Expr> {
+    const KeptPiece& kept, support::BuiltinFn entry,
+    std::optional<mir::ExprId> found_by, mir::TypeId value)
+    -> diag::Result<mir::Expr> {
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const mir::ExprId cell =
       block.Add(lowerer.Histories().CellOf(unit, frame, call, kept));
-  auto back_or = TicksBackCount(lowerer, frame, call);
-  if (!back_or) return std::unexpected(std::move(back_or.error()));
-  const mir::ExprId back = *back_or;
-  const auto read_only = [&](mir::TypeId value) {
-    return unit.types.Intern(
-        mir::Type{mir::ReferenceType{
-            .referent = value, .mutability = support::Mutability::kReadOnly}});
-  };
-  const auto at = [&](support::BuiltinFn entry, mir::TypeId value,
-                      std::vector<mir::ExprId> arguments) {
-    return mir::MakeDerefExpr(
-        block.Add(
-            mir::MakeCallExpr(
-                mir::Direct{.target = entry, .receiver = cell},
-                std::move(arguments), read_only(value))),
-        value);
-  };
-  const auto value_at_tick = [&] {
-    return at(
-        support::BuiltinFn::kSampledHistoryAt,
-        unit.types.Get(block.Get(cell).type).ValueType(), {back});
+  auto back = TicksBackCount(lowerer, frame, call);
+  if (!back) return std::unexpected(std::move(back.error()));
+  std::vector<mir::ExprId> arguments;
+  if (found_by.has_value()) arguments.push_back(*found_by);
+  arguments.push_back(*back);
+  const mir::TypeId read_only = unit.types.Intern(
+      mir::Type{mir::ReferenceType{
+          .referent = value, .mutability = support::Mutability::kReadOnly}});
+  return mir::MakeDerefExpr(
+      block.Add(
+          mir::MakeCallExpr(
+              mir::Direct{.target = entry, .receiver = cell},
+              std::move(arguments), read_only)),
+      value);
+}
+
+// The value of the piece `kept` at the tick the history of `call` names.
+auto PriorTickRead(
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId call,
+    const KeptPiece& kept) -> diag::Result<mir::Expr> {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  const auto value_at_tick = [&](mir::TypeId value) {
+    return HistoryAt(
+        lowerer, frame, call, kept, support::BuiltinFn::kSampledHistoryAt,
+        std::nullopt, value);
   };
   return std::visit(
       Overloaded{
           [&](const KeptAsValue& value) -> diag::Result<mir::Expr> {
-            if (!value.makes_a_call) return value_at_tick();
+            auto recorded = value_at_tick(lowerer.Owner().TranslateType(
+                lowerer.HirExprs().Get(kept.piece).type));
+            if (!recorded || !value.makes_a_call) return recorded;
             return RecordedOrMadeHere(
-                lowerer, frame, call, kept, value_at_tick());
+                lowerer, frame, call, kept, *std::move(recorded));
           },
           [&](const KeptTick&) -> diag::Result<mir::Expr> {
-            return value_at_tick();
+            return value_at_tick(unit.builtins.bit1);
           },
-          // The member the read names now, as the reference a history of
-          // variables finds it by.
-          [&](const MemberOfEveryScope& kept_member)
-              -> diag::Result<mir::Expr> {
-            auto member_or =
-                HeldMemberCell(lowerer, frame, kept.piece, kept_member);
-            if (!member_or)
-              return std::unexpected(std::move(member_or.error()));
-            const mir::ExprId reference = BuildReferenceArg(
-                unit, block, *member_or, block.Get(*member_or).type);
-            return at(
-                support::BuiltinFn::kSampledHistoriesAt,
-                unit.types.Get(block.Get(reference).type).ValueType(),
-                {reference, back});
+          [&](const MemberOfEveryScope&) -> diag::Result<mir::Expr> {
+            throw InternalError(
+                "PriorTickRead: which instance holds the member is known only "
+                "where the access is lowered -- please report this as a bug");
           }},
       kept.kept_as);
 }
@@ -604,17 +588,41 @@ auto ReadOfKeptPiece(
   for (const KeptPiece& kept : lowerer.Histories().PiecesOf(outermost)) {
     if (&lowerer.HirExprs().Get(kept.piece) != &expr) continue;
     if (!std::ranges::equal(kept.through, rest)) continue;
-    // Whether the tick happened is asked beside a piece, never in its place,
-    // and a default sampled value is evaluated through every call.
-    if (std::holds_alternative<KeptTick>(kept.kept_as)) continue;
-    if (const auto* value = std::get_if<KeptAsValue>(&kept.kept_as);
-        value != nullptr && value->makes_a_call &&
-        frame.default_sampled_value) {
-      continue;
-    }
+    // Whether the tick happened is asked beside a piece, never in its place; a
+    // member of an instance is read from its history as the access to it is
+    // lowered; and a default sampled value is evaluated through every call.
+    const auto* value = std::get_if<KeptAsValue>(&kept.kept_as);
+    if (value == nullptr) continue;
+    if (value->makes_a_call && frame.default_sampled_value) continue;
     return PriorTickRead(lowerer, frame, outermost, kept);
   }
   return std::nullopt;
+}
+
+auto HeldMemberRead(
+    ExprLowerer& lowerer, const WalkFrame& frame, mir::ExprId object,
+    const MemberOfEveryScope& member) -> diag::Result<mir::Expr> {
+  mir::Expr place = HeldMemberPlace(
+      lowerer.Owner(), frame, object, member.scope_class, member.member);
+  if (frame.prior_ticks.empty()) return place;
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  mir::Builder block = frame.Builder();
+  const hir::ExprId outermost = frame.prior_ticks.front();
+  const std::span<const hir::ExprId> rest = frame.prior_ticks.subspan(1);
+  for (const KeptPiece& kept : lowerer.Histories().PiecesOf(outermost)) {
+    if (kept.kept_as != KeptAs{member}) continue;
+    if (!std::ranges::equal(kept.through, rest)) continue;
+    const mir::TypeId place_type = place.type;
+    const mir::ExprId reference =
+        BuildReferenceArg(unit, block, block.Add(std::move(place)), place_type);
+    return HistoryAt(
+        lowerer, frame, outermost, kept,
+        support::BuiltinFn::kSampledHistoriesAt, reference,
+        unit.types.Get(block.Get(reference).type).ValueType());
+  }
+  throw InternalError(
+      "HeldMemberRead: a read as of an earlier tick reached a member no "
+      "history kept -- please report this as a bug");
 }
 
 auto LowerPastValueCall(

@@ -9,7 +9,6 @@
 #include <set>
 #include <span>
 #include <string>
-#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -74,6 +73,8 @@
 #include "lyra/lowering/ast_to_hir/connected_interface.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
+#include "lyra/lowering/ast_to_hir/evaluator_parameter.hpp"
+#include "lyra/lowering/ast_to_hir/expression/calls.hpp"
 #include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
 #include "lyra/lowering/ast_to_hir/net_type.hpp"
 #include "lyra/lowering/ast_to_hir/port_direction.hpp"
@@ -117,29 +118,19 @@ auto DeclaredSubroutineOf(
       .prototype = std::move(published), .defaults = std::move(defaults)};
 }
 
-// The members an expression of the scope reads, which is what a change of its
-// value is a change of: the call another unit evaluates it through shows
-// nothing to wait on. `member_of` answers the member a declaration the
-// expression names stands for.
+// The members an expression of the scope reads, in the order it first names
+// them, which is what a change of its value is a change of. `member_of` answers
+// the member a declaration the expression names stands for.
 template <typename MemberOf>
-auto ObservedMembers(
-    const slang::ast::Expression& expression, MemberOf member_of)
+auto MembersReadBy(const slang::ast::Expression& expression, MemberOf member_of)
     -> diag::Result<std::vector<hir::PublishedMemberId>> {
-  std::vector<hir::PublishedMemberId> observes;
-  std::unordered_set<hir::PublishedMemberId> listed;
-  diag::Result<void> read_failure;
-  expression.visitSymbolReferences(
-      [&](const slang::ast::Expression&, const slang::ast::Symbol& symbol) {
-        if (!read_failure || !HoldsCell(symbol)) return;
-        diag::Result<hir::PublishedMemberId> id = member_of(symbol);
-        if (!id) {
-          read_failure = std::unexpected(std::move(id.error()));
-          return;
-        }
-        if (listed.insert(*id).second) observes.push_back(*id);
-      });
-  if (!read_failure) return std::unexpected(std::move(read_failure.error()));
-  return observes;
+  std::vector<hir::PublishedMemberId> members;
+  for (const slang::ast::ValueSymbol* cell : CellsNamedBy(expression)) {
+    diag::Result<hir::PublishedMemberId> id = member_of(*cell);
+    if (!id) return std::unexpected(std::move(id.error()));
+    members.push_back(*id);
+  }
+  return members;
 }
 
 auto SelectRange(const slang::ast::RangeSelectExpression& select)
@@ -366,7 +357,7 @@ auto UnitLowerer::PublishedCallableOf(
   const auto evaluator =
       [&](std::string name, diag::Result<hir::TypeId> result_type,
           hir::ParamDirection result_direction,
-          std::span<const slang::ast::FormalArgumentSymbol* const> parameters,
+          std::span<const EvaluatorParameter> parameters,
           source::Span span) -> diag::Result<hir::SubroutinePrototype> {
     if (!result_type) return std::unexpected(std::move(result_type.error()));
     auto interface = MakeEvaluatorInterface(parameters, span);
@@ -405,7 +396,8 @@ auto UnitLowerer::PublishedCallableOf(
           [&](const ScopePublicationRecord::ViewRead& read) {
             return evaluator(
                 ModportReadName(read.modport->name, read.port->name),
-                InternDeclaredType(*read.port), hir::ParamDirection::kInput, {},
+                InternDeclaredType(*read.port), hir::ParamDirection::kInput,
+                EvaluatorParametersOf(*read.port),
                 frontend::PointSpanOf(read.port->location));
           },
           [&](const ScopePublicationRecord::ArgumentDefault& argument) {
@@ -901,7 +893,7 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
             },
             // Of a computed value, what crosses is the subroutine this
             // interface evaluates it in, and what the expression reads, which
-            // is what a process waiting on the name observes.
+            // is what a use of the name hands the subroutine.
             [&](const ScopePublicationRecord::ViewComputed&)
                 -> diag::Result<hir::PublishedModportPort> {
               const std::optional<hir::PublishedCallableId> evaluate =
@@ -911,17 +903,18 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
                     "PublishSignature: a name a view computes is evaluated by "
                     "a callable its scope publishes");
               }
-              auto observes = ObservedMembers(
+              auto reads = MembersReadBy(
                   *connection, [&](const slang::ast::Symbol& symbol) {
                     return viewed_member(symbol, span);
                   });
-              if (!observes) {
-                return std::unexpected(std::move(observes.error()));
-              }
+              if (!reads) return std::unexpected(std::move(reads.error()));
               return hir::PublishedModportPort{
                   .name = std::string{port.name},
                   .meaning = hir::ViewComputedValue{
-                      .evaluate = *evaluate, .observes = *std::move(observes)}};
+                      .evaluate = *evaluate,
+                      .reads = *std::move(reads),
+                      .reads_triggered_state =
+                          ReadsTriggeredState(*connection)}};
             }},
         name);
   };
@@ -956,7 +949,7 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
                 .condition = event.condition});
         continue;
       }
-      auto observes = ObservedMembers(
+      auto observes = MembersReadBy(
           event.event->expr,
           [&](const slang::ast::Symbol& symbol)
               -> diag::Result<hir::PublishedMemberId> {

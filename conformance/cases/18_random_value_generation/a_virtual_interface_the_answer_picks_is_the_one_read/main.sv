@@ -2,10 +2,14 @@
 // and which one it reads through may be a random variable's to decide. The
 // member read is then the one of the interface the answer picks (LRM 18.4),
 // whatever the variable held before the call, and so is a member of an
-// interface instantiated inside it. A constraint is bidirectional (LRM 18.5),
-// so what a member holds decides the variable as much as the variable decides
-// which is read, and a call fails only where no interface holds what is asked
-// for.
+// interface instantiated inside it, a name its modport gives an expression (LRM
+// 25.5.4), and what a function of the interface returns, the variable being
+// chosen before the function is called (LRM 18.5.11). A constraint is
+// bidirectional (LRM 18.5), so what a member holds decides the variable as much
+// as the variable decides which is read, and a call fails only where no
+// interface holds what is asked for. A read through a virtual interface that
+// holds null is no error where the condition it stands under is false (LRM
+// 18.5.12).
 interface Inner;
   int v;
 endinterface
@@ -18,20 +22,33 @@ interface Outer;
     logic [3:0] low;
   } parts;
   Inner inner ();
-  modport view(input .next(v + 1));
+  int spare[2] = '{-1, -2};
+  modport view(input .next(v + 1), input .rows(v > 0 ? row : spare));
+
+  function automatic int Twice();
+    return 2 * v;
+  endfunction
 endinterface
 
 module Top;
   class Picks;
     virtual Outer vi[2];
+    virtual Outer.view views[2];
+    virtual Outer.view none;
     rand bit i;
-    rand int member, element, nested;
+    rand int member, element, nested, computed, called;
+    rand int computed_element, listed;
 
     constraint c {
       i == 1;
       member == vi[i].v;
       element == vi[i].row[i];
       nested == vi[i].inner.v;
+      computed == views[i].next;
+      called == vi[i].Twice();
+      computed_element == views[i].rows[i];
+      listed inside {views[i].rows};
+      none != null -> computed == none.next;
     }
   endclass
 
@@ -73,12 +90,16 @@ module Top;
     p = new;
     p.vi[0] = outer[0];
     p.vi[1] = outer[1];
+    p.views[0] = outer[0];
+    p.views[1] = outer[1];
     failed = 0;
     wrong = 0;
     repeat (8) begin
       p.i = 0;
       if (p.randomize() !== 1) failed++;
       else if (p.member !== 6 || p.element !== 11 || p.nested !== 16) wrong++;
+      else if (p.computed !== 7 || p.called !== 12) wrong++;
+      else if (p.computed_element !== 11 || !(p.listed inside {10, 11})) wrong++;
     end
 
     q = new;

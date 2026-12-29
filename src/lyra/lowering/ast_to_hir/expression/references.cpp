@@ -656,9 +656,15 @@ auto LowerNamedValue(
       }
       return LowerValueRef(unit_lowerer, frame, var, *named.type, span);
     }
-    // A net (LRM 6.5) is always a structural signal, never a procedural local.
-    case Referent::kNetStorage:
+    // A body declares no net (LRM 6.5), and holds one only where it is handed
+    // what the net carries, as a function evaluating an expression is.
+    case Referent::kNetStorage: {
+      if (auto handed = lowerer.LookupProceduralVar(target)) {
+        return MakeProceduralVarRefExpr(
+            unit_lowerer, frame, *handed, *named.type, span);
+      }
       return LowerValueRef(unit_lowerer, frame, target, *named.type, span);
+    }
     // A local variable of a sequence or property is named only inside the
     // instance declaring it, which declared it before its body was walked
     // (LRM 16.10).
@@ -688,9 +694,10 @@ auto LowerNamedValue(
 // interface port (LRM 25.3), or where its upward search landed (LRM 23.8) --
 // since that is what differs between the instances a unit serves.
 auto LowerHierarchicalValue(
-    UnitLowerer& unit_lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::HierarchicalValueExpression& hve)
     -> diag::Result<hir::Expr> {
+  UnitLowerer& unit_lowerer = lowerer.Owner();
   const auto span = frontend::SpanOf(hve.sourceRange);
 
   auto resolved = ResolveReferent(hve.symbol, frame, frame.InternSpan(span));
@@ -748,8 +755,14 @@ auto LowerHierarchicalValue(
       return MakePatternVarRefExpr(
           unit_lowerer, frame, target.as<slang::ast::PatternVarSymbol>(),
           *hve.type, span);
+    // A path written in the scope a function evaluates an expression for may
+    // lead back to a declaration the function is handed.
     case Referent::kVariableStorage:
     case Referent::kNetStorage: {
+      if (auto handed = lowerer.LookupProceduralVar(target)) {
+        return MakeProceduralVarRefExpr(
+            unit_lowerer, frame, *handed, *hve.type, span);
+      }
       auto type_id = unit_lowerer.InternExpressionType(hve, span);
       if (!type_id) return std::unexpected(std::move(type_id.error()));
       auto reached = unit_lowerer.ResolveValueTarget(

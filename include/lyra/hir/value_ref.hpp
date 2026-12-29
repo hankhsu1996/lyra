@@ -33,10 +33,8 @@ namespace lyra::hir {
 // What a name is used for decides what it may reach, and the source's position
 // decides the use (LRM 23.6, 9.6.2), so each use is a reference of its own:
 // a value read, written or waited on, which ends at data; a name a view defines
-// as storage, which ends at each thing it stands for; a name a view offers as a
-// value, computed on the instance it ends at; the object a call is made on; and
-// what a `disable` ends. Which of the two a view's name takes is what the view
-// declared it to be (LRM 25.5.4), and not where the source wrote it.
+// as storage (LRM 25.5.4), which ends at each thing it stands for; the object a
+// call is made on; and what a `disable` ends.
 struct RoutedValueRefIdTag {
   static constexpr bool kStableWithinBody = true;
 };
@@ -58,18 +56,6 @@ struct RoutedViewPlaceRef {
   RoutedViewPlaceRefId id;
 
   auto operator<=>(const RoutedViewPlaceRef&) const
-      -> std::strong_ordering = default;
-};
-
-struct RoutedViewValueRefIdTag {
-  static constexpr bool kStableWithinBody = true;
-};
-using RoutedViewValueRefId = base::Id<RoutedViewValueRefIdTag>;
-
-struct RoutedViewValueRef {
-  RoutedViewValueRefId id;
-
-  auto operator<=>(const RoutedViewValueRef&) const
       -> std::strong_ordering = default;
 };
 

@@ -35,6 +35,7 @@
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
+#include "lyra/lowering/ast_to_hir/evaluator_parameter.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/part_positions.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
@@ -169,8 +170,8 @@ class StructuralScopeLowerer : public ExprLowerer {
       const slang::ast::Symbol& holder, std::string name,
       const slang::ast::Expression& expr, EvaluatorAnswer answer,
       hir::TypeId result_type, hir::ParamDirection result_direction,
-      std::span<const slang::ast::FormalArgumentSymbol* const> parameters,
-      WalkFrame frame) -> diag::Result<void>;
+      std::span<const EvaluatorParameter> parameters, WalkFrame frame)
+      -> diag::Result<void>;
   auto PopulateModportMember(
       const slang::ast::ModportSymbol& modport, WalkFrame frame)
       -> diag::Result<void>;

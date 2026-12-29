@@ -13,6 +13,7 @@
 #include "lyra/base/arena.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/callee_interface.hpp"
 #include "lyra/hir/class_declaration.hpp"
@@ -27,6 +28,8 @@
 #include "lyra/hir/namespace.hpp"
 #include "lyra/hir/operands.hpp"
 #include "lyra/hir/param_direction.hpp"
+#include "lyra/hir/primary.hpp"
+#include "lyra/hir/published_modport.hpp"
 #include "lyra/hir/published_scope.hpp"
 #include "lyra/hir/subroutine.hpp"
 #include "lyra/hir/subroutine_id.hpp"
@@ -46,6 +49,7 @@
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/equivalence_identity.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/expression/saved_values.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/passing.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -482,7 +486,8 @@ auto PlanSubroutineCall(
                             hir::PublishedScopeMethodRef{
                                 .receiver = ref.receiver,
                                 .scope_class = ref.scope_class,
-                                .callable = callable}),
+                                .callable = callable,
+                                .view_name = std::nullopt}),
                         .type =
                             unit_lowerer.TranslateType(evaluating.result_type),
                         .passing =
@@ -948,7 +953,8 @@ auto ImportDefaultEvaluation(
                     hir::PublishedScopeMethodRef{
                         .receiver = published.receiver,
                         .scope_class = published.scope_class,
-                        .callable = evaluator}),
+                        .callable = evaluator,
+                        .view_name = std::nullopt}),
                 .type = unit_lowerer.TranslateType(prototype.result_type),
                 .passing = ResultPassingOf(prototype.result_direction)};
           },
@@ -997,6 +1003,22 @@ auto EvaluateImportDefault(
       .type = evaluation.type};
 }
 
+namespace {
+
+// A copy of the value of `expr`, in the block `frame` is writing, as a place.
+auto CopiedValue(
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::Expr& expr)
+    -> diag::Result<AccessPath> {
+  auto value = lowerer.LowerExpr(expr, frame);
+  if (!value) return std::unexpected(std::move(value.error()));
+  return AccessPath{
+      .owner =
+          MaterializedTemporary(frame, frame.Builder().Add(*std::move(value))),
+      .descent = {}};
+}
+
+}  // namespace
+
 auto EmitBoundActual(
     ExprLowerer& lowerer, const WalkFrame& frame, const hir::Expr& actual,
     Passing passing, hir::TypeId formal) -> diag::Result<mir::ExprId> {
@@ -1006,7 +1028,14 @@ auto EmitBoundActual(
   switch (passing) {
     case Passing::kByReference:
     case Passing::kByReadOnlyReference: {
-      auto named = lowerer.LowerLhsExpr(actual, frame);
+      // What a callee may only read is the value an argument has, and where the
+      // walk reads sampled or past values that is no longer what the storage
+      // holds, so the call lends a copy of that value (LRM 16.5.1).
+      const bool lends_a_copy = passing == Passing::kByReadOnlyReference &&
+                                (frame.reads_as_of == ReadsAsOf::kPreponed ||
+                                 !frame.prior_ticks.empty());
+      auto named = lends_a_copy ? CopiedValue(lowerer, frame, actual)
+                                : lowerer.LowerLhsExpr(actual, frame);
       if (!named) return std::unexpected(std::move(named.error()));
       const mir::TypeId reference = PassedTypeOf(unit, type, passing);
       return TakenAsAny(lowerer.Owner(), type, actual.type)
@@ -1377,9 +1406,77 @@ auto LowerSubroutineCallStmtForm(
   return diag::Result<mir::Stmt>{steps.BuildStatement()};
 }
 
+namespace {
+
+// What `call` evaluates that its arguments name again: what reaches the
+// instance its callee is called on, where an argument reads a member out of
+// that same instance. In no particular order, each once.
+auto SourcesNamedAgain(
+    const base::Arena<hir::Expr, hir::ExprId>& exprs, const hir::CallExpr& call)
+    -> std::vector<hir::ExprId> {
+  std::vector<hir::ExprId> sources;
+  const auto collect = [&](hir::ExprId id, hir::OperandSlot) {
+    const auto* primary = std::get_if<hir::PrimaryExpr>(&exprs.Get(id).data);
+    const auto* opaque = primary == nullptr
+                             ? nullptr
+                             : std::get_if<hir::OpaqueValueRef>(&primary->data);
+    if (opaque != nullptr && !std::ranges::contains(sources, opaque->source)) {
+      sources.push_back(opaque->source);
+    }
+  };
+  for (const std::optional<hir::ExprId>& argument : call.arguments) {
+    if (!argument.has_value()) continue;
+    if (const auto* member = std::get_if<hir::InterfaceMemberAccessExpr>(
+            &exprs.Get(*argument).data)) {
+      hir::ReachInstanceAccess(member->instance, collect);
+    }
+  }
+  return sources;
+}
+
+// Whether `call` is the value of a name a view computes from the triggered
+// state of an event (LRM 15.5.3).
+auto ComputesFromTriggeredState(
+    const UnitLowerer& unit_lowerer, const hir::CallExpr& call) -> bool {
+  const auto* callee = std::get_if<hir::PublishedScopeMethodRef>(&call.callee);
+  return callee != nullptr && callee->view_name.has_value() &&
+         unit_lowerer.Hir()
+             .scope_classes.Signature(callee->scope_class)
+             .ViewComputed(*callee->view_name)
+             .reads_triggered_state;
+}
+
+}  // namespace
+
 auto LowerSubroutineCall(
     ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     mir::TypeId result_type) -> std::optional<diag::Result<mir::Expr>> {
+  // The past value of the state is a record of the event's own, and the event
+  // the call is handed answers only as it stands now (LRM 16.5.1).
+  if (!frame.prior_ticks.empty() &&
+      ComputesFromTriggeredState(lowerer.Owner(), call)) {
+    return diag::Result<mir::Expr>{diag::Fail(
+        frame.span, diag::DiagCode::kUnsupportedExpressionForm,
+        "a past value of a modport 'input' whose expression reads 'triggered' "
+        "is not yet supported")};
+  }
+
+  if (const std::vector<hir::ExprId> sources =
+          SourcesNamedAgain(lowerer.HirExprs(), call);
+      std::ranges::any_of(
+          sources, [&](hir::ExprId source) { return !frame.Binds(source); })) {
+    BlockBuilder steps(frame);
+    auto saved = SaveValues(lowerer, sources, steps.Frame());
+    if (!saved) {
+      return diag::Result<mir::Expr>{std::unexpected(std::move(saved.error()))};
+    }
+    auto made = LowerSubroutineCall(
+        lowerer, steps.Frame().WithBoundExprs(*saved), call, result_type);
+    if (!made.has_value() || !*made) return made;
+    return diag::Result<mir::Expr>{
+        steps.Build(steps.Body().Add(**std::move(made)))};
+  }
+
   const std::optional<SubroutineCallee> planned =
       PlanSubroutineCall(lowerer, call, result_type);
   if (!planned.has_value()) return std::nullopt;

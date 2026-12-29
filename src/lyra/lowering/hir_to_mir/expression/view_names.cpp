@@ -9,7 +9,6 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/interface_member_access.hpp"
@@ -17,16 +16,15 @@
 #include "lyra/hir/published_scope.hpp"
 #include "lyra/hir/published_target.hpp"
 #include "lyra/hir/structural_scope.hpp"
-#include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/concatenation.hpp"
-#include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
+#include "lyra/lowering/hir_to_mir/sampled_history.hpp"
 #include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
@@ -48,23 +46,19 @@ auto SignatureOf(const UnitLowerer& unit_lowerer, const ViewNameUse& use)
   return unit_lowerer.Hir().scope_classes.Signature(use.scope_class);
 }
 
-// The storage `use` stands for, or nothing where it is a value.
-auto PlaceOf(const UnitLowerer& unit_lowerer, const ViewNameUse& use)
-    -> const hir::ViewDefinedPlace* {
-  return std::get_if<hir::ViewDefinedPlace>(
-      &SignatureOf(unit_lowerer, use).ViewName(use.name));
-}
-
 // Hands `visit` each part of `place` with the place of the member it descends
 // from, in the instance `use` reaches, the first part first. Where the walk
 // reads sampled values, each member is one the scope whose bodies are lowered
 // arms (LRM 16.5.1): the one its route names, or, through a virtual interface,
-// the one every instance of the interface holds.
+// the one every instance of the interface holds. Where it reads as of an
+// earlier tick, a member reached through a virtual interface is what a history
+// holds of it, and a name reached over a route is itself what one keeps.
 template <typename Visit>
 auto ForEachPartMember(
     ExprLowerer& lowerer, const WalkFrame& frame, const ViewNameUse& use,
     const hir::ViewDefinedPlace& place, Visit visit) -> diag::Result<void> {
-  const bool sampled = frame.reads_as_of == ReadsAsOf::kPreponed;
+  const bool sampled =
+      frame.reads_as_of == ReadsAsOf::kPreponed && frame.prior_ticks.empty();
   return std::visit(
       Overloaded{
           [&](const hir::ViewPlaceRoute* route) -> diag::Result<void> {
@@ -79,26 +73,18 @@ auto ForEachPartMember(
             }
             return {};
           },
-          [](const hir::ViewValueRoute*) -> diag::Result<void> {
-            throw InternalError(
-                "ForEachPartMember: a route to a value has no parts");
-          },
           [&](const hir::InterfaceInstanceAccessExpr* held)
               -> diag::Result<void> {
             auto object = HeldInterfaceObject(lowerer, frame, *held);
             if (!object) return std::unexpected(std::move(object.error()));
             const mir::ExprId reached = EvaluatedOnce(frame, *object);
             for (const hir::MemberProjection& part : place.parts) {
-              if (sampled) {
-                frame.SampledPlacesOfScope().Require(
-                    MemberOfEveryScope{
-                        .scope_class = use.scope_class, .member = part.member});
-              }
-              visit(
-                  HeldMemberPlace(
-                      lowerer.Owner(), frame, reached, use.scope_class,
-                      part.member),
-                  part);
+              const MemberOfEveryScope member{
+                  .scope_class = use.scope_class, .member = part.member};
+              if (sampled) frame.SampledPlacesOfScope().Require(member);
+              auto read = HeldMemberRead(lowerer, frame, reached, member);
+              if (!read) return std::unexpected(std::move(read.error()));
+              visit(*std::move(read), part);
             }
             return {};
           }},
@@ -125,13 +111,50 @@ auto PartValue(
   return value;
 }
 
-auto LowerPlaceValue(
-    ExprLowerer& lowerer, const WalkFrame& frame, const ViewNameUse& use,
-    const hir::ViewDefinedPlace& place, mir::TypeId result_type)
-    -> diag::Result<mir::Expr> {
+}  // namespace
+
+auto ViewNameUseOf(
+    const ExprLowerer& lowerer, const hir::RoutedViewPlaceRef& reference)
+    -> ViewNameUse {
+  const hir::ViewPlaceRoute& route =
+      lowerer.EnclosingScopeLowerer().HirScope().routes.view_places.Get(
+          reference.id);
+  return ViewNameUse{
+      .reached = &route, .scope_class = route.scope_class, .name = route.name};
+}
+
+auto ViewNameUseOf(const ExprLowerer& lowerer, const hir::Expr& expr)
+    -> std::optional<ViewNameUse> {
+  if (const auto* primary = std::get_if<hir::PrimaryExpr>(&expr.data)) {
+    if (const auto* place =
+            std::get_if<hir::RoutedViewPlaceRef>(&primary->data)) {
+      return ViewNameUseOf(lowerer, *place);
+    }
+    return std::nullopt;
+  }
+  const auto* held = std::get_if<hir::InterfaceMemberAccessExpr>(&expr.data);
+  if (held == nullptr) return std::nullopt;
+  const auto* name = std::get_if<hir::PublishedViewNameId>(&held->component);
+  if (name == nullptr) return std::nullopt;
+  return ViewNameUse{
+      .reached = &held->instance,
+      .scope_class = held->scope_class,
+      .name = *name};
+}
+
+auto IsViewJoin(const UnitLowerer& unit_lowerer, const ViewNameUse& use)
+    -> bool {
+  const hir::ScopeClassSignature& scope = SignatureOf(unit_lowerer, use);
+  return !scope.IsOnePlace(scope.ViewPlace(use.name));
+}
+
+auto LowerViewNameValue(
+    ExprLowerer& lowerer, WalkFrame frame, const ViewNameUse& use,
+    mir::TypeId result_type) -> diag::Result<mir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   const hir::ScopeClassSignature& scope = SignatureOf(unit_lowerer, use);
+  const hir::ViewDefinedPlace& place = scope.ViewPlace(use.name);
   std::vector<mir::Expr> values;
   values.reserve(place.parts.size());
   auto reached = ForEachPartMember(
@@ -153,131 +176,17 @@ auto LowerPlaceValue(
       unit, block, BuildBitsJoin(unit, frame, operands), result_type);
 }
 
-// The call a computed name stands for, on the instance `use` reaches.
-auto LowerComputedValue(
-    ExprLowerer& lowerer, const WalkFrame& frame, const ViewNameUse& use,
-    const hir::ViewComputedValue& computed, mir::TypeId result_type)
-    -> diag::Result<mir::Expr> {
-  // What computes the value reads the members as they stand now, where a
-  // sampled value is computed from the members' sampled values (LRM 16.5.1).
-  if (frame.reads_as_of == ReadsAsOf::kPreponed) {
-    return diag::Fail(
-        frame.span, diag::DiagCode::kUnsupportedExpressionForm,
-        "a sampled value of a modport 'input' whose expression computes a "
-        "value is not yet supported");
-  }
-  const hir::UnitObjectReceiver receiver = std::visit(
-      Overloaded{
-          [](const hir::ViewValueRoute* route) -> hir::UnitObjectReceiver {
-            return route->object;
-          },
-          [](const hir::ViewPlaceRoute*) -> hir::UnitObjectReceiver {
-            throw InternalError(
-                "LowerComputedValue: a route to storage reaches no object");
-          },
-          [](const hir::InterfaceInstanceAccessExpr* held)
-              -> hir::UnitObjectReceiver { return *held; }},
-      use.reached);
-  return LowerHirCallExpr(
-      lowerer, frame,
-      hir::CallExpr{
-          .callee =
-              hir::PublishedScopeMethodRef{
-                  .receiver = receiver,
-                  .scope_class = use.scope_class,
-                  .callable = computed.evaluate},
-          .arguments = {}},
-      result_type);
-}
-
-}  // namespace
-
-auto ViewNameUseOf(
-    const ExprLowerer& lowerer, const hir::RoutedViewPlaceRef& reference)
-    -> ViewNameUse {
-  const hir::ViewPlaceRoute& route =
-      lowerer.EnclosingScopeLowerer().HirScope().routes.view_places.Get(
-          reference.id);
-  return ViewNameUse{
-      .reached = &route, .scope_class = route.scope_class, .name = route.name};
-}
-
-auto ViewNameUseOf(
-    const ExprLowerer& lowerer, const hir::RoutedViewValueRef& reference)
-    -> ViewNameUse {
-  const hir::ViewValueRoute& route =
-      lowerer.EnclosingScopeLowerer().HirScope().routes.view_values.Get(
-          reference.id);
-  return ViewNameUse{
-      .reached = &route, .scope_class = route.scope_class, .name = route.name};
-}
-
-auto ViewNameUseOf(const ExprLowerer& lowerer, const hir::Expr& expr)
-    -> std::optional<ViewNameUse> {
-  if (const auto* primary = std::get_if<hir::PrimaryExpr>(&expr.data)) {
-    if (const auto* place =
-            std::get_if<hir::RoutedViewPlaceRef>(&primary->data)) {
-      return ViewNameUseOf(lowerer, *place);
-    }
-    if (const auto* value =
-            std::get_if<hir::RoutedViewValueRef>(&primary->data)) {
-      return ViewNameUseOf(lowerer, *value);
-    }
-    return std::nullopt;
-  }
-  const auto* held = std::get_if<hir::InterfaceMemberAccessExpr>(&expr.data);
-  if (held == nullptr) return std::nullopt;
-  const auto* name = std::get_if<hir::PublishedViewNameId>(&held->component);
-  if (name == nullptr) return std::nullopt;
-  return ViewNameUse{
-      .reached = &held->instance,
-      .scope_class = held->scope_class,
-      .name = *name};
-}
-
-auto IsOneViewPlace(const UnitLowerer& unit_lowerer, const ViewNameUse& use)
-    -> bool {
-  const hir::ViewDefinedPlace* place = PlaceOf(unit_lowerer, use);
-  return place != nullptr && SignatureOf(unit_lowerer, use).IsOnePlace(*place);
-}
-
-auto IsViewJoin(const UnitLowerer& unit_lowerer, const ViewNameUse& use)
-    -> bool {
-  const hir::ViewDefinedPlace* place = PlaceOf(unit_lowerer, use);
-  return place != nullptr && !SignatureOf(unit_lowerer, use).IsOnePlace(*place);
-}
-
-auto LowerViewNameValue(
-    ExprLowerer& lowerer, WalkFrame frame, const ViewNameUse& use,
-    mir::TypeId result_type) -> diag::Result<mir::Expr> {
-  return std::visit(
-      Overloaded{
-          [&](const hir::ViewDefinedPlace& place) {
-            return LowerPlaceValue(lowerer, frame, use, place, result_type);
-          },
-          [&](const hir::ViewComputedValue& computed) {
-            return LowerComputedValue(
-                lowerer, frame, use, computed, result_type);
-          }},
-      SignatureOf(lowerer.Owner(), use).ViewName(use.name));
-}
-
 auto LowerViewNameParts(
     ExprLowerer& lowerer, WalkFrame frame, const ViewNameUse& use)
     -> diag::Result<std::vector<ViewPart>> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const hir::ScopeClassSignature& scope = SignatureOf(unit_lowerer, use);
-  const hir::ViewDefinedPlace* place = PlaceOf(unit_lowerer, use);
-  if (place == nullptr) {
-    throw InternalError(
-        "LowerViewNameParts: a name a view computes is offered only for "
-        "reading, and the front end refuses a write to it");
-  }
+  const hir::ViewDefinedPlace& place = scope.ViewPlace(use.name);
   mir::Builder block = frame.Builder();
   std::vector<ViewPart> parts;
-  parts.reserve(place->parts.size());
+  parts.reserve(place.parts.size());
   auto reached = ForEachPartMember(
-      lowerer, frame, use, *place,
+      lowerer, frame, use, place,
       [&](mir::Expr member, const hir::MemberProjection& part) {
         const hir::TypeId member_type = scope.members.Get(part.member).type;
         AccessPath path{.owner = block.Add(std::move(member)), .descent = {}};
@@ -301,10 +210,10 @@ auto LowerViewNameParts(
 auto LowerViewNamePlace(
     ExprLowerer& lowerer, WalkFrame frame, const ViewNameUse& use)
     -> diag::Result<AccessPath> {
-  if (!IsOneViewPlace(lowerer.Owner(), use)) {
+  if (IsViewJoin(lowerer.Owner(), use)) {
     throw InternalError(
-        "LowerViewNamePlace: a name a modport joins or computes is asked for "
-        "as one place -- please report this as a bug");
+        "LowerViewNamePlace: a name a modport joins is asked for as one place "
+        "-- please report this as a bug");
   }
   auto parts = LowerViewNameParts(lowerer, frame, use);
   if (!parts) return std::unexpected(std::move(parts.error()));

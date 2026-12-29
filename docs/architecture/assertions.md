@@ -148,7 +148,8 @@ process leaves the record to be made there. No read needs to know which has run,
 step looks at that tick. A function called there may write nothing that schedules work, since the
 step is ending, and one that does stops the run. The default of each state is false whatever an
 initializer triggered. The state of an event chosen by an automatic variable, a constant cast or a
-virtual interface is not yet kept, and a past value of one is refused.
+virtual interface is not yet kept, nor is that of one a modport's expression reads, and a past value
+of either is refused.
 
 Each history is static storage of the body the function is written in, or of the scope where it
 stands among the scope's own expressions, so it lives where that body's statics live, which the

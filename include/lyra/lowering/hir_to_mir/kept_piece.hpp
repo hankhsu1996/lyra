@@ -11,6 +11,7 @@
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/expression_arenas.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
+#include "lyra/hir/scope_class.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 
@@ -78,12 +79,14 @@ struct KeptPiece {
 // as it is now is made where the operand is read, over its arguments' past
 // values. What an iteration or a pattern binds has a value only within what
 // binds it, which is the piece then. A piece asking for the triggered state of
-// an event is recorded whole as the tick's time step ends. A read of a member
-// through a virtual interface is a piece of its own whatever selects it, since
+// an event is recorded whole as the tick's time step ends. A read through a
+// virtual interface is a piece per member it names, whatever selects it, since
 // which instance it reads is known only where the operand is read; what selects
-// it is evaluated there, over what that member held at the earlier tick, and
-// the handle naming the instance is read as of that tick.
+// it is evaluated there, over what those members held at the earlier tick, and
+// the handle naming the instance is read as of that tick. `scope_classes` says
+// which members a name a modport defines stands for.
 [[nodiscard]] auto KeptPieces(
+    const hir::ScopeClassRegistry& scope_classes,
     const hir::ExpressionArenas& code, hir::ExprId call)
     -> std::vector<KeptPiece>;
 

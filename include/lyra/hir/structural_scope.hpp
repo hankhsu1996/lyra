@@ -419,26 +419,6 @@ struct ViewPlaceRoute {
   };
 };
 
-// How a scope reaches a name a view offers as a value: the name, and the route
-// to the object its value is computed on.
-struct ViewValueRoute {
-  ScopeClassId scope_class;
-  PublishedViewNameId name;
-  RoutedObjectRef object;
-
-  auto operator==(const ViewValueRoute&) const -> bool = default;
-
-  struct Hash {
-    auto operator()(const ViewValueRoute& route) const -> std::size_t {
-      std::size_t seed = route.scope_class.value;
-      base::HashCombine(seed, route.name.modport.value);
-      base::HashCombine(seed, route.name.port.value);
-      base::HashCombine(seed, route.object.id.value);
-      return seed;
-    }
-  };
-};
-
 // Every walk one scope's names take, gathered while its bodies are lowered and
 // handed to the scope whole, a table per use a name is put to; and the
 // run-time classes those bodies name (LRM 6.22, 8.25), each loaded once the
@@ -447,8 +427,6 @@ struct ScopeRoutes {
   RouteTable<DataLeaf, RoutedValueRefId> values;
   base::Interner<ViewPlaceRoute, RoutedViewPlaceRefId, ViewPlaceRoute::Hash>
       view_places;
-  base::Interner<ViewValueRoute, RoutedViewValueRefId, ViewValueRoute::Hash>
-      view_values;
   RouteTable<ScopeLeaf, RoutedObjectRefId> objects;
   RouteTable<DisableLeaf, RoutedDisableTargetRefId> disable_targets;
   base::Interner<

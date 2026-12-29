@@ -16,6 +16,7 @@
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/param_direction.hpp"
 #include "lyra/hir/timing.hpp"
+#include "lyra/lowering/ast_to_hir/evaluator_parameter.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
@@ -24,7 +25,6 @@
 namespace slang::ast {
 class ClassType;
 class Expression;
-class FormalArgumentSymbol;
 class ProceduralBlockSymbol;
 class SubroutineSymbol;
 }  // namespace slang::ast
@@ -64,14 +64,13 @@ auto AccessesOfFunctionBody(
 // for an `output`, and read and written for an `inout` or a `ref`, as the call
 // does (LRM 13.5). A wait asks it wherever it evaluates the value, and a list
 // wherever the call it follows leaves a formal to its default (LRM 13.5.3).
-// `frame` is the evaluating function's. Each of `parameters` is a formal the
-// evaluating function is handed, bound to what the call passed for it, which
-// the calling text states as it passes it; so naming one states nothing.
+// `frame` is the evaluating function's. What each of `parameters` stands for is
+// handed to the function, and the calling text states it as it passes it, so
+// naming one states nothing.
 auto AccessesOfEvaluator(
     ProcessLowerer& proc, WalkFrame frame, const slang::ast::Expression& expr,
     hir::ParamDirection result_direction,
-    std::span<const slang::ast::FormalArgumentSymbol* const> parameters)
-    -> hir::AccessSummary;
+    std::span<const EvaluatorParameter> parameters) -> hir::AccessSummary;
 
 // The cells constructing an object of `cls` reads (LRM 9.4.2): its property
 // initializers, the body of `constructor`, which is null for the implicit

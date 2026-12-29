@@ -107,7 +107,7 @@ class ProcessLowerer : public ExprLowerer {
   // before its content does.
   auto DeclareProceduralVar(
       const WalkFrame& frame, hir::ProceduralBody& body,
-      const slang::ast::VariableSymbol& var) -> hir::ProceduralVarId;
+      const slang::ast::ValueSymbol& var) -> hir::ProceduralVarId;
 
   void DefineProceduralVar(
       hir::ProceduralBody& body, hir::ProceduralVarId id,
@@ -123,11 +123,11 @@ class ProcessLowerer : public ExprLowerer {
       -> hir::ProceduralVarId;
 
   // A parameter of this body standing for `var`, which a call hands a value of
-  // its own each time, even where `var` itself is static storage the unit
-  // declared: what the body reads through it is what the call handed.
+  // its own each time, even where `var` itself is a net or static storage the
+  // unit declared: what the body reads through it is what the call handed.
   auto AddEvaluatorParameter(
       const WalkFrame& frame, hir::ProceduralBody& body,
-      const slang::ast::VariableSymbol& var, hir::TypeId type)
+      const slang::ast::ValueSymbol& var, hir::TypeId type)
       -> hir::ProceduralVarId;
 
   // The identity of what the innermost property instance of `expansion` enters,

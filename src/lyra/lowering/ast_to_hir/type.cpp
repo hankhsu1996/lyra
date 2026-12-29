@@ -67,6 +67,7 @@
 #include "lyra/lowering/ast_to_hir/coverage_library.hpp"
 #include "lyra/lowering/ast_to_hir/covergroup_decl.hpp"
 #include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
+#include "lyra/lowering/ast_to_hir/evaluator_parameter.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/fixed_name.hpp"
 #include "lyra/lowering/ast_to_hir/integral_constant.hpp"
@@ -1144,16 +1145,15 @@ auto UnitLowerer::InternDefaultType(
 }
 
 auto UnitLowerer::MakeEvaluatorInterface(
-    std::span<const slang::ast::FormalArgumentSymbol* const> parameters,
-    source::Span span) -> diag::Result<hir::CalleeInterface> {
+    std::span<const EvaluatorParameter> parameters, source::Span span)
+    -> diag::Result<hir::CalleeInterface> {
   std::vector<hir::CalleeParam> params;
   params.reserve(parameters.size());
-  for (const slang::ast::FormalArgumentSymbol* parameter : parameters) {
-    auto type = InternType(parameter->getType(), span);
+  for (const EvaluatorParameter& parameter : parameters) {
+    auto type = InternType(parameter.variable->getType(), span);
     if (!type) return std::unexpected(std::move(type.error()));
     params.push_back(
-        hir::CalleeParam{
-            .direction = EvaluatorParamDirectionOf(*parameter), .type = *type});
+        hir::CalleeParam{.direction = parameter.direction, .type = *type});
   }
   return hir::CalleeInterface{
       .kind = hir::SubroutineKind::kFunction, .params = std::move(params)};

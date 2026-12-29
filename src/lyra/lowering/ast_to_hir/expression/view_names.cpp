@@ -2,9 +2,11 @@
 
 #include <expected>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include <slang/ast/HierarchicalReference.h>
 #include <slang/ast/expressions/MiscExpressions.h>
@@ -15,8 +17,13 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_builders.hpp"
+#include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/published_callable.hpp"
+#include "lyra/hir/published_member.hpp"
 #include "lyra/hir/published_modport.hpp"
 #include "lyra/hir/scope_class_id.hpp"
+#include "lyra/hir/structural_scope.hpp"
+#include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
@@ -41,18 +48,25 @@ auto PublishedViewNameOf(
   return *published;
 }
 
-auto PublishedViewNameType(
-    const UnitLowerer& unit_lowerer, hir::ScopeClassId scope_class,
-    hir::PublishedViewNameId name) -> hir::TypeId {
+auto MakeViewValueCall(
+    const UnitLowerer& unit_lowerer, hir::UnitObjectReceiver receiver,
+    hir::ScopeClassId scope_class, hir::PublishedViewNameId name,
+    std::span<const hir::ExprId> members, source::SpanId span) -> hir::Expr {
   const hir::ScopeClassSignature& scope =
       unit_lowerer.Unit().scope_classes.Signature(scope_class);
-  return std::visit(
-      Overloaded{
-          [](const hir::ViewDefinedPlace& place) { return place.type; },
-          [&](const hir::ViewComputedValue& computed) {
-            return scope.callables.Get(computed.evaluate).prototype.result_type;
-          }},
-      scope.ViewName(name));
+  const hir::PublishedCallableId evaluate = scope.ViewComputed(name).evaluate;
+  return hir::Expr{
+      .type = scope.callables.Get(evaluate).prototype.result_type,
+      .data =
+          hir::CallExpr{
+              .callee =
+                  hir::PublishedScopeMethodRef{
+                      .receiver = std::move(receiver),
+                      .scope_class = scope_class,
+                      .callable = evaluate,
+                      .view_name = name},
+              .arguments = {members.begin(), members.end()}},
+      .span = span};
 }
 
 auto LowerRoutedViewName(
@@ -83,8 +97,6 @@ auto LowerRoutedViewName(
   const hir::ScopeClassId scope_class = on->scope_class;
   const hir::PublishedViewNameId name = PublishedViewNameOf(
       unit_lowerer, scope_class, selected.name, hve.symbol.name);
-  const hir::TypeId type =
-      PublishedViewNameType(unit_lowerer, scope_class, name);
   const source::SpanId span = frame.InternSpan(written);
   return std::visit(
       Overloaded{
@@ -92,13 +104,28 @@ auto LowerRoutedViewName(
             return hir::MakeRefExpr(
                 unit_lowerer.MakeRoutedViewPlaceRef(
                     frame.Current(), *through, scope_class, name, place),
-                type, span);
+                place.type, span);
           },
-          [&](const hir::ViewComputedValue&) {
-            return hir::MakeRefExpr(
-                unit_lowerer.MakeRoutedViewValueRef(
-                    frame.Current(), *through, scope_class, name),
-                type, span);
+          [&](const hir::ViewComputedValue& computed) {
+            std::vector<hir::ExprId> members;
+            members.reserve(computed.reads.size());
+            for (const hir::PublishedMemberId member : computed.reads) {
+              members.push_back(
+                  frame.Exprs().Add(unit_lowerer.MakeRoutedMemberRef(
+                      frame.Current(),
+                      hir::ValueRoute{
+                          .base = through->base,
+                          .steps = through->steps,
+                          .leaf = unit_lowerer.PublishedMemberLeafOf(
+                              scope_class, member)},
+                      span)));
+            }
+            return MakeViewValueCall(
+                unit_lowerer,
+                unit_lowerer.MakeRoutedObjectRef(
+                    frame.Current(), *through,
+                    unit_lowerer.ScopeClassTypeOf(scope_class)),
+                scope_class, name, members, span);
           }},
       unit_lowerer.Unit().scope_classes.Signature(scope_class).ViewName(name));
 }

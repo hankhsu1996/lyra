@@ -527,21 +527,6 @@ auto UnitLowerer::MakeRoutedViewPlaceRef(
                         .parts = std::move(parts)})};
 }
 
-auto UnitLowerer::MakeRoutedViewValueRef(
-    ScopeFrameId owner_frame, const ScopeRoute& route,
-    hir::ScopeClassId scope_class, hir::PublishedViewNameId name)
-    -> hir::RoutedViewValueRef {
-  return hir::RoutedViewValueRef{
-      .id =
-          RoutesOf(owner_frame)
-              .view_values.Intern(
-                  hir::ViewValueRoute{
-                      .scope_class = scope_class,
-                      .name = name,
-                      .object = MakeRoutedObjectRef(
-                          owner_frame, route, ScopeClassTypeOf(scope_class))})};
-}
-
 namespace {
 
 // The steps of `inst.port.task` past the instance.
@@ -1985,7 +1970,8 @@ auto UnitLowerer::PublishedClockingEntries(
                         hir::PublishedScopeMethodRef{
                             .receiver = receiver,
                             .scope_class = scope_class,
-                            .callable = callable},
+                            .callable = callable,
+                            .view_name = std::nullopt},
                     .arguments = {}},
             .span = frame.InternSpan(span)});
   };

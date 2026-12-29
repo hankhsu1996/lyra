@@ -16,6 +16,7 @@
 #include "lyra/hir/subroutine_id.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
+#include "lyra/lowering/ast_to_hir/evaluator_parameter.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
@@ -30,6 +31,7 @@ class MethodPrototypeSymbol;
 class ModportPortSymbol;
 class SubroutineSymbol;
 class Symbol;
+class ValueSymbol;
 }  // namespace slang::ast
 
 namespace lyra::lowering::ast_to_hir {
@@ -184,18 +186,26 @@ auto OmitsArgument(const slang::ast::CallExpression& call, std::size_t position)
 // each one rather than the formal's storage, which for a static subroutine
 // still holds the previous call's (LRM 13.4.2). An import's open array takes
 // its shape from each call (LRM 35.6.1.1), so it has no type a parameter could
-// state and is not one.
+// state and is not one. Each is taken by reference, to the place the call holds
+// what it binds that formal in for as long as the call runs, so that a default
+// answering a place may answer that one, and read-only for a `const ref`, as
+// the callee takes it (LRM 13.5.2).
 auto EvaluatorParametersOf(
     const slang::ast::SubroutineSymbol& subroutine,
     const slang::ast::FormalArgumentSymbol& formal)
-    -> std::vector<const slang::ast::FormalArgumentSymbol*>;
+    -> std::vector<EvaluatorParameter>;
 
-// How the function evaluating a later formal's default takes `formal`: by
-// reference, to the place the call holds what it binds that formal in for as
-// long as the call runs, so that a default answering a place may answer that
-// one, and read-only for a `const ref`, as the callee takes it (LRM 13.5.2).
-auto EvaluatorParamDirectionOf(const slang::ast::FormalArgumentSymbol& formal)
-    -> hir::ParamDirection;
+// The variables and nets `expression` names, each once, in the order it first
+// names them.
+auto CellsNamedBy(const slang::ast::Expression& expression)
+    -> std::vector<const slang::ast::ValueSymbol*>;
+
+// What the function computing the name `port` of a view takes: every variable
+// and net the name's expression reads, read-only, so that whoever asks for the
+// value says as of when each is read. The sampled value of an expression is
+// the expression over the sampled values of what it reads (LRM 16.5.1).
+auto EvaluatorParametersOf(const slang::ast::ModportPortSymbol& port)
+    -> std::vector<EvaluatorParameter>;
 
 // What `formal`'s default evaluates: the value a call that omits it passes, or
 // the place a formal copied back to its actual binds. An open array's is at the
@@ -209,14 +219,14 @@ auto DefaultExpressionOf(const slang::ast::FormalArgumentSymbol& formal)
 // the caller stands, so what crosses is the call and the expression is lowered
 // where it was written. It is one return of that answer as `result_type`,
 // standing as the actual of a formal of `result_direction`, and takes
-// `parameters`, each as `EvaluatorParamDirectionOf` says.
+// `parameters`.
 auto LowerEvaluatorDecl(
     UnitLowerer& unit_lowerer, const slang::ast::Symbol& holder,
     std::string name, const slang::ast::Expression& expr,
     EvaluatorAnswer answer, hir::TypeId result_type,
     hir::ParamDirection result_direction,
-    std::span<const slang::ast::FormalArgumentSymbol* const> parameters,
-    WalkFrame frame) -> diag::Result<hir::SubroutineDecl>;
+    std::span<const EvaluatorParameter> parameters, WalkFrame frame)
+    -> diag::Result<hir::SubroutineDecl>;
 
 // Lowers a slang subroutine (LRM 13) into a hir::SubroutineDecl: its result
 // type, its formals carrying their direction -- an automatic one a variable of

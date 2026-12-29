@@ -1319,18 +1319,6 @@ auto PopulateForeignImportBoundary(
   return ret_temp;
 }
 
-// How a call reaches the scope declaring the import where it names it through a
-// virtual interface (LRM 25.9), and null where it does not.
-[[nodiscard]] auto DeclaringScopeHeld(const hir::ForeignImportRef& ref)
-    -> const hir::InterfaceInstanceAccessExpr* {
-  if (!ref.declaring_scope.has_value()) return nullptr;
-  const auto* published =
-      std::get_if<hir::PublishedDeclaringScope>(&*ref.declaring_scope);
-  return published == nullptr ? nullptr
-                              : std::get_if<hir::InterfaceInstanceAccessExpr>(
-                                    &published->receiver);
-}
-
 // Evaluates, in the block `frame` is lowering, the virtual interface a call
 // names its import through, where it does, and answers the frame to lower the
 // rest of the call through: the scope is reached for the extent and for each
@@ -1343,7 +1331,7 @@ auto BindDeclaringScope(
     ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::ForeignImportDecl& import, const hir::ForeignImportRef& ref,
     std::vector<BoundExpr>& bound) -> diag::Result<WalkFrame> {
-  const hir::InterfaceInstanceAccessExpr* held = DeclaringScopeHeld(ref);
+  const hir::InterfaceInstanceAccessExpr* held = hir::HeldInstanceOf(ref);
   if (held == nullptr) return frame;
   auto saved = SaveValues(lowerer, std::span(&held->handle, 1), frame);
   if (!saved) return std::unexpected(std::move(saved.error()));
@@ -1469,7 +1457,8 @@ auto CloseDpiScopeExtent(
 [[nodiscard]] auto BoundaryTakesStatements(
     const hir::ForeignImportDecl& import, const hir::ForeignImportRef& ref,
     bool omits_any) -> bool {
-  return import.is_context || omits_any || DeclaringScopeHeld(ref) != nullptr ||
+  return import.is_context || omits_any ||
+         hir::HeldInstanceOf(ref) != nullptr ||
          !std::ranges::all_of(import.params, PassedByValue);
 }
 

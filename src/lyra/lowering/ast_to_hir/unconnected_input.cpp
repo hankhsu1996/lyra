@@ -1,6 +1,7 @@
 #include "lyra/lowering/ast_to_hir/unconnected_input.hpp"
 
 #include <functional>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -150,7 +151,8 @@ auto PortDefault(
                   hir::PublishedScopeMethodRef{
                       .receiver = child,
                       .scope_class = scope_class,
-                      .callable = evaluate},
+                      .callable = evaluate,
+                      .view_name = std::nullopt},
               .arguments = {}},
       .span = span};
 }

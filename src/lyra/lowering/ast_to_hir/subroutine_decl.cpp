@@ -55,6 +55,7 @@
 #include "lyra/lowering/ast_to_hir/accesses.hpp"
 #include "lyra/lowering/ast_to_hir/climb.hpp"
 #include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
+#include "lyra/lowering/ast_to_hir/evaluator_parameter.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
@@ -682,31 +683,10 @@ auto OmitsArgument(const slang::ast::CallExpression& call, std::size_t position)
   return IsDefaultOf(*formals[position], *call.arguments()[position]);
 }
 
-auto EvaluatorParametersOf(
-    const slang::ast::SubroutineSymbol& subroutine,
-    const slang::ast::FormalArgumentSymbol& formal)
-    -> std::vector<const slang::ast::FormalArgumentSymbol*> {
-  const auto declared = subroutine.getArguments();
-  const auto it = std::ranges::find(declared, &formal);
-  if (it == declared.end()) {
-    throw InternalError(
-        "EvaluatorParametersOf: a formal is one of the subroutine declaring "
-        "it");
-  }
-  const bool imported =
-      subroutine.flags.has(slang::ast::MethodFlags::DPIImport);
-  std::vector<const slang::ast::FormalArgumentSymbol*> parameters;
-  for (const slang::ast::FormalArgumentSymbol* before :
-       FormalsNamedByDefaults(subroutine)
-           .first(static_cast<std::size_t>(it - declared.begin()))) {
-    if (!imported || !HoldsOpenArray(before->getType())) {
-      parameters.push_back(before);
-    }
-  }
-  return parameters;
-}
+namespace {
 
-auto EvaluatorParamDirectionOf(const slang::ast::FormalArgumentSymbol& formal)
+// How the function evaluating a later formal's default takes `formal`.
+auto DirectionToALaterDefault(const slang::ast::FormalArgumentSymbol& formal)
     -> hir::ParamDirection {
   const hir::ParamDirection direction = ParamDirectionOf(formal);
   switch (direction) {
@@ -718,7 +698,60 @@ auto EvaluatorParamDirectionOf(const slang::ast::FormalArgumentSymbol& formal)
     case hir::ParamDirection::kInOut:
       return hir::ParamDirection::kRef;
   }
-  throw InternalError("EvaluatorParamDirectionOf: unknown direction");
+  throw InternalError("DirectionToALaterDefault: unknown direction");
+}
+
+}  // namespace
+
+auto EvaluatorParametersOf(
+    const slang::ast::SubroutineSymbol& subroutine,
+    const slang::ast::FormalArgumentSymbol& formal)
+    -> std::vector<EvaluatorParameter> {
+  const auto declared = subroutine.getArguments();
+  const auto it = std::ranges::find(declared, &formal);
+  if (it == declared.end()) {
+    throw InternalError(
+        "EvaluatorParametersOf: a formal is one of the subroutine declaring "
+        "it");
+  }
+  const bool imported =
+      subroutine.flags.has(slang::ast::MethodFlags::DPIImport);
+  std::vector<EvaluatorParameter> parameters;
+  for (const slang::ast::FormalArgumentSymbol* before :
+       FormalsNamedByDefaults(subroutine)
+           .first(static_cast<std::size_t>(it - declared.begin()))) {
+    if (!imported || !HoldsOpenArray(before->getType())) {
+      parameters.push_back(
+          EvaluatorParameter{
+              .variable = before,
+              .direction = DirectionToALaterDefault(*before)});
+    }
+  }
+  return parameters;
+}
+
+auto CellsNamedBy(const slang::ast::Expression& expression)
+    -> std::vector<const slang::ast::ValueSymbol*> {
+  std::vector<const slang::ast::ValueSymbol*> cells;
+  expression.visitSymbolReferences(
+      [&](const slang::ast::Expression&, const slang::ast::Symbol& symbol) {
+        if (!HoldsCell(symbol)) return;
+        const auto& cell = symbol.as<slang::ast::ValueSymbol>();
+        if (!std::ranges::contains(cells, &cell)) cells.push_back(&cell);
+      });
+  return cells;
+}
+
+auto EvaluatorParametersOf(const slang::ast::ModportPortSymbol& port)
+    -> std::vector<EvaluatorParameter> {
+  std::vector<EvaluatorParameter> parameters;
+  for (const slang::ast::ValueSymbol* cell :
+       CellsNamedBy(ViewExpressionOf(port))) {
+    parameters.push_back(
+        EvaluatorParameter{
+            .variable = cell, .direction = hir::ParamDirection::kConstRef});
+  }
+  return parameters;
 }
 
 auto DefaultExpressionOf(const slang::ast::FormalArgumentSymbol& formal)
@@ -731,8 +764,8 @@ auto LowerEvaluatorDecl(
     std::string name, const slang::ast::Expression& expr,
     EvaluatorAnswer answer, hir::TypeId result_type,
     hir::ParamDirection result_direction,
-    std::span<const slang::ast::FormalArgumentSymbol* const> parameters,
-    WalkFrame frame) -> diag::Result<hir::SubroutineDecl> {
+    std::span<const EvaluatorParameter> parameters, WalkFrame frame)
+    -> diag::Result<hir::SubroutineDecl> {
   const auto span = frontend::PointSpanOf(holder.location);
   hir::ProceduralBody body;
   OpenProceduralScope root{
@@ -747,16 +780,17 @@ auto LowerEvaluatorDecl(
   const diag::FailureContext at(declared_at);
   std::vector<hir::SubroutineParam> params;
   params.reserve(parameters.size());
-  for (const slang::ast::FormalArgumentSymbol* parameter : parameters) {
+  for (const EvaluatorParameter& parameter : parameters) {
     auto type = unit_lowerer.InternType(
-        parameter->getType(), frontend::PointSpanOf(parameter->location));
+        parameter.variable->getType(),
+        frontend::PointSpanOf(parameter.variable->location));
     if (!type) return std::unexpected(std::move(type.error()));
     params.push_back(
         hir::SubroutineParam{
             .variable = lowerer.AddEvaluatorParameter(
-                body_frame, body, *parameter, *type),
+                body_frame, body, *parameter.variable, *type),
             .type = *type,
-            .direction = EvaluatorParamDirectionOf(*parameter),
+            .direction = parameter.direction,
             .default_evaluator = std::nullopt});
   }
   // A result the call takes as a value has the result variable every function

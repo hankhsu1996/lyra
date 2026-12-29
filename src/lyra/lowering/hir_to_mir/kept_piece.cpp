@@ -23,6 +23,8 @@
 #include "lyra/hir/primary.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/published_member.hpp"
+#include "lyra/hir/published_modport.hpp"
+#include "lyra/hir/scope_class.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/hir/value_ref.hpp"
@@ -276,11 +278,12 @@ class OperandClassifier {
             [&](const hir::RoutedViewPlaceRef&) {
               return taken(TakenWhen::kAtTheTick);
             },
-            [&](const hir::RoutedViewValueRef&) {
-              return taken(TakenWhen::kAtTheTick);
-            },
             [&](const hir::NamespaceValueRef&) {
               return taken(TakenWhen::kAtTheTick);
+            },
+            // The construct that evaluates it reads it, there.
+            [&](const hir::OpaqueValueRef&) {
+              return taken(TakenWhen::kWhereRead);
             }},
         p);
   }
@@ -313,14 +316,8 @@ class OperandClassifier {
               return OfConditional(expr, conditional);
             },
             // Which instance a virtual interface names is known where the
-            // operand is read (LRM 25.9). A name a modport of the instance
-            // gives an expression (LRM 25.5.4) is what the access is made of.
-            [&](const hir::InterfaceMemberAccessExpr& access) {
-              return std::holds_alternative<hir::PublishedMemberId>(
-                         access.component)
-                         ? where_read
-                         : OfParts(expr);
-            },
+            // operand is read (LRM 25.9).
+            [&](const hir::InterfaceMemberAccessExpr&) { return where_read; },
             [&](const hir::UnaryExpr&) { return OfParts(expr); },
             [&](const hir::BinaryExpr&) { return OfParts(expr); },
             [&](const hir::ValueRangeExpr&) { return OfParts(expr); },
@@ -377,8 +374,13 @@ enum class Keeping : std::uint8_t { kTicks, kDefaults };
 // Gathers the pieces an operand is read from.
 class PieceWalk {
  public:
-  PieceWalk(const hir::ExpressionArenas& code, Keeping keeping)
-      : code_(&code), keeping_(keeping), classified_(code) {
+  PieceWalk(
+      const hir::ScopeClassRegistry& scope_classes,
+      const hir::ExpressionArenas& code, Keeping keeping)
+      : scope_classes_(&scope_classes),
+        code_(&code),
+        keeping_(keeping),
+        classified_(code) {
   }
 
   // Keeps what a read of `id` as of a tick takes from the history: the whole
@@ -413,8 +415,19 @@ class PieceWalk {
   }
 
  private:
+  // A member of every instance is one history whatever names it, so an operand
+  // naming the member twice keeps it once.
   void Keep(KeptPiece piece) {
-    if (!std::ranges::contains(kept_, piece)) kept_.push_back(std::move(piece));
+    const bool is_kept =
+        std::holds_alternative<MemberOfEveryScope>(piece.kept_as)
+            ? std::ranges::any_of(
+                  kept_,
+                  [&](const KeptPiece& other) {
+                    return other.kept_as == piece.kept_as &&
+                           other.through == piece.through;
+                  })
+            : std::ranges::contains(kept_, piece);
+    if (!is_kept) kept_.push_back(std::move(piece));
   }
 
   // Whether `id` has a value of its own, as what records a history evaluates
@@ -452,7 +465,7 @@ class PieceWalk {
                 .kept_as = KeptAsValue{
                     .recorded = when, .makes_a_call = makes_a_call}});
         if (!makes_a_call) return;
-        PieceWalk defaults(*code_, Keeping::kDefaults);
+        PieceWalk defaults(*scope_classes_, *code_, Keeping::kDefaults);
         defaults.ReadFromParts(id, expr);
         for (KeptPiece& piece : std::move(defaults).Kept()) {
           Keep(std::move(piece));
@@ -478,17 +491,31 @@ class PieceWalk {
     // which is evaluated there with its own kept parts.
     if (const auto* access =
             std::get_if<hir::InterfaceMemberAccessExpr>(&expr.data)) {
-      if (const auto* member =
-              std::get_if<hir::PublishedMemberId>(&access->component)) {
+      for (const hir::PublishedMemberId member : MembersNamedBy(*access)) {
         Keep(
             KeptPiece{
                 .piece = id,
                 .through = {},
                 .kept_as = MemberOfEveryScope{
-                    .scope_class = access->scope_class, .member = *member}});
+                    .scope_class = access->scope_class, .member = member}});
       }
     }
     for (const hir::ExprId part : PartsOf(*code_, expr)) Read(part);
+  }
+
+  // The members of an instance `access` names: one, or those a modport's name
+  // is put together from (LRM 25.5.4).
+  [[nodiscard]] auto MembersNamedBy(
+      const hir::InterfaceMemberAccessExpr& access) const
+      -> std::vector<hir::PublishedMemberId> {
+    return std::visit(
+        Overloaded{
+            [](hir::PublishedMemberId member) { return std::vector{member}; },
+            [&](hir::PublishedViewNameId name) {
+              return hir::WatchedMembers(
+                  scope_classes_->Signature(access.scope_class).ViewName(name));
+            }},
+        access.component);
   }
 
   // A sampled value function inside the operand reads what its own history
@@ -499,7 +526,7 @@ class PieceWalk {
     const bool reads_the_current_step =
         std::holds_alternative<hir::ValueChangeRef>(
             std::get<hir::CallExpr>(expr.data).callee);
-    PieceWalk within(*code_, keeping_);
+    PieceWalk within(*scope_classes_, *code_, keeping_);
     within.Read(SampledOperandOf(expr));
     for (KeptPiece& piece : std::move(within).Kept()) {
       if (reads_the_current_step) Keep(piece);
@@ -508,6 +535,7 @@ class PieceWalk {
     }
   }
 
+  const hir::ScopeClassRegistry* scope_classes_;
   const hir::ExpressionArenas* code_;
   Keeping keeping_;
   OperandClassifier classified_;
@@ -546,12 +574,14 @@ auto ProceduralVarRead(const hir::Expr& expr)
   return var->var;
 }
 
-auto KeptPieces(const hir::ExpressionArenas& code, hir::ExprId call)
+auto KeptPieces(
+    const hir::ScopeClassRegistry& scope_classes,
+    const hir::ExpressionArenas& code, hir::ExprId call)
     -> std::vector<KeptPiece> {
   const hir::Expr& expr = code.exprs.Get(call);
   const diag::FailureContext at(expr.span);
   const hir::ExprId operand = SampledOperandOf(expr);
-  PieceWalk walk(code, Keeping::kTicks);
+  PieceWalk walk(scope_classes, code, Keeping::kTicks);
   walk.Read(operand);
   std::vector<KeptPiece> kept = std::move(walk).Kept();
   if (std::ranges::any_of(kept, IsMadeByACall)) {

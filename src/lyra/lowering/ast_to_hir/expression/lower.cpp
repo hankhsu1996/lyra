@@ -250,8 +250,7 @@ auto ExprLowerer::LowerExpr(const slang::ast::Expression& expr, WalkFrame frame)
 
     case slang::ast::ExpressionKind::HierarchicalValue:
       return LowerHierarchicalValue(
-          unit_lowerer, frame,
-          expr.as<slang::ast::HierarchicalValueExpression>());
+          *this, frame, expr.as<slang::ast::HierarchicalValueExpression>());
 
     case slang::ast::ExpressionKind::LValueReference:
       throw InternalError(

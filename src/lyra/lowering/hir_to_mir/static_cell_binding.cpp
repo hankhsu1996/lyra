@@ -216,7 +216,8 @@ auto BindCells(
   bind(bind, body.root_scope);
   for (const hir::ExprId call : SampledValueCalls(body.code.exprs)) {
     const diag::FailureContext at(body.code.exprs.Get(call).span);
-    for (KeptPiece& kept : KeptPieces(body.code, call)) {
+    for (KeptPiece& kept :
+         KeptPieces(unit_lowerer.Hir().scope_classes, body.code, call)) {
       // What keeps a piece is filled at every tick of its clock by a process
       // started where its home is brought up (LRM 16.9.3): an instance's, or
       // the design root's for a namespace's. A run-time class is made as the
