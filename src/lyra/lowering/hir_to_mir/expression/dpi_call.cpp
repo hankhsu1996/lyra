@@ -1,12 +1,10 @@
 #include "lyra/lowering/hir_to_mir/expression/dpi_call.hpp"
 
 #include <algorithm>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <functional>
-#include <iterator>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -38,6 +36,7 @@
 #include "lyra/lowering/hir_to_mir/container_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/expression/saved_values.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
@@ -1337,24 +1336,16 @@ auto BindDeclaringScope(
     std::vector<BoundExpr>& bound) -> diag::Result<WalkFrame> {
   const hir::InterfaceInstanceAccessExpr* held = DeclaringScopeHeld(ref);
   if (held == nullptr) return frame;
-  if constexpr (std::same_as<Lowerer, ProcessLowerer>) {
-    auto saved = lowerer.SaveValues(std::span(&held->handle, 1), frame);
-    if (!saved) return std::unexpected(std::move(saved.error()));
-    bound = *std::move(saved);
-    std::ranges::copy(frame.bound_exprs, std::back_inserter(bound));
-    const WalkFrame rest = frame.WithBoundExprs(bound);
-    if (!import.is_context) {
-      auto object = HeldInterfaceObject(lowerer, rest, *held);
-      if (!object) return std::unexpected(std::move(object.error()));
-      rest.Builder().AppendStmt(mir::ExprStmt{.expr = *object});
-    }
-    return rest;
-  } else {
-    throw InternalError(
-        "BindDeclaringScope: only a procedural statement names a component "
-        "through a virtual interface (LRM 25.9) -- please report this as a "
-        "bug");
+  auto saved = SaveValues(lowerer, std::span(&held->handle, 1), frame);
+  if (!saved) return std::unexpected(std::move(saved.error()));
+  bound = *std::move(saved);
+  const WalkFrame rest = frame.WithBoundExprs(bound);
+  if (!import.is_context) {
+    auto object = HeldInterfaceObject(lowerer, rest, *held);
+    if (!object) return std::unexpected(std::move(object.error()));
+    rest.Builder().AppendStmt(mir::ExprStmt{.expr = *object});
   }
+  return rest;
 }
 
 // Makes the scope declaring a `context` import current (LRM 35.5.3), as the

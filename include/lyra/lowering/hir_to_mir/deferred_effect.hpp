@@ -39,18 +39,13 @@ auto SubmitOnceDue(
     std::optional<hir::ExprId> repeat_count, mir::Expr closure)
     -> diag::Result<mir::Expr>;
 
-// The instance a synchronous drive reaches through a virtual interface, where
-// its landing is made on the one its target is reached on (LRM 14.16, 25.9):
-// the handle the target's access holds, and that instance evaluated once in
-// `frame`'s block, for both to be made on. Nothing for every other assignment.
-struct DriveInstance {
-  hir::ExprId handle;
-  mir::ExprId object;
-};
-[[nodiscard]] auto DriveInstanceOf(
-    ProcessLowerer& process, const WalkFrame& frame,
-    const hir::AssignExpr& assign)
-    -> diag::Result<std::optional<DriveInstance>>;
+// The virtual interface a synchronous drive names its clocking block through,
+// where it does: its target and its landing are both of the instance that
+// holds (LRM 14.16, 25.9), and each names the handle. Nothing for every other
+// assignment.
+[[nodiscard]] auto DriveHandleOf(
+    const ProcessLowerer& process, const hir::AssignExpr& assign)
+    -> std::optional<hir::ExprId>;
 
 // The wait for `drive` to land, in `carrier`'s body: the scope declaring its
 // block lands it, on the instance its target is reached on, waiting for the

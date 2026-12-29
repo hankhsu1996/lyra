@@ -16,7 +16,6 @@
 #include "lyra/hir/reads_storage_only.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/value_ref.hpp"
-#include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/clocking_block.hpp"
@@ -32,6 +31,7 @@
 #include "lyra/lowering/hir_to_mir/expression/inside.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
+#include "lyra/lowering/hir_to_mir/expression/saved_values.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/expression/tagged_union.hpp"
 #include "lyra/lowering/hir_to_mir/expression/view_names.hpp"
@@ -598,22 +598,89 @@ auto ReadOfClockingInput(
     -> std::optional<diag::Result<mir::Expr>> {
   if (frame.reads_as_of != ReadsAsOf::kPreponed) return std::nullopt;
   const StructuralScopeLowerer* scope = nullptr;
+  // The signal a block samples is an expression of the scope declaring it.
+  WalkFrame in_scope = frame;
   if constexpr (std::same_as<L, ProcessLowerer>) {
     if (!lowerer.HasEnclosingScope()) return std::nullopt;
     scope = &lowerer.EnclosingScopeLowerer();
+    in_scope = frame.EnteringAnotherBody();
   } else {
     scope = &lowerer;
   }
   const std::optional<ClockingInputRef> input =
       ClockingInputReadBy(*scope, expr);
   if (!input.has_value()) return std::nullopt;
-  return LowerClockingSample(*scope, frame, *input);
+  return LowerClockingSample(*scope, in_scope, *input);
 }
 
+// Whether `expr` is an argument of a call `frame` lowers after its statement,
+// which that statement evaluates (LRM 16.4). The lowering is handed the node
+// rather than its id, so an operand is recognized by the node's address.
+template <ExprLowerer L>
+auto IsArgumentEvaluatedEarlier(
+    const L& lowerer, const hir::Expr& expr, const WalkFrame& frame) -> bool {
+  if (frame.arguments_evaluated_earlier == nullptr) {
+    return false;
+  }
+  return std::ranges::any_of(
+      frame.arguments_evaluated_earlier->operands, [&](hir::ExprId operand) {
+        return &lowerer.HirExprs().Get(operand) == &expr;
+      });
+}
+
+// Where the argument `expr` lies as the statement evaluated it, in the body
+// the call is made in.
+template <ExprLowerer L>
+auto ArgumentEvaluatedEarlier(
+    L& lowerer, const hir::Expr& expr, const WalkFrame& frame)
+    -> diag::Result<mir::Expr> {
+  auto origin = EvaluatedAtStatement(
+      lowerer, expr, *frame.arguments_evaluated_earlier->statement);
+  if (!origin) return std::unexpected(std::move(origin.error()));
+  return frame.bindings->MakeBindingPlace(
+      frame.bindings->EnsureCarrier(*origin), frame.Builder());
+}
+
+// Where the value `expr` is bound to lies in the body `frame` lowers, if the
+// frame binds it: every use of the expression names it, a reference formal
+// binding it included (LRM 13.5.2).
+template <ExprLowerer L>
+auto BoundPlace(const L& lowerer, const hir::Expr& expr, const WalkFrame& frame)
+    -> std::optional<mir::Expr> {
+  for (const BoundExpr& bound : frame.bound_exprs) {
+    if (&lowerer.HirExprs().Get(bound.expr) == &expr) {
+      return frame.bindings->MakeBindingPlace(
+          frame.bindings->EnsureCarrier(bound.origin), frame.Builder());
+    }
+  }
+  return std::nullopt;
+}
+
+// Where the value of `expr` lies, if the frame binds it: what it is bound to
+// holds the value itself, or refers to the storage holding it.
+template <ExprLowerer L>
+auto BoundContents(
+    const L& lowerer, const hir::Expr& expr, const WalkFrame& frame)
+    -> std::optional<mir::Expr> {
+  return BoundPlace(lowerer, expr, frame).transform([&](mir::Expr bound) {
+    return PlaceContents(
+        lowerer.Owner().Unit(), frame, std::move(bound), false);
+  });
+}
+
+// An expression where a part of it may be reached, shared by both pass classes:
+// what the frame says was evaluated already is that value, and any other
+// expression is lowered by its kind.
 template <ExprLowerer L>
 auto LowerAsPlaceImpl(L& lowerer, const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<mir::Expr> {
   const diag::FailureContext at(expr.span);
+  if (std::optional<mir::Expr> bound = BoundContents(lowerer, expr, frame)) {
+    return *std::move(bound);
+  }
+  if (IsArgumentEvaluatedEarlier(lowerer, expr, frame)) {
+    return ArgumentEvaluatedEarlier(lowerer, expr, frame);
+  }
   // Read as of an earlier tick, a piece of the operand a history kept is what
   // that history holds of that tick (LRM 16.9.3).
   if (auto kept = ReadOfKeptPiece(lowerer, expr, frame.WithSpan(expr.span))) {
@@ -779,6 +846,12 @@ template <ExprLowerer L>
 auto LowerAccessPathImpl(L& lowerer, const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<AccessPath> {
   const diag::FailureContext at(expr.span);
+  // A bound value is named where the body reaches it, so a reference formal
+  // bound to it reaches that value (LRM 13.5.2, 16.14.6.1).
+  if (std::optional<mir::Expr> bound = BoundPlace(lowerer, expr, frame)) {
+    return AccessPath{
+        .owner = frame.Builder().Add(*std::move(bound)), .descent = {}};
+  }
   if (auto kept = ReadOfKeptPiece(lowerer, expr, frame.WithSpan(expr.span))) {
     if (!*kept) return std::unexpected(std::move(kept->error()));
     return AccessPath{
@@ -826,109 +899,15 @@ auto LowerLhsExprImpl(L& lowerer, const hir::Expr& expr, WalkFrame frame)
   return target;
 }
 
-// Whether `expr` is an argument of a call `frame` lowers after its statement,
-// which that statement evaluates (LRM 16.4). The lowering is handed the node
-// rather than its id, so an operand is recognized by the node's address.
-auto IsArgumentEvaluatedEarlier(
-    const ProcessLowerer& lowerer, const hir::Expr& expr,
-    const WalkFrame& frame) -> bool {
-  if (frame.arguments_evaluated_earlier == nullptr) {
-    return false;
-  }
-  return std::ranges::any_of(
-      frame.arguments_evaluated_earlier->operands, [&](hir::ExprId operand) {
-        return &lowerer.HirBody().exprs.Get(operand) == &expr;
-      });
-}
-
-// `expr` lowered where `statement` stands and held there in a local a body
-// made later reaches by capture.
-auto EvaluatedAtStatement(
-    ProcessLowerer& lowerer, const hir::Expr& expr, const WalkFrame& statement)
-    -> diag::Result<BindingOriginId> {
-  auto value = lowerer.LowerExpr(expr, statement);
-  if (!value) return std::unexpected(std::move(value.error()));
-  mir::Builder at = statement.Builder();
-  return DeclareSynthesizedLocal(
-      lowerer.Owner(), statement,
-      at.AsValue(lowerer.Owner().Unit().types, at.Add(*std::move(value))));
-}
-
-// Where the argument `expr` lies as the statement evaluated it, in the body
-// the call is made in.
-auto ArgumentEvaluatedEarlier(
-    ProcessLowerer& lowerer, const hir::Expr& expr, const WalkFrame& frame)
-    -> diag::Result<mir::Expr> {
-  auto origin = EvaluatedAtStatement(
-      lowerer, expr, *frame.arguments_evaluated_earlier->statement);
-  if (!origin) return std::unexpected(std::move(origin.error()));
-  return frame.bindings->MakeBindingPlace(
-      frame.bindings->EnsureCarrier(*origin), frame.Builder());
-}
-
-// Where the value `expr` is bound to lies in the body `frame` lowers, if the
-// frame binds it: every use of the expression names it, a reference formal
-// binding it included (LRM 13.5.2).
-auto BoundPlace(
-    const ProcessLowerer& lowerer, const hir::Expr& expr,
-    const WalkFrame& frame) -> std::optional<mir::Expr> {
-  for (const BoundExpr& bound : frame.bound_exprs) {
-    if (&lowerer.HirBody().exprs.Get(bound.expr) == &expr) {
-      return frame.bindings->MakeBindingPlace(
-          frame.bindings->EnsureCarrier(bound.origin), frame.Builder());
-    }
-  }
-  return std::nullopt;
-}
-
-// Where the value of `expr` lies, if the frame binds it: what it is bound to
-// holds the value itself, or refers to the storage holding it.
-auto BoundContents(
-    const ProcessLowerer& lowerer, const hir::Expr& expr,
-    const WalkFrame& frame) -> std::optional<mir::Expr> {
-  return BoundPlace(lowerer, expr, frame).transform([&](mir::Expr bound) {
-    return PlaceContents(
-        lowerer.Owner().Unit(), frame, std::move(bound), false);
-  });
-}
-
 }  // namespace
-
-auto ProcessLowerer::SaveValues(
-    std::span<const hir::ExprId> saved, const WalkFrame& statement)
-    -> diag::Result<std::vector<BoundExpr>> {
-  std::vector<BoundExpr> values;
-  values.reserve(saved.size());
-  for (const hir::ExprId expr : saved) {
-    auto origin =
-        EvaluatedAtStatement(*this, HirBody().exprs.Get(expr), statement);
-    if (!origin) return std::unexpected(std::move(origin.error()));
-    values.push_back(BoundExpr{.expr = expr, .origin = *origin});
-  }
-  return values;
-}
 
 auto ProcessLowerer::LowerExpr(const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<mir::Expr> {
-  if (std::optional<mir::Expr> bound = BoundContents(*this, expr, frame)) {
-    return frame.Builder().AsValue(Owner().Unit().types, *std::move(bound));
-  }
-  if (IsArgumentEvaluatedEarlier(*this, expr, frame)) {
-    auto place = ArgumentEvaluatedEarlier(*this, expr, frame);
-    if (!place) return std::unexpected(std::move(place.error()));
-    return frame.Builder().AsValue(Owner().Unit().types, *std::move(place));
-  }
   return LowerExprImpl(*this, expr, frame);
 }
 
 auto ProcessLowerer::LowerAsPlace(const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<mir::Expr> {
-  if (std::optional<mir::Expr> bound = BoundContents(*this, expr, frame)) {
-    return *std::move(bound);
-  }
-  if (IsArgumentEvaluatedEarlier(*this, expr, frame)) {
-    return ArgumentEvaluatedEarlier(*this, expr, frame);
-  }
   return LowerAsPlaceImpl(*this, expr, frame);
 }
 
@@ -939,21 +918,11 @@ auto ProcessLowerer::LowerIgnoredExpr(const hir::Expr& expr, WalkFrame frame)
 
 auto ProcessLowerer::LowerAccessPath(const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<AccessPath> {
-  if (std::optional<mir::Expr> bound = BoundPlace(*this, expr, frame)) {
-    return AccessPath{
-        .owner = frame.Builder().Add(*std::move(bound)), .descent = {}};
-  }
   return LowerAccessPathImpl(*this, expr, frame);
 }
 
 auto ProcessLowerer::LowerLhsExpr(const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<AccessPath> {
-  // A bound value is named where the body reaches it, so a reference formal
-  // bound to it reaches that value (LRM 13.5.2, 16.14.6.1).
-  if (std::optional<mir::Expr> bound = BoundPlace(*this, expr, frame)) {
-    return AccessPath{
-        .owner = frame.Builder().Add(*std::move(bound)), .descent = {}};
-  }
   return LowerLhsExprImpl(*this, expr, frame);
 }
 

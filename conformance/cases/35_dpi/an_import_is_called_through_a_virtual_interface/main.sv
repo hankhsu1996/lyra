@@ -5,7 +5,9 @@
 // 35.5.3), an export it calls back is that instance's, and a default the call
 // leaves is evaluated in that instance (LRM 13.5.3). The handle is any variable
 // of the type: a module's, a class property, one that selects a modport, or an
-// element of an array, whose index the call evaluates once.
+// element of an array, whose index the call evaluates once. An argument is any
+// expression, the sampled value of a clocking block's input included, which is
+// what the block samples of its signal (LRM 16.5.1).
 interface Inner;
   timeunit 1ns;
   timeprecision 1ns;
@@ -70,6 +72,12 @@ module Top;
   int answer_beside;
   longint start;
 
+  bit clk;
+  int watched = 4;
+  clocking cb @(posedge clk);
+    input watched;
+  endclocking
+
   function automatic int next_index();
     indexed++;
     return 1;
@@ -128,6 +136,8 @@ module Top;
     check("the first instance's task", answer, 5);
     check("the second instance's task", answer_beside, 8);
     check("the time they took", $time - start, 3);
+
+    #1 check("a sampled clocking input", held.add($sampled(cb.watched), 1), 5);
     $display("All checks passed");
   end
 endmodule

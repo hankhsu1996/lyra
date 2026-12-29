@@ -20,6 +20,7 @@
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/deferred_effect.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
+#include "lyra/lowering/hir_to_mir/expression/saved_values.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
@@ -334,12 +335,13 @@ auto LowerHirAssignWrite(
   const hir::Expr& lhs = lowerer.HirExprs().Get(a.lhs);
   // A drive's target and its landing reach one instance through a virtual
   // interface, evaluated once for both (LRM 14.16).
-  std::optional<ProcessLowerer::HeldInterfaceBinding> drive_instance;
+  std::vector<BoundExpr> bound;
   if constexpr (std::same_as<Lowerer, ProcessLowerer>) {
-    auto instance = DriveInstanceOf(lowerer, frame, a);
-    if (!instance) return std::unexpected(std::move(instance.error()));
-    if (instance->has_value()) {
-      drive_instance.emplace(lowerer, (*instance)->handle, (*instance)->object);
+    if (const auto handle = DriveHandleOf(lowerer, a)) {
+      auto saved = SaveValues(lowerer, std::span(&*handle, 1), frame);
+      if (!saved) return std::unexpected(std::move(saved.error()));
+      bound = *std::move(saved);
+      frame = frame.WithBoundExprs(bound);
     }
   }
   // A write to one place is the store itself. A write to a join takes several
