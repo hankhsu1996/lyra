@@ -21,7 +21,6 @@
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
-#include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
@@ -32,15 +31,16 @@
 #include "lyra/lowering/hir_to_mir/statement/flow.hpp"
 #include "lyra/lowering/hir_to_mir/statement/loops.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/condition.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_interface.hpp"
+#include "lyra/mir/value_operations.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -414,7 +414,7 @@ auto BuildAbsentElementExpr(
             }
             const mir::ExprId stated =
                 EvaluatedOnce(frame, block.Add(*std::move(asked)));
-            const std::array given{SelectedValue{
+            const std::array given{mir::SelectedValue{
                 .selected = BuildConditionNot(
                     unit, block, BuildIsNull(unit, block, stated)),
                 .value = block.AsValue(

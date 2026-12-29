@@ -20,6 +20,8 @@
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/trigger.hpp"
+#include "lyra/value/integral.hpp"
+#include "lyra/value/integral_value_type.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/kept_copy.hpp"
 #include "lyra/value/value_type.hpp"
@@ -363,6 +365,99 @@ auto ErasedReference::Preponed() const -> const void* {
             return reports_to.Preponed(storage);
           }},
       holder);
+}
+
+auto ErasedReference::UnoverriddenContents() const noexcept -> void* {
+  const auto* const variable = std::get_if<HeldByVariable>(&holder);
+  return variable != nullptr && !variable->cell->EverTakenOver() ? storage
+                                                                 : nullptr;
+}
+
+namespace {
+
+// The replacing of the part of `variable` at `path`, whichever way the variable
+// was reached.
+void ReplacePartAt(
+    VariableCell& variable, const PartPath& path, const value::ValueType& type,
+    void* part, const void* value) {
+  const bool accumulated = variable.BeforeModify(path, OriginalOf(type, part));
+  const auto assign = [&] { type.Assign(part, value); };
+  if (!variable.HasEnrolled()) {
+    assign();
+    return;
+  }
+  ReplaceLaidOut(
+      type, part, variable.WatchedInside(path), assign,
+      [&](const Change& change) {
+        current_runtime().WakeParkedOn(variable, path, change, accumulated);
+      });
+}
+
+void ReplaceBitsAt(
+    VariableCell& variable, const PartPath& path, const value::ValueType& type,
+    void* part, std::int64_t first, const void* bits,
+    value::IntegralShape shape) {
+  const value::IntegralShape whole = type.AsIntegral()->Shape();
+  const value::BitPositions reached{
+      .lsb = static_cast<std::uint64_t>(first), .width = shape.width};
+  value::VisitMutableLaidOut(part, whole, [&](auto live) {
+    // What an interval keeps of bits is read where they lie as words, so a
+    // value laid out as a smaller integer is kept whole.
+    bool accumulated = false;
+    if constexpr (requires { live.AsDynamic(); }) {
+      variable.BeforeActedOn();
+      accumulated = variable.KeepsOriginals() &&
+                    variable.BeforeModifyBits(path, live, reached);
+    } else {
+      accumulated = variable.BeforeModify(path, OriginalOf(type, part));
+    }
+    const auto insert = [&] {
+      value::VisitLaidOut(
+          bits, shape, [&](value::AnyConstIntegralView auto read) {
+            value::InsertWithin(live, read, first, reached);
+          });
+    };
+    if (!variable.HasEnrolled()) {
+      insert();
+      return;
+    }
+    WriteBits(live.AsConst(), reached, insert, [&](const Change& change) {
+      current_runtime().WakeParkedOn(variable, path, change, accumulated);
+    });
+  });
+}
+
+}  // namespace
+
+void VariableCell::ReplacePart(
+    const value::ValueType& type, void* part, const void* value,
+    std::span<const std::int64_t> steps) {
+  ReplacePartAt(*this, PartPath::FromSteps(steps), type, part, value);
+}
+
+void VariableCell::ReplaceBits(
+    const value::ValueType& type, void* part, std::int64_t first,
+    const void* bits, value::IntegralShape shape,
+    std::span<const std::int64_t> steps) {
+  ReplaceBitsAt(
+      *this, PartPath::FromSteps(steps), type, part, first, bits, shape);
+}
+
+void ErasedReference::ReplacePart(
+    const value::ValueType& type, void* part, const void* value,
+    std::span<const std::int64_t> steps) const {
+  ReplacePartAt(
+      *std::get<HeldByVariable>(holder).cell,
+      path.Join(PartPath::FromSteps(steps)), type, part, value);
+}
+
+void ErasedReference::ReplaceBits(
+    const value::ValueType& type, void* part, std::int64_t first,
+    const void* bits, value::IntegralShape shape,
+    std::span<const std::int64_t> steps) const {
+  ReplaceBitsAt(
+      *std::get<HeldByVariable>(holder).cell,
+      path.Join(PartPath::FromSteps(steps)), type, part, first, bits, shape);
 }
 
 void KeepSampledProperty(

@@ -799,6 +799,9 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
                             kWrites(BuiltinFn::kSet),
                             kWrites(BuiltinFn::kOpenForWrite),
                             kWrites(BuiltinFn::kUnwatchedContents),
+                            kWrites(BuiltinFn::kUnoverriddenContents),
+                            kWrites(BuiltinFn::kReplacePart),
+                            kWrites(BuiltinFn::kReplaceBits),
                         }));
   // A net is never written: it is installed with what its net type states,
   // driven, given the whole of an object by a drive the run carries, and joined
@@ -849,6 +852,9 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
                             kWrites(BuiltinFn::kSet),
                             kWrites(BuiltinFn::kOpenForWrite),
                             kWrites(BuiltinFn::kUnwatchedContents),
+                            kWrites(BuiltinFn::kUnoverriddenContents),
+                            kWrites(BuiltinFn::kReplacePart),
+                            kWrites(BuiltinFn::kReplaceBits),
                             kWrites(BuiltinFn::kDrivesContinuously),
                             kReads(BuiltinFn::kReferElement),
                             kReads(BuiltinFn::kDynamicArrayReferElement),

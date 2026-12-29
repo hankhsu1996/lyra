@@ -101,14 +101,4 @@ namespace lyra::lowering::hir_to_mir {
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId text)
     -> mir::ExprId;
 
-// Reads a simulation value out as the widest machine integer -- the scalar a
-// runtime signature takes where it wants a count, an index, or a bit pattern
-// rather than an SV-typed value. The result type is that machine integer and
-// nothing about the operand changes it, which is why it is stated here once
-// instead of at each site that needs a value as a number. A constant reads out
-// as a constant, so the answer is then a literal of that machine integer.
-[[nodiscard]] auto BuildToInt64Call(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    mir::ExprId operand_id) -> mir::ExprId;
-
 }  // namespace lyra::lowering::hir_to_mir

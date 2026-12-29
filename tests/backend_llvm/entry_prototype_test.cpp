@@ -545,6 +545,11 @@ auto DeclaredRealizations() -> Realizations {
                 }
               }
             },
+            [&](const NamedByWrapperKind& named) {
+              for (const support::LibraryDecl wrapper : named.wrappers) {
+                builtin(RuntimeSymbol(wrapper, fn), fn, ToldNothing{});
+              }
+            },
             [&](const NamedByWrapperAndSource& named) {
               for (const FromWrapper& one : named.realized) {
                 for (const support::ValueDomain domain : domains) {
@@ -770,6 +775,9 @@ TEST(EntryPrototypeTest, EveryRealizationThroughATypeIsOfAnOperationItDefines) {
               for (const ThroughWrapper& one : named.realized) {
                 check(one.wrapper);
               }
+            },
+            [&](const NamedByWrapperKind& named) {
+              std::ranges::for_each(named.wrappers, check);
             },
             [&](const NamedByWrapperAndSource& named) {
               for (const FromWrapper& one : named.realized) {

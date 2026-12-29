@@ -10,7 +10,6 @@
 #include "lyra/hir/array_iterator_method.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
-#include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/container_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
@@ -23,12 +22,14 @@
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/callable_id.hpp"
+#include "lyra/mir/condition.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_interface.hpp"
+#include "lyra/mir/value_operations.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/mutability.hpp"
 
@@ -595,7 +596,7 @@ class ArrayMethodBodies : public OperationBodies {
                               CountNow(in, earlier), key_type,
                               support::Mutability::kReadOnly));
                       in.AppendIfThen(
-                          BuildBitIdentity(
+                          mir::BuildBitIdentity(
                               Unit(), in, in.ReadLocal(held, key_type),
                               earlier_key),
                           std::move(same));

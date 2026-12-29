@@ -31,9 +31,11 @@
 #include "lyra/mir/closure.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/condition.hpp"
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/evaluation_order.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/linkage.hpp"
 #include "lyra/mir/local.hpp"
@@ -44,6 +46,7 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"
+#include "lyra/mir/value_operations.hpp"
 #include "lyra/mir/verify.hpp"
 #include "lyra/mir/visit.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
@@ -765,7 +768,9 @@ class RegionFunction {
     return std::nullopt;
   }
 
-  // The declaration of a local of the region as one of the function's.
+  // The declaration of a local of the region as one of the function's, the
+  // latest being what names it, where the function builds the region along more
+  // than one way through it.
   auto Declaration(BlockRebuild& rebuild, const mir::LocalDeclStmt& stmt)
       -> mir::StmtData {
     mir::LocalDeclStmt declared{.target = {}, .init = std::nullopt};
@@ -773,7 +778,7 @@ class RegionFunction {
       declared.init = rebuild.Evaluation(*stmt.init);
     }
     declared.target = AddLocal(from_->locals.Get(stmt.target).type);
-    declared_.emplace(stmt.target, declared.target);
+    declared_.insert_or_assign(stmt.target, declared.target);
     return declared;
   }
 
@@ -810,7 +815,6 @@ class RegionFunction {
     return std::move(code_);
   }
 
- private:
   // The parameter standing for the node `id` of `block`, where that names an
   // operand of the write.
   [[nodiscard]] auto ParameterFor(const mir::Block& block, mir::ExprId id) const
@@ -821,6 +825,7 @@ class RegionFunction {
                : nullptr;
   }
 
+ private:
   const mir::CompilationUnit* unit_;
   const mir::CallableCode* from_;
   const WriteRegion* region_;
@@ -829,14 +834,10 @@ class RegionFunction {
   std::map<mir::LocalId, mir::LocalId> declared_;
 };
 
-// The function that makes the write as the program states it, opening it on
-// what it is written through, which then hears of it.
-auto TellingFunction(
-    const mir::CompilationUnit& unit, const mir::CallableCode& from,
-    const WriteRegion& region, std::span<const PassedAs> passed)
-    -> mir::CallableCode {
-  RegionFunction function(unit, from, region, passed);
-  const RebuildRules rules{
+// The rules that build the region as it stands in `function`: each operand is
+// the parameter standing for it, and each local one of the function's.
+auto RulesOf(RegionFunction& function) -> RebuildRules {
+  return RebuildRules{
       .expr = [&](BlockRebuild& rebuild,
                   mir::ExprId id) -> std::optional<mir::Expr> {
         std::optional<mir::Expr> named = function.Named(rebuild, id);
@@ -851,20 +852,127 @@ auto TellingFunction(
                    ? std::optional{function.Declaration(rebuild, *declared)}
                    : std::nullopt;
       }};
+}
+
+// The function that makes the write as the program states it, opening it on
+// what it is written through, which then hears of it.
+auto TellingFunction(
+    const mir::CompilationUnit& unit, const mir::CallableCode& from,
+    const WriteRegion& region, std::span<const PassedAs> passed)
+    -> mir::CallableCode {
+  RegionFunction function(unit, from, region, passed);
+  const RebuildRules rules = RulesOf(function);
   BlockRebuild rebuild(unit.types, *region.block, rules, source::SpanId{});
   std::vector<mir::StmtId> stmts;
   function.AppendRegion(rebuild, stmts);
   return function.Finish(std::move(rebuild), std::move(stmts));
 }
 
-// Where a part a write designated lies in a variable nothing watches: the
-// storage a pointer held by a local reaches, then fields of it.
+// Where a part a write designated lies in the variable's own storage: what a
+// pointer held by a local reaches, then fields of it.
 struct HeldPlace {
   mir::LocalId pointer{};
   mir::TypeId pointer_type{};
   mir::TypeId referent{};
   std::vector<std::pair<mir::FieldRef, mir::TypeId>> fields;
 };
+
+// The whole of a variable whose value, of `value`, lies where the local `held`
+// says.
+auto WholeHeldAt(
+    const mir::CompilationUnit& unit, mir::LocalId held, mir::TypeId value)
+    -> HeldPlace {
+  return HeldPlace{
+      .pointer = held,
+      .pointer_type = mir::BorrowedPointerTo(
+          unit.types, value, support::Mutability::kMutable),
+      .referent = value,
+      .fields = {}};
+}
+
+// The place `held` is.
+auto PlaceAt(
+    const mir::CompilationUnit& unit, mir::Builder block, const HeldPlace& held)
+    -> mir::Expr {
+  mir::Expr place = mir::MakeDerefExpr(
+      block.DerefOperand(
+          unit.types, block.LocalPlace(held.pointer, held.pointer_type)),
+      held.referent);
+  for (const auto& [field, type] : held.fields) {
+    place = mir::MakeFieldAccessExpr(block.Add(std::move(place)), field, type);
+  }
+  return place;
+}
+
+// One step a designation takes within what it is taken on: the element an
+// entry reaches, or a field.
+struct ElementStep {
+  support::BuiltinFn entry;
+  mir::ExprId coordinate;
+};
+using DesignationStep = std::variant<ElementStep, mir::FieldRef>;
+
+// The step the call `call` designates its part by.
+auto StepOf(const mir::CallExpr& call) -> DesignationStep {
+  if (const std::optional<mir::CallPart>& part =
+          std::get<mir::Direct>(call.callee).part) {
+    return std::visit(
+        Overloaded{
+            [](const base::ComponentIndex& position) -> DesignationStep {
+              return mir::FieldRef{
+                  mir::ComponentFieldTarget{.position = position}};
+            },
+            [](const mir::TagCheckedMemberTarget& member) -> DesignationStep {
+              return mir::FieldRef{member};
+            },
+            [](const mir::ClassFieldTarget&) -> DesignationStep {
+              throw InternalError(
+                  "mir_transform: a write into a variable designates a "
+                  "property of an object -- please report this as a bug");
+            }},
+        *part);
+  }
+  const std::optional<support::BuiltinFn> designates =
+      mir::DirectBuiltinFn(call);
+  if (designates == support::BuiltinFn::kDesignateElement ||
+      designates == support::BuiltinFn::kDynamicArrayDesignateElement ||
+      designates == support::BuiltinFn::kQueueDesignateElement) {
+    return ElementStep{
+        .entry = support::BuiltinFn::kElementMut,
+        .coordinate = call.arguments.at(0)};
+  }
+  if (designates == support::BuiltinFn::kAssocDesignateElement) {
+    return ElementStep{
+        .entry = support::BuiltinFn::kAssocElementMut,
+        .coordinate = call.arguments.at(0)};
+  }
+  throw InternalError(
+      "mir_transform: a write designates a part by an entry reaching no "
+      "element -- please report this as a bug");
+}
+
+// What a designation designates by a step taken on another: the other, and the
+// step. Nothing for one that is the whole or that a local holds.
+struct DesignatedBy {
+  mir::ExprId taken_on{};
+  DesignationStep step;
+};
+auto DesignatedByAt(const mir::Expr& expr) -> std::optional<DesignatedBy> {
+  const auto* call = std::get_if<mir::CallExpr>(&expr.data);
+  if (call == nullptr ||
+      mir::DirectBuiltinFn(*call) == support::BuiltinFn::kDesignateWhole) {
+    return std::nullopt;
+  }
+  return DesignatedBy{
+      .taken_on = mir::ReceiverOf(*call), .step = StepOf(*call)};
+}
+
+// Whether the node `id` of `block` designates a part within a write.
+auto IsDesignation(
+    const mir::CompilationUnit& unit, const mir::Block& block, mir::ExprId id)
+    -> bool {
+  return unit.types.Get(block.exprs.Get(id).type).DereferencesToLanding();
+}
 
 // The write made on the storage of a variable nothing watches, as a write of a
 // variable that nothing could watch is: each place it designated is the part
@@ -877,12 +985,7 @@ class InPlaceWrite {
       mir::LocalId held, mir::TypeId value)
       : unit_(&unit),
         function_(&function),
-        whole_{
-            .pointer = held,
-            .pointer_type = mir::BorrowedPointerTo(
-                unit.types, value, support::Mutability::kMutable),
-            .referent = value,
-            .fields = {}} {
+        whole_(WholeHeldAt(unit, held, value)) {
   }
 
   auto Node(BlockRebuild& rebuild, mir::ExprId id) -> std::optional<mir::Expr> {
@@ -897,11 +1000,11 @@ class InPlaceWrite {
       return named;
     }
     if (const auto* landed = std::get_if<mir::DerefExpr>(&expr.data);
-        landed != nullptr && IsDesignation(from, landed->pointer)) {
+        landed != nullptr && IsDesignation(*unit_, from, landed->pointer)) {
       return Designated(rebuild, landed->pointer);
     }
     if (const auto* bits = std::get_if<mir::SliceExpr>(&expr.data);
-        bits != nullptr && IsDesignation(from, bits->receiver)) {
+        bits != nullptr && IsDesignation(*unit_, from, bits->receiver)) {
       const mir::ExprId start = rebuild.Expr(bits->start);
       return mir::MakeSliceExpr(
           rebuild.Add(Designated(rebuild, bits->receiver)), start, expr.type,
@@ -910,7 +1013,7 @@ class InPlaceWrite {
     if (const auto* call = std::get_if<mir::CallExpr>(&expr.data)) {
       const auto* direct = std::get_if<mir::Direct>(&call->callee);
       if (mir::DirectBuiltinFn(*call) == support::BuiltinFn::kSet &&
-          IsDesignation(from, mir::ReceiverOf(*call))) {
+          IsDesignation(*unit_, from, mir::ReceiverOf(*call))) {
         const mir::ExprId value = rebuild.Expr(call->arguments.at(0));
         return mir::MakeAssignExpr(
             unit_->builtins,
@@ -936,7 +1039,7 @@ class InPlaceWrite {
     if (OpensAWrite(*unit_, from.exprs.Get(*declared->init))) {
       return mir::EmptyStmt{};
     }
-    if (IsDesignation(from, *declared->init)) {
+    if (IsDesignation(*unit_, from, *declared->init)) {
       designated_.emplace(declared->target, Held(rebuild, *declared->init));
       return mir::EmptyStmt{};
     }
@@ -944,73 +1047,6 @@ class InPlaceWrite {
   }
 
  private:
-  [[nodiscard]] auto IsDesignation(const mir::Block& from, mir::ExprId id) const
-      -> bool {
-    return unit_->types.Get(from.exprs.Get(id).type).DereferencesToLanding();
-  }
-
-  // One step a designation takes within what it is taken on: the element an
-  // entry reaches, or a field.
-  struct ElementStep {
-    support::BuiltinFn entry;
-    mir::ExprId coordinate;
-  };
-  using Step = std::variant<ElementStep, mir::FieldRef>;
-
-  // The step the call `call` designates its part by.
-  static auto StepOf(const mir::CallExpr& call) -> Step {
-    if (const std::optional<mir::CallPart>& part =
-            std::get<mir::Direct>(call.callee).part) {
-      return std::visit(
-          Overloaded{
-              [](const base::ComponentIndex& position) -> Step {
-                return mir::FieldRef{
-                    mir::ComponentFieldTarget{.position = position}};
-              },
-              [](const mir::TagCheckedMemberTarget& member) -> Step {
-                return mir::FieldRef{member};
-              },
-              [](const mir::ClassFieldTarget&) -> Step {
-                throw InternalError(
-                    "mir_transform: a write into a variable designates a "
-                    "property of an object -- please report this as a bug");
-              }},
-          *part);
-    }
-    const std::optional<support::BuiltinFn> designates =
-        mir::DirectBuiltinFn(call);
-    if (designates == support::BuiltinFn::kDesignateElement ||
-        designates == support::BuiltinFn::kDynamicArrayDesignateElement ||
-        designates == support::BuiltinFn::kQueueDesignateElement) {
-      return ElementStep{
-          .entry = support::BuiltinFn::kElementMut,
-          .coordinate = call.arguments.at(0)};
-    }
-    if (designates == support::BuiltinFn::kAssocDesignateElement) {
-      return ElementStep{
-          .entry = support::BuiltinFn::kAssocElementMut,
-          .coordinate = call.arguments.at(0)};
-    }
-    throw InternalError(
-        "mir_transform: a write designates a part by an entry reaching no "
-        "element -- please report this as a bug");
-  }
-
-  // The place `held` is.
-  auto PlaceAt(BlockRebuild& rebuild, const HeldPlace& held) const
-      -> mir::Expr {
-    mir::Builder block = rebuild.Builder();
-    mir::Expr place = mir::MakeDerefExpr(
-        block.DerefOperand(
-            unit_->types, block.LocalPlace(held.pointer, held.pointer_type)),
-        held.referent);
-    for (const auto& [field, type] : held.fields) {
-      place =
-          mir::MakeFieldAccessExpr(block.Add(std::move(place)), field, type);
-    }
-    return place;
-  }
-
   // Where the element `step` of the place `whole` lies.
   auto ElementAt(
       BlockRebuild& rebuild, const ElementStep& step, mir::Expr whole,
@@ -1030,7 +1066,7 @@ class InPlaceWrite {
     const mir::Expr& expr = rebuild.From().exprs.Get(id);
     const std::optional<DesignatedBy> by = DesignatedByAt(expr);
     if (!by.has_value()) {
-      return PlaceAt(rebuild, WholeOrHeldBy(expr));
+      return PlaceAt(*unit_, rebuild.Builder(), WholeOrHeldBy(expr));
     }
     const mir::TypeId part = unit_->types.Get(expr.type).ValueType();
     mir::Expr whole = Designated(rebuild, by->taken_on);
@@ -1061,8 +1097,9 @@ class InPlaceWrite {
     return std::visit(
         Overloaded{
             [&](const ElementStep& step) {
-              const mir::ExprId element = rebuild.Add(
-                  ElementAt(rebuild, step, PlaceAt(rebuild, whole), part));
+              const mir::ExprId element = rebuild.Add(ElementAt(
+                  rebuild, step, PlaceAt(*unit_, rebuild.Builder(), whole),
+                  part));
               const mir::TypeId pointer = rebuild.To().exprs.Get(element).type;
               const mir::LocalId held = function_->AddLocal(pointer);
               rebuild.Precede(rebuild.Add(
@@ -1079,23 +1116,6 @@ class InPlaceWrite {
               return std::move(whole);
             }},
         by->step);
-  }
-
-  // What a designation designates by a step taken on another: the other, and
-  // the step. Nothing for one that is the whole or that a local holds.
-  struct DesignatedBy {
-    mir::ExprId taken_on{};
-    Step step;
-  };
-  static auto DesignatedByAt(const mir::Expr& expr)
-      -> std::optional<DesignatedBy> {
-    const auto* call = std::get_if<mir::CallExpr>(&expr.data);
-    if (call == nullptr ||
-        mir::DirectBuiltinFn(*call) == support::BuiltinFn::kDesignateWhole) {
-      return std::nullopt;
-    }
-    return DesignatedBy{
-        .taken_on = mir::ReceiverOf(*call), .step = StepOf(*call)};
   }
 
   // The place of the whole, or the one a local of the region holds.
@@ -1144,22 +1164,638 @@ class InPlaceWrite {
   std::map<mir::LocalId, HeldPlace> designated_;
 };
 
-// The function that makes the write where the variable's value lies while
-// nothing watches it, and hands it whole to `telling` otherwise.
+// A write that does one thing, giving a value to one part of a variable: the
+// steps from the whole to the part, each with the type it reaches, then the
+// bits of that part it gives, a run within a run, each with where it starts and
+// its type, where it gives bits.
+struct PartGiven {
+  struct StepTaken {
+    DesignationStep step;
+    mir::TypeId reached{};
+  };
+  struct BitsTaken {
+    mir::ExprId start{};
+    mir::TypeId type{};
+  };
+  std::vector<StepTaken> steps;
+  std::vector<BitsTaken> bits;
+  mir::ExprId value{};
+};
+
+// Reads the one part `region` gives a value, where giving it is the whole of
+// what the write does. A write that reads the part to work out the value, one
+// that makes what it lands in, and one whose part is a member a tag chooses are
+// more than that.
+class PartGivenReader {
+ public:
+  PartGivenReader(const mir::CompilationUnit& unit, const WriteRegion& region)
+      : unit_(&unit), region_(&region), block_(region.block) {
+  }
+
+  auto Read() -> std::optional<PartGiven> {
+    const std::optional<mir::ExprId> write = OneWrite();
+    if (!write.has_value()) {
+      return std::nullopt;
+    }
+    PartGiven given;
+    std::optional<mir::ExprId> target;
+    const mir::Expr& expr = block_->exprs.Get(*write);
+    if (const auto* assign = std::get_if<mir::AssignExpr>(&expr.data)) {
+      target = BitsWithin(given, assign->target);
+      given.value = assign->value;
+    } else if (
+        const mir::CallExpr* set =
+            mir::BuiltinCallOf(expr, support::BuiltinFn::kSet)) {
+      target = mir::ReceiverOf(*set);
+      given.value = set->arguments.at(0);
+    }
+    if (!target.has_value() || !IsDesignation(*unit_, *block_, *target) ||
+        !StepsTo(given, *target)) {
+      return std::nullopt;
+    }
+    given.value = SourceOf(given.value);
+    if (NamesWhatTheWriteHolds(given)) {
+      return std::nullopt;
+    }
+    return given;
+  }
+
+ private:
+  // The one expression of the region that writes, where every other step holds
+  // something for it.
+  auto OneWrite() -> std::optional<mir::ExprId> {
+    std::optional<mir::ExprId> write = region_->value;
+    for (const mir::StmtId step : region_->steps) {
+      const mir::StmtData& data = block_->stmts.Get(step).data;
+      if (const auto* declared = std::get_if<mir::LocalDeclStmt>(&data)) {
+        if (!declared->init.has_value()) {
+          return std::nullopt;
+        }
+        held_.emplace(declared->target, *declared->init);
+      } else if (const auto* run = std::get_if<mir::ExprStmt>(&data)) {
+        if (write.has_value()) {
+          return std::nullopt;
+        }
+        write = run->expr;
+      } else if (!std::holds_alternative<mir::EmptyStmt>(data)) {
+        return std::nullopt;
+      }
+    }
+    return write;
+  }
+
+  // Takes the runs of bits `target` selects, and answers what designates the
+  // part they lie in.
+  auto BitsWithin(PartGiven& given, mir::ExprId target) const
+      -> std::optional<mir::ExprId> {
+    while (const auto* slice =
+               std::get_if<mir::SliceExpr>(&block_->exprs.Get(target).data)) {
+      if (slice->required_tag.has_value()) {
+        return std::nullopt;
+      }
+      given.bits.push_back(
+          PartGiven::BitsTaken{
+              .start = slice->start, .type = block_->exprs.Get(target).type});
+      target = slice->receiver;
+    }
+    std::ranges::reverse(given.bits);
+    const auto* landed =
+        std::get_if<mir::DerefExpr>(&block_->exprs.Get(target).data);
+    return landed != nullptr ? landed->pointer : target;
+  }
+
+  // Takes the steps to the part `designation` designates, and answers whether
+  // each leads to a part that is there whatever the variable holds, once its
+  // position names one.
+  auto StepsTo(PartGiven& given, mir::ExprId designation) const -> bool {
+    for (;;) {
+      const mir::Expr& at = block_->exprs.Get(designation);
+      if (const std::optional<mir::LocalId> local =
+              mir::ReferencedLocal(at.data)) {
+        designation = held_.at(*local);
+        continue;
+      }
+      std::optional<DesignatedBy> by = DesignatedByAt(at);
+      if (!by.has_value()) {
+        std::ranges::reverse(given.steps);
+        return true;
+      }
+      const bool always_there = std::visit(
+          Overloaded{
+              [](const ElementStep& step) {
+                return step.entry != support::BuiltinFn::kAssocElementMut;
+              },
+              [](const mir::FieldRef& field) {
+                return std::holds_alternative<mir::ComponentFieldTarget>(field);
+              }},
+          by->step);
+      if (!always_there) {
+        return false;
+      }
+      given.steps.push_back(
+          PartGiven::StepTaken{
+              .step = std::move(by->step),
+              .reached = unit_->types.Get(at.type).ValueType()});
+      designation = by->taken_on;
+    }
+  }
+
+  // The node the value `id` reads comes from: what a local the write holds it
+  // in is declared with, however often it is passed on.
+  [[nodiscard]] auto SourceOf(mir::ExprId id) const -> mir::ExprId {
+    for (;;) {
+      const mir::ExprData& data = block_->exprs.Get(id).data;
+      if (region_->operand_at.contains(NodeIn{block_, id})) {
+        return id;
+      }
+      const auto* copy = std::get_if<mir::CopyExpr>(&data);
+      const auto* move = std::get_if<mir::MoveExpr>(&data);
+      if (copy == nullptr && move == nullptr) {
+        return id;
+      }
+      const mir::ExprId from = copy != nullptr ? copy->place : move->operand;
+      if (region_->operand_at.contains(NodeIn{block_, from})) {
+        return from;
+      }
+      const std::optional<mir::LocalId> local =
+          mir::ReferencedLocal(block_->exprs.Get(from).data);
+      const auto held = local.has_value() ? held_.find(*local) : held_.end();
+      if (held == held_.end()) {
+        return id;
+      }
+      id = held->second;
+    }
+  }
+
+  // Whether something `given` is evaluated from is held by a local the write
+  // declares, which only making the write as it stands declares.
+  [[nodiscard]] auto NamesWhatTheWriteHolds(const PartGiven& given) const
+      -> bool {
+    const auto names = [&](mir::ExprId id) {
+      return std::ranges::any_of(held_, [&](const auto& held) {
+        return NamesLocal(*block_, id, held.first);
+      });
+    };
+    return names(given.value) ||
+           std::ranges::any_of(
+               given.steps,
+               [&](const PartGiven::StepTaken& taken) {
+                 const auto* element = std::get_if<ElementStep>(&taken.step);
+                 return element != nullptr && names(element->coordinate);
+               }) ||
+           std::ranges::any_of(
+               given.bits, [&](const PartGiven::BitsTaken& taken) {
+                 return names(taken.start);
+               });
+  }
+
+  const mir::CompilationUnit* unit_;
+  const WriteRegion* region_;
+  const mir::Block* block_;
+  // What each local the write declares holds.
+  std::map<mir::LocalId, mir::ExprId> held_;
+};
+
+// The write made by comparing first, where the value of the variable lies at a
+// known place: a part that is there and holds the value already is left alone,
+// and one that does not is replaced, which tells whatever watches it. Where a
+// position names no part, nothing is done and what follows makes the write.
+class ComparedWrite {
+ public:
+  ComparedWrite(
+      const mir::CompilationUnit& unit, RegionFunction& function,
+      const WriteRegion& region, const PartGiven& given, mir::ExprId variable)
+      : unit_(&unit),
+        function_(&function),
+        region_(&region),
+        given_(&given),
+        variable_(variable),
+        rules_(RulesOf(function)) {
+  }
+
+  // The write as a block, `whole` being where the variable's value lies.
+  auto Build(HeldPlace whole) -> mir::Block {
+    place_ = std::move(whole);
+    Enter();
+    std::ranges::copy(
+        Current().rebuild.Stmts(region_->positions),
+        std::back_inserter(Current().stmts));
+    for (const PartGiven::StepTaken& taken : given_->steps) {
+      std::visit(
+          Overloaded{
+              [&](const ElementStep& step) {
+                TakeElement(step, taken.reached);
+              },
+              [&](const mir::FieldRef& field) {
+                steps_.emplace_back(
+                    std::get<mir::ComponentFieldTarget>(field).position);
+                place_.fields.emplace_back(field, taken.reached);
+              }},
+          taken.step);
+    }
+    mir::TypeId within = PartType();
+    for (const PartGiven::BitsTaken& taken : given_->bits) {
+      TakeBits(taken, within);
+      within = taken.type;
+    }
+    CompareAndReplace();
+    return Finished();
+  }
+
+ private:
+  // A block entered where everything asked ahead of it holds, being built, and
+  // what it asks before the next is entered.
+  struct Level {
+    BlockRebuild rebuild;
+    std::vector<mir::StmtId> stmts;
+    mir::ExprId holds{};
+  };
+
+  void Enter() {
+    levels_.push_back(
+        Level{
+            .rebuild = BlockRebuild(
+                unit_->types, *region_->block, rules_, source::SpanId{}),
+            .stmts = {}});
+  }
+  auto Current() -> Level& {
+    return levels_.back();
+  }
+  // The outermost block, each of the others standing in the one it was entered
+  // from.
+  auto Finished() -> mir::Block {
+    for (;;) {
+      Level inner = std::move(levels_.back());
+      levels_.pop_back();
+      mir::Block block =
+          std::move(inner.rebuild).Finish(std::move(inner.stmts));
+      if (levels_.empty()) {
+        return block;
+      }
+      Append(
+          mir::IfStmt{
+              .condition = Current().holds,
+              .then_scope = Current().rebuild.Add(std::move(block)),
+              .else_scope = std::nullopt});
+    }
+  }
+
+  void Append(mir::StmtData data) {
+    Current().stmts.push_back(Current().rebuild.Add(std::move(data)));
+  }
+  auto Builder() -> mir::Builder {
+    return Current().rebuild.Builder();
+  }
+
+  // The value of the node `id`, held by a local of the function.
+  auto Held(mir::ExprId id) -> mir::LocalId {
+    const mir::ExprId value = Current().rebuild.Evaluation(id);
+    const mir::LocalId held = function_->AddLocal(Builder().Get(value).type);
+    Append(mir::LocalDeclStmt{.target = held, .init = value});
+    return held;
+  }
+
+  // The position the node `id` names, held, and what follows entered where it
+  // is one of the first `count` answers.
+  auto PositionNaming(mir::ExprId id, const auto& count) -> mir::LocalId {
+    const mir::LocalId position = Held(id);
+    mir::Builder block = Builder();
+    const mir::ExprId from = mir::BuildMachineIntLiteral(*unit_, block, 0);
+    const mir::ExprId end = count(block);
+    Current().holds = mir::BuildPositionWithin(
+        *unit_, block, ReadPosition(block, id, position), from, end);
+    Enter();
+    return position;
+  }
+
+  [[nodiscard]] auto ReadPosition(
+      mir::Builder block, mir::ExprId id, mir::LocalId position) const
+      -> mir::ExprId {
+    return block.ReadLocal(position, region_->block->exprs.Get(id).type);
+  }
+  auto Number(mir::ExprId id, mir::LocalId position) -> mir::ExprId {
+    mir::Builder block = Builder();
+    return mir::BuildToInt64Call(
+        *unit_, block, ReadPosition(block, id, position));
+  }
+
+  void TakeElement(const ElementStep& step, mir::TypeId reached) {
+    const mir::TypeId array = PartType();
+    const mir::LocalId position =
+        PositionNaming(step.coordinate, [&](mir::Builder block) {
+          return mir::ElementCount(
+              *unit_, block, array, block.Add(PlaceAt(*unit_, block, place_)));
+        });
+    mir::Builder block = Builder();
+    const mir::ExprId element = block.Add(
+        mir::MakeElementAccess(
+            *unit_, block,
+            mir::ElementAccess{
+                .entry = step.entry,
+                .coordinate = ReadPosition(block, step.coordinate, position),
+                .mutability = support::Mutability::kMutable},
+            block.Add(PlaceAt(*unit_, block, place_)), reached));
+    const mir::TypeId pointer = block.Get(element).type;
+    const mir::LocalId held = function_->AddLocal(pointer);
+    Append(mir::LocalDeclStmt{.target = held, .init = element});
+    place_ = HeldPlace{
+        .pointer = held,
+        .pointer_type = pointer,
+        .referent = reached,
+        .fields = {}};
+    steps_.emplace_back(Position{.node = step.coordinate, .held = position});
+  }
+
+  void TakeBits(const PartGiven::BitsTaken& taken, mir::TypeId within) {
+    const auto width = [&](mir::TypeId type) {
+      return static_cast<std::int64_t>(
+          unit_->types.Get(type).Integral().bit_width);
+    };
+    const mir::LocalId position =
+        PositionNaming(taken.start, [&](mir::Builder block) {
+          return mir::BuildMachineIntLiteral(
+              *unit_, block, width(within) - width(taken.type) + 1);
+        });
+    starts_.push_back(Position{.node = taken.start, .held = position});
+  }
+
+  void CompareAndReplace() {
+    const std::optional<mir::LocalId> local = LocalForValue();
+    mir::Builder block = Builder();
+    mir::Block unchanged;
+    block.Into(unchanged).AppendStmt(mir::ReturnStmt{.value = std::nullopt});
+    Append(
+        mir::IfStmt{
+            .condition = mir::BuildBitIdentity(
+                *unit_, block, PartRead(block), ValueAsHeld(block, local)),
+            .then_scope = block.AddScope(std::move(unchanged)),
+            .else_scope = std::nullopt});
+
+    const mir::ExprId variable = Current().rebuild.Expr(variable_);
+    const mir::TypeId part = PartType();
+    std::vector<mir::ExprId> arguments;
+    arguments.push_back(block.Add(
+        mir::MakeAddressOfExpr(
+            block.Add(PlaceAt(*unit_, block, place_)),
+            mir::BorrowedPointerTo(
+                unit_->types, part, support::Mutability::kMutable))));
+    if (!starts_.empty()) {
+      arguments.push_back(FirstBit());
+    }
+    arguments.push_back(mir::Borrow(*unit_, block, Value(block, local)));
+    arguments.push_back(Steps());
+    Append(
+        mir::ExprStmt{
+            .expr = block.Add(
+                mir::MakeCallExpr(
+                    mir::Direct{
+                        .target = starts_.empty()
+                                      ? support::BuiltinFn::kReplacePart
+                                      : support::BuiltinFn::kReplaceBits,
+                        .receiver = variable,
+                        .type_arguments = {part}},
+                    std::move(arguments), unit_->builtins.void_type))});
+    Append(mir::ReturnStmt{.value = std::nullopt});
+  }
+
+  // The local holding the value, where it lies nowhere the function is handed
+  // the address of: something the write makes, or one a register holds, which
+  // needs an address only once it is known to be another value.
+  auto LocalForValue() -> std::optional<mir::LocalId> {
+    const Parameter* handed =
+        function_->ParameterFor(*region_->block, given_->value);
+    if (handed != nullptr && handed->passed != PassedAs::kValue) {
+      return std::nullopt;
+    }
+    return Held(given_->value);
+  }
+  [[nodiscard]] auto Value(
+      mir::Builder block, std::optional<mir::LocalId> local) const
+      -> mir::ExprId {
+    if (local.has_value()) {
+      return block.LocalPlace(
+          *local, region_->block->exprs.Get(given_->value).type);
+    }
+    return block.Add(PlaceOf(
+        *unit_, block,
+        *function_->ParameterFor(*region_->block, given_->value)));
+  }
+
+  // The type of a run of bits as the value it lies in holds them. A run of a
+  // 2-state type may lie where a bit can be x, and reading it as its own type
+  // answers 0 there (LRM 7.2.1), which is not what is held.
+  [[nodiscard]] auto AsHeld(mir::TypeId bits) const -> mir::TypeId {
+    mir::IntegralType held = unit_->types.Get(bits).Integral();
+    held.state_kind = unit_->types.Get(PartType()).Integral().state_kind;
+    return unit_->types.Intern(mir::Type{held});
+  }
+
+  // The value as the part will hold it once written.
+  [[nodiscard]] auto ValueAsHeld(
+      mir::Builder block, std::optional<mir::LocalId> local) const
+      -> mir::ExprId {
+    const mir::ExprId value = Value(block, local);
+    if (starts_.empty()) {
+      return value;
+    }
+    return block.Add(
+        mir::MakeIntegralConversion(
+            *unit_, block.Body(), block.AsValue(unit_->types, value),
+            AsHeld(given_->bits.back().type)));
+  }
+
+  // The part as it stands: a place, or the bits read out of one.
+  [[nodiscard]] auto PartRead(mir::Builder block) const -> mir::ExprId {
+    mir::ExprId part = block.Add(PlaceAt(*unit_, block, place_));
+    if (starts_.empty()) {
+      return part;
+    }
+    for (std::size_t at = 0; at < starts_.size(); ++at) {
+      part = block.Add(
+          mir::MakeSliceExpr(
+              part, ReadPosition(block, starts_[at].node, starts_[at].held),
+              AsHeld(given_->bits[at].type)));
+    }
+    return block.Read(part);
+  }
+
+  // Where the bits start in the part, a run within a run starting where the
+  // starts of both add up to.
+  auto FirstBit() -> mir::ExprId {
+    mir::ExprId first = Number(starts_[0].node, starts_[0].held);
+    for (std::size_t at = 1; at < starts_.size(); ++at) {
+      const mir::ExprId within = Number(starts_[at].node, starts_[at].held);
+      first = mir::BuildMachineIntBinary(
+          *unit_, Builder(), mir::BinaryOp::kAdd, first, within);
+    }
+    return first;
+  }
+
+  auto Steps() -> mir::ExprId {
+    std::vector<mir::ExprId> numbers;
+    for (const auto& step : steps_) {
+      numbers.push_back(
+          std::visit(
+              Overloaded{
+                  [&](const Position& position) {
+                    return Number(position.node, position.held);
+                  },
+                  [&](const base::ComponentIndex& member) {
+                    return mir::BuildMachineCount(
+                        *unit_, Builder(), member.value);
+                  }},
+              step));
+    }
+    return mir::BuildMachineIntArray(*unit_, Builder(), std::move(numbers));
+  }
+
+  // The type of the part the steps taken so far reach.
+  [[nodiscard]] auto PartType() const -> mir::TypeId {
+    return place_.fields.empty() ? place_.referent
+                                 : place_.fields.back().second;
+  }
+
+  // A position the write states, and the local holding it.
+  struct Position {
+    mir::ExprId node{};
+    mir::LocalId held{};
+  };
+
+  const mir::CompilationUnit* unit_;
+  RegionFunction* function_;
+  const WriteRegion* region_;
+  const PartGiven* given_;
+  mir::ExprId variable_;
+  RebuildRules rules_;
+  std::vector<Level> levels_;
+  HeldPlace place_;
+  std::vector<std::variant<Position, base::ComponentIndex>> steps_;
+  std::vector<Position> starts_;
+};
+
+// `then` appended after `stmts`, run where `condition` holds.
+void AppendIf(
+    mir::Builder block, mir::ExprId condition, mir::Block then,
+    std::vector<mir::StmtId>& stmts) {
+  stmts.push_back(block.Body().stmts.Add(
+      mir::Stmt{
+          .data = mir::IfStmt{
+              .condition = condition,
+              .then_scope = block.AddScope(std::move(then)),
+              .else_scope = std::nullopt}}));
+}
+
+// The variable a region is opened on, which answers where its value lies.
+struct WrittenVariable {
+  // The node of the region naming it.
+  mir::ExprId node{};
+  mir::TypeId value{};
+  // The type of where the value lies.
+  mir::TypeId pointer{};
+};
+auto VariableOf(const mir::CompilationUnit& unit, const WriteRegion& region)
+    -> WrittenVariable {
+  const mir::ExprId node = mir::ReceiverOf(
+      std::get<mir::CallExpr>(region.block->exprs.Get(region.opening).data));
+  const mir::TypeId value =
+      unit.types.Get(region.block->exprs.Get(node).type).ValueType();
+  return WrittenVariable{
+      .node = node,
+      .value = value,
+      .pointer = mir::BorrowedPointerTo(
+          unit.types, value, support::Mutability::kMutable)};
+}
+
+// The declaration of `place` as where the value of `variable` lies, or null
+// where `asked` answers that the write may not be made there.
+auto DeclareContents(
+    BlockRebuild& rebuild, const WrittenVariable& variable, mir::LocalId place,
+    support::BuiltinFn asked) -> mir::StmtId {
+  const mir::ExprId receiver = rebuild.Expr(variable.node);
+  return rebuild.Add(
+      mir::StmtData{mir::LocalDeclStmt{
+          .target = place,
+          .init = rebuild.Add(
+              mir::MakeCallExpr(
+                  mir::Direct{.target = asked, .receiver = receiver}, {},
+                  variable.pointer))}});
+}
+
+// The write left to `callee`, a function of the same region that takes its
+// operands as `passed` says, and what that answers returned, appended to
+// `stmts`.
+void AppendHandingOn(
+    const mir::CompilationUnit& unit, const RegionFunction& function,
+    const WriteRegion& region, mir::CallableId callee,
+    std::span<const PassedAs> passed, BlockRebuild& rebuild,
+    std::vector<mir::StmtId>& stmts) {
+  mir::Builder block = rebuild.Builder();
+  std::vector<mir::ExprId> handed;
+  for (std::size_t at = 0; at < passed.size(); ++at) {
+    const Parameter& parameter = function.Parameters()[at];
+    if (parameter.passed == passed[at]) {
+      handed.push_back(block.ReadLocal(parameter.local, parameter.declared));
+    } else {
+      handed.push_back(
+          mir::Borrow(
+              unit, block,
+              block.LocalPlace(parameter.local, parameter.declared)));
+    }
+  }
+  const mir::ExprId made = block.Add(
+      mir::MakeCallExpr(
+          mir::Direct{.target = mir::CallableTarget{.callable = callee}},
+          std::move(handed), region.result));
+  if (function.ReturnsNothing()) {
+    stmts.push_back(rebuild.Add(mir::ExprStmt{.expr = made}));
+    stmts.push_back(rebuild.Add(mir::ReturnStmt{.value = std::nullopt}));
+  } else {
+    stmts.push_back(rebuild.Add(mir::ReturnStmt{.value = made}));
+  }
+}
+
+// The function that makes the write by comparing first, where nothing ever took
+// the variable over, and hands it whole to `telling`, which takes its operands
+// the same way, where the comparison is not the whole of the question.
+auto ComparingFunction(
+    const mir::CompilationUnit& unit, const mir::CallableCode& from,
+    const WriteRegion& region, const PartGiven& given,
+    std::span<const PassedAs> passed, mir::CallableId telling)
+    -> mir::CallableCode {
+  RegionFunction function(unit, from, region, passed);
+  const WrittenVariable variable = VariableOf(unit, region);
+  const RebuildRules rules = RulesOf(function);
+  BlockRebuild rebuild(unit.types, *region.block, rules, source::SpanId{});
+  const mir::LocalId place = function.AddLocal(variable.pointer);
+  std::vector<mir::StmtId> stmts;
+  stmts.push_back(DeclareContents(
+      rebuild, variable, place, support::BuiltinFn::kUnoverriddenContents));
+  mir::Builder block = rebuild.Builder();
+  AppendIf(
+      block,
+      mir::BuildConditionNot(
+          unit, block,
+          mir::BuildIsNull(
+              unit, block, block.ReadLocal(place, variable.pointer))),
+      ComparedWrite(unit, function, region, given, variable.node)
+          .Build(WholeHeldAt(unit, place, variable.value)),
+      stmts);
+  AppendHandingOn(unit, function, region, telling, passed, rebuild, stmts);
+  return function.Finish(std::move(rebuild), std::move(stmts));
+}
+
+// The function that asks whether anything watches the variable, and makes the
+// write by storing where its value lies where nothing does. It hands the write
+// to `watched`, which takes its operands as `watched_passed` says, otherwise.
 auto AskingFunction(
     const mir::CompilationUnit& unit, const mir::CallableCode& from,
     const WriteRegion& region, std::span<const PassedAs> passed,
-    mir::CallableId telling, std::span<const PassedAs> told_passed)
+    mir::CallableId watched, std::span<const PassedAs> watched_passed)
     -> mir::CallableCode {
   RegionFunction function(unit, from, region, passed);
-  const mir::ExprId owner = mir::ReceiverOf(
-      std::get<mir::CallExpr>(region.block->exprs.Get(region.opening).data));
-  const mir::TypeId value =
-      unit.types.Get(region.block->exprs.Get(owner).type).ValueType();
-  const mir::TypeId pointer =
-      mir::BorrowedPointerTo(unit.types, value, support::Mutability::kMutable);
-  const mir::LocalId held = function.AddLocal(pointer);
-  InPlaceWrite in_place(unit, function, held, value);
+  const WrittenVariable variable = VariableOf(unit, region);
+  const mir::LocalId held = function.AddLocal(variable.pointer);
+  InPlaceWrite in_place(unit, function, held, variable.value);
   const RebuildRules rules{
       .expr = [&](BlockRebuild& rebuild,
                   mir::ExprId id) { return in_place.Node(rebuild, id); },
@@ -1169,56 +1805,20 @@ auto AskingFunction(
           }};
   BlockRebuild rebuild(unit.types, *region.block, rules, source::SpanId{});
 
-  std::vector<mir::StmtId> stmts;
-  const mir::ExprId variable = rebuild.Expr(owner);
-  stmts.push_back(rebuild.Add(
-      mir::StmtData{mir::LocalDeclStmt{
-          .target = held,
-          .init = rebuild.Add(
-              mir::MakeCallExpr(
-                  mir::Direct{
-                      .target = support::BuiltinFn::kUnwatchedContents,
-                      .receiver = variable},
-                  {}, pointer))}}));
+  const RebuildRules stated = RulesOf(function);
+  BlockRebuild arm(unit.types, *region.block, stated, source::SpanId{});
+  std::vector<mir::StmtId> arm_steps;
+  AppendHandingOn(
+      unit, function, region, watched, watched_passed, arm, arm_steps);
 
-  mir::Block watched;
-  mir::Builder arm(watched, source::SpanId{});
-  std::vector<mir::ExprId> handed;
-  for (std::size_t at = 0; at < told_passed.size(); ++at) {
-    const Parameter& parameter = function.Parameters()[at];
-    if (parameter.passed == told_passed[at]) {
-      handed.push_back(arm.ReadLocal(parameter.local, parameter.declared));
-    } else {
-      handed.push_back(
-          mir::Borrow(
-              unit, arm, arm.LocalPlace(parameter.local, parameter.declared)));
-    }
-  }
-  const mir::ExprId told = arm.Add(
-      mir::MakeCallExpr(
-          mir::Direct{.target = mir::CallableTarget{.callable = telling}},
-          std::move(handed), region.result));
-  if (function.ReturnsNothing()) {
-    arm.AppendStmt(mir::ExprStmt{.expr = told});
-    arm.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
-  } else {
-    arm.AppendStmt(mir::ReturnStmt{.value = told});
-  }
-  mir::Builder body = rebuild.Builder();
-  const mir::ExprId is_watched = body.Add(
-      mir::Expr{
-          .data =
-              mir::BinaryExpr{
-                  .op = mir::BinaryOp::kEquality,
-                  .lhs = body.ReadLocal(held, pointer),
-                  .rhs = body.Add(
-                      mir::Expr{.data = mir::NullLiteral{}, .type = pointer})},
-          .type = unit.builtins.machine_bool});
-  stmts.push_back(rebuild.Add(
-      mir::StmtData{mir::IfStmt{
-          .condition = is_watched,
-          .then_scope = rebuild.Add(std::move(watched)),
-          .else_scope = std::nullopt}}));
+  std::vector<mir::StmtId> stmts;
+  stmts.push_back(DeclareContents(
+      rebuild, variable, held, support::BuiltinFn::kUnwatchedContents));
+  mir::Builder block = rebuild.Builder();
+  AppendIf(
+      block,
+      mir::BuildIsNull(unit, block, block.ReadLocal(held, variable.pointer)),
+      std::move(arm).Finish(std::move(arm_steps)), stmts);
   function.AppendRegion(rebuild, stmts);
   return function.Finish(std::move(rebuild), std::move(stmts));
 }
@@ -1318,11 +1918,22 @@ class WriteFunctions {
     const auto [found, added] =
         functions_[owner].try_emplace(shape.Bytes(), mir::CallableId{});
     if (added) {
-      // Beside a function that asks first, this one is what seldom runs, and
-      // repeated where that one is called it would be most of the caller.
+      // Beside a function that asks first, what runs while something watches is
+      // most of the write, and repeated where the asking one is called it would
+      // be most of the caller. A process would also keep across every wait the
+      // storage it takes for its calls, which nothing ends where one of them is
+      // unwound out of.
       told.never_inline = asks;
       found->second = Declare(owner, std::move(told));
       if (asks) {
+        if (const std::optional<PartGiven> given =
+                PartGivenReader(*unit_, region).Read()) {
+          mir::CallableCode comparing = ComparingFunction(
+              *unit_, from, region, *given, told_passed, found->second);
+          MakeShareable(comparing, !reports.empty());
+          comparing.never_inline = true;
+          found->second = Declare(owner, std::move(comparing));
+        }
         mir::CallableCode asking = AskingFunction(
             *unit_, from, region, passed, found->second, told_passed);
         MakeShareable(asking, !reports.empty());

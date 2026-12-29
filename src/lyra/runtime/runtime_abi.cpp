@@ -4596,6 +4596,46 @@ auto lyra_rt_unwatched_contents(const void* reference) noexcept -> void* {
   return ErasedAt(reference).UnwatchedContents();
 }
 
+auto lyra_rt_unoverridden_contents(const void* reference) noexcept -> void* {
+  return ErasedAt(reference).UnoverriddenContents();
+}
+
+void lyra_rt_cell_replace_part(
+    void* cell, void* part, const void* value, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  static_cast<lyra::runtime::VariableCell*>(cell)->ReplacePart(
+      lyra::runtime::TypeAt(value_type), part, value,
+      std::span(static_cast<const std::int64_t*>(steps), steps_count));
+}
+
+void lyra_rt_ref_replace_part(
+    const void* reference, void* part, const void* value, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ErasedAt(reference).ReplacePart(
+      lyra::runtime::TypeAt(value_type), part, value,
+      std::span(static_cast<const std::int64_t*>(steps), steps_count));
+}
+
+void lyra_rt_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  static_cast<lyra::runtime::VariableCell*>(cell)->ReplaceBits(
+      lyra::runtime::TypeAt(value_type), part, first, bits,
+      lyra::runtime::BitsShape(bits_width, bits_are_four_state),
+      std::span(static_cast<const std::int64_t*>(steps), steps_count));
+}
+
+void lyra_rt_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ErasedAt(reference).ReplaceBits(
+      lyra::runtime::TypeAt(value_type), part, first, bits,
+      lyra::runtime::BitsShape(bits_width, bits_are_four_state),
+      std::span(static_cast<const std::int64_t*>(steps), steps_count));
+}
+
 auto lyra_rt_string_cell_refer(void* cell, void* out) -> void* {
   return ReferToCell<String>(cell, out);
 }

@@ -1226,6 +1226,28 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"UnwatchedContents"},
           .takes_the_location = false,
           .can_unwind = false};
+    case BuiltinFn::kUnoverriddenContents:
+      return {
+          .name = "unoverridden_contents",
+          .declaration = Method{"UnoverriddenContents"},
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kReplacePart:
+      return {
+          .name = "replace_part",
+          .declaration = Method{"ReplacePart"},
+          .type_parameters = TypeParameters::kOne,
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine, kMachine, kElements},
+          .answer_told = AnswerTold::kTypeCalledAt};
+    case BuiltinFn::kReplaceBits:
+      return {
+          .name = "replace_bits",
+          .declaration = Method{"ReplaceBits"},
+          .type_parameters = TypeParameters::kOne,
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine, kMachine, kBits, kElements},
+          .answer_told = AnswerTold::kTypeCalledAt};
     case BuiltinFn::kDesignateWhole:
       return {
           .name = "designate_whole",

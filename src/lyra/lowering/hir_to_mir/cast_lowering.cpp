@@ -333,15 +333,6 @@ auto CharactersOf(
   return BuildRunOf(unit, block, *stream);
 }
 
-auto BuildToInt64Call(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    mir::ExprId operand_id) -> mir::ExprId {
-  return block.Add(
-      mir::MakeBuiltinCall(
-          unit, block.Body(), support::BuiltinFn::kToInt64, operand_id, {},
-          unit.builtins.machine_int64));
-}
-
 auto BuildValueConversion(
     const mir::CompilationUnit& unit, mir::Builder outer,
     mir::ExprId operand_id, mir::TypeId dst_type) -> mir::Expr {

@@ -47,17 +47,17 @@ packed value or the elements or members of any other, and a change that meets a 
 pass writing each element of an array is one run, and one writing part of each element is a run for
 each. A sampled read answers from the copy where the copy answers for the current slot, and from the
 storage itself otherwise, since nothing changed it since the slot began. That a place sampled is
-kept says nothing of whether anything waits for it to change (LRM 9.4.2): every write asks the two
-apart, the first before it changes anything and the second once it has, so sampling alone never
-makes a write work out what it changed for someone to be told. A part is named by the steps that
-reach it, whether a select written at the read or the path a reference was formed by, so
-`$sampled(mem[i])` and a port connected to `mem[2]` each answer their own element, found in the copy
-where it lies there. A net keeps the same way wherever what it shows changes: a driver's value
-shown, positions resolution lays, an override. A continuously driven name whose value comes to be
-kept elsewhere within a slot (`scheduling.md`) takes its Preponed answer with it: the place it goes
-to is armed and answers for the slot what the place it left did, so a sampled read reads whatever
-the name names now and asks nothing of where it was. A sampled name is kept in its own value through
-time zero, where its default is its own and that of the object driving it may be another.
+kept says nothing of whether anything waits for it to change (LRM 9.4.2): a write that changes the
+place asks the two apart, the first always before it changes anything, so sampling alone never makes
+a write work out what it changed for someone to be told. A part is named by the steps that reach it,
+whether a select written at the read or the path a reference was formed by, so `$sampled(mem[i])`
+and a port connected to `mem[2]` each answer their own element, found in the copy where it lies
+there. A net keeps the same way wherever what it shows changes: a driver's value shown, positions
+resolution lays, an override. A continuously driven name whose value comes to be kept elsewhere
+within a slot (`scheduling.md`) takes its Preponed answer with it: the place it goes to is armed and
+answers for the slot what the place it left did, so a sampled read reads whatever the name names now
+and asks nothing of where it was. A sampled name is kept in its own value through time zero, where
+its default is its own and that of the object driving it may be another.
 
 Arming goes through the name the reading scope reads, in Activate, after Initialize has run the
 declaration assignments the default is defined by (`elaboration_lifecycle.md`). A sampled read of a

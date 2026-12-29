@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -93,32 +94,6 @@ template <class T>
 concept ComparedInPlace =
     std::is_trivially_copyable_v<T> &&
     value::LiesInline(support::Layout{.size = sizeof(T), .align = alignof(T)});
-
-// What became of the bits `reached` of an integral value between `before` and
-// `now`, none where none of them moved. A bit outside them holds the same in
-// both.
-template <value::AnyConstIntegralView View>
-[[nodiscard, gnu::always_inline]] inline auto BitsBetween(
-    const View& before, const View& now, value::BitPositions reached)
-    -> std::optional<Change> {
-  const value::WordRun words = value::WordsHolding(reached);
-  if (words.end - words.first == 1) {
-    const PlaneWords was = PlaneWordsAt(before, words.first);
-    const PlaneWords is = PlaneWordsAt(now, words.first);
-    if (was == is) {
-      return std::nullopt;
-    }
-    return Change::InWord(words.first, was, is, reached);
-  }
-  if constexpr (requires { before.AsDynamic(); }) {
-    Change change = Change::Reaching(before.AsDynamic(), reached);
-    change.SetAfter(now.AsDynamic());
-    if (!change.Unmoved()) {
-      return change;
-    }
-  }
-  return std::nullopt;
-}
 
 // Writes the bits `reached`, at least one, of the integral value `live` names
 // by `write`, which touches no other, and has `tell` told what became of them
@@ -274,6 +249,7 @@ class VariableCell : public Observable {
   // The same where a process using the variable is still to be told.
   [[nodiscard]] auto BeginPartialWriteTellingUsers() -> bool;
 
+  using Observable::EverTakenOver;
   // Written here rather than in the library's own source because writes ask
   // it, and for a variable nothing ever took over it is a test of one bit.
   [[nodiscard]] auto OverridesWrites() const -> bool {
@@ -289,6 +265,38 @@ class VariableCell : public Observable {
   // Where a wait on the variable enrols: here, where every write to it is
   // told (LRM 9.4.2).
   [[nodiscard]] auto ReportsTo() const -> WatchedPlace;
+
+  // Replaces the part `steps` lead to, a value of `type` lying at `part`, by
+  // the one at `value`, which it does not equal, where no takeover was ever
+  // begun over the variable. The processes using the variable are told and what
+  // the part held is kept, each where asked for, before it changes, and every
+  // wait the part reaches is told what changed once it has (LRM 4.3, 16.5.1).
+  // Each step is a member's index or an element's ordinal, and names a part
+  // there is.
+  void ReplacePart(
+      const value::ValueType& type, void* part, const void* value,
+      std::span<const std::int64_t> steps);
+  template <value::LyraValue Part>
+  void ReplacePart(
+      Part* part, const Part& value, std::span<const std::int64_t> steps) {
+    ReplacePart(value::TypeOfPart<Part>(), part, &value, steps);
+  }
+
+  // The same of the bits from `first` of the integral value of `type` lying at
+  // `part`, as many as the value of `shape` at `bits` has and all of them in
+  // the part, which costs the words they lie in whatever the part's width.
+  void ReplaceBits(
+      const value::ValueType& type, void* part, std::int64_t first,
+      const void* bits, value::IntegralShape shape,
+      std::span<const std::int64_t> steps);
+  template <value::IntegralValue Part, value::IntegralValue Bits>
+  void ReplaceBits(
+      Part* part, std::int64_t first, const Bits& bits,
+      std::span<const std::int64_t> steps) {
+    ReplaceBits(
+        value::TypeOfPart<Part>(), part, first, &bits, value::kShapeOf<Bits>,
+        steps);
+  }
 
  protected:
   VariableCell();
@@ -775,6 +783,12 @@ class Var final : public Cell<ValueStorageCore<T>> {
   [[nodiscard]] auto UnwatchedContents() noexcept -> T* {
     return this->Quiet() ? &this->Held().Storage() : nullptr;
   }
+  // Where the value lies, for a write that compares before it changes any of
+  // it, or null once a takeover was ever begun over the variable, beneath which
+  // a write of the value shown is kept too (LRM 10.6.2).
+  [[nodiscard]] auto UnoverriddenContents() noexcept -> T* {
+    return this->EverTakenOver() ? nullptr : &this->Held().Storage();
+  }
 };
 
 // A variable whose value lies after it, held as `HeldAs` holds it -- the
@@ -1096,6 +1110,23 @@ struct ErasedReference {
       -> void* {
     return Quiet() ? storage : nullptr;
   }
+
+  // Where the storage lies, for a write that compares before it changes any of
+  // it, or null where an equal write is not nothing: a variable a takeover was
+  // ever begun over keeps it (LRM 10.6.2), and only a variable's waits are told
+  // by whether the value changed.
+  [[nodiscard]] auto UnoverriddenContents() const noexcept -> void*;
+
+  // Replaces a part of what the reference names, or bits of one, as the
+  // variable holding it replaces one of its own. Only a variable nothing ever
+  // took over is asked it.
+  void ReplacePart(
+      const value::ValueType& type, void* part, const void* value,
+      std::span<const std::int64_t> steps) const;
+  void ReplaceBits(
+      const value::ValueType& type, void* part, std::int64_t first,
+      const void* bits, value::IntegralShape shape,
+      std::span<const std::int64_t> steps) const;
 
   // Begins a write of part of what the reference names, as what holds the
   // storage begins one, and answers whether the write only stores.
@@ -1576,6 +1607,26 @@ class VariableRef {
   // or null where the write goes through what holds the storage.
   [[nodiscard]] auto UnwatchedContents() const noexcept -> T* {
     return static_cast<T*>(erased_.UnwatchedContents());
+  }
+  // Where the value lies, for a write that compares before it changes any of
+  // it, or null where an equal write is not nothing.
+  [[nodiscard]] auto UnoverriddenContents() const noexcept -> T* {
+    return static_cast<T*>(erased_.UnoverriddenContents());
+  }
+  // Replaces a part of that value, or bits of one, which it does not equal.
+  template <value::LyraValue Part>
+  void ReplacePart(
+      Part* part, const Part& value,
+      std::span<const std::int64_t> steps) const {
+    erased_.ReplacePart(value::TypeOfPart<Part>(), part, &value, steps);
+  }
+  template <value::IntegralValue Part, value::IntegralValue Bits>
+  void ReplaceBits(
+      Part* part, std::int64_t first, const Bits& bits,
+      std::span<const std::int64_t> steps) const {
+    erased_.ReplaceBits(
+        value::TypeOfPart<Part>(), part, first, &bits, value::kShapeOf<Bits>,
+        steps);
   }
   [[nodiscard]] auto Destination() const -> WriteDestination {
     return DestinationThrough<T>(erased_, OriginalOf(Storage()));

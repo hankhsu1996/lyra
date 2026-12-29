@@ -396,4 +396,31 @@ class Change {
   Shape shape_;
 };
 
+// What became of the bits `reached` of an integral value between `before` and
+// `now`, none where none of them moved. A bit outside them holds the same in
+// both. Bits in one word, which nearly every write moves, are compared where
+// this stands and kept in no buffer.
+template <value::AnyConstIntegralView View>
+[[nodiscard, gnu::always_inline]] inline auto BitsBetween(
+    const View& before, const View& now, value::BitPositions reached)
+    -> std::optional<Change> {
+  const value::WordRun words = value::WordsHolding(reached);
+  if (words.end - words.first == 1) {
+    const PlaneWords was = PlaneWordsAt(before, words.first);
+    const PlaneWords is = PlaneWordsAt(now, words.first);
+    if (was == is) {
+      return std::nullopt;
+    }
+    return Change::InWord(words.first, was, is, reached);
+  }
+  if constexpr (requires { before.AsDynamic(); }) {
+    Change change = Change::Reaching(before.AsDynamic(), reached);
+    change.SetAfter(now.AsDynamic());
+    if (!change.Unmoved()) {
+      return change;
+    }
+  }
+  return std::nullopt;
+}
+
 }  // namespace lyra::runtime

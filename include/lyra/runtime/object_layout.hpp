@@ -54,6 +54,9 @@ auto HeldContentsOf(support::DeclaredMemberStorage storage)
 // How far into a variable's storage the word lies that is zero where a write of
 // the variable has nothing to consult.
 auto CellObserversOffset() -> std::uint64_t;
+// The bit of that word set once a takeover was ever begun over the variable,
+// beneath which a write equal to the value shown is kept (LRM 10.6.2).
+auto CellTakenOverMark() -> std::uint64_t;
 
 // How far into a place designated within a write in progress (LRM 11.5.1) the
 // address of what it designates lies, which code working out what to store

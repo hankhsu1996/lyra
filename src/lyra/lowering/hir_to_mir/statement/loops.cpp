@@ -19,7 +19,6 @@
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
-#include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/real_literal.hpp"
@@ -27,11 +26,11 @@
 #include "lyra/lowering/hir_to_mir/statement/assignment.hpp"
 #include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/condition.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/integral_constant.hpp"
@@ -39,6 +38,7 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/mir/value_operations.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/range_direction.hpp"
@@ -411,7 +411,7 @@ auto BuildTripCount(
   // A number past the most a machine integer holds is a count no run reaches
   // the end of, so it is that most, as a saturating conversion reads it.
   constexpr std::int64_t kMostTrips = std::numeric_limits<std::int64_t>::max();
-  std::vector<SelectedValue> arms;
+  std::vector<mir::SelectedValue> arms;
   if (!written.IsIntegral()) {
     // LRM 6.12.1: a real count is the integer it rounds to. Neither test holds
     // for a NaN, which converts to no trips.

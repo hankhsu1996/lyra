@@ -144,10 +144,11 @@ struct StepByEntry {
 };
 using ElementStep = std::variant<StepWithinArray, StepByEntry>;
 
-// Where the value of `domain` a variable holds lies, or null where a write of
-// the variable has more to do than store: a test of one word of the variable.
-struct ContentsWhereUnwatched {
+// Where the value of `domain` a variable holds lies, or null where the word of
+// the variable saying what a write has to consult has any of `marks` set.
+struct ContentsWhereUnmarked {
   support::ValueDomain domain;
+  std::uint64_t marks;
 };
 
 // How a call of the layer above is carried out, the role of clang's `CGCallee`:
@@ -155,12 +156,13 @@ struct ContentsWhereUnwatched {
 // unique pointer is the address of the storage it takes over, as a Rust `Box`
 // is; where a dynamic array's new storage places an element; where a position
 // naming no element reaches; where a type's record lies; how large or how
-// aligned a type is; or where the contents of a variable nothing watches lie.
+// aligned a type is; or where the contents of a variable lie for a write that
+// has no more to consult.
 struct OrdinaryCall {};
 struct ForwardedOperand {};
 using CallForm = std::variant<
     OrdinaryCall, ForwardedOperand, GenerationElementAddress, NoElementAnswer,
-    TypeRecordAddress, TypeSize, TypeAlignment, ContentsWhereUnwatched>;
+    TypeRecordAddress, TypeSize, TypeAlignment, ContentsWhereUnmarked>;
 
 // Whether a call to `target` enters a body of the program, which is called as
 // this target declares one, rather than an entry something else declares or

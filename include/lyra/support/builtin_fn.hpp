@@ -588,6 +588,19 @@ enum class BuiltinFn : std::uint16_t {
   // aside. Rust's `Rc::get_mut` answers an `Option` the same way, with none
   // where the storage is not the caller's alone.
   kUnwatchedContents,
+  // The same for a write that compares before it changes any of the variable,
+  // whatever watches it: null once an override was ever begun over the
+  // variable, since a write of the value it shows is then kept beneath it (LRM
+  // 10.6.2), and null through a reference to what is no variable's storage.
+  kUnoverriddenContents,
+  // Replacing the part of a variable that steps lead to -- an element's ordinal
+  // or a member's index each -- by a value the part does not equal, and the
+  // bits from a position of such a part, telling whatever watches the variable
+  // (LRM 4.3). The caller made the comparison, so an equal write calls neither.
+  // Handed where the part lies, the position for bits, the value, and the
+  // steps.
+  kReplacePart,
+  kReplaceBits,
   // The whole of what a write in progress was opened on, designated within
   // it, which is where the steps into parts start.
   kDesignateWhole,

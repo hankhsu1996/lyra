@@ -584,6 +584,10 @@ auto CellObserversOffset() -> std::uint64_t {
          Observable::ObserversOffset();
 }
 
+auto CellTakenOverMark() -> std::uint64_t {
+  return std::uint64_t{Observable::TakenOverMark()};
+}
+
 auto DesignatedAddressOffset() -> std::uint64_t {
   return offsetof(ErasedDesignation, at);
 }

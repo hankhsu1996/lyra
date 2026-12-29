@@ -776,6 +776,11 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_bind_reference", &lyra_rt_bind_reference);
   add("lyra_rt_drives_continuously", &lyra_rt_drives_continuously);
   add("lyra_rt_unwatched_contents", &lyra_rt_unwatched_contents);
+  add("lyra_rt_unoverridden_contents", &lyra_rt_unoverridden_contents);
+  add("lyra_rt_cell_replace_part", &lyra_rt_cell_replace_part);
+  add("lyra_rt_ref_replace_part", &lyra_rt_ref_replace_part);
+  add("lyra_rt_cell_replace_bits", &lyra_rt_cell_replace_bits);
+  add("lyra_rt_ref_replace_bits", &lyra_rt_ref_replace_bits);
   add("lyra_rt_string_cell_refer", &lyra_rt_string_cell_refer);
   add("lyra_rt_real_cell_refer", &lyra_rt_real_cell_refer);
   add("lyra_rt_shortreal_cell_refer", &lyra_rt_shortreal_cell_refer);

@@ -17,7 +17,6 @@
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
-#include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
@@ -28,6 +27,7 @@
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/condition.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/expr_id.hpp"
@@ -38,6 +38,7 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"
+#include "lyra/mir/value_operations.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
@@ -46,15 +47,6 @@
 #include "lyra/support/value_step.hpp"
 
 namespace lyra::lowering::hir_to_mir {
-
-// A call of the body `target` names, which answers `answers` of `type`, handing
-// it each value as the operation's declaration takes it: borrowed where it
-// takes a reference, as the value where it takes the value.
-[[nodiscard]] auto OwnOperationCall(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type,
-    mir::DirectTarget target, support::ValueOperation answers,
-    std::optional<mir::ExprId> receiver, std::vector<mir::ExprId> operands,
-    mir::TypeId result) -> mir::ExprId;
 
 // What every body answering an operation of one type is built from: the type,
 // its members' types, and how a body names another operation of the same

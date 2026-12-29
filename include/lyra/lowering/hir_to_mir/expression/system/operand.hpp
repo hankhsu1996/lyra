@@ -13,6 +13,7 @@
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/value_operations.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 

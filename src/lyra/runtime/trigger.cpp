@@ -330,15 +330,11 @@ auto Change::Between(
     const value::ValueType& type, const void* before, const void* after)
     -> std::optional<Change> {
   if (const value::IntegralValueType* integral = type.AsIntegral()) {
-    const value::LoadedWords kept = integral->Load(before);
-    Change change = Reaching(
-        kept.View(),
+    const value::LoadedWords was = integral->Load(before);
+    const value::LoadedWords is = integral->Load(after);
+    return BitsBetween(
+        was.View(), is.View(),
         value::BitPositions{.lsb = 0, .width = integral->Shape().width});
-    change.SetAfter(integral->Load(after).View());
-    if (change.Unmoved()) {
-      return std::nullopt;
-    }
-    return change;
   }
   if (type.BitIdentical(before, after)) {
     return std::nullopt;

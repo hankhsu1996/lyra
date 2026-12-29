@@ -151,12 +151,22 @@ template <PlaneWord Plane>
       .width = shape.width,
       .signedness = shape.signedness};
 }
+// The same, written.
+template <PlaneWord Plane>
+[[nodiscard]] inline auto ViewOfPlanes(void* bytes, IntegralShape shape)
+    -> IntegralViewOf<Plane, 1, std::dynamic_extent> {
+  const std::span<Plane> planes(
+      static_cast<Plane*>(bytes), shape.IsFourState() ? 2U : 1U);
+  return {
+      .value = planes.template first<1>(),
+      .unknown = planes.subspan(1),
+      .width = shape.width};
+}
 
 }  // namespace detail
 
 // Hands `visit` the value of `shape` laid out at `bytes`, read where it lies.
-// Which integer a word of it is, only the shape says while the program runs,
-// so this is the one place that turns a shape into a view of each kind.
+// Which integer a word of it is, only the shape says while the program runs.
 template <typename Visit>
 auto VisitLaidOut(const void* bytes, IntegralShape shape, Visit visit)
     -> decltype(auto) {
@@ -171,6 +181,23 @@ auto VisitLaidOut(const void* bytes, IntegralShape shape, Visit visit)
     return visit(detail::ViewOfPlanes<std::uint32_t>(bytes, shape));
   }
   return visit(ViewOfWords(static_cast<const std::uint64_t*>(bytes), shape));
+}
+
+// Hands `visit` the same value, written where it lies.
+template <typename Visit>
+auto VisitMutableLaidOut(void* bytes, IntegralShape shape, Visit visit)
+    -> decltype(auto) {
+  const std::size_t plane = PlaneBytesFor(shape.width);
+  if (plane == sizeof(std::uint8_t)) {
+    return visit(detail::ViewOfPlanes<std::uint8_t>(bytes, shape));
+  }
+  if (plane == sizeof(std::uint16_t)) {
+    return visit(detail::ViewOfPlanes<std::uint16_t>(bytes, shape));
+  }
+  if (plane == sizeof(std::uint32_t)) {
+    return visit(detail::ViewOfPlanes<std::uint32_t>(bytes, shape));
+  }
+  return visit(ViewOfWords(static_cast<std::uint64_t*>(bytes), shape));
 }
 
 // The words of one value laid out at some bytes, read by code compiled once

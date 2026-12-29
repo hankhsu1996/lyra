@@ -216,6 +216,11 @@ class Observable {
     static_assert(sizeof(Observers) == sizeof(void*));
     return offsetof(Observable, observers_);
   }
+  // The bit of that word set once a takeover was ever begun over the place, for
+  // the same reader.
+  static constexpr auto TakenOverMark() -> std::uintptr_t {
+    return Observers::kTakenOverMark;
+  }
 
   // Whether a wait has been enrolled at a part inside the part at `at`, at a
   // run of its positions, or on an edge of it, which a write replacing that
@@ -278,7 +283,7 @@ class Observable {
   // modifies: a per-interval observer has enrolled on it, or something samples
   // it, either of which it goes on answering for the place's life. It says
   // nothing of whether anyone waits for the place to change. Written here
-  // because every write with something to consult asks it as it opens.
+  // because every write that changes a place with something to consult asks it.
   [[nodiscard]] auto KeepsOriginals() const noexcept -> bool {
     return observers_.InARecord() &&
            (observers_.Record().accumulator != nullptr ||
@@ -293,7 +298,7 @@ class Observable {
 
   // Asked by every modification of the part at `at` immediately before it
   // changes the part, with no code run in between. A process using the place is
-  // told first, where the write did not tell it as it opened. Where the place
+  // told first, where the write has not told it already. Where the place
   // is sampled, it goes on answering for what it held in the Preponed region of
   // the current time slot. Where a per-interval observer watches, the open
   // interval keeps the part's original, which `copy` makes, unless the original
@@ -315,8 +320,8 @@ class Observable {
   // The same of the bits `bits` of the integral value at `at`, whose words
   // `live` names: only the words they lie in are kept, so a write of a few bits
   // of a wide value keeps those few. It tells no process using the place, which
-  // the write did as it opened. Out of line, since only a write that found the
-  // place keeping originals then asks it.
+  // the write does before asking this. Out of line, since only a write that
+  // found the place keeping originals then asks it.
   [[nodiscard]] auto BeforeModifyBits(
       const PartPath& at, value::IntegralView live, value::BitPositions bits)
       -> bool;
@@ -478,6 +483,7 @@ class Observable {
   class Observers {
    public:
     using ReachedAloneList = IntrusiveHList<WaitMembership>;
+    static constexpr std::uintptr_t kTakenOverMark = 2;
 
     Observers();
     Observers(const Observers&) = delete;
@@ -534,7 +540,6 @@ class Observable {
 
    private:
     static constexpr std::uintptr_t kRecordMark = 1;
-    static constexpr std::uintptr_t kTakenOverMark = 2;
     static constexpr std::uintptr_t kShowsPreponedMark = 4;
     static constexpr std::uintptr_t kMarks =
         kRecordMark | kTakenOverMark | kShowsPreponedMark;

@@ -237,6 +237,10 @@ constexpr std::array kTakeoversBegun{
     ThroughWrapper{
         .wrapper = support::LibraryDecl::kVariableReference,
         .realized = {.domains = kLaidOutByType, .told = ToldTakePositions{}}}};
+// A write replaces a part of a variable reached through its cell, or through
+// storage lent for it.
+constexpr std::array kHoldersOfReplacedParts{
+    support::LibraryDecl::kCell, support::LibraryDecl::kVariableReference};
 // A variable's cell is installed with its declaration's value. A cell of words
 // was told its width where it was built, and one of a value laid out by its
 // type that type.
@@ -537,6 +541,7 @@ auto PerDomain(const EntryNaming& naming) -> std::span<const RealizedFor> {
           },
           [](const NamedAlone&) -> Realized { return {}; },
           [](const NamedByWrapper&) -> Realized { return {}; },
+          [](const NamedByWrapperKind&) -> Realized { return {}; },
           [](const NamedByWrapperAndSource&) -> Realized { return {}; },
           [](const NamedByConversion&) -> Realized { return {}; },
           [](const OverIntegralValues&) -> Realized { return {}; },
@@ -557,6 +562,7 @@ auto ThroughWrappers(const EntryNaming& naming)
           [](const NamedAlone&) -> Realized { return {}; },
           [](const NamedByValue&) -> Realized { return {}; },
           [](const NamedByResult&) -> Realized { return {}; },
+          [](const NamedByWrapperKind&) -> Realized { return {}; },
           [](const NamedByWrapperAndSource&) -> Realized { return {}; },
           [](const NamedByStorageDomain&) -> Realized { return {}; },
           [](const NamedByConversion&) -> Realized { return {}; },
@@ -576,6 +582,7 @@ auto FromWrappers(const EntryNaming& naming) -> std::span<const FromWrapper> {
           [](const NamedByValue&) -> Realized { return {}; },
           [](const NamedByResult&) -> Realized { return {}; },
           [](const NamedByWrapper&) -> Realized { return {}; },
+          [](const NamedByWrapperKind&) -> Realized { return {}; },
           [](const NamedByStorageDomain&) -> Realized { return {}; },
           [](const NamedByConversion&) -> Realized { return {}; },
           [](const OverIntegralValues&) -> Realized { return {}; },
@@ -594,6 +601,7 @@ auto Conversions(const EntryNaming& naming) -> std::span<const Conversion> {
           [](const NamedByValue&) -> Realized { return {}; },
           [](const NamedByResult&) -> Realized { return {}; },
           [](const NamedByWrapper&) -> Realized { return {}; },
+          [](const NamedByWrapperKind&) -> Realized { return {}; },
           [](const NamedByWrapperAndSource&) -> Realized { return {}; },
           [](const NamedByStorageDomain&) -> Realized { return {}; },
           [](const OverIntegralValues&) -> Realized { return {}; },
@@ -1089,6 +1097,11 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
       return NamedByWrapper{.realized = kStores};
     case support::BuiltinFn::kOpenForWrite:
       return NamedByWrapper{.realized = kOpenedWrites};
+    // Replacing a part tells whoever watches the variable, so what reaches the
+    // variable names the entry, and the part's type is told beside it.
+    case support::BuiltinFn::kReplacePart:
+    case support::BuiltinFn::kReplaceBits:
+      return NamedByWrapperKind{.wrappers = kHoldersOfReplacedParts};
     case support::BuiltinFn::kSetWithEnable:
       return NamedByWrapper{.realized = kThreeStateSets};
     // A driver of the whole of a net carrying an object of the net's type is
@@ -1473,9 +1486,9 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     // Binding a reference -- a port's, as a member or as another name, or one
     // an object holds -- readying what one names for a write from foreign code
     // or for a reference held past its statement, telling one it is driven
-    // continuously, and asking one whether a write through it only stores, act
-    // on the reference alone. No entry asks a variable the last of these: this
-    // target tests one word of it.
+    // continuously, and asking one where what it names lies for a write that
+    // only stores or compares first, act on the reference alone. No entry asks
+    // a variable the last of these: this target tests one word of it.
     case support::BuiltinFn::kBindOwnValue:
     case support::BuiltinFn::kUnshare:
     case support::BuiltinFn::kPin:
@@ -1483,6 +1496,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kBindReference:
     case support::BuiltinFn::kDrivesContinuously:
     case support::BuiltinFn::kUnwatchedContents:
+    case support::BuiltinFn::kUnoverriddenContents:
     // What an enumeration's member list answers about a value. One routine
     // serves every enumeration, because the list is the receiver and every
     // member is an integral value.
