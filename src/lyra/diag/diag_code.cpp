@@ -47,6 +47,7 @@ constexpr std::array kEntries{
     Error(DiagCode::kErrorAliasAcrossTypes),
     Error(DiagCode::kErrorPullOfAValueWithoutBits),
     Error(DiagCode::kErrorSampledValueOfARefStaticArgument),
+    Error(DiagCode::kErrorDumpPortsOfNoModule),
 
     HostError(DiagCode::kHostInvalidCliArgs),
     HostError(DiagCode::kHostInvalidManifest),

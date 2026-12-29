@@ -1,5 +1,6 @@
 #include "lyra/lowering/ast_to_hir/expression/calls.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <optional>
@@ -676,6 +677,23 @@ auto LowerHeldInterfaceCall(
       .span = frame.InternSpan(span)};
 }
 
+// Whether `call` is a `$dumpports` naming no module, which dumps the one it is
+// called from (LRM 21.7.3.1).
+auto DumpsPortsOfTheCallingModule(const slang::ast::CallExpression& call)
+    -> bool {
+  const auto& info =
+      std::get<slang::ast::CallExpression::SystemCallInfo>(call.subroutine);
+  return info.subroutine->knownNameId ==
+             slang::parsing::KnownSystemName::DumpPorts &&
+         std::ranges::none_of(
+             call.arguments(), [](const slang::ast::Expression* argument) {
+               const auto* named =
+                   argument->as_if<slang::ast::ArbitrarySymbolExpression>();
+               return named != nullptr &&
+                      named->symbol->kind == slang::ast::SymbolKind::Instance;
+             });
+}
+
 // A call to a system task or function (LRM 20, 21), or to a method the
 // language defines on a value of a built-in type, which the front end spells
 // as a system call on that value. `receiver_type` is the type of the first
@@ -994,6 +1012,19 @@ auto LowerSystemCall(
     if (auto named = unit_lowerer.NameCoverageLibrary(span); !named) {
       return std::unexpected(std::move(named.error()));
     }
+  }
+
+  // The unit's scope decides and not the one the text stands in, since a named
+  // sequence's body is part of the assertion naming it (LRM 16.8).
+  if (DumpsPortsOfTheCallingModule(call) &&
+      unit_lowerer.SourceScope().getContainingInstance() == nullptr) {
+    return std::unexpected(
+        diag::Make(
+            frame.InternSpan(span), diag::DiagCode::kErrorDumpPortsOfNoModule,
+            base::DiagMessage(
+                "'$dumpports' names no module and is called from code that no "
+                "module contains"))
+            .WithNote("call it in the module whose ports it dumps"));
   }
 
   // The call is of the type the front end gave it, which is the standard's

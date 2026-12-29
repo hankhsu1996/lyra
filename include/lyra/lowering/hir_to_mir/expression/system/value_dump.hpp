@@ -5,7 +5,6 @@
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/expr.hpp"
-#include "lyra/source/span_id.hpp"
 #include "lyra/support/system_subroutine.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -16,7 +15,7 @@ namespace lyra::lowering::hir_to_mir {
 // the last appended where the statement is reached.
 auto LowerValueDumpSystemSubroutineCall(
     ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
-    const support::ValueDumpSystemSubroutineInfo& info, source::SpanId span)
+    const support::ValueDumpSystemSubroutineInfo& info)
     -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir
