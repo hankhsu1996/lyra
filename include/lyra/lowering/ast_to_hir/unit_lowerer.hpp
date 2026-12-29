@@ -1341,13 +1341,12 @@ class UnitLowerer {
   [[nodiscard]] auto Defining(const slang::ast::SubroutineSymbol& method) const
       -> const slang::ast::SubroutineSymbol*;
 
-  // The method `method` of the class `owner` declares, at the position the
-  // class places it, which every unit counts alike from the class's
-  // declaration.
+  // `member`, a method or a constraint block the class `owner` declares, at the
+  // position the class places it, which every unit counts alike from the
+  // class's declaration.
   auto MakeClassMethodTarget(
-      const slang::ast::ClassType& owner,
-      const slang::ast::SubroutineSymbol& method, source::Span span)
-      -> diag::Result<hir::ClassMethodTarget>;
+      const slang::ast::ClassType& owner, const slang::ast::Symbol& member,
+      source::Span span) -> diag::Result<hir::ClassMethodTarget>;
 
   // The identity of the class the type `type` names.
   auto ResolveClassType(const slang::ast::Type& type, source::Span span)
@@ -1806,6 +1805,56 @@ class UnitLowerer {
   // holds as one. Runs before any body lowering so the unit's class registry
   // is complete before any reference resolves.
   auto InternOwnClassDeclarations() -> diag::Result<void>;
+
+  // The storage a class declares: what an object of it holds, and what the
+  // class itself keeps.
+  struct ClassStorage {
+    hir::DeclaredProperties properties;
+    hir::DeclaredStaticProperties statics;
+  };
+
+  // The parts of the declaration of `cls`, a class of this unit, each read off
+  // what the front end elaborated of it:
+  // - the storage it declares (LRM 8.4, 8.9, 6.21);
+  // - what a construction of it is entered with (LRM 8.7), none for an
+  //   interface class;
+  // - which behavior of its lineage answers each behavior of every interface
+  //   class a value of it is also a value of (LRM 8.26.2);
+  // - every member holding a position among its methods.
+  auto DeclareStorage(const slang::ast::ClassType& cls, source::Span span)
+      -> diag::Result<ClassStorage>;
+  auto DeclareConstructor(const slang::ast::ClassType& cls, source::Span span)
+      -> diag::Result<std::optional<hir::DeclaredConstructor>>;
+  auto DeclareConformance(const slang::ast::ClassType& cls, source::Span span)
+      -> diag::Result<std::vector<hir::ConformingBehavior>>;
+  auto DeclareMethods(const slang::ast::ClassType& cls, source::Span span)
+      -> diag::Result<hir::DeclaredMethods>;
+
+  // One member of `cls` among its methods: a method it defines, or a pure
+  // virtual prototype's subroutine; the method evaluating the default of
+  // `formal`, which `method` declares (LRM 13.5.3); and a constraint block (LRM
+  // 18.5).
+  auto DeclareMethod(
+      const slang::ast::ClassType& cls,
+      const slang::ast::SubroutineSymbol& method, bool is_pure,
+      source::Span span) -> diag::Result<hir::DeclaredMethod>;
+  auto DeclareDefaultEvaluator(
+      const slang::ast::ClassType& cls,
+      const slang::ast::SubroutineSymbol& method,
+      const slang::ast::FormalArgumentSymbol& formal, source::Span span)
+      -> diag::Result<hir::DeclaredMethod>;
+  auto DeclareConstraintBlock(
+      const slang::ast::ClassType& cls,
+      const slang::ast::ConstraintBlockSymbol& block, source::Span span)
+      -> diag::Result<hir::DeclaredMethod>;
+
+  // How a member overriding the behavior `introducing` introduced is
+  // dispatched. Which class introduced it is found once, along the lineage as
+  // the front end resolved it, and published, so a unit reading the member
+  // reads the answer.
+  auto OverrideOf(
+      const slang::ast::Symbol& introducing, bool is_pure, source::Span span)
+      -> diag::Result<hir::MethodDispatch>;
 
   // Interns every enumeration, unpacked structure and unpacked union a
   // declaration of this unit states outside a body, in the same scopes classes

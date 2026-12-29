@@ -88,6 +88,19 @@ CheckOptions:
   - key: bugprone-exception-escape.IgnoredExceptions
     value: "bad_variant_access,format_error"
 
+  # What makes a function too much to follow is how many decisions it holds, so
+  # its branches are counted and not its statements. A table written as one
+  # `switch`, which the compiler holds to the whole set it is over, is one
+  # decision however many rows it has.
+  - key: google-readability-function-size.StatementThreshold
+    value: none
+  - key: google-readability-function-size.BranchThreshold
+    value: 50
+  - key: readability-function-size.StatementThreshold
+    value: none
+  - key: readability-function-size.BranchThreshold
+    value: 50
+
   # Google's naming conventions.
   # See: https://gist.github.com/airglow923/1fa3bda42f2b193920d7f46ee8345e04
   - key: readability-identifier-naming.ClassCase

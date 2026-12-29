@@ -43,6 +43,7 @@
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
+#include "lyra/mir/callable.hpp"
 #include "lyra/mir/callable_id.hpp"
 #include "lyra/mir/class.hpp"
 #include "lyra/mir/class_id.hpp"
@@ -50,11 +51,14 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/field.hpp"
+#include "lyra/mir/local.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
+class ClockingEventProcesses;
+class SampledPlaces;
 class StructuralScopeLowerer;
 
 // Where the object an entry makes takes its construction table from: supplied
@@ -68,6 +72,38 @@ using ConstructionTableSource =
 struct ConstructionValue {
   hir::StructuralDataObjectId declared;
   mir::TypeId type;
+};
+
+// A value construction handed the scope, and the constructor's parameter
+// holding it.
+struct SuppliedLocal {
+  ConstructionValue value;
+  mir::LocalId local;
+};
+
+// Where the lowering of a scope writes into each of the four bodies the run
+// drives the scope's object through, in the order they run, each for the whole
+// tree before the next: its constructor, its Resolve and Initialize steps, and
+// the activation of its executions.
+struct ScopeBodyFrames {
+  WalkFrame ctor;
+  WalkFrame resolve;
+  WalkFrame init;
+  WalkFrame activate;
+
+  // The same bodies, where what is written comes of the source at `span`.
+  [[nodiscard]] auto WithSpan(source::SpanId span) const -> ScopeBodyFrames {
+    return ScopeBodyFrames{
+        .ctor = ctor.WithSpan(span),
+        .resolve = resolve.WithSpan(span),
+        .init = init.WithSpan(span),
+        .activate = activate.WithSpan(span)};
+  }
+
+  // Where storage the scope keeps is brought up.
+  [[nodiscard]] auto Storage() const -> StorageBringUp {
+    return StorageBringUp{.construct = ctor, .resolve = resolve, .value = init};
+  }
 };
 
 // A route made only of parent edges within this unit, `hops` of them. Every
@@ -413,6 +449,64 @@ class StructuralScopeLowerer {
       UnitLowerer& unit_lowerer, const hir::StructuralScope& hir_scope,
       std::optional<DesignRootInputs> design_root)
       -> std::unique_ptr<StructuralScopeLowerer>;
+
+  // Gives the cell the data object `id` declares its declared representation
+  // and its type's value, in the constructor. What elaboration settles is read
+  // that early -- a block's own declarations and connections are written in
+  // terms of the index it stands at, and the loop advances that index as it
+  // builds (LRM 27.4) -- and whatever names a variable from elsewhere is bound
+  // before any value is assigned.
+  void InstallDataObject(
+      const WalkFrame& ctor_frame, hir::StructuralDataObjectId id) const;
+  // Stores `value` into the cell the data object `id` declares, where `frame`
+  // writes.
+  void StoreInto(
+      const WalkFrame& frame, hir::StructuralDataObjectId id,
+      mir::Expr value) const;
+
+  // The steps of lowering the scope's bodies, each writing into the bodies it
+  // is handed. A step holding what is not yet supported reports it and goes on.
+  //
+  // What elaboration settled for the object, put in its members out of the
+  // table its constructor is handed.
+  void FillElaboratedSlots(const WalkFrame& ctor_frame) const;
+  // The values the object holds before any other is settled: each genvar's, and
+  // that of each variable a continuous assignment drives.
+  void InstallOwnValues(const WalkFrame& ctor_frame) const;
+  // What construction supplied, and every constant the scope settles from it.
+  void SettleConstants(
+      const WalkFrame& ctor_frame, std::span<const SuppliedLocal> supplied);
+  // Each number of a part the scope's code names that differs between its
+  // objects.
+  void DerivePositions(const WalkFrame& ctor_frame);
+  // The variables and nets the scope declares.
+  void BringUpDataObjects(const ScopeBodyFrames& frames);
+  // What every namespace of the design owns, for the design root.
+  void BringUpNamespaces(const ScopeBodyFrames& frames) const;
+  // The scope's subroutines, each named in `mir_class`.
+  void LowerSubroutines(const ScopeBodyFrames& frames, mir::Class& mir_class);
+  // Where the object keeps what a definer of each subroutine the scope leaves
+  // to a connected module hands it, and the method taking it.
+  void BringUpExterns(const WalkFrame& ctor_frame) const;
+  // The scope's procedures.
+  void LowerProcesses(
+      const ScopeBodyFrames& frames, ClockingEventProcesses& clocked);
+  // Each run-time class a body of the instance names.
+  void LoadRunTimeClasses(const WalkFrame& resolve_frame) const;
+  // The continuous assignments and the gate instances.
+  void LowerDrivers(const ScopeBodyFrames& frames);
+  // The concurrent assertions the scope declares.
+  void LowerConcurrentAssertions(
+      const ScopeBodyFrames& frames, ClockingEventProcesses& clocked);
+  // What the sampled value functions of the scope and of its bodies read, once
+  // every body is lowered.
+  void KeepSampledValues(
+      const ScopeBodyFrames& frames, ClockingEventProcesses& clocked,
+      const SampledPlaces& sampled_places);
+  // The entry of each subroutine the scope exports to foreign code, under the
+  // name it is exported by.
+  [[nodiscard]] auto ExportSubroutines(const WalkFrame& ctor_frame) const
+      -> std::vector<mir::NamedCallable>;
 
   UnitLowerer* owner_;
   const hir::StructuralScope* hir_scope_;
