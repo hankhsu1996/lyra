@@ -1,7 +1,9 @@
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>
@@ -16,6 +18,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/randomization_hook.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
@@ -56,16 +59,25 @@
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/array_impls.hpp"
 #include "lyra/mir/builder.hpp"
+#include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/condition.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
+#include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/integral_constant.hpp"
+#include "lyra/mir/local.hpp"
+#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"
 #include "lyra/mir/value_operations.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/mutability.hpp"
 #include "lyra/support/system_subroutine.hpp"
+#include "lyra/support/value_operation.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -402,14 +414,21 @@ auto LowerBuiltinMethodCall(
     const hir::BuiltinMethodRef& b, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
   if (b.method == support::BuiltinFn::kTriggered) {
+    // No event is triggered before the first tick, even where the design
+    // triggered one before it activates (LRM 16.5.1).
+    if (frame.default_sampled_value) {
+      return mir::MakeIntegralLiteral(
+          lowerer.Owner().Unit(), result_type,
+          mir::IntegralConstant{.value_words = {0}, .state_words = {}});
+    }
     // A history keeps the state of an event it can name at every tick, and
     // answers before the walk reaches here.
     if (!frame.prior_ticks.empty()) {
       return diag::Fail(
           frame.span, diag::DiagCode::kUnsupportedExpressionForm,
           "a past value of 'triggered' on an event chosen by an automatic "
-          "variable, a function call, a constant cast, another sampled value "
-          "or a virtual interface is not yet supported");
+          "variable, a constant cast or a virtual interface is not yet "
+          "supported");
     }
     // The sampled value of the state is its current value, that of the event
     // the call is written on now (LRM 16.5.1).

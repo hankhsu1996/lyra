@@ -12,16 +12,33 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/base/registry.hpp"
 #include "lyra/diag/failure_context.hpp"
+#include "lyra/hir/assertion.hpp"
+#include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/procedural_body.hpp"
+#include "lyra/hir/procedural_scope.hpp"
+#include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/process.hpp"
 #include "lyra/hir/stmt.hpp"
+#include "lyra/hir/structural_scope.hpp"
 #include "lyra/lowering/hir_to_mir/attempts_layout.hpp"
+#include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/concurrent_assertion.hpp"
+#include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/lowering/hir_to_mir/named_scope.hpp"
+#include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 #include "lyra/lowering/hir_to_mir/saved_operands.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
+#include "lyra/mir/builder.hpp"
+#include "lyra/mir/class.hpp"
+#include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/enclosing_hops.hpp"
+#include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
+#include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/field.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
@@ -385,15 +402,18 @@ auto AttemptsCellPlace(
 auto SampledHistoryTypeOf(
     const UnitLowerer& unit_lowerer, hir::TypeId value, const KeptAs& kept_as)
     -> mir::TypeId {
-  const auto value_history = [&] {
+  const auto history_of = [&](mir::TypeId kept) {
     return mir::LibraryTypeOf(
-        unit_lowerer.Unit().types, support::LibraryDecl::kSampledHistory,
-        unit_lowerer.TranslateType(value));
+        unit_lowerer.Unit().types, support::LibraryDecl::kSampledHistory, kept);
   };
   return std::visit(
       Overloaded{
-          [&](const KeptAsValue&) { return value_history(); },
-          [&](const KeptAsTriggeredState&) { return value_history(); },
+          [&](const KeptAsValue&) {
+            return history_of(unit_lowerer.TranslateType(value));
+          },
+          [&](const KeptTick&) {
+            return history_of(unit_lowerer.Unit().builtins.bit1);
+          },
           [&](const MemberOfEveryScope&) {
             return mir::LibraryTypeOf(
                 unit_lowerer.Unit().types,

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <variant>
 #include <vector>
@@ -16,20 +17,33 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-// What a history keeps of a piece at each tick: the piece's sampled value; for
-// the triggered state of an event, the state in the Postponed region of the
-// tick's time step, false before any tick (LRM 16.5.1); or, for a member
-// reached through a virtual interface (LRM 25.9), which lies in whichever
-// instance the handle names, that member of every scope of the class the access
-// lands in, whole, of which a read takes the one the handle names then.
+// When a piece's value is recorded: as each tick is handled; in the Postponed
+// region of the tick's time step, for one that asks for the triggered state of
+// an event (LRM 16.5.1); or never, for one read only as its default sampled
+// value.
+enum class RecordedWhen : std::uint8_t { kAtTheTick, kAsTheStepEnds, kNever };
+
+// What a history keeps of a piece at each tick.
+//
+// The piece's value. Where a call makes it, no value stands for the ticks that
+// have not happened: a call is made as the expression is evaluated (LRM
+// 16.5.1), so a read reaching such a tick makes it then, over the defaults of
+// what the piece reads, which are kept as pieces recorded never.
 struct KeptAsValue {
+  RecordedWhen recorded = RecordedWhen::kAtTheTick;
+  bool makes_a_call = false;
+
   auto operator==(const KeptAsValue&) const -> bool = default;
 };
-struct KeptAsTriggeredState {
-  auto operator==(const KeptAsTriggeredState&) const -> bool = default;
+// That the tick happened, which is what a read of a piece a call makes asks.
+struct KeptTick {
+  auto operator==(const KeptTick&) const -> bool = default;
 };
-using KeptAs =
-    std::variant<KeptAsValue, KeptAsTriggeredState, MemberOfEveryScope>;
+// For a member reached through a virtual interface (LRM 25.9), which lies in
+// whichever instance the handle names, that member of every scope of the class
+// the access lands in, whole, of which a read takes the one the handle names
+// then.
+using KeptAs = std::variant<KeptAsValue, KeptTick, MemberOfEveryScope>;
 
 // One piece of a sampled value function's operand whose past values a history
 // keeps, per tick of its clock (LRM 16.9.3). A read of the operand as of an
@@ -58,17 +72,15 @@ struct KeptPiece {
     -> std::optional<hir::ProceduralVarId>;
 
 // What the history of the sampled value function `call` keeps. A piece is a
-// largest part of the operand that reads a variable the standard samples, and
-// nothing read as it is now -- an automatic variable, a constant cast, a value
-// an iteration or a pattern binds -- and makes no call. Operators and selects
-// compute the same over the values of an earlier tick whenever they run, so
-// their result is what is kept. A call is made where the operand is read, over
-// its arguments' past values; keeping what it answered at the tick, which LRM
-// 16.9.3 asks for, is not yet implemented, so a function reading what no
-// argument names answers from the run as it is now. The triggered state of an
-// event is a piece of its own, the event it is asked of included, since it is
-// as of another region than what stands around it. A read of a member through
-// a virtual interface is a piece of its own whatever selects it, since which
+// largest part of the operand that changes, has a value of its own, and reads
+// nothing as it is now, as an automatic variable and a constant cast are read.
+// A call in a piece is made at the tick, since its answer may follow what no
+// argument names (LRM 16.5.1, 16.9.3); one handed something read as it is now
+// is made where the operand is read, over its arguments' past values. What an
+// iteration or a pattern binds has a value only within what binds it, which is
+// the piece then. A piece asking for the triggered state of an event is
+// recorded whole as the tick's time step ends. A read of a member through a
+// virtual interface is a piece of its own whatever selects it, since which
 // instance it reads is known only where the operand is read; what selects it is
 // evaluated there, over what that member held at the earlier tick, and the
 // handle naming the instance is read as of that tick.
