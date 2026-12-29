@@ -3465,6 +3465,35 @@ bits puts in it.
 The values `intersect` lists (19.6.1) are resolved by the same rules. The clause names only a bins
 construct, but the two are the same `covergroup_range_list`, compared with the same coverpoint.
 
+#### When a transition ending in a nonconsecutive repetition matches
+
+```systemverilog
+coverpoint p { bins b = (1 => 3[=1]); }   // on 1, 3, 2, 2: once, or at each 2 as well?
+```
+
+19.5.2 writes `3[=2]` as `...=>3...=>3...`, whose last dots are any transition without a 3, and
+increments a bin "every time the sequence of value transitions" matches, which would count each
+later value again. The same clause makes the repetition "like the goto repetition except that the
+transition following the nonconsecutive repetition may occur after any number of sample points".
+
+Lyra takes the second sentence as the rule. The two repetitions differ only in when what follows may
+come, so where nothing follows they match alike, at the occurrence that completes them, and `b`
+counts once.
+
+#### What a transition names where its steps may be absent down to one value
+
+```systemverilog
+coverpoint p { bins b[] = (1 => 3[*0:1]); }   // 1 => 3, or a lone 1 as well?
+```
+
+19.5.2 makes a transition one of two successive samples or more, and "transition bin specifications
+of length 0 shall be illegal", with `(0)` and `(0[*1])` as its examples. It does not say what holds
+where only some of the sequences a specification stands for are that short.
+
+Lyra keeps the others: a sequence of one value is no transition, so nothing counts, ignores or
+reports it, and `b` is the one bin `1 => 3`. A specification none of whose sequences is longer
+leaves its bin with none, and such a bin is "excluded from coverage" (19.5.5).
+
 ### Allowed
 
 #### An `always_comb` writing one constant key of an associative array
