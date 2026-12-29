@@ -1817,7 +1817,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "file_read_words",
           .declaration = Method{"ReadWords"},
           .takes_the_location = false,
-          .operands = {kMachine, kMachine, kElements}};
+          .operands = {kMachine, kMachine, kElements, kElements}};
     case BuiltinFn::kFileSeek:
       return {
           .name = "file_seek",
@@ -2081,42 +2081,21 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = RuntimeFunction("ReadMem"),
           .takes_the_runtime_handle = true,
           .takes_the_location = false,
-          .operands = {kMachine, kMachine, kElements}};
-    case BuiltinFn::kReadMemWithin:
-      return {
-          .name = "read_mem_within",
-          .declaration = RuntimeFunction("ReadMemWithin"),
-          .takes_the_runtime_handle = true,
-          .takes_the_location = false,
-          .operands = {kMachine, kMachine, kElements}};
+          .operands = {kMachine, kMachine, kElements, kElements}};
     case BuiltinFn::kReadEnumeratedMem:
       return {
           .name = "read_enumerated_mem",
           .declaration = RuntimeFunction("ReadMem"),
           .takes_the_runtime_handle = true,
           .takes_the_location = false,
-          .operands = {kMachine, kMachine, kMachine, kElements}};
-    case BuiltinFn::kReadEnumeratedMemWithin:
-      return {
-          .name = "read_enumerated_mem_within",
-          .declaration = RuntimeFunction("ReadMemWithin"),
-          .takes_the_runtime_handle = true,
-          .takes_the_location = false,
-          .operands = {kMachine, kMachine, kMachine, kElements}};
+          .operands = {kMachine, kMachine, kMachine, kElements, kElements}};
     case BuiltinFn::kWriteMem:
       return {
           .name = "write_mem",
           .declaration = RuntimeFunction("WriteMem"),
           .takes_the_runtime_handle = true,
           .takes_the_location = false,
-          .operands = {kMachine, kMachine, kElements}};
-    case BuiltinFn::kWriteMemWithin:
-      return {
-          .name = "write_mem_within",
-          .declaration = RuntimeFunction("WriteMemWithin"),
-          .takes_the_runtime_handle = true,
-          .takes_the_location = false,
-          .operands = {kMachine, kMachine, kElements}};
+          .operands = {kMachine, kMachine, kElements, kElements}};
     case BuiltinFn::kMemoryWordsReadGrid:
       return {
           .name = "memory_words_read_grid",
@@ -2142,6 +2121,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "memory_words_plan_dense",
           .declaration = Method{"PlanDense"},
+          .takes_the_location = false,
+          .mutates_receiver = true};
+    case BuiltinFn::kMemoryWordsPlanKeyed:
+      return {
+          .name = "memory_words_plan_keyed",
+          .declaration = Method{"PlanKeyed"},
           .takes_the_location = false,
           .mutates_receiver = true};
     case BuiltinFn::kMemoryWordsCount:

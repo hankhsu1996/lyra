@@ -579,15 +579,15 @@ auto FileTable::ReadInto(const value::IntegralView& dest, std::int64_t fd)
 
 auto FileTable::ReadWords(
     std::int64_t fd, std::span<const std::int64_t> ranges,
-    std::int64_t sv_start, std::int64_t count, std::int64_t width)
-    -> MemoryWords {
-  return {*this, fd, ranges, sv_start, count, width};
+    std::span<const std::int64_t> addresses, std::int64_t count,
+    std::int64_t width) -> MemoryWords {
+  return {*this, fd, ranges, addresses, count, width};
 }
 
 auto FileTable::ReadMemoryWords(
-    std::int64_t fd, std::uint64_t element_width, std::int64_t lowest,
-    std::int64_t highest, std::int64_t start_sv, std::int64_t count,
-    const std::function<void(std::int64_t, std::span<const char>)>& write_word)
+    std::int64_t fd, std::uint64_t element_width, std::uint64_t lowest,
+    std::uint64_t highest, std::uint64_t start, std::int64_t count,
+    const std::function<void(std::uint64_t, std::span<const char>)>& write_word)
     -> std::int32_t {
   Sentry sentry(*this, fd);
   File* file = ReadableFile(sentry);
@@ -595,31 +595,31 @@ auto FileTable::ReadMemoryWords(
 
   // LRM 21.3.4.4: out-of-range start has no defined behaviour. The operation
   // meets EINVAL and reads nothing, so the user sees the failure rather than a
-  // silent no-op. The lowest address is where a load naming no start begins,
-  // so it is in range of a memory holding no element too, which is full as the
-  // load begins.
-  if (start_sv < lowest || start_sv > std::max(lowest, highest)) {
+  // silent no-op. A memory holding no element has its lowest address in range
+  // too: a load naming no start begins there, and is full as it begins.
+  if (start < lowest || start > std::max(lowest, highest)) {
     sentry.Meet(ErrorCodeOf(EINVAL));
     return 0;
   }
-  const std::int64_t target_count = std::min(count, highest - start_sv + 1);
 
   const auto bytes_per_elem =
       static_cast<std::size_t>((element_width + 7U) / 8U);
   std::size_t total_bytes = 0;
 
-  for (std::int64_t k = 0; k < target_count; ++k) {
+  // The highest address may be the last a 64-bit number has, so it ends the
+  // load by itself rather than by a step past it.
+  std::uint64_t address = start;
+  for (std::int64_t k = 0; k < count && address <= highest; ++k) {
     std::vector<char> buf(bytes_per_elem, '\0');
     const std::size_t got_this = ReadBytes(*file, buf);
     if (got_this == 0U) break;
     // A partial element keeps the zeros the buffer started with in the bytes
     // the file did not reach, which are its least significant -- the packed
-    // form's "as much as available" behaviour. Written by source-declared
-    // index: the declared range is the receiver's static-type coordinate
-    // system, and the holder resolves it.
-    write_word(start_sv + k, buf);
+    // form's "as much as available" behaviour.
+    write_word(address, buf);
     total_bytes += got_this;
-    if (got_this < bytes_per_elem) break;
+    if (got_this < bytes_per_elem || address == highest) break;
+    ++address;
   }
   return static_cast<std::int32_t>(total_bytes);
 }

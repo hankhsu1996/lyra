@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <span>
 #include <sstream>
@@ -216,22 +217,79 @@ auto IsAddress(std::string_view token) -> bool {
   return token.front() == '@';
 }
 
-// The addresses a call names, from the first toward the last (LRM 21.4,
-// 21.5): from the start the call names, or the memory's lowest, upward toward
-// the memory's highest, or toward the finish a window names.
-struct AddressRun {
-  std::int64_t first;
-  std::int64_t last;
+// The numbers an address of a memory can be, `lowest` to `highest` in the order
+// the memory counts them. A number outside them is taken as the one its low
+// bits make, as an associative array casts an index to its index type (LRM
+// 7.8.4). An address is worked with as its rank, how far above the lowest it
+// lies, so a signed and an unsigned order are compared alike, and stepping
+// from the last 64-bit address is no overflow.
+struct AddressSpace {
+  std::int64_t lowest = std::numeric_limits<std::int64_t>::min();
+  std::int64_t highest = std::numeric_limits<std::int64_t>::max();
+
+  // The numbers are as many as a power of two, so the distance between the ends
+  // is the mask that wraps a number into them.
+  [[nodiscard]] auto Rank(std::int64_t address) const -> std::uint64_t {
+    const auto from = static_cast<std::uint64_t>(lowest);
+    return (static_cast<std::uint64_t>(address) - from) &
+           (static_cast<std::uint64_t>(highest) - from);
+  }
+  [[nodiscard]] auto At(std::uint64_t rank) const -> std::int64_t {
+    return static_cast<std::int64_t>(static_cast<std::uint64_t>(lowest) + rank);
+  }
 };
 
-auto AddressRunOf(
-    std::int64_t top_hi, std::int64_t start, std::optional<std::int64_t> finish)
-    -> AddressRun {
-  if (finish.has_value()) {
-    return {.first = start, .last = *finish};
-  }
-  return {.first = start, .last = std::max(start, top_hi)};
+// The addresses a memory has, as ranks -- the highest a step below the lowest
+// where it has none -- and the one a call naming no address starts at.
+struct MemoryAddresses {
+  AddressSpace space;
+  std::uint64_t lowest = 0;
+  std::uint64_t highest = 0;
+  std::uint64_t start = 0;
+};
+
+// The addresses of a memory that has `low` to `high`. A call or a file may name
+// any 64-bit number, one the memory does not have included.
+auto AddressesFrom(std::int64_t low, std::int64_t high) -> MemoryAddresses {
+  const AddressSpace space;
+  return {
+      .space = space,
+      .lowest = space.Rank(low),
+      .highest = space.Rank(high),
+      .start = space.Rank(low)};
 }
+
+// The addresses of an associative array, one for each number of its index type.
+// No clause says where a call naming none starts in one, and it starts at 0, as
+// in every other memory of no declared range.
+auto AddressesByKey(std::int64_t lowest, std::int64_t highest)
+    -> MemoryAddresses {
+  const AddressSpace space{.lowest = lowest, .highest = highest};
+  return {
+      .space = space,
+      .lowest = space.Rank(lowest),
+      .highest = space.Rank(highest),
+      .start = space.Rank(0)};
+}
+
+// The addresses a call reaches, as ranks: from the first toward the last, and
+// the bounds an address in the file has to lie in (LRM 21.4, 21.5).
+struct AddressRun {
+  std::uint64_t first;
+  std::uint64_t last;
+  std::uint64_t lowest;
+  std::uint64_t highest;
+
+  // The address after `rank` on the way to the last, none past the end.
+  [[nodiscard]] auto After(std::uint64_t rank) const
+      -> std::optional<std::uint64_t> {
+    if (rank == last) return std::nullopt;
+    return first <= last ? rank + 1 : rank - 1;
+  }
+  [[nodiscard]] auto Holds(std::uint64_t rank) const -> bool {
+    return rank >= lowest && rank <= highest;
+  }
+};
 
 }  // namespace
 
@@ -264,8 +322,11 @@ struct MemoryWords::State {
   WordValues values;
   std::variant<TextFile, OpenFile> source;
   std::vector<value::UnpackedRange> dims;
-  std::int64_t start;
-  std::optional<std::int64_t> finish;
+  // The addresses the call names: none, a start, or a start and a finish.
+  std::vector<std::int64_t> named;
+
+  // The addresses of the memory a dump writes, where it is addressed by key.
+  std::optional<MemoryAddresses> keyed;
 
   // One word of a task: the address it names, which leaf of that address it is
   // where an address expands to several, and its text -- the token a load
@@ -276,36 +337,47 @@ struct MemoryWords::State {
     std::string text;
   };
   std::vector<Text> words;
-  bool keyed = false;
 
-  // The file of words a memory task names, which a dump and a load by key
-  // always have.
-  [[nodiscard]] auto Named() -> TextFile& {
+  // The file a dump writes.
+  [[nodiscard]] auto Dumped() -> TextFile& {
     auto* text = std::get_if<TextFile>(&source);
     if (text == nullptr) {
       throw InternalError(
-          "memory words: a task naming a file of words is asked of the words "
-          "$fread read -- please report this as a bug");
+          "memory words: a dump is asked of the words $fread read -- please "
+          "report this as a bug");
     }
     return *text;
   }
 
-  // The grid's words, `top_lo` to `top_hi` highest-dimension addresses each
-  // expanding to `inner_count` leaves.
-  void ReadGrid(
-      std::int64_t top_lo, std::int64_t top_hi, std::size_t inner_count);
+  [[nodiscard]] auto RunOver(const MemoryAddresses& memory) const -> AddressRun;
+
+  // The words of a memory whose every address expands to `inner_count` leaves.
+  void Read(const MemoryAddresses& memory, std::size_t inner_count);
   void ReadText(
-      TextFile& file, std::int64_t top_lo, std::int64_t top_hi,
-      std::size_t inner_count);
-  void ReadBytes(OpenFile& file, std::int64_t top_lo, std::int64_t top_hi);
-  void PlanGrid(
-      std::int64_t top_lo, std::int64_t top_hi, std::size_t inner_count);
+      TextFile& file, const MemoryAddresses& memory, std::size_t inner_count);
+  void ReadBytes(OpenFile& file, const MemoryAddresses& memory);
+  void Plan(const MemoryAddresses& memory, std::size_t inner_count);
 };
+
+// A start named alone runs upward toward the memory's highest address, and a
+// call naming none leaves the file free to name any the memory has (LRM 21.4).
+auto MemoryWords::State::RunOver(const MemoryAddresses& memory) const
+    -> AddressRun {
+  const std::uint64_t first =
+      named.empty() ? memory.start : memory.space.Rank(named[0]);
+  const std::uint64_t last = named.size() > 1 ? memory.space.Rank(named[1])
+                                              : std::max(first, memory.highest);
+  return {
+      .first = first,
+      .last = last,
+      .lowest = named.empty() ? memory.lowest : std::min(first, last),
+      .highest = std::max(first, last)};
+}
 
 MemoryWords::MemoryWords(
     RuntimeEffects& runtime, WordValues values, const value::String& filename,
-    std::span<const std::int64_t> ranges, std::int64_t base, std::int64_t start,
-    std::optional<std::int64_t> finish)
+    std::span<const std::int64_t> ranges,
+    std::span<const std::int64_t> addresses, std::int64_t base)
     : state_(
           std::make_unique<State>(State{
               .values = std::move(values),
@@ -315,14 +387,15 @@ MemoryWords::MemoryWords(
                       .filename = filename,
                       .base = static_cast<unsigned>(base)},
               .dims = value::UnpackedRangesOf(ranges),
-              .start = start,
-              .finish = finish,
+              .named = {addresses.begin(), addresses.end()},
+              .keyed = std::nullopt,
               .words = {}})) {
 }
 
 MemoryWords::MemoryWords(
     FileTable& files, std::int64_t fd, std::span<const std::int64_t> ranges,
-    std::int64_t start, std::int64_t count, std::int64_t width)
+    std::span<const std::int64_t> addresses, std::int64_t count,
+    std::int64_t width)
     : state_(
           std::make_unique<State>(State{
               .values = AnyNumber{},
@@ -333,8 +406,8 @@ MemoryWords::MemoryWords(
                       .count = count,
                       .width = static_cast<std::uint64_t>(width)},
               .dims = value::UnpackedRangesOf(ranges),
-              .start = start,
-              .finish = std::nullopt,
+              .named = {addresses.begin(), addresses.end()},
+              .keyed = std::nullopt,
               .words = {}})) {
 }
 MemoryWords::MemoryWords(MemoryWords&&) noexcept = default;
@@ -344,25 +417,35 @@ MemoryWords::~MemoryWords() = default;
 void MemoryWords::ReadGrid(base::SourceLocation at) {
   const base::SourceLocationScope bound(at);
   const std::span<const value::UnpackedRange> dims = state_->dims;
-  state_->ReadGrid(
-      dims.front().Low(), dims.front().High(),
+  state_->Read(
+      AddressesFrom(dims.front().Low(), dims.front().High()),
       value::ElementsSpanned(dims.subspan(1)));
 }
 
 void MemoryWords::ReadDense(std::int64_t count, base::SourceLocation at) {
   const base::SourceLocationScope bound(at);
-  state_->ReadGrid(0, count - 1, 1);
+  state_->Read(AddressesFrom(0, count - 1), 1);
+}
+
+void MemoryWords::ReadKeyed(
+    std::int64_t lowest, std::int64_t highest, base::SourceLocation at) {
+  const base::SourceLocationScope bound(at);
+  state_->Read(AddressesByKey(lowest, highest), 1);
 }
 
 void MemoryWords::PlanGrid() {
   const std::span<const value::UnpackedRange> dims = state_->dims;
-  state_->PlanGrid(
-      dims.front().Low(), dims.front().High(),
+  state_->Plan(
+      AddressesFrom(dims.front().Low(), dims.front().High()),
       value::ElementsSpanned(dims.subspan(1)));
 }
 
 void MemoryWords::PlanDense(std::int64_t count) {
-  state_->PlanGrid(0, count - 1, 1);
+  state_->Plan(AddressesFrom(0, count - 1), 1);
+}
+
+void MemoryWords::PlanKeyed(std::int64_t lowest, std::int64_t highest) {
+  state_->keyed = AddressesByKey(lowest, highest);
 }
 
 auto MemoryWords::Count() const -> std::int64_t {
@@ -410,17 +493,18 @@ void MemoryWords::Word(std::int64_t k, const value::IntegralView& out) const {
 
 void MemoryWords::Put(std::int64_t k, const value::ConstIntegralView& word) {
   state_->words.at(static_cast<std::size_t>(k)).text =
-      RenderedMemoryWord(word, state_->Named().base);
+      RenderedMemoryWord(word, state_->Dumped().base);
 }
 
 void MemoryWords::PutKeyed(
     std::int64_t key, const value::ConstIntegralView& word) {
-  state_->keyed = true;
+  const MemoryAddresses& memory = state_->keyed.value();
+  if (!state_->RunOver(memory).Holds(memory.space.Rank(key))) return;
   state_->words.push_back(
       State::Text{
           .address = key,
           .ordinal = 0,
-          .text = RenderedMemoryWord(word, state_->Named().base)});
+          .text = RenderedMemoryWord(word, state_->Dumped().base)});
 }
 
 void MemoryWords::Commit(base::SourceLocation at) {
@@ -428,20 +512,14 @@ void MemoryWords::Commit(base::SourceLocation at) {
   const OutputOperation operation;
   if (operation.OutputCut()) return;
   State& state = *state_;
-  const State::TextFile& named = state.Named();
-  auto out = CreateFile(*named.runtime, named.filename, named.base);
+  const State::TextFile& file = state.Dumped();
+  auto out = CreateFile(*file.runtime, file.filename, file.base);
   if (!out) return;
   // An associative memory's entries are written each as an `@key` line before
   // its word, in key order, so a sparse array round-trips through a load (LRM
-  // 21.5.3); a window bounds the keys written.
-  const std::int64_t lo =
-      state.finish.has_value() ? std::min(state.start, *state.finish) : 0;
-  const std::int64_t hi =
-      state.finish.has_value() ? std::max(state.start, *state.finish) : 0;
+  // 21.5.3).
   for (const State::Text& word : state.words) {
-    if (state.keyed) {
-      if (state.finish.has_value() && (word.address < lo || word.address > hi))
-        continue;
+    if (state.keyed.has_value()) {
       value::WrittenWords key(
           {.width = 64, .domain = value::StateDomain::kTwoState});
       value::FromInt(key.MutableView(), word.address);
@@ -451,51 +529,11 @@ void MemoryWords::Commit(base::SourceLocation at) {
   }
 }
 
-void MemoryWords::ReadKeyed(base::SourceLocation at) {
-  const base::SourceLocationScope bound(at);
-  State& state = *state_;
-  const State::TextFile& named = state.Named();
-  RuntimeEffects& runtime = *named.runtime;
-  const unsigned base = named.base;
-  const auto text = SlurpFile(runtime, named.filename, base);
-  if (!text) return;
-
-  const bool bounded = state.finish.has_value();
-  const std::int64_t active_lo =
-      bounded ? std::min(state.start, *state.finish) : 0;
-  const std::int64_t active_hi =
-      bounded ? std::max(state.start, *state.finish) : 0;
-  std::int64_t cursor = state.start;
-  const std::int64_t step = (bounded && state.start > *state.finish) ? -1 : 1;
-
-  for (const std::string& token : Tokenize(*text)) {
-    if (IsAddress(token)) {
-      const auto a = ParseAtAddress(runtime, base, token);
-      if (!a) return;
-      if (bounded && (*a < active_lo || *a > active_hi)) {
-        Error(
-            runtime, "'{}' read address {}, which is outside the load range",
-            TaskName(base, Direction::kLoad), *a);
-        return;
-      }
-      cursor = *a;
-      continue;
-    }
-
-    if (bounded && (cursor < active_lo || cursor > active_hi)) break;
-
-    if (!AdmitWord(runtime, state.values, base, token)) return;
-    state.words.push_back(
-        State::Text{.address = cursor, .ordinal = 0, .text = token});
-    cursor += step;
-  }
-}
-
-void MemoryWords::State::ReadGrid(
-    std::int64_t top_lo, std::int64_t top_hi, std::size_t inner_count) {
+void MemoryWords::State::Read(
+    const MemoryAddresses& memory, std::size_t inner_count) {
   std::visit(
       Overloaded{
-          [&](TextFile& text) { ReadText(text, top_lo, top_hi, inner_count); },
+          [&](TextFile& text) { ReadText(text, memory, inner_count); },
           [&](OpenFile& file) {
             // `$fread` reads a memory of one dimension (LRM 21.3.4.4), whose
             // every address is one word.
@@ -504,38 +542,34 @@ void MemoryWords::State::ReadGrid(
                   "memory words: $fread reads a memory of more than one "
                   "dimension -- please report this as a bug");
             }
-            ReadBytes(file, top_lo, top_hi);
+            ReadBytes(file, memory);
           }},
       source);
 }
 
 void MemoryWords::State::ReadBytes(
-    OpenFile& file, std::int64_t top_lo, std::int64_t top_hi) {
+    OpenFile& file, const MemoryAddresses& memory) {
   file.bytes_read = file.files->ReadMemoryWords(
-      file.fd, file.width, top_lo, top_hi, start, file.count,
-      [&](std::int64_t address, std::span<const char> bytes) {
+      file.fd, file.width, memory.lowest, memory.highest, RunOver(memory).first,
+      file.count, [&](std::uint64_t rank, std::span<const char> bytes) {
         words.push_back(
             Text{
-                .address = address,
+                .address = memory.space.At(rank),
                 .ordinal = 0,
                 .text = std::string(bytes.begin(), bytes.end())});
       });
 }
 
 void MemoryWords::State::ReadText(
-    TextFile& file, std::int64_t top_lo, std::int64_t top_hi,
-    std::size_t inner_count) {
+    TextFile& file, const MemoryAddresses& memory, std::size_t inner_count) {
   RuntimeEffects* runtime = file.runtime;
   const unsigned base = file.base;
   const auto text = SlurpFile(*runtime, file.filename, base);
   if (!text) return;
 
   // The addresses index the highest dimension.
-  const AddressRun run = AddressRunOf(top_hi, start, finish);
-  const std::int64_t active_lo = std::min(run.first, run.last);
-  const std::int64_t active_hi = std::max(run.first, run.last);
-  const std::int64_t step = run.first <= run.last ? 1 : -1;
-  std::int64_t cursor = run.first;
+  const AddressRun run = RunOver(memory);
+  std::optional<std::uint64_t> cursor = run.first;
 
   const std::vector<std::string> tokens = Tokenize(*text);
   std::size_t inner = 0;
@@ -544,18 +578,20 @@ void MemoryWords::State::ReadText(
     if (IsAddress(token)) {
       const auto a = ParseAtAddress(*runtime, base, token);
       if (!a) return;
-      if (*a < active_lo || *a > active_hi) {
+      const std::uint64_t rank = memory.space.Rank(*a);
+      if (!run.Holds(rank)) {
         Error(
-            *runtime, "'{}' read address {}, which is outside the load range",
-            TaskName(base, Direction::kLoad), *a);
+            *runtime,
+            "'{}' read the address '{}', which is outside the load range",
+            TaskName(base, Direction::kLoad), token);
         return;
       }
-      cursor = *a;
+      cursor = rank;
       inner = 0;
       continue;
     }
 
-    if (cursor < active_lo || cursor > active_hi) break;
+    if (!cursor.has_value()) break;
 
     // An address is an index into the memory (LRM 21.4), and a write at one
     // the memory does not hold performs no operation (LRM 7.4.5), so a range
@@ -564,19 +600,21 @@ void MemoryWords::State::ReadText(
     // is told once, at its first word stored nowhere: a file addressing bytes
     // of a memory of wider rows loses all of it this way (LRM 21.4.3).
     if (!AdmitWord(*runtime, values, base, token)) return;
-    if (cursor >= top_lo && cursor <= top_hi) {
-      words.push_back(Text{.address = cursor, .ordinal = inner, .text = token});
+    const std::int64_t address = memory.space.At(*cursor);
+    if (*cursor >= memory.lowest && *cursor <= memory.highest) {
+      words.push_back(
+          Text{.address = address, .ordinal = inner, .text = token});
     } else if (!reported_outside) {
       Warn(
           *runtime,
           "'{}' read a word for address {}, which a memory of size {} starting "
           "at address {} does not hold; every such word is dropped",
-          TaskName(base, Direction::kLoad), cursor, top_hi - top_lo + 1,
-          top_lo);
+          TaskName(base, Direction::kLoad), address,
+          memory.highest - memory.lowest + 1, memory.space.At(memory.lowest));
       reported_outside = true;
     }
     if (++inner == inner_count) {
-      cursor += step;
+      cursor = run.After(*cursor);
       inner = 0;
     }
   }
@@ -584,77 +622,62 @@ void MemoryWords::State::ReadText(
   // LRM 21.4: a start/finish range with no in-file addresses must be filled
   // exactly; a word-count mismatch is a warning, not an error. The comparison
   // is between the file and the range, so every data word the file holds
-  // counts, loaded or not. The range spans its highest-dimension words times
-  // the leaves each expands to.
-  if (finish.has_value() && std::ranges::none_of(tokens, IsAddress)) {
-    const auto held = static_cast<std::int64_t>(tokens.size());
-    const std::int64_t expected =
-        (active_hi - active_lo + 1) * static_cast<std::int64_t>(inner_count);
-    if (held != expected) {
+  // counts, loaded or not. The addresses the words fill are what is compared,
+  // since a range can span more words than a 64-bit number counts.
+  if (named.size() > 1 && std::ranges::none_of(tokens, IsAddress)) {
+    const std::uint64_t filled = tokens.size() / inner_count;
+    const std::uint64_t past_the_first = run.highest - run.lowest;
+    const bool fewer = filled <= past_the_first;
+    const bool more = !fewer && (filled - 1 > past_the_first ||
+                                 tokens.size() % inner_count != 0);
+    if (fewer || more) {
       Warn(
           *runtime,
-          "'{}' read a file holding {} words, while the address range "
-          "spans {}",
-          TaskName(base, Direction::kLoad), held, expected);
+          "'{}' read a file holding {} words, {} than addresses {} to {} take",
+          TaskName(base, Direction::kLoad), tokens.size(),
+          fewer ? "fewer" : "more", named[0], named[1]);
     }
   }
 }
 
-void MemoryWords::State::PlanGrid(
-    std::int64_t top_lo, std::int64_t top_hi, std::size_t inner_count) {
+void MemoryWords::State::Plan(
+    const MemoryAddresses& memory, std::size_t inner_count) {
   // Only the addresses the memory holds are written, since an address is an
   // index into it and a read at one it does not hold names no element (LRM
   // 7.4.5).
-  const AddressRun run = AddressRunOf(top_hi, start, finish);
-  const std::int64_t lowest = std::max(std::min(run.first, run.last), top_lo);
-  const std::int64_t highest = std::min(std::max(run.first, run.last), top_hi);
-  const std::int64_t step = run.first <= run.last ? 1 : -1;
-  const std::int64_t from = step > 0 ? lowest : highest;
-  for (std::int64_t i = 0; i <= highest - lowest; ++i) {
-    const std::int64_t top = from + (step * i);
+  const AddressRun run = RunOver(memory);
+  const std::uint64_t lowest = std::max(run.lowest, memory.lowest);
+  const std::uint64_t end = std::min(run.highest, memory.highest) + 1;
+  const bool ascending = run.first <= run.last;
+  for (std::uint64_t i = lowest; i < end; ++i) {
+    const std::uint64_t rank = ascending ? i : end - 1 - (i - lowest);
     for (std::size_t ordinal = 0; ordinal < inner_count; ++ordinal) {
-      words.push_back(Text{.address = top, .ordinal = ordinal, .text = {}});
+      words.push_back(
+          Text{
+              .address = memory.space.At(rank),
+              .ordinal = ordinal,
+              .text = {}});
     }
   }
 }
 
 auto ReadMem(
     RuntimeEffects& runtime, const value::String& filename,
-    std::span<const std::int64_t> ranges, std::int64_t base, std::int64_t start)
-    -> MemoryWords {
-  return {runtime, AnyNumber{}, filename, ranges, base, start, std::nullopt};
-}
-auto ReadMemWithin(
-    RuntimeEffects& runtime, const value::String& filename,
-    std::span<const std::int64_t> ranges, std::int64_t base, std::int64_t start,
-    std::int64_t finish) -> MemoryWords {
-  return {runtime, AnyNumber{}, filename, ranges, base, start, finish};
+    std::span<const std::int64_t> ranges,
+    std::span<const std::int64_t> addresses, std::int64_t base) -> MemoryWords {
+  return {runtime, AnyNumber{}, filename, ranges, addresses, base};
 }
 auto ReadMem(
     RuntimeEffects& runtime, const value::Enumeration& members,
     const value::String& filename, std::span<const std::int64_t> ranges,
-    std::int64_t base, std::int64_t start) -> MemoryWords {
-  return {runtime, MemberValues{members}, filename, ranges, base,
-          start,   std::nullopt};
-}
-auto ReadMemWithin(
-    RuntimeEffects& runtime, const value::Enumeration& members,
-    const value::String& filename, std::span<const std::int64_t> ranges,
-    std::int64_t base, std::int64_t start, std::int64_t finish) -> MemoryWords {
-  return {runtime, MemberValues{members}, filename, ranges, base, start,
-          finish};
+    std::span<const std::int64_t> addresses, std::int64_t base) -> MemoryWords {
+  return {runtime, MemberValues{members}, filename, ranges, addresses, base};
 }
 auto WriteMem(
     RuntimeEffects& runtime, const value::String& filename,
-    std::span<const std::int64_t> ranges, std::int64_t base, std::int64_t start)
-    -> MemoryWords {
-  return {runtime, AnyNumber{}, filename, ranges, base, start, std::nullopt};
-}
-auto WriteMemWithin(
-    RuntimeEffects& runtime, const value::String& filename,
-    std::span<const std::int64_t> ranges, std::int64_t base, std::int64_t start,
-    std::int64_t finish) -> MemoryWords {
-  return {runtime, AnyNumber{}, filename, ranges, base, start, finish};
+    std::span<const std::int64_t> ranges,
+    std::span<const std::int64_t> addresses, std::int64_t base) -> MemoryWords {
+  return {runtime, AnyNumber{}, filename, ranges, addresses, base};
 }
 
 }  // namespace lyra::runtime

@@ -1782,16 +1782,14 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     // A memory task's words (LRM 21.4, 21.5): what moves between the file and
     // the memory, the same for every memory, a word crossing with its type.
     case support::BuiltinFn::kReadMem:
-    case support::BuiltinFn::kReadMemWithin:
     case support::BuiltinFn::kReadEnumeratedMem:
-    case support::BuiltinFn::kReadEnumeratedMemWithin:
     case support::BuiltinFn::kWriteMem:
-    case support::BuiltinFn::kWriteMemWithin:
     case support::BuiltinFn::kMemoryWordsReadGrid:
     case support::BuiltinFn::kMemoryWordsReadDense:
     case support::BuiltinFn::kMemoryWordsReadKeyed:
     case support::BuiltinFn::kMemoryWordsPlanGrid:
     case support::BuiltinFn::kMemoryWordsPlanDense:
+    case support::BuiltinFn::kMemoryWordsPlanKeyed:
     case support::BuiltinFn::kMemoryWordsCount:
     case support::BuiltinFn::kMemoryWordsOrdinal:
     case support::BuiltinFn::kMemoryWordsKey:

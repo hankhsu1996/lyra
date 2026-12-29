@@ -1079,37 +1079,30 @@ enum class BuiltinFn : std::uint16_t {
   kStacktrace,
   // LRM 21.4 $readmemh / $readmemb and LRM 21.5 $writememh / $writememb. Free
   // functions on `lyra::runtime` taking the runtime handle, the file name, the
-  // declared ranges of a memory of fixed size and none of any other, the digit
-  // radix (16 / 2), and the address the run starts from, each answering the
-  // words the task moves between the file and the memory, which the memory
-  // type's own code then reads or writes through the entries below.
-  //
-  // Running upward from a start and running within a start-and-finish window
-  // are two requests: the window bounds the addresses the file may name, lets
-  // the run descend, and obliges the file to fill the whole of it. Each is its
-  // own entry, so which one a call means is settled here rather than by
-  // counting arguments.
+  // declared ranges of a memory of fixed size and none of any other, the
+  // addresses the call names -- none, a start, or a start and a finish -- and
+  // the digit radix (16 / 2), each answering the words the task moves between
+  // the file and the memory, which the memory type's own code then reads or
+  // writes through the entries below.
   //
   // A load into a memory of an enumerated type takes only the members' values
   // as words (LRM 21.4.2), so it is a load of its own, handed the
   // enumeration's member list before the file name.
   kReadMem,
-  kReadMemWithin,
   kReadEnumeratedMem,
-  kReadEnumeratedMemWithin,
   kWriteMem,
-  kWriteMemWithin,
   // What a memory's own code asks of the words a task moves. A load reads the
-  // file by the addressing of the memory's kind -- its declared ranges, a count
-  // of elements from 0, or keys -- and a dump plans the order it writes in;
-  // then each word is asked its position in each dimension or its key, a
-  // load's word at the type of the memory's words, and a dump's word or entry
-  // is handed over, before the dump is written.
+  // file, and a dump plans what it writes, by the addresses of the memory's
+  // kind -- its declared ranges, a count of elements from 0, or the lowest and
+  // highest number of its index type; then each word is asked its position in
+  // each dimension or its key, a load's word at the type of the memory's words,
+  // and a dump's word or entry is handed over, before the dump is written.
   kMemoryWordsReadGrid,
   kMemoryWordsReadDense,
   kMemoryWordsReadKeyed,
   kMemoryWordsPlanGrid,
   kMemoryWordsPlanDense,
+  kMemoryWordsPlanKeyed,
   kMemoryWordsCount,
   kMemoryWordsOrdinal,
   kMemoryWordsKey,
