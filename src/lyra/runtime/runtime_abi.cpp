@@ -1,7 +1,6 @@
 #include "lyra/runtime/runtime_abi.hpp"
 
 #include <algorithm>
-#include <bit>
 #include <coroutine>
 #include <cstddef>
 #include <cstdint>
@@ -550,21 +549,14 @@ auto WideRefDriveTakeover(
       .DriveTakeoverBytes(level, generation, value, at);
 }
 
-// How a takeover of a value laid out by its type shows what it holds: the
-// type's own function, handed over as an address.
-auto TakePositionsAt(const void* take_positions)
-    -> TakePositionsOf<value::LaidOutValue> {
-  return TakePositionsOf<value::LaidOutValue>{
-      std::bit_cast<value::TakePositionsWitness>(take_positions)};
-}
-
 // The same through a reference to a value laid out by its type.
 auto LaidOutRefBeginTakeover(
     void* reference, std::int64_t level, std::int64_t first, std::int64_t count,
-    base::SourceLocation at, const void* value_take_positions) -> std::int64_t {
+    base::SourceLocation at, value::TakePositionsWitness take_positions)
+    -> std::int64_t {
   return BeginTakeoverThrough<VariableOf<value::LaidOutValue>::Type>(
       ErasedAt(reference), level, first, count, at,
-      TakePositionsAt(value_take_positions));
+      TakePositionsOf<value::LaidOutValue>{take_positions});
 }
 
 auto LaidOutRefDriveTakeover(
@@ -6041,10 +6033,11 @@ void lyra_rt_laidout_cell_arm_sampling(void* cell) {
 
 auto lyra_rt_laidout_cell_begin_takeover(
     void* cell, std::int64_t level, std::int64_t first, std::int64_t count,
-    const void* location, const void* value_take_positions) -> std::int64_t {
+    const void* location, LyraTakePositions value_take_positions)
+    -> std::int64_t {
   return VariableAt<LaidOutValue>(cell).BeginTakeover(
       level, first, count, SourceLocationAt(location),
-      lyra::runtime::TakePositionsAt(value_take_positions));
+      lyra::runtime::TakePositionsOf<LaidOutValue>{value_take_positions});
 }
 
 auto lyra_rt_laidout_cell_drive_takeover(
@@ -6063,7 +6056,8 @@ void lyra_rt_laidout_cell_end_takeover(
 
 auto lyra_rt_laidout_ref_begin_takeover(
     void* reference, std::int64_t level, std::int64_t first, std::int64_t count,
-    const void* location, const void* value_take_positions) -> std::int64_t {
+    const void* location, LyraTakePositions value_take_positions)
+    -> std::int64_t {
   return lyra::runtime::LaidOutRefBeginTakeover(
       reference, level, first, count, SourceLocationAt(location),
       value_take_positions);
@@ -6667,10 +6661,11 @@ auto lyra_rt_laidout_resolved_net_sampled_get(void* net, const void* location)
 
 auto lyra_rt_laidout_unresolved_net_begin_takeover(
     void* net, std::int64_t level, std::int64_t first, std::int64_t count,
-    const void* location, const void* value_take_positions) -> std::int64_t {
+    const void* location, LyraTakePositions value_take_positions)
+    -> std::int64_t {
   return UnresolvedNetOf<LaidOutValue>(net).BeginTakeover(
       level, first, count, SourceLocationAt(location),
-      lyra::runtime::TakePositionsAt(value_take_positions));
+      lyra::runtime::TakePositionsOf<LaidOutValue>{value_take_positions});
 }
 
 auto lyra_rt_laidout_unresolved_net_drive_takeover(

@@ -1,6 +1,5 @@
 #include "lyra/value/queue_type.hpp"
 
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 
@@ -57,7 +56,7 @@ auto ElementAtStep(const ValueType& type, Bytes* queue, std::uint32_t step)
   }
   return {
       .at = QueueType::GetUnchecked(queue, step),
-      .type = &std::bit_cast<const QueueType*>(&type)->ElementType().Type()};
+      .type = &type.RecordOpened<QueueType>().ElementType().Type()};
 }
 
 }  // namespace

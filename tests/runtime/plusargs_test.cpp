@@ -1,6 +1,7 @@
 #include "lyra/runtime/plusargs.hpp"
 
 #include <gtest/gtest.h>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,11 +18,14 @@
 namespace lyra::runtime {
 namespace {
 
-const std::vector<std::string> kPlusargs{
-    "NUM=12", "RATE=2.5", "TEXT=hi", "SPACED= 12"};
+auto Match(std::string_view user_string) -> std::optional<MatchedPlusarg> {
+  const std::vector<std::string> plusargs{
+      "NUM=12", "RATE=2.5", "TEXT=hi", "SPACED= 12"};
+  return MatchValuePlusarg(plusargs, user_string);
+}
 
 auto FieldOf(std::string_view user_string) -> value::ScanField {
-  return MatchValuePlusarg(kPlusargs, user_string).value().converted.value();
+  return Match(user_string).value().converted.value();
 }
 
 // A refusal is the design's failure, reported where the call is written.
@@ -61,7 +65,7 @@ TEST_F(PlusargRefusal, TextConvertsToNoReal) {
 TEST_F(PlusargRefusal, AFormatTheClauseDoesNotListIsRefusedWhereOneMatches) {
   EXPECT_THROW(FieldOf("NUM=%q"), SimulationError);
   EXPECT_THROW(FieldOf("NUM="), SimulationError);
-  EXPECT_FALSE(MatchValuePlusarg(kPlusargs, "ABSENT=%q").has_value());
+  EXPECT_FALSE(Match("ABSENT=%q").has_value());
 }
 
 // A white space is a character no conversion takes, so a remainder holding

@@ -1897,26 +1897,23 @@ TEST(MirVerifyTest, AMoveIsTheLastUseOfAWholeLocal) {
         return;
       }
       at.AppendStmt(LocalDeclStmt{.target = taker, .init = taken});
-      if (shape == Shape::kInALoopBody) {
-        const ExprId condition = body.Add(
-            Expr{.data = NullLiteral{}, .type = u.builtins.machine_bool});
-        body.AppendStmt(
-            WhileStmt{
-                .condition = condition,
-                .scope = body.AddScope(std::move(inner))});
-      }
-      if (shape == Shape::kInABlockStatement ||
-          shape == Shape::kNamedAfterItsBlock) {
-        body.AppendStmt(BlockStmt{.scope = body.AddScope(std::move(inner))});
-      }
-      if (shape == Shape::kInABranch) {
-        const ExprId condition = body.Add(
-            Expr{.data = NullLiteral{}, .type = u.builtins.machine_bool});
-        body.AppendStmt(
-            IfStmt{
-                .condition = condition,
-                .then_scope = body.AddScope(std::move(inner)),
-                .else_scope = std::nullopt});
+      if (inside) {
+        const BlockId scope = body.AddScope(std::move(inner));
+        const auto condition = [&] {
+          return body.Add(
+              Expr{.data = NullLiteral{}, .type = u.builtins.machine_bool});
+        };
+        if (shape == Shape::kInALoopBody) {
+          body.AppendStmt(WhileStmt{.condition = condition(), .scope = scope});
+        } else if (shape == Shape::kInABranch) {
+          body.AppendStmt(
+              IfStmt{
+                  .condition = condition(),
+                  .then_scope = scope,
+                  .else_scope = std::nullopt});
+        } else {
+          body.AppendStmt(BlockStmt{.scope = scope});
+        }
       }
       if (shape == Shape::kNamedAfter || shape == Shape::kNamedAfterItsBlock) {
         body.AppendStmt(ExprStmt{.expr = copy_of_moved(body)});

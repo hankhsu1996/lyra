@@ -132,7 +132,7 @@ auto TicksBackCount(Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call)
   mir::Builder block = frame.Builder();
   auto back_or = LowerTicksBack(lowerer, frame, call);
   if (!back_or) return std::unexpected(std::move(back_or.error()));
-  return BuildToInt64Call(
+  return mir::BuildToInt64Call(
       lowerer.Owner().Unit(), block, block.Add(*std::move(back_or)));
 }
 
@@ -197,7 +197,7 @@ auto RecordedOrMadeHere(
           .through = {},
           .kept_as = KeptTick{}});
   if (!happened_or) return std::unexpected(std::move(happened_or.error()));
-  const mir::ExprId happened = ReduceToCondition(
+  const mir::ExprId happened = mir::ReduceToCondition(
       unit, block,
       block.Add(block.AsValue(unit.types, *std::move(happened_or))));
   const mir::ExprId value =

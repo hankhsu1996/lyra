@@ -12,8 +12,8 @@ template <typename Row, std::size_t... kSizes>
 consteval auto Concatenated(const std::array<Row, kSizes>&... lists)
     -> std::array<Row, (kSizes + ...)> {
   std::array<Row, (kSizes + ...)> rows{};
-  std::size_t at = 0;
-  ((std::ranges::copy(lists, rows.begin() + at), at += lists.size()), ...);
+  auto at = rows.begin();
+  ((at = std::ranges::copy(lists, at).out), ...);
   return rows;
 }
 

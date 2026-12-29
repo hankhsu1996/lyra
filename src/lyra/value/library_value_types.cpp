@@ -27,49 +27,47 @@ void StreamNotYetSupported() {
 }
 
 extern "C" {
-constinit const ValueType lyra_rt_wildcard_index_value_type =
+constexpr ValueType lyra_rt_wildcard_index_value_type =
     LibraryValueType<AnyValue>();
-constinit const ValueType lyra_rt_any_value_type = LibraryValueType<Any>();
-constinit const ValueType lyra_rt_string_value_type =
-    LibraryValueType<String>();
-constinit const ValueType lyra_rt_bitvec_value_type =
-    LibraryValueType<BitVec>();
-constinit const ValueType lyra_rt_real_value_type = LibraryValueType<Real>();
-constinit const ValueType lyra_rt_shortreal_value_type =
+constexpr ValueType lyra_rt_any_value_type = LibraryValueType<Any>();
+constexpr ValueType lyra_rt_string_value_type = LibraryValueType<String>();
+constexpr ValueType lyra_rt_bitvec_value_type = LibraryValueType<BitVec>();
+constexpr ValueType lyra_rt_real_value_type = LibraryValueType<Real>();
+constexpr ValueType lyra_rt_shortreal_value_type =
     LibraryValueType<ShortReal>();
-constinit const ValueType lyra_rt_unmanagedref_value_type =
+constexpr ValueType lyra_rt_unmanagedref_value_type =
     LibraryValueType<UnmanagedRef>();
-constinit const ValueType lyra_rt_managedref_value_type =
+constexpr ValueType lyra_rt_managedref_value_type =
     LibraryValueType<ObjectRef>();
 
-constinit const OperationFunctions lyra_rt_string_operation_functions =
+constexpr OperationFunctions lyra_rt_string_operation_functions =
     kOperationFunctionsFor<OperationsOf<String>>;
-constinit const OperationFunctions lyra_rt_real_operation_functions =
+constexpr OperationFunctions lyra_rt_real_operation_functions =
     kOperationFunctionsFor<OperationsOf<Real>>;
-constinit const OperationFunctions lyra_rt_shortreal_operation_functions =
+constexpr OperationFunctions lyra_rt_shortreal_operation_functions =
     kOperationFunctionsFor<OperationsOf<ShortReal>>;
-constinit const OperationFunctions lyra_rt_unmanagedref_operation_functions =
+constexpr OperationFunctions lyra_rt_unmanagedref_operation_functions =
     kOperationFunctionsFor<OperationsOf<UnmanagedRef>>;
-constinit const OperationFunctions lyra_rt_managedref_operation_functions =
+constexpr OperationFunctions lyra_rt_managedref_operation_functions =
     kOperationFunctionsFor<OperationsOf<ObjectRef>>;
 
-constinit const ValueOperations lyra_rt_string_value_operations{
+constexpr ValueOperations lyra_rt_string_value_operations{
     .functions = &lyra_rt_string_operation_functions,
     .type = &lyra_rt_string_value_type,
     .element = nullptr};
-constinit const ValueOperations lyra_rt_real_value_operations{
+constexpr ValueOperations lyra_rt_real_value_operations{
     .functions = &lyra_rt_real_operation_functions,
     .type = &lyra_rt_real_value_type,
     .element = nullptr};
-constinit const ValueOperations lyra_rt_shortreal_value_operations{
+constexpr ValueOperations lyra_rt_shortreal_value_operations{
     .functions = &lyra_rt_shortreal_operation_functions,
     .type = &lyra_rt_shortreal_value_type,
     .element = nullptr};
-constinit const ValueOperations lyra_rt_unmanagedref_value_operations{
+constexpr ValueOperations lyra_rt_unmanagedref_value_operations{
     .functions = &lyra_rt_unmanagedref_operation_functions,
     .type = &lyra_rt_unmanagedref_value_type,
     .element = nullptr};
-constinit const ValueOperations lyra_rt_managedref_value_operations{
+constexpr ValueOperations lyra_rt_managedref_value_operations{
     .functions = &lyra_rt_managedref_operation_functions,
     .type = &lyra_rt_managedref_value_type,
     .element = nullptr};

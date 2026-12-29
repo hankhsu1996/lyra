@@ -34,12 +34,12 @@ struct alignas(256) Strict {
 // values were built and ended, and whether a copy fails.
 struct CountedType {
   ValueType type;
-  int built = 0;
-  int ended = 0;
+  mutable int built = 0;
+  mutable int ended = 0;
   bool copy_fails = false;
 
-  static auto Of(const ValueType& type) -> CountedType& {
-    return *std::bit_cast<CountedType*>(&type);
+  static auto Of(const ValueType& type) -> const CountedType& {
+    return type.RecordOpened<CountedType>();
   }
 };
 

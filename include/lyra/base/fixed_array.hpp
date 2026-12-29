@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <iterator>
 #include <memory>
+#include <span>
 #include <type_traits>
 
 namespace lyra::base {
@@ -109,37 +110,37 @@ class FixedArray {
   }
 
   [[nodiscard]] auto operator[](std::size_t i) -> T& {
-    return data()[i];
+    return Elements()[i];
   }
   [[nodiscard]] auto operator[](std::size_t i) const -> const T& {
-    return data()[i];
+    return Elements()[i];
   }
 
   [[nodiscard]] auto front() -> T& {
-    return data()[0];
+    return Elements().front();
   }
   [[nodiscard]] auto front() const -> const T& {
-    return data()[0];
+    return Elements().front();
   }
 
   [[nodiscard]] auto back() -> T& {
-    return data()[length_ - 1];
+    return Elements().back();
   }
   [[nodiscard]] auto back() const -> const T& {
-    return data()[length_ - 1];
+    return Elements().back();
   }
 
   [[nodiscard]] auto begin() -> T* {
     return data();
   }
   [[nodiscard]] auto end() -> T* {
-    return data() + length_;
+    return std::to_address(Elements().end());
   }
   [[nodiscard]] auto begin() const -> const T* {
     return data();
   }
   [[nodiscard]] auto end() const -> const T* {
-    return data() + length_;
+    return std::to_address(Elements().end());
   }
 
   [[nodiscard]] auto operator==(const FixedArray& other) const -> bool {
@@ -147,6 +148,13 @@ class FixedArray {
   }
 
  private:
+  [[nodiscard]] auto Elements() -> std::span<T> {
+    return {data(), length_};
+  }
+  [[nodiscard]] auto Elements() const -> std::span<const T> {
+    return {data(), length_};
+  }
+
   auto TakeWhatDidNotFit(const FixedArray& other) -> void {
     if (other.elsewhere_ == nullptr) {
       return;

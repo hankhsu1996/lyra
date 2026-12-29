@@ -2,6 +2,14 @@
 # a list ends in a comma is clang-format's to lay out, a closed set is consumed
 # by a `switch` however few its alternatives are, and an index already known to
 # be in range is not checked again.
+#
+# Two more ask about a hazard Lyra's code does not have. A bitwise operation on
+# a signed integer was undefined or left to the compiler before C++20, and is
+# defined since: a left shift keeps the low bits and a right shift copies the
+# sign. A method hiding its base's is a mistake where the base was to be
+# overridden; here a class says which kind it is in a byte and its base's method
+# goes to the one of that kind, as an LLVM value's does, or the call names the
+# class, as a visitor's and a template's do.
 Checks: >
   -*,
   google-*,
@@ -26,6 +34,8 @@ Checks: >
   -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
   -bugprone-easily-swappable-parameters,
   -bugprone-branch-clone,
+  -bugprone-derived-method-shadowing-base-method,
+  -bugprone-signed-bitwise,
   -bugprone-unchecked-optional-access,
 
 CheckOptions:
@@ -51,6 +61,11 @@ CheckOptions:
   # table, so its downcast is the switch over that field and nothing else.
   - key: cppcoreguidelines-pro-type-static-cast-downcast.StrictMode
     value: false
+
+  # A clock's `time_point` holds one count, so making one throws nothing, which
+  # the standard library does not state of its constructor.
+  - key: bugprone-throwing-static-initialization.AllowedTypes
+    value: "time_point"
 
   # Google's naming conventions.
   # See: https://gist.github.com/airglow923/1fa3bda42f2b193920d7f46ee8345e04
@@ -96,6 +111,8 @@ CheckOptions:
   - key: readability-identifier-naming.StructIgnoredRegexp
     value: "^promise_type$"
   - key: readability-identifier-naming.GlobalConstantIgnoredRegexp
+    value: "^lyra_rt_[a-z0-9_]+$"
+  - key: readability-identifier-naming.ConstexprVariableIgnoredRegexp
     value: "^lyra_rt_[a-z0-9_]+$"
   - key: readability-identifier-naming.ParameterIgnoredRegexp
     value: "^(refHandle|fileName|lineNumber|scopeName|userData|userKey)$"

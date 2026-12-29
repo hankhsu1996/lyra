@@ -144,7 +144,7 @@ auto ParametersOf(std::span<const Spelled> spelled) -> std::vector<Parameter> {
       hands = Hands::kTypeConstant;
     } else if (pointer && p.name.ends_with("_net_witnesses")) {
       hands = Hands::kNetWitnesses;
-    } else if (pointer && p.name.ends_with("_take_positions")) {
+    } else if (p.type == "LyraTakePositions") {
       hands = Hands::kTakePositions;
     } else if (pointer && p.name.ends_with("_operations")) {
       hands = Hands::kOperations;
@@ -913,12 +913,12 @@ TEST(EntryPrototypeTest, WhatFollowsTheOperandsIsHeldToItsPlace) {
       support::AnswerTold::kAnswerTypeAndOperations;
   constexpr std::string_view kBegun =
       "auto lyra_rt_probe(void* cell, std::int64_t level, "
-      "const void* value_take_positions) -> std::int64_t;";
+      "LyraTakePositions value_take_positions) -> std::int64_t;";
   EXPECT_FALSE(disagrees(ToldTakePositions{}, kNothing, kBegun));
   EXPECT_TRUE(disagrees(ToldNothing{}, kNothing, kBegun));
   EXPECT_TRUE(disagrees(
       ToldTakePositions{}, kNothing,
-      "auto lyra_rt_probe(void* cell, const void* value_take_positions, "
+      "auto lyra_rt_probe(void* cell, LyraTakePositions value_take_positions, "
       "std::int64_t level) -> std::int64_t;"));
   EXPECT_FALSE(disagrees(
       ToldNothing{}, kAnswerAndOperations,

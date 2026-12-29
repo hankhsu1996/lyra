@@ -15,7 +15,7 @@ namespace lyra::lowering::ast_to_hir {
 // read once for each of its siblings is work growing with the square of the
 // scope. Every read of a scope's members goes through `MembersOf`, so that
 // shows wherever the read is written.
-inline const base::WorkCounter kMembersRead{"members read"};
+inline constexpr base::WorkCounter kMembersRead{"members read"};
 
 // The members of a front-end scope as a walk meets them, each counted as read
 // as the walk passes it.

@@ -11,7 +11,6 @@
 #include <array>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <gtest/gtest.h>
 #include <map>
 #include <memory>
@@ -203,13 +202,21 @@ auto OrderDependentReads(
 
 // The cases whose reads were looked at and found to accept the value every
 // order gives, each with what makes it so.
-const std::map<std::string, std::string, std::less<>> kReviewed = {
-    {"26_packages/variable_initializer_reads_another_package",
-     "accepts both the other package's value and its type's default"},
-    {"26_packages/variable_initializer_reads_a_class_of_its_package",
-     "accepts both the value of the declaration read and its type's default"},
-    {"08_classes/specialization_adds_only_its_own_class",
-     "accepts the two counts in either order, by their sum"},
+struct ReviewedCase {
+  std::string_view id;
+  std::string_view accepts;
+};
+constexpr std::array kReviewed{
+    ReviewedCase{
+        .id = "26_packages/variable_initializer_reads_another_package",
+        .accepts = "both the other package's value and its type's default"},
+    ReviewedCase{
+        .id = "26_packages/variable_initializer_reads_a_class_of_its_package",
+        .accepts =
+            "both the value of the declaration read and its type's default"},
+    ReviewedCase{
+        .id = "08_classes/specialization_adds_only_its_own_class",
+        .accepts = "the two counts in either order, by their sum"},
 };
 
 // What the initializers of a design read, or nothing where it does not
@@ -337,7 +344,7 @@ TEST(StaticInitializerOrderTest, NoCaseLeansOnTheOrderOfItsInitializers) {
   ASSERT_FALSE(corpus.empty());
   std::string report;
   for (const Case& c : corpus) {
-    if (kReviewed.contains(c.id)) continue;
+    if (std::ranges::contains(kReviewed, c.id, &ReviewedCase::id)) continue;
     const auto found = ReadsOfStaticInitializers(c);
     if (!found) continue;
     for (const std::string& line : *found) {

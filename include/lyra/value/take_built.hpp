@@ -1,7 +1,6 @@
 #pragma once
 
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <memory>
 #include <new>
@@ -15,8 +14,9 @@ namespace lyra::value {
 template <typename T, typename Build>
 [[nodiscard]] auto TakeBuilt(Build build) -> T {
   alignas(T) std::array<std::byte, sizeof(T)> storage{};
-  build(static_cast<void*>(storage.data()));
-  T* built = std::launder(std::bit_cast<T*>(storage.data()));
+  void* const room = storage.data();
+  build(room);
+  T* built = std::launder(static_cast<T*>(room));
   T answer = std::move(*built);
   std::destroy_at(built);
   return answer;

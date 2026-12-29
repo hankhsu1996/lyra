@@ -1,6 +1,5 @@
 #include "lyra/value/tuple_type.hpp"
 
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -22,12 +21,12 @@ auto Stated(const TupleType& type, std::size_t index) -> const TupleComponent& {
 }
 
 // The component a path's step names in the tuple at `tuple`, read or written
-// as `Bytes` is; none past the last. A tuple type opens with the numbers every
-// type states, so the type handed is the tuple type's own address.
+// as `Bytes` is; none past the last. Only a tuple type's table names this, so
+// the type it is handed opens that record.
 template <class Part, class Bytes>
 auto ComponentAtStep(const ValueType& type, Bytes* tuple, std::uint32_t step)
     -> Part {
-  const auto& tuple_type = *std::bit_cast<const TupleType*>(&type);
+  const auto& tuple_type = type.RecordOpened<TupleType>();
   if (step >= tuple_type.Components().size()) {
     return {.at = nullptr, .type = nullptr};
   }
