@@ -5,7 +5,9 @@
 #include <cstddef>
 #include <exception>
 #include <format>
+#include <iterator>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -38,10 +40,10 @@ struct Trail {
   }
   template <typename... Args>
   void Append(std::format_string<Args...> format, Args&&... args) {
-    const auto room = static_cast<std::ptrdiff_t>(names.size() - names_length);
+    const std::span<char> rest = std::span(names).subspan(names_length);
+    const std::ptrdiff_t room = std::ssize(rest);
     const auto written = std::format_to_n(
-        names.begin() + static_cast<std::ptrdiff_t>(names_length), room, format,
-        std::forward<Args>(args)...);
+        rest.begin(), room, format, std::forward<Args>(args)...);
     names_length += static_cast<std::size_t>(std::min(written.size, room));
   }
 };

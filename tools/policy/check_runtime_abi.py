@@ -106,7 +106,7 @@ RE_ROW_NAME = re.compile(r'\.name = "(\w+)"')
 # symbol a definition opening a line gives it.
 RE_TABLE_NAME = re.compile(r'kIntegralEntriesSymbol\s*=\s*"(lyra_rt_\w+)"')
 RE_TABLE_DEFINITION = re.compile(
-    r"^constinit const [\w:]+\s+(lyra_rt_\w+)\s*=", re.MULTILINE)
+    r"^constexpr [\w:]+\s+(lyra_rt_\w+)\s*=", re.MULTILINE)
 
 HANDLE_PARAMETER = "runtime"
 HANDLE_PROPERTY = ".takes_the_runtime_handle = true"
@@ -617,9 +617,8 @@ def run_self_tests() -> bool:
 
     named = 'kIntegralEntriesSymbol =\n    "lyra_rt_t";'
     defines = (
-        "extern constinit const lyra::runtime::IntegralEntries\n"
-        "    lyra_rt_t;\n"
-        "constinit const lyra::runtime::IntegralEntries lyra_rt_{} =\n"
+        "extern const lyra::runtime::IntegralEntries lyra_rt_t;\n"
+        "constexpr lyra::runtime::IntegralEntries lyra_rt_{} =\n"
         "    Table();")
 
     def table(name, definition) -> Abi:

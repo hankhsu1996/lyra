@@ -1,6 +1,5 @@
 #include "lyra/value/container_core.hpp"
 
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <gtest/gtest.h>
@@ -86,7 +85,7 @@ constexpr ValueWitnessTable kCountedWitnesses{
         },
     .destroy =
         [](const ValueType& type, void*) noexcept {
-          ++*std::bit_cast<const CountedType*>(&type)->ended;
+          ++*type.RecordOpened<CountedType>().ended;
         },
     .assign =
         [](const ValueType&, void* storage, const void* value) {

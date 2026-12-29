@@ -1,6 +1,5 @@
 #include "lyra/value/dynamic_array_type.hpp"
 
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 
@@ -56,8 +55,7 @@ auto ElementAtStep(const ValueType& type, Bytes* array, std::uint32_t step)
   }
   return {
       .at = DynamicArrayType::GetUnchecked(array, step),
-      .type =
-          &std::bit_cast<const DynamicArrayType*>(&type)->ElementType().Type()};
+      .type = &type.RecordOpened<DynamicArrayType>().ElementType().Type()};
 }
 
 }  // namespace

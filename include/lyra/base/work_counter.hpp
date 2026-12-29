@@ -61,11 +61,14 @@ class WorkStage {
 // this lowest layer for the reason LLVM's lives in its ADT: the containers
 // every layer walks count here, so every layer is counted by one mechanism.
 //
-// A counter is an object of static storage duration. Two counters of one kind
-// are counted together, so a kind of work done in several places is one count.
+// A counter is a constant of static storage duration, so a program starts with
+// it made; it is listed among the run's counters the first time it counts. Two
+// counters of one kind are counted together, so a kind of work done in several
+// places is one count.
 class WorkCounter {
  public:
-  explicit WorkCounter(std::string_view kind);
+  constexpr explicit WorkCounter(std::string_view kind) : kind_(kind) {
+  }
 
   WorkCounter(const WorkCounter&) = delete;
   auto operator=(const WorkCounter&) -> WorkCounter& = delete;
@@ -75,6 +78,7 @@ class WorkCounter {
 
   void Add(std::uint64_t count) const {
     if (!CountingWork().load(std::memory_order_relaxed)) return;
+    if (!listed_.load(std::memory_order_acquire)) List();
     values_.at(CurrentWorkStage()).fetch_add(count, std::memory_order_relaxed);
   }
 
@@ -89,7 +93,11 @@ class WorkCounter {
   }
 
  private:
+  // Lists this among the run's counters, once however many threads ask.
+  void List() const;
+
   std::string_view kind_;
+  mutable std::atomic<bool> listed_ = false;
   mutable std::array<std::atomic<std::uint64_t>, kMostWorkStages + 1> values_{};
 };
 
@@ -97,7 +105,7 @@ class WorkCounter {
 // and whichever layer walks it. A walk made once for each thing a container
 // holds is work growing with the square of what it holds, and this is where
 // that shows, wherever the walk is written.
-inline const WorkCounter kEntriesWalked{"entries walked"};
+inline constexpr WorkCounter kEntriesWalked{"entries walked"};
 
 // Starts counting the run's work, before any of it is done.
 void StartCountingWork();

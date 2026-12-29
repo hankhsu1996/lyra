@@ -518,7 +518,7 @@ class Observable {
     }
     // Asked only where they are not.
     [[nodiscard]] auto OnlyReachedAlone() noexcept -> ReachedAloneList& {
-      return *std::launder(std::bit_cast<ReachedAloneList*>(&word_));
+      return *std::launder(RoomOfTheList());
     }
     // The same waits, wherever they are kept.
     [[nodiscard]] auto ReachedAlone() noexcept -> ReachedAloneList& {
@@ -548,6 +548,12 @@ class Observable {
     using Word = std::array<std::byte, sizeof(std::uintptr_t)>;
     static_assert(sizeof(ReachedAloneList) == sizeof(Word));
     static_assert(alignof(ObserverRecord) > kMarks);
+
+    // The word as where the list lies, while they are in no record.
+    [[nodiscard]] auto RoomOfTheList() noexcept -> ReachedAloneList* {
+      void* const room = word_.data();
+      return static_cast<ReachedAloneList*>(room);
+    }
 
     alignas(ReachedAloneList) Word word_{};
   };

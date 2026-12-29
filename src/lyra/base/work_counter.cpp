@@ -19,11 +19,9 @@ namespace lyra::base {
 
 namespace {
 
-// Every counter the program holds, each registered as it is constructed, and
-// every stage the run has entered, in the order it first entered each.
-// Counters are constructed while the program starts, possibly on several
-// threads' first use of a header's inline variable, and stages are entered on
-// every thread lowering a unit, so both are locked.
+// Every counter the run has counted in, and every stage it has entered, in the
+// order it first entered each. A counter first counts, and a stage is entered,
+// on any thread lowering a unit, so both are locked.
 struct Counters {
   std::mutex lock;
   std::vector<const WorkCounter*> all;
@@ -67,10 +65,12 @@ WorkStage::~WorkStage() {
   CurrentWorkStage() = outer_;
 }
 
-WorkCounter::WorkCounter(std::string_view kind) : kind_(kind) {
+void WorkCounter::List() const {
   Counters& counters = TheCounters();
   const std::scoped_lock lock(counters.lock);
+  if (listed_.load(std::memory_order_relaxed)) return;
   counters.all.push_back(this);
+  listed_.store(true, std::memory_order_release);
 }
 
 void StartCountingWork() {

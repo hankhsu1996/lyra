@@ -92,16 +92,20 @@ TEST(FixedArrayTest, ACopyIsIndependentOfItsSource) {
   EXPECT_EQ(spills_copy.size(), 4U);
 }
 
-TEST(FixedArrayTest, AMoveTakesTheContentsAndLeavesTheSourceEmpty) {
+// A source given another sequence holds that one, and what was taken from it
+// stays as it was taken.
+TEST(FixedArrayTest, AMoveTakesTheContentsAndLeavesTheSourceToBeReused) {
   Words spills(4, 5);
   const Words taken = std::move(spills);
+  spills = Words(3, 6);
   EXPECT_EQ(Contents(taken), (std::vector<std::uint64_t>{5, 5, 5, 5}));
-  EXPECT_EQ(spills.size(), 0U);
+  EXPECT_EQ(Contents(spills), (std::vector<std::uint64_t>{6, 6, 6}));
 
   Words fits(2, 5);
   const Words taken_inline = std::move(fits);
+  fits = Words(1, 6);
   EXPECT_EQ(Contents(taken_inline), (std::vector<std::uint64_t>{5, 5}));
-  EXPECT_EQ(fits.size(), 0U);
+  EXPECT_EQ(Contents(fits), (std::vector<std::uint64_t>{6}));
 }
 
 TEST(FixedArrayTest, AssignmentReplacesTheSequenceAcrossBothRegimes) {

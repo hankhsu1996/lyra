@@ -1,6 +1,5 @@
 #include "lyra/value/fixed_array_type.hpp"
 
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -106,7 +105,7 @@ namespace {
 template <class Part, class Bytes>
 auto ElementAtStep(const ValueType& type, Bytes* array, std::uint32_t step)
     -> Part {
-  const auto& array_type = *std::bit_cast<const FixedArrayType*>(&type);
+  const auto& array_type = type.RecordOpened<FixedArrayType>();
   if (step >= array_type.Count()) {
     return {.at = nullptr, .type = nullptr};
   }
@@ -119,7 +118,7 @@ auto ElementAtStep(const ValueType& type, Bytes* array, std::uint32_t step)
 // which it answers as its first element does: every element is declared as that
 // one is, and there is always one (LRM 7.4.2).
 auto AdmitsEveryValue(const ValueType& type, const void* array) -> bool {
-  const auto& array_type = *std::bit_cast<const FixedArrayType*>(&type);
+  const auto& array_type = type.RecordOpened<FixedArrayType>();
   return array_type.ElementType().Type().AdmitsEveryValue(
       array_type.GetUnchecked(array, 0));
 }

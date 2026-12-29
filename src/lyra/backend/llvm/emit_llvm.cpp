@@ -36,14 +36,14 @@ namespace lyra::backend::llvm_backend {
 namespace {
 
 // How many modules a build made.
-const base::WorkCounter kModules{"modules"};
+constexpr base::WorkCounter kModules{"modules"};
 
 // How many branches of the code handed to the optimizer go back, to the block
 // they leave or one standing before it. A pass going over a function in the
 // order its blocks stand meets what such a branch leads to before it has
 // settled the branch, so it goes over the function again: a loop has one, and
 // code that has many without looping costs the optimizer more than its length.
-const base::WorkCounter kBackwardBranches{"backward branches"};
+constexpr base::WorkCounter kBackwardBranches{"backward branches"};
 
 auto CountBackwardBranches(const llvm::Module& module) -> std::uint64_t {
   std::uint64_t backward = 0;

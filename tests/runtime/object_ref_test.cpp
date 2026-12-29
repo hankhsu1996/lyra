@@ -77,7 +77,7 @@ class Counted : public GcObject {
   static inline int alive_ = 0;
 };
 
-const ObjectDefinition kCounted = DefinitionOf<Counted>(nullptr);
+constexpr ObjectDefinition kCounted = DefinitionOf<Counted>(nullptr);
 
 // A new object of `T`, of the class `definition` defines, held by the handle
 // its creation answers.
@@ -141,7 +141,7 @@ class Registers : public Counted {
   static inline ObjectRef last_;
 };
 
-const ObjectDefinition kRegisters = DefinitionOf<Registers>(&kCounted);
+constexpr ObjectDefinition kRegisters = DefinitionOf<Registers>(&kCounted);
 
 TEST_F(ObjectRefTest, ConstructorHandsOutAReferenceToItself) {
   {
@@ -204,7 +204,7 @@ struct Node : Counted {
   ObjectRef next;
 };
 
-const ObjectDefinition kNode = DefinitionOf<Node>(&kCounted);
+constexpr ObjectDefinition kNode = DefinitionOf<Node>(&kCounted);
 
 TEST_F(ObjectRefTest, SelfReferentialAcyclicChainReclaims) {
   auto head = Create<Node>(kNode);
@@ -310,11 +310,11 @@ constexpr std::array kHeirRows{
     InterfaceRow{.of = &kNamed, .table = &kNamedMethods, .summaries = {}},
     InterfaceRow{.of = &kRanked, .table = &kRankedMethods, .summaries = {}}};
 
-const ObjectDefinition kBase = DefinitionOf<Base>(
+constexpr ObjectDefinition kBase = DefinitionOf<Base>(
     nullptr, ConstantSpan<InterfaceRow>(&kBaseRows), &kBaseMethods);
-const ObjectDefinition kHeir = DefinitionOf<Heir>(
+constexpr ObjectDefinition kHeir = DefinitionOf<Heir>(
     &kBase, ConstantSpan<InterfaceRow>(&kHeirRows), &kHeirMethods);
-const ObjectDefinition kUnrelated = DefinitionOf<Unrelated>(nullptr);
+constexpr ObjectDefinition kUnrelated = DefinitionOf<Unrelated>(nullptr);
 
 // An object is of its own class, of every class its class extends, and of
 // every interface class its class implements, whichever class it extends

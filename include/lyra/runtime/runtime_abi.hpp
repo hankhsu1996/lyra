@@ -2,6 +2,10 @@
 
 #include <cstdint>
 
+namespace lyra::value {
+class ValueType;
+}  // namespace lyra::value
+
 // The execution-strategy-neutral ABI the generated module calls. Every runtime
 // value crosses as an opaque pointer. The runtime owns its type; its storage
 // belongs to whoever made the value, which also ends it.
@@ -86,6 +90,13 @@ struct LyraBitRun {
 // function pointer rather than becoming a data pointer, because converting
 // between the two is not something the language guarantees.
 using LyraMethodEntry = void (*)();
+
+// The function of a type laid out by its type that takes the positions a
+// procedural continuous assignment holds (LRM 10.6.2), as the library declares
+// one.
+using LyraTakePositions = void (*)(
+    const lyra::value::ValueType& type, const void* into, const void* from,
+    const std::int64_t* first, const std::int64_t* count, void* out);
 
 auto lyra_rt_current_runtime() noexcept -> void*;
 auto lyra_rt_files(void* runtime) -> void*;
@@ -2184,7 +2195,8 @@ void lyra_rt_laidout_cell_set(void* cell, const void* value);
 void lyra_rt_laidout_cell_arm_sampling(void* cell);
 auto lyra_rt_laidout_cell_begin_takeover(
     void* cell, std::int64_t level, std::int64_t first, std::int64_t count,
-    const void* location, const void* value_take_positions) -> std::int64_t;
+    const void* location, LyraTakePositions value_take_positions)
+    -> std::int64_t;
 auto lyra_rt_laidout_cell_drive_takeover(
     void* cell, std::int64_t level, std::int64_t generation, const void* value,
     const void* location) -> bool;
@@ -2193,7 +2205,8 @@ void lyra_rt_laidout_cell_end_takeover(
     const void* location);
 auto lyra_rt_laidout_ref_begin_takeover(
     void* reference, std::int64_t level, std::int64_t first, std::int64_t count,
-    const void* location, const void* value_take_positions) -> std::int64_t;
+    const void* location, LyraTakePositions value_take_positions)
+    -> std::int64_t;
 auto lyra_rt_laidout_ref_drive_takeover(
     void* reference, std::int64_t level, std::int64_t generation,
     const void* value, const void* location) -> bool;
@@ -2333,7 +2346,8 @@ auto lyra_rt_laidout_resolved_net_sampled_get(void* net, const void* location)
     -> const void*;
 auto lyra_rt_laidout_unresolved_net_begin_takeover(
     void* net, std::int64_t level, std::int64_t first, std::int64_t count,
-    const void* location, const void* value_take_positions) -> std::int64_t;
+    const void* location, LyraTakePositions value_take_positions)
+    -> std::int64_t;
 auto lyra_rt_laidout_unresolved_net_drive_takeover(
     void* net, std::int64_t level, std::int64_t generation, const void* value,
     const void* location) -> bool;

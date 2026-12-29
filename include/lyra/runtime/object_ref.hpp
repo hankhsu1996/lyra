@@ -229,7 +229,7 @@ void EndObjectOf(void* object) noexcept {
 // The definition of a class of this library whose objects the library itself
 // creates: one extending nothing a design names, whose objects end as `T`'s.
 template <std::derived_from<GcObject> T>
-auto LibraryObjectDefinition() -> abi::ObjectDefinition {
+constexpr auto LibraryObjectDefinition() -> abi::ObjectDefinition {
   return abi::ObjectDefinition{
       .base = nullptr,
       .scope = nullptr,

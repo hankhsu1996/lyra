@@ -106,8 +106,8 @@ namespace {
 
 // How many times a lowering's declarations were worked out from the front end,
 // and how many bodies were lowered.
-const base::WorkCounter kDeclarations{"declarations"};
-const base::WorkCounter kLowerings{"lowerings"};
+constexpr base::WorkCounter kDeclarations{"declarations"};
+constexpr base::WorkCounter kLowerings{"lowerings"};
 
 auto ScopeLoweredFor(const slang::ast::Symbol& home)
     -> const slang::ast::Scope& {

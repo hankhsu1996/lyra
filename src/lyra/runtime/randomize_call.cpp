@@ -27,6 +27,7 @@
 #include "lyra/runtime/diagnostic.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/object_change.hpp"
+#include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/randomization.hpp"
 #include "lyra/runtime/randomize_descriptions.hpp"
 #include "lyra/runtime/randomize_text.hpp"
@@ -35,6 +36,7 @@
 #include "lyra/runtime/var.hpp"
 #include "lyra/support/random_qualifier.hpp"
 #include "lyra/value/enumeration.hpp"
+#include "lyra/value/integral.hpp"
 #include "lyra/value/integral_value_type.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/object_ref.hpp"
@@ -164,7 +166,7 @@ auto PlacesOf(std::span<const std::int64_t> numbers) -> std::vector<Place> {
 
 }  // namespace
 
-const abi::ObjectDefinition RandomizeCall::kDefinition =
+constexpr abi::ObjectDefinition RandomizeCall::kDefinition =
     LibraryObjectDefinition<RandomizeCall>();
 
 RandomizeCall::RandomizeCall(

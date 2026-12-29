@@ -59,7 +59,7 @@ constexpr ScopeInfo kScopeInfo{
 
 // The definition of a class of the design hierarchy extending `base`, whose
 // instances end as the library's scope.
-auto ScopeClass(const ObjectDefinition* base) -> ObjectDefinition {
+constexpr auto ScopeClass(const ObjectDefinition* base) -> ObjectDefinition {
   return ObjectDefinition{
       .base = base,
       .scope = &kScopeInfo,
@@ -72,12 +72,12 @@ auto ScopeClass(const ObjectDefinition* base) -> ObjectDefinition {
       .initialize = nullptr};
 }
 
-const ObjectDefinition kRoot = ScopeClass(nullptr);
-const ObjectDefinition kOuter = ScopeClass(nullptr);
-const ObjectDefinition kMiddle = ScopeClass(nullptr);
-const ObjectDefinition kInner = ScopeClass(nullptr);
-const ObjectDefinition kOuterExtended = ScopeClass(&kOuter);
-const ObjectDefinition kOther = ScopeClass(nullptr);
+constexpr ObjectDefinition kRoot = ScopeClass(nullptr);
+constexpr ObjectDefinition kOuter = ScopeClass(nullptr);
+constexpr ObjectDefinition kMiddle = ScopeClass(nullptr);
+constexpr ObjectDefinition kInner = ScopeClass(nullptr);
+constexpr ObjectDefinition kOuterExtended = ScopeClass(&kOuter);
+constexpr ObjectDefinition kOther = ScopeClass(nullptr);
 
 // A class no instance of the design hierarchy is built of.
 constexpr ObjectDefinition kPlain{

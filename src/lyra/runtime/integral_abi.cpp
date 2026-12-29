@@ -445,8 +445,7 @@ static_assert(
 
 extern "C" {
 
-extern constinit const lyra::runtime::IntegralEntries
-    lyra_rt_integral_operations;
-constinit const lyra::runtime::IntegralEntries lyra_rt_integral_operations =
+extern const lyra::runtime::IntegralEntries lyra_rt_integral_operations;
+constexpr lyra::runtime::IntegralEntries lyra_rt_integral_operations =
     lyra::runtime::IntegralEntryTableOfEveryEntry::Make();
 }

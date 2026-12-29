@@ -1,7 +1,6 @@
 #include "lyra/value/fixed_array_type.hpp"
 
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <gtest/gtest.h>
@@ -215,7 +214,7 @@ class CountedElementType {
     return IntegralValueType::Of<Element>().Type();
   }
   [[nodiscard]] static auto CountsOf(const ValueType& type) -> Lifecycle& {
-    return *std::bit_cast<const CountedElementType*>(&type)->counts_;
+    return *type.RecordOpened<CountedElementType>().counts_;
   }
 
   ValueType type_;

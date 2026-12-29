@@ -368,7 +368,7 @@ Observable::ObserverRecord::ObserverRecord() = default;
 Observable::ObserverRecord::~ObserverRecord() = default;
 
 Observable::Observers::Observers() {
-  std::construct_at(std::bit_cast<ReachedAloneList*>(&word_));
+  std::construct_at(RoomOfTheList());
 }
 
 Observable::Observers::~Observers() {
@@ -409,7 +409,7 @@ void Observable::Observers::PutIn(RecordAside record) {
 
 auto Observable::Observers::TakeOut() -> RecordAside {
   RecordAside record(&Record());
-  std::construct_at(std::bit_cast<ReachedAloneList*>(&word_));
+  std::construct_at(RoomOfTheList());
   OnlyReachedAlone().Append(record->reached_alone);
   return record;
 }

@@ -352,6 +352,15 @@ class ValueType {
     return Opened<AssociativeArrayType, ValueTypeKind::kAssociativeArray>();
   }
 
+  // The record `Record` this type opens, for code only such a type's own table
+  // names, which so knows which record it is. The type is the record's first
+  // member, so its address is the record's.
+  template <typename Record>
+  [[nodiscard]] auto RecordOpened() const -> const Record& {
+    const void* const record = this;
+    return *static_cast<const Record*>(record);
+  }
+
   // Where the type states the address of its table, and its size, its
   // alignment and which record it opens.
   [[nodiscard]] static constexpr auto WitnessesStatedAt() -> std::size_t {
@@ -368,11 +377,10 @@ class ValueType {
   }
 
  private:
-  // This type as the record `Record` that the kind `kOpens` opens, which
-  // begins with this one, where this type opens it.
+  // The record `Record` that the kind `kOpens` opens, where this type opens it.
   template <typename Record, ValueTypeKind kOpens>
   [[nodiscard]] auto Opened() const -> const Record* {
-    return kind_ == kOpens ? std::bit_cast<const Record*>(this) : nullptr;
+    return kind_ == kOpens ? &RecordOpened<Record>() : nullptr;
   }
 
   [[nodiscard]] auto Steps() const -> const StepWitnessTable& {

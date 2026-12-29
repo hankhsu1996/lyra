@@ -475,7 +475,7 @@ auto LowerBuiltinMethodCall(
         .index = receiver.IndexType()};
   }
   mir::Builder block = frame.Builder();
-  const auto lower_operands = [&]() -> diag::Result<std::vector<mir::ExprId>> {
+  const auto lower_operands = [&] -> diag::Result<std::vector<mir::ExprId>> {
     std::vector<mir::ExprId> args;
     args.reserve(c.arguments.size() + 1);
     if (entry.takes_the_access_report) {
@@ -599,7 +599,7 @@ auto LowerLibraryHookCall(
   // Which hook runs follows from its class alone, so the invocation mode
   // leaves it as it is.
   const hir::Expr& receiver = lowerer.HirExprs().Get(ref.receiver);
-  const auto evaluate_receiver = [&]() -> diag::Result<mir::ExprId> {
+  const auto evaluate_receiver = [&] -> diag::Result<mir::ExprId> {
     auto lowered = lowerer.LowerExpr(receiver, frame);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
     return block.AsValue(unit.types, block.Add(*std::move(lowered)));
