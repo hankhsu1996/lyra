@@ -45,10 +45,6 @@ concept ReadsBitStream =
       } -> std::same_as<std::uint64_t>;
     };
 
-// A question about a value's stream of bits the language defines for a kind
-// and Lyra does not yet answer, which a legal program can ask.
-[[noreturn]] void StreamNotYetSupported();
-
 // The type a value of `T`, whole or a part of another, is handed with to code
 // that reads it where it lies: an integral value's is the library's integral
 // type of it, so its bits can be read.
@@ -201,8 +197,6 @@ struct OperationsOf {
       [[maybe_unused]] std::uint64_t filled) -> std::uint64_t {
     if constexpr (WritesBitStream<T>) {
       return Of(value).WriteToStream(stream, filled);
-    } else if constexpr (kIsBitStreamType<T>) {
-      StreamNotYetSupported();
     } else {
       LacksOperation();
     }
@@ -215,8 +209,6 @@ struct OperationsOf {
       -> std::uint64_t {
     if constexpr (ReadsBitStream<T>) {
       return static_cast<T*>(out)->ReadFromStream(stream, taken, until);
-    } else if constexpr (kIsBitStreamType<T>) {
-      StreamNotYetSupported();
     } else {
       LacksOperation();
     }

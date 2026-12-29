@@ -13,7 +13,6 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
-#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -63,7 +62,7 @@ void ArmSampledPlaces(
 // against the other (LRM 16.9.3).
 [[nodiscard]] auto LowerValueChangeCall(
     ExprLowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
-    const hir::ValueChangeRef& ref, mir::TypeId result_type,
-    source::SpanId span) -> diag::Result<mir::Expr>;
+    const hir::ValueChangeRef& ref, mir::TypeId result_type)
+    -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

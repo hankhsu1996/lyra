@@ -2540,26 +2540,23 @@ auto MismatchedEntries(
   return mismatched;
 }
 
-auto CheckAgainstRuntime(const backend::llvm_backend::EmittedModule& module)
-    -> diag::Result<void> {
-  // A module may name an entry the library does not publish, because the
-  // naming composes a domain with an operation and not every pair is
-  // implemented. Said here it names the entry and refuses the design; left to
-  // the link the same absence arrives as a symbol nothing defines, which reads
-  // as a compiler bug rather than as an operation nobody wrote.
+// A generated module and the runtime library disagreeing on the entries between
+// them is this compiler's own defect, and it is caught here because it is the
+// one place both are visible.
+void CheckAgainstRuntime(const backend::llvm_backend::EmittedModule& module) {
+  // Left to the link, an entry nothing publishes is a symbol nothing defines,
+  // told without the unit that called it.
   const std::string unpublished =
       UnpublishedEntries(module.Module(), PublishedEntries());
   if (!unpublished.empty()) {
-    return diag::Fail(
-        diag::DiagCode::kUnsupportedExpressionForm,
-        "an operation the design needs is not yet supported with "
-        "'--backend llvm'; the runtime library has no entry {}",
-        unpublished);
+    throw InternalError(
+        std::format(
+            "runtime abi: the generated module calls entries the runtime "
+            "library does not publish: {}",
+            unpublished));
   }
-  // Two sides of the ABI disagreeing is this compiler's own defect, and it is
-  // caught here because it is the one place both are visible. Left to run, a
-  // call reads whatever the machine left in the register the other side used
-  // for something else -- a plausible value, not a failure.
+  // Left to run, a call reads whatever the machine left in the register the
+  // other side used for something else -- a plausible value, not a failure.
   const std::string mismatched =
       MismatchedEntries(module.Module(), PublishedEntries());
   if (!mismatched.empty()) {
@@ -2569,7 +2566,6 @@ auto CheckAgainstRuntime(const backend::llvm_backend::EmittedModule& module)
             "library disagree on an entry's shape: {}",
             mismatched));
   }
-  return {};
 }
 
 // A unit's module, and the form it was emitted from, which the design root's
@@ -2602,10 +2598,7 @@ auto EmitUnitModule(
   if (!emitted) {
     return std::nullopt;
   }
-  if (auto checked = CheckAgainstRuntime(*emitted); !checked) {
-    sink.Report(std::move(checked.error()));
-    return std::nullopt;
-  }
+  CheckAgainstRuntime(*emitted);
   return UnitModule{
       .lowered = *std::move(lowered), .module = *std::move(emitted)};
 }
@@ -2890,10 +2883,7 @@ auto ProgramSink::Finish(
   }
   backend::llvm_backend::EmittedModule entry =
       backend::llvm_backend::EmitProgramEntry(emitted->lowered, notices);
-  if (auto checked = CheckAgainstRuntime(entry); !checked) {
-    sink.Report(std::move(checked.error()));
-    return std::nullopt;
-  }
+  CheckAgainstRuntime(entry);
   auto code = CompileObject(std::move(emitted->module), build, actions);
   if (!code) {
     sink.Report(std::move(code.error()));

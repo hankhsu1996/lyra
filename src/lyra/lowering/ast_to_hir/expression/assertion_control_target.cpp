@@ -2,7 +2,6 @@
 
 #include <expected>
 #include <optional>
-#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -27,7 +26,6 @@
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
-#include "lyra/source/span_id.hpp"
 #include "lyra/support/system_subroutine.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -135,12 +133,6 @@ auto ExtentOf(
   return std::optional<hir::ScopeArgument>{**std::move(target)};
 }
 
-auto NotYetSupported(source::SpanId span, std::string_view what) -> Target {
-  return diag::Fail(
-      span, diag::DiagCode::kUnsupportedExpressionForm,
-      "{} named by an assertion control task is not yet supported", what);
-}
-
 // What the scope `named` stands for, or nothing where it is one no statement
 // the tasks control can stand in.
 auto TargetOf(
@@ -208,26 +200,27 @@ auto TargetOf(
     case slang::ast::SymbolKind::GenerateBlockArray:
       return LoopBlocks(unit_lowerer, frame, named, span);
     case slang::ast::SymbolKind::ClassType:
-      return NotYetSupported(frame.InternSpan(span), "a class");
-    case slang::ast::SymbolKind::Package:
-      return NotYetSupported(frame.InternSpan(span), "a package");
-    case slang::ast::SymbolKind::CompilationUnit:
-      return NotYetSupported(frame.InternSpan(span), "a compilation unit");
-    case slang::ast::SymbolKind::Root:
-      return NotYetSupported(frame.InternSpan(span), "'$root'");
-    case slang::ast::SymbolKind::MethodPrototype:
-      return NotYetSupported(frame.InternSpan(span), "a method prototype");
+      return diag::Fail(
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
+          "a class named by an assertion control task is not yet supported");
     case slang::ast::SymbolKind::Checker:
-    case slang::ast::SymbolKind::CheckerInstanceBody:
-      return NotYetSupported(frame.InternSpan(span), "a checker");
-    case slang::ast::SymbolKind::AnonymousProgram:
-      return NotYetSupported(frame.InternSpan(span), "an anonymous program");
-    case slang::ast::SymbolKind::RandSeqProduction:
-      return NotYetSupported(
-          frame.InternSpan(span), "a production of a 'randsequence'");
-    case slang::ast::SymbolKind::InstanceBody:
-      return NotYetSupported(frame.InternSpan(span), "the body of an instance");
+      return diag::Fail(
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
+          "a checker named by an assertion control task is not yet supported");
 
+    // Scopes no name of the list can be. `$unit`, `$root` and a package only
+    // begin a longer name (LRM 23.7, 26.3), an anonymous program has none, and
+    // an instance is named and never its body. A production is named only
+    // inside its own `randsequence`, and a method's prototype stands for the
+    // method a call of it runs.
+    case slang::ast::SymbolKind::Package:
+    case slang::ast::SymbolKind::CompilationUnit:
+    case slang::ast::SymbolKind::Root:
+    case slang::ast::SymbolKind::AnonymousProgram:
+    case slang::ast::SymbolKind::InstanceBody:
+    case slang::ast::SymbolKind::CheckerInstanceBody:
+    case slang::ast::SymbolKind::RandSeqProduction:
+    case slang::ast::SymbolKind::MethodPrototype:
     case slang::ast::SymbolKind::Unknown:
     case slang::ast::SymbolKind::Definition:
     case slang::ast::SymbolKind::DeferredMember:

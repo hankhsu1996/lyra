@@ -28,13 +28,13 @@
 #include "lyra/backend/llvm/codegen_module.hpp"
 #include "lyra/backend/llvm/codegen_types.hpp"
 #include "lyra/backend/llvm/constant_record.hpp"
+#include "lyra/backend/llvm/fn_abi.hpp"
 #include "lyra/backend/llvm/integral_planes.hpp"
 #include "lyra/backend/llvm/machine_signature.hpp"
 #include "lyra/backend/llvm/runtime_entry.hpp"
 #include "lyra/backend/llvm/witness_tables.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
@@ -1024,10 +1024,7 @@ auto CodeGenValueTypes::GetAddrOfValueType(lir::TypeId type)
   using Answer = diag::Result<llvm::Constant*>;
   // A value no domain realizes is no value the library is told a type of.
   const auto unrealized = [&] -> Answer {
-    return diag::Fail(
-        diag::DiagCode::kUnsupportedTypeKind,
-        "a value of type '{}' is not yet supported with '--backend llvm'",
-        unit_->types.Get(type).KindName());
+    return UnrealizedValue(*unit_, type);
   };
   const std::optional<lir::Holding> held = unit_->types.Get(type).HeldAs();
   if (!held.has_value()) {

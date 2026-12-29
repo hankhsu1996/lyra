@@ -2,9 +2,10 @@
 
 What source text Lyra accepts, who decides it, and how a text nobody is sure about gets ruled on.
 
-One of the rulings below is not yet what Lyra does, and it binds Lyra regardless. The front end Lyra
-pins accepts a string or a class handle as a member of an untagged union, which Lyra then refuses
-where it lowers the type, while the rule places that refusal in the front end.
+Three of the rulings below are not yet what Lyra does, and they bind Lyra regardless. The front end
+Lyra pins accepts a string or a class handle as a member of an untagged union, a `$timeformat` given
+some of its arguments, and an `$inferred_clock` where no clock is in force. Lyra then refuses each
+where it reads the front end's representation, while the rule places that refusal in the front end.
 
 ## The rule
 
@@ -337,6 +338,28 @@ front end refuses it where it checks a union's members, beside the chandle and t
 array it refuses there. An `event` is named by neither sentence. 6.17 makes one a handle to a
 synchronization object, whose value is no bits either, so it is not settled and refused with them.
 Declare the union `tagged`, or hold the member beside the union.
+
+#### `$timeformat` given some of its arguments
+
+```systemverilog
+initial $timeformat(-9, 2);   // no suffix and no width
+```
+
+Syntax 20-5 puts all four arguments in one optional group, so a call has the four or none.
+Forbidden. 20.4.3 gives defaults in Table 20-3 for a design that calls the task with none, and says
+nothing of an argument left out beside others, so no allowed text says whether the suffix here is
+the default one or the one an earlier call set. Give all four.
+
+#### `$inferred_clock` where no clocking event is in force
+
+```systemverilog
+property p(event c = $inferred_clock); @(c) a; endproperty
+assert property (p);   // in a scope with no default clocking
+```
+
+16.14.7: "If there is no current resolved event expression when $inferred_clock is encountered then
+an error shall be issued." Forbidden, and no clock could be put in its place. Declare a default
+clocking, or pass the clock.
 
 #### A write in an expression of a concurrent assertion
 
@@ -1236,6 +1259,21 @@ of 16.5.1's variables it counts as. Not settled.
 The front end accepts it with no diagnostic. Lyra refuses it where it reads the front end's
 representation, for every sampled value function. Read the sampled value of the variable where the
 call passes it.
+
+#### `$rose` or `$fell` of a value that is not integral
+
+```systemverilog
+real level;
+always @(posedge clk) if ($rose(level, @(posedge clk))) n++;   // which bit rose?
+```
+
+16.9.3: "$rose returns true (1'b1) if the LSB of the expression changed to 1." A real, a string and
+an unpacked array have no least significant bit, and the clause does not say that its expression is
+integral. Not settled. 9.4.2 words an edge event the same way, "only on the LSB of the expression",
+and the front end refuses `@(posedge level)`.
+
+The front end accepts the call with no diagnostic. Lyra refuses it where it reads the front end's
+representation. Compare the value with the one of an earlier tick, or use `$changed`.
 
 #### A `$dumpports` naming no module, called from a package or the compilation-unit scope
 

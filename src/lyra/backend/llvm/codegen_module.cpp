@@ -47,7 +47,6 @@
 #include "lyra/backend/llvm/type_realization.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/diag/sink.hpp"
@@ -711,7 +710,7 @@ auto CodeGenModule::EmitStep(
           [&](const lir::CellBoxStep&) -> diag::Result<void> {
             const lir::TypeId cell = *unit_->types.Get(type).Pointee();
             llvm::Value* const at = reached();
-            auto ended = CellStorage(cell).and_then(
+            auto ended = VariableStorageOf(cell).and_then(
                 [&](const support::DeclaredMemberStorage& storage) {
                   return EndStorageAt(builder, cell, storage, at);
                 });
@@ -1177,21 +1176,16 @@ auto LibraryClassPart(support::LibraryDecl decl) -> PlacedMembers {
 
 auto CodeGenModule::PlaceMembers(
     std::span<const lir::TypeId> members, MemberSlotRole role,
-    const PlacedMembers& after, std::string_view what)
-    -> diag::Result<PlacedMembers> {
+    const PlacedMembers& after) -> diag::Result<PlacedMembers> {
   PlacedMembers placed{
       .offsets = {},
       .end = after.end,
       .layout = {.size = 0, .align = after.layout.align}};
   placed.offsets.reserve(members.size());
   for (const lir::TypeId type : members) {
-    const std::optional<support::DeclaredMemberStorage> storage =
-        DeclaredStorageOf(*unit_, type, role);
+    const auto storage = RealizedStorageOf(*unit_, type, role);
     if (!storage) {
-      return diag::Fail(
-          diag::DiagCode::kUnsupportedTypeKind,
-          "{} of type '{}' is not yet supported with '--backend llvm'", what,
-          unit_->types.Get(type).KindName());
+      return std::unexpected(storage.error());
     }
     const support::ObjectLayout layout = MemberLayout(type, *storage);
     const std::uint64_t offset =
@@ -1221,7 +1215,7 @@ auto CodeGenModule::LayOut(const Declared& declared)
   for (const lir::Member& member : declared.members) {
     types.push_back(member.type);
   }
-  return PlaceMembers(types, MemberSlotRole::kVariable, base, "a member");
+  return PlaceMembers(types, MemberSlotRole::kVariable, base);
 }
 
 auto CodeGenModule::LayOutCaptures(lir::ClosureId id)
@@ -1235,8 +1229,7 @@ auto CodeGenModule::LayOutCaptures(lir::ClosureId id)
   const support::Layout part = runtime::ClosurePart();
   return PlaceMembers(
       types, MemberSlotRole::kSnapshot,
-      PlacedMembers{.offsets = {}, .end = part.size, .layout = part},
-      "a capture");
+      PlacedMembers{.offsets = {}, .end = part.size, .layout = part});
 }
 
 auto CodeGenModule::ClosureLayout(lir::TypeId closure) const
@@ -1288,7 +1281,7 @@ auto CodeGenModule::AllocationLayoutOf(lir::TypeId type)
   // A variable's cell takes what a body's variable of it does, and a value no
   // declaration lays out what its type lays it out in.
   if (unit_->types.Get(type).IsDeclaredBy(support::LibraryDecl::kCell)) {
-    return CellStorage(type).transform(
+    return VariableStorageOf(type).transform(
         [&](const support::DeclaredMemberStorage& storage) {
           return MemberLayout(type, storage).layout;
         });
@@ -1361,23 +1354,15 @@ auto CodeGenModule::MemberLayout(
       }));
 }
 
-auto CodeGenModule::CellStorage(lir::TypeId cell) const
+auto CodeGenModule::VariableStorageOf(lir::TypeId type) const
     -> diag::Result<support::DeclaredMemberStorage> {
-  const std::optional<support::DeclaredMemberStorage> storage =
-      VariableStorageOf(*unit_, cell);
-  if (!storage) {
-    return diag::Fail(
-        diag::DiagCode::kUnsupportedTypeKind,
-        "a variable of type '{}' is not yet supported with '--backend llvm'",
-        unit_->types.Get(cell).KindName());
-  }
-  return *storage;
+  return RealizedStorageOf(*unit_, type, MemberSlotRole::kVariable);
 }
 
 auto CodeGenModule::BuildCell(
     llvm::IRBuilderBase& builder, lir::TypeId cell, llvm::Value* storage)
     -> diag::Result<void> {
-  auto held = CellStorage(cell);
+  auto held = VariableStorageOf(cell);
   if (!held) {
     return std::unexpected(std::move(held.error()));
   }
@@ -1656,23 +1641,9 @@ auto CodeGenModule::DomainOf(lir::TypeId type) const
   return RealizedDomainOf(*unit_, type);
 }
 
-auto CodeGenModule::SharedStorageOf(const lir::StaticStorage& storage)
-    -> diag::Result<support::DeclaredMemberStorage> {
-  const std::optional<support::DeclaredMemberStorage> described =
-      VariableStorageOf(*unit_, storage.type);
-  if (!described) {
-    return diag::Fail(
-        diag::DiagCode::kUnsupportedTypeKind,
-        "a shared variable of type '{}' is not yet supported with "
-        "'--backend llvm'",
-        unit_->types.Get(storage.type).KindName());
-  }
-  return *described;
-}
-
 auto CodeGenModule::DefineSharedStorage(const lir::StaticStorage& storage)
     -> diag::Result<void> {
-  auto described = SharedStorageOf(storage);
+  auto described = VariableStorageOf(storage.type);
   if (!described) {
     return std::unexpected(std::move(described.error()));
   }
@@ -1697,7 +1668,7 @@ auto CodeGenModule::DefineSharedStorage(const lir::StaticStorage& storage)
 auto CodeGenModule::StateSharedStorage(
     llvm::IRBuilderBase& builder, const lir::StaticStorage& storage)
     -> diag::Result<void> {
-  auto described = SharedStorageOf(storage);
+  auto described = VariableStorageOf(storage.type);
   if (!described) {
     return std::unexpected(std::move(described.error()));
   }
@@ -1715,15 +1686,14 @@ auto CodeGenModule::GlobalNamed(const std::string& symbol)
       module_->getOrInsertGlobal(symbol, llvm::Type::getInt8Ty(*context_)));
 }
 
-auto CodeGenModule::DefinitionOf(lir::TypeId type)
-    -> diag::Result<llvm::Constant*> {
+auto CodeGenModule::DefinitionOf(lir::TypeId type) -> llvm::Constant* {
   const std::optional<std::string> symbol = lir::DefinitionSymbol(*unit_, type);
   if (!symbol.has_value()) {
-    return diag::Fail(
-        diag::DiagCode::kUnsupportedExpressionForm,
-        "building a value of type '{}' is not yet supported with "
-        "'--backend llvm'",
-        unit_->types.Get(type).KindName());
+    throw InternalError(
+        std::format(
+            "llvm codegen: the definition of type '{}' is named, which no "
+            "declaration states",
+            unit_->types.Get(type).KindName()));
   }
   return GlobalNamed(*symbol);
 }

@@ -75,42 +75,6 @@ auto ChosenValueType(const hir::TypePool& types, hir::TypeId type)
   return type;
 }
 
-// What a listed variable the call cannot yet choose is made of, in the
-// standard's words, so a refusal names what it met.
-auto ListedKindText(const hir::TypePool& types, hir::TypeId chosen)
-    -> std::string_view {
-  return types.Get(chosen).Visit(
-      Overloaded{
-          [](const hir::ScalarBitType&) { return "integral variable"; },
-          [](const hir::PackedArrayType&) { return "integral variable"; },
-          [](const hir::PackedStructType&) { return "integral variable"; },
-          [](const hir::PackedUnionType&) { return "integral variable"; },
-          [](const hir::EnumType&) { return "enumerated variable"; },
-          [](const hir::UnpackedStructType&) { return "unpacked structure"; },
-          [](const hir::UnpackedUnionType&) { return "unpacked union"; },
-          [](const hir::UnpackedArrayType&) { return "unpacked array"; },
-          [](const hir::DynamicArrayType&) { return "dynamic array"; },
-          [](const hir::QueueType&) { return "queue"; },
-          [](const hir::AssociativeArrayType&) { return "associative array"; },
-          [](const hir::WildcardIndexType&) { return "associative array"; },
-          [](const hir::StringType&) { return "'string' variable"; },
-          [](const hir::EventType&) { return "'event' variable"; },
-          [](const hir::RealType&) { return "'real' variable"; },
-          [](const hir::ShortRealType&) { return "'shortreal' variable"; },
-          [](const hir::RealTimeType&) { return "'realtime' variable"; },
-          [](const hir::ChandleType&) { return "'chandle' variable"; },
-          [](const hir::ClassHandleType&) { return "class handle"; },
-          [](const hir::ImportedClassHandleType&) { return "class handle"; },
-          [](const hir::WeakHandleType&) { return "class handle"; },
-          [](const hir::CovergroupHandleType&) { return "covergroup"; },
-          [](const hir::UnitObjectType&) { return "instance"; },
-          [](const hir::UnitObjectsType&) { return "instance"; },
-          [](const hir::VirtualInterfaceType&) { return "virtual interface"; },
-          [](const hir::NullType&) { return "'null'"; },
-          [](const hir::DynamicType&) { return "variable of this type"; },
-          [](const hir::VoidType&) { return "'void'"; }});
-}
-
 // The property what a call lists lies in: the class declaring it, whether it
 // is static, and its position among that class's properties of its kind.
 struct ListedProperty {
@@ -362,12 +326,16 @@ auto ListValue(
   UnitLowerer& unit_lowerer = w.Lowerer().Owner();
   const hir::TypePool& types = unit_lowerer.Hir().types;
   const hir::TypeId chosen = ChosenValueType(types, HirExpr(w, variable).type);
-  if (!types.Get(chosen).Is<hir::UnpackedStructType>() &&
-      !w.Unit().types.Get(unit_lowerer.TranslateType(chosen)).IsIntegral()) {
+  if (types.Get(chosen).IsFloating()) {
     return diag::Fail(
         HirExpr(w, variable).span, diag::DiagCode::kUnsupportedExpressionForm,
-        "randomizing a listed {} is not yet supported",
-        ListedKindText(types, chosen));
+        "randomizing a listed real value is not yet supported");
+  }
+  if (!types.Get(chosen).Is<hir::UnpackedStructType>() &&
+      !w.Unit().types.Get(unit_lowerer.TranslateType(chosen)).IsIntegral()) {
+    throw InternalError(
+        "ListValue: the front end lists only variables of types a random "
+        "variable may have (LRM 18.4)");
   }
   const bool cyclic = ListedCyclic(w, variable);
   BuiltinFn listed =

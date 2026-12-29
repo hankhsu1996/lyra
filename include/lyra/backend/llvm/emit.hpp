@@ -63,8 +63,8 @@ class EmittedModule {
 // process step body, and a coroutine value is an opaque handle the runtime
 // builds from a step entry and its environment. What the module states for the
 // optimizer and the sanitizer alone follows the `level` and the `sanitizer` it
-// is compiled with. A construct this backend has no entry for is refused into
-// `sink`, naming what was met, and then nothing comes back.
+// is compiled with. A type this backend realizes no form of is refused into
+// `sink`, by the name of its kind, and then nothing comes back.
 auto EmitModule(
     const lir::CompilationUnit& unit,
     const std::optional<source::LineTables>& lines,

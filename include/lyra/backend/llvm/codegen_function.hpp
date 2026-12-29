@@ -287,12 +287,6 @@ class CodeGenFunction {
   // Each operand a call states, with the type it is a value of.
   auto LowerOperandRefs(std::span<const lir::Operand> operands)
       -> diag::Result<std::vector<OperandRef>>;
-  // A call on the entry `target` names, which is the operation `op` over
-  // integral values, applied to the operands the call states.
-  auto LowerIntegralCall(
-      support::IntegralOp op, const lir::BuiltinTarget& target,
-      const lir::CallInstr& call, lir::TypeId result_type, llvm::Value* out)
-      -> diag::Result<llvm::Value*>;
   // Where component `index` of a tuple, member `index` of a union, or element
   // `index` of a fixed-size array lives, given where the aggregate does.
   auto ComponentAddress(

@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
@@ -96,9 +95,9 @@ auto DumpVarsItem(
   const std::optional<hir::PrefixCell> variable =
       WatchedVariable(lowerer, named);
   if (!variable.has_value()) {
-    return diag::Fail(
-        named.span, diag::DiagCode::kUnsupportedExpressionForm,
-        "a part of a variable cannot be dumped; name the whole variable");
+    throw InternalError(
+        "DumpVarsItem: a $dumpvars names a part of a variable, which the "
+        "front end refuses");
   }
   auto trigger = BuildValueChangeTrigger(block, frame, lowerer, *variable);
   if (!trigger) return std::unexpected(std::move(trigger.error()));

@@ -535,18 +535,18 @@ The two workflows that start many long jobs, `external-designs-nightly.yml` and
 so what they hold does not grow with how many branches and merges ask. Their answers come later on a
 busy day, and a pull request's checks find runners free.
 
-| Workflow               | What it enforces                                                                           |
-| ---------------------- | ------------------------------------------------------------------------------------------ |
-| `bazel-build.yml`      | `bazel build //...` with warnings fatal, the default set, the graph under GCC, clang-tidy  |
-| `cpp-style.yml`        | `clang-format` over `src include tests`, plus C++ style policy                             |
-| `bazel-lint.yml`       | `buildifier` formatting and lint warnings                                                  |
-| `md-format.yml`        | Prettier over every markdown file                                                          |
-| `ascii-policy.yml`     | ASCII-only, on the diff against `origin/main`                                              |
-| `exception-policy.yml` | The thrown-type policy, on the same diff                                                   |
-| `architecture.yml`     | Layer boundaries between the IRs and the backends, and what a test reserves of the machine |
-| `docs-policy.yml`      | The doc claims a machine can settle (paths, links, indexes)                                |
-| `pinned-sources.yml`   | The front end's pinned commit is on the fork's branch for its release                      |
-| `runtime-abi.yml`      | Each runtime entry is declared, defined and published alike                                |
+| Workflow               | What it enforces                                                                          |
+| ---------------------- | ----------------------------------------------------------------------------------------- |
+| `bazel-build.yml`      | `bazel build //...` with warnings fatal, the default set, the graph under GCC, clang-tidy |
+| `cpp-style.yml`        | `clang-format` over `src include tests`, plus C++ style policy                            |
+| `bazel-lint.yml`       | `buildifier` formatting and lint warnings                                                 |
+| `md-format.yml`        | Prettier over every markdown file                                                         |
+| `ascii-policy.yml`     | ASCII-only, on the diff against `origin/main`                                             |
+| `exception-policy.yml` | The thrown-type policy, on the same diff                                                  |
+| `architecture.yml`     | Layer boundaries, what a test reserves of the machine, and a test for every refusal       |
+| `docs-policy.yml`      | The doc claims a machine can settle (paths, links, indexes)                               |
+| `pinned-sources.yml`   | The front end's pinned commit is on the fork's branch for its release                     |
+| `runtime-abi.yml`      | Each runtime entry is declared, defined and published alike                               |
 
 `bazel-build.yml` runs its two commands as steps of one job rather than as two jobs. The separate
 durations are worth having, but a second runner would not inherit the first's analysis: Bazel holds

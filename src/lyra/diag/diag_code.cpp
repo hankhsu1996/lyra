@@ -44,6 +44,10 @@ constexpr std::array kEntries{
     Error(DiagCode::kErrorPullOfAValueWithoutBits),
     Error(DiagCode::kErrorSampledValueOfARefStaticArgument),
     Error(DiagCode::kErrorDumpPortsOfNoModule),
+    Error(DiagCode::kErrorInferredClockOfNoClock),
+    Error(DiagCode::kErrorUnionMemberWithoutBits),
+    Error(DiagCode::kErrorTimeFormatArguments),
+    Error(DiagCode::kErrorEdgeOfAValueWithoutBits),
 
     HostError(DiagCode::kHostInvalidCliArgs),
     HostError(DiagCode::kHostInvalidManifest),

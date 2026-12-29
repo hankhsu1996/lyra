@@ -12,13 +12,13 @@ module Top;
 
   property follows(int last);
     int now;
-    (v == last, now = v) |=> follows(now);  // refused: a recursive property whose arguments do not repeat within a few steps is not yet supported in a concurrent assertion
+    (v == last, now = v) |=> follows(now);  // refused: a recursive property whose arguments do not repeat within a few steps is not yet supported
   endproperty
 
   assert property (@(posedge clk) counts_down(v));
   assert property (@(posedge clk) follows(v));
   cover property (@(posedge clk) a ##1 a);
-  cover sequence (@(posedge clk) a ##1 a);  // refused: a 'cover sequence' statement is not yet supported in a concurrent assertion
+  cover sequence (@(posedge clk) a ##1 a);  // refused: a 'cover sequence' statement is not yet supported
   assert property (@(posedge clk) v inside {1, 2});
   assert property (@(posedge clk) v dist {1 := 1, 2 := 2});  // refused: 'dist' in an assertion is not yet supported
   assert property (@(posedge clk) matched);

@@ -2147,10 +2147,14 @@ TEST(LyraManifest, ADependencyIsReadAsTheBuildIs) {
              .expected = "'[compile] compat' is 'all' for library 'dep', which "
                          "reads '[compile] allow_dup_initial_drivers' as "
                          "'true', and the "
-                         "build reads it as 'false'"},
+                         "build reads it as 'false'; reading the libraries of "
+                         "one build under different values of it is not yet "
+                         "supported"},
             {.options = "--allow-hierarchical-const=false",
              .expected = "'[compile] allow_hierarchical_const' is 'true' for "
-                         "library 'dep', and the build is read under 'false'"},
+                         "library 'dep', and the build is read under 'false'; "
+                         "reading the libraries of one build under different "
+                         "values of it is not yet supported"},
             {.options = "--ignore-directive resetall",
              .expected = "'[compile] ignore_directive' is 'celldefine' for "
                          "library 'dep', and the build is read under "
@@ -2225,7 +2229,9 @@ TEST(LyraManifest, ADependencyIsReadAsTheBuildIs) {
              .expected = "'[compile.warnings] bad-procedural-force' is 'warn' "
                          "for library 'dep', which reads diagnostic "
                          "'bad-procedural-force' as 'Warning', and the build "
-                         "reads it as 'Error'"},
+                         "reads it as 'Error'; reading the libraries of one "
+                         "build under different warning levels is not yet "
+                         "supported"},
             {.stated =
                  {.dependency = kWarnsOfAForcedPart,
                   .root = kWarnsOfAForcedPart},
@@ -4130,49 +4136,6 @@ TEST(LyraCheck, RefusesASolveBeforeItemThatIsNeitherIntegralNorReal) {
         << refused.file << ": " << lowered.stderr_text;
     EXPECT_EQ(lowered.stderr_text.find("internal error"), std::string::npos)
         << refused.file << ": " << lowered.stderr_text;
-  }
-}
-
-// A call of `randomize()` may list a variable of any type a random variable
-// may have (LRM 18.4, 18.11), and one the call cannot yet choose is refused
-// naming what kind of variable it is, an array by its elements.
-TEST(LyraBuild, RefusesAListedVariableNamingWhatItIs) {
-  const auto lyra = ResolveLyra();
-  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
-  auto tmp_or = MakeScratchDir();
-  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
-
-  for (const auto& [declared, what] :
-       {std::pair<std::string_view, std::string_view>{
-            "real listed;", "'real' variable"},
-        {"real listed[2];", "'real' variable"}}) {
-    WriteFile(
-        *tmp_or / "listed.sv", std::format(
-                                   "class Holder;\n"
-                                   "  rand bit [3:0] chosen;\n"
-                                   "  {}\n"
-                                   "endclass\n"
-                                   "module Test;\n"
-                                   "  Holder h;\n"
-                                   "  initial begin\n"
-                                   "    h = new;\n"
-                                   "    void'(h.randomize(chosen, listed));\n"
-                                   "  end\n"
-                                   "endmodule\n",
-                                   declared));
-    const auto lowered =
-        RunLyraFrom(lyra, *tmp_or, "build -o program --top Test listed.sv");
-    EXPECT_THAT(lowered, ExitedWithCode(1)) << lowered.stderr_text;
-    EXPECT_NE(
-        lowered.stderr_text.find(
-            std::format(
-                "listed.sv:9:31: error: randomizing a listed {} is not yet "
-                "supported",
-                what)),
-        std::string::npos)
-        << declared << ": " << lowered.stderr_text;
-    EXPECT_EQ(lowered.stderr_text.find("internal error"), std::string::npos)
-        << declared << ": " << lowered.stderr_text;
   }
 }
 

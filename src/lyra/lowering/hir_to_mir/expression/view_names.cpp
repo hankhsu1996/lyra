@@ -187,7 +187,7 @@ auto LowerComputedValue(
                   .scope_class = use.scope_class,
                   .callable = computed.evaluate},
           .arguments = {}},
-      frame.span, result_type);
+      result_type);
 }
 
 }  // namespace

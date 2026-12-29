@@ -109,10 +109,11 @@ auto LowerClockingDrive(
     throw InternalError(
         "LowerClockingDrive: a name standing for a clockvar names its block");
   }
-  if (const auto refused = OutputRefusal(clockvar)) {
-    return diag::Fail(
-        frame.InternSpan(frontend::PointSpanOf(clockvar.location)),
-        diag::DiagCode::kUnsupportedExpressionForm, *refused);
+  if (auto refused = OutputRefusal(clockvar)) {
+    return std::unexpected(
+        diag::WithFallbackSpan(
+            *std::move(refused),
+            frame.InternSpan(frontend::PointSpanOf(clockvar.location))));
   }
   if (under.selects_a_member) {
     return diag::Fail(

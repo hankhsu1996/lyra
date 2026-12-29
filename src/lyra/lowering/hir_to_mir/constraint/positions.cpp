@@ -101,7 +101,7 @@ auto PositionVisited(
     return Unsupported(
         HirExpr(w, element.index.expr).span,
         "a position a variable of the problem decides in an array whose index "
-        "is a wildcard");
+        "is a wildcard in a constraint is not yet supported");
   }
   return VisitedPosition{
       .local = w.Bind(block.Add(BuildDefaultValueExpr(w.Unit(), block, *type))),
@@ -159,7 +159,9 @@ auto AtEachSingularElement(
                        .Get(in.Lowerer().Owner().TranslateType(e.element_type))
                        .IsIntegral()) {
                 return Unsupported(
-                    array_at, "an array whose elements are not integral");
+                    array_at,
+                    "an array whose elements are not integral in a constraint "
+                    "is not yet supported");
               }
               return each(e, in.ReadTerm(held));
             });
@@ -356,7 +358,8 @@ auto ByIndexChoice(
   if (WidthOf(w, position) > 64) {
     return Unsupported(
         HirExpr(w, position).span,
-        "a position wider than 64 bits a variable of the problem decides");
+        "a position wider than 64 bits a variable of the problem decides in a "
+        "constraint is not yet supported");
   }
   const PartStatement at_held_value = [&](const ConstraintWriter& in) {
     mir::Builder block = in.Block();
@@ -554,7 +557,10 @@ auto AtEachElement(
   }
   const std::optional<mir::TypeId> held_index = IndexTypeOf(unit_lowerer, type);
   if (!held_index.has_value()) {
-    return Unsupported(span, "an array whose index is a wildcard");
+    return Unsupported(
+        span,
+        "an array whose index is a wildcard in a constraint is not yet "
+        "supported");
   }
   const mir::TypeId index_type = *held_index;
   const mir::LocalId index_local =

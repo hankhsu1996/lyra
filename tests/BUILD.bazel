@@ -705,6 +705,19 @@ cc_test(
     ],
 )
 
+cc_test(
+    name = "backend_llvm_refusal_test",
+    srcs = ["backend_llvm/refusal_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        "//:backend_llvm",
+        "//:diag",
+        "//:lir",
+        "//:support",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # Holds the machine type a callee is declared at to the arrangement of the call
 # crossing to it, and a name to one type.
 cc_test(
@@ -1187,7 +1200,11 @@ parallel_cc_test(
     srcs = ["refusal_test.cpp"],
     compiles_at_once = _COMPILES_AT_ONCE,
     copts = LYRA_COPTS,
-    data = ["//:lyra_unstamped"] + glob(["refusals/**/*.sv"]),
+    data = ["//:lyra_unstamped"] + glob([
+        "refusals/**/*.c",
+        "refusals/**/*.h",
+        "refusals/**/*.sv",
+    ]),
     shard_count = 8,
     deps = [
         ":framework",

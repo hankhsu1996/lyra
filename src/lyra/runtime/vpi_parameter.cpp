@@ -149,7 +149,8 @@ auto OneRelatedToParameterPart(
             record.FromDeclaring() ? Referent{VpiObject{defparam->holder}}
                                    : Referent{Simulation{}});
       case vpiRhs:
-        return VpiNotYet("the expression a defparam assigns");
+        return VpiNotYet(
+            "the expression a defparam assigns is not yet supported");
       default:
         return std::unexpected<std::string>(
             "a defparam is related only to its scope and its two sides");
@@ -164,7 +165,8 @@ auto OneRelatedToParameterPart(
     case vpiRhs: {
       const abi::ParamAssignRecord& record = RecordOf(assign);
       if (!record.AssignsType()) {
-        return VpiNotYet("the expression a param assign assigns");
+        return VpiNotYet(
+            "the expression a param assign assigns is not yet supported");
       }
       return Answer{TypespecObjectOf(record.type)};
     }

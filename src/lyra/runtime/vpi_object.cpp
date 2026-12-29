@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "lyra/abi/records.hpp"
+#include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/time.hpp"
@@ -50,8 +51,8 @@ auto VpiModeNamed(std::string_view name) -> std::optional<VpiMode> {
   return std::nullopt;
 }
 
-auto VpiNotYet(std::string_view what) -> std::unexpected<std::string> {
-  return std::unexpected(std::string(what) + " is not yet supported");
+auto VpiNotYet(base::DiagFormat<> message) -> std::unexpected<std::string> {
+  return std::unexpected(base::DiagMessage(message).TakeText());
 }
 
 auto VpiNotAProperty() -> std::unexpected<std::string> {
@@ -314,17 +315,15 @@ auto FromDesign(RuntimeEffects& run, PLI_INT32 relation)
       }
       return tops;
     default:
-      return VpiNotYet("this relation from no object");
+      return VpiNotYet("this relation from no object is not yet supported");
   }
 }
 
 // What a scope or a namespace declares at its own level and answers by its
 // own relations, beside its internal scopes (LRM 37.10): its tasks and
-// functions, and its classes. Any other relation from `holder`, which `from`
-// says what it is, is not yet supported.
-auto DeclaredAtLevel(
-    const ScopeHolder& holder, PLI_INT32 relation, std::string_view from)
-    -> VpiAnswer<std::vector<VpiObject>> {
+// functions, and its classes; none for any other relation.
+auto DeclaredAtLevel(const ScopeHolder& holder, PLI_INT32 relation)
+    -> std::optional<std::vector<VpiObject>> {
   std::vector<VpiObject> declared = LexicalScopesIn(holder, nullptr);
   switch (relation) {
     case vpiTaskFunc:
@@ -336,7 +335,7 @@ auto DeclaredAtLevel(
     case vpiClassDefn:
       return OfType(std::move(declared), vpiClassDefn);
     default:
-      return VpiNotYet(std::string("this relation from ").append(from));
+      return std::nullopt;
   }
 }
 
@@ -370,8 +369,13 @@ auto FromScope(Scope& scope, PLI_INT32 relation, VpiMode mode)
       return children;
     }
     default:
-      return DeclaredAtLevel(&scope, relation, "a scope");
+      break;
   }
+  if (std::optional<std::vector<VpiObject>> declared =
+          DeclaredAtLevel(&scope, relation)) {
+    return *std::move(declared);
+  }
+  return VpiNotYet("this relation from a scope is not yet supported");
 }
 
 auto FromArray(const ScopeArray& array, PLI_INT32 relation)
@@ -380,7 +384,9 @@ auto FromArray(const ScopeArray& array, PLI_INT32 relation)
     return ParamAssignsOf(*array.holder, *array.declaration);
   }
   if (relation != TypesOf(array).element) {
-    return VpiNotYet("this relation from an array");
+    return VpiNotYet(
+        "this relation from an array of instances or of blocks is not yet "
+        "supported");
   }
   std::vector<VpiObject> elements;
   for (Scope* scope : ElementsOf(array)) elements.emplace_back(scope);
@@ -397,7 +403,7 @@ auto FromLexicalScope(
   if (relation != vpiInternalScope) {
     return VpiNotYet(
         "this relation from a block, a subroutine, a class or a clocking "
-        "block");
+        "block is not yet supported");
   }
   return LexicalScopesIn(scope.holder, scope.declaration);
 }
@@ -419,7 +425,12 @@ auto RelatedToObject(PLI_INT32 relation, const VpiObject& from, VpiMode mode)
             if (relation == vpiInternalScope) {
               return LexicalScopesIn(ns, nullptr);
             }
-            return DeclaredAtLevel(ns, relation, "a package");
+            if (std::optional<std::vector<VpiObject>> declared =
+                    DeclaredAtLevel(ns, relation)) {
+              return *std::move(declared);
+            }
+            return VpiNotYet(
+                "this relation from a package is not yet supported");
           },
           [&](const ScopeArray& array) { return FromArray(array, relation); },
           [&](const LexicalScope& scope) {
@@ -795,7 +806,7 @@ auto ObjectIntegerProperty(
   using Answer = VpiAnswer<PLI_INT64>;
   if (property == vpiType) return TypeOf(object, mode);
   if (AsksWhereWritten(property)) {
-    return VpiNotYet("where an object was written");
+    return VpiNotYet("where an object was written is not yet supported");
   }
   const auto answered = [](std::optional<PLI_INT64> answer) -> Answer {
     if (!answer.has_value()) return VpiNotAProperty();
@@ -875,7 +886,7 @@ auto ObjectStringProperty(
     return std::string(*name);
   }
   if (AsksWhereWritten(property)) {
-    return VpiNotYet("where an object was written");
+    return VpiNotYet("where an object was written is not yet supported");
   }
   const auto of_variable = [&] {
     return VariablePartStringProperty(property, object, mode);
@@ -1227,7 +1238,9 @@ auto RelatedOne(RuntimeEffects& run, PLI_INT32 relation, const Referent& from)
     return (*iteration)->use;
   }
   const auto* object = std::get_if<VpiObject>(&from);
-  if (object == nullptr) return VpiNotYet("this relation from no object");
+  if (object == nullptr) {
+    return VpiNotYet("this relation from no object is not yet supported");
+  }
   const auto of_variable = [&] {
     return OneRelatedToVariablePart(run, relation, *object);
   };
@@ -1245,22 +1258,27 @@ auto RelatedOne(RuntimeEffects& run, PLI_INT32 relation, const Referent& from)
           Overloaded{
               [](Scope* scope) -> Answer {
                 if (scope->Segment().Indices().empty()) {
-                  return VpiNotYet("the parent of a scope that is no element");
+                  return VpiNotYet(
+                      "the parent of a scope that is no element of an array is "
+                      "not yet supported");
                 }
                 return VpiObject{ScopeArray{
                     .holder = scope->Parent(),
                     .declaration = &scope->Segment().Declaration()}};
               },
               [](const NamespaceObject&) -> Answer {
-                return VpiNotYet("the parent of a package");
+                return VpiNotYet(
+                    "the parent of a package is not yet supported");
               },
               [](const ScopeArray&) -> Answer {
-                return VpiNotYet("the parent of an array");
+                return VpiNotYet(
+                    "the parent of an array of instances or of blocks is not "
+                    "yet supported");
               },
               [](const LexicalScope&) -> Answer {
                 return VpiNotYet(
                     "the parent of a block, a subroutine, a class or a "
-                    "clocking block");
+                    "clocking block is not yet supported");
               },
               [&](const VariableObject&) { return of_variable(); },
               [&](const TypespecObject&) { return of_variable(); },
@@ -1282,7 +1300,9 @@ auto RelatedOne(RuntimeEffects& run, PLI_INT32 relation, const Referent& from)
     default:
       if (IsVariablePart(*object)) return of_variable();
       if (IsParameterPart(*object)) return of_parameter();
-      return VpiNotYet("this relation");
+      return VpiNotYet(
+          "this relation from a scope, an array of them, a callback or a time "
+          "queue is not yet supported");
   }
 }
 
@@ -1348,7 +1368,11 @@ auto ElementAt(const VpiObject& of, std::span<const std::int64_t> indices)
     return VariableElementAt(*variable, indices);
   }
   const auto* array = std::get_if<ScopeArray>(&of);
-  if (array == nullptr) return VpiNotYet("an element of this object");
+  if (array == nullptr) {
+    return VpiNotYet(
+        "an element, by its index, of an object that is neither a variable "
+        "nor an array of instances or of blocks is not yet supported");
+  }
   Scope* element = array->holder->ChildNamed(
       IdentifierOf(array->declaration->name), indices);
   if (element == nullptr) return std::optional<VpiObject>{};

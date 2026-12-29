@@ -54,7 +54,8 @@ note: in 'Test' at time 0ns
   beside the code that implements it.
 - **Something Lyra does not carry out yet says so in one form**:
   `'randsequence' is not yet supported`. It names the construct, and never tells the reader that
-  correct code is wrong.
+  correct code is wrong. The sentence is written whole where it is raised, a test says each one, and
+  nothing else -- a mistake of the design, a failure of the compiler's own -- says it.
 
 ## How a report is built
 

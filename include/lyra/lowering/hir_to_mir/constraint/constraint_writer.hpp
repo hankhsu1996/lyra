@@ -6,12 +6,12 @@
 #include <functional>
 #include <optional>
 #include <span>
-#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "lyra/base/component_index.hpp"
+#include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
@@ -49,11 +49,11 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-inline auto Unsupported(source::SpanId span, std::string_view what)
+inline auto Unsupported(source::SpanId span, base::DiagFormat<> message)
     -> std::unexpected<diag::Diagnostic> {
   return diag::Fail(
       span, diag::DiagCode::kUnsupportedExpressionForm,
-      "{} in a constraint is not yet supported", what);
+      base::DiagMessage(message));
 }
 
 // The part a name reaches, named where the constraint is stated with each
@@ -975,7 +975,10 @@ auto SeriesWithoutPatterns(
             .type = lowerer.Owner().Unit().builtins.bit1,
             .evaluate = [span = lowerer.HirExprs().Get(clause.expr).span](
                             const WalkFrame&) -> diag::Result<mir::ExprId> {
-              return Unsupported(span, "a pattern-matching condition");
+              return Unsupported(
+                  span,
+                  "a pattern-matching condition in a constraint is not yet "
+                  "supported");
             }});
   }
   return lowerer.DomainAt(declared_in).Series(std::move(terms));

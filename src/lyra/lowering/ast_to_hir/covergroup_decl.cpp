@@ -73,12 +73,6 @@ namespace lyra::lowering::ast_to_hir {
 
 namespace {
 
-auto Fail(source::SpanId span, std::string_view what) {
-  return diag::Fail(
-      span, diag::DiagCode::kUnsupportedClassFeature, "{} is not yet supported",
-      what);
-}
-
 // The instance or the class a symbol is declared in: what replicates it.
 auto ReplicatorOf(const slang::ast::Symbol& symbol)
     -> const slang::ast::Symbol* {
@@ -335,10 +329,10 @@ class DeclBuilder {
       const slang::ast::Symbol* target = block.target->getSymbolReference();
       if (target == nullptr || ReplicatorOf(*target) != home ||
           &ReplicatingScope(*target) != replicating) {
-        return Fail(
-            frame_.InternSpan(span_),
+        return diag::Fail(
+            frame_.InternSpan(span_), diag::DiagCode::kUnsupportedClassFeature,
             "a covergroup sampled where a block of another scope or class "
-            "begins or ends");
+            "begins or ends is not yet supported");
       }
       at_blocks.events.push_back(
           hir::BlockEvent{
@@ -678,9 +672,11 @@ class DeclBuilder {
         const auto& with = expr.as<slang::ast::BinSelectWithFilterExpr>();
         for (const slang::ast::CoverpointSymbol* point : cross.targets) {
           if (point->getType().isFloating()) {
-            return Fail(
+            return diag::Fail(
                 frame_.InternSpan(frontend::SpanOf(with.sourceRange)),
-                "a cross's 'with' filter over a coverpoint of real values");
+                diag::DiagCode::kUnsupportedClassFeature,
+                "a cross's 'with' filter over a coverpoint of real values is "
+                "not yet supported");
           }
         }
         auto candidates = Select(cross, with.expr, selects);

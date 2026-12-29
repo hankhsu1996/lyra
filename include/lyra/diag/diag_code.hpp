@@ -56,6 +56,19 @@ enum class DiagCode : std::uint32_t {
   // module contains, a package's or the compilation-unit scope's, where the
   // standard dumps the module the call is made from (LRM 21.7.3.1).
   kErrorDumpPortsOfNoModule,
+  // The front end accepted `$inferred_clock` in a sequence or property
+  // instantiated where no clocking event is in force, which the standard makes
+  // an error (LRM 16.14.7).
+  kErrorInferredClockOfNoClock,
+  // The front end accepted a member of an untagged union whose value is no
+  // bits, which the standard admits only in a tagged union (LRM 7.3).
+  kErrorUnionMemberWithoutBits,
+  // The front end accepted a `$timeformat` with some of its arguments, which
+  // the standard gives all four or none (LRM 20.4.3).
+  kErrorTimeFormatArguments,
+  // The front end accepted `$rose` or `$fell` over a value that has no least
+  // significant bit, whose change is what each reports (LRM 16.9.3).
+  kErrorEdgeOfAValueWithoutBits,
 
   kHostInvalidCliArgs,
   kHostInvalidManifest,

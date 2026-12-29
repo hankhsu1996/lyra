@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "lyra/abi/records.hpp"
+#include "lyra/base/diag_message.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/reflection.hpp"
 #include "lyra/runtime/scope_holder.hpp"
@@ -249,9 +250,9 @@ class VpiObjectHandles {
 template <typename T>
 using VpiAnswer = std::expected<T, std::string>;
 
-// Why a question answers nothing: what it asks of is not yet supported, or the
-// object has no such property.
-[[nodiscard]] auto VpiNotYet(std::string_view what)
+// Why a question answers nothing: what `message` says is not yet supported, or
+// the object has no such property.
+[[nodiscard]] auto VpiNotYet(base::DiagFormat<> message)
     -> std::unexpected<std::string>;
 [[nodiscard]] auto VpiNotAProperty() -> std::unexpected<std::string>;
 

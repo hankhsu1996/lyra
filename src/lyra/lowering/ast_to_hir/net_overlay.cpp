@@ -139,15 +139,15 @@ auto NetsOfOperands(
 
 auto NetSideOfLvalue(
     StructuralScopeLowerer& scope, const slang::ast::Symbol& eval_scope,
-    const slang::ast::Expression& expr, source::Span span, diag::DiagCode code,
-    WalkFrame frame) -> diag::Result<hir::ExprId> {
+    const slang::ast::Expression& expr, source::Span span, WalkFrame frame)
+    -> diag::Result<hir::ExprId> {
   slang::ast::EvalContext eval_context(
       eval_scope, slang::ast::EvalFlags::SpecparamsAllowed);
   for (const slang::ast::Expression* operand : NetOperands(expr)) {
     if (!NetsOfPart(eval_context, *operand).empty()) continue;
     if (ArgLValue(*operand) != nullptr) {
       return diag::Fail(
-          frame.InternSpan(span), code,
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedStructuralMember,
           "an assignment pattern naming a net of another width than the "
           "element it stands for is not yet supported in an 'inout' connection "
           "or an alias");
@@ -156,14 +156,14 @@ auto NetSideOfLvalue(
     // of instances (LRM 23.3.3.5).
     if (slang::ast::ValuePath(*operand, eval_context).rootSymbol() == nullptr) {
       return diag::Fail(
-          frame.InternSpan(span), code,
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedStructuralMember,
           "an assignment pattern shared out over an array of instances is not "
           "yet supported in an 'inout' connection");
     }
     // LRM 10.11 `net_lvalue` holds each operand to a constant select of a net,
     // and the front end only warns of an index no element has.
     return diag::Fail(
-        frame.InternSpan(span), code,
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedStructuralMember,
         "a select of a net at an index that is unknown or out of range is "
         "not yet supported in a connection or an alias");
   }

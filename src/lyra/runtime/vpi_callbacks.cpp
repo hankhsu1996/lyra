@@ -108,33 +108,6 @@ auto AbsentFeature(PLI_INT32 reason) -> std::optional<std::string> {
   }
 }
 
-// What a reason needs that VPI does not hand out yet, none for any other.
-auto ObjectNotYetReached(PLI_INT32 reason) -> std::optional<std::string> {
-  switch (reason) {
-    case cbStmt:
-    case cbForce:
-    case cbRelease:
-    case cbAssign:
-    case cbDeassign:
-      return "a callback on a statement";
-    case cbStartOfFrame:
-    case cbEndOfFrame:
-      return "a callback on a frame";
-    case cbStartOfThread:
-    case cbEndOfThread:
-    case cbEnterThread:
-      return "a callback on a thread";
-    case cbCreateObj:
-    case cbReclaimObj:
-    case cbEndOfObject:
-      return "a callback on a class object or a transient object";
-    case cbTchkViolation:
-      return "a callback on a timing check, which no run carries out yet,";
-    default:
-      return std::nullopt;
-  }
-}
-
 // The kind of array a variable of `type` is, none for one that is no array.
 auto ArrayKind(const VpiObject& object, PLI_INT32 type)
     -> std::optional<PLI_INT64> {
@@ -479,10 +452,28 @@ auto VpiCallbacks::Attach(
   if (std::optional<std::string> absent = AbsentFeature(reason)) {
     return Refused("this simulator has no " + *absent);
   }
-  if (std::optional<std::string> unreached = ObjectNotYetReached(reason)) {
-    return VpiNotYet(*unreached);
-  }
   switch (reason) {
+    case cbStmt:
+    case cbForce:
+    case cbRelease:
+    case cbAssign:
+    case cbDeassign:
+      return VpiNotYet("a callback on a statement is not yet supported");
+    case cbStartOfFrame:
+    case cbEndOfFrame:
+      return VpiNotYet("a callback on a frame is not yet supported");
+    case cbStartOfThread:
+    case cbEndOfThread:
+    case cbEnterThread:
+      return VpiNotYet("a callback on a thread is not yet supported");
+    case cbCreateObj:
+    case cbReclaimObj:
+    case cbEndOfObject:
+      return VpiNotYet(
+          "a callback on a class object or a transient object is not yet "
+          "supported");
+    case cbTchkViolation:
+      return VpiNotYet("a callback on a timing check is not yet supported");
     case cbValueChange:
     case cbSizeChange:
       return AttachToChange(id, given, object);
@@ -518,7 +509,9 @@ auto VpiCallbacks::AttachToChange(
   }
   const auto* variable = std::get_if<VariableObject>(&*object);
   if (variable == nullptr) {
-    return VpiNotYet("a change of an object that is no variable");
+    return VpiNotYet(
+        "a callback on a change of an object that is no variable is not yet "
+        "supported");
   }
   const PLI_INT32 type = TypeOfActual(*object, kLatest);
   // A parameter holds the value elaboration gave it for the whole run (LRM
@@ -604,7 +597,9 @@ auto VpiCallbacks::AttachToDisable(
   CancellationTarget* target =
       DisableTargetOf(*scope->declaration, InstanceOf(scope->holder));
   if (target == nullptr) {
-    return VpiNotYet("a disable of a block no instance holds");
+    return VpiNotYet(
+        "a callback on a disable of a task imported from C is not yet "
+        "supported");
   }
   disable_listeners_[target].push_back(id);
   return Attachment{OnDisable{.object = *object, .target = target}};

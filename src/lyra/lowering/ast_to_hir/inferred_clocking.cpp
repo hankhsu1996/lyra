@@ -193,7 +193,7 @@ auto ResolvedClockingEvent(
       frame.expansion_stack, event.expr.as<slang::ast::CallExpression>());
   if (!instance->clock.has_value()) {
     return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedTimingControlKind,
+        frame.InternSpan(span), diag::DiagCode::kErrorInferredClockOfNoClock,
         "this '$inferred_clock' names no clocking event, because none is in "
         "force where its sequence or property is instantiated");
   }

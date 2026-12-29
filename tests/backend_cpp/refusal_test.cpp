@@ -109,6 +109,10 @@ TEST(CppBackendRefusal, ANodeWithNoFormIsReportedAsUnsupported) {
        std::views::zip(refusals.Entries(), kWrittenAt)) {
     const diag::Diagnostic& said = refusal.diagnostic;
     EXPECT_EQ(said.Kind(), diag::DiagKind::kUnsupported) << said.message;
+    EXPECT_EQ(
+        said.message,
+        "a null value of type 'lyra::value::Real' is not yet supported with "
+        "'--backend cpp'");
     EXPECT_EQ(refusal.SpanOf(said.span), written_at) << said.message;
   }
 

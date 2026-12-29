@@ -234,13 +234,13 @@ auto LowerMemberDefault(
   return std::optional<hir::ConstantValue>{*std::move(value_or)};
 }
 
-// How a property or a structure member of type `type` is declared random
-// (LRM 18.4). A `randc` one runs through a permutation of its values, held
-// for a value of up to 64 bits, which LRM 18.4.2 lets an implementation limit
-// it to; an array's elements are each such a value.
+// How `variable`, a property or a structure member, is declared random (LRM
+// 18.4). A `randc` one runs through a permutation of its values, held for a
+// value of up to 64 bits, which LRM 18.4.2 lets an implementation limit it to;
+// an array's elements are each such a value.
 auto RandomQualifierOf(
-    const slang::ast::Type& type, slang::ast::RandMode mode,
-    source::SpanId span) -> diag::Result<support::RandomQualifier> {
+    const slang::ast::ValueSymbol& variable, slang::ast::RandMode mode,
+    UnitLowerer& unit_lowerer) -> diag::Result<support::RandomQualifier> {
   const support::RandomQualifier declared = DeclaredRandomQualifier(mode);
   switch (declared) {
     case support::RandomQualifier::kNone:
@@ -249,15 +249,15 @@ auto RandomQualifierOf(
     case support::RandomQualifier::kRandc:
       break;
   }
-  const slang::ast::Type* value = &type.getCanonicalType();
+  const slang::ast::Type* value = &variable.getType().getCanonicalType();
   while (value->isUnpackedArray()) {
     value = &value->getArrayElementType()->getCanonicalType();
   }
   if (value->isIntegral() && value->getBitWidth() > 64) {
     return diag::Fail(
-        span, diag::DiagCode::kUnsupportedClassFeature,
-        "a 'randc' variable of {} bits is wider than the 64 bits supported",
-        value->getBitWidth());
+        unit_lowerer.InternSpan(frontend::PointSpanOf(variable.location)),
+        diag::DiagCode::kUnsupportedClassFeature,
+        "a 'randc' variable wider than 64 bits is not yet supported");
   }
   return declared;
 }
@@ -278,7 +278,7 @@ auto LowerUnpackedAggregateFields(
     if (!default_or) {
       return std::unexpected(std::move(default_or.error()));
     }
-    auto random = RandomQualifierOf(field->getType(), field->randMode, span);
+    auto random = RandomQualifierOf(*field, field->randMode, unit_lowerer);
     if (!random) return std::unexpected(std::move(random.error()));
     out.push_back(
         hir::UnpackedAggregateField{
@@ -399,7 +399,7 @@ auto LowerUnpackedUnion(
                     PartOnlyATaggedUnionMayHold(field->getType())) {
               return diag::Fail(
                   unit_lowerer.InternSpan(decl_span),
-                  diag::DiagCode::kUnsupportedTypeKind,
+                  diag::DiagCode::kErrorUnionMemberWithoutBits,
                   "an untagged union member cannot hold a '{}'; only a tagged "
                   "union may hold one",
                   part->toString());
@@ -629,11 +629,14 @@ auto TranslateType(
       return hir::Type{hir::VirtualInterfaceType{
           .scope_class = unit_lowerer.InterfaceClassOf(
               canonical.as<slang::ast::VirtualInterfaceType>().iface)}};
+    // What is left is no type a value has: a type the front end gives a formal
+    // whose argument stands in its place, and one it reported an error on.
     default:
-      return diag::Fail(
-          unit_lowerer.InternSpan(decl_span),
-          diag::DiagCode::kUnsupportedTypeKind,
-          "the type '{}' is not yet supported", canonical.toString());
+      throw InternalError(
+          std::format(
+              "TranslateType: '{}' is the type of no value a design holds -- "
+              "please report this as a bug",
+              canonical.toString()));
   }
 }
 
@@ -1232,8 +1235,7 @@ auto UnitLowerer::DeclareStorage(
     }
     auto prop_type = InternPropertyType(prop, span);
     if (!prop_type) return std::unexpected(std::move(prop_type.error()));
-    auto random =
-        RandomQualifierOf(prop.getType(), prop.randMode, InternSpan(span));
+    auto random = RandomQualifierOf(prop, prop.randMode, *this);
     if (!random) return std::unexpected(std::move(random.error()));
     // LRM 8.9 / 8.10 keyword position: `static <T> x` marks a type-associated
     // property, whose storage the type owns rather than each object of it.

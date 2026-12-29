@@ -65,9 +65,9 @@ struct BuiltUnit {
 // module's text, so a body lowered again to the same module is not compiled
 // again. Before either is kept, the module is checked against the runtime
 // library this compiler ships, which is the library the program links: a
-// module naming an entry that library does not publish is refused by name, so
-// the absence is reported as an operation nobody wrote rather than as a link
-// that cannot resolve a symbol. `positions` says where the body's pieces of
+// module naming an entry that library does not publish is this compiler's own
+// defect, reported by the entry's name rather than as a link that cannot
+// resolve a symbol. `positions` says where the body's pieces of
 // source are, which only the module of its static data reads, so the code's
 // object follows what the text means and not where it lies -- except in a
 // build stating lines for a debugger, whose code says the line of each of its

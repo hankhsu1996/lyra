@@ -52,12 +52,6 @@ enum class FormatParseError : std::uint8_t {
   kModifierNotPermitted,
 };
 
-// What a width or a precision too great for a field to have is told as,
-// whenever the format string is parsed.
-inline constexpr std::string_view kFieldNumberTooGreat =
-    "a field width or a precision above 2147483647 in a format string is not "
-    "yet supported";
-
 // Either the directives or the first malformed one, never both. `error_offset`
 // locates the offending `%` within the format text, so a compile-time caller
 // can resolve it against the format string's source span.
