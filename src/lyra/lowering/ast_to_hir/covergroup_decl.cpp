@@ -146,25 +146,20 @@ auto ValueTypeOf(const slang::ast::ClassType& counted_by)
   return parameter->as<slang::ast::TypeParameterSymbol>().targetType.getType();
 }
 
-// How the front end casts a value of a covergroup's range list to an
-// enumeration a coverpoint compares at. It casts one a bin holds explicitly,
-// from a value bound at the enumeration's base type, and leaves one a cross
-// bin intersects with to the enumeration's own assignment rules.
-enum class EnumerationCast : std::uint8_t { kExplicit, kImplicit };
-
 // The value `element`, a single value or the end of a range, as its source
 // writes it, without the front end's cast to the coverpoint's type: resolving
 // it to that type needs the bits the cast drops (LRM 19.5.7), and the class
 // counting the coverpoint does it as it takes the value. The front end states
-// the cast as an implicit conversion, except where `cast` says otherwise of an
-// enumeration; a cast the value itself writes is kept. A coverpoint of real
-// values takes the value cast, since the clause resolves nothing for one.
+// the cast as an implicit conversion, and one to an enumeration as an explicit
+// conversion of a value of its base type; a cast the value itself writes is
+// kept. A coverpoint of real values takes the value cast, since the clause
+// resolves nothing for one.
 auto WrittenValue(
-    const slang::ast::Expression& element, const slang::ast::Type& point_type,
-    EnumerationCast cast) -> const slang::ast::Expression& {
+    const slang::ast::Expression& element, const slang::ast::Type& point_type)
+    -> const slang::ast::Expression& {
   const slang::ast::Expression* written = &element;
   if (point_type.isFloating()) return *written;
-  if (cast == EnumerationCast::kExplicit && point_type.isEnum() &&
+  if (point_type.isEnum() &&
       written->kind == slang::ast::ExpressionKind::Conversion) {
     written = &written->as<slang::ast::ConversionExpression>().operand();
   }
@@ -372,13 +367,11 @@ class DeclBuilder {
   // of a range as its source writes it.
   auto Elements(
       const slang::ast::CoverpointSymbol& point,
-      std::span<const slang::ast::Expression* const> values,
-      EnumerationCast cast) -> diag::Result<std::vector<hir::ExprId>> {
+      std::span<const slang::ast::Expression* const> values)
+      -> diag::Result<std::vector<hir::ExprId>> {
     const slang::ast::Type& type = point.getType();
     const auto written = [&](const slang::ast::Expression& value)
-        -> const slang::ast::Expression& {
-      return WrittenValue(value, type, cast);
-    };
+        -> const slang::ast::Expression& { return WrittenValue(value, type); };
     std::vector<hir::ExprId> elements;
     for (const slang::ast::Expression* value : values) {
       const auto* range = value->as_if<slang::ast::ValueRangeExpression>();
@@ -400,7 +393,7 @@ class DeclBuilder {
       -> diag::Result<std::vector<hir::ExprId>> {
     return Elements(
         bin.getParentScope()->asSymbol().as<slang::ast::CoverpointSymbol>(),
-        values, EnumerationCast::kExplicit);
+        values);
   }
 
   static auto KindOf(const slang::ast::CoverageBinSymbol& bin) -> hir::BinKind {
@@ -617,8 +610,7 @@ class DeclBuilder {
         }
         auto point = owner_->CoverpointRefOf(selected, span);
         if (!point) return std::unexpected(std::move(point.error()));
-        auto intersect = Elements(
-            selected, condition.intersects, EnumerationCast::kImplicit);
+        auto intersect = Elements(selected, condition.intersects);
         if (!intersect) return std::unexpected(std::move(intersect.error()));
         return add(
             hir::SelectBinsOf{
