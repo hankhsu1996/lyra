@@ -1165,15 +1165,29 @@ auto LowerOnPlanes(
       const bool is_signed = reads_signed(0);
       return words.ToInt64(operand, is_signed);
     }
-    // The position an index names, in the type position arithmetic is done
-    // in: all x where it names none.
+    // The number an index holds, in the type position arithmetic is done in:
+    // all x where it holds x or z, and held to the limit on its side where it
+    // is past every position.
     case IntegralOp::kToPosition: {
       const Planes index = load(0);
       const value::IntegralShape& index_shape = shape(0);
       const NamedPosition position = words.PositionNamed(index, index_shape);
-      llvm::Value* const names_none = words.Not(position.named);
+      llvm::Value* at = position.at;
+      // An index no wider than this cannot hold a number past the limit.
+      if (index_shape.width > 32) {
+        llvm::Value* limit = builder.getInt64(value::kPositionLimit);
+        if (position.can_be_negative) {
+          limit = builder.CreateSelect(
+              builder.CreateICmpSLT(index.value, Clear(index.value->getType())),
+              llvm::ConstantInt::getSigned(
+                  builder.getInt64Ty(), -value::kPositionLimit),
+              limit);
+        }
+        at = builder.CreateSelect(position.named, at, limit);
+      }
+      llvm::Value* const unknown = words.AnySet(index.unknown);
       const bool holds_unknown = answers_unknown();
-      return words.AllXWhere(names_none, Known(position.at), holds_unknown);
+      return words.AllXWhere(unknown, Known(at), holds_unknown);
     }
     case IntegralOp::kHasUnknown:
       return words.AnySet(load(0).unknown);

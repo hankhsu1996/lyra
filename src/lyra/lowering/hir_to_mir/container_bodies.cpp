@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -770,17 +771,21 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
           const auto grow = [&] {
             mir::Block grows;
             mir::Builder grows_builder = block.Into(grows);
+            const PlaceAt array =
+                ParameterArray(p[0], support::Mutability::kMutable);
+            const mir::ExprId count = CheckedCount(
+                code, grows_builder,
+                ClampToBound(
+                    code, grows_builder, BoundsOf(array),
+                    BuildToInt64Call(
+                        Unit(), grows_builder,
+                        position(grows_builder, reached))));
             Statement(
                 grows_builder,
                 grows_builder.Add(
                     mir::MakeAssignExpr(
                         Unit().builtins, Written(grows_builder, p[0]),
-                        KeptAndGrown(
-                            code, grows_builder,
-                            ParameterArray(p[0], support::Mutability::kMutable),
-                            BuildToInt64Call(
-                                Unit(), grows_builder,
-                                position(grows_builder, reached))))));
+                        KeptAndGrown(code, grows_builder, array, count))));
             const std::array reaches_past{
                 mir::BuildMachineIntComparison(
                     Unit(), block, mir::BinaryOp::kGreaterThan, taken(block),
@@ -2931,7 +2936,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         Declaration(support::BuiltinFn::kDynamicArrayNew),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          const mir::ExprId count = RequestedCount(block, p[0]);
+          const mir::ExprId count = RequestedCount(code, block, p[0]);
           const mir::ExprId made = Built(
               code, block, Unbounded(), count,
               [&](mir::Builder body, mir::LocalId) {
@@ -2951,21 +2956,20 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                   .value = KeptAndGrown(
                       code, block,
                       ParameterArray(p[1], support::Mutability::kReadOnly),
-                      RequestedCount(block, p[0]))});
+                      RequestedCount(code, block, p[0]))});
         });
   }
 
   // An array held to the bounds of the array `from(block)` names and `count`
-  // elements long, a machine count, as far as they admit: each one the element
-  // at the same index of that array as far as it reaches and the element
-  // default past it (LRM 7.5.1).
+  // elements long, a machine count they admit: each one the element at the same
+  // index of that array as far as it reaches and the element default past it
+  // (LRM 7.5.1).
   auto KeptAndGrown(
       mir::CallableCode& code, mir::Builder block, const PlaceAt& from,
       mir::ExprId count) -> mir::ExprId {
     const BoundsAt bounds = BoundsOf(from);
     return Built(
-        code, block, bounds, ClampToBound(code, block, bounds, count),
-        [&](mir::Builder body, mir::LocalId index) {
+        code, block, bounds, count, [&](mir::Builder body, mir::LocalId index) {
           const mir::ExprId kept = mir::BuildMachineIntComparison(
               Unit(), body, mir::BinaryOp::kLessThan, CountNow(body, index),
               ElementCount(Unit(), body, WholeType(), from(body)));
@@ -2992,14 +2996,13 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
           const mir::TypeId machine = Unit().builtins.machine_int64;
-          const mir::ExprId count =
-              block.AsValue(Unit().types, Referent(block, p[1], machine));
+          const PlaceAt from =
+              ParameterArray(p[0], support::Mutability::kReadOnly);
+          const mir::ExprId count = ClampToBound(
+              code, block, BoundsOf(from),
+              block.AsValue(Unit().types, Referent(block, p[1], machine)));
           block.AppendStmt(
-              mir::ReturnStmt{
-                  .value = KeptAndGrown(
-                      code, block,
-                      ParameterArray(p[0], support::Mutability::kReadOnly),
-                      count)});
+              mir::ReturnStmt{.value = KeptAndGrown(code, block, from, count)});
         });
   }
 
@@ -3116,9 +3119,30 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                     .mutability = support::Mutability::kMutable}})});
   }
 
+  // `count`, the machine count of elements the design makes an array hold,
+  // which it is told is wrong where it is more than the `int` that `size()`
+  // answers can say (LRM 7.5.2, 7.10.2.1).
+  auto CheckedCount(
+      mir::CallableCode& code, mir::Builder block, mir::ExprId count)
+      -> mir::ExprId {
+    constexpr std::int64_t kMost = std::numeric_limits<std::int32_t>::max();
+    const mir::LocalId asked = DeclaredCount(code, block, count);
+    mir::AppendRunTimeCheck(
+        Unit(), block,
+        mir::BuildMachineIntComparison(
+            Unit(), block, mir::BinaryOp::kLessEqual, CountNow(block, asked),
+            mir::BuildMachineIntLiteral(Unit(), block, kMost)),
+        base::DiagMessage(
+            "an array cannot be made to hold more than {} elements", kMost)
+            .TakeText());
+    return CountNow(block, asked);
+  }
+
   // The size a `new[]` was given, as a machine count, which the design is told
   // is wrong where it is negative (LRM 7.5.1).
-  auto RequestedCount(mir::Builder block, mir::LocalId size) -> mir::ExprId {
+  auto RequestedCount(
+      mir::CallableCode& code, mir::Builder block, mir::LocalId size)
+      -> mir::ExprId {
     const mir::TypeId int_type = Unit().builtins.machine_int64;
     const mir::TypeId reference = Unit().types.Intern(
         mir::Type{mir::ReferenceType{
@@ -3139,7 +3163,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
             "the size given to a dynamic array's new[] is "
             "negative")
             .TakeText());
-    return read();
+    return CheckedCount(code, block, read());
   }
 
   // LRM 7.5.2, 7.10.2.1: how many elements the array holds, as an `int`.

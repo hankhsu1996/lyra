@@ -120,19 +120,6 @@ auto WrapIndexAsPosition(
       PositionArithmetic(unit, block));
 }
 
-auto BuildSpanEnd(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId start,
-    mir::ExprId count, bool up) -> mir::ExprId {
-  const mir::ExprId from = BuildOrdinalPosition(unit, block, start);
-  const mir::ExprId lhs = BuildOrdinalPosition(unit, block, count);
-  const mir::ExprId rhs = BuildConstantPosition(unit, block, 1);
-  const mir::ExprId extent =
-      Arithmetic(unit, block, mir::BinaryOp::kSub, lhs, rhs);
-  return Arithmetic(
-      unit, block, up ? mir::BinaryOp::kAdd : mir::BinaryOp::kSub, from,
-      extent);
-}
-
 auto SliceCount(const mir::CompilationUnit& unit, mir::TypeId result_type)
     -> std::uint64_t {
   const mir::Type& result = unit.types.Get(result_type);

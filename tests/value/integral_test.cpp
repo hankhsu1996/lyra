@@ -1228,9 +1228,10 @@ TEST(IntegralTest, AValueIsReadAndWrittenThroughAView) {
 }
 
 // A position is the one integer a select's operand stands for, or nothing: past
-// 64 bits the words above the first decide whether the value fits, no value is
-// reached past the limit a position may hold, and the position type an index
-// is brought to for arithmetic says the same.
+// 64 bits the words above the first decide whether the value fits, and no value
+// is reached past the limit a position may hold. The position type an index is
+// brought to for arithmetic is unknown only where the index is, and holds a
+// number past the limit at the limit on its side.
 TEST(IntegralTest, APositionIsReadTheSameWayWhateverCarriesIt) {
   EXPECT_EQ(ReadPosition(Logic8::FromInt(0xff)), 255);
   EXPECT_EQ(ReadPosition(Byte8::FromInt(-1)), -1);
@@ -1259,8 +1260,25 @@ TEST(IntegralTest, APositionIsReadTheSameWayWhateverCarriesIt) {
   EXPECT_EQ(ToPosition(Int::FromInt(9)).ToInt64(), 9);
   EXPECT_EQ(ToPosition(Byte8::FromInt(-9)).ToInt64(), -9);
   EXPECT_TRUE(ToPosition(Logic8{}).IsBitIdentical(Position{}));
-  EXPECT_TRUE(ToPosition(LongInt::FromInt(kPositionLimit + 1))
-                  .IsBitIdentical(Position{}));
+  EXPECT_EQ(
+      ToPosition(LongInt::FromInt(kPositionLimit + 1)).ToInt64(),
+      kPositionLimit);
+  EXPECT_EQ(
+      ToPosition(LongInt::FromInt(-kPositionLimit - 1)).ToInt64(),
+      -kPositionLimit);
+  EXPECT_EQ(ToPosition(BitVector<64>::FromInt(-1)).ToInt64(), kPositionLimit);
+  EXPECT_EQ(
+      ToPosition(
+          Unsigned65::FromWords(
+              std::array<std::uint64_t, 2>{7ULL, 1ULL}, no_unknown))
+          .ToInt64(),
+      kPositionLimit);
+  EXPECT_EQ(
+      ToPosition(
+          Signed65::FromWords(
+              std::array<std::uint64_t, 2>{7ULL, 1ULL}, no_unknown))
+          .ToInt64(),
+      -kPositionLimit);
   EXPECT_EQ(
       Slice<Bits4>(Bits8::FromInt(0xff), LongInt::FromInt(kPositionLimit + 1))
           .ToInt64(),

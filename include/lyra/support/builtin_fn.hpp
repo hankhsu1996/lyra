@@ -1971,8 +1971,9 @@ enum class BuiltinFn : std::uint16_t {
   // `kConvertFrom` reshapes another value of the same family into it.
   kFromIntegral,
   kConvertFrom,
-  // The position an index names, as a value position arithmetic can be done in
-  // without wrapping, and unknown where the index names none: every select,
+  // The number an index holds, as a value position arithmetic can be done in
+  // without wrapping: unknown where the index holds x or z, and a position
+  // outside every value where its magnitude is past them all. Every select,
   // and every ordinal a method takes, reaches the part it names through this.
   // It answers with the position type.
   kToPosition,
