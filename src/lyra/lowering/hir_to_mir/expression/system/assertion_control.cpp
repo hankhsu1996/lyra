@@ -176,7 +176,7 @@ auto LowerAssertionControlSystemSubroutineCallStmt(
   for (const hir::ExprId named :
        applied->named.value_or(std::vector<hir::ExprId>{})) {
     const auto& primary =
-        std::get<hir::PrimaryExpr>(process.HirBody().exprs.Get(named).data);
+        std::get<hir::PrimaryExpr>(process.HirExprs().Get(named).data);
     std::visit(
         Overloaded{
             [&](const hir::RoutedObjectRef& object) { of_scope(object); },

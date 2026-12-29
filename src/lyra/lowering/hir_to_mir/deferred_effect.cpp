@@ -12,14 +12,13 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/interface_member_access.hpp"
-#include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/subroutine_kind.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/class_shape.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
@@ -48,10 +47,10 @@ namespace {
 // The member access of a drive's target whose instance its landing is made on,
 // which the drive names (LRM 14.16).
 auto TargetAccessOf(
-    const ProcessLowerer& process, const hir::InstanceOfTarget& target)
+    const ExprLowerer& lowerer, const hir::InstanceOfTarget& target)
     -> const hir::InterfaceMemberAccessExpr& {
   const auto* access = std::get_if<hir::InterfaceMemberAccessExpr>(
-      &process.HirExprs().Get(target.access).data);
+      &lowerer.HirExprs().Get(target.access).data);
   if (access == nullptr) {
     throw InternalError(
         "TargetAccessOf: a drive landed on the instance its target reaches "
@@ -62,19 +61,19 @@ auto TargetAccessOf(
 
 // The effects of the NBA region of the slot a delay names (LRM 9.4.5).
 auto BuildNbaEffectsAfterCall(
-    ProcessLowerer& process, WalkFrame frame, const hir::DelayControl& delay)
+    ExprLowerer& lowerer, WalkFrame frame, const hir::DelayControl& delay)
     -> diag::Result<mir::Expr> {
-  auto& unit = process.Owner().Unit();
+  auto& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   auto duration_or =
-      process.LowerExpr(process.HirBody().exprs.Get(delay.duration), frame);
+      lowerer.LowerExpr(lowerer.HirExprs().Get(delay.duration), frame);
   if (!duration_or) return std::unexpected(std::move(duration_or.error()));
   DelayRead read = ReadDelayAmount(
-      unit, block, block.Add(*std::move(duration_or)), process.Resolution(),
+      unit, block, block.Add(*std::move(duration_or)), lowerer.Resolution(),
       {.integral = support::BuiltinFn::kNbaEffectsAfter,
        .real = support::BuiltinFn::kNbaEffectsAfterReal});
   return BuildRegionEffectsCallExpr(
-      process.Owner(), block, read.entry, std::move(read.operands));
+      lowerer.Owner(), block, read.entry, std::move(read.operands));
 }
 
 // The call of what lands a drive, made in the carrier's body on the instance
@@ -83,10 +82,9 @@ auto BuildNbaEffectsAfterCall(
 // block a name reaches, or the instance the target's member access reached
 // through a virtual interface.
 auto BuildLandingCallee(
-    ProcessLowerer& process, const WalkFrame& outer_frame,
-    ClosureBuilder& carrier, const hir::ClockingLanding& landing)
-    -> diag::Result<mir::Callee> {
-  UnitLowerer& unit_lowerer = process.Owner();
+    ExprLowerer& lowerer, const WalkFrame& outer_frame, ClosureBuilder& carrier,
+    const hir::ClockingLanding& landing) -> diag::Result<mir::Callee> {
+  UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder body = carrier.Body();
   const auto object_of = [&](const hir::LandingReceiver& receiver) {
@@ -95,14 +93,14 @@ auto BuildLandingCallee(
             [&](const hir::RoutedObjectRef& routed)
                 -> diag::Result<mir::ExprId> {
               return outer_frame.Builder().AsValue(
-                  unit.types, process.EnclosingScopeLowerer().RouteEnd(
+                  unit.types, lowerer.EnclosingScopeLowerer().RouteEnd(
                                   outer_frame, routed.id));
             },
             [&](const hir::InstanceOfTarget& target)
                 -> diag::Result<mir::ExprId> {
               return HeldInterfaceObject(
-                  process, outer_frame,
-                  TargetAccessOf(process, target).instance);
+                  lowerer, outer_frame,
+                  TargetAccessOf(lowerer, target).instance);
             }},
         receiver);
   };
@@ -111,7 +109,7 @@ auto BuildLandingCallee(
           [&](const hir::ClockingOutputLanding& own)
               -> diag::Result<mir::Callee> {
             mir::Direct direct =
-                process.EnclosingScopeLowerer().TranslateClockingLanding(own);
+                lowerer.EnclosingScopeLowerer().TranslateClockingLanding(own);
             direct.receiver = BuildObjectDeref(
                 unit, body,
                 BuildEnclosingScopeReceiver(
@@ -138,53 +136,53 @@ auto BuildLandingCallee(
 // says, built into `due`'s body. LRM 9.4.5 reads the count once where the
 // statement is reached, so it is lowered in the outer frame and carried in.
 auto BuildDueWaitStmt(
-    ProcessLowerer& process, const WalkFrame& outer_frame, ClosureBuilder& due,
+    ExprLowerer& lowerer, const WalkFrame& outer_frame, ClosureBuilder& due,
     const hir::EventControl& event, std::optional<hir::ExprId> repeat_count)
     -> diag::Result<mir::Stmt> {
   const WalkFrame due_frame = due.Frame();
   mir::Builder body = due.Body();
   if (!repeat_count.has_value()) {
-    return BuildEventWaitStmt(process, due_frame, body, event);
+    return BuildEventWaitStmt(lowerer, due_frame, body, event);
   }
-  UnitLowerer& unit_lowerer = process.Owner();
+  UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
-  auto count = process.LowerExpr(
-      process.HirBody().exprs.Get(*repeat_count), outer_frame);
+  auto count =
+      lowerer.LowerExpr(lowerer.HirExprs().Get(*repeat_count), outer_frame);
   if (!count) return std::unexpected(std::move(count.error()));
   const mir::ExprId trip_count = SnapshotValueIntoClosure(
       unit_lowerer, outer_frame, due,
       BuildTripCount(
           unit, outer_frame, outer_frame.Builder().Add(*std::move(count))));
-  return BuildRepeatedEventWaitStmt(process, due_frame, trip_count, event);
+  return BuildRepeatedEventWaitStmt(lowerer, due_frame, trip_count, event);
 }
 
 }  // namespace
 
 auto KeepInDueRegion(
-    ProcessLowerer& process, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const std::optional<hir::DelayControl>& delay, mir::Expr closure)
     -> diag::Result<mir::Expr> {
   // An effect carrying no control is due in this slot's NBA region (LRM
   // 4.4.2.4).
   auto effects = delay.has_value()
-                     ? BuildNbaEffectsAfterCall(process, frame, *delay)
+                     ? BuildNbaEffectsAfterCall(lowerer, frame, *delay)
                      : diag::Result<mir::Expr>(BuildRegionEffectsCallExpr(
-                           process.Owner(), frame.Builder(),
+                           lowerer.Owner(), frame.Builder(),
                            support::BuiltinFn::kNbaEffects));
   if (!effects) return std::unexpected(std::move(effects.error()));
   return BuildEmplacedClosure(
-      process.Owner().Unit(), frame, *std::move(effects), std::move(closure));
+      lowerer.Owner().Unit(), frame, *std::move(effects), std::move(closure));
 }
 
 auto SubmitOnceDue(
-    ProcessLowerer& process, WalkFrame frame, const hir::EventControl& event,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::EventControl& event,
     std::optional<hir::ExprId> repeat_count, mir::Expr closure)
     -> diag::Result<mir::Expr> {
-  mir::CompilationUnit& unit = process.Owner().Unit();
+  mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const mir::ExprId update = BuildKeptClosure(unit, block, std::move(closure));
   ClosureBuilder due(unit, frame, support::ClosureKind::kFnOnce);
-  auto wait = BuildDueWaitStmt(process, frame, due, event, repeat_count);
+  auto wait = BuildDueWaitStmt(lowerer, frame, due, event, repeat_count);
   if (!wait) return std::unexpected(std::move(wait.error()));
   due.Body().AppendStmt(*std::move(wait));
   const mir::ExprId started = block.Add(due.BuildCallOnce());
@@ -194,10 +192,9 @@ auto SubmitOnceDue(
 }
 
 auto BuildDriveLandingStmt(
-    ProcessLowerer& process, const WalkFrame& outer_frame,
-    ClosureBuilder& carrier, const hir::ClockingDriveControl& drive)
-    -> diag::Result<mir::Stmt> {
-  UnitLowerer& unit_lowerer = process.Owner();
+    ExprLowerer& lowerer, const WalkFrame& outer_frame, ClosureBuilder& carrier,
+    const hir::ClockingDriveControl& drive) -> diag::Result<mir::Stmt> {
+  UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder outer = outer_frame.Builder();
   mir::Builder body = carrier.Body();
@@ -206,8 +203,8 @@ auto BuildDriveLandingStmt(
       unit, outer, count_type,
       mir::BlankIntegralConstant(unit.types.Get(count_type).Integral()));
   if (drive.cycles.has_value()) {
-    auto cycles = process.LowerExpr(
-        process.HirBody().exprs.Get(*drive.cycles), outer_frame);
+    auto cycles =
+        lowerer.LowerExpr(lowerer.HirExprs().Get(*drive.cycles), outer_frame);
     if (!cycles) return std::unexpected(std::move(cycles.error()));
     const mir::ExprId trip_count =
         BuildTripCount(unit, outer_frame, outer.Add(*std::move(cycles)));
@@ -219,7 +216,7 @@ auto BuildDriveLandingStmt(
   const mir::ExprId cycles =
       SnapshotValueIntoClosure(unit_lowerer, outer_frame, carrier, count);
   auto landing =
-      BuildLandingCallee(process, outer_frame, carrier, drive.landing);
+      BuildLandingCallee(lowerer, outer_frame, carrier, drive.landing);
   if (!landing) return std::unexpected(std::move(landing.error()));
   const mir::ExprId landed = body.Add(
       mir::MakeCallExpr(
@@ -230,7 +227,7 @@ auto BuildDriveLandingStmt(
   return BuildAwaitStmt(unit_lowerer, body, landed);
 }
 
-auto DriveHandleOf(const ProcessLowerer& process, const hir::AssignExpr& assign)
+auto DriveHandleOf(const ExprLowerer& lowerer, const hir::AssignExpr& assign)
     -> std::optional<hir::ExprId> {
   const auto* deferred = std::get_if<hir::NonBlockingEffect>(&assign.timing);
   if (deferred == nullptr || !deferred->control.has_value()) {
@@ -243,13 +240,13 @@ auto DriveHandleOf(const ProcessLowerer& process, const hir::AssignExpr& assign)
   if (published == nullptr) return std::nullopt;
   const auto* target = std::get_if<hir::InstanceOfTarget>(&published->receiver);
   if (target == nullptr) return std::nullopt;
-  return TargetAccessOf(process, *target).instance.handle;
+  return TargetAccessOf(lowerer, *target).instance.handle;
 }
 
 auto RunWithoutLineage(
-    ProcessLowerer& process, const WalkFrame& frame, support::BuiltinFn run,
+    ExprLowerer& lowerer, const WalkFrame& frame, support::BuiltinFn run,
     mir::Expr started) -> mir::Expr {
-  mir::CompilationUnit& unit = process.Owner().Unit();
+  mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const mir::ExprId started_id = block.Add(std::move(started));
   return mir::MakeRuntimeCall(

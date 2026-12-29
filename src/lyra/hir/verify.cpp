@@ -36,6 +36,7 @@
 #include "lyra/hir/delay3.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/expression_arenas.hpp"
 #include "lyra/hir/gate_instance.hpp"
 #include "lyra/hir/interface_member_access.hpp"
 #include "lyra/hir/method_id.hpp"
@@ -425,25 +426,19 @@ struct ArenaReaches {
   const base::Arena<Pattern, PatternId>* patterns;
   // The trees a property is written in, which only a procedural body has.
   std::optional<PropertyTrees> properties;
-  // The constraints written in it (LRM 18.5, 18.7), which only a procedural
-  // body has.
-  const base::Arena<Constraint, ConstraintId>* constraints = nullptr;
+  // The constraints written in it (LRM 18.5, 18.7).
+  const base::Arena<Constraint, ConstraintId>* constraints;
   std::vector<std::vector<Reach>> at;
 
-  ArenaReaches(const ProceduralBody& body, std::function<std::string()> where)
+  ArenaReaches(
+      const ExpressionArenas& code, std::optional<PropertyTrees> properties,
+      std::function<std::string()> where)
       : where(std::move(where)),
-        exprs(&body.exprs),
-        patterns(&body.patterns),
-        properties(body.Trees().properties),
-        constraints(&body.constraints),
-        at(body.exprs.size()) {
-  }
-
-  ArenaReaches(const StructuralScope& scope, std::function<std::string()> where)
-      : where(std::move(where)),
-        exprs(&scope.exprs),
-        patterns(&scope.patterns),
-        at(scope.exprs.size()) {
+        exprs(&code.exprs),
+        patterns(&code.patterns),
+        properties(properties),
+        constraints(&code.constraints),
+        at(code.exprs.size()) {
   }
 };
 
@@ -515,10 +510,6 @@ struct Reacher {
   }
 
   void ThroughConstraint(ConstraintId id) const {
-    if (reaches->constraints == nullptr) {
-      throw InternalError(
-          "hir verify: a constraint was written where no body holds its tree");
-    }
     const Reacher from_constraint{
         .reaches = reaches, .from = std::nullopt, .holder = "a constraint"};
     ForEachConstraintOperand(*reaches->constraints, id, [&](ExprId e) {
@@ -1235,19 +1226,19 @@ void VerifyBody(
     const CompilationUnit& unit, const ProceduralBody& body,
     std::span<const StmtId> entered_at, const auto& reach_from_owner,
     const auto& where) {
-  ArenaReaches reaches{body, where};
+  ArenaReaches reaches{body.code, body.Trees().properties, where};
   for (const StmtId id : entered_at) {
     ReachFromStmt(body, reaches, id);
   }
   const auto from_variable =
       ReachFrom(reaches, std::nullopt, "a variable's declaration");
-  for (const ProceduralVarId id : body.procedural_vars.Ids()) {
+  for (const ProceduralVarId id : body.code.procedural_vars.Ids()) {
     // A variable declared and never defined holds no expression, and saying so
     // is not this check's to do.
-    if (!body.procedural_vars.IsDefined(id)) {
+    if (!body.code.procedural_vars.IsDefined(id)) {
       continue;
     }
-    const ProceduralVarDecl& variable = body.procedural_vars.Get(id);
+    const ProceduralVarDecl& variable = body.code.procedural_vars.Get(id);
     if (variable.init.has_value()) {
       from_variable(*variable.init, OperandSlot::kOperand);
     }
@@ -1819,7 +1810,7 @@ void VerifyScope(
     const CompilationUnit& unit, const StructuralScope& scope,
     const std::string& label) {
   const diag::FailureContext at(scope.span);
-  ArenaReaches reaches{scope, [&] { return label; }};
+  ArenaReaches reaches{scope.code, std::nullopt, [&] { return label; }};
   ReachFromDataObjects(reaches, scope);
   const auto reach_delay3 = [](const Delay3& delay, const auto& from) {
     std::visit(

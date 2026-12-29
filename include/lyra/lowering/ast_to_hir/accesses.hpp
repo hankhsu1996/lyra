@@ -16,6 +16,7 @@
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/param_direction.hpp"
 #include "lyra/hir/timing.hpp"
+#include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/support/event_edge.hpp"
@@ -30,14 +31,11 @@ class SubroutineSymbol;
 
 namespace lyra::lowering::ast_to_hir {
 
-class StructuralScopeLowerer;
-
 // The storage elaboration sealed that `expr` reads, which a wait for `edge` of
 // it watches for as long as it lasts. `lowered` is what lowering `expr` added,
 // which names the part `expr` reads where `expr` is that part's select.
-template <typename Lowerer>
 auto CellsOfWaitedExpression(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& expr,
+    ExprLowerer& lowerer, WalkFrame frame, const slang::ast::Expression& expr,
     hir::ExprId lowered, support::EventEdge edge)
     -> diag::Result<std::vector<hir::StaticPrefix>>;
 
@@ -46,9 +44,9 @@ auto CellsOfWaitedExpression(
 // what `target` names, as an output argument names the place a call writes
 // (LRM 13.5). `lowered` is what lowering `target` added.
 auto CellsOfDrivenTarget(
-    StructuralScopeLowerer& lowerer, WalkFrame frame,
-    const slang::ast::Expression& target, const slang::ast::Symbol& containing,
-    hir::ExprId lowered) -> diag::Result<std::vector<hir::StaticPrefix>>;
+    ExprLowerer& lowerer, WalkFrame frame, const slang::ast::Expression& target,
+    const slang::ast::Symbol& containing, hir::ExprId lowered)
+    -> diag::Result<std::vector<hir::StaticPrefix>>;
 
 // The cells a call of `function` reads; what it writes, which an implicit list
 // excludes and the run orders by; every static variable it declares, which the

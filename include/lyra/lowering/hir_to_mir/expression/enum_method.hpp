@@ -24,10 +24,8 @@ namespace lyra::lowering::hir_to_mir {
 // answer is a member's value or the member count as an `int`; every other one
 // is worked out from the value and the member list.
 //
-// The value is wholly the operands', so the method means one thing wherever it
-// is written, a constraint included (LRM 18.3), and one template over the pass
-// class serves every context; explicit instantiations live in the
-// implementation file.
+// The value is wholly the operands', so the method means one thing in a program
+// and in a constraint (LRM 18.3).
 template <ValueLowerer Lowerer>
 auto LowerEnumMethod(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,

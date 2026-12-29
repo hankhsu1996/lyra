@@ -48,12 +48,9 @@ auto RangeAroundCenter(
 // lower. Every range a program evaluates -- in a set membership, a
 // distribution, a bin -- is read from here; a constraint answers the same
 // question with terms for the bounds a random variable decides, around a
-// center by the same arithmetic. One template over the pass class serves a
-// procedural body and a structural scope; explicit instantiations live in the
-// implementation file.
-template <ExprLowerer Lowerer>
+// center by the same arithmetic.
 auto ValueRangeBoundsOf(
-    Lowerer& lowerer, WalkFrame frame, const hir::ValueRangeExpr& range)
+    ExprLowerer& lowerer, WalkFrame frame, const hir::ValueRangeExpr& range)
     -> diag::Result<ValueRangeBounds<mir::ExprId>>;
 
 }  // namespace lyra::lowering::hir_to_mir

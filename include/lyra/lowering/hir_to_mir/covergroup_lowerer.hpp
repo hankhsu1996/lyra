@@ -20,7 +20,6 @@
 #include "lyra/lowering/hir_to_mir/coverage_library.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/sampled_history.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/callable_code.hpp"
@@ -189,33 +188,29 @@ void AddEmbeddedBlockEvents(
 // embeds made by the embedding object's method, which a class extending the
 // embedding one overrides (LRM 19.4.1), and any other by its class's
 // construction.
-template <ExprLowerer Lowerer>
 auto LowerCovergroupNewExpr(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::CovergroupNewExpr& created, mir::TypeId result_type)
     -> diag::Result<mir::Expr>;
 
 // A covergroup's built-in method (LRM 19.8): `sample` of the instance, and the
 // rest the coverage library's, of the instance's record, of an item's library
 // object, or of the type's record.
-template <ExprLowerer Lowerer>
 auto LowerCovergroupMethodCallExpr(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::CovergroupMethodCallExpr& call) -> diag::Result<mir::Expr>;
 
 // The options an `option` or a `type_option` names (LRM 19.7, 19.10): the
 // structure the coverage library keeps for the instance, the item or the type,
 // read and written in place.
-template <ExprLowerer Lowerer>
 auto CovergroupOptionsPath(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::CovergroupOptionsExpr& options) -> diag::Result<AccessPath>;
 
 // A coverage database function (LRM 19.9): the coverage library's function of
 // the same name.
-template <ExprLowerer Lowerer>
 auto LowerCoverageDatabaseCall(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     support::CoverageDatabaseCall database, const hir::CallExpr& call)
     -> diag::Result<mir::Expr>;
 

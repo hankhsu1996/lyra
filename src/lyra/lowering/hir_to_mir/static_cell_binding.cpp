@@ -84,7 +84,7 @@ auto KeptValueType(
       Overloaded{
           [&](hir::ProceduralVarId var) {
             return unit_lowerer.TranslateType(
-                body.procedural_vars.Get(var).type);
+                body.code.procedural_vars.Get(var).type);
           },
           [&](RepetitionCountId) {
             return unit_lowerer.Unit().builtins.int_type;
@@ -214,9 +214,9 @@ auto BindCells(
     enclosing.pop_back();
   };
   bind(bind, body.root_scope);
-  for (const hir::ExprId call : SampledValueCalls(body.exprs)) {
-    const diag::FailureContext at(body.exprs.Get(call).span);
-    for (KeptPiece& kept : KeptPieces(body, call)) {
+  for (const hir::ExprId call : SampledValueCalls(body.code.exprs)) {
+    const diag::FailureContext at(body.code.exprs.Get(call).span);
+    for (KeptPiece& kept : KeptPieces(body.code, call)) {
       // What keeps a piece is filled at every tick of its clock by a process
       // started where its home is brought up (LRM 16.9.3): an instance's, or
       // the design root's for a namespace's. A run-time class is made as the
@@ -228,7 +228,7 @@ auto BindCells(
             "run-time class's storage -- please report this as a bug");
       }
       const mir::TypeId cell_type = SampledHistoryTypeOf(
-          unit_lowerer, body.exprs.Get(kept.piece).type, kept.kept_as);
+          unit_lowerer, body.code.exprs.Get(kept.piece).type, kept.kept_as);
       bindings.push_back(
           StaticCellBinding{
               .of = SampledHistoryCell{.call = call, .kept = std::move(kept)},

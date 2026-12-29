@@ -12,9 +12,8 @@ namespace lyra::lowering::hir_to_mir {
 // that hold some values, compared with one where the function asks whether the
 // count is that; `$isunknown` is a question of its own, which counts nothing.
 //
-// The value is wholly the operand's, so the function means one thing wherever
-// it is written, a constraint included (LRM 18.3), and one template over the
-// pass class serves every context.
+// The value is wholly the operand's, so the function means one thing in a
+// program and in a constraint (LRM 18.3).
 template <ValueLowerer Lowerer>
 auto LowerBitVectorSystemSubroutineCall(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,

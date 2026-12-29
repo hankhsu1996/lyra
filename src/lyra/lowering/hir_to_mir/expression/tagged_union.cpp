@@ -16,8 +16,7 @@
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -41,9 +40,8 @@ namespace {
 // contributes nothing: a member as wide as the union leaves no undefined
 // region, a `void` member contributes no bits of its own, and a union declaring
 // a single member needs no tag to tell its members apart.
-template <ExprLowerer Lowerer>
 auto BuildPackedTaggedValue(
-    Lowerer& lowerer, WalkFrame frame, const hir::PackedLayout& layout,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::PackedLayout& layout,
     const hir::TaggedUnionExpr& t, std::optional<mir::ExprId> payload,
     mir::TypeId result_type) -> mir::Expr {
   auto& unit = lowerer.Owner().Unit();
@@ -80,9 +78,8 @@ auto BuildPackedTaggedValue(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto LowerHirTaggedUnionExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::TaggedUnionExpr& t,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::TaggedUnionExpr& t,
     hir::TypeId union_type, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
   mir::Builder block = frame.Builder();
@@ -121,12 +118,5 @@ auto LowerHirTaggedUnionExpr(
   }
   return mir::MakeTaggedUnionExpr(*payload, t.member_index, result_type);
 }
-
-template auto LowerHirTaggedUnionExpr(
-    ProcessLowerer&, WalkFrame, const hir::TaggedUnionExpr&, hir::TypeId,
-    mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerHirTaggedUnionExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::TaggedUnionExpr&,
-    hir::TypeId, mir::TypeId) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

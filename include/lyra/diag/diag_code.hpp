@@ -20,7 +20,6 @@ enum class DiagCode : std::uint32_t {
   kUnsupportedStructuralMember,
   kUnsupportedStatementForm,
   kUnsupportedExpressionForm,
-  kUnsupportedStructuralExpressionForm,
   kUnsupportedNonVariableNamedReference,
   kUnsupportedTimingControlKind,
   kUnsupportedEventTriggerForm,

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <optional>
@@ -19,7 +18,6 @@
 #include "lyra/hir/derived_position_id.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/reads_storage_only.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/hir/value_ref.hpp"
@@ -27,10 +25,9 @@
 #include "lyra/lowering/hir_to_mir/access_summary.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
-#include "lyra/lowering/hir_to_mir/endpoint.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
@@ -63,20 +60,6 @@ namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
-// The member a routed leaf ends at, reached from the scope the route is counted
-// from: a scope's own lowering is that scope, and a procedural body's is the
-// scope enclosing the body. Only a route asks.
-auto BindRouted(
-    const StructuralScopeLowerer& scope, const WalkFrame& frame,
-    const hir::RoutedValueRef& reference) -> MemberPlace {
-  return BindEndpoint(scope, frame, reference);
-}
-auto BindRouted(
-    const ProcessLowerer& process, const WalkFrame& frame,
-    const hir::RoutedValueRef& reference) -> MemberPlace {
-  return BindEndpoint(process.EnclosingScopeLowerer(), frame, reference);
-}
-
 // Where a wait on the storage `place` names enrols, and what a report names
 // it by: the wrapper standing for that storage answers (LRM 9.4.2), so the
 // same storage is watched the same however the place was reached -- by its
@@ -99,45 +82,16 @@ auto WatchedPlaceOf(
           mir::LibraryTypeOf(unit.types, support::LibraryDecl::kWatchedPlace)));
 }
 
-// The storage of a variable the running body declares, as the place a wait on
-// it watches: its cell, or for a `ref` formal the reference (LRM 13.5.2). Only
-// a procedural body declares one.
-template <typename Lowerer>
-auto BodyVariablePlace(
-    Lowerer& lowerer, const WalkFrame& frame, mir::Builder block,
-    const hir::ProceduralVarRef& var) -> mir::ExprId {
-  if constexpr (!std::same_as<Lowerer, ProcessLowerer>) {
-    throw InternalError(
-        "BodyVariablePlace: a wait outside a procedural body named a variable "
-        "of one");
-  } else {
-    const hir::ProceduralVarDecl& decl =
-        lowerer.HirBody().procedural_vars.Get(var.var);
-    const WalkFrame block_frame = frame.WithBlock(&block.Body());
-    auto lowered = LowerHirPrimaryExprProc(
-        lowerer, block_frame, hir::Primary{var},
-        lowerer.Owner().TranslateType(decl.type));
-    if (!lowered) {
-      throw InternalError(
-          "BodyVariablePlace: a variable the body declares failed to lower as "
-          "the storage a wait enrols on");
-    }
-    return block.Add(*std::move(lowered));
-  }
-}
-
 }  // namespace
 
-template <typename Lowerer>
 auto BuildObservableCellExpr(
-    mir::Builder block, const WalkFrame& frame,
-    const mir::CompilationUnit& unit, Lowerer& lowerer,
+    mir::Builder block, const WalkFrame& frame, ExprLowerer& lowerer,
     const hir::ValueTarget& cell) -> mir::ExprId {
   return std::visit(
       Overloaded{
           [&](const hir::RoutedValueRef& reference) -> mir::ExprId {
-            return block.Add(EndpointCellExpr(
-                frame, unit, BindRouted(lowerer, frame, reference)));
+            return block.Add(LowerRoutedValueRefExpr(
+                lowerer.EnclosingScopeLowerer(), frame, reference));
           },
           [&](const hir::NamespaceValueRef& pkg) -> mir::ExprId {
             return block.Add(LowerNamespaceValueRefExpr(lowerer.Owner(), pkg));
@@ -234,9 +188,8 @@ auto OperandsWith(
 
 // `part` as a leaf of the code `lowerer` lowers at `frame` watches it, a
 // position the scope derives read from the object the code runs on.
-template <typename Lowerer>
 auto OperandsOf(
-    Lowerer& lowerer, const WalkFrame& frame, mir::Builder block,
+    ExprLowerer& lowerer, const WalkFrame& frame, mir::Builder block,
     const hir::PartPositions& part) -> PartOperands {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   return OperandsWith(unit, block, part, [&](hir::DerivedPositionId derived) {
@@ -284,19 +237,20 @@ struct ReportedCell {
   std::optional<hir::ExprId> compared;
 };
 
-template <typename Lowerer>
 auto ReportedCellOf(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::StaticPrefix& cell)
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::StaticPrefix& cell)
     -> ReportedCell {
-  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const mir::ExprId storage = std::visit(
       Overloaded{
           [&](const hir::ValueTarget& sealed) -> mir::ExprId {
-            return BuildObservableCellExpr(block, frame, unit, lowerer, sealed);
+            return BuildObservableCellExpr(block, frame, lowerer, sealed);
           },
           [&](const hir::ProceduralVarRef& var) -> mir::ExprId {
-            return BodyVariablePlace(lowerer, frame, block, var);
+            // The variable's own cell, or for a `ref` formal the reference
+            // (LRM 13.5.2).
+            return block.Add(
+                LowerProceduralVarRefExpr(lowerer, frame, var.var));
           }},
       cell.cell);
   hir::PartPositions part = hir::PositionsOf(cell.part);
@@ -311,10 +265,9 @@ auto ReportedCellOf(
 // there is an event, and which bits of that place's packed encoding it reads.
 // A change of its part is decided by being reached where a write says whether
 // the part changed, and otherwise by the watch of the part's value.
-template <typename Lowerer>
 auto BuildTriggerExpr(
     mir::Builder block, const WalkFrame& frame,
-    const mir::CompilationUnit& unit, Lowerer& lowerer,
+    const mir::CompilationUnit& unit, ExprLowerer& lowerer,
     const hir::StaticPrefix& static_prefix,
     const std::variant<mir::LocalId, ChangeOfItsPart>& decided_by,
     support::EventEdge edge) -> diag::Result<mir::ExprId> {
@@ -379,9 +332,8 @@ void ReportPartRead(
 // a cell is one elaboration sealed: a variable an activation declares lives
 // only as long as the activation, which a record of the body outlasts, and no
 // list of what a body accesses names one.
-template <typename Lowerer>
 auto StatedCellOf(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::StaticPrefix& cell)
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::StaticPrefix& cell)
     -> ReportedCell {
   std::visit(
       Overloaded{
@@ -545,9 +497,8 @@ auto ReportedPlace(
       });
 }
 
-template <typename Lowerer>
 void ReportCells(
-    Lowerer& lowerer, const WalkFrame& frame, mir::LocalId report,
+    ExprLowerer& lowerer, const WalkFrame& frame, mir::LocalId report,
     std::span<const hir::StaticPrefix> cells) {
   mir::Builder block = frame.Builder();
   for (const hir::StaticPrefix& cell : cells) {
@@ -558,9 +509,8 @@ void ReportCells(
   }
 }
 
-template <typename Lowerer>
 auto StateSummary(
-    Lowerer& lowerer, AccessSummaryBuilder& record,
+    ExprLowerer& lowerer, AccessSummaryBuilder& record,
     const hir::AccessSummary& summary) -> diag::Result<void> {
   if (summary.unreportable.has_value()) {
     record.Refuse(summary.unreportable->why, summary.unreportable->span);
@@ -665,9 +615,8 @@ namespace {
 
 // The trigger watching `leaf`, built in `target_block`: what a wait on the
 // leaf enrols.
-template <typename Lowerer>
 auto BuildTrigger(
-    mir::Builder target_block, const WalkFrame& frame, Lowerer& lowerer,
+    mir::Builder target_block, const WalkFrame& frame, ExprLowerer& lowerer,
     const ObservedLeaf& leaf) -> diag::Result<mir::ExprId> {
   auto& unit = lowerer.Owner().Unit();
   return std::visit(
@@ -697,9 +646,8 @@ auto BuildTrigger(
 
 }  // namespace
 
-template <typename Lowerer>
 auto BuildTriggerArray(
-    mir::Builder target_block, const WalkFrame& frame, Lowerer& lowerer,
+    mir::Builder target_block, const WalkFrame& frame, ExprLowerer& lowerer,
     std::span<const ObservedLeaf> leaves) -> diag::Result<mir::ExprId> {
   auto& unit = lowerer.Owner().Unit();
   std::vector<mir::ExprId> triggers;
@@ -721,10 +669,9 @@ namespace {
 
 // The wait the runtime's `entry` builds on `leaves`, in `storage_block`, and
 // the stop at it for `stop_block`.
-template <typename Lowerer>
 auto BuildLeafWaitStmt(
     support::BuiltinFn entry, mir::Builder storage_block,
-    mir::Builder stop_block, const WalkFrame& frame, Lowerer& lowerer,
+    mir::Builder stop_block, const WalkFrame& frame, ExprLowerer& lowerer,
     std::span<const ObservedLeaf> leaves) -> diag::Result<mir::Stmt> {
   const WalkFrame storage_frame = frame.WithBlock(&storage_block.Body());
   auto triggers =
@@ -743,20 +690,18 @@ auto BuildLeafWaitStmt(
 
 }  // namespace
 
-template <typename Lowerer>
 auto BuildWaitOnStmt(
     mir::Builder storage_block, mir::Builder stop_block, const WalkFrame& frame,
-    Lowerer& lowerer, std::span<const ObservedLeaf> leaves)
+    ExprLowerer& lowerer, std::span<const ObservedLeaf> leaves)
     -> diag::Result<mir::Stmt> {
   return BuildLeafWaitStmt(
       support::BuiltinFn::kWaitOn, storage_block, stop_block, frame, lowerer,
       leaves);
 }
 
-template <typename Lowerer>
 auto BuildWaitUntilStmt(
     mir::Builder storage_block, mir::Builder stop_block, const WalkFrame& frame,
-    Lowerer& lowerer, std::span<const ObservedLeaf> leaves)
+    ExprLowerer& lowerer, std::span<const ObservedLeaf> leaves)
     -> diag::Result<mir::Stmt> {
   return BuildLeafWaitStmt(
       support::BuiltinFn::kWaitUntil, storage_block, stop_block, frame, lowerer,
@@ -791,9 +736,8 @@ auto BuildStorageChangeTrigger(
       support::EventEdge::kAnyChange);
 }
 
-template <typename Lowerer>
 auto BuildValueChangeTrigger(
-    mir::Builder block, const WalkFrame& frame, Lowerer& lowerer,
+    mir::Builder block, const WalkFrame& frame, ExprLowerer& lowerer,
     const hir::PrefixCell& watched) -> diag::Result<mir::ExprId> {
   const std::array whole{
       hir::StaticPrefix{.cell = watched, .part = hir::WholeCell{}}};
@@ -806,10 +750,9 @@ namespace {
 
 // The wait the runtime's `entry` builds on the variables `sensitivity_list`
 // names, a change to any of them being the event, and the stop at it.
-template <typename Lowerer>
 auto BuildSensitivityWaitStmt(
     support::BuiltinFn entry, mir::Builder stop_block, const WalkFrame& frame,
-    Lowerer& lowerer, std::span<const hir::StaticPrefix> sensitivity_list)
+    ExprLowerer& lowerer, std::span<const hir::StaticPrefix> sensitivity_list)
     -> diag::Result<mir::Stmt> {
   return BuildStopAtWait(
       frame, stop_block, sensitivity_list, lowerer.Owner().Hir(),
@@ -824,9 +767,8 @@ auto BuildSensitivityWaitStmt(
 
 }  // namespace
 
-template <typename Lowerer>
 auto BuildValueChangeWaitStmt(
-    mir::Builder stop_block, const WalkFrame& frame, Lowerer& lowerer,
+    mir::Builder stop_block, const WalkFrame& frame, ExprLowerer& lowerer,
     std::span<const hir::StaticPrefix> sensitivity_list)
     -> diag::Result<mir::Stmt> {
   return BuildSensitivityWaitStmt(
@@ -834,9 +776,8 @@ auto BuildValueChangeWaitStmt(
       sensitivity_list);
 }
 
-template <typename Lowerer>
 auto BuildContinuousWaitStmt(
-    mir::Builder stop_block, const WalkFrame& frame, Lowerer& lowerer,
+    mir::Builder stop_block, const WalkFrame& frame, ExprLowerer& lowerer,
     std::span<const hir::StaticPrefix> sensitivity_list)
     -> diag::Result<mir::Stmt> {
   return BuildSensitivityWaitStmt(
@@ -845,8 +786,8 @@ auto BuildContinuousWaitStmt(
 }
 
 auto HoldImplicitList(
-    const WalkFrame& frame, const ProcessLowerer& lowerer,
-    mir::ConstantId summary) -> HeldWait {
+    const WalkFrame& frame, const ExprLowerer& lowerer, mir::ConstantId summary)
+    -> HeldWait {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const mir::LocalId pointer = DeclareReport(
@@ -880,7 +821,7 @@ auto HoldImplicitList(
 }
 
 auto StateDriveWritten(
-    const StructuralScopeLowerer& lowerer, AccessSummaryBuilder& record,
+    ExprLowerer& lowerer, AccessSummaryBuilder& record,
     const DriveDestination& destination, const DriveWrites& writes)
     -> diag::Result<void> {
   const WalkFrame& frame = record.Frame();
@@ -918,55 +859,5 @@ auto StateDriveWritten(
           }},
       writes);
 }
-
-// One instantiation per lowering a wait is built in.
-template auto BuildObservableCellExpr(
-    mir::Builder, const WalkFrame&, const mir::CompilationUnit&,
-    ProcessLowerer&, const hir::ValueTarget&) -> mir::ExprId;
-template auto BuildObservableCellExpr(
-    mir::Builder, const WalkFrame&, const mir::CompilationUnit&,
-    const StructuralScopeLowerer&, const hir::ValueTarget&) -> mir::ExprId;
-template auto StateSummary(
-    ProcessLowerer&, AccessSummaryBuilder&, const hir::AccessSummary&)
-    -> diag::Result<void>;
-template auto StateSummary(
-    const StructuralScopeLowerer&, AccessSummaryBuilder&,
-    const hir::AccessSummary&) -> diag::Result<void>;
-template auto BuildValueChangeTrigger(
-    mir::Builder, const WalkFrame&, ProcessLowerer&, const hir::PrefixCell&)
-    -> diag::Result<mir::ExprId>;
-template auto BuildTriggerArray(
-    mir::Builder, const WalkFrame&, ProcessLowerer&,
-    std::span<const ObservedLeaf>) -> diag::Result<mir::ExprId>;
-template auto BuildTriggerArray(
-    mir::Builder, const WalkFrame&, const StructuralScopeLowerer&,
-    std::span<const ObservedLeaf>) -> diag::Result<mir::ExprId>;
-template auto BuildWaitOnStmt(
-    mir::Builder, mir::Builder, const WalkFrame&, ProcessLowerer&,
-    std::span<const ObservedLeaf>) -> diag::Result<mir::Stmt>;
-template auto BuildWaitOnStmt(
-    mir::Builder, mir::Builder, const WalkFrame&, const StructuralScopeLowerer&,
-    std::span<const ObservedLeaf>) -> diag::Result<mir::Stmt>;
-template auto BuildWaitUntilStmt(
-    mir::Builder, mir::Builder, const WalkFrame&, ProcessLowerer&,
-    std::span<const ObservedLeaf>) -> diag::Result<mir::Stmt>;
-template void ReportCells(
-    ProcessLowerer&, const WalkFrame&, mir::LocalId,
-    std::span<const hir::StaticPrefix>);
-template void ReportCells(
-    const StructuralScopeLowerer&, const WalkFrame&, mir::LocalId,
-    std::span<const hir::StaticPrefix>);
-template auto BuildValueChangeWaitStmt(
-    mir::Builder, const WalkFrame&, ProcessLowerer&,
-    std::span<const hir::StaticPrefix>) -> diag::Result<mir::Stmt>;
-template auto BuildValueChangeWaitStmt(
-    mir::Builder, const WalkFrame&, const StructuralScopeLowerer&,
-    std::span<const hir::StaticPrefix>) -> diag::Result<mir::Stmt>;
-template auto BuildContinuousWaitStmt(
-    mir::Builder, const WalkFrame&, ProcessLowerer&,
-    std::span<const hir::StaticPrefix>) -> diag::Result<mir::Stmt>;
-template auto BuildContinuousWaitStmt(
-    mir::Builder, const WalkFrame&, const StructuralScopeLowerer&,
-    std::span<const hir::StaticPrefix>) -> diag::Result<mir::Stmt>;
 
 }  // namespace lyra::lowering::hir_to_mir

@@ -217,6 +217,18 @@ constexpr std::array kReviewed{
     ReviewedCase{
         .id = "08_classes/specialization_adds_only_its_own_class",
         .accepts = "the two counts in either order, by their sum"},
+    ReviewedCase{
+        .id = "07_aggregate_data_types/"
+              "dollar_names_the_last_element_in_an_initializer",
+        .accepts = "one value, since each initializer fills the queues before "
+                   "it reads "
+                   "them, and all fill them alike"},
+    ReviewedCase{
+        .id = "18_random_value_generation/"
+              "randomization_is_called_outside_a_procedure",
+        .accepts =
+            "one value, since whichever initializer runs first makes the "
+            "objects, and no other changes what one reads of them"},
 };
 
 // What the initializers of a design read, or nothing where it does not

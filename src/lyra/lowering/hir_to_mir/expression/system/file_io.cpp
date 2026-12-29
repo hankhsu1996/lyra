@@ -27,10 +27,9 @@
 #include "lyra/lowering/hir_to_mir/expression/system/mem_file.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/operand.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -55,9 +54,8 @@ namespace {
 
 // A file-IO call acts on the runtime's file broker, which is its receiver; the
 // operands follow in the entry's own order.
-template <ExprLowerer Lowerer>
 auto BuildFileIoCall(
-    const Lowerer& lowerer, const WalkFrame& frame,
+    const ExprLowerer& lowerer, const WalkFrame& frame,
     support::BuiltinFn builtin_fn, std::vector<mir::ExprId> operands,
     mir::TypeId result_type) -> mir::Expr {
   mir::Builder block = frame.Builder();
@@ -69,9 +67,8 @@ auto BuildFileIoCall(
 }
 
 // Every operand of the calls built here is a machine integer (LRM 21.3).
-template <ExprLowerer Lowerer>
 auto LowerFixedOperandCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     support::BuiltinFn builtin_fn, std::size_t operand_count,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   std::vector<mir::ExprId> operands;
@@ -89,9 +86,8 @@ auto LowerFixedOperandCall(
 // multichannel descriptor (LRM 21.3.1). Which was written is known here, so the
 // call names the form it means and nothing downstream recovers it by counting
 // operands.
-template <ExprLowerer Lowerer>
 auto LowerFileOpenCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call)
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call)
     -> diag::Result<mir::Expr> {
   const std::vector<hir::ExprId> head = RequiredLeadingOperands(call, 1);
   auto name_or = BuildStringOperand(lowerer, frame, head[0]);
@@ -111,9 +107,8 @@ auto LowerFileOpenCall(
 
 // Flushing an addressed channel and flushing every open one (LRM 21.3.6) are
 // two requests, told apart here by which the source wrote.
-template <ExprLowerer Lowerer>
 auto LowerFileFlushCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call)
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call)
     -> diag::Result<mir::Expr> {
   std::vector<mir::ExprId> operands;
   const std::optional<hir::ExprId> fd = OptionalOperand(call, 0);
@@ -164,9 +159,8 @@ auto CharacterCapacityOf(UnitLowerer& unit_lowerer, hir::TypeId type)
 }
 
 // $fgets(str, fd) -- LRM 21.3.4.2.
-template <ExprLowerer Lowerer>
 auto LowerFileGetsCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call)
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call)
     -> diag::Result<mir::Expr> {
   const std::vector<hir::ExprId> operands = RequiredOperands(call, 2);
   BlockBuilder steps(frame);
@@ -207,9 +201,8 @@ auto LowerFileGetsCall(
 // what it held, and the memory takes the whole of what the load made through
 // its own write. A slice is addressed by the indices it holds of the array it
 // is taken from. The call answers how many bytes it read.
-template <ExprLowerer Lowerer>
 auto LowerFileReadMemory(
-    Lowerer& lowerer, BlockBuilder& steps, const hir::CallExpr& call,
+    ExprLowerer& lowerer, BlockBuilder& steps, const hir::CallExpr& call,
     const hir::Expr& dest_hir, mir::TypeId dest_type)
     -> diag::Result<mir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
@@ -295,9 +288,8 @@ auto LowerFileReadMemory(
 // addressing. The destination crosses in as well as back, because its own
 // shape decides how many bytes a word takes and what the file does not reach
 // keeps what it held (LRM 13.5).
-template <ExprLowerer Lowerer>
 auto LowerFileReadCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call)
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call)
     -> diag::Result<mir::Expr> {
   auto& unit_lowerer = lowerer.Owner();
   auto& unit = unit_lowerer.Unit();
@@ -365,9 +357,8 @@ auto LowerFileReadCall(
 }
 
 // $ferror(fd, str) -- LRM 21.3.7.
-template <ExprLowerer Lowerer>
 auto LowerFileErrorCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call)
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call)
     -> diag::Result<mir::Expr> {
   const std::vector<hir::ExprId> operands = RequiredOperands(call, 2);
   BlockBuilder steps(frame);
@@ -401,9 +392,8 @@ auto LowerFileErrorCall(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto LowerFileIOSystemSubroutineCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::FileIOSystemSubroutineInfo& info)
     -> diag::Result<mir::Expr> {
   const auto& builtins = lowerer.Owner().Unit().builtins;
@@ -444,12 +434,5 @@ auto LowerFileIOSystemSubroutineCall(
           "LowerFileIOSystemSubroutineCall: unexpected file-IO BuiltinFn");
   }
 }
-
-template auto LowerFileIOSystemSubroutineCall(
-    ProcessLowerer&, WalkFrame, const hir::CallExpr&,
-    const support::FileIOSystemSubroutineInfo&) -> diag::Result<mir::Expr>;
-template auto LowerFileIOSystemSubroutineCall(
-    const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&,
-    const support::FileIOSystemSubroutineInfo&) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

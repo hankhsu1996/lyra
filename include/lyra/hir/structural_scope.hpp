@@ -29,14 +29,11 @@
 #include "lyra/hir/derived_part.hpp"
 #include "lyra/hir/derived_position_id.hpp"
 #include "lyra/hir/described_data_object.hpp"
-#include "lyra/hir/expr.hpp"
+#include "lyra/hir/expression_arenas.hpp"
 #include "lyra/hir/foreign_export.hpp"
 #include "lyra/hir/foreign_import_id.hpp"
 #include "lyra/hir/gate_instance.hpp"
-#include "lyra/hir/operands.hpp"
 #include "lyra/hir/owned_child_step.hpp"
-#include "lyra/hir/pattern.hpp"
-#include "lyra/hir/pattern_id.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/process.hpp"
@@ -864,14 +861,16 @@ struct StructuralScope {
   // default; only a stated one takes part in the design's global precision
   // (LRM 3.14.3).
   bool time_resolution_stated = false;
+  // The expressions the scope is written with outside its bodies: the
+  // initializers of its declarations, what its continuous assignments and
+  // connections drive, and the delays and events it states.
+  ExpressionArenas code;
   base::Registry<StructuralDataObjectDecl, StructuralDataObjectId>
       structural_data_objects;
   // What this scope published. Every scope a name can step into publishes --
   // a unit's instance and each generate block inside it (LRM 23.6) -- and a
   // namespace unit's root scope, which no name steps into, publishes nothing.
   std::optional<ScopePublication> published;
-  base::Arena<Expr, ExprId> exprs;
-  base::Arena<Pattern, PatternId> patterns;
   base::Registry<Process, ProcessId> processes;
   base::Arena<ContinuousAssign, ContinuousAssignId> continuous_assigns;
   base::Arena<GateInstance, GateInstanceId> gate_instances;
@@ -952,15 +951,6 @@ struct StructuralScope {
   base::Arena<ExprId, PerObjectIndexId> per_object_indices;
   base::Arena<DerivedPart, DerivedPartId> derived_parts;
   base::Arena<DerivedPosition, DerivedPositionId> derived_positions;
-
-  // The arenas holding every tree this scope's expressions name: its patterns
-  // alone, since no property, sequence or constraint is written in a scope.
-  [[nodiscard]] auto Trees() const -> TreeArenas {
-    return TreeArenas{
-        .patterns = &patterns,
-        .properties = std::nullopt,
-        .constraints = nullptr};
-  }
 
   // What the scope published, for a scope of a unit rooting an object, which
   // is every scope but a namespace unit's root.

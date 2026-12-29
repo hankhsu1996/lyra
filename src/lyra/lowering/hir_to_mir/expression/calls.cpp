@@ -1,7 +1,6 @@
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 
 #include <algorithm>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -49,7 +48,6 @@
 #include "lyra/lowering/hir_to_mir/expression/system/time.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/timescale.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/value_dump.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/sampled_history.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
@@ -86,9 +84,8 @@ namespace {
 // LRM 7.9.4 -- 7.9.7 associative traversal (`m.first(idx)` / `last` / `next` /
 // `prev`), with the array and the index it is asked of lowered as the first of
 // its steps.
-template <ExprLowerer Lowerer>
 auto LowerAssociativeTraversal(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     const hir::BuiltinMethodRef& b, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
   // The index whose neighbour is asked for (LRM 7.9.4); the array it is asked
@@ -118,9 +115,8 @@ auto LowerAssociativeTraversal(
 // LRM 20.7 `$low` / `$high` over an associative dimension: the least or the
 // greatest index the array holds, read at the query's answer type, and that
 // type's default -- the `'x` the clause requires -- where it holds none.
-template <ExprLowerer Lowerer>
 auto LowerAssociativeEdgeQuery(
-    Lowerer& lowerer, WalkFrame frame, const hir::BuiltinMethodRef& b,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::BuiltinMethodRef& b,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   BlockBuilder steps(frame);
@@ -167,72 +163,38 @@ auto LowerAssociativeEdgeQuery(
   return steps.Build(body.ReadLocal(answer, result_type));
 }
 
-// Outside a procedure every call stands where a value is asked for, and a task
-// has none, so the front end refuses one there.
-[[noreturn]] void ThrowTaskCalledForAValue() {
-  throw InternalError(
-      "a system task reached lowering where a value is asked for, which the "
-      "front end refuses");
-}
-
 // Fans out a system-subroutine call to the per-family handler. The visit is
 // exhaustive over `support::SystemSubroutineSemantic`, so a new family forces
-// an arm here. A family with a function in it is called wherever an expression
-// is evaluated, whatever effect it has -- a variable's initializer opens a file
-// (LRM 10.5) -- so its one handler serves both pass classes; a family of tasks
-// alone is called by a procedure's statement only.
-template <ExprLowerer Lowerer>
+// an arm here.
 auto LowerSystemSubroutineCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const hir::SystemSubroutineRef& ref, source::SpanId span)
     -> diag::Result<mir::Expr> {
-  constexpr bool kProcedural = std::same_as<Lowerer, ProcessLowerer>;
   const auto& desc = support::LookupSystemSubroutine(ref.id);
   return std::visit(
       Overloaded{
           [&](const support::PrintSystemSubroutineInfo& print)
               -> diag::Result<mir::Expr> {
-            if constexpr (kProcedural) {
-              return LowerPrintSystemSubroutineCall(
-                  lowerer, frame, call, print);
-            } else {
-              ThrowTaskCalledForAValue();
-            }
+            return LowerPrintSystemSubroutineCall(lowerer, frame, call, print);
           },
           [&](const support::TerminationSystemSubroutineInfo& term)
               -> diag::Result<mir::Expr> {
-            if constexpr (kProcedural) {
-              return LowerTerminationSystemSubroutineCall(
-                  lowerer, frame, call, term);
-            } else {
-              ThrowTaskCalledForAValue();
-            }
+            return LowerTerminationSystemSubroutineCall(
+                lowerer, frame, call, term);
           },
           [&](const support::ProgramControlSystemSubroutineInfo&)
               -> diag::Result<mir::Expr> {
-            if constexpr (kProcedural) {
-              return LowerProgramControlSystemSubroutineCall(
-                  lowerer, frame.Builder());
-            } else {
-              ThrowTaskCalledForAValue();
-            }
+            return LowerProgramControlSystemSubroutineCall(
+                lowerer, frame.Builder());
           },
           [&](const support::DiagnosticSystemSubroutineInfo& diag_info)
               -> diag::Result<mir::Expr> {
-            if constexpr (kProcedural) {
-              return LowerDiagnosticSystemSubroutineCall(
-                  lowerer, frame, call, diag_info);
-            } else {
-              ThrowTaskCalledForAValue();
-            }
+            return LowerDiagnosticSystemSubroutineCall(
+                lowerer, frame, call, diag_info);
           },
           [&](const support::FatalSystemSubroutineInfo&)
               -> diag::Result<mir::Expr> {
-            if constexpr (kProcedural) {
-              return LowerFatalSystemSubroutineCall(lowerer, frame, call);
-            } else {
-              ThrowTaskCalledForAValue();
-            }
+            return LowerFatalSystemSubroutineCall(lowerer, frame, call);
           },
           [&](const support::FileIOSystemSubroutineInfo& file_io)
               -> diag::Result<mir::Expr> {
@@ -255,21 +217,13 @@ auto LowerSystemSubroutineCall(
           },
           [&](const support::TimeFormatSystemSubroutineInfo&)
               -> diag::Result<mir::Expr> {
-            if constexpr (kProcedural) {
-              return LowerTimeFormatSystemSubroutineCall(
-                  lowerer, frame, call, span);
-            } else {
-              ThrowTaskCalledForAValue();
-            }
+            return LowerTimeFormatSystemSubroutineCall(
+                lowerer, frame, call, span);
           },
           [&](const support::PrintTimescaleSystemSubroutineInfo&)
               -> diag::Result<mir::Expr> {
-            if constexpr (kProcedural) {
-              return LowerPrintTimescaleSystemSubroutineCall(
-                  lowerer, frame, call);
-            } else {
-              ThrowTaskCalledForAValue();
-            }
+            return LowerPrintTimescaleSystemSubroutineCall(
+                lowerer, frame, call);
           },
           [&](const support::PlusargsSystemSubroutineInfo& plusargs)
               -> diag::Result<mir::Expr> {
@@ -327,12 +281,8 @@ auto LowerSystemSubroutineCall(
           },
           [&](const support::ValueDumpSystemSubroutineInfo& dump)
               -> diag::Result<mir::Expr> {
-            if constexpr (kProcedural) {
-              return LowerValueDumpSystemSubroutineCall(
-                  lowerer, frame, call, dump);
-            } else {
-              ThrowTaskCalledForAValue();
-            }
+            return LowerValueDumpSystemSubroutineCall(
+                lowerer, frame, call, dump);
           },
           [&](const support::AssertionControlSystemSubroutineInfo&)
               -> diag::Result<mir::Expr> {
@@ -408,9 +358,8 @@ auto StatedAsRead(
 // Built-in method dispatch (LRM 6.16 / 7.9 / 7.10 / 7.12 / 9.7 / 15.5). The
 // call states the object the entry acts on, so every operand here is one the
 // callee takes.
-template <ExprLowerer Lowerer>
 auto LowerBuiltinMethodCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     const hir::BuiltinMethodRef& b, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
   if (b.method == support::BuiltinFn::kTriggered) {
@@ -575,9 +524,8 @@ auto LowerBuiltinMethodCall(
 // own class runs, the reading Lyra takes where LRM 8.26.9 calls it virtual and
 // 18.6.2 calls a class's not; a class's runs the built-in one, which does
 // nothing (LRM 18.6.2).
-template <ExprLowerer Lowerer>
 auto LowerLibraryHookCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::MethodCallRef& ref,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::MethodCallRef& ref,
     const hir::BuiltinHookCallee& hook, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
   const UnitLowerer& unit_lowerer = lowerer.Owner();
@@ -747,9 +695,8 @@ auto BuildAssociativeTraversal(
           .type = result_type}));
 }
 
-template <ExprLowerer Lowerer>
 auto LowerHirCallExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     source::SpanId span, mir::TypeId result_type) -> diag::Result<mir::Expr> {
   // A user subroutine call carries its completion through a payload the caller
   // projects its result and its writebacks out of (LRM 13.4, 13.5). The
@@ -842,13 +789,5 @@ auto LowerHirCallExpr(
       },
       c.callee);
 }
-
-template auto LowerHirCallExpr(
-    ProcessLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
-    source::SpanId span, mir::TypeId result_type) -> diag::Result<mir::Expr>;
-template auto LowerHirCallExpr(
-    const StructuralScopeLowerer& lowerer, WalkFrame frame,
-    const hir::CallExpr& c, source::SpanId span, mir::TypeId result_type)
-    -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

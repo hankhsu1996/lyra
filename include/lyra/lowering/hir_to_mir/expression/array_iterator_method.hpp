@@ -18,13 +18,9 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-// The call `c` of the method `ref` names, answering at `result_type`. The
-// meaning is independent of the enclosing scope, so one template over the pass
-// class serves both contexts; explicit instantiations live in the
-// implementation file.
-template <ExprLowerer Lowerer>
+// The call `c` of the method `ref` names, answering at `result_type`.
 auto LowerArrayIteratorMethod(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     const hir::ArrayIteratorMethodRef& ref, mir::TypeId result_type)
     -> diag::Result<mir::Expr>;
 

@@ -18,8 +18,7 @@
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"  // IWYU pragma: keep
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -94,9 +93,8 @@ auto DeclarationOf(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto LowerStochasticAnalysisSystemSubroutineCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::StochasticAnalysisSystemSubroutineInfo& info)
     -> diag::Result<mir::Expr> {
   auto& unit_lowerer = lowerer.Owner();
@@ -157,14 +155,5 @@ auto LowerStochasticAnalysisSystemSubroutineCall(
   return steps.Build(ProjectCompletionComponent(
       body, *completion, payload, kCompletionResult, *declared.result));
 }
-
-template auto LowerStochasticAnalysisSystemSubroutineCall(
-    ProcessLowerer&, WalkFrame, const hir::CallExpr&,
-    const support::StochasticAnalysisSystemSubroutineInfo&)
-    -> diag::Result<mir::Expr>;
-template auto LowerStochasticAnalysisSystemSubroutineCall(
-    const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&,
-    const support::StochasticAnalysisSystemSubroutineInfo&)
-    -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

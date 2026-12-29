@@ -5,8 +5,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -19,9 +18,8 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-template <ExprLowerer Lowerer>
 auto LowerTimeSystemSubroutineCall(
-    const Lowerer& lowerer, const WalkFrame& frame,
+    const ExprLowerer& lowerer, const WalkFrame& frame,
     const support::TimeSystemSubroutineInfo& info) -> diag::Result<mir::Expr> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   const auto& builtins = unit.builtins;
@@ -42,12 +40,5 @@ auto LowerTimeSystemSubroutineCall(
   }
   throw InternalError("LowerTimeSystemSubroutineCall: unknown TimeKind");
 }
-
-template auto LowerTimeSystemSubroutineCall(
-    const ProcessLowerer&, const WalkFrame&,
-    const support::TimeSystemSubroutineInfo&) -> diag::Result<mir::Expr>;
-template auto LowerTimeSystemSubroutineCall(
-    const StructuralScopeLowerer&, const WalkFrame&,
-    const support::TimeSystemSubroutineInfo&) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

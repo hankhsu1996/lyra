@@ -138,6 +138,7 @@ class VariableSymbol;
 
 namespace lyra::lowering::ast_to_hir {
 
+class ExprLowerer;
 class StructuralScopeLowerer;
 struct BuiltScope;
 
@@ -1595,9 +1596,7 @@ class UnitLowerer {
 
   // Pattern-bound identifiers (LRM 12.6). The declaration is the
   // `VariablePattern` node itself, so a reference resolves to that node's
-  // `PatternId`. The map lives on the unit rather than on either pass class
-  // because a pattern reads the same in a procedural body and in a structural
-  // expression, and neither owns a declaration arena for it.
+  // `PatternId`, and the code holding the pattern declares no variable for it.
   void MapPatternVar(
       const slang::ast::PatternVarSymbol& sym, hir::PatternId pattern);
   [[nodiscard]] auto LookupPatternVar(const slang::ast::PatternVarSymbol& sym)
@@ -2122,9 +2121,8 @@ class UnitLowerer {
   // An access to part of a bit vector names that part as the source selected
   // it, lowered by `lowerer` into the arena `frame` adds to, so an index that
   // is a value each construction is given stays that value.
-  template <typename Lowerer>
   [[nodiscard]] auto StaticPrefixesOf(
-      Lowerer& lowerer, const std::vector<AccessedPart>& accesses,
+      ExprLowerer& lowerer, const std::vector<AccessedPart>& accesses,
       const WalkFrame& frame) -> diag::Result<std::vector<hir::StaticPrefix>>;
 
   // The same for the accesses of `operand`, an expression lowering already
@@ -2132,9 +2130,8 @@ class UnitLowerer {
   // `signal` rather than by a second lowering, so a reader can tell the part is
   // the operand, and its reader is told of `edge` of it -- the edge a wait on
   // the operand waits for (LRM 9.4.2), or any change.
-  template <typename Lowerer>
   [[nodiscard]] auto StaticPrefixesOf(
-      Lowerer& lowerer, const std::vector<AccessedPart>& accesses,
+      ExprLowerer& lowerer, const std::vector<AccessedPart>& accesses,
       const WalkFrame& frame, const slang::ast::Expression& operand,
       hir::ExprId signal, support::EventEdge edge)
       -> diag::Result<std::vector<hir::StaticPrefix>>;

@@ -11,6 +11,7 @@
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -48,7 +49,7 @@ using ForeachPass =
 // same loops a `foreach` statement has, each pass running `pass`: what a
 // `foreach` constraint (LRM 18.5.7) states once per tuple of indices too.
 auto LowerForeachLoops(
-    ProcessLowerer& process, WalkFrame frame, hir::ExprId array,
+    ExprLowerer& lowerer, WalkFrame frame, hir::ExprId array,
     std::span<const std::optional<hir::ProceduralVarId>> loop_vars,
     const ForeachPass& pass) -> diag::Result<mir::Stmt>;
 

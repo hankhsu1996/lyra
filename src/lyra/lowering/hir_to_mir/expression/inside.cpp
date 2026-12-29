@@ -11,8 +11,6 @@
 #include "lyra/lowering/hir_to_mir/constraint/constraint_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/inside_predicate.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/type_id.hpp"
@@ -52,11 +50,8 @@ auto LowerHirInsideExpr(
 }
 
 template auto LowerHirInsideExpr(
-    ProcessLowerer&, WalkFrame, const hir::InsideExpr&, mir::TypeId)
+    ExprLowerer&, WalkFrame, const hir::InsideExpr&, mir::TypeId)
     -> diag::Result<mir::Expr>;
-template auto LowerHirInsideExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::InsideExpr&,
-    mir::TypeId) -> diag::Result<mir::Expr>;
 template auto LowerHirInsideExpr(
     const ConstraintLowerer&, WalkFrame, const hir::InsideExpr&, mir::TypeId)
     -> diag::Result<SymbolicValue>;

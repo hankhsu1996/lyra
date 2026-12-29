@@ -367,8 +367,7 @@ namespace {
 // A pattern-bound identifier (LRM 12.6) resolves to the `VariablePattern` node
 // that declares it. That node is reached the same way from every context --
 // the pattern lowering registered it on the unit before any body naming it was
-// walked -- so one resolution serves the procedural, structural, and
-// hierarchical entries alike.
+// walked.
 auto MakePatternVarRefExpr(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
     const slang::ast::PatternVarSymbol& sym, const slang::ast::Type& type,
@@ -484,8 +483,7 @@ namespace {
 // LRM 7.12.4: a reference to an array-method `with`-clause iteration element
 // (`item`) lowers to an `IterationBindingRef` naming `clause` and the element
 // role, typed by its own reference type. The element is one of the clause's two
-// iteration parameters, not a variable of the enclosing scope, so neither pass
-// class's variable storage is consulted.
+// iteration parameters, not a variable of the code around it.
 auto MakeIterationElementRefExpr(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
     const slang::ast::NamedValueExpression& named, hir::WithClauseDepth clause,
@@ -585,9 +583,9 @@ auto MakeCurrentInstanceHandleExpr(
   return hir::MakeRefExpr(hir::ThisHandle{}, *type_id, frame.InternSpan(span));
 }
 
-// The same keyword where no object is running. A structural expression and a
-// hierarchical path both reach a scope rather than an invocation, so there is
-// no receiver for the handle to refer to.
+// The same keyword at the end of a hierarchical path, which reaches a scope
+// rather than an invocation, so there is no receiver for the handle to refer
+// to.
 auto FailOnCurrentInstanceHandle(source::SpanId span)
     -> diag::Result<hir::Expr> {
   // LRM 8.11.
@@ -640,10 +638,10 @@ auto LowerImplicitMemberExpr(
       "current object, and this member is none of them");
 }
 
-auto LowerNamedValueProc(
-    ProcessLowerer& proc, WalkFrame frame,
+auto LowerNamedValue(
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::NamedValueExpression& named) -> diag::Result<hir::Expr> {
-  auto& unit_lowerer = proc.Owner();
+  auto& unit_lowerer = lowerer.Owner();
   const auto span = frontend::SpanOf(named.sourceRange);
   const auto& sym = named.symbol;
 
@@ -674,8 +672,8 @@ auto LowerNamedValueProc(
     // spelling reaches one here.
     case Referent::kViewDefinedName:
       throw InternalError(
-          "LowerNamedValueProc: a plain identifier does not reach a name a "
-          "view offers");
+          "LowerNamedValue: a plain identifier does not reach a name a view "
+          "offers");
     case Referent::kParameterConstant:
       return MakeParameterConstantExpr(
           unit_lowerer, frame, target, *named.type, span);
@@ -722,7 +720,7 @@ auto LowerNamedValueProc(
                     "copy it into a variable the fork declares, or declare it "
                     "'ref static' if only static variables are passed to it"));
       }
-      if (auto local = proc.LookupProceduralVar(var)) {
+      if (auto local = lowerer.LookupProceduralVar(var)) {
         return MakeProceduralVarRefExpr(
             unit_lowerer, frame, *local, *named.type, span);
       }
@@ -735,11 +733,11 @@ auto LowerNamedValueProc(
     // instance declaring it, which declared it before its body was walked
     // (LRM 16.10).
     case Referent::kAssertionLocal: {
-      const auto local = proc.LookupProceduralVar(target);
+      const auto local = lowerer.LookupProceduralVar(target);
       if (!local.has_value()) {
         throw InternalError(
-            "LowerNamedValueProc: a local variable of a sequence or property "
-            "named outside the instance declaring it");
+            "LowerNamedValue: a local variable of a sequence or property named "
+            "outside the instance declaring it");
       }
       return MakeProceduralVarRefExpr(
           unit_lowerer, frame, *local, *named.type, span);
@@ -751,10 +749,10 @@ auto LowerNamedValueProc(
       return FailOnUnsupportedReferent(referent, frame.InternSpan(span));
     case Referent::kNotAValue:
       throw InternalError(
-          "LowerNamedValueProc: a named value resolved to a declaration that "
+          "LowerNamedValue: a named value resolved to a declaration that "
           "denotes no value");
   }
-  throw InternalError("LowerNamedValueProc: unknown Referent");
+  throw InternalError("LowerNamedValue: unknown Referent");
 }
 
 // LRM 23.6 hierarchical reference. A reached constant folds to its value; a
@@ -837,76 +835,6 @@ auto LowerHierarchicalValue(
     }
   }
   throw InternalError("LowerHierarchicalValue: unknown Referent");
-}
-
-auto LowerNamedValueStructural(
-    UnitLowerer& unit_lowerer, WalkFrame frame,
-    const slang::ast::NamedValueExpression& named) -> diag::Result<hir::Expr> {
-  const auto span = frontend::SpanOf(named.sourceRange);
-  const auto& sym = named.symbol;
-  if (auto clause = frame.FindIterationClause(sym)) {
-    return MakeIterationElementRefExpr(
-        unit_lowerer, frame, named, *clause, span);
-  }
-  if (const auto* filled = unit_lowerer.NameFilledDuringElaboration(sym)) {
-    return LowerValueRef(unit_lowerer, frame, *filled, *named.type, span);
-  }
-  auto resolved = ResolveReferent(sym, frame, frame.InternSpan(span));
-  if (!resolved) return std::unexpected(std::move(resolved.error()));
-  const slang::ast::ValueSymbol& target = *resolved->symbol;
-  const Referent referent = resolved->kind;
-  switch (referent) {
-    // As in a process: a plain identifier resolves against the scope's own
-    // members, and a name a view offers lives in the modport's name space.
-    case Referent::kViewDefinedName:
-      throw InternalError(
-          "LowerNamedValueStructural: a plain identifier does not reach a name "
-          "a view offers");
-    case Referent::kParameterConstant:
-      return MakeParameterConstantExpr(
-          unit_lowerer, frame, target, *named.type, span);
-    case Referent::kEnumConstant:
-      return MakeEnumConstantExpr(
-          unit_lowerer, frame, target, *named.type, span);
-    case Referent::kPatternBinding:
-      return MakePatternVarRefExpr(
-          unit_lowerer, frame, target.as<slang::ast::PatternVarSymbol>(),
-          *named.type, span);
-    case Referent::kVariableStorage:
-    case Referent::kNetStorage:
-      return LowerValueRef(unit_lowerer, frame, target, *named.type, span);
-    // A static property (LRM 8.9) belongs to the type rather than to an object
-    // of it, so it is reached without a receiver and reads here exactly as it
-    // does in a process -- a structural expression stands in the same scope a
-    // process of it does, so it counts the same distance to the instance
-    // replicating the class. An instance property is reachable only through a
-    // receiver, which a structural expression has none of.
-    case Referent::kClassProperty: {
-      const auto& prop = target.as<slang::ast::ClassPropertySymbol>();
-      if (prop.lifetime == slang::ast::VariableLifetime::Static) {
-        return MakeClassPropertyRefExpr(
-            unit_lowerer, frame, target, *named.type, span);
-      }
-      return diag::Fail(
-          frame.InternSpan(span),
-          diag::DiagCode::kUnsupportedStructuralExpressionForm,
-          "a non-static class property is reached only through an object, "
-          "and an expression outside procedural code has none");
-    }
-    case Referent::kThisHandle:
-      return FailOnCurrentInstanceHandle(frame.InternSpan(span));
-    case Referent::kSpecparam:
-    case Referent::kPrimitivePort:
-    case Referent::kClockingOutput:
-    case Referent::kAssertionLocal:
-    case Referent::kStructureMember:
-      return FailOnUnsupportedReferent(referent, frame.InternSpan(span));
-    case Referent::kNotAValue:
-      throw InternalError(
-          "LowerNamedValueStructural: a named value resolved to a declaration "
-          "that denotes no value");
-  }
-  throw InternalError("LowerNamedValueStructural: unknown Referent");
 }
 
 auto LowerArbitrarySymbol(

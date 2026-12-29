@@ -22,9 +22,9 @@
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/expression/view_names.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/real_literal.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
@@ -205,10 +205,10 @@ auto StaticPropertyOf(const hir::StaticPropertyRef& reference)
 // reader's own scope: a variable a subroutine keeps is that scope's own data
 // object, reached with no step.
 auto CallLocalOf(
-    const ProcessLowerer& process, const WalkFrame& frame,
+    const ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::RoutedValueRef& reference) -> std::optional<mir::Expr> {
   const hir::ValueRoute& route =
-      process.EnclosingScopeLowerer().HirScope().routes.values.Get(
+      lowerer.EnclosingScopeLowerer().HirScope().routes.values.Get(
           reference.id);
   const auto* own = std::get_if<hir::InUnitBase>(&route.base);
   const auto* object = std::get_if<hir::StructuralDataObjectLeaf>(&route.leaf);
@@ -229,9 +229,9 @@ auto LowerRoutedValueRefExpr(
 }
 
 auto LowerProceduralVarRefExpr(
-    ProcessLowerer& process, const WalkFrame& frame, hir::ProceduralVarId var)
-    -> mir::Expr {
-  const ProceduralVarBinding& var_binding = process.LookupProceduralVar(var);
+    const ExprLowerer& lowerer, const WalkFrame& frame,
+    hir::ProceduralVarId var) -> mir::Expr {
+  const ProceduralVarBinding& var_binding = lowerer.LookupProceduralVar(var);
   return std::visit(
       Overloaded{
           // A lifetime-extended automatic (LRM 6.21) lives in a shared cell;
@@ -240,7 +240,7 @@ auto LowerProceduralVarRefExpr(
           // detached branch).
           [&](const PromotedVarBinding& promoted) {
             return PromotedVarPlace(
-                process.Owner().Unit().types, frame, promoted);
+                lowerer.Owner().Unit().types, frame, promoted);
           },
           // An ordinary automatic local: resolve its carrier in this body -- a
           // direct local in the declaring body, a captured field in a closure
@@ -271,26 +271,26 @@ auto LowerNamespaceValueRefExpr(
 }
 
 auto LowerSubroutineVariableExpr(
-    ProcessLowerer& process, const WalkFrame& frame,
+    const ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::SubroutineVariable& variable) -> mir::Expr {
   return std::visit(
       Overloaded{
           [&](hir::ProceduralVarId var) {
-            return LowerProceduralVarRefExpr(process, frame, var);
+            return LowerProceduralVarRefExpr(lowerer, frame, var);
           },
           [&](const hir::RoutedValueRef& routed) {
-            if (auto made = CallLocalOf(process, frame, routed)) {
+            if (auto made = CallLocalOf(lowerer, frame, routed)) {
               return *std::move(made);
             }
             return LowerRoutedValueRefExpr(
-                process.EnclosingScopeLowerer(), frame, routed);
+                lowerer.EnclosingScopeLowerer(), frame, routed);
           },
           [&](const hir::NamespaceValueRef& kept) {
             if (auto made = CallLocalOf(
                     frame, SubroutineStaticOrigin{.variable = kept})) {
               return *std::move(made);
             }
-            return LowerNamespaceValueRefExpr(process.Owner(), kept);
+            return LowerNamespaceValueRefExpr(lowerer.Owner(), kept);
           }},
       variable);
 }
@@ -307,10 +307,9 @@ auto LowerHirIntegralConstant(const hir::IntegralConstant& c)
 // the one cell the class keeps. The reference names the cell rather than the
 // value it holds, so the dispatcher reads through it the way it does any other
 // cell.
-template <typename Lowerer>
 auto LowerStaticPropertyRefExpr(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::StaticPropertyRef& r)
-    -> mir::Expr {
+    const ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::StaticPropertyRef& r) -> mir::Expr {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const hir::ClassStaticPropertyTarget property = StaticPropertyOf(r);
   const mir::TypeId cell_type = unit_lowerer.StaticCellTypeOf(property);
@@ -331,105 +330,11 @@ auto LowerStaticPropertyRefExpr(
       r.target);
 }
 
-template auto LowerStaticPropertyRefExpr(
-    ProcessLowerer&, const WalkFrame&, const hir::StaticPropertyRef&)
-    -> mir::Expr;
-template auto LowerStaticPropertyRefExpr(
-    const StructuralScopeLowerer&, const WalkFrame&,
-    const hir::StaticPropertyRef&) -> mir::Expr;
-
-auto LowerHirPrimaryExprProc(
-    ProcessLowerer& process, WalkFrame frame, const hir::Primary& p,
+auto LowerHirPrimaryExpr(
+    ExprLowerer& lowerer, WalkFrame frame, const hir::Primary& p,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
-  // A reference to an enclosing-scope declaration resolves against the body's
-  // structural scope; it appears only in a structural body, so the scope is
-  // reached lazily and a class method body never requests it.
-  return std::visit<diag::Result<mir::Expr>>(
-      Overloaded{
-          [&](const hir::IntegerLiteral& i) -> mir::Expr {
-            return LowerHirIntegerLiteral(
-                process.Owner(), frame, i, result_type);
-          },
-          [&](const hir::StringLiteral& s) -> mir::Expr {
-            return LowerHirStringLiteral(
-                process.Owner(), frame, s, result_type);
-          },
-          [&](const hir::RealLiteral& r) -> mir::Expr {
-            return LowerHirRealLiteral(process.Owner(), frame, r, result_type);
-          },
-          [](const hir::NullLiteral&) -> mir::Expr {
-            throw InternalError(
-                "hir_to_mir: `null` is lowered apart from the conversion it is "
-                "the operand of -- please report this as a bug");
-          },
-          [&](const hir::ThisHandle&) -> mir::Expr {
-            return BuildThisHandle(frame);
-          },
-          [&](const hir::RandomizedObject&) -> mir::Expr {
-            return LowerHirRandomizedObject(frame, result_type);
-          },
-          [&](const hir::QueueLastIndex&) -> mir::Expr {
-            return LowerHirQueueLastIndex(process.Owner(), frame, result_type);
-          },
-          [&](const hir::ProceduralVarRef& l) -> mir::Expr {
-            return LowerProceduralVarRefExpr(process, frame, l.var);
-          },
-          [&](const hir::PatternVarRef& r) -> mir::Expr {
-            return LowerPatternVarRefExpr(frame, r);
-          },
-          [&](const hir::ClassPropertyRef& r) -> diag::Result<mir::Expr> {
-            const mir::ExprId self_ref =
-                frame.Builder().Add(MakeSelfRefExpr(frame));
-            return BuildClassPropertyAccess(
-                process, frame, self_ref, r.target, result_type);
-          },
-          [&](const hir::StaticPropertyRef& r) -> mir::Expr {
-            if (auto made = CallLocalOf(
-                    frame,
-                    SubroutineStaticOrigin{.variable = StaticPropertyOf(r)})) {
-              return *std::move(made);
-            }
-            return LowerStaticPropertyRefExpr(process, frame, r);
-          },
-          [&](const hir::RoutedValueRef& c) -> mir::Expr {
-            if (auto made = CallLocalOf(process, frame, c)) {
-              return *std::move(made);
-            }
-            return LowerRoutedValueRefExpr(
-                process.EnclosingScopeLowerer(), frame, c);
-          },
-          [&](const hir::RoutedViewPlaceRef& v) -> diag::Result<mir::Expr> {
-            return LowerViewNameValue(
-                process, frame, ViewNameUseOf(process, v), result_type);
-          },
-          [&](const hir::RoutedViewValueRef& v) -> diag::Result<mir::Expr> {
-            return LowerViewNameValue(
-                process, frame, ViewNameUseOf(process, v), result_type);
-          },
-          [&](const hir::RoutedObjectRef& o) -> mir::Expr {
-            return LowerRoutedObjectRefExpr(
-                process.EnclosingScopeLowerer(), frame, o, result_type);
-          },
-          [&](const hir::ScopeArgumentRef&) -> diag::Result<mir::Expr> {
-            return ScopeIsNoValue();
-          },
-          [&](const hir::IterationBindingRef& r) -> mir::Expr {
-            return LowerIterationBindingRefExpr(r, frame);
-          },
-          [&](const hir::NamespaceValueRef& r) -> mir::Expr {
-            if (auto made =
-                    CallLocalOf(frame, SubroutineStaticOrigin{.variable = r})) {
-              return *std::move(made);
-            }
-            return LowerNamespaceValueRefExpr(process.Owner(), r);
-          },
-      },
-      p);
-}
-
-auto LowerHirPrimaryExprStructural(
-    const StructuralScopeLowerer& lowerer, WalkFrame frame,
-    const hir::Primary& p, mir::TypeId result_type) -> diag::Result<mir::Expr> {
+  // Only a reference to a scope's declaration asks for the scope the code
+  // counts its hops from, so code counting from none never does.
   return std::visit<diag::Result<mir::Expr>>(
       Overloaded{
           [&](const hir::IntegerLiteral& i) -> mir::Expr {
@@ -448,37 +353,41 @@ auto LowerHirPrimaryExprStructural(
                 "hir_to_mir: `null` is lowered apart from the conversion it is "
                 "the operand of -- please report this as a bug");
           },
-          [](const hir::ThisHandle&) -> mir::Expr {
-            throw InternalError(
-                "LowerHirPrimaryExprStructural: HIR ThisHandle does not appear "
-                "in structural expressions");
+          [&](const hir::ThisHandle&) -> mir::Expr {
+            return BuildThisHandle(frame);
           },
-          [](const hir::RandomizedObject&) -> mir::Expr {
-            throw InternalError(
-                "LowerHirPrimaryExprStructural: the object a randomize call "
-                "randomizes does not appear in structural expressions");
+          [&](const hir::RandomizedObject&) -> mir::Expr {
+            return LowerHirRandomizedObject(frame, result_type);
           },
           [&](const hir::QueueLastIndex&) -> mir::Expr {
             return LowerHirQueueLastIndex(lowerer.Owner(), frame, result_type);
           },
-          [](const hir::ProceduralVarRef&) -> mir::Expr {
-            throw InternalError(
-                "LowerHirPrimaryExprStructural: HIR ProceduralVarRef does not "
-                "appear in structural expressions");
+          [&](const hir::ProceduralVarRef& l) -> mir::Expr {
+            return LowerProceduralVarRefExpr(lowerer, frame, l.var);
           },
           [&](const hir::PatternVarRef& r) -> mir::Expr {
             return LowerPatternVarRefExpr(frame, r);
           },
-          [](const hir::ClassPropertyRef&) -> mir::Expr {
-            throw InternalError(
-                "LowerHirPrimaryExprStructural: HIR ClassPropertyRef does not "
-                "appear in structural expressions");
+          [&](const hir::ClassPropertyRef& r) -> diag::Result<mir::Expr> {
+            const mir::ExprId self_ref =
+                frame.Builder().Add(MakeSelfRefExpr(frame));
+            return BuildClassPropertyAccess(
+                lowerer.Owner(), frame, self_ref, r.target, result_type);
           },
           [&](const hir::StaticPropertyRef& r) -> mir::Expr {
+            if (auto made = CallLocalOf(
+                    frame,
+                    SubroutineStaticOrigin{.variable = StaticPropertyOf(r)})) {
+              return *std::move(made);
+            }
             return LowerStaticPropertyRefExpr(lowerer, frame, r);
           },
           [&](const hir::RoutedValueRef& c) -> mir::Expr {
-            return LowerRoutedValueRefExpr(lowerer, frame, c);
+            if (auto made = CallLocalOf(lowerer, frame, c)) {
+              return *std::move(made);
+            }
+            return LowerRoutedValueRefExpr(
+                lowerer.EnclosingScopeLowerer(), frame, c);
           },
           [&](const hir::RoutedViewPlaceRef& v) -> diag::Result<mir::Expr> {
             return LowerViewNameValue(
@@ -489,7 +398,8 @@ auto LowerHirPrimaryExprStructural(
                 lowerer, frame, ViewNameUseOf(lowerer, v), result_type);
           },
           [&](const hir::RoutedObjectRef& o) -> mir::Expr {
-            return LowerRoutedObjectRefExpr(lowerer, frame, o, result_type);
+            return LowerRoutedObjectRefExpr(
+                lowerer.EnclosingScopeLowerer(), frame, o, result_type);
           },
           [&](const hir::ScopeArgumentRef&) -> diag::Result<mir::Expr> {
             return ScopeIsNoValue();
@@ -498,6 +408,10 @@ auto LowerHirPrimaryExprStructural(
             return LowerIterationBindingRefExpr(r, frame);
           },
           [&](const hir::NamespaceValueRef& r) -> mir::Expr {
+            if (auto made =
+                    CallLocalOf(frame, SubroutineStaticOrigin{.variable = r})) {
+              return *std::move(made);
+            }
             return LowerNamespaceValueRefExpr(lowerer.Owner(), r);
           },
       },

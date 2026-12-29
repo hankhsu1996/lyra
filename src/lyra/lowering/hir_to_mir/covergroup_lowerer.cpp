@@ -370,7 +370,7 @@ class Writer {
 
   // The value of the declaration's expression `id`.
   [[nodiscard]] auto Value(hir::ExprId id) const -> diag::Result<mir::ExprId> {
-    auto lowered = lowerer_->LowerExpr(decl_->body.exprs.Get(id), frame_);
+    auto lowered = lowerer_->LowerExpr(decl_->body.code.exprs.Get(id), frame_);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
     return Block().AsValue(Unit().types, Block().Add(*std::move(lowered)));
   }
@@ -541,7 +541,7 @@ class Writer {
   void Bind(
       hir::ProceduralVarId var, mir::TypeId type, mir::ExprId value) const {
     const hir::ProceduralVarDecl& declared =
-        decl_->body.procedural_vars.Get(var);
+        decl_->body.code.procedural_vars.Get(var);
     const mir::LocalId local = frame_.bindings->DeclareProcedural(
         ProceduralOrigin{.var = var}, declared.name, type);
     Block().AppendStmt(mir::LocalDeclStmt{.target = local, .init = value});
@@ -946,8 +946,8 @@ class ClassWriter {
     for (std::size_t i = 0; i < decl_->formals.size(); ++i) {
       const hir::CovergroupFormal& formal = decl_->formals[i];
       const std::uint32_t index = first_.layout.formals.at(i);
-      const mir::TypeId value =
-          u_->TranslateType(decl_->body.procedural_vars.Get(formal.var).type);
+      const mir::TypeId value = u_->TranslateType(
+          decl_->body.code.procedural_vars.Get(formal.var).type);
       if (hir::BindsByReference(formal.direction)) {
         const mir::TypeId type = *ParamTypeOf(unit, value, formal.direction);
         const mir::ExprId self = block.Add(MakeSelfRefExpr(e.Frame()));
@@ -1006,7 +1006,7 @@ class ClassWriter {
       const Writer& e, mir::ExprId item, hir::ClassId cls, bool wildcard,
       hir::ExprId element) -> diag::Result<void> {
     const auto* range = std::get_if<hir::ValueRangeExpr>(
-        &e.Decl().body.exprs.Get(element).data);
+        &e.Decl().body.code.exprs.Get(element).data);
     if (range == nullptr) {
       auto v = e.Value(element);
       if (!v) return std::unexpected(std::move(v.error()));
@@ -1178,7 +1178,7 @@ class ClassWriter {
               if (bins.filter.has_value()) {
                 const hir::BinFilter& filter = *bins.filter;
                 const mir::TypeId item_type = u_->TranslateType(
-                    decl_->body.procedural_vars.Get(filter.item).type);
+                    decl_->body.code.procedural_vars.Get(filter.item).type);
                 const mir::ExprId pending = e.Call(
                     item(e), e.IntegralCoverpointClass(cls).pending_values);
                 auto kept = e.ForEach(
@@ -1358,7 +1358,7 @@ class ClassWriter {
                           {bin});
                       const hir::ProceduralVarId var = with.values.at(d);
                       const mir::TypeId type = u_->TranslateType(
-                          decl_->body.procedural_vars.Get(var).type);
+                          decl_->body.code.procedural_vars.Get(var).type);
                       return in.ForEach(
                           values,
                           [&](const Writer& inner,
@@ -1472,7 +1472,7 @@ class ClassWriter {
           CovergroupPropertyType(*u_, own_, *own_.layout.embedding);
       const mir::LocalId local = bindings.DeclareProcedural(
           ProceduralOrigin{.var = var},
-          decl_->body.procedural_vars.Get(var).name, type);
+          decl_->body.code.procedural_vars.Get(var).name, type);
       lowerer.MapProceduralVar(var, AutomaticVarBinding{.type = type});
       params.push_back(local);
       embedding = std::pair{local, type};
@@ -1480,7 +1480,7 @@ class ClassWriter {
     std::vector<std::optional<std::pair<mir::LocalId, mir::TypeId>>> inputs;
     for (const hir::CovergroupFormal& formal : decl_->formals) {
       const hir::ProceduralVarDecl& var =
-          decl_->body.procedural_vars.Get(formal.var);
+          decl_->body.code.procedural_vars.Get(formal.var);
       const mir::TypeId value = u_->TranslateType(var.type);
       if (hir::BindsByReference(formal.direction)) {
         params.push_back(lowerer.DeclareReferenceFormal(
@@ -1520,7 +1520,8 @@ class ClassWriter {
         auto named = lowerer.LowerLhsExpr(
             hir::MakeRefExpr(
                 hir::ProceduralVarRef{.var = var},
-                decl_->body.procedural_vars.Get(var).type, source::SpanId{}),
+                decl_->body.code.procedural_vars.Get(var).type,
+                source::SpanId{}),
             e.Frame());
         if (!named) return std::unexpected(std::move(named.error()));
         const mir::ExprId object = BuildObjectDeref(
@@ -1698,7 +1699,8 @@ class ClassWriter {
       const hir::CovergroupFormal& formal = decl_->formals[i];
       const hir::Expr named = hir::MakeRefExpr(
           hir::ProceduralVarRef{.var = formal.var},
-          decl_->body.procedural_vars.Get(formal.var).type, source::SpanId{});
+          decl_->body.code.procedural_vars.Get(formal.var).type,
+          source::SpanId{});
       auto bound = EmitBoundActual(
           e.Body(), e.Frame(), named,
           *ParamPassingOf(published.formals.at(i).direction),
@@ -1862,7 +1864,7 @@ class ClassWriter {
     std::vector<mir::ExprId> forwarded;
     for (const hir::CovergroupFormal& formal : decl_->sample_formals) {
       const hir::ProceduralVarDecl& var =
-          decl_->body.procedural_vars.Get(formal.var);
+          decl_->body.code.procedural_vars.Get(formal.var);
       const mir::TypeId type =
           *ParamTypeOf(unit, u_->TranslateType(var.type), formal.direction);
       const mir::LocalId local = function.Bindings().DeclareProcedural(
@@ -2561,7 +2563,7 @@ auto LowerCovergroupFactory(
     const mir::TypeId type = *ParamTypeOf(
         unit,
         unit_lowerer.TranslateType(
-            decl.body.procedural_vars.Get(formal.var).type),
+            decl.body.code.procedural_vars.Get(formal.var).type),
         formal.direction);
     arguments.push_back(block.ReadLocal(function.AddFormal(type), type));
   }
@@ -2690,9 +2692,8 @@ namespace {
 
 // The actuals the source passed for `formals`, each bound as its formal takes
 // it.
-template <ExprLowerer Lowerer>
 auto BindCovergroupActuals(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     std::span<const hir::PublishedCovergroupFormal> formals,
     std::span<const hir::ExprId> actuals)
     -> diag::Result<std::vector<mir::ExprId>> {
@@ -2710,9 +2711,8 @@ auto BindCovergroupActuals(
 
 // The record of `covergroup`'s type, as its class answers it, reaching the
 // instance its class belongs to as `reach` says.
-template <ExprLowerer Lowerer>
 auto TypeRecordCall(
-    Lowerer& lowerer, const WalkFrame& frame, hir::CovergroupId covergroup,
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::CovergroupId covergroup,
     const std::optional<hir::InstanceReach>& reach) -> mir::ExprId {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   std::vector<mir::ExprId> arguments;
@@ -2790,9 +2790,8 @@ auto KeeperOf(
 // The arguments the source passed a library method, each bound as the
 // method's formal takes it; one left to its default picks the form of the
 // method taking none.
-template <ExprLowerer Lowerer>
 auto BindLibraryActuals(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const CoverageLibrary::Method& method, std::span<const hir::ExprId> actuals,
     std::size_t leading) -> diag::Result<std::vector<mir::ExprId>> {
   std::vector<mir::ExprId> bound;
@@ -2821,9 +2820,8 @@ auto GivenActuals(std::span<const std::optional<hir::ExprId>> arguments)
 }
 
 // The instance `through` names, as the class of `covergroup` it is used as.
-template <ExprLowerer Lowerer>
 auto BuildReceivedInstance(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::CovergroupInstanceReceiver& through,
     hir::CovergroupId covergroup) -> diag::Result<mir::ExprId> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
@@ -2839,9 +2837,8 @@ auto BuildReceivedInstance(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto LowerCovergroupNewExpr(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::CovergroupNewExpr& created, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
@@ -2911,9 +2908,8 @@ auto LowerCovergroupNewExpr(
       instance, std::move(arguments)));
 }
 
-template <ExprLowerer Lowerer>
 auto LowerCovergroupMethodCallExpr(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::CovergroupMethodCallExpr& call) -> diag::Result<mir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
@@ -3029,9 +3025,8 @@ auto LowerCovergroupMethodCallExpr(
   throw InternalError("unknown covergroup method");
 }
 
-template <ExprLowerer Lowerer>
 auto CovergroupOptionsPath(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::CovergroupOptionsExpr& options) -> diag::Result<AccessPath> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
@@ -3094,9 +3089,8 @@ auto CovergroupOptionsPath(
       options.receiver);
 }
 
-template <ExprLowerer Lowerer>
 auto LowerCoverageDatabaseCall(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     support::CoverageDatabaseCall database, const hir::CallExpr& call)
     -> diag::Result<mir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
@@ -3121,31 +3115,5 @@ auto LowerCoverageDatabaseCall(
       unit_lowerer, frame, method.callee, std::nullopt, *bound,
       method.prototype.result_type));
 }
-
-template auto LowerCovergroupNewExpr(
-    ProcessLowerer&, const WalkFrame&, const hir::CovergroupNewExpr&,
-    mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerCovergroupNewExpr(
-    const StructuralScopeLowerer&, const WalkFrame&,
-    const hir::CovergroupNewExpr&, mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerCovergroupMethodCallExpr(
-    ProcessLowerer&, const WalkFrame&, const hir::CovergroupMethodCallExpr&)
-    -> diag::Result<mir::Expr>;
-template auto LowerCovergroupMethodCallExpr(
-    const StructuralScopeLowerer&, const WalkFrame&,
-    const hir::CovergroupMethodCallExpr&) -> diag::Result<mir::Expr>;
-template auto CovergroupOptionsPath(
-    ProcessLowerer&, const WalkFrame&, const hir::CovergroupOptionsExpr&)
-    -> diag::Result<AccessPath>;
-template auto CovergroupOptionsPath(
-    const StructuralScopeLowerer&, const WalkFrame&,
-    const hir::CovergroupOptionsExpr&) -> diag::Result<AccessPath>;
-template auto LowerCoverageDatabaseCall(
-    ProcessLowerer&, const WalkFrame&, support::CoverageDatabaseCall,
-    const hir::CallExpr&) -> diag::Result<mir::Expr>;
-template auto LowerCoverageDatabaseCall(
-    const StructuralScopeLowerer&, const WalkFrame&,
-    support::CoverageDatabaseCall, const hir::CallExpr&)
-    -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

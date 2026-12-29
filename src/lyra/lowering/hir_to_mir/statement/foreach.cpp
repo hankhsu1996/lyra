@@ -16,7 +16,6 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
-#include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/hir/type.hpp"
@@ -26,6 +25,7 @@
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -193,7 +193,7 @@ struct Level {
 // program runs. `leaves` is the outermost loop, which a `break` in the body
 // names to leave every dimension (LRM 12.8).
 struct Nest {
-  ProcessLowerer* process = nullptr;
+  ExprLowerer* lowerer = nullptr;
   const ForeachPass* pass = nullptr;
   std::vector<Level> levels;
   std::optional<SettledPath> array;
@@ -212,7 +212,7 @@ auto IndexPath(const Nest& nest, const WalkFrame& frame, const Level& level)
     -> AccessPath {
   return AccessPath{
       .owner = frame.Builder().Add(
-          LowerProceduralVarRefExpr(*nest.process, frame, level.var)),
+          LowerProceduralVarRefExpr(*nest.lowerer, frame, level.var)),
       .descent = {}};
 }
 
@@ -223,7 +223,7 @@ auto IndexPath(const Nest& nest, const WalkFrame& frame, const Level& level)
 // its own bound.
 auto IteratedValue(const Nest& nest, const WalkFrame& frame, std::size_t depth)
     -> mir::ExprId {
-  UnitLowerer& unit_lowerer = nest.process->Owner();
+  UnitLowerer& unit_lowerer = nest.lowerer->Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = frame.Builder();
   if (!nest.array.has_value() || nest.levels[depth].position != depth) {
@@ -276,7 +276,7 @@ auto BuildLevelLoopStmt(
 
   const Level& level = nest.levels[depth];
   return BuildDimensionLoopStmt(
-      nest.process->Owner(), frame, level.container,
+      nest.lowerer->Owner(), frame, level.container,
       [&](const WalkFrame& at) { return IteratedValue(nest, at, depth); },
       [&](const WalkFrame& at) { return IndexPath(nest, at, level); },
       body_scope, break_label);
@@ -444,13 +444,12 @@ auto LowerForeachStmt(
 }
 
 auto LowerForeachLoops(
-    ProcessLowerer& process, WalkFrame frame, hir::ExprId array_id,
+    ExprLowerer& lowerer, WalkFrame frame, hir::ExprId array_id,
     std::span<const std::optional<hir::ProceduralVarId>> loop_vars_listed,
     const ForeachPass& pass) -> diag::Result<mir::Stmt> {
-  UnitLowerer& unit_lowerer = process.Owner();
+  UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
-  const hir::ProceduralBody& hir_body = process.HirBody();
-  const hir::Expr& array = hir_body.exprs.Get(array_id);
+  const hir::Expr& array = lowerer.HirExprs().Get(array_id);
 
   std::vector<Level> levels;
   std::optional<hir::TypeId> iterated = array.type;
@@ -493,9 +492,9 @@ auto LowerForeachLoops(
   for (const Level& level : levels) {
     loop_vars.push_back(level.var);
   }
-  OpenActivationScope(process, wrapper_frame, loop_vars);
+  OpenActivationScope(lowerer, wrapper_frame, loop_vars);
   for (const hir::ProceduralVarId var : loop_vars) {
-    auto declared = LowerVarDeclaration(process, wrapper_frame, var);
+    auto declared = LowerVarDeclaration(lowerer, wrapper_frame, var);
     if (!declared) return std::unexpected(std::move(declared.error()));
     wrapper_builder.AppendStmt(*std::move(declared));
   }
@@ -505,14 +504,14 @@ auto LowerForeachLoops(
   // result.
   std::optional<SettledPath> settled_array;
   if (ForeachReadsArray(unit_lowerer, array.type, loop_vars_listed)) {
-    auto base = EvaluateSelectedBase(process, wrapper_frame, array_id);
+    auto base = EvaluateSelectedBase(lowerer, wrapper_frame, array_id);
     if (!base) return std::unexpected(std::move(base.error()));
     settled_array = std::move(base->path);
   }
 
   BreakTarget leaves(*frame.bindings);
   const Nest nest{
-      .process = &process,
+      .lowerer = &lowerer,
       .pass = &pass,
       .levels = std::move(levels),
       .array = std::move(settled_array),

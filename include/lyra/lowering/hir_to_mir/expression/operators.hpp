@@ -86,12 +86,11 @@ auto RunOperands(
     const base::Arena<hir::Expr, hir::ExprId>& exprs, const WalkFrame& frame,
     const hir::BinaryExpr& root) -> std::vector<hir::ExprId>;
 
-// An operator means the same wherever it is written, so one template over the
-// pass class states it: which operations it makes of which operands, and which
-// operands are evaluated only where the standard calls for them. The pass
-// class's evaluation domain carries each operation out, so a constraint's
-// solver reads the operator as a running program computes it. Explicit
-// instantiations for the pass classes live in the implementation file.
+// An operator means the same in a program and in a constraint, so each is
+// stated once: which operations it makes of which operands, and which operands
+// are evaluated only where the standard calls for them. The lowerer's
+// evaluation domain carries each operation out, so a constraint's solver reads
+// the operator as a running program computes it.
 template <ValueLowerer Lowerer>
 auto LowerHirUnaryExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::UnaryExpr& u,

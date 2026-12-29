@@ -21,8 +21,9 @@
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
+#include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/class_id.hpp"
@@ -40,9 +41,8 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-template <ExprLowerer Lowerer>
 auto LowerHirDynamicCastExpr(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::DynamicCastExpr& c,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::DynamicCastExpr& c,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   UnitLowerer& owner = lowerer.Owner();
   mir::CompilationUnit& unit = owner.Unit();
@@ -194,13 +194,6 @@ auto LowerHirDynamicCastExpr(
 
   return steps.Build(read_answer());
 }
-
-template auto LowerHirDynamicCastExpr(
-    ProcessLowerer&, const WalkFrame&, const hir::DynamicCastExpr&, mir::TypeId)
-    -> diag::Result<mir::Expr>;
-template auto LowerHirDynamicCastExpr(
-    const StructuralScopeLowerer&, const WalkFrame&,
-    const hir::DynamicCastExpr&, mir::TypeId) -> diag::Result<mir::Expr>;
 
 auto LowerHirDynamicCastStmt(
     ProcessLowerer& process, const WalkFrame& frame,

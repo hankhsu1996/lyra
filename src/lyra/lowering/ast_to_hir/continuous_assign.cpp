@@ -94,8 +94,8 @@ auto StructuralScopeLowerer::BuildContinuousAssign(
   // LRM 10.3.2: continuous assignment sensitivity is the read set of what
   // drives the target. slang treats the symbol holding it as the procedural
   // scope for analysis purposes.
-  const auto& reads = owner_->Sensitivity().AnalyzeReads(driving, containing);
-  auto sensitivity = owner_->StaticPrefixesOf(*this, reads, frame);
+  const auto& reads = Owner().Sensitivity().AnalyzeReads(driving, containing);
+  auto sensitivity = Owner().StaticPrefixesOf(*this, reads, frame);
   if (!sensitivity) return std::unexpected(std::move(sensitivity.error()));
   const hir::ExprId rhs_id = frame.Exprs().Add(std::move(rhs));
   return hir::ContinuousAssign{

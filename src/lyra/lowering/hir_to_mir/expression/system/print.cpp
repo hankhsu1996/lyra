@@ -10,11 +10,10 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/hir/procedural_body.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/print_items.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -43,11 +42,11 @@ auto BuildStdoutFdLiteral(const mir::CompilationUnit& unit, mir::Builder block)
 }
 
 auto LowerDescriptor(
-    ProcessLowerer& process, const WalkFrame& frame, const hir::CallExpr& call)
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call)
     -> diag::Result<mir::Expr> {
   // $fdisplay / $fwrite / $fstrobe take the descriptor first (LRM 21.3).
   const std::vector<hir::ExprId> operands = RequiredLeadingOperands(call, 1);
-  return process.LowerExpr(process.HirBody().exprs.Get(operands[0]), frame);
+  return lowerer.LowerExpr(lowerer.HirExprs().Get(operands[0]), frame);
 }
 
 auto WriteCalleeFor(bool append_newline) -> support::BuiltinFn {
@@ -58,13 +57,13 @@ auto WriteCalleeFor(bool append_newline) -> support::BuiltinFn {
 // Emits the two-step composition: format the items, then write to the sink.
 // Both calls land in `block`; the returned id is the void write call.
 auto EmitFormatThenWrite(
-    ProcessLowerer& process, mir::Builder block, mir::ExprId items_array,
+    ExprLowerer& lowerer, mir::Builder block, mir::ExprId items_array,
     mir::ExprId fd, bool append_newline) -> mir::ExprId {
-  auto& unit = process.Owner().Unit();
+  auto& unit = lowerer.Owner().Unit();
   const mir::ExprId text = block.Add(
       BuildFormatCallExpr(unit, block, items_array, FormattedAs::kText));
   const mir::ExprId files =
-      block.Add(BuildFilesCallExpr(process.Owner(), block));
+      block.Add(BuildFilesCallExpr(lowerer.Owner(), block));
   return block.Add(
       mir::MakeCallExpr(
           mir::Direct{
@@ -77,26 +76,26 @@ auto EmitFormatThenWrite(
 // gates on a channel-cancellation token snapshotted at submit time so an
 // intervening $fclose silences the print.
 auto LowerStrobeCall(
-    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::PrintSystemSubroutineInfo& print)
     -> diag::Result<mir::Expr> {
   mir::Builder block = frame.Builder();
-  auto& unit = process.Owner().Unit();
+  auto& unit = lowerer.Owner().Unit();
   const std::int64_t time_unit_power =
-      static_cast<std::int64_t>(process.Resolution().unit_power);
+      static_cast<std::int64_t>(lowerer.Resolution().unit_power);
   const bool is_file_sink = print.sink_kind == support::PrintSinkKind::kFile;
 
   std::optional<mir::ExprId> outer_user_descriptor;
   std::optional<mir::ExprId> outer_cancellation;
   if (is_file_sink) {
-    auto desc_or = LowerDescriptor(process, frame, call);
+    auto desc_or = LowerDescriptor(lowerer, frame, call);
     if (!desc_or) return std::unexpected(std::move(desc_or.error()));
     // The descriptor names the file to ask for a cancellation token and is
     // then carried into the deferred body, and the source evaluates it once.
     outer_user_descriptor =
         EvaluatedOnce(frame, block.Add(*std::move(desc_or)));
     const mir::ExprId outer_files =
-        block.Add(BuildFilesCallExpr(process.Owner(), block));
+        block.Add(BuildFilesCallExpr(lowerer.Owner(), block));
     outer_cancellation = block.Add(
         mir::MakeCallExpr(
             mir::Direct{
@@ -107,18 +106,18 @@ auto LowerStrobeCall(
   }
 
   ClosureBuilder closure(unit, frame, support::ClosureKind::kFn);
-  RunDeferredBodyOnNoThread(process.Owner(), frame, closure);
+  RunDeferredBodyOnNoThread(lowerer.Owner(), frame, closure);
   mir::Builder body = closure.Body();
   const WalkFrame& body_frame = closure.Frame();
 
   std::optional<mir::ExprId> body_user_descriptor;
   if (outer_user_descriptor.has_value()) {
     body_user_descriptor = SnapshotValueIntoClosure(
-        process.Owner(), frame, closure, *outer_user_descriptor);
+        lowerer.Owner(), frame, closure, *outer_user_descriptor);
   }
   if (outer_cancellation.has_value()) {
     const mir::ExprId cancellation = SnapshotValueIntoClosure(
-        process.Owner(), frame, closure, *outer_cancellation);
+        lowerer.Owner(), frame, closure, *outer_cancellation);
     const mir::ExprId is_cancelled = body.Add(
         mir::MakeCallExpr(
             mir::Direct{
@@ -142,7 +141,7 @@ auto LowerStrobeCall(
   // and outlives the closure.
   const std::size_t arg_offset = is_file_sink ? 1 : 0;
   auto items_or = BuildDisplayListPrintItems(
-      process, body_frame, call, print.radix, arg_offset);
+      lowerer, body_frame, call, print.radix, arg_offset);
   if (!items_or) return std::unexpected(std::move(items_or.error()));
   const mir::ExprId items_array =
       body.Add(BuildPrintItemsArray(unit, body, *items_or, time_unit_power));
@@ -152,33 +151,33 @@ auto LowerStrobeCall(
           ? BuildToInt64Call(unit, body, *body_user_descriptor)
           : BuildStdoutFdLiteral(unit, body);
   const mir::ExprId write_call = EmitFormatThenWrite(
-      process, body, items_array, body_fd, print.append_newline);
+      lowerer, body, items_array, body_fd, print.append_newline);
   body.AppendStmt(mir::ExprStmt{.expr = write_call});
 
   mir::Expr keeper = BuildRegionEffectsCallExpr(
-      process.Owner(), block, support::BuiltinFn::kPostponedEffects);
+      lowerer.Owner(), block, support::BuiltinFn::kPostponedEffects);
   return BuildEmplacedClosure(
-      process.Owner().Unit(), frame, std::move(keeper), closure.BuildVoid());
+      lowerer.Owner().Unit(), frame, std::move(keeper), closure.BuildVoid());
 }
 
 }  // namespace
 
 auto LowerPrintSystemSubroutineCall(
-    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::PrintSystemSubroutineInfo& print)
     -> diag::Result<mir::Expr> {
   if (print.is_strobe) {
-    return LowerStrobeCall(process, frame, call, print);
+    return LowerStrobeCall(lowerer, frame, call, print);
   }
 
   mir::Builder block = frame.Builder();
-  auto& unit = process.Owner().Unit();
+  auto& unit = lowerer.Owner().Unit();
   const bool is_file_sink = print.sink_kind == support::PrintSinkKind::kFile;
 
   std::optional<mir::ExprId> user_descriptor;
   std::size_t arg_offset = 0;
   if (is_file_sink) {
-    auto desc_or = LowerDescriptor(process, frame, call);
+    auto desc_or = LowerDescriptor(lowerer, frame, call);
     if (!desc_or) return std::unexpected(std::move(desc_or.error()));
     user_descriptor =
         BuildToInt64Call(unit, block, block.Add(*std::move(desc_or)));
@@ -186,11 +185,11 @@ auto LowerPrintSystemSubroutineCall(
   }
 
   auto items_or =
-      BuildDisplayListPrintItems(process, frame, call, print.radix, arg_offset);
+      BuildDisplayListPrintItems(lowerer, frame, call, print.radix, arg_offset);
   if (!items_or) return std::unexpected(std::move(items_or.error()));
 
   const auto time_unit_power =
-      static_cast<std::int64_t>(process.Resolution().unit_power);
+      static_cast<std::int64_t>(lowerer.Resolution().unit_power);
   const mir::ExprId items_array =
       block.Add(BuildPrintItemsArray(unit, block, *items_or, time_unit_power));
 
@@ -198,7 +197,7 @@ auto LowerPrintSystemSubroutineCall(
                              ? *user_descriptor
                              : BuildStdoutFdLiteral(unit, block);
   const mir::ExprId write_call = EmitFormatThenWrite(
-      process, block, items_array, fd, print.append_newline);
+      lowerer, block, items_array, fd, print.append_newline);
   return block.Get(write_call);
 }
 

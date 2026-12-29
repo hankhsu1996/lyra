@@ -208,7 +208,7 @@ auto LowerExprStmt(
     -> diag::Result<mir::Stmt> {
   const hir::ProceduralBody& hir_proc = process.HirBody();
   mir::Builder block = frame.Builder();
-  const hir::Expr& inner = hir_proc.exprs.Get(e.expr);
+  const hir::Expr& inner = hir_proc.code.exprs.Get(e.expr);
 
   // A member the base's type fixes, named or called through a value of that
   // type, is two statements: the base, evaluated and let go where its
@@ -225,7 +225,7 @@ auto LowerExprStmt(
       return {};
     };
     if (!hir::ReadsStorageOnly(
-            process.Owner().Hir(), hir_proc.exprs, access->base_value)) {
+            process.Owner().Hir(), hir_proc.code.exprs, access->base_value)) {
       if (auto base = append(access->base_value); !base) {
         return std::unexpected(std::move(base.error()));
       }
@@ -256,7 +256,7 @@ auto LowerExprStmt(
   // An assignment statement to a join of lvalues (LRM A.8.5) is a block of its
   // own rather than an expression whose value nobody reads.
   if (const auto* assign = std::get_if<hir::AssignExpr>(&inner.data)) {
-    const hir::Expr& lhs = hir_proc.exprs.Get(assign->lhs);
+    const hir::Expr& lhs = hir_proc.code.exprs.Get(assign->lhs);
     if (IsJoin(process, lhs)) {
       BlockBuilder steps(frame);
       auto stored = AssignToJoin(process, steps.Frame(), *assign, lhs);

@@ -16,12 +16,9 @@ class InsideExpression;
 
 namespace lyra::lowering::ast_to_hir {
 
-// The `inside` operator's meaning is independent of the enclosing scope, so one
-// template over the pass class serves both contexts; explicit instantiations
-// live in the implementation file.
-template <ExprLowerer Lowerer>
 auto LowerInsideExpr(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::InsideExpression& in,
-    source::Span span) -> diag::Result<hir::Expr>;
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::InsideExpression& in, source::Span span)
+    -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

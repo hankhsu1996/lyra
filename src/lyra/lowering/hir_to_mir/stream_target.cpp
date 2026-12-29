@@ -23,9 +23,7 @@
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/binary_op.hpp"
@@ -453,9 +451,8 @@ auto DistributeRun(
 // its turn comes, a stream nested in it, or a concatenation. The front end
 // holds the rest -- a pattern, a `with` on anything but one unpacked array --
 // out of a stream target (LRM 11.4.14.3, 11.4.14.4).
-template <ExprLowerer L>
 auto LowerStreamOperand(
-    L& lowerer, const hir::StreamOperand& operand, WalkFrame frame)
+    ExprLowerer& lowerer, const hir::StreamOperand& operand, WalkFrame frame)
     -> diag::Result<StreamTargetOperand> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const hir::Expr& expr = lowerer.HirExprs().Get(operand.value);
@@ -540,10 +537,9 @@ auto LowerStreamOperand(
 
 }  // namespace
 
-template <ExprLowerer L>
 auto LowerStreamTarget(
-    L& lowerer, const hir::StreamingConcatExpr& stream, WalkFrame frame)
-    -> diag::Result<StreamTarget> {
+    ExprLowerer& lowerer, const hir::StreamingConcatExpr& stream,
+    WalkFrame frame) -> diag::Result<StreamTarget> {
   StreamTarget target{.block_bits = stream.block_bits, .operands = {}};
   target.operands.reserve(stream.operands.size());
   for (const hir::StreamOperand& operand : stream.operands) {
@@ -553,13 +549,6 @@ auto LowerStreamTarget(
   }
   return target;
 }
-
-template auto LowerStreamTarget(
-    ProcessLowerer&, const hir::StreamingConcatExpr&, WalkFrame)
-    -> diag::Result<StreamTarget>;
-template auto LowerStreamTarget(
-    const StructuralScopeLowerer&, const hir::StreamingConcatExpr&, WalkFrame)
-    -> diag::Result<StreamTarget>;
 
 auto DistributeStreamTarget(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,

@@ -14,9 +14,8 @@ namespace lyra::lowering::hir_to_mir {
 // value converted at the variable's type, and store that value into the
 // variable only where one matched. The test form has no output and lowers to
 // a direct call against the runtime handle. Both yield the SV `int` return.
-template <ExprLowerer Lowerer>
 auto LowerPlusargsSystemSubroutineCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::PlusargsSystemSubroutineInfo& info)
     -> diag::Result<mir::Expr>;
 

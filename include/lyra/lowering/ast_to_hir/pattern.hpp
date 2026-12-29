@@ -22,31 +22,27 @@
 
 namespace lyra::lowering::ast_to_hir {
 
-// Lowers one slang pattern into the enclosing scope's pattern arena and
-// returns the slot it landed in. When the pattern declares an identifier, the
-// unit records the slang symbol under that same slot, which is the identity a
-// reference to the identifier carries -- storing and recording are one step so
-// that no id can exist without the declaration a later lookup expects.
-//
-// A pattern's meaning does not depend on whether a procedural body or a
-// structural scope encloses it: LRM 12.6 puts every identifier a pattern binds
-// in the pattern's own scope, so nothing here reaches for a declaration arena.
-// One template over the pass class serves both contexts.
+// Lowers one slang pattern into the pattern arena of the code it is written in
+// and returns the slot it landed in. When the pattern declares an identifier,
+// the unit records the slang symbol under that same slot, which is the identity
+// a reference to the identifier carries -- storing and recording are one step
+// so that no id can exist without the declaration a later lookup expects. LRM
+// 12.6 puts every identifier a pattern binds in the pattern's own scope, so
+// nothing here reaches for a declaration arena.
 //
 // `subject` is the type of the value the pattern is matched against, as the
 // lowered subject states it; the node records it, so a consumer descending the
 // tree does not walk the subject's type alongside the pattern.
-template <ExprLowerer Lowerer>
 auto AddPattern(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::Pattern& pattern,
+    ExprLowerer& lowerer, WalkFrame frame, const slang::ast::Pattern& pattern,
     hir::TypeId subject) -> diag::Result<hir::PatternId>;
 
 // Lowers a whole predicate clause sequence. One loop for every `if` / `?:`
-// in either context: the plain LRM 12.4 predicate is the one-clause,
-// pattern-free case of the same sequence, not a separate shape.
-template <ExprLowerer Lowerer, typename Conditions>
+// alike: the plain LRM 12.4 predicate is the one-clause, pattern-free case of
+// the same sequence, not a separate shape.
+template <typename Conditions>
 auto LowerConditionClauses(
-    Lowerer& lowerer, WalkFrame frame, const Conditions& conditions)
+    ExprLowerer& lowerer, WalkFrame frame, const Conditions& conditions)
     -> diag::Result<std::vector<hir::ConditionClause>> {
   std::vector<hir::ConditionClause> clauses;
   clauses.reserve(conditions.size());

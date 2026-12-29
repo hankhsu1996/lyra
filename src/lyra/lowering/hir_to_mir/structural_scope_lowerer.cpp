@@ -28,6 +28,7 @@
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
+#include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/clocking_block.hpp"
 #include "lyra/hir/clocking_block_id.hpp"
 #include "lyra/hir/constant_value.hpp"
@@ -93,6 +94,7 @@
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/net_declaration.hpp"
+#include "lyra/lowering/hir_to_mir/object_change.hpp"
 #include "lyra/lowering/hir_to_mir/path_select.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/process_code.hpp"
@@ -526,8 +528,8 @@ auto LowerConstructorArguments(
     }
     // The value an instantiation gives a parameter is a constant expression
     // (LRM 23.10.2), evaluated as the design is elaborated.
-    auto value = lowerer.LowerExpr(
-        lowerer.HirScope().exprs.Get(*assigned.value),
+    auto value = lowerer.Expressions().LowerExpr(
+        lowerer.HirScope().code.exprs.Get(*assigned.value),
         frame.WithEvaluationContext(ConstantEvaluated{}));
     if (!value) return std::unexpected(std::move(value.error()));
     lowered.push_back(handed(true, block.Add(*std::move(value))));
@@ -1067,7 +1069,9 @@ auto BuildRouteWalk(
     -> diag::Result<ReachedPlace> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::Builder block = frame.Builder();
-  const SelectEvaluator evaluate_select = EvaluateSelectsIn(lowerer, frame);
+  ExprLowerer expr_lowerer = lowerer.Expressions();
+  const SelectEvaluator evaluate_select =
+      EvaluateSelectsIn(expr_lowerer, frame);
   ReachedPlace reached = BuildRouteAnchor(lowerer, frame, base);
   for (const hir::PathStep& step : steps) {
     auto next = std::visit(
@@ -1618,8 +1622,8 @@ auto JoinedSideOf(
   operands.reserve(side.size());
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   for (const hir::ExprId operand : side) {
-    auto named = lowerer.LowerAccessPath(
-        lowerer.HirScope().exprs.Get(operand), resolve_frame);
+    auto named = lowerer.Expressions().LowerAccessPath(
+        lowerer.HirScope().code.exprs.Get(operand), resolve_frame);
     if (!named) return std::unexpected(std::move(named.error()));
     AccessPath part = Settled(unit, resolve_frame, *std::move(named));
     // A net no net type resolves holds its value whole rather than as positions
@@ -1922,14 +1926,15 @@ auto InstallUnconnectedInputPart(
   if (!bit.has_value()) return {};
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
-  const hir::Expr& part = lowerer.HirScope().exprs.Get(cell.cell);
+  const hir::Expr& part = lowerer.HirScope().code.exprs.Get(cell.cell);
   const mir::TypeId part_type = unit_lowerer.TranslateType(part.type);
   auto drive = LowerContinuousDrive(
       lowerer, frame, resolve_frame, init_frame,
       ContinuousDrive{
           .destination =
               [&](const WalkFrame& in) {
-                return LowerLvalue(std::as_const(lowerer), part, in);
+                ExprLowerer expr_lowerer = lowerer.Expressions();
+                return LowerLvalue(expr_lowerer, part, in);
               },
           .source =
               BuiltDrive{
@@ -2056,9 +2061,11 @@ void InstallClockingBlocks(
                     ContinuousDrive{
                         .destination =
                             [&](const WalkFrame& frame) {
+                              ExprLowerer expr_lowerer = lowerer.Expressions();
                               return LowerLvalue(
-                                  std::as_const(lowerer),
-                                  hir_scope.exprs.Get(clockvar.signal), frame);
+                                  expr_lowerer,
+                                  hir_scope.code.exprs.Get(clockvar.signal),
+                                  frame);
                             },
                         .source = nets.driving,
                         .strength = support::kStrongDrive,
@@ -2171,8 +2178,8 @@ auto InstallPortConnection(
             "InstallPortConnection: a 'ref' port cannot be left "
             "unconnected, so its connection always names a peer");
       }
-      auto peer_or =
-          lowerer.LowerLhsExpr(hir_scope.exprs.Get(*peer), resolve_frame);
+      auto peer_or = lowerer.Expressions().LowerLhsExpr(
+          hir_scope.code.exprs.Get(*peer), resolve_frame);
       if (!peer_or) return std::unexpected(std::move(peer_or.error()));
       if (!peer_or->descent.empty()) {
         return diag::Fail(
@@ -2386,8 +2393,8 @@ auto LowerRepeatedGenerate(
   // the write belongs to the loop rather than to anything the source wrote.
   // It, the condition and the step are each a constant expression evaluated
   // as the design is elaborated (LRM 27.4).
-  auto initial_or = lowerer.LowerExpr(
-      hir_scope.exprs.Get(repeat.initial),
+  auto initial_or = lowerer.Expressions().LowerExpr(
+      hir_scope.code.exprs.Get(repeat.initial),
       body_frame.WithEvaluationContext(ConstantEvaluated{}));
   if (!initial_or) return std::unexpected(std::move(initial_or.error()));
   const mir::ExprId index_owner = index_place(body);
@@ -2404,7 +2411,8 @@ auto LowerRepeatedGenerate(
   mir::Block loop_body;
   mir::Builder loop_body_builder = body.Into(loop_body);
   const WalkFrame loop_frame = body_frame.WithBlock(&loop_body);
-  auto index = lowerer.LowerExpr(hir_scope.exprs.Get(repeat.index), loop_frame);
+  auto index = lowerer.Expressions().LowerExpr(
+      hir_scope.code.exprs.Get(repeat.index), loop_frame);
   if (!index) return std::unexpected(std::move(index.error()));
   const mir::ExprId number = EvaluatedOnce(
       loop_frame,
@@ -2448,15 +2456,15 @@ auto LowerRepeatedGenerate(
   // index by writing the loop's own, so it is placed for its effect and its
   // value is dropped -- every form LRM 27.4 admits for it says where the index
   // goes in exactly that way.
-  auto step_or = lowerer.LowerIgnoredExpr(
-      hir_scope.exprs.Get(repeat.step),
+  auto step_or = lowerer.Expressions().LowerIgnoredExpr(
+      hir_scope.code.exprs.Get(repeat.step),
       loop_frame.WithEvaluationContext(ConstantEvaluated{}));
   if (!step_or) return std::unexpected(std::move(step_or.error()));
   loop_body_builder.AppendStmt(
       mir::ExprStmt{.expr = loop_body_builder.Add(*std::move(step_or))});
 
-  auto condition = lowerer.LowerExpr(
-      hir_scope.exprs.Get(repeat.condition),
+  auto condition = lowerer.Expressions().LowerExpr(
+      hir_scope.code.exprs.Get(repeat.condition),
       body_frame.WithEvaluationContext(ConstantEvaluated{}));
   if (!condition) return std::unexpected(std::move(condition.error()));
   const mir::ExprId condition_id = ReduceToCondition(
@@ -2521,8 +2529,8 @@ auto LowerLabelledChoiceInto(
   // it is evaluated once, ahead of the search, and each item names the result.
   // It and every label are constant expressions evaluated as the design is
   // elaborated (LRM 27.5).
-  auto selector = lowerer.LowerExpr(
-      hir_scope.exprs.Get(on.selector),
+  auto selector = lowerer.Expressions().LowerExpr(
+      hir_scope.code.exprs.Get(on.selector),
       frame.WithEvaluationContext(ConstantEvaluated{}));
   if (!selector) return std::unexpected(std::move(selector.error()));
   const mir::TypeId selector_type = selector->type;
@@ -2540,8 +2548,8 @@ auto LowerLabelledChoiceInto(
 
   const auto label_of = [&](hir::ExprId label) -> Evaluation {
     return [&, label](const WalkFrame& at) -> diag::Result<mir::ExprId> {
-      auto written = lowerer.LowerAsPlace(
-          hir_scope.exprs.Get(label),
+      auto written = lowerer.Expressions().LowerAsPlace(
+          hir_scope.code.exprs.Get(label),
           at.WithEvaluationContext(ConstantEvaluated{}));
       if (!written) return std::unexpected(std::move(written.error()));
       return at.Builder().Add(*std::move(written));
@@ -2619,8 +2627,8 @@ auto LowerSelectionChoiceInto(
   const hir::StructuralScope& hir_scope = lowerer.HirScope();
 
   // A constant expression evaluated as the design is elaborated (LRM 27.5).
-  auto condition = lowerer.LowerExpr(
-      hir_scope.exprs.Get(on.condition),
+  auto condition = lowerer.Expressions().LowerExpr(
+      hir_scope.code.exprs.Get(on.condition),
       frame.WithEvaluationContext(ConstantEvaluated{}));
   if (!condition) return std::unexpected(std::move(condition.error()));
   const mir::ExprId test =
@@ -3171,6 +3179,10 @@ auto EndAlong(
 
 }  // namespace
 
+auto StructuralScopeLowerer::Expressions() const -> ExprLowerer {
+  return {*owner_, this, hir_scope_->code, kept_histories_};
+}
+
 auto StructuralScopeLowerer::RouteEnd(
     const WalkFrame& frame, hir::RoutedObjectRefId id) const -> mir::ExprId {
   const hir::ObjectRoute& route = HirScope().routes.objects.Get(id);
@@ -3419,11 +3431,12 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   // outside this scope names, so the unit publishes nothing about it: what
   // reaches it is the scope's own activation, its clock's process, and the
   // reads that asked for it (LRM 16.9.3).
-  for (const hir::ExprId call : SampledValueCalls(hir_scope.exprs)) {
-    const diag::FailureContext at(hir_scope.exprs.Get(call).span);
-    for (KeptPiece& kept : KeptPieces(hir_scope, call)) {
+  for (const hir::ExprId call : SampledValueCalls(hir_scope.code.exprs)) {
+    const diag::FailureContext at(hir_scope.code.exprs.Get(call).span);
+    for (KeptPiece& kept : KeptPieces(hir_scope.code, call)) {
       const mir::TypeId cell_type = SampledHistoryTypeOf(
-          unit_lowerer, hir_scope.exprs.Get(kept.piece).type, kept.kept_as);
+          unit_lowerer, hir_scope.code.exprs.Get(kept.piece).type,
+          kept.kept_as);
       const mir::FieldId field = shape.AddField(cell_type);
       kept_histories_.Add(
           call, std::move(kept),
@@ -4115,8 +4128,8 @@ void StructuralScopeLowerer::PopulateBodies() {
     if (const auto* settled =
             std::get_if<hir::StructuralLocalparamDecl>(&settled_decl.kind)) {
       install_in_constructor(id);
-      auto value = LowerExpr(
-          hir_scope.exprs.Get(settled->initializer),
+      auto value = Expressions().LowerExpr(
+          hir_scope.code.exprs.Get(settled->initializer),
           LexicalScopeFrame(ctor_frame, scopes_, settled_decl)
               .WithEvaluationContext(ConstantEvaluated{}));
       if (!value) {
@@ -4151,8 +4164,8 @@ void StructuralScopeLowerer::PopulateBodies() {
     }
     auto defaulted = ConditionallyEvaluated(
         ctor_frame, [&](const WalkFrame& at) -> diag::Result<mir::ExprId> {
-          auto value = LowerExpr(
-              hir_scope.exprs.Get(*parameter->default_value),
+          auto value = Expressions().LowerExpr(
+              hir_scope.code.exprs.Get(*parameter->default_value),
               at.WithEvaluationContext(ConstantEvaluated{}));
           if (!value) return std::unexpected(std::move(value.error()));
           return at.Builder().Add(*std::move(value));
@@ -4182,8 +4195,8 @@ void StructuralScopeLowerer::PopulateBodies() {
   std::vector<mir::ExprId> indices;
   indices.reserve(hir_scope.per_object_indices.size());
   for (const hir::ExprId read : hir_scope.per_object_indices) {
-    auto value = LowerExpr(
-        hir_scope.exprs.Get(read),
+    auto value = Expressions().LowerExpr(
+        hir_scope.code.exprs.Get(read),
         ctor_frame.WithEvaluationContext(ConstantEvaluated{}));
     if (!value) {
       Refuse(std::move(value.error()));
@@ -4231,8 +4244,8 @@ void StructuralScopeLowerer::PopulateBodies() {
       // initializer is then stored, and may read the variable it initializes.
       install_in_constructor(hir_id);
       if (var->initializer.has_value()) {
-        auto value_or = LowerExpr(
-            hir_scope.exprs.Get(*var->initializer),
+        auto value_or = Expressions().LowerExpr(
+            hir_scope.code.exprs.Get(*var->initializer),
             LexicalScopeFrame(init_frame, scopes_, d));
         if (!value_or) {
           Refuse(std::move(value_or.error()));
@@ -4549,7 +4562,7 @@ void StructuralScopeLowerer::PopulateBodies() {
     instances.reserve(named.instances.size());
     for (const hir::InstanceReach& reach : named.instances) {
       instances.push_back(
-          BuildImplicitInstanceArgument(*this, resolve_frame, reach));
+          BuildImplicitInstanceArgument(Expressions(), resolve_frame, reach));
     }
     const mir::ExprId loaded = BuildLoadRunTimeClass(
         unit_lowerer.Unit(), block, unit_lowerer.ClassIdentity(named.cls),
@@ -4679,10 +4692,11 @@ void StructuralScopeLowerer::PopulateBodies() {
       fills.push_back(*std::move(fill));
     }
   };
-  const auto keep_histories = [&](auto& reader) {
+  const auto keep_histories = [&](ExprLowerer& reader) {
     take_fills(KeepSampledHistories(reader, clocked, activate_frame));
   };
-  keep_histories(std::as_const(*this));
+  ExprLowerer own_exprs = Expressions();
+  keep_histories(own_exprs);
   for (const hir::ProcessId id : hir_scope.processes.Ids()) {
     const hir::Process& p = hir_scope.processes.Get(id);
     ProcessLowerer reader(
@@ -4724,7 +4738,7 @@ void StructuralScopeLowerer::PopulateBodies() {
         support::StartKind::kClockingEventEvaluator, process.written_at,
         Unnamed(kClockingEvent));
   }
-  ArmSampledPlaces(std::as_const(*this), activate_frame, sampled_places);
+  ArmSampledPlaces(own_exprs, activate_frame, sampled_places);
   for (mir::Stmt& fill : fills) {
     activate_frame.Builder().AppendStmt(std::move(fill));
   }
@@ -4902,6 +4916,29 @@ void StructuralScopeLowerer::DefinePublishedClasses(UnitLowerer& unit_lowerer) {
         unit_lowerer.ClassConstructor(id), std::move(published.ctor));
     unit.DefineClass(id, std::move(published.cls));
   }
+}
+
+auto BuildClassPropertyAccess(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ExprId receiver,
+    const hir::ClassPropertyTarget& target, mir::TypeId reached) -> mir::Expr {
+  if (!frame.prior_ticks.empty()) {
+    throw InternalError(
+        "BuildClassPropertyAccess: a property of an object is read at an "
+        "earlier tick, which the front end refuses -- please report this as a "
+        "bug");
+  }
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  mir::Builder block = frame.Builder();
+  const mir::ExprId object = ReportedObject(unit, frame, receiver);
+  const mir::ClassFieldTarget property =
+      unit_lowerer.TranslateClassPropertyTarget(target);
+  if (frame.reads_as_of == ReadsAsOf::kPreponed) {
+    frame.SampledPropertiesOfClass().Require(target);
+    return block.SampledWrapperContents(
+        unit.types, PropertyReference(unit, block, object, property, reached),
+        reached);
+  }
+  return PropertyStorage(unit, block, object, property, reached);
 }
 
 auto TimeScopeOf(

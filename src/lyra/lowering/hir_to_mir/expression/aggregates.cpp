@@ -28,10 +28,8 @@
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/queue_building.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/binary_op.hpp"
@@ -91,9 +89,8 @@ auto BuildsFromAnElementList(const mir::Type& ty) -> bool {
 // where the counts differ (LRM 7.6, 10.10). No declaration bounds the queue, so
 // a bounded variable the value is assigned to is what holds it to a bound (LRM
 // 7.10.5). The empty `{}` is the queue with nothing appended.
-template <ExprLowerer Lowerer>
 auto BuildUnpackedConcatSteps(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     std::span<const hir::ExprId> parts, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
   UnitLowerer& owner = lowerer.Owner();
@@ -183,9 +180,8 @@ auto BuildFixedArrayOf(
 // over as `count` says and once where the source wrote none. The list is a
 // block of its own, in which its items are evaluated, so what they compute
 // comes in the list's turn among the operands it stands beside.
-template <ExprLowerer Lowerer>
 auto LowerContainerFromList(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     std::span<const hir::ExprId> items, std::optional<hir::ExprId> count,
     mir::TypeId type) -> diag::Result<mir::Expr> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
@@ -218,9 +214,8 @@ auto LowerHirIntegralConcatExpr(
 // What the operator joins -- bits, characters, elements -- differs by operand
 // family, so which operation this is settles here, where the family is known,
 // rather than at each consumer.
-template <ExprLowerer Lowerer>
 auto LowerHirConcatExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::ConcatExpr& c,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::ConcatExpr& c,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   const auto& result_ty = unit.types.Get(result_type);
@@ -262,10 +257,9 @@ namespace {
 // where any part is a run of bits as long as the running program makes it, so
 // is the join, which is otherwise an integral value as wide as the parts
 // together.
-template <ExprLowerer Lowerer>
 auto JoinedStreamOperands(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::StreamingConcatExpr& s)
-    -> diag::Result<mir::ExprId> {
+    ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::StreamingConcatExpr& s) -> diag::Result<mir::ExprId> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   std::vector<mir::ExprId> parts;
@@ -341,9 +335,8 @@ auto LowerHirIntegralReplicationExpr(
 
 // Characters are repeated as many times as the multiplier evaluates to, which
 // for a string need not be a constant (LRM 11.4.12.2).
-template <ExprLowerer Lowerer>
 auto LowerHirReplicationExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::ReplicationExpr& r,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::ReplicationExpr& r,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   if (unit.types.Get(result_type).IsIntegral()) {
@@ -402,9 +395,8 @@ auto LowerHirIntegralAssignmentPatternExpr(
 // no size of its own is built from the list, and an unpacked struct or a
 // fixed-size unpacked array, whose members or elements are each a value of
 // their own, is those elements and nothing more.
-template <ExprLowerer Lowerer>
 auto LowerHirAssignmentPatternExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::AssignmentPatternExpr& a,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::AssignmentPatternExpr& a,
     hir::TypeId hir_result_type, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
@@ -451,11 +443,10 @@ auto PackedFill(
 // array's construction lays the one default down until the array is full.
 // Neither counts out elements, which is what keeps a 32768-element target from
 // costing its own length to describe.
-template <ExprLowerer Lowerer>
 auto BuildKeyedPatternBase(
-    Lowerer& lowerer, WalkFrame frame, const hir::AssignmentPatternKeyedExpr& k,
-    hir::TypeId hir_result_type, mir::TypeId result_type)
-    -> diag::Result<mir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const hir::AssignmentPatternKeyedExpr& k, hir::TypeId hir_result_type,
+    mir::TypeId result_type) -> diag::Result<mir::Expr> {
   mir::Builder block = frame.Builder();
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   if (!k.default_value.has_value()) {
@@ -496,11 +487,11 @@ auto KeyedElementType(
 
 // The keyed pattern `k` as a program builds it: the target filled in storage of
 // its own, each named element stored over it in order, then the storage read.
-template <ExprLowerer Lowerer>
 auto BuildKeyedPattern(
-    Lowerer& lowerer, WalkFrame frame, const hir::AssignmentPatternKeyedExpr& k,
-    hir::TypeId hir_result_type, mir::TypeId result_type,
-    mir::TypeId element_type) -> diag::Result<mir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const hir::AssignmentPatternKeyedExpr& k, hir::TypeId hir_result_type,
+    mir::TypeId result_type, mir::TypeId element_type)
+    -> diag::Result<mir::Expr> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   const auto build_base = [&](WalkFrame at) -> diag::Result<mir::Expr> {
     return BuildKeyedPatternBase(lowerer, at, k, hir_result_type, result_type);
@@ -553,11 +544,10 @@ auto BuildKeyedPattern(
 // onto it rather than by a position counted out while lowering: what settles a
 // key may be a value the construction supplies, and every key in one pattern is
 // reached the same way whether or not this one's did.
-template <ExprLowerer Lowerer>
 auto LowerHirAssignmentPatternKeyedExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::AssignmentPatternKeyedExpr& k,
-    hir::TypeId hir_result_type, mir::TypeId result_type)
-    -> diag::Result<mir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const hir::AssignmentPatternKeyedExpr& k, hir::TypeId hir_result_type,
+    mir::TypeId result_type) -> diag::Result<mir::Expr> {
   return BuildKeyedPattern(
       lowerer, frame, k, hir_result_type, result_type,
       KeyedElementType(
@@ -621,9 +611,8 @@ auto LowerHirIntegralAssignmentPatternReplicationExpr(
       unit.types.Get(domain.TypeOf(*inner)).Integral().state_kind, result_type);
 }
 
-template <ExprLowerer Lowerer>
 auto LowerHirAssignmentPatternReplicationExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const hir::AssignmentPatternReplicationExpr& a, hir::TypeId hir_result_type,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
@@ -668,9 +657,8 @@ auto LowerHirAssignmentPatternReplicationExpr(
 // size and, where the source wrote one, the array whose elements the new one
 // starts from, truncated or padded to the size. What a slot nothing is copied
 // into holds is the element type's to say, so the call states no value for it.
-template <ExprLowerer Lowerer>
 auto LowerHirDynamicArrayNewExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::DynamicArrayNewExpr& n,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::DynamicArrayNewExpr& n,
     hir::TypeId hir_result_type, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
   mir::Builder block = frame.Builder();
@@ -742,9 +730,8 @@ auto LowerHirDynamicArrayNewExpr(
 // LRM 7.9.11 associative literal: its (key, value) entries, and the value a
 // read of an absent key answers with where it writes a `default:` clause (LRM
 // 7.8.6). Like any list it is a block of its own, in which they are evaluated.
-template <ExprLowerer Lowerer>
 auto LowerHirAssociativeAssignmentPatternExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const hir::AssociativeAssignmentPatternExpr& a, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
   return lowerer.DomainAt(frame).Block(
@@ -770,63 +757,14 @@ auto LowerHirAssociativeAssignmentPatternExpr(
       });
 }
 
-// One concrete instantiation per pass class. The handler templates are defined
-// in this file rather than the header so the file-local helpers stay private,
-// so each pass class's dispatcher links against the symbols emitted here.
-template auto LowerHirConcatExpr(
-    ProcessLowerer&, WalkFrame, const hir::ConcatExpr&, mir::TypeId)
-    -> diag::Result<mir::Expr>;
-template auto LowerHirConcatExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::ConcatExpr&,
-    mir::TypeId) -> diag::Result<mir::Expr>;
+// One instantiation per lowerer that reads the form. The templates are defined
+// in this file rather than the header so the file-local helpers stay private.
 template auto LowerHirStreamingConcatExpr(
-    ProcessLowerer&, WalkFrame, const hir::StreamingConcatExpr&)
-    -> diag::Result<ValueOf<ProcessLowerer>>;
-template auto LowerHirStreamingConcatExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::StreamingConcatExpr&)
-    -> diag::Result<ValueOf<const StructuralScopeLowerer>>;
+    ExprLowerer&, WalkFrame, const hir::StreamingConcatExpr&)
+    -> diag::Result<ValueOf<ExprLowerer>>;
 template auto LowerHirStreamingConcatExpr(
     const ConstraintLowerer&, WalkFrame, const hir::StreamingConcatExpr&)
     -> diag::Result<ValueOf<const ConstraintLowerer>>;
-template auto LowerHirAssignmentPatternExpr(
-    ProcessLowerer&, WalkFrame, const hir::AssignmentPatternExpr&, hir::TypeId,
-    mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerHirAssignmentPatternExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::AssignmentPatternExpr&,
-    hir::TypeId, mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerHirAssignmentPatternReplicationExpr(
-    ProcessLowerer&, WalkFrame, const hir::AssignmentPatternReplicationExpr&,
-    hir::TypeId, mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerHirAssignmentPatternReplicationExpr(
-    const StructuralScopeLowerer&, WalkFrame,
-    const hir::AssignmentPatternReplicationExpr&, hir::TypeId, mir::TypeId)
-    -> diag::Result<mir::Expr>;
-template auto LowerHirAssignmentPatternKeyedExpr(
-    ProcessLowerer&, WalkFrame, const hir::AssignmentPatternKeyedExpr&,
-    hir::TypeId, mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerHirAssignmentPatternKeyedExpr(
-    const StructuralScopeLowerer&, WalkFrame,
-    const hir::AssignmentPatternKeyedExpr&, hir::TypeId, mir::TypeId)
-    -> diag::Result<mir::Expr>;
-template auto LowerHirDynamicArrayNewExpr(
-    ProcessLowerer&, WalkFrame, const hir::DynamicArrayNewExpr&, hir::TypeId,
-    mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerHirDynamicArrayNewExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::DynamicArrayNewExpr&,
-    hir::TypeId, mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerHirAssociativeAssignmentPatternExpr(
-    ProcessLowerer&, WalkFrame, const hir::AssociativeAssignmentPatternExpr&,
-    mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerHirAssociativeAssignmentPatternExpr(
-    const StructuralScopeLowerer&, WalkFrame,
-    const hir::AssociativeAssignmentPatternExpr&, mir::TypeId)
-    -> diag::Result<mir::Expr>;
-template auto LowerHirReplicationExpr(
-    ProcessLowerer&, WalkFrame, const hir::ReplicationExpr&, mir::TypeId)
-    -> diag::Result<mir::Expr>;
-template auto LowerHirReplicationExpr(
-    const StructuralScopeLowerer&, WalkFrame, const hir::ReplicationExpr&,
-    mir::TypeId) -> diag::Result<mir::Expr>;
 template auto LowerHirIntegralConcatExpr(
     const ConstraintLowerer&, WalkFrame, const hir::ConcatExpr&, mir::TypeId)
     -> diag::Result<ValueOf<const ConstraintLowerer>>;

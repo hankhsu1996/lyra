@@ -35,6 +35,7 @@
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
+#include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/part_positions.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
@@ -79,12 +80,14 @@ using DescribedPorts = std::unordered_map<
 //
 // Run stack-allocates the output scope, threads `&scope` through the WalkFrame
 // so per-member handlers write to it via `frame.current_structural_scope`, and
-// returns the scope by value when the walk completes.
-class StructuralScopeLowerer {
+// returns the scope by value when the walk completes. The expressions the scope
+// states outside every body -- what a declaration is initialized to, what a
+// continuous assignment or a connection drives -- are lowered as a body's are.
+class StructuralScopeLowerer : public ExprLowerer {
  public:
   StructuralScopeLowerer(
       UnitLowerer& unit_lowerer, const slang::ast::Scope& scope)
-      : owner_(&unit_lowerer),
+      : ExprLowerer(unit_lowerer, scope.asSymbol()),
         slang_scope_(&scope),
         frame_(unit_lowerer.LookupScopeFrame(scope)) {
   }
@@ -115,18 +118,6 @@ class StructuralScopeLowerer {
   [[nodiscard]] auto Frame() const -> ScopeFrameId {
     return frame_;
   }
-
-  [[nodiscard]] auto Owner() -> UnitLowerer& {
-    return *owner_;
-  }
-  [[nodiscard]] auto Owner() const -> const UnitLowerer& {
-    return *owner_;
-  }
-
-  // Walker entry for structural-context expression lowering (continuous
-  // assigns, structural var initializers).
-  auto LowerExpr(const slang::ast::Expression& expr, WalkFrame frame)
-      -> diag::Result<hir::Expr>;
 
   // What this scope has built of the numbers of parts its code names that
   // differ between its objects.
@@ -300,7 +291,6 @@ class StructuralScopeLowerer {
       const slang::ast::GenerateBlockSymbol& block, WalkFrame frame)
       -> diag::Result<BuiltGenerate>;
 
-  UnitLowerer* owner_;
   const slang::ast::Scope* slang_scope_;
   ScopeFrameId frame_;
   hir::ScopeConstruction construction_;

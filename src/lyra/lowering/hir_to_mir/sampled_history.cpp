@@ -28,13 +28,12 @@
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_object_access.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
@@ -105,8 +104,8 @@ auto ComparisonOf(support::ValueChangeReading reading)
 // count, which settles before the program runs and reads nothing as of any
 // tick, and the most recent strictly prior tick for a value change function
 // (LRM 16.9.3).
-template <ExprLowerer Lowerer>
-auto LowerTicksBack(Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call)
+auto LowerTicksBack(
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId call)
     -> diag::Result<mir::Expr> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   const auto& as_call =
@@ -126,8 +125,8 @@ auto LowerTicksBack(Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call)
 }
 
 // How far back `call` reaches, as the machine count an entry takes.
-template <ExprLowerer Lowerer>
-auto TicksBackCount(Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call)
+auto TicksBackCount(
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId call)
     -> diag::Result<mir::ExprId> {
   mir::Builder block = frame.Builder();
   auto back_or = LowerTicksBack(lowerer, frame, call);
@@ -137,8 +136,7 @@ auto TicksBackCount(Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call)
 }
 
 // The sampled value function among `lowerer`'s expressions that `call` is.
-template <ExprLowerer Lowerer>
-auto SampledCallIdOf(const Lowerer& lowerer, const hir::CallExpr& call)
+auto SampledCallIdOf(const ExprLowerer& lowerer, const hir::CallExpr& call)
     -> hir::ExprId {
   for (const hir::ExprId id : SampledValueCalls(lowerer.HirExprs())) {
     if (&std::get<hir::CallExpr>(lowerer.HirExprs().Get(id).data) == &call) {
@@ -161,9 +159,8 @@ auto ReadThroughInner(const KeptPiece& kept) -> KeptPiece {
 
 // The cell of the member a kept piece reaches through a virtual interface, on
 // the instance the handle names where the piece is read.
-template <ExprLowerer Lowerer>
 auto HeldMemberCell(
-    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId piece,
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId piece,
     const MemberOfEveryScope& kept_member) -> diag::Result<mir::ExprId> {
   const auto& access = std::get<hir::InterfaceMemberAccessExpr>(
       lowerer.HirExprs().Get(piece).data);
@@ -174,9 +171,8 @@ auto HeldMemberCell(
       kept_member.member));
 }
 
-template <ExprLowerer Lowerer>
 auto PriorTickRead(
-    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call,
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId call,
     const KeptPiece& kept) -> diag::Result<mir::Expr>;
 
 // The value a call made in `kept` at the tick the history of `call` names, or,
@@ -184,9 +180,8 @@ auto PriorTickRead(
 // evaluated here over the defaults of what it reads, since a call is made as
 // the expression is evaluated (LRM 16.5.1). `recorded` is where the history
 // keeps the value.
-template <ExprLowerer Lowerer>
 auto RecordedOrMadeHere(
-    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call,
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId call,
     const KeptPiece& kept, mir::Expr recorded) -> diag::Result<mir::Expr> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
@@ -226,9 +221,8 @@ auto RecordedOrMadeHere(
 // the member of the instance a virtual interface names now held then. The
 // history answers with a reference to where it keeps that, so a read of a part
 // of it reaches only that part, as a read of a sampled value does.
-template <ExprLowerer Lowerer>
 auto PriorTickRead(
-    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call,
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId call,
     const KeptPiece& kept) -> diag::Result<mir::Expr> {
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
@@ -288,8 +282,8 @@ auto PriorTickRead(
 // clock: the piece's sampled value now, or, for a piece read through a sampled
 // value function inside the operand, what that function's history holds of it
 // at its own tick count.
-template <ExprLowerer Lowerer>
-auto KeptValue(Lowerer& lowerer, const WalkFrame& frame, const KeptPiece& kept)
+auto KeptValue(
+    ExprLowerer& lowerer, const WalkFrame& frame, const KeptPiece& kept)
     -> diag::Result<mir::ExprId> {
   mir::Builder block = frame.Builder();
   if (kept.through.empty()) {
@@ -330,9 +324,8 @@ auto TickHappenedLiteral(
 }
 
 // Records in the history of `call`, in `frame`'s block, what `piece` is there.
-template <ExprLowerer Lowerer>
 auto AppendRecord(
-    Lowerer& reader, const WalkFrame& frame, hir::ExprId call,
+    ExprLowerer& reader, const WalkFrame& frame, hir::ExprId call,
     const KeptPiece& piece) -> diag::Result<void> {
   mir::CompilationUnit& unit = reader.Owner().Unit();
   mir::Builder block = frame.Builder();
@@ -349,9 +342,8 @@ auto AppendRecord(
 // the function keeps, whether or not anything reads it there. A history owes
 // nothing before the first tick, since a read reaching further back than the
 // ticks that have happened answers the default sampled value (LRM 16.9.3).
-template <ExprLowerer Lowerer>
 auto RecordAtEachTick(
-    Lowerer& reader, ClockingEventProcesses& processes, hir::ExprId id)
+    ExprLowerer& reader, ClockingEventProcesses& processes, hir::ExprId id)
     -> diag::Result<void> {
   mir::CompilationUnit& unit = reader.Owner().Unit();
   const hir::Expr& call = reader.HirExprs().Get(id);
@@ -407,10 +399,10 @@ auto RecordAtEachTick(
 // Sizes the history of variables `cell` holds for `piece`, read `depth` ticks
 // back: directly, or, for a piece read through a sampled value function inside
 // the operand, through that function's history and how far back it reads.
-template <ExprLowerer Lowerer>
 auto InstallVariables(
-    Lowerer& reader, const WalkFrame& activate_frame, const KeptPiece& piece,
-    mir::ExprId cell, mir::ExprId depth) -> diag::Result<void> {
+    ExprLowerer& reader, const WalkFrame& activate_frame,
+    const KeptPiece& piece, mir::ExprId cell, mir::ExprId depth)
+    -> diag::Result<void> {
   mir::CompilationUnit& unit = reader.Owner().Unit();
   mir::Builder block = activate_frame.Builder();
   if (piece.through.empty()) {
@@ -438,10 +430,10 @@ auto InstallVariables(
 // No call is made here, where the object or the history a function reaches may
 // not exist yet. A read finds the value a call makes only at a tick that
 // happened, so its history starts out holding any value of the type.
-template <ExprLowerer Lowerer>
 auto DefaultValue(
-    Lowerer& reader, const WalkFrame& activate_frame, const KeptPiece& piece,
-    const KeptAsValue& kept_as) -> diag::Result<mir::ExprId> {
+    ExprLowerer& reader, const WalkFrame& activate_frame,
+    const KeptPiece& piece, const KeptAsValue& kept_as)
+    -> diag::Result<mir::ExprId> {
   const mir::CompilationUnit& unit = reader.Owner().Unit();
   mir::Builder block = activate_frame.Builder();
   const hir::Expr& expr = reader.HirExprs().Get(piece.piece);
@@ -463,9 +455,8 @@ auto DefaultValue(
 // and keeps no count of them. The members a read through a virtual interface
 // chooses among, one in every scope of its class, are filled the same way,
 // each by the runtime from the member itself, once armed.
-template <ExprLowerer Lowerer>
 auto InstallHistory(
-    Lowerer& reader, const WalkFrame& activate_frame, hir::ExprId id)
+    ExprLowerer& reader, const WalkFrame& activate_frame, hir::ExprId id)
     -> diag::Result<void> {
   mir::CompilationUnit& unit = reader.Owner().Unit();
   mir::Builder block = activate_frame.Builder();
@@ -541,13 +532,13 @@ auto PriorTicksOfOperand(const WalkFrame& frame, hir::ExprId call)
 }  // namespace
 
 void ArmSampledPlaces(
-    const StructuralScopeLowerer& scope, const WalkFrame& activate_frame,
+    ExprLowerer& lowerer, const WalkFrame& activate_frame,
     const SampledPlaces& places) {
-  const mir::CompilationUnit& unit = scope.Owner().Unit();
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = activate_frame.Builder();
   for (const hir::ValueTarget& sampled : places.Cells()) {
     const mir::ExprId cell =
-        BuildObservableCellExpr(block, activate_frame, unit, scope, sampled);
+        BuildObservableCellExpr(block, activate_frame, lowerer, sampled);
     block.AppendStmt(
         mir::ExprStmt{
             .expr = block.Add(
@@ -556,7 +547,7 @@ void ArmSampledPlaces(
   }
   for (const MemberOfEveryScope& sampled : places.Members()) {
     ForEachMemberOfEveryScope(
-        scope.Owner(), activate_frame, sampled,
+        lowerer.Owner(), activate_frame, sampled,
         [&](const WalkFrame& at, mir::ExprId cell) {
           mir::Builder in = at.Builder();
           in.AppendStmt(
@@ -568,9 +559,8 @@ void ArmSampledPlaces(
   }
 }
 
-template <ExprLowerer Lowerer>
 auto KeepSampledHistories(
-    Lowerer& reader, ClockingEventProcesses& processes,
+    ExprLowerer& reader, ClockingEventProcesses& processes,
     const WalkFrame& activate_frame) -> std::vector<diag::Result<mir::Stmt>> {
   std::vector<diag::Result<mir::Stmt>> fills;
   // A history kept through another reads that one's, so each is filled after
@@ -607,9 +597,8 @@ auto KeepSampledHistories(
   return fills;
 }
 
-template <ExprLowerer Lowerer>
 auto ReadOfKeptPiece(
-    Lowerer& lowerer, const hir::Expr& expr, const WalkFrame& frame)
+    ExprLowerer& lowerer, const hir::Expr& expr, const WalkFrame& frame)
     -> std::optional<diag::Result<mir::Expr>> {
   if (frame.prior_ticks.empty()) return std::nullopt;
   const hir::ExprId outermost = frame.prior_ticks.front();
@@ -630,9 +619,8 @@ auto ReadOfKeptPiece(
   return std::nullopt;
 }
 
-template <ExprLowerer Lowerer>
 auto LowerPastValueCall(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call)
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call)
     -> diag::Result<mir::Expr> {
   if (call.arguments.size() != 2 || !call.arguments.front().has_value()) {
     throw InternalError(
@@ -646,9 +634,8 @@ auto LowerPastValueCall(
       frame.WithPriorTicks(through));
 }
 
-template <ExprLowerer Lowerer>
 auto LowerValueChangeCall(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
     const hir::ValueChangeRef& ref, mir::TypeId result_type,
     source::SpanId span) -> diag::Result<mir::Expr> {
   if (call.arguments.size() != 1 || !call.arguments.front().has_value()) {
@@ -709,32 +696,5 @@ auto LowerValueChangeCall(
           }},
       ComparisonOf(ref.reading));
 }
-
-template auto KeepSampledHistories(
-    ProcessLowerer&, ClockingEventProcesses&, const WalkFrame&)
-    -> std::vector<diag::Result<mir::Stmt>>;
-template auto KeepSampledHistories(
-    const StructuralScopeLowerer&, ClockingEventProcesses&, const WalkFrame&)
-    -> std::vector<diag::Result<mir::Stmt>>;
-template auto ReadOfKeptPiece(
-    ProcessLowerer&, const hir::Expr&, const WalkFrame&)
-    -> std::optional<diag::Result<mir::Expr>>;
-template auto ReadOfKeptPiece(
-    const StructuralScopeLowerer&, const hir::Expr&, const WalkFrame&)
-    -> std::optional<diag::Result<mir::Expr>>;
-template auto LowerPastValueCall(
-    ProcessLowerer&, const WalkFrame&, const hir::CallExpr&)
-    -> diag::Result<mir::Expr>;
-template auto LowerPastValueCall(
-    const StructuralScopeLowerer&, const WalkFrame&, const hir::CallExpr&)
-    -> diag::Result<mir::Expr>;
-template auto LowerValueChangeCall(
-    ProcessLowerer&, const WalkFrame&, const hir::CallExpr&,
-    const hir::ValueChangeRef&, mir::TypeId, source::SpanId)
-    -> diag::Result<mir::Expr>;
-template auto LowerValueChangeCall(
-    const StructuralScopeLowerer&, const WalkFrame&, const hir::CallExpr&,
-    const hir::ValueChangeRef&, mir::TypeId, source::SpanId)
-    -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

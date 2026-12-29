@@ -27,9 +27,7 @@
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -134,9 +132,8 @@ auto Read(UnitLowerer& owner, mir::Builder block, const Subject& subject)
 // unconditionally -- a wildcard, a bare identifier, a structure of those --
 // adds nothing. How a level comes apart is read from that level's pattern
 // node, which carries the type of what it matches.
-template <ExprLowerer Lowerer>
 void CollectPatternTests(
-    Lowerer& lowerer, const Subject& subject, hir::PatternId pattern_id,
+    ExprLowerer& lowerer, const Subject& subject, hir::PatternId pattern_id,
     hir::CaseKeyword keyword, std::vector<Evaluation>& tests) {
   const hir::Pattern& pattern = lowerer.HirPatterns().Get(pattern_id);
   const diag::FailureContext in_pattern(pattern.span);
@@ -209,10 +206,10 @@ void CollectPatternTests(
 // Declares each identifier the pattern introduces as a local of `declared_in`'s
 // block and assigns it, from the matching position of the subject, in
 // `matched`'s block; registers it so what follows resolves references to it.
-template <ExprLowerer Lowerer>
 void BindPatternIdentifiers(
-    Lowerer& lowerer, const WalkFrame& declared_in, const WalkFrame& matched,
-    const Subject& subject, hir::PatternId pattern_id) {
+    ExprLowerer& lowerer, const WalkFrame& declared_in,
+    const WalkFrame& matched, const Subject& subject,
+    hir::PatternId pattern_id) {
   auto& owner = lowerer.Owner();
   const hir::Pattern& pattern = lowerer.HirPatterns().Get(pattern_id);
   const diag::FailureContext in_pattern(pattern.span);
@@ -276,9 +273,8 @@ void BindPatternIdentifiers(
 //
 // Whether it matched is read twice, to assign and as the answer, so the tests
 // run once into a local.
-template <ExprLowerer Lowerer>
 auto PatternPredicate(
-    Lowerer& lowerer, const WalkFrame& declared_in, mir::LocalId subject,
+    ExprLowerer& lowerer, const WalkFrame& declared_in, mir::LocalId subject,
     mir::TypeId subject_type, hir::PatternId pattern, hir::CaseKeyword keyword)
     -> Predicate {
   const mir::TypeId bit = lowerer.Owner().Unit().builtins.bit1;
@@ -314,12 +310,5 @@ auto PatternPredicate(
             steps.Build(ConditionAsBit(unit, body, read_matched())));
       }};
 }
-
-template auto PatternPredicate(
-    ProcessLowerer&, const WalkFrame&, mir::LocalId, mir::TypeId,
-    hir::PatternId, hir::CaseKeyword) -> Predicate;
-template auto PatternPredicate(
-    const StructuralScopeLowerer&, const WalkFrame&, mir::LocalId, mir::TypeId,
-    hir::PatternId, hir::CaseKeyword) -> Predicate;
 
 }  // namespace lyra::lowering::hir_to_mir

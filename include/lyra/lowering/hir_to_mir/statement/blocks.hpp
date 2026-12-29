@@ -12,6 +12,7 @@
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/stmt.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/stmt.hpp"
@@ -35,7 +36,7 @@ auto LowerEmptyStmt() -> diag::Result<mir::Stmt>;
 // scope being entered declares; which of them are promoted is the variables'
 // own statement.
 void OpenActivationScope(
-    ProcessLowerer& process, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     std::span<const hir::ProceduralVarId> declared);
 
 auto LowerBlockStmt(

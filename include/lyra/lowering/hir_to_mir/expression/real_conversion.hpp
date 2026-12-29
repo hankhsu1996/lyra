@@ -19,12 +19,9 @@
 namespace lyra::lowering::hir_to_mir {
 
 // Lowers `$rtoi`, `$realtobits` / `$shortrealtobits`, and `$bitstoreal` /
-// `$bitstoshortreal`. The meaning is independent of the enclosing scope, so
-// one template over the pass class serves both contexts; explicit
-// instantiations live in the implementation file.
-template <ExprLowerer Lowerer>
+// `$bitstoshortreal` (LRM 20.5).
 auto LowerRealConversionCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     const hir::BuiltinMethodRef& b, mir::TypeId result_type)
     -> diag::Result<mir::Expr>;
 

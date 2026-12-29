@@ -18,8 +18,7 @@
 #include "lyra/lowering/hir_to_mir/constraint/constraint_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/bit_values.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"  // IWYU pragma: keep
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
@@ -175,10 +174,7 @@ auto LowerBitVectorSystemSubroutineCall(
 }
 
 template auto LowerBitVectorSystemSubroutineCall(
-    ProcessLowerer&, WalkFrame, const hir::CallExpr&,
-    const support::BitVectorSystemSubroutineInfo&) -> diag::Result<mir::Expr>;
-template auto LowerBitVectorSystemSubroutineCall(
-    const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&,
+    ExprLowerer&, WalkFrame, const hir::CallExpr&,
     const support::BitVectorSystemSubroutineInfo&) -> diag::Result<mir::Expr>;
 template auto LowerBitVectorSystemSubroutineCall(
     const ConstraintLowerer&, WalkFrame, const hir::CallExpr&,

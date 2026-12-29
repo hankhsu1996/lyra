@@ -294,7 +294,7 @@ auto IsNondegenerate(const hir::ProceduralBody& body, hir::SequenceExprId id)
 auto CallsSubroutine(
     const hir::ProceduralBody& body, const hir::MatchItem& item) -> bool {
   return std::holds_alternative<hir::CallExpr>(
-      hir::IgnoreStaticMemberBase(body.exprs, item.expr).data);
+      hir::IgnoreStaticMemberBase(body.code.exprs, item.expr).data);
 }
 
 auto CallsSubroutine(const hir::ProceduralBody& body, hir::SequenceExprId id)

@@ -13,9 +13,7 @@
 #include "lyra/hir/timing.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/statement/timing.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
@@ -30,8 +28,7 @@ namespace {
 
 // Where the source writes `event`, which is where its first entry's operand
 // stands.
-template <ExprLowerer Lowerer>
-auto WrittenAt(const Lowerer& reader, const hir::EventControl& event)
+auto WrittenAt(const ExprLowerer& reader, const hir::EventControl& event)
     -> source::SpanId {
   const hir::ExprId operand = std::visit(
       Overloaded{
@@ -65,9 +62,8 @@ ClockingEventProcesses::ClockingEventProcesses(
     : owner_(&owner), ctor_frame_(ctor_frame) {
 }
 
-template <ExprLowerer Lowerer>
 auto ClockingEventProcesses::AtTick(
-    Lowerer& reader, const hir::ClockingEvent& clock)
+    ExprLowerer& reader, const hir::ClockingEvent& clock)
     -> diag::Result<WalkFrame> {
   if (const auto found = by_event_.find(clock.id); found != by_event_.end()) {
     return found->second->frame;
@@ -100,11 +96,5 @@ auto ClockingEventProcesses::Build() -> std::vector<ClockingEventProcess> {
   }
   return built;
 }
-
-template auto ClockingEventProcesses::AtTick(
-    ProcessLowerer&, const hir::ClockingEvent&) -> diag::Result<WalkFrame>;
-template auto ClockingEventProcesses::AtTick(
-    const StructuralScopeLowerer&, const hir::ClockingEvent&)
-    -> diag::Result<WalkFrame>;
 
 }  // namespace lyra::lowering::hir_to_mir

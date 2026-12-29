@@ -31,8 +31,6 @@
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/ast_to_hir/coverage_library.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
@@ -189,9 +187,8 @@ auto TypeReceiver(
 }
 
 // The instance `instance` names, as the receiver of what it is used for.
-template <ExprLowerer Lowerer>
 auto InstanceReceiver(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::Expression& instance)
     -> diag::Result<hir::CovergroupReceiver> {
   auto lowered = lowerer.LowerExpr(instance, frame);
@@ -234,9 +231,8 @@ auto NamesCoverageOptions(const slang::ast::Expression& options) -> bool {
 namespace {
 
 // The options `options` names, as a value of `type`.
-template <ExprLowerer Lowerer>
 auto CoverageOptionsAs(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::Expression& options, hir::TypeId type, source::Span span)
     -> diag::Result<hir::Expr> {
   const Named named = *NamedBy(options);
@@ -274,9 +270,8 @@ auto CoverageOptionsAs(
 // Read whole, the options are a value of the type the front end declares for
 // them, which is the library's structure wherever the two hold the same
 // members.
-template <ExprLowerer Lowerer>
 auto LowerCoverageOptions(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::Expression& options, source::Span span)
     -> diag::Result<hir::Expr> {
   auto type_id = lowerer.Owner().InternExpressionType(options, span);
@@ -286,9 +281,8 @@ auto LowerCoverageOptions(
 
 // A member of them is the library structure's member of that name, whichever
 // edition of the standard the front end declares its own structure under.
-template <ExprLowerer Lowerer>
 auto LowerCoverageOption(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::MemberAccessExpression& option, source::Span span)
     -> diag::Result<hir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
@@ -338,16 +332,14 @@ auto ReachedThroughEmbedding(
 
 auto EmbeddingObject(const WalkFrame& frame, source::Span span) -> hir::ExprId {
   const hir::ProceduralVarId object = frame.embedding->object;
-  const hir::TypeId type =
-      frame.current_procedural_body->procedural_vars.Get(object).type;
+  const hir::TypeId type = frame.Code().procedural_vars.Get(object).type;
   return frame.Exprs().Add(
       hir::MakeRefExpr(
           hir::ProceduralVarRef{.var = object}, type, frame.InternSpan(span)));
 }
 
-template <ExprLowerer Lowerer>
 auto LowerNewCovergroup(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::NewCovergroupExpression& expr,
     std::vector<hir::ExprId> arguments, source::Span span)
     -> diag::Result<hir::Expr> {
@@ -389,9 +381,8 @@ auto LowerNewCovergroup(
       .span = frame.InternSpan(span)};
 }
 
-template <ExprLowerer Lowerer>
 auto LowerCovergroupMethodCall(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call,
     std::vector<std::optional<hir::ExprId>> arguments, source::Span span)
     -> diag::Result<hir::Expr> {
@@ -438,36 +429,5 @@ auto LowerCovergroupMethodCall(
               .arguments = std::move(arguments)},
       .span = frame.InternSpan(span)};
 }
-
-template auto LowerCoverageOptions(
-    ProcessLowerer&, const WalkFrame&, const slang::ast::Expression&,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerCoverageOptions(
-    StructuralScopeLowerer&, const WalkFrame&, const slang::ast::Expression&,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerCoverageOption(
-    ProcessLowerer&, const WalkFrame&,
-    const slang::ast::MemberAccessExpression&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerCoverageOption(
-    StructuralScopeLowerer&, const WalkFrame&,
-    const slang::ast::MemberAccessExpression&, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerNewCovergroup(
-    ProcessLowerer&, const WalkFrame&,
-    const slang::ast::NewCovergroupExpression&, std::vector<hir::ExprId>,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerNewCovergroup(
-    StructuralScopeLowerer&, const WalkFrame&,
-    const slang::ast::NewCovergroupExpression&, std::vector<hir::ExprId>,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerCovergroupMethodCall(
-    ProcessLowerer&, const WalkFrame&, const slang::ast::CallExpression&,
-    std::vector<std::optional<hir::ExprId>>, source::Span)
-    -> diag::Result<hir::Expr>;
-template auto LowerCovergroupMethodCall(
-    StructuralScopeLowerer&, const WalkFrame&,
-    const slang::ast::CallExpression&, std::vector<std::optional<hir::ExprId>>,
-    source::Span) -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

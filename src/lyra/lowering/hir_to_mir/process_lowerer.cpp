@@ -40,6 +40,7 @@
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/declared_initial_value.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
 #include "lyra/lowering/hir_to_mir/named_scope.hpp"
 #include "lyra/lowering/hir_to_mir/only_accesses_storage.hpp"
@@ -81,16 +82,6 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-auto PromotedVarPlace(
-    const mir::TypePool& types, const WalkFrame& frame,
-    const PromotedVarBinding& binding) -> mir::Expr {
-  mir::Builder block = frame.Builder();
-  const mir::ExprId handle = block.Add(frame.bindings->MakeBindingPlace(
-      frame.bindings->EnsureCarrier(binding.handle_origin), block));
-  return mir::MakeDerefExpr(
-      block.DerefOperand(types, handle), binding.cell_type);
-}
-
 namespace {
 
 // Whether `stmt`, a statement of `body`, forks or schedules something to happen
@@ -122,7 +113,7 @@ auto OutlivesItsCall(const hir::ProceduralBody& body, const hir::Stmt& stmt)
           [](const hir::VarDeclStmt&) { return false; },
           [&](const hir::ExprStmt& s) {
             const auto* assign =
-                std::get_if<hir::AssignExpr>(&body.exprs.Get(s.expr).data);
+                std::get_if<hir::AssignExpr>(&body.code.exprs.Get(s.expr).data);
             return assign != nullptr && nonblocking(assign->timing);
           },
           [](const hir::BlockStmt&) { return false; },
@@ -626,7 +617,7 @@ auto ProcessLowerer::EnterSubroutineBody(
         .params = {}, .runs_on = std::nullopt, .frame = entry_frame};
   }
   return BindImplicitParameters(
-      *owner_, entry_frame, owner_->GetClassShape(parent.current_class.id),
+      Owner(), entry_frame, Owner().GetClassShape(parent.current_class.id),
       *member_form);
 }
 
@@ -635,14 +626,14 @@ auto ProcessLowerer::SummaryOf(
     bool only_accesses_storage) const -> diag::Result<mir::ConstantValue> {
   const WalkFrame& parent = owner_ctor_frame_;
   AccessSummaryBuilder record(
-      *owner_, enclosing_scope_lowerer_, InRootScope(parent),
-      [&](const WalkFrame& frame, mir::ExprId on) {
+      Owner(), HasEnclosingScope() ? &EnclosingScopeLowerer() : nullptr,
+      InRootScope(parent), [&](const WalkFrame& frame, mir::ExprId on) {
         if (!form.has_value()) {
           return BoundImplicitParameters{
               .params = {}, .runs_on = std::nullopt, .frame = frame};
         }
         return RestoreImplicitParameters(
-            *owner_, frame, owner_->GetClassShape(parent.current_class.id),
+            Owner(), frame, Owner().GetClassShape(parent.current_class.id),
             *form, on);
       });
   // Read as the body's text is, by a lowering of its own, so what it binds
@@ -670,13 +661,13 @@ auto ProcessLowerer::LowerSubroutine(
     std::span<const SubroutineStatic> made_anew, AfterFormals after_formals)
     -> diag::Result<mir::CallableCode> {
   mir::CallableCode code = mir::CallableCode::Defined(src.span);
-  CallableBindings bindings(owner_->Unit(), code);
+  CallableBindings bindings(Owner().Unit(), code);
   BoundImplicitParameters bound =
       EnterSubroutineBody(src, member_form, code, bindings);
   WalkFrame body_frame = bound.frame;
   std::vector<mir::LocalId> params = std::move(bound.params);
   runs_on_ = bound.runs_on;
-  const mir::CompilationUnit& unit = owner_->Unit();
+  const mir::CompilationUnit& unit = Owner().Unit();
 
   // A formal or the result a detached branch names lives in a cell the body's
   // entry makes, kept alive by every branch naming it (LRM 6.21); it starts
@@ -690,8 +681,8 @@ auto ProcessLowerer::LowerSubroutine(
     body_frame.Builder().AppendStmt(
         mir::LocalDeclStmt{
             .target = bindings.DeclareNamed(
-                kept.origin, kept.name, owner_->TranslateType(kept.type)),
-            .init = BuildDeclaredInitialValue(*owner_, body_frame, kept.type)});
+                kept.origin, kept.name, Owner().TranslateType(kept.type)),
+            .init = BuildDeclaredInitialValue(Owner(), body_frame, kept.type)});
   }
 
   // Formals normalize into the signature's data flow (LRM 13.5). A formal that
@@ -700,9 +691,9 @@ auto ProcessLowerer::LowerSubroutine(
   // out at completion rather than aliased live. An `inout` is both a parameter
   // and a payload component.
   for (const auto& param : src.params) {
-    const mir::TypeId value_type = owner_->TranslateType(param.type);
+    const mir::TypeId value_type = Owner().TranslateType(param.type);
     const std::optional<mir::TypeId> param_type =
-        ParamTypeOf(owner_->Unit(), value_type, param.direction);
+        ParamTypeOf(Owner().Unit(), value_type, param.direction);
     const bool by_reference =
         param_type.has_value() && unit.types.Get(*param_type).Borrows();
 
@@ -726,7 +717,7 @@ auto ProcessLowerer::LowerSubroutine(
       body.AppendStmt(
           mir::ExprStmt{
               .expr = body.Add(BuildStoreExpr(
-                  owner_->Unit(), body, place,
+                  Owner().Unit(), body, place,
                   body.ReadLocal(parameter, value_type)))});
       return parameter;
     };
@@ -750,7 +741,8 @@ auto ProcessLowerer::LowerSubroutine(
     const std::optional<mir::LocalId> parameter = std::visit(
         Overloaded{
             [&](hir::ProceduralVarId var) -> std::optional<mir::LocalId> {
-              return of_this_activation(var, src.body.procedural_vars.Get(var));
+              return of_this_activation(
+                  var, src.body.code.procedural_vars.Get(var));
             },
             [&](const hir::RoutedValueRef&) { return shared(); },
             [&](const hir::NamespaceValueRef&) { return shared(); }},
@@ -781,7 +773,8 @@ auto ProcessLowerer::LowerSubroutine(
               body_frame.Builder().AppendStmt(LowerVarStart(
                   *this, body_frame, var, std::nullopt,
                   DefaultInitialValue(
-                      *this, body_frame, src.body.procedural_vars.Get(var))));
+                      *this, body_frame,
+                      src.body.code.procedural_vars.Get(var))));
             },
             [](const hir::RoutedValueRef&) {},
             [](const hir::NamespaceValueRef&) {}},
@@ -792,7 +785,7 @@ auto ProcessLowerer::LowerSubroutine(
   // A definition produces the completion its declaration fixes, so it reads
   // that interface from the declaration rather than assembling it from the
   // locals it just built.
-  const mir::TypeId result_type = SubroutineCallTypeOf(*owner_, src);
+  const mir::TypeId result_type = SubroutineCallTypeOf(Owner(), src);
   result_type_ = result_type;
   result_passing_ = ResultPassingOf(src.result_direction);
   declared_result_type_ = src.result_type;
@@ -801,7 +794,7 @@ auto ProcessLowerer::LowerSubroutine(
   if (!after) return std::unexpected(std::move(after.error()));
 
   DeclareCallerLocation(
-      owner_->Unit(), src.track_caller, bindings, code, params);
+      Owner().Unit(), src.track_caller, bindings, code, params);
 
   // Any task can be named by a `disable` (LRM 9.6.2), so the whole body is one
   // scope each activation of it stands inside: one that is disabled leaves
@@ -809,7 +802,7 @@ auto ProcessLowerer::LowerSubroutine(
   // statement resumes and the completion payload is still produced, the LRM
   // leaving a disabled task's output values unspecified. No `disable` names a
   // function.
-  if (owner_->Unit().types.Get(result_type).Is<mir::CoroutineType>()) {
+  if (Owner().Unit().types.Get(result_type).Is<mir::CoroutineType>()) {
     const WalkFrame task_frame = BeginActivation(*this, body_frame);
     auto lowered = BuildScope(
         *this, task_frame, hir_body_->root_scope,
@@ -858,7 +851,7 @@ auto ProcessLowerer::Run(
           src, member_form, {},
           [&](mir::CallableCode&, CallableBindings& bindings, WalkFrame& frame,
               std::vector<mir::LocalId>& params) -> diag::Result<void> {
-            mir::CompilationUnit& unit = owner_->Unit();
+            mir::CompilationUnit& unit = Owner().Unit();
             const mir::TypeId handed =
                 *ConstraintProblemParamTypeOf(unit, src.kind);
             const mir::LocalId param = bindings.DeclareAnonymous(handed);
@@ -874,7 +867,7 @@ auto ProcessLowerer::Run(
           });
   }
   const std::optional<mir::TypeId> report_type =
-      ReportParamTypeOf(owner_->Unit(), src.kind);
+      ReportParamTypeOf(Owner().Unit(), src.kind);
   // A task is never run by a waited evaluation, so it has one form.
   if (!report_type.has_value()) {
     return LowerSubroutine(
@@ -897,19 +890,19 @@ auto ProcessLowerer::Run(
   const auto take = [&](const std::optional<TakenForm>& at) {
     if (at.has_value()) return at->callable;
     if (owner_ctor_frame_.current_class.cls != nullptr) {
-      return owner_->Unit().TakeClassCallable(
+      return Owner().Unit().TakeClassCallable(
           owner_ctor_frame_.current_class.id);
     }
-    return owner_->Unit().TakeNamespaceCallable();
+    return Owner().Unit().TakeNamespaceCallable();
   };
   const auto state = [&](const std::optional<TakenForm>& at,
                          mir::CallableId form, mir::CallableCode code) {
     if (at.has_value()) {
       at->compiled->callables.emplace(form, std::move(code));
     } else if (owner_ctor_frame_.current_class.cls != nullptr) {
-      owner_->Unit().StateClassCallable(form, std::nullopt, std::move(code));
+      Owner().Unit().StateClassCallable(form, std::nullopt, std::move(code));
     } else {
-      owner_->Unit().StateCallable(form, std::move(code));
+      Owner().Unit().StateCallable(form, std::move(code));
     }
     return mir::DirectTarget{mir::CallableTarget{.callable = form}};
   };
@@ -992,7 +985,7 @@ auto ProcessLowerer::SubroutineAccessesOf(
     const hir::SubroutineDecl& src,
     std::optional<CallableForm> member_form) const
     -> diag::Result<std::optional<mir::ConstantValue>> {
-  if (!ReportParamTypeOf(owner_->Unit(), src.kind).has_value()) {
+  if (!ReportParamTypeOf(Owner().Unit(), src.kind).has_value()) {
     return std::nullopt;
   }
   return SummaryOf(
@@ -1129,16 +1122,16 @@ void ProcessLowerer::RegisterConstructorFormals(
     switch (param.direction) {
       case hir::ParamDirection::kInput:
         params.push_back(DeclareParameterVar(
-            *this, frame, *var, ctor.body.procedural_vars.Get(*var)));
+            *this, frame, *var, ctor.body.code.procedural_vars.Get(*var)));
         break;
       case hir::ParamDirection::kRef:
       case hir::ParamDirection::kConstRef: {
         const hir::ProceduralVarDecl& declared =
-            ctor.body.procedural_vars.Get(*var);
+            ctor.body.code.procedural_vars.Get(*var);
         params.push_back(DeclareReferenceFormal(
             *frame.bindings, *var, declared,
             *ParamTypeOf(
-                owner_->Unit(), owner_->TranslateType(declared.type),
+                Owner().Unit(), Owner().TranslateType(declared.type),
                 param.direction)));
         break;
       }
@@ -1164,7 +1157,7 @@ auto ProcessLowerer::BuildConstructionReport(
     const hir::SubroutineDecl& ctor, const WalkFrame& frame,
     mir::LocalId report) -> diag::Result<void> {
   const diag::FailureContext at(ctor.span);
-  const mir::CompilationUnit& unit = owner_->Unit();
+  const mir::CompilationUnit& unit = Owner().Unit();
   // Only a waited evaluation asks a construction what it accesses, and that
   // runs it, so whether it does anything beside is left unsaid.
   constexpr bool kOnlyAccessesStorage = false;
@@ -1187,7 +1180,7 @@ auto ProcessLowerer::BuildConstructionReport(
 void ProcessLowerer::BuildRecordingPrologue(
     const WalkFrame& frame, const mir::CallableCode& code,
     mir::CallableId callable, mir::LocalId report) {
-  const mir::CompilationUnit& unit = owner_->Unit();
+  const mir::CompilationUnit& unit = Owner().Unit();
   mir::Builder block = frame.Builder();
   // A waited evaluation runs the function, since it needs its value, and the
   // function states the cells its text reads, on what it runs on, before its
@@ -1211,7 +1204,7 @@ void ProcessLowerer::ForwardToOtherForms(
     const WalkFrame& frame, const mir::CallableCode& code,
     std::span<const mir::LocalId> params, mir::LocalId report,
     mir::DirectTarget recording, std::optional<mir::DirectTarget> constant) {
-  const mir::CompilationUnit& unit = owner_->Unit();
+  const mir::CompilationUnit& unit = Owner().Unit();
   mir::Builder block = frame.Builder();
   // Another form is entered on the object this one was, and handed every other
   // parameter as it was handed them; what it answers is this one's answer.
@@ -1268,14 +1261,14 @@ auto ProcessLowerer::BuildReturnPayload(
     const WalkFrame& frame, std::optional<mir::ExprId> explicit_value)
     -> std::optional<mir::ExprId> {
   mir::Builder block = frame.Builder();
-  const mir::Type& result_ty = owner_->Unit().types.Get(result_type_);
+  const mir::Type& result_ty = Owner().Unit().types.Get(result_type_);
   const mir::TypeId payload_type =
       result_ty.Is<mir::CoroutineType>()
           ? result_ty.Get<mir::CoroutineType>().payload
           : result_type_;
-  if (payload_type == owner_->Unit().builtins.void_type) return std::nullopt;
+  if (payload_type == Owner().Unit().builtins.void_type) return std::nullopt;
 
-  mir::CompilationUnit& unit = owner_->Unit();
+  mir::CompilationUnit& unit = Owner().Unit();
   std::vector<mir::ExprId> components;
   const auto read = [&](mir::Expr place) {
     return PathValue(
@@ -1341,7 +1334,7 @@ auto ProcessLowerer::ControlPlace(
     -> mir::ExprId {
   const StaticCellBinding& binding = ControlCellOf(assertion);
   return frame.Builder().Add(BuildStaticStorageAccess(
-      owner_->Unit(), frame, binding.home, binding.cell_type,
+      Owner().Unit(), frame, binding.home, binding.cell_type,
       mir::EnclosingHops{}));
 }
 

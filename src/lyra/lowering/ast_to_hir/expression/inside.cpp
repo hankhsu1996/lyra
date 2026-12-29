@@ -14,18 +14,16 @@
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/expression/operators.hpp"
-#include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
-template <ExprLowerer Lowerer>
 auto LowerInsideExpr(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::InsideExpression& in,
-    source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::InsideExpression& in, source::Span span)
+    -> diag::Result<hir::Expr> {
   auto lhs_or = lowerer.LowerExpr(in.left(), frame);
   if (!lhs_or) return std::unexpected(std::move(lhs_or.error()));
   const hir::ExprId lhs_id = frame.Exprs().Add(*std::move(lhs_or));
@@ -49,14 +47,5 @@ auto LowerInsideExpr(
       .span = frame.InternSpan(span),
   };
 }
-
-template auto LowerInsideExpr(
-    ProcessLowerer& lowerer, WalkFrame frame,
-    const slang::ast::InsideExpression& in, source::Span span)
-    -> diag::Result<hir::Expr>;
-template auto LowerInsideExpr(
-    StructuralScopeLowerer& lowerer, WalkFrame frame,
-    const slang::ast::InsideExpression& in, source::Span span)
-    -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

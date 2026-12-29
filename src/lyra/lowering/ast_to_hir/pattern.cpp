@@ -22,8 +22,7 @@
 #include "lyra/hir/pattern_id.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span_id.hpp"
 
@@ -33,9 +32,8 @@ namespace {
 
 // A pattern one level in is matched against a member, whose type is the one
 // its declaration states.
-template <ExprLowerer Lowerer>
 auto AddMemberPattern(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::Pattern& pattern,
+    ExprLowerer& lowerer, WalkFrame frame, const slang::ast::Pattern& pattern,
     const slang::ast::Type& member_type) -> diag::Result<hir::PatternId> {
   auto subject = lowerer.Owner().InternType(
       member_type, frontend::SpanOf(pattern.sourceRange));
@@ -43,9 +41,8 @@ auto AddMemberPattern(
   return AddPattern(lowerer, frame, pattern, *subject);
 }
 
-template <ExprLowerer Lowerer>
 auto LowerPatternData(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::Pattern& pattern)
+    ExprLowerer& lowerer, WalkFrame frame, const slang::ast::Pattern& pattern)
     -> diag::Result<hir::PatternData> {
   switch (pattern.kind) {
     case slang::ast::PatternKind::Invalid:
@@ -104,16 +101,15 @@ auto LowerPatternData(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto AddPattern(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::Pattern& pattern,
+    ExprLowerer& lowerer, WalkFrame frame, const slang::ast::Pattern& pattern,
     hir::TypeId subject) -> diag::Result<hir::PatternId> {
   const source::SpanId span =
       frame.InternSpan(frontend::SpanOf(pattern.sourceRange));
   const diag::FailureContext at(span);
   auto data = LowerPatternData(lowerer, frame, pattern);
   if (!data) return std::unexpected(std::move(data.error()));
-  const hir::PatternId id = frame.Patterns().Add(
+  const hir::PatternId id = frame.Code().patterns.Add(
       hir::Pattern{
           .data = *std::move(data), .subject_type = subject, .span = span});
   if (pattern.kind == slang::ast::PatternKind::Variable) {
@@ -122,12 +118,5 @@ auto AddPattern(
   }
   return id;
 }
-
-template auto AddPattern(
-    ProcessLowerer&, WalkFrame, const slang::ast::Pattern&, hir::TypeId)
-    -> diag::Result<hir::PatternId>;
-template auto AddPattern(
-    StructuralScopeLowerer&, WalkFrame, const slang::ast::Pattern&, hir::TypeId)
-    -> diag::Result<hir::PatternId>;
 
 }  // namespace lyra::lowering::ast_to_hir

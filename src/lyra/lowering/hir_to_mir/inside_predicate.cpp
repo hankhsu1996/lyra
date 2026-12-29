@@ -21,9 +21,7 @@
 #include "lyra/lowering/hir_to_mir/expression/evaluation_domain.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/value_range.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -130,17 +128,16 @@ auto BuildMatchAnywhereIn(
 
 // A body a program runs evaluates a range's bounds as values, and reaches an
 // array's elements one by one as it runs.
-template <ExprLowerer Lowerer>
-auto ValueRangeBoundsOf(Lowerer& lowerer, WalkFrame frame, hir::ExprId range)
+auto ValueRangeBoundsOf(
+    ExprLowerer& lowerer, WalkFrame frame, hir::ExprId range)
     -> diag::Result<ValueRangeBounds<mir::ExprId>> {
   return ValueRangeBoundsOf(
       lowerer, std::move(frame),
       std::get<hir::ValueRangeExpr>(lowerer.HirExprs().Get(range).data));
 }
 
-template <ExprLowerer Lowerer>
 auto AnyElementMatches(
-    Lowerer& lowerer, WalkFrame frame, mir::ExprId left, hir::ExprId array)
+    ExprLowerer& lowerer, WalkFrame frame, mir::ExprId left, hir::ExprId array)
     -> diag::Result<mir::ExprId> {
   auto value = LowerAndAddOperand(lowerer, frame, array);
   if (!value) return std::unexpected(std::move(value.error()));
@@ -199,11 +196,8 @@ auto SetMemberTest(
 }
 
 template auto SetMemberTest(
-    ProcessLowerer&, WalkFrame, mir::ExprId, hir::ExprId, mir::TypeId)
+    ExprLowerer&, WalkFrame, mir::ExprId, hir::ExprId, mir::TypeId)
     -> diag::Result<mir::ExprId>;
-template auto SetMemberTest(
-    const StructuralScopeLowerer&, WalkFrame, mir::ExprId, hir::ExprId,
-    mir::TypeId) -> diag::Result<mir::ExprId>;
 template auto SetMemberTest(
     const ConstraintLowerer&, WalkFrame, SymbolicValue, hir::ExprId,
     mir::TypeId) -> diag::Result<SymbolicValue>;

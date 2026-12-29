@@ -34,9 +34,9 @@ namespace lyra::lowering::ast_to_hir {
 // A dimension the running simulation names (LRM 20.7 does not require a
 // constant one) selects among those per-dimension constants, which the
 // operand's type still fixes whichever of them the index lands on.
-template <ExprLowerer Lowerer>
 auto LowerQueryExpr(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    source::Span span) -> diag::Result<std::optional<hir::Expr>>;
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call, source::Span span)
+    -> diag::Result<std::optional<hir::Expr>>;
 
 }  // namespace lyra::lowering::ast_to_hir

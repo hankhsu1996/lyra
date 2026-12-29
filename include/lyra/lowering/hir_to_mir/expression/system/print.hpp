@@ -2,7 +2,7 @@
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/support/system_subroutine.hpp"
@@ -13,7 +13,7 @@ namespace lyra::lowering::hir_to_mir {
 // $fwrite / $strobe family) into a generic `CallExpr`. Returns a user
 // diagnostic for malformed or unsupported format strings.
 auto LowerPrintSystemSubroutineCall(
-    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::PrintSystemSubroutineInfo& print) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

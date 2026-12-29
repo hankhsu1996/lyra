@@ -30,8 +30,6 @@
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/expression/selects.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
-#include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
@@ -186,10 +184,10 @@ auto MakeQueryInt(
 // result type: LRM 6.16.1 `len()` for a string, the LRM 7.5.1 / 7.9.2 / 7.10.2
 // `size()` for the container families. Both yield an SV `int`, which the
 // conversion lands in the `integer` the query reports.
-template <ExprLowerer Lowerer>
 auto BuildElementCountExpr(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call, source::Span span)
+    -> diag::Result<hir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   auto operand_or = lowerer.LowerExpr(*call.arguments()[0], frame);
   if (!operand_or) {
@@ -325,10 +323,10 @@ auto QueryOf(const slang::ast::CallExpression& call)
 
 // LRM 20.7 over a queue or dynamic array dimension, for an answer only its
 // current extent gives.
-template <ExprLowerer Lowerer>
 auto LowerOrderedDynamicDimensionQuery(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    QueryKind query, source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call, QueryKind query, source::Span span)
+    -> diag::Result<hir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   switch (query) {
     case QueryKind::kSize:
@@ -358,10 +356,10 @@ auto LowerOrderedDynamicDimensionQuery(
 // LRM 20.7 over an associative dimension, for an answer only what the array
 // currently holds gives: how many indices are allocated, and which of them are
 // the smallest and the largest.
-template <ExprLowerer Lowerer>
 auto LowerAssociativeDimensionQuery(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    QueryKind query, source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call, QueryKind query, source::Span span)
+    -> diag::Result<hir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   switch (query) {
     case QueryKind::kSize:
@@ -402,10 +400,10 @@ auto LowerAssociativeDimensionQuery(
 // current width -- the same query one layer down -- and the lowering never
 // inspects the element shape. The read lands in the `integer` the query
 // reports.
-template <ExprLowerer Lowerer>
 auto LowerDynamicBitsQuery(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call, source::Span span)
+    -> diag::Result<hir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   auto operand_or = lowerer.LowerExpr(*call.arguments()[0], frame);
   if (!operand_or) {
@@ -434,10 +432,10 @@ auto LowerDynamicBitsQuery(
 // LRM 20.6.2: the bit count of the operand's type, taken without evaluating the
 // operand. A dynamically sized operand instead reports the bit count of what it
 // currently holds.
-template <ExprLowerer Lowerer>
 auto LowerBitsQuery(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call, source::Span span)
+    -> diag::Result<hir::Expr> {
   const slang::ast::Type& operand_type = *call.arguments()[0]->type;
   if (OperandIsRead(QueryKind::kBits, operand_type)) {
     return LowerDynamicBitsQuery(lowerer, frame, call, span);
@@ -493,11 +491,10 @@ auto LowerDimensionCountQuery(
 // fixed-size or the operand's top dimension -- a variable-sized dimension below
 // the top has no single extent (LRM 20.7.1) and is rejected before reaching
 // here.
-template <ExprLowerer Lowerer>
 auto LowerDimensionResult(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    const slang::ast::Type& dimension, QueryKind query, source::Span span)
-    -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call, const slang::ast::Type& dimension,
+    QueryKind query, source::Span span) -> diag::Result<hir::Expr> {
   if (std::optional<slang::SVInt> fixed = AnswerTheTypeFixes(query, dimension);
       fixed.has_value()) {
     return MakeQueryConstant(
@@ -536,10 +533,10 @@ auto AnswersAnIndex(QueryKind query) -> bool {
 // between the objects one text builds, so an index of it is an elaboration
 // constant; only the direction and the extent are the same in every one. The
 // operand is not evaluated, as it is not where its type answers.
-template <ExprLowerer Lowerer>
 auto LowerOperandDimensionResult(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    QueryKind query, source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call, QueryKind query, source::Span span)
+    -> diag::Result<hir::Expr> {
   const slang::ast::Expression& operand = *call.arguments()[0];
   const slang::ast::Type& dimension = *operand.type;
   if (!AnswersAnIndex(query) || !IsNumberedFromZero(operand)) {
@@ -566,10 +563,10 @@ auto LowerOperandDimensionResult(
 // that range and reads the element default, which for the `integer` a dimension
 // function reports is `'x` -- what LRM 20.7 requires of an out-of-range
 // dimension.
-template <ExprLowerer Lowerer>
 auto LowerComposedDimensionQuery(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    QueryKind query, source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call, QueryKind query, source::Span span)
+    -> diag::Result<hir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const slang::ast::Type& operand_type = *call.arguments()[0]->type;
   const auto dimension_count =
@@ -640,10 +637,10 @@ auto LowerComposedDimensionQuery(
 
 // The dimension the query asks about, where the source wrote none: LRM 20.7
 // defaults it to 1, so there is no expression and nothing to select among.
-template <ExprLowerer Lowerer>
 auto LowerDimensionQuery(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    QueryKind query, source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call, QueryKind query, source::Span span)
+    -> diag::Result<hir::Expr> {
   if (call.arguments().size() < 2) {
     return LowerOperandDimensionResult(lowerer, frame, call, query, span);
   }
@@ -652,10 +649,10 @@ auto LowerDimensionQuery(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto LowerQueryExpr(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    source::Span span) -> diag::Result<std::optional<hir::Expr>> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call, source::Span span)
+    -> diag::Result<std::optional<hir::Expr>> {
   const std::optional<QueryKind> query = QueryOf(call);
   if (!query.has_value()) {
     return std::optional<hir::Expr>{};
@@ -691,15 +688,6 @@ auto LowerQueryExpr(
   }
   return std::optional<hir::Expr>{*std::move(result)};
 }
-
-template auto LowerQueryExpr(
-    ProcessLowerer& lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, source::Span span)
-    -> diag::Result<std::optional<hir::Expr>>;
-template auto LowerQueryExpr(
-    StructuralScopeLowerer& lowerer, WalkFrame frame,
-    const slang::ast::CallExpression& call, source::Span span)
-    -> diag::Result<std::optional<hir::Expr>>;
 
 auto EvaluatesArgument(
     const slang::ast::CallExpression& call, std::size_t position) -> bool {

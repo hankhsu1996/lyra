@@ -1,36 +1,89 @@
 #pragma once
 
-#include <concepts>
+#include <optional>
+#include <unordered_map>
 
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/constraint.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expression_arenas.hpp"
+#include "lyra/hir/procedural_var_id.hpp"
+#include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 
 namespace slang::ast {
+class Constraint;
 class Expression;
+class Symbol;
+class ValueSymbol;
 }  // namespace slang::ast
 
 namespace lyra::lowering::ast_to_hir {
 
 class UnitLowerer;
 
-// The duck-typed contract a pass class fulfils for context-free expression
-// lowering: recurse into a sub-expression and reach the enclosing module. Both
-// `ProcessLowerer` (procedural bodies) and `StructuralScopeLowerer` (structural
-// scopes) satisfy it; the shared per-expression handler templates are
-// constrained on it so the surface they depend on is named and checked
-// rather than surfacing as a deep template error. Sub-expressions are
-// interned through the walk frame's single expression arena, so the
-// lowerer's own surface is only the recursion and the module. It is
-// deliberately not a base class -- the two pass classes build different
-// things and share no v-table.
-template <typename L>
-concept ExprLowerer =
-    requires(L& lowerer, const slang::ast::Expression& expr, WalkFrame frame) {
-      {
-        lowerer.LowerExpr(expr, frame)
-      } -> std::same_as<diag::Result<hir::Expr>>;
-      lowerer.Owner();
-    };
+// Lowers the expressions of one piece of code: a process's, a subroutine's, or
+// a scope's own, written outside every body of it. An expression means the same
+// in each (LRM 11), so every form has one handler taking this, and what differs
+// between them is only what a name written there resolves to: a variable of the
+// code itself, which is held here, or a declaration around it. What a body or a
+// scope is made of besides its expressions is lowered by what derives from
+// this.
+class ExprLowerer {
+ public:
+  // `containing_symbol` is the declaration whose code the expressions are: the
+  // process, the subroutine, or the scope itself.
+  ExprLowerer(
+      UnitLowerer& unit_lowerer, const slang::ast::Symbol& containing_symbol)
+      : owner_(&unit_lowerer), containing_symbol_(&containing_symbol) {
+  }
+
+  [[nodiscard]] auto Owner() -> UnitLowerer& {
+    return *owner_;
+  }
+  [[nodiscard]] auto Owner() const -> const UnitLowerer& {
+    return *owner_;
+  }
+  [[nodiscard]] auto ContainingSymbol() const -> const slang::ast::Symbol& {
+    return *containing_symbol_;
+  }
+
+  auto LowerExpr(const slang::ast::Expression& expr, WalkFrame frame)
+      -> diag::Result<hir::Expr>;
+
+  // A constraint (LRM 18.5), the constraints nested in it stored beside the
+  // expressions they read, where it names them.
+  auto LowerConstraint(
+      const slang::ast::Constraint& constraint, WalkFrame frame)
+      -> diag::Result<hir::Constraint>;
+
+  // The variable of the code that `var` is, or nothing where it is declared
+  // elsewhere.
+  [[nodiscard]] auto LookupProceduralVar(const slang::ast::ValueSymbol& var)
+      const -> std::optional<hir::ProceduralVarId>;
+
+  // The variable `var` is, which a construct written among the expressions
+  // declares rather than a block, so no block lists it: a loop variable of a
+  // constraint's `foreach` (LRM 18.5.7), or a local variable of a sequence or
+  // property instance (LRM 16.10), of which each thread evaluating the
+  // instance holds its own copy. A construct lowered again declares the same
+  // variables.
+  auto EnsureConstructVar(
+      hir::ExpressionArenas& code, const slang::ast::ValueSymbol& var,
+      hir::TypeId type) -> hir::ProceduralVarId;
+
+ protected:
+  // Mints the identity of `var`, a variable of `code`, which each reference to
+  // it resolves to from here on.
+  auto DeclareVar(
+      hir::ExpressionArenas& code, const slang::ast::ValueSymbol& var)
+      -> hir::ProceduralVarId;
+
+ private:
+  UnitLowerer* owner_;
+  const slang::ast::Symbol* containing_symbol_;
+  std::unordered_map<const slang::ast::ValueSymbol*, hir::ProceduralVarId>
+      procedural_var_bindings_;
+};
 
 }  // namespace lyra::lowering::ast_to_hir

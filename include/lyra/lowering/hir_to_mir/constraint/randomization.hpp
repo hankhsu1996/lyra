@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/class_id.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/stmt.hpp"
@@ -15,12 +16,13 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
-class ProcessLowerer;
+class ExprLowerer;
 class UnitLowerer;
 
 // A variable named by the reference the local `local` holds, of
@@ -62,29 +64,29 @@ void AppendRandomWalk(
 
 // What a constraint block states (LRM 18.5), in the body of the method it is.
 [[nodiscard]] auto LowerConstraintStmt(
-    ProcessLowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::ConstraintStmt& stmt) -> diag::Result<mir::Stmt>;
 
 // A call of `randomize()` (LRM 18.6.1, 18.7, 18.11, 18.12): the steps of the
 // call, in a block answering its result.
 [[nodiscard]] auto LowerRandomizeExpr(
-    ProcessLowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::RandomizeExpr& call, mir::TypeId result_type)
     -> diag::Result<mir::Expr>;
 
 // `rand_mode()` and `constraint_mode()` (LRM 18.8, 18.9).
 [[nodiscard]] auto LowerRandModeSetExpr(
-    ProcessLowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::RandModeSetExpr& call) -> diag::Result<mir::Expr>;
 [[nodiscard]] auto LowerRandModeGetExpr(
-    ProcessLowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::RandModeGetExpr& call, mir::TypeId result_type)
     -> diag::Result<mir::Expr>;
 [[nodiscard]] auto LowerConstraintModeSetExpr(
-    ProcessLowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::ConstraintModeSetExpr& call) -> diag::Result<mir::Expr>;
 [[nodiscard]] auto LowerConstraintModeGetExpr(
-    ProcessLowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::ConstraintModeGetExpr& call, mir::TypeId result_type)
     -> diag::Result<mir::Expr>;
 

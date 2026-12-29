@@ -7,9 +7,9 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
-#include "lyra/hir/procedural_body.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -32,9 +32,9 @@ constexpr int kDefaultFinishNumber = 1;
 
 // A call of `entry` on the run, with `operands`.
 auto ControlCall(
-    const ProcessLowerer& process, mir::Builder block, support::BuiltinFn entry,
+    const ExprLowerer& lowerer, mir::Builder block, support::BuiltinFn entry,
     std::vector<mir::ExprId> operands) -> mir::Expr {
-  const auto& unit = process.Owner().Unit();
+  const auto& unit = lowerer.Owner().Unit();
   return mir::MakeRuntimeCall(
       unit, block, mir::Direct{.target = entry}, std::move(operands),
       unit.builtins.void_type);
@@ -43,9 +43,9 @@ auto ControlCall(
 }  // namespace
 
 auto BuildFinishNumber(
-    ProcessLowerer& process, const WalkFrame& frame, const hir::CallExpr& call)
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call)
     -> diag::Result<mir::ExprId> {
-  const auto& unit = process.Owner().Unit();
+  const auto& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   if (call.arguments.empty()) {
     return mir::BuildMachineIntLiteral(unit, block, kDefaultFinishNumber);
@@ -53,8 +53,8 @@ auto BuildFinishNumber(
   if (!call.arguments.front().has_value()) {
     throw InternalError("an elided finish number reached lowering");
   }
-  auto lowered = process.LowerExpr(
-      process.HirBody().exprs.Get(*call.arguments.front()), frame);
+  auto lowered =
+      lowerer.LowerExpr(lowerer.HirExprs().Get(*call.arguments.front()), frame);
   if (!lowered) return std::unexpected(std::move(lowered.error()));
   const mir::ExprId value = block.Add(*std::move(lowered));
   const mir::Type& type = unit.types.Get(block.Get(value).type);
@@ -70,24 +70,24 @@ auto BuildFinishNumber(
 }
 
 auto BuildEndRunCall(
-    const ProcessLowerer& process, mir::Builder block, support::BuiltinFn entry,
+    const ExprLowerer& lowerer, mir::Builder block, support::BuiltinFn entry,
     mir::ExprId finish_number) -> mir::Expr {
-  return ControlCall(process, block, entry, {finish_number});
+  return ControlCall(lowerer, block, entry, {finish_number});
 }
 
 auto LowerTerminationSystemSubroutineCall(
-    ProcessLowerer& process, const WalkFrame& frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
     const support::TerminationSystemSubroutineInfo& info)
     -> diag::Result<mir::Expr> {
-  auto finish_number = BuildFinishNumber(process, frame, call);
+  auto finish_number = BuildFinishNumber(lowerer, frame, call);
   if (!finish_number) return std::unexpected(std::move(finish_number.error()));
   return BuildEndRunCall(
-      process, frame.Builder(), info.builtin_fn, *finish_number);
+      lowerer, frame.Builder(), info.builtin_fn, *finish_number);
 }
 
 auto LowerProgramControlSystemSubroutineCall(
-    const ProcessLowerer& process, mir::Builder block) -> mir::Expr {
-  return ControlCall(process, block, support::BuiltinFn::kExit, {});
+    const ExprLowerer& lowerer, mir::Builder block) -> mir::Expr {
+  return ControlCall(lowerer, block, support::BuiltinFn::kExit, {});
 }
 
 }  // namespace lyra::lowering::hir_to_mir

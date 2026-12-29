@@ -12,7 +12,7 @@
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/subroutine.hpp"
 #include "lyra/hir/value_ref.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -24,15 +24,9 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-// Procedural-context primary lowering.
-auto LowerHirPrimaryExprProc(
-    ProcessLowerer& process, WalkFrame frame, const hir::Primary& p,
+auto LowerHirPrimaryExpr(
+    ExprLowerer& lowerer, WalkFrame frame, const hir::Primary& p,
     mir::TypeId result_type) -> diag::Result<mir::Expr>;
-
-// Structural-context primary lowering.
-auto LowerHirPrimaryExprStructural(
-    const StructuralScopeLowerer& lowerer, WalkFrame frame,
-    const hir::Primary& p, mir::TypeId result_type) -> diag::Result<mir::Expr>;
 
 // A value reference reaches its endpoint's observable cell as an lvalue; the
 // dispatcher dereferences it to reach the storage the cell stands for. Every
@@ -48,8 +42,8 @@ auto LowerRoutedValueRefExpr(
 // is the one way it is reached, whether the source names it or a construct
 // reads and writes it unnamed. The expression evaluates nothing.
 auto LowerProceduralVarRefExpr(
-    ProcessLowerer& process, const WalkFrame& frame, hir::ProceduralVarId var)
-    -> mir::Expr;
+    const ExprLowerer& lowerer, const WalkFrame& frame,
+    hir::ProceduralVarId var) -> mir::Expr;
 
 // Translate a folded HIR integral constant to its MIR form. Shared by
 // primary-literal lowering and member-default materialization.
@@ -67,10 +61,9 @@ auto LowerHirIntegralConstant(const hir::IntegralConstant& c)
 // the type rather than to an object of it, so it is reached without a receiver:
 // in a run-time class `lowerer` reaches, where the class is a type of
 // instances (LRM 8.25), and otherwise in the cell the class keeps.
-template <typename Lowerer>
 auto LowerStaticPropertyRefExpr(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::StaticPropertyRef& r)
-    -> mir::Expr;
+    const ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::StaticPropertyRef& r) -> mir::Expr;
 
 // The cell a variable of some unit's namespace is reached through (LRM 26.2).
 auto LowerNamespaceValueRefExpr(
@@ -80,7 +73,7 @@ auto LowerNamespaceValueRefExpr(
 // one the scope declaring the subroutine keeps (LRM 13.3.2, 26.2). The
 // expression evaluates nothing.
 auto LowerSubroutineVariableExpr(
-    ProcessLowerer& process, const WalkFrame& frame,
+    const ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::SubroutineVariable& variable) -> mir::Expr;
 
 }  // namespace lyra::lowering::hir_to_mir

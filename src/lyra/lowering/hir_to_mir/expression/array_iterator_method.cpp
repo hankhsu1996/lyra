@@ -29,10 +29,8 @@
 #include "lyra/lowering/hir_to_mir/entry_walk.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -216,9 +214,8 @@ auto NumberedIndex(
 // answers what the clause's expression does, within the evaluation the call
 // is part of: what it reads is reported where the call's reads are, and a
 // function it calls within a constant function call is one too (LRM 13.4.3).
-template <ExprLowerer Lowerer>
 auto LowerKeyClosure(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::WithClause& clause,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::WithClause& clause,
     mir::TypeId array_type, const EntryNumbering& numbering)
     -> diag::Result<mir::Expr> {
   UnitLowerer& owner = lowerer.Owner();
@@ -295,8 +292,7 @@ auto Renumbered(
 // a resize or an assignment ends (LRM 13.5.2), a member of a tagged union,
 // which writing another member ends (LRM 7.3.2), or a property of an object,
 // whose last handle the program may drop (LRM 8.29), or a part of any of them.
-template <ExprLowerer Lowerer>
-auto LiesWhereTheProgramCanLetGo(Lowerer& lowerer, hir::ExprId id) -> bool {
+auto LiesWhereTheProgramCanLetGo(ExprLowerer& lowerer, hir::ExprId id) -> bool {
   UnitLowerer& owner = lowerer.Owner();
   const auto ends_storage = [&](const hir::Projection& projection) {
     const hir::TypeId from = lowerer.HirExprs().Get(projection.from).type;
@@ -355,9 +351,8 @@ auto KeptForTheCall(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto LowerArrayIteratorMethod(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     const hir::ArrayIteratorMethodRef& ref, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
   UnitLowerer& owner = lowerer.Owner();
@@ -434,12 +429,5 @@ auto LowerArrayIteratorMethod(
   }
   return steps.Build(answered);
 }
-
-template auto LowerArrayIteratorMethod(
-    ProcessLowerer&, WalkFrame, const hir::CallExpr&,
-    const hir::ArrayIteratorMethodRef&, mir::TypeId) -> diag::Result<mir::Expr>;
-template auto LowerArrayIteratorMethod(
-    const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&,
-    const hir::ArrayIteratorMethodRef&, mir::TypeId) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

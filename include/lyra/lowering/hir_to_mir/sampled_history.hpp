@@ -17,10 +17,9 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-class StructuralScopeLowerer;
-
-// Arms, in `activate_frame`'s block, each place the code of the scope `scope`
-// lowers reads the sampled value of (LRM 16.5.1, 16.9.3). A cell answers for a
+// Arms, in `activate_frame`'s block, each of `places`, those the code of a
+// scope reads the sampled values of (LRM 16.5.1, 16.9.3), which `lowerer`
+// names as that scope's own expressions do. A cell answers for a
 // sampled value only once armed, and what arming installs is its default
 // sampled value -- for a static variable, the value its declaration assigns.
 // That value is in the cell once every initializer in the design has run,
@@ -30,7 +29,7 @@ class StructuralScopeLowerer;
 // runs, since each states the places it reads as it is lowered, and what reads
 // a sampled value at activation comes after it.
 void ArmSampledPlaces(
-    const StructuralScopeLowerer& scope, const WalkFrame& activate_frame,
+    ExprLowerer& lowerer, const WalkFrame& activate_frame,
     const SampledPlaces& places);
 
 // Keeps what every sampled value function `reader` lowers declares it keeps
@@ -42,32 +41,28 @@ void ArmSampledPlaces(
 // A fill reads the sampling it fills from, so each is placed after that is
 // armed, and in the order returned, since a history kept through another reads
 // that one's.
-template <ExprLowerer Lowerer>
 [[nodiscard]] auto KeepSampledHistories(
-    Lowerer& reader, ClockingEventProcesses& processes,
+    ExprLowerer& reader, ClockingEventProcesses& processes,
     const WalkFrame& activate_frame) -> std::vector<diag::Result<mir::Stmt>>;
 
 // Where `expr` is a piece the outermost of `frame`'s prior ticks keeps, read
 // through the rest, what that history holds of it; nothing elsewhere.
-template <ExprLowerer Lowerer>
 [[nodiscard]] auto ReadOfKeptPiece(
-    Lowerer& lowerer, const hir::Expr& expr, const WalkFrame& frame)
+    ExprLowerer& lowerer, const hir::Expr& expr, const WalkFrame& frame)
     -> std::optional<diag::Result<mir::Expr>>;
 
 // `$past`: the operand where the call stands, read as of the tick the call
 // names (LRM 16.9.3).
-template <ExprLowerer Lowerer>
 [[nodiscard]] auto LowerPastValueCall(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call)
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call)
     -> diag::Result<mir::Expr>;
 
 // A value change function: the sampled value of this time step -- the one
 // `$sampled` gives, read here the same way -- against the one of the most
 // recent strictly prior tick, because the standard defines a change as one
 // against the other (LRM 16.9.3).
-template <ExprLowerer Lowerer>
 [[nodiscard]] auto LowerValueChangeCall(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
     const hir::ValueChangeRef& ref, mir::TypeId result_type,
     source::SpanId span) -> diag::Result<mir::Expr>;
 

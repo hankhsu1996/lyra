@@ -16,12 +16,8 @@ namespace lyra::lowering::hir_to_mir {
 // contributes no operation of its own -- it lowers to its operand, read as of
 // the Preponed region. `$sampled` is the one member of its family that names no
 // clocking event, which is why nothing here needs one.
-//
-// Reading state and sequencing nothing, it is legal wherever a value is, so one
-// template serves both pass classes.
-template <ExprLowerer Lowerer>
 auto LowerSampledValueSystemSubroutineCall(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call)
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call)
     -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

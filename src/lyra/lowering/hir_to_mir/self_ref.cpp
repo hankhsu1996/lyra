@@ -11,12 +11,15 @@
 #include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/primary.hpp"
+#include "lyra/hir/structural_hops.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/class_definition.hpp"
 #include "lyra/lowering/hir_to_mir/class_shape.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
+#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
@@ -375,6 +378,46 @@ auto BuildLoadRunTimeClass(
            mir::BuildMachineArray(
                unit, block, unit.builtins.scope_ptr, std::move(instances))},
           mir::RunTimeClassPointer(unit.types)));
+}
+
+auto BuildReachedRunTimeClass(
+    const ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::RunTimeClassReach& reach) -> mir::ExprId {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  return std::visit(
+      Overloaded{
+          [&](const hir::ScopeRunTimeClass& made) {
+            return lowerer.EnclosingScopeLowerer().ScopeRunTimeClass(
+                frame, made.slot);
+          },
+          [&](const hir::ClassRunTimeClass& named) {
+            return BuildRunTimeClassResolvedClass(
+                unit, frame.Builder(), BuildOwnRunTimeClass(frame, unit),
+                named.reference);
+          }},
+      reach);
+}
+
+auto BuildImplicitInstanceArgument(
+    const ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::InstanceReach& reach) -> mir::ExprId {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  const mir::ExprId reached = std::visit(
+      Overloaded{
+          [&](hir::StructuralHops hops) {
+            return BuildEnclosingScopeReceiver(
+                frame, unit, mir::EnclosingHops{hops.value});
+          },
+          [&](const hir::RoutedObjectRef& routed) {
+            return lowerer.EnclosingScopeLowerer().RouteEnd(frame, routed.id);
+          }},
+      reach);
+  return frame.Builder().Add(
+      mir::Expr{
+          .data =
+              mir::CastExpr{
+                  .operand = frame.Builder().AsValue(unit.types, reached)},
+          .type = unit.builtins.scope_ptr});
 }
 
 auto BuildRunTimeClassInstance(

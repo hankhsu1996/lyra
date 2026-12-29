@@ -1,6 +1,5 @@
 #include "lyra/lowering/ast_to_hir/expression/assignment.hpp"
 
-#include <concepts>
 #include <expected>
 #include <optional>
 #include <utility>
@@ -25,10 +24,9 @@
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/expression/references.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
-#include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/statement/timing.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
-#include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
 #include "lyra/support/builtin_fn.hpp"
@@ -41,34 +39,24 @@ namespace {
 // which slot's NBA region the update lands in and leaves the procedure running;
 // a blocking one suspends the procedure, so an assignment carrying one is a
 // statement of its own and never an expression.
-template <ExprLowerer Lowerer>
 auto LowerAssignTiming(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::AssignmentExpression& as, source::Span span)
     -> diag::Result<hir::EffectTiming> {
   if (as.timingControl == nullptr) {
     return as.isNonBlocking() ? hir::EffectTiming{hir::NonBlockingEffect{}}
                               : hir::EffectTiming{hir::ImmediateEffect{}};
   }
-  // LRM 11.4.1 admits an intra-assignment control only where a procedural
-  // statement stands, so a write that a construction performs cannot carry
-  // one and there is no time for it to name.
-  if constexpr (std::same_as<Lowerer, ProcessLowerer>) {
-    if (!as.isNonBlocking()) {
-      throw InternalError(
-          "LowerAssignTiming: a blocking assignment carrying an "
-          "intra-assignment timing control reached expression lowering");
-    }
-    auto control =
-        LowerDelayOrEventControl(lowerer, frame, *as.timingControl, span);
-    if (!control) return std::unexpected(std::move(control.error()));
-    return hir::EffectTiming{
-        hir::NonBlockingEffect{.control = *std::move(control)}};
-  } else {
+  if (!as.isNonBlocking()) {
     throw InternalError(
-        "LowerAssignTiming: an assignment outside procedural code carries an "
-        "intra-assignment timing control");
+        "LowerAssignTiming: a blocking assignment carrying an "
+        "intra-assignment timing control reached expression lowering");
   }
+  auto control =
+      LowerDelayOrEventControl(lowerer, frame, *as.timingControl, span);
+  if (!control) return std::unexpected(std::move(control.error()));
+  return hir::EffectTiming{
+      hir::NonBlockingEffect{.control = *std::move(control)}};
 }
 
 // Whether `value` names the object the running method was invoked on (LRM
@@ -106,9 +94,8 @@ auto WeaklyHeldTarget(const slang::ast::Expression& target)
 // A write of a handle into a weakly held property: the weak reference to the
 // object the handle names, made by the library, is what lands (LRM 8.30.2,
 // 8.30.4).
-template <ExprLowerer Lowerer>
 auto LowerStoreWeaklyHeld(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::AssignmentExpression& as,
     const slang::ast::ClassPropertySymbol& prop, source::Span span)
     -> diag::Result<hir::Expr> {
@@ -150,9 +137,8 @@ auto LowerStoreWeaklyHeld(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto LowerAssignmentExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::AssignmentExpression& as, source::Span span)
     -> diag::Result<hir::Expr> {
   auto& unit_lowerer = lowerer.Owner();
@@ -214,10 +200,10 @@ auto LowerAssignmentExpr(
   };
 }
 
-template <ExprLowerer Lowerer>
 auto LowerIncDecExpr(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::UnaryExpression& un,
-    source::Span span) -> diag::Result<hir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::UnaryExpression& un, source::Span span)
+    -> diag::Result<hir::Expr> {
   auto& unit_lowerer = lowerer.Owner();
 
   auto target_or = lowerer.LowerExpr(un.operand(), frame);
@@ -234,18 +220,5 @@ auto LowerIncDecExpr(
       .span = frame.InternSpan(span),
   };
 }
-
-template auto LowerAssignmentExpr(
-    ProcessLowerer&, WalkFrame, const slang::ast::AssignmentExpression&,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerAssignmentExpr(
-    StructuralScopeLowerer&, WalkFrame, const slang::ast::AssignmentExpression&,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerIncDecExpr(
-    ProcessLowerer&, WalkFrame, const slang::ast::UnaryExpression&,
-    source::Span) -> diag::Result<hir::Expr>;
-template auto LowerIncDecExpr(
-    StructuralScopeLowerer&, WalkFrame, const slang::ast::UnaryExpression&,
-    source::Span) -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

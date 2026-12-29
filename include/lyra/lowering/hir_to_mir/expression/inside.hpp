@@ -12,9 +12,8 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-// The `inside` operator's meaning is independent of where it is written, a
-// constraint included (LRM 18.3), so one template over the pass class serves
-// every context; explicit instantiations live in the implementation file.
+// The `inside` operator (LRM 11.4.13), which means one thing in a program and
+// in a constraint (LRM 18.3).
 template <ValueLowerer Lowerer>
 auto LowerHirInsideExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::InsideExpr& in,

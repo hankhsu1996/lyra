@@ -20,7 +20,6 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/assertion.hpp"
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
@@ -1518,7 +1517,7 @@ auto AttemptsTable::DeclareSaved(const WalkFrame& frame) -> WalkFrame {
         action_->Owner(), frame,
         BuildDeclaredInitialValue(
             action_->Owner(), frame,
-            action_->HirBody().exprs.Get(operand.reads.front()).type));
+            action_->HirExprs().Get(operand.reads.front()).type));
     saved_.push_back(origin);
     for (const hir::ExprId read : operand.reads) {
       bound_.push_back(BoundExpr{.expr = read, .origin = origin});
@@ -1726,13 +1725,13 @@ auto AttemptsTable::Enter(const WalkFrame& frame, const EntersInstance& enters)
   std::vector<mir::LocalId> actuals;
   actuals.reserve(enters.arguments.size());
   for (const hir::LocalArgument& argument : enters.arguments) {
-    auto actual = action_->LowerExpr(
-        action_->HirBody().exprs.Get(argument.actual), frame);
+    auto actual =
+        action_->LowerExpr(action_->HirExprs().Get(argument.actual), frame);
     if (!actual) return std::unexpected(std::move(actual.error()));
     actuals.push_back(DeclareLocal(frame, block.Add(*std::move(actual))));
   }
   const auto type_of = [&](hir::ProceduralVarId var) {
-    return action_->HirBody().procedural_vars.Get(var).type;
+    return action_->HirCode().procedural_vars.Get(var).type;
   };
   for (std::size_t at = 0; at < actuals.size(); ++at) {
     const hir::ProceduralVarId formal = enters.arguments[at].formal;

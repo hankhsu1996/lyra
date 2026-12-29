@@ -24,9 +24,9 @@ namespace lyra::lowering::ast_to_hir {
 // where the assignment is valid, so the call is resolved ahead of the argument
 // loop: the generic loop hands every actual to whoever consumes the call, and
 // here the first one is not an operand of anything.
-template <ExprLowerer Lowerer>
 auto LowerDynamicCastExpr(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::CallExpression& call,
-    source::Span span) -> diag::Result<hir::Expr>;
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call, source::Span span)
+    -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

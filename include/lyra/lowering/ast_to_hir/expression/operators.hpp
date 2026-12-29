@@ -16,26 +16,22 @@ namespace slang::ast {
 class BinaryExpression;
 class ConditionalExpression;
 class ConversionExpression;
+class Expression;
 class UnaryExpression;
 }  // namespace slang::ast
 
 namespace lyra::lowering::ast_to_hir {
 
-// An operator's meaning is independent of the enclosing scope, so one template
-// over the pass class serves both the procedural and structural contexts. The
-// pass class is reached through the uniform `LowerExpr` recursion; explicit
-// instantiations for the two pass classes live in the implementation file.
-template <ExprLowerer Lowerer>
 auto LowerUnaryExpr(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::UnaryExpression& un,
-    source::Span span) -> diag::Result<hir::Expr>;
-template <ExprLowerer Lowerer>
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::UnaryExpression& un, source::Span span)
+    -> diag::Result<hir::Expr>;
 auto LowerBinaryExpr(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::BinaryExpression& bin,
-    source::Span span) -> diag::Result<hir::Expr>;
-template <ExprLowerer Lowerer>
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::BinaryExpression& bin, source::Span span)
+    -> diag::Result<hir::Expr>;
 auto LowerConditionalExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::ConditionalExpression& cond, source::Span span)
     -> diag::Result<hir::Expr>;
 
@@ -58,10 +54,19 @@ auto ComparandsOf(
     const hir::TypePool& types, const WalkFrame& frame, hir::ExprId lhs,
     hir::ExprId rhs) -> Comparands;
 
-template <ExprLowerer Lowerer>
 auto LowerConversionExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::ConversionExpression& conv, source::Span span)
     -> diag::Result<hir::Expr>;
+
+// `operand`, which is `selector`, the expression of a case, or an expression of
+// one of its items, as the value the case compares. A type reference has no
+// value of its own, and whether two of them match is a constant (LRM 6.23), so
+// each operand of a case over one stands for whether its type matches the
+// selector's: the selector for 1, and the item to take for 1 as well.
+auto LowerCaseOperand(
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::Expression& selector,
+    const slang::ast::Expression& operand) -> diag::Result<hir::Expr>;
 
 }  // namespace lyra::lowering::ast_to_hir

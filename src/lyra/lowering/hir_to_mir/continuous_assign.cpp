@@ -328,7 +328,7 @@ void AppendDrivesContinuously(
 auto NamesCarriableObject(
     const UnitLowerer& owner, const hir::StructuralScope& scope,
     hir::ExprId source) -> bool {
-  const hir::Place place = hir::PlaceOf(scope.exprs, source);
+  const hir::Place place = hir::PlaceOf(scope.code.exprs, source);
   const bool fixed = std::ranges::all_of(
       place.projections, [](const hir::Projection& projection) {
         return std::visit(
@@ -342,11 +342,11 @@ auto NamesCarriableObject(
                 [](const hir::PropertyProjection&) { return false; }},
             projection.kind);
       });
-  const hir::Expr& base = scope.exprs.Get(place.base);
+  const hir::Expr& base = scope.code.exprs.Get(place.base);
   const bool as_many =
       place.projections.empty() ||
       mir::BitsSpanTheWhole(
-          owner.Unit(), owner.TranslateType(scope.exprs.Get(source).type),
+          owner.Unit(), owner.TranslateType(scope.code.exprs.Get(source).type),
           owner.TranslateType(base.type));
   const auto named = WholeRoutedTarget(owner, scope, base);
   if (!named.has_value() || !fixed || !as_many) return false;
@@ -424,7 +424,7 @@ auto TryAttachCarriedDrive(
   const auto* root = std::get_if<mir::ExprId>(&target->owner);
   if (root == nullptr || !GivesItsSourceAsItIs(drive)) return false;
   const auto source_id = std::get<hir::ExprId>(drive.source);
-  const hir::Expr& source = lowerer.HirScope().exprs.Get(source_id);
+  const hir::Expr& source = lowerer.HirScope().code.exprs.Get(source_id);
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = resolve_frame.Builder();
   const mir::Type& destination = unit.types.Get(block.Get(*root).type);
@@ -435,7 +435,7 @@ auto TryAttachCarriedDrive(
     return false;
   }
   const std::optional<support::NetDriving> driving = destination.Driving();
-  auto object = lowerer.LowerAccessPath(source, resolve_frame);
+  auto object = lowerer.Expressions().LowerAccessPath(source, resolve_frame);
   if (!object) return std::unexpected(std::move(object.error()));
   // A select is unsigned whatever it is taken on (LRM 11.8.1), so two of one
   // type may name objects of two.
@@ -477,7 +477,8 @@ auto DelayTicksOf(
     const StructuralScopeLowerer& lowerer, const WalkFrame& frame,
     hir::ExprId amount) -> diag::Result<mir::ExprId> {
   mir::Builder block = frame.Builder();
-  auto lowered = lowerer.LowerExpr(lowerer.HirScope().exprs.Get(amount), frame);
+  auto lowered = lowerer.Expressions().LowerExpr(
+      lowerer.HirScope().code.exprs.Get(amount), frame);
   if (!lowered) return std::unexpected(std::move(lowered.error()));
   return BuildDelayTicks(
       lowerer.Owner().Unit(), block, block.Add(*std::move(lowered)),
@@ -975,8 +976,8 @@ auto ContinuousDriveLowerer::Evaluate(const WalkFrame& frame) const
   auto given = std::visit(
       Overloaded{
           [&](hir::ExprId expr) -> diag::Result<ValueAndEnable> {
-            auto value = lowerer_->LowerExpr(
-                lowerer_->HirScope().exprs.Get(expr), frame);
+            auto value = lowerer_->Expressions().LowerExpr(
+                lowerer_->HirScope().code.exprs.Get(expr), frame);
             if (!value) return std::unexpected(std::move(value.error()));
             mir::Builder block = frame.Builder();
             return ValueAndEnable{
@@ -1145,8 +1146,9 @@ auto ContinuousDriveLowerer::AppendUndelayed(const WalkFrame& body_frame) const
   if (!given) return std::unexpected(std::move(given.error()));
   if (auto stored = Store(body_frame, *given); !stored) return stored;
   mir::Builder block = body_frame.Builder();
+  ExprLowerer expr_lowerer = lowerer_->Expressions();
   auto waited = BuildContinuousWaitStmt(
-      block, body_frame, *lowerer_, drive_->sensitivity);
+      block, body_frame, expr_lowerer, drive_->sensitivity);
   if (!waited) return std::unexpected(std::move(waited.error()));
   block.AppendStmt(*std::move(waited));
   return {};
@@ -1247,8 +1249,9 @@ auto ContinuousDriveLowerer::AppendRescheduled(
     const ScheduledFields& scheduled) const -> diag::Result<void> {
   mir::CompilationUnit& unit = Unit();
   mir::Builder body = body_frame.Builder();
-  auto waited =
-      BuildContinuousWaitStmt(body, body_frame, *lowerer_, drive_->sensitivity);
+  ExprLowerer expr_lowerer = lowerer_->Expressions();
+  auto waited = BuildContinuousWaitStmt(
+      body, body_frame, expr_lowerer, drive_->sensitivity);
   if (!waited) return std::unexpected(std::move(waited.error()));
   body.AppendStmt(*std::move(waited));
   auto now = Evaluate(body_frame);
@@ -1339,8 +1342,9 @@ auto ContinuousDriveLowerer::BuildSummary(const WalkFrame& ctor_frame) const
             unit_lowerer.GetClassShape(ctor_frame.current_class.id),
             CallableForm::kInstanceMember, on);
       });
+  ExprLowerer expr_lowerer = lowerer_->Expressions();
   if (auto stated = StateDriveWritten(
-          *lowerer_, record, drive_->destination, drive_->writes);
+          expr_lowerer, record, drive_->destination, drive_->writes);
       !stated) {
     return std::unexpected(std::move(stated.error()));
   }
@@ -1356,7 +1360,7 @@ auto LowerContinuousAssign(
     -> diag::Result<LoweredDrive> {
   const diag::FailureContext at(src.span);
   const hir::StructuralScope& hir_scope = lowerer.HirScope();
-  const hir::Expr& hir_lhs = hir_scope.exprs.Get(src.lhs);
+  const hir::Expr& hir_lhs = hir_scope.code.exprs.Get(src.lhs);
   // LRM 10.3.3 and 28.16 say which of several delays a change takes only of a
   // scalar net and a vector net, both of which hold an integral value.
   if (src.delay.has_value() &&
@@ -1373,7 +1377,8 @@ auto LowerContinuousAssign(
       ContinuousDrive{
           .destination =
               [&](const WalkFrame& frame) {
-                return LowerLvalue(lowerer, hir_lhs, frame);
+                ExprLowerer expr_lowerer = lowerer.Expressions();
+                return LowerLvalue(expr_lowerer, hir_lhs, frame);
               },
           .source = src.rhs,
           .strength = src.strength,

@@ -15,20 +15,25 @@
 #include "lyra/hir/constraint.hpp"
 #include "lyra/hir/constraint_id.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/hir/type.hpp"
+#include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/constraint/constraint_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/constraint/constraint_writer.hpp"
 #include "lyra/lowering/hir_to_mir/constraint/randomization.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/statement/foreach.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
+#include "lyra/mir/block_id.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr_builders.hpp"
+#include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -796,14 +801,14 @@ auto LowerConstraintInto(
 auto LowerConstraintInto(
     const ConstraintWriter& w, hir::ConstraintId id,
     std::optional<mir::LocalId> guard) -> diag::Result<void> {
-  const hir::Constraint& constraint = w.Lowerer().HirBody().constraints.Get(id);
+  const hir::Constraint& constraint = w.Lowerer().HirCode().constraints.Get(id);
   const diag::FailureContext at(constraint.span);
   return LowerConstraintInto(
       w.At(w.Frame().WithSpan(constraint.span)), constraint, guard);
 }
 
 auto LowerConstraintStmt(
-    ProcessLowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::ConstraintStmt& stmt) -> diag::Result<mir::Stmt> {
   mir::Block body;
   if (auto r = LowerConstraintInto(

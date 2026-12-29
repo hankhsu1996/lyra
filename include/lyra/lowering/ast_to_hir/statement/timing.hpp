@@ -14,6 +14,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/hir/timing.hpp"
+#include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
@@ -40,7 +41,7 @@ auto LowerEventEdge(slang::ast::EdgeKind kind) -> support::EventEdge;
 // suspends the procedure at it and a nonblocking one says which slot's NBA
 // region the effect lands in.
 auto LowerDelayOrEventControl(
-    ProcessLowerer& proc, WalkFrame frame, const slang::ast::TimingControl& tc,
+    ExprLowerer& lowerer, WalkFrame frame, const slang::ast::TimingControl& tc,
     source::Span span) -> diag::Result<hir::DelayOrEventControl>;
 
 // An `event_control` (LRM 9.4.2), each of whose entries waits for a change in a
@@ -50,17 +51,16 @@ auto LowerDelayOrEventControl(
 // so counting its ticks needs no second vocabulary. One a sampled value
 // function counts ticks of may stand outside any procedure, so it is lowered
 // wherever an expression is.
-template <typename Lowerer>
 auto LowerEventControl(
-    Lowerer& lowerer, WalkFrame frame, const ClockingEvent& clock,
+    ExprLowerer& lowerer, WalkFrame frame, const ClockingEvent& clock,
     source::Span span) -> diag::Result<hir::EventControl>;
 
 // The same, of the control the source wrote as `written`, read where `frame`
 // stands.
-template <typename Lowerer>
 auto LowerEventControl(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::TimingControl& written,
-    source::Span span) -> diag::Result<hir::EventControl>;
+    ExprLowerer& lowerer, WalkFrame frame,
+    const slang::ast::TimingControl& written, source::Span span)
+    -> diag::Result<hir::EventControl>;
 
 // A blocking assignment carrying an intra-assignment delay or event control
 // (LRM 9.4.5).

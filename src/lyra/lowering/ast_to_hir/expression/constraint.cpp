@@ -1,3 +1,5 @@
+#include "lyra/hir/constraint.hpp"
+
 #include <expected>
 #include <optional>
 #include <span>
@@ -16,11 +18,10 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
-#include "lyra/hir/constraint.hpp"
 #include "lyra/hir/constraint_id.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
-#include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span_id.hpp"
@@ -28,13 +29,12 @@
 namespace lyra::lowering::ast_to_hir {
 
 // LRM 18.5. Each form of `constraint_expression` is one alternative of the
-// constraint tree, and an expression it reads lands in the body's arena beside
-// every other. A `dist` is an expression in the front end's tree, standing for
-// a constraint of its own, so it is taken out as one here.
-auto ProcessLowerer::LowerConstraint(
+// constraint tree, and an expression it reads lands beside every other of the
+// code. A `dist` is an expression in the front end's tree, standing for a
+// constraint of its own, so it is taken out as one here.
+auto ExprLowerer::LowerConstraint(
     const slang::ast::Constraint& constraint, WalkFrame frame)
     -> diag::Result<hir::Constraint> {
-  auto& body = *frame.current_procedural_body;
   const source::SpanId span =
       frame.InternSpan(frontend::SpanOf(constraint.sourceRange));
   const diag::FailureContext at(span);
@@ -58,13 +58,13 @@ auto ProcessLowerer::LowerConstraint(
   const auto make = [&](hir::ConstraintData data) {
     return hir::Constraint{.data = std::move(data), .span = span};
   };
-  // A constraint nested in this one is lowered and stored in the body's
-  // arena, where this one names it.
+  // A constraint nested in this one is lowered and stored beside the
+  // expressions, where this one names it.
   const auto nested = [&](const slang::ast::Constraint& inner)
       -> diag::Result<hir::ConstraintId> {
     auto lowered = LowerConstraint(inner, frame);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
-    return body.constraints.Add(*std::move(lowered));
+    return frame.Code().constraints.Add(*std::move(lowered));
   };
   switch (constraint.kind) {
     case slang::ast::ConstraintKind::Invalid:
@@ -204,7 +204,7 @@ auto ProcessLowerer::LowerConstraint(
               .solve = *std::move(solve), .after = *std::move(after)});
     }
     // LRM 18.5.7: each loop variable is bound as a `foreach` statement binds
-    // it (LRM 12.7.3), in the scope the constraint is reached under.
+    // it (LRM 12.7.3), and declared by the constraint, which no block holds.
     case slang::ast::ConstraintKind::Foreach: {
       const auto& c = constraint.as<slang::ast::ForeachConstraint>();
       auto array = expr(c.arrayRef);
@@ -220,7 +220,7 @@ auto ProcessLowerer::LowerConstraint(
             dim.loopVar->getType(), frontend::SpanOf(constraint.sourceRange));
         if (!type) return std::unexpected(std::move(type.error()));
         loop_vars.emplace_back(
-            AddProceduralVar(frame, body, *dim.loopVar, *type));
+            EnsureConstructVar(frame.Code(), *dim.loopVar, *type));
       }
       auto inner = nested(c.body);
       if (!inner) return std::unexpected(std::move(inner.error()));

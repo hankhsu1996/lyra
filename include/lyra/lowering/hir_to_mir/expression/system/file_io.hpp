@@ -15,9 +15,8 @@ namespace lyra::lowering::hir_to_mir {
 // call names ($fgets / $fread / $ferror) becomes the steps that call it and
 // store what it settled, which is an expression like any other and so stands
 // wherever the source wrote it.
-template <ExprLowerer Lowerer>
 auto LowerFileIOSystemSubroutineCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::FileIOSystemSubroutineInfo& info) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

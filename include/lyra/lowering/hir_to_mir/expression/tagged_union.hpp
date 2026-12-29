@@ -15,14 +15,11 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-// `tagged Member primary` (LRM 11.9). Independent of the enclosing scope, so
-// one template over the pass class serves both procedural and structural
-// contexts. `union_type` is the target's HIR type: the two representations
-// build a value differently, and only the source-level type says which one is
-// in play.
-template <ExprLowerer Lowerer>
+// `tagged Member primary` (LRM 11.9). `union_type` is the target's HIR type:
+// the two representations build a value differently, and only the source-level
+// type says which one is in play.
 auto LowerHirTaggedUnionExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::TaggedUnionExpr& t,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::TaggedUnionExpr& t,
     hir::TypeId union_type, mir::TypeId result_type) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

@@ -56,8 +56,7 @@ void ProcessLowerer::ExtendLifetimes(
 ProcessLowerer::ProcessLowerer(
     UnitLowerer& unit_lowerer, const slang::ast::Symbol& containing_symbol,
     ConsumedBodyExpressions consumed_body_exprs)
-    : owner_(&unit_lowerer),
-      containing_symbol_(&containing_symbol),
+    : ExprLowerer(unit_lowerer, containing_symbol),
       consumed_body_exprs_(std::move(consumed_body_exprs)) {
 }
 
@@ -69,9 +68,9 @@ auto ProcessLowerer::Run(
   // A process is anonymous in SV (LRM 9.2), so its root scope takes a
   // synthesized segment.
   OpenProceduralScope root{
-      owner_->LookupProceduralScope(proc),
+      Owner().LookupProceduralScope(proc),
       hir::ProceduralScopeKind::kProcessRoot, std::nullopt};
-  const auto [body_owner, declared_at] = owner_->EnterOwner(proc);
+  const auto [body_owner, declared_at] = Owner().EnterOwner(proc);
   const WalkFrame frame =
       parent_frame.WithProceduralBody(&body, body_owner).WithOpenScope(&root);
 
@@ -141,9 +140,9 @@ auto ProcessLowerer::RunConcurrentAssertion(
   hir::ProceduralBody body;
 
   OpenProceduralScope root{
-      owner_->LookupProceduralScope(proc),
+      Owner().LookupProceduralScope(proc),
       hir::ProceduralScopeKind::kProcessRoot, std::nullopt};
-  const auto [body_owner, declared_at] = owner_->EnterOwner(proc);
+  const auto [body_owner, declared_at] = Owner().EnterOwner(proc);
   const WalkFrame root_frame =
       parent_frame.WithProceduralBody(&body, body_owner).WithOpenScope(&root);
 
@@ -153,14 +152,14 @@ auto ProcessLowerer::RunConcurrentAssertion(
   std::optional<OpenProceduralScope> labelled;
   if (named_block != nullptr) {
     labelled.emplace(
-        owner_->LookupProceduralScope(*named_block),
+        Owner().LookupProceduralScope(*named_block),
         hir::ProceduralScopeKind::kBegin, NameInAPath(*named_block), &as);
   }
   const WalkFrame frame =
       labelled.has_value() ? root_frame.WithOpenScope(&*labelled) : root_frame;
 
   std::optional<hir::ConcurrentAssertion> assertion;
-  if (EvaluatedInSimulation(as, owner_->AssertionPolicy())) {
+  if (EvaluatedInSimulation(as, Owner().AssertionPolicy())) {
     AnalyzeLifetimeExtended({}, proc.getBody());
     const auto span = frontend::PointSpanOf(proc.location);
     auto assertion_or = LowerConcurrentAssertion(*this, frame, as, span);
@@ -191,13 +190,7 @@ auto ProcessLowerer::RunConcurrentAssertion(
 auto ProcessLowerer::DeclareProceduralVar(
     const WalkFrame& frame, hir::ProceduralBody& body,
     const slang::ast::VariableSymbol& var) -> hir::ProceduralVarId {
-  const hir::ProceduralVarId id = body.procedural_vars.Declare();
-  const auto [_, inserted] = procedural_var_bindings_.emplace(&var, id);
-  if (!inserted) {
-    throw InternalError(
-        "ProcessLowerer::DeclareProceduralVar: procedural variable symbol "
-        "already mapped");
-  }
+  const hir::ProceduralVarId id = DeclareVar(body.code, var);
   frame.OpenScope().declarations.push_back(id);
   return id;
 }
@@ -212,7 +205,7 @@ void ProcessLowerer::DefineProceduralVar(
         "declaration of the scope or class around the body, never of the "
         "body -- please report this as a bug");
   }
-  body.procedural_vars.Define(
+  body.code.procedural_vars.Define(
       id, hir::ProceduralVarDecl{
               .name = std::string{var.name},
               .type = type,
@@ -233,45 +226,14 @@ auto ProcessLowerer::AddEvaluatorParameter(
     const WalkFrame& frame, hir::ProceduralBody& body,
     const slang::ast::VariableSymbol& var, hir::TypeId type)
     -> hir::ProceduralVarId {
-  const hir::ProceduralVarId id = body.procedural_vars.Declare();
-  const auto [_, inserted] = procedural_var_bindings_.emplace(&var, id);
-  if (!inserted) {
-    throw InternalError(
-        "ProcessLowerer::AddEvaluatorParameter: procedural variable symbol "
-        "already mapped");
-  }
-  frame.OpenScope().declarations.push_back(id);
-  body.procedural_vars.Define(
+  const hir::ProceduralVarId id = DeclareProceduralVar(frame, body, var);
+  body.code.procedural_vars.Define(
       id, hir::ProceduralVarDecl{
               .name = std::string{var.name},
               .type = type,
               .lifetime_extended = false,
               .init = std::nullopt});
   return id;
-}
-
-auto ProcessLowerer::AddAssertionLocal(
-    hir::ProceduralBody& body, const slang::ast::LocalAssertionVarSymbol& var,
-    hir::TypeId type) -> hir::ProceduralVarId {
-  if (const auto declared = LookupProceduralVar(var)) return *declared;
-  const hir::ProceduralVarId id = body.procedural_vars.Declare();
-  procedural_var_bindings_.emplace(&var, id);
-  body.procedural_vars.Define(
-      id, hir::ProceduralVarDecl{
-              .name = std::string{var.name},
-              .type = type,
-              .lifetime_extended = false,
-              .init = std::nullopt});
-  return id;
-}
-
-auto ProcessLowerer::LookupProceduralVar(const slang::ast::ValueSymbol& var)
-    const -> std::optional<hir::ProceduralVarId> {
-  const auto it = procedural_var_bindings_.find(&var);
-  if (it == procedural_var_bindings_.end()) {
-    return std::nullopt;
-  }
-  return it->second;
 }
 
 auto ProcessLowerer::DeclarePropertyInstantiation(

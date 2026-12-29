@@ -24,11 +24,9 @@
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/expression/view_names.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/stream_target.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
@@ -186,8 +184,7 @@ auto Distribute(
 }
 
 // Whether `expr` names a join a view's name stands for.
-template <ExprLowerer L>
-auto IsViewJoinName(const L& lowerer, const hir::Expr& expr) -> bool {
+auto IsViewJoinName(const ExprLowerer& lowerer, const hir::Expr& expr) -> bool {
   const std::optional<ViewNameUse> view = ViewNameUseOf(lowerer, expr);
   return view.has_value() && IsViewJoin(lowerer.Owner(), *view);
 }
@@ -204,8 +201,8 @@ auto SelectedBaseOf(const hir::Expr& expr) -> std::optional<hir::ExprId> {
 }
 
 // Whether `expr` selects bits of a join a view's name stands for.
-template <ExprLowerer L>
-auto IsSelectOfViewJoin(const L& lowerer, const hir::Expr& expr) -> bool {
+auto IsSelectOfViewJoin(const ExprLowerer& lowerer, const hir::Expr& expr)
+    -> bool {
   const std::optional<hir::ExprId> base = SelectedBaseOf(expr);
   return base.has_value() &&
          IsViewJoinName(lowerer, lowerer.HirExprs().Get(*base));
@@ -213,8 +210,8 @@ auto IsSelectOfViewJoin(const L& lowerer, const hir::Expr& expr) -> bool {
 
 // The select `expr` of a join a view's name stands for, with the handle that
 // reaches the join and the position evaluated here, once.
-template <ExprLowerer L>
-auto LowerSelectOfJoin(L& lowerer, const hir::Expr& expr, WalkFrame frame)
+auto LowerSelectOfJoin(
+    ExprLowerer& lowerer, const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<Lvalue> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   auto base = LowerLvalue(
@@ -241,8 +238,7 @@ auto LowerSelectOfJoin(L& lowerer, const hir::Expr& expr, WalkFrame frame)
 
 }  // namespace
 
-template <ExprLowerer L>
-auto LowerLvalue(L& lowerer, const hir::Expr& expr, WalkFrame frame)
+auto LowerLvalue(ExprLowerer& lowerer, const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<Lvalue> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const auto lower_join = [&](std::span<const hir::ExprId> operands,
@@ -315,14 +311,7 @@ auto LowerLvalue(L& lowerer, const hir::Expr& expr, WalkFrame frame)
       .span = expr.span};
 }
 
-template auto LowerLvalue(ProcessLowerer&, const hir::Expr&, WalkFrame)
-    -> diag::Result<Lvalue>;
-template auto LowerLvalue(
-    const StructuralScopeLowerer&, const hir::Expr&, WalkFrame)
-    -> diag::Result<Lvalue>;
-
-template <ExprLowerer L>
-auto IsJoin(const L& lowerer, const hir::Expr& expr) -> bool {
+auto IsJoin(const ExprLowerer& lowerer, const hir::Expr& expr) -> bool {
   if (std::holds_alternative<hir::ConcatExpr>(expr.data) ||
       std::holds_alternative<hir::StreamingConcatExpr>(expr.data) ||
       std::holds_alternative<hir::AssignmentPatternExpr>(expr.data)) {
@@ -331,11 +320,7 @@ auto IsJoin(const L& lowerer, const hir::Expr& expr) -> bool {
   return IsViewJoinName(lowerer, expr) || IsSelectOfViewJoin(lowerer, expr);
 }
 
-template auto IsJoin(const ProcessLowerer&, const hir::Expr&) -> bool;
-template auto IsJoin(const StructuralScopeLowerer&, const hir::Expr&) -> bool;
-
-template <ExprLowerer L>
-auto PlacesNamed(L& lowerer, const hir::Expr& expr, WalkFrame frame)
+auto PlacesNamed(ExprLowerer& lowerer, const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<std::vector<AccessPath>> {
   if (!IsJoin(lowerer, expr)) {
     auto place = lowerer.LowerAccessPath(expr, frame);
@@ -346,12 +331,6 @@ auto PlacesNamed(L& lowerer, const hir::Expr& expr, WalkFrame frame)
   if (!lvalue) return std::unexpected(std::move(lvalue.error()));
   return PlacesWritten(lowerer.Owner().Unit(), frame.Builder(), *lvalue);
 }
-
-template auto PlacesNamed(ProcessLowerer&, const hir::Expr&, WalkFrame)
-    -> diag::Result<std::vector<AccessPath>>;
-template auto PlacesNamed(
-    const StructuralScopeLowerer&, const hir::Expr&, WalkFrame)
-    -> diag::Result<std::vector<AccessPath>>;
 
 auto SelectedParts(
     const mir::CompilationUnit& unit, mir::Builder block,

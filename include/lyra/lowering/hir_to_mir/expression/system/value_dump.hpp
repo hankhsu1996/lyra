@@ -2,7 +2,7 @@
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/support/system_subroutine.hpp"
@@ -14,7 +14,7 @@ namespace lyra::lowering::hir_to_mir {
 // a `$dumpports` naming several instances is one call for each, every one but
 // the last appended where the statement is reached.
 auto LowerValueDumpSystemSubroutineCall(
-    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::ValueDumpSystemSubroutineInfo& info)
     -> diag::Result<mir::Expr>;
 

@@ -51,14 +51,10 @@ namespace lyra::lowering::hir_to_mir {
     support::BuiltinFn method, mir::ExprId array, AccessPath index,
     mir::TypeId key_type, mir::TypeId result_type) -> mir::Expr;
 
-// A call's meaning is independent of the enclosing scope, so one template over
-// the pass class serves both the process body and the structural-scope
-// (continuous-assign) contexts; explicit instantiations live in the
-// implementation file. Value system subroutines on the structural path are the
-// one form not yet wired.
-template <ExprLowerer Lowerer>
+// A call of a subroutine, a method or a system subroutine, as the value it
+// returns, at the type the front end gave the call.
 auto LowerHirCallExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     source::SpanId span, mir::TypeId result_type) -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

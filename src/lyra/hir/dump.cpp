@@ -39,6 +39,7 @@
 #include "lyra/hir/derived_position_id.hpp"
 #include "lyra/hir/enum_method.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expression_arenas.hpp"
 #include "lyra/hir/foreign_export.hpp"
 #include "lyra/hir/foreign_import_id.hpp"
 #include "lyra/hir/gate_instance.hpp"
@@ -2117,9 +2118,13 @@ class HirDumper {
     return std::format("type={} {}", FormatTypeId(e.type), formatted);
   }
 
-  [[nodiscard]] auto FormatProcExpr(const ProceduralBody& p, ExprId id) const
+  [[nodiscard]] auto FormatProcExpr(const ExpressionArenas& p, ExprId id) const
       -> std::string {
     return FormatExpr(p.exprs.Get(id));
+  }
+  [[nodiscard]] auto FormatProcExpr(const ProceduralBody& p, ExprId id) const
+      -> std::string {
+    return FormatProcExpr(p.code, id);
   }
 
   void DumpUnit(const CompilationUnit& u) {
@@ -2929,15 +2934,8 @@ class HirDumper {
       }
       Dedent();
     }
-    if (!s.exprs.empty()) {
-      Line("Exprs:");
-      Indent();
-      for (const ExprId id : s.exprs.Ids()) {
-        Line(std::format("Expr[{}] {}", id.value, FormatExpr(s.exprs.Get(id))));
-      }
-      Dedent();
-    }
-    DumpPatterns(s.patterns);
+    DumpProceduralVars(s.code);
+    DumpExprs(s.code);
     for (const std::string& name : s.declared_classes) {
       Line(std::format("DeclaredClass '{}'", name));
     }
@@ -3274,18 +3272,55 @@ class HirDumper {
     Dedent();
   }
 
-  // A pattern tree is reached by id from the clause or case item that names its
-  // root, so the arena is dumped whole rather than inline at the reference.
-  void DumpPatterns(const base::Arena<Pattern, PatternId>& patterns) {
-    if (patterns.empty()) return;
-    Line("Patterns:");
+  void DumpProceduralVars(const ExpressionArenas& code) {
+    if (code.procedural_vars.empty()) return;
+    Line("ProceduralVars:");
     Indent();
-    for (const PatternId id : patterns.Ids()) {
+    for (const ProceduralVarId id : code.procedural_vars.Ids()) {
+      const auto& lv = code.procedural_vars.Get(id);
       Line(
           std::format(
-              "Pattern[{}] {}", id.value, FormatPattern(patterns.Get(id))));
+              "ProceduralVar[{}]{} : {}{}{}", id.value, FormatName(lv.name),
+              FormatTypeId(lv.type),
+              lv.lifetime_extended ? " lifetime-extended" : "",
+              lv.init.has_value()
+                  ? std::format(" init=Expr[{}]", lv.init->value)
+                  : ""));
     }
     Dedent();
+  }
+
+  // The expressions of `code`, each followed by the constraints it states where
+  // it is a call of `randomize()` that states some, and its patterns. A pattern
+  // tree is reached by id from the clause or case item that names its root, so
+  // that arena is dumped whole rather than inline at the reference.
+  void DumpExprs(const ExpressionArenas& code) {
+    if (!code.exprs.empty()) {
+      Line("Exprs:");
+      Indent();
+      for (const ExprId id : code.exprs.Ids()) {
+        const Expr& expr = code.exprs.Get(id);
+        Line(std::format("Expr[{}] {}", id.value, FormatExpr(expr)));
+        if (const auto* call = std::get_if<RandomizeExpr>(&expr.data);
+            call != nullptr && call->with.has_value()) {
+          Indent();
+          DumpConstraint(code, *call->with);
+          Dedent();
+        }
+      }
+      Dedent();
+    }
+    if (!code.patterns.empty()) {
+      Line("Patterns:");
+      Indent();
+      for (const PatternId id : code.patterns.Ids()) {
+        Line(
+            std::format(
+                "Pattern[{}] {}", id.value,
+                FormatPattern(code.patterns.Get(id))));
+      }
+      Dedent();
+    }
   }
 
   // One arena holds the scopes of every body in a structural scope or class,
@@ -3374,22 +3409,7 @@ class HirDumper {
   void DumpProceduralDeclarations(
       const ProceduralBody& body,
       const base::Registry<ProceduralScopeDecl, ProceduralScopeId>& scopes) {
-    if (!body.procedural_vars.empty()) {
-      Line("ProceduralVars:");
-      Indent();
-      for (const ProceduralVarId id : body.procedural_vars.Ids()) {
-        const auto& lv = body.procedural_vars.Get(id);
-        Line(
-            std::format(
-                "ProceduralVar[{}]{} : {}{}{}", id.value, FormatName(lv.name),
-                FormatTypeId(lv.type),
-                lv.lifetime_extended ? " lifetime-extended" : "",
-                lv.init.has_value()
-                    ? std::format(" init=Expr[{}]", lv.init->value)
-                    : ""));
-      }
-      Dedent();
-    }
+    DumpProceduralVars(body.code);
     if (!body.controlled_assertions.empty()) {
       Line("ControlledAssertions:");
       Indent();
@@ -3422,17 +3442,7 @@ class HirDumper {
       const ProceduralBody& body,
       const base::Registry<ProceduralScopeDecl, ProceduralScopeId>& scopes) {
     DumpProceduralDeclarations(body, scopes);
-    if (!body.exprs.empty()) {
-      Line("Exprs:");
-      Indent();
-      for (const ExprId id : body.exprs.Ids()) {
-        Line(
-            std::format(
-                "Expr[{}] {}", id.value, FormatExpr(body.exprs.Get(id))));
-      }
-      Dedent();
-    }
-    DumpPatterns(body.patterns);
+    DumpExprs(body.code);
   }
 
   void DumpProceduralBody(
@@ -3894,7 +3904,8 @@ class HirDumper {
     for (const ProceduralVarId local : locals) {
       if (!text.empty()) text += ", ";
       text += std::format(
-          "{}#{}", p.procedural_vars.Get(local).name.value_or(""), local.value);
+          "{}#{}", p.code.procedural_vars.Get(local).name.value_or(""),
+          local.value);
     }
     return text;
   }
@@ -3905,7 +3916,7 @@ class HirDumper {
       Line(
           std::format(
               "argument {}#{} = Expr[{}] {}",
-              p.procedural_vars.Get(argument.formal).name.value_or(""),
+              p.code.procedural_vars.Get(argument.formal).name.value_or(""),
               argument.formal.value, argument.actual.value,
               FormatProcExpr(p, argument.actual)));
     }
@@ -4519,14 +4530,14 @@ class HirDumper {
             [&](const ConstraintStmt& c) {
               Line(std::format("Stmt[{}] ConstraintStmt", id.value));
               Indent();
-              DumpConstraint(p, c.constraints);
+              DumpConstraint(p.code, c.constraints);
               Dedent();
             },
         },
         s.data);
   }
 
-  void DumpConstraint(const ProceduralBody& p, ConstraintId id) {
+  void DumpConstraint(const ExpressionArenas& p, ConstraintId id) {
     const Constraint& c = p.constraints.Get(id);
     const auto expr = [&](ExprId e) {
       Line(std::format("Expr[{}] {}", e.value, FormatProcExpr(p, e)));

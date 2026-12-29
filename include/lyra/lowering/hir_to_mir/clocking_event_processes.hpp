@@ -47,8 +47,8 @@ class ClockingEventProcesses {
   // Where the next thing a tick of `clock` runs is written, its expressions
   // lowered by `reader`. The first asked for an event writes its wait, since
   // every expression naming one event waits for the same.
-  template <ExprLowerer Lowerer>
-  [[nodiscard]] auto AtTick(Lowerer& reader, const hir::ClockingEvent& clock)
+  [[nodiscard]] auto AtTick(
+      ExprLowerer& reader, const hir::ClockingEvent& clock)
       -> diag::Result<WalkFrame>;
 
   // Every process, in the order of the events' numbers. Single-use.

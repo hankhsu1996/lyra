@@ -642,8 +642,7 @@ auto LowerLocalArguments(
             .formal = local,
             .actual = ConvertedTo(
                 caller, caller.Exprs().Add(*std::move(value)),
-                caller.current_procedural_body->procedural_vars.Get(local).type,
-                at)});
+                caller.Code().procedural_vars.Get(local).type, at)});
   }
   return arguments;
 }
@@ -660,7 +659,7 @@ auto DeclareInstanceLocals(
     auto type = proc.Owner().InternType(var->getType(), span);
     if (!type) return std::unexpected(std::move(type.error()));
     const hir::ProceduralVarId local =
-        proc.AddAssertionLocal(*entered.current_procedural_body, *var, *type);
+        proc.EnsureConstructVar(entered.Code(), *var, *type);
     declared.locals.push_back(local);
     const hir::ExprId reference = entered.Exprs().Add(
         hir::MakeRefExpr(hir::ProceduralVarRef{.var = local}, *type, at));

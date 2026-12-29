@@ -25,18 +25,15 @@ class ConstraintLowerer;
 struct SymbolicValue;
 
 // An aggregate value-build means the same wherever it is written. What it
-// builds settles how: a build of bits is carried out by the pass class's
-// evaluation domain, so one template over the pass class serves a program and
-// a constraint's solver alike; one of characters or elements builds storage,
-// which only a body a program runs has, and a constraint never meets one,
-// since the program computes such a value before any term reads it. Explicit
-// instantiations for the pass classes live in the implementation file. Each
-// builds a value of the lowered result type, and one that reads what only a
-// declaration states -- a member's bound (LRM 7.10.5), a packed dimension --
-// takes the source type beside it.
-template <ExprLowerer Lowerer>
+// builds settles how: a build of bits is carried out by the lowerer's
+// evaluation domain, in a program and for a constraint's solver alike; one of
+// characters or elements builds storage, which only a program has, and a
+// constraint never meets one, since the program computes such a value before
+// any term reads it. Each builds a value of the lowered result type, and one
+// that reads what only a declaration states -- a member's bound (LRM 7.10.5),
+// a packed dimension -- takes the source type beside it.
 auto LowerHirConcatExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::ConcatExpr& c,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::ConcatExpr& c,
     mir::TypeId result_type) -> diag::Result<mir::Expr>;
 template <ValueLowerer Lowerer>
 auto LowerHirIntegralConcatExpr(
@@ -50,18 +47,16 @@ auto LowerHirIntegralConcatExpr(
     hir::TypeId hir_result_type, std::vector<mir::ExprId> elements)
     -> mir::Expr;
 
-template <ExprLowerer Lowerer>
 auto LowerHirAssignmentPatternExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::AssignmentPatternExpr& a,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::AssignmentPatternExpr& a,
     hir::TypeId hir_result_type, mir::TypeId result_type)
     -> diag::Result<mir::Expr>;
 template <ValueLowerer Lowerer>
 auto LowerHirIntegralAssignmentPatternExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::AssignmentPatternExpr& a,
     mir::TypeId result_type) -> diag::Result<ValueOf<Lowerer>>;
-template <ExprLowerer Lowerer>
 auto LowerHirAssignmentPatternReplicationExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const hir::AssignmentPatternReplicationExpr& a, hir::TypeId hir_result_type,
     mir::TypeId result_type) -> diag::Result<mir::Expr>;
 template <ValueLowerer Lowerer>
@@ -75,24 +70,21 @@ auto LowerHirIntegralAssignmentPatternReplicationExpr(
 // packed array's type carries neither once it is the flat bit plane MIR gives
 // it. A program writes the named elements into storage, which a constraint's
 // value has none of.
-template <ExprLowerer Lowerer>
 auto LowerHirAssignmentPatternKeyedExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::AssignmentPatternKeyedExpr& k,
-    hir::TypeId hir_result_type, mir::TypeId result_type)
-    -> diag::Result<mir::Expr>;
+    ExprLowerer& lowerer, WalkFrame frame,
+    const hir::AssignmentPatternKeyedExpr& k, hir::TypeId hir_result_type,
+    mir::TypeId result_type) -> diag::Result<mir::Expr>;
 [[nodiscard]] auto LowerHirAssignmentPatternKeyedExpr(
     const ConstraintLowerer& lowerer, WalkFrame frame,
     const hir::AssignmentPatternKeyedExpr& k, hir::TypeId hir_result_type,
     mir::TypeId result_type) -> diag::Result<SymbolicValue>;
-template <ExprLowerer Lowerer>
 auto LowerHirAssociativeAssignmentPatternExpr(
-    Lowerer& lowerer, WalkFrame frame,
+    ExprLowerer& lowerer, WalkFrame frame,
     const hir::AssociativeAssignmentPatternExpr& a, mir::TypeId result_type)
     -> diag::Result<mir::Expr>;
 
-template <ExprLowerer Lowerer>
 auto LowerHirReplicationExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::ReplicationExpr& r,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::ReplicationExpr& r,
     mir::TypeId result_type) -> diag::Result<mir::Expr>;
 template <ValueLowerer Lowerer>
 auto LowerHirIntegralReplicationExpr(
@@ -112,9 +104,8 @@ auto LowerHirStreamingConcatExpr(
 // blocking procedural one -- and a declaration's initializer runs at time zero
 // with the rest of them, so the storage it allocates is simulation-time storage
 // either way.
-template <ExprLowerer Lowerer>
 auto LowerHirDynamicArrayNewExpr(
-    Lowerer& lowerer, WalkFrame frame, const hir::DynamicArrayNewExpr& n,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::DynamicArrayNewExpr& n,
     hir::TypeId hir_result_type, mir::TypeId result_type)
     -> diag::Result<mir::Expr>;
 

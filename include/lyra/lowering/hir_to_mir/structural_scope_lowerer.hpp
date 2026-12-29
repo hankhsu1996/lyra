@@ -21,11 +21,7 @@
 #include "lyra/hir/clocking_block_id.hpp"
 #include "lyra/hir/derived_position_id.hpp"
 #include "lyra/hir/elaboration_constant_id.hpp"
-#include "lyra/hir/expr.hpp"
-#include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/owned_child_step.hpp"
-#include "lyra/hir/pattern.hpp"
-#include "lyra/hir/pattern_id.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/process.hpp"
 #include "lyra/hir/structural_data_object.hpp"
@@ -34,15 +30,12 @@
 #include "lyra/hir/subroutine.hpp"
 #include "lyra/hir/subroutine_id.hpp"
 #include "lyra/hir/value_ref.hpp"
-#include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/class_decl_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/declared_callable.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
 #include "lyra/lowering/hir_to_mir/design_root_inputs.hpp"
-#include "lyra/lowering/hir_to_mir/expression/evaluation_domain.hpp"
-#include "lyra/lowering/hir_to_mir/object_change.hpp"
-#include "lyra/lowering/hir_to_mir/sampled_places.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/scope_table.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
@@ -221,48 +214,12 @@ class StructuralScopeLowerer {
   // the rest are still lowered; the class is then not committed.
   void PopulateBodies();
 
-  // Central scope-level expression dispatcher. It forwards to the dispatch
-  // template both pass classes share, which routes each kind to its
-  // per-family handler.
-  [[nodiscard]] auto LowerExpr(const hir::Expr& expr, WalkFrame frame) const
-      -> diag::Result<mir::Expr>;
-
-  // The same expression where a part of it is reached: storage it names is
-  // that place, unread, and any other expression is its value.
-  [[nodiscard]] auto LowerAsPlace(const hir::Expr& expr, WalkFrame frame) const
-      -> diag::Result<mir::Expr>;
-
-  // A scope's bodies evaluate what they compute as the program runs.
-  using Domain = ConcreteDomain;
-  [[nodiscard]] auto DomainAt(const WalkFrame& frame) const -> ConcreteDomain {
-    return {owner_->Unit(), frame};
-  }
-  // The operand `id` read, and named, as the shared handlers recurse into it.
-  [[nodiscard]] auto LowerOperand(hir::ExprId id, WalkFrame frame) const
-      -> diag::Result<mir::Expr> {
-    return LowerExpr(HirExprs().Get(id), std::move(frame));
-  }
-  [[nodiscard]] auto LowerNamedOperand(hir::ExprId id, WalkFrame frame) const
-      -> diag::Result<mir::Expr> {
-    return LowerAsPlace(HirExprs().Get(id), std::move(frame));
-  }
-
-  // The same expression where nothing reads its value: a loop generate's step.
-  // A write is then the write alone.
-  [[nodiscard]] auto LowerIgnoredExpr(
-      const hir::Expr& expr, WalkFrame frame) const -> diag::Result<mir::Expr>;
-
-  // Dispatcher for an expression named as a part rather than read: addressable
-  // kinds only, no auto-Get wrap, peeled into the place that owns the value and
-  // the descent above it. Nothing is appended, so a construct that only names
-  // the part -- a wait, a join of nets -- asks this.
-  [[nodiscard]] auto LowerAccessPath(
-      const hir::Expr& expr, WalkFrame frame) const -> diag::Result<AccessPath>;
-
-  // The same part as the target of a write, with whatever the write names more
-  // than once evaluated where the statement is reached.
-  [[nodiscard]] auto LowerLhsExpr(const hir::Expr& expr, WalkFrame frame) const
-      -> diag::Result<AccessPath>;
+  // The lowering of the expressions this scope is written with outside its
+  // bodies: a declaration's initializer, a connection, the value of a
+  // continuous assignment. Each piece of such code takes one of its own, since
+  // a variable an expression declares for itself is bound in the piece that
+  // holds it.
+  [[nodiscard]] auto Expressions() const -> ExprLowerer;
 
   [[nodiscard]] auto Owner() const -> UnitLowerer& {
     return *owner_;
@@ -274,13 +231,6 @@ class StructuralScopeLowerer {
 
   [[nodiscard]] auto HirScope() const -> const hir::StructuralScope& {
     return *hir_scope_;
-  }
-
-  // The structural scope enclosing the code lowered here, which is this one:
-  // what a body lowered here counts its hops from.
-  [[nodiscard]] auto EnclosingScopeLowerer() const
-      -> const StructuralScopeLowerer& {
-    return *this;
   }
 
   // Where the object the unit's object entry makes takes its construction
@@ -298,26 +248,9 @@ class StructuralScopeLowerer {
   }
 
   // The scope's time unit (LRM 3.14.2), which a time query scales its result
-  // to. Named as the procedural pass names it, so a handler shared by both
-  // passes reads it the same way.
+  // to.
   [[nodiscard]] auto Resolution() const -> TimeResolution {
     return hir_scope_->time_resolution;
-  }
-
-  // The expression arena of the scope being lowered. The uniform sub-expression
-  // accessor the context-free expression handler templates reach through; both
-  // lowering pass classes expose it with the same shape so those templates bind
-  // to either.
-  [[nodiscard]] auto HirExprs() const
-      -> const base::Arena<hir::Expr, hir::ExprId>& {
-    return hir_scope_->exprs;
-  }
-
-  // The pattern arena of the scope being lowered, exposed with the same shape
-  // on both pass classes for the same reason the expression arena is.
-  [[nodiscard]] auto HirPatterns() const
-      -> const base::Arena<hir::Pattern, hir::PatternId>& {
-    return hir_scope_->patterns;
   }
 
   // The HIR declaration of a subroutine this scope declares. It is complete
@@ -376,14 +309,6 @@ class StructuralScopeLowerer {
   [[nodiscard]] auto DerivedPosition(
       const WalkFrame& frame, hir::DerivedPositionId derived) const
       -> mir::ExprId;
-
-  // Where the sampled value functions among this scope's own expressions keep
-  // the pieces of their operands (LRM 16.9.3): fields of the instance, which
-  // the reads and the scope's own activation reach with no hop, since the call
-  // and its storage are the same scope's.
-  [[nodiscard]] auto Histories() const -> const KeptHistories& {
-    return kept_histories_;
-  }
 
   // What a clocking block this scope declares keeps that the scope publishes
   // nothing of.
@@ -512,6 +437,10 @@ class StructuralScopeLowerer {
   // names, which its member names until the assignment's turn, and which an
   // assignment computing its value writes.
   std::map<hir::StructuralDataObjectId, mir::FieldId> own_values_;
+  // Where the sampled value functions among this scope's own expressions keep
+  // the pieces of their operands (LRM 16.9.3): fields of the instance, which
+  // the reads and the scope's own activation reach with no hop, since the call
+  // and its storage are the same scope's.
   KeptHistories kept_histories_;
   base::Translation<hir::ClockingBlockId, ClockingFields> clocking_fields_;
   base::Translation<hir::InterfacePortId, mir::ClassFieldTarget>
@@ -586,15 +515,6 @@ class StructuralScopeLowerer {
   std::deque<CovergroupLowerer> covergroup_lowerers_;
 };
 
-// Which property a class property access names (LRM 8.4): the member at the
-// position the class declaring it gave it, this unit's or the one another
-// unit published.
-template <typename Lowerer>
-auto PropertyNameOf(Lowerer& lowerer, const hir::ClassPropertyTarget& target)
-    -> mir::ClassFieldTarget {
-  return lowerer.Owner().TranslateClassPropertyTarget(target);
-}
-
 // The storage one class property access reaches, over `receiver` (LRM 8.4).
 // Where the walk reads sampled values, it is what the property held in the
 // Preponed region (LRM 16.5.1), which the object keeps apart from the property
@@ -604,29 +524,9 @@ auto PropertyNameOf(Lowerer& lowerer, const hir::ClassPropertyTarget& target)
 // end refuses one through any other handle (LRM 16.6). No read reaches a
 // property at an earlier tick: the front end refuses a past or value change
 // sampled value of one (LRM 16.6, 16.9.3).
-template <typename Lowerer>
 auto BuildClassPropertyAccess(
-    Lowerer& lowerer, const WalkFrame& frame, mir::ExprId receiver,
-    const hir::ClassPropertyTarget& target, mir::TypeId reached)
-    -> diag::Result<mir::Expr> {
-  if (!frame.prior_ticks.empty()) {
-    throw InternalError(
-        "BuildClassPropertyAccess: a property of an object is read at an "
-        "earlier tick, which the front end refuses -- please report this as "
-        "a bug");
-  }
-  mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  mir::Builder block = frame.Builder();
-  const mir::ExprId object = ReportedObject(unit, frame, receiver);
-  const mir::ClassFieldTarget property = PropertyNameOf(lowerer, target);
-  if (frame.reads_as_of == ReadsAsOf::kPreponed) {
-    frame.SampledPropertiesOfClass().Require(target);
-    return block.SampledWrapperContents(
-        unit.types, PropertyReference(unit, block, object, property, reached),
-        reached);
-  }
-  return PropertyStorage(unit, block, object, property, reached);
-}
+    UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ExprId receiver,
+    const hir::ClassPropertyTarget& target, mir::TypeId reached) -> mir::Expr;
 
 // The type `field` was declared with: read off its class's shape, which is
 // settled before any body lowers, for a class this unit defines, and off the

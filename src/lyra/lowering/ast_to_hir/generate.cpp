@@ -164,7 +164,7 @@ auto StructuralScopeLowerer::BuildGenerateFromArray(
   std::vector<hir::BlockConstruction> blocks;
   blocks.reserve(array.entries.size());
   for (const slang::ast::GenerateBlockSymbol* entry : array.entries) {
-    blocks.push_back(LowerGenerateBlock(*owner_, *entry, frame));
+    blocks.push_back(LowerGenerateBlock(Owner(), *entry, frame));
   }
   return BuiltGenerate{
       .generate = {.counting = *std::move(loop)}, .blocks = std::move(blocks)};
@@ -180,7 +180,7 @@ auto StructuralScopeLowerer::BuildGenerateFromBlock(
         .generate =
             {.counting =
                  hir::SingleBlock{.declared = GenerateBlockNameOf(block)}},
-        .blocks = {LowerGenerateBlock(*owner_, block, frame)}};
+        .blocks = {LowerGenerateBlock(Owner(), block, frame)}};
   }
 
   // What selects an alternative is the source's and is stated wherever the
@@ -191,7 +191,7 @@ auto StructuralScopeLowerer::BuildGenerateFromBlock(
   std::vector<hir::BlockConstruction> blocks;
   SelectionTree selection;
   std::vector<hir::GenerateBlockName> alternatives;
-  for (const auto* arm : owner_->Generates().AlternativesOf(block)) {
+  for (const auto* arm : Owner().Generates().AlternativesOf(block)) {
     auto placed = selection.Place(
         *this, frame, arm->selectionPath,
         static_cast<std::uint32_t>(alternatives.size()));
@@ -201,7 +201,7 @@ auto StructuralScopeLowerer::BuildGenerateFromBlock(
       blocks.push_back(hir::BlockConstruction{.body = {}, .built = {}});
       continue;
     }
-    blocks.push_back(LowerGenerateBlock(*owner_, *arm, frame));
+    blocks.push_back(LowerGenerateBlock(Owner(), *arm, frame));
   }
   return BuiltGenerate{
       .generate = {.counting = selection.Compose(std::move(alternatives))},

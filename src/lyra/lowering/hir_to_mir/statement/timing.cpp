@@ -92,9 +92,8 @@ auto LowerTimedWaitWrapper(
 // it gates moves. It answers whether the qualifier holds, by the standard's own
 // truth rule (LRM 12.4), because that rule is the language's and belongs where
 // the expression is compiled rather than in the runtime that reads the answer.
-template <ExprLowerer Lowerer>
 auto BuildConditionClosure(
-    Lowerer& lowerer, WalkFrame frame, mir::Builder block,
+    ExprLowerer& lowerer, WalkFrame frame, mir::Builder block,
     hir::ExprId condition) -> diag::Result<mir::ExprId> {
   auto& unit = lowerer.Owner().Unit();
   ClosureBuilder closure(unit, frame, support::ClosureKind::kFn);
@@ -200,9 +199,8 @@ const auto kKeepsTheValue = [](mir::Builder, mir::ExprId value) {
 // bit of it where `edge` names one, with every cell of `cells` it reads and
 // every place it reaches beyond them stated in the report where the waiting
 // process decides the wait, as it reaches each.
-template <ExprLowerer Lowerer>
 auto ReadingOfValueChange(
-    Lowerer& lowerer, const WalkFrame& frame, const WalkFrame& evaluation,
+    ExprLowerer& lowerer, const WalkFrame& frame, const WalkFrame& evaluation,
     hir::ExprId signal, support::EventEdge edge,
     std::span<const hir::StaticPrefix> cells) -> diag::Result<EntryReading> {
   auto& unit = lowerer.Owner().Unit();
@@ -322,9 +320,8 @@ auto ReadingOfHeldEvent(
   };
 }
 
-template <ExprLowerer Lowerer>
 auto ReadingOfNamedEventTrigger(
-    Lowerer& lowerer, const WalkFrame& frame, ClosureBuilder& closure,
+    ExprLowerer& lowerer, const WalkFrame& frame, ClosureBuilder& closure,
     const WalkFrame& evaluation, const hir::NamedEventTrigger& trigger)
     -> diag::Result<EntryReading> {
   auto event_or =
@@ -363,9 +360,8 @@ struct OccurrenceWatch {
 //
 // Each evaluation is `evaluated_as`: where the waiting process decides the
 // wait, one that states what it reaches in a report of `frame`'s body.
-template <ExprLowerer Lowerer>
 auto BuildOccurrenceWatch(
-    Lowerer& lowerer, const WalkFrame& frame, const OccurrenceReader& read,
+    ExprLowerer& lowerer, const WalkFrame& frame, const OccurrenceReader& read,
     const EvaluationContext& evaluated_as) -> diag::Result<OccurrenceWatch> {
   auto& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
@@ -416,9 +412,8 @@ auto BuildOccurrenceWatch(
 // Arms an entry whose occurrence `read` reads, evaluated as `evaluated_as`
 // says. Its observation holds the entry's watch and, where the source wrote
 // one, its `iff` qualifier `condition`.
-template <ExprLowerer Lowerer>
 auto ArmOccurrence(
-    Lowerer& lowerer, WalkFrame frame, const OccurrenceReader& read,
+    ExprLowerer& lowerer, WalkFrame frame, const OccurrenceReader& read,
     std::optional<hir::ExprId> condition, const EvaluationContext& evaluated_as)
     -> diag::Result<ArmedEntry> {
   auto& unit = lowerer.Owner().Unit();
@@ -440,9 +435,8 @@ auto ArmOccurrence(
 }
 
 // Arms `entry`, an entry of an event control the source wrote.
-template <ExprLowerer Lowerer>
 auto ArmEntry(
-    Lowerer& lowerer, WalkFrame frame, const hir::EventEntry& entry,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::EventEntry& entry,
     const EvaluationContext& evaluated_as) -> diag::Result<ArmedEntry> {
   return ArmOccurrence(
       lowerer, frame,
@@ -479,7 +473,7 @@ auto BuildDelayWaitStmt(
     const hir::DelayControl& d) -> diag::Result<mir::Stmt> {
   auto& unit = process.Owner().Unit();
   auto duration_or =
-      process.LowerExpr(process.HirBody().exprs.Get(d.duration), frame);
+      process.LowerExpr(process.HirExprs().Get(d.duration), frame);
   if (!duration_or) return std::unexpected(std::move(duration_or.error()));
   DelayRead read = ReadDelayAmount(
       unit, block, block.Add(*std::move(duration_or)), process.Resolution(),
@@ -597,9 +591,8 @@ auto LocalsAsArray(
 // reaches now -- and waits again on what they reached where it was not. The
 // first evaluation is made before any wait and gives what later ones are
 // measured from, so it is no event.
-template <ExprLowerer Lowerer>
 auto BuildProcessDecidedEventWaitStmt(
-    Lowerer& lowerer, WalkFrame frame, mir::Builder block,
+    ExprLowerer& lowerer, WalkFrame frame, mir::Builder block,
     const hir::EventControl& ec) -> diag::Result<mir::Stmt> {
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Block outer;
@@ -668,9 +661,8 @@ auto BuildProcessDecidedEventWaitStmt(
 // everything it watches and `evaluated` -- the expressions its observations
 // evaluate at the change -- exists, each leaf watching for what the
 // observation of its entry decides.
-template <ExprLowerer Lowerer>
 auto BuildChangeDecidedEventWaitStmt(
-    Lowerer& lowerer, WalkFrame frame, mir::Builder block,
+    ExprLowerer& lowerer, WalkFrame frame, mir::Builder block,
     const hir::EventControl& ec, std::span<const hir::ExprId> evaluated)
     -> diag::Result<mir::Stmt> {
   std::vector<hir::StaticPrefix> cells;
@@ -729,9 +721,8 @@ auto WriteTellsTheEvent(
 
 // The observation of an entry whose event a write tells, which is left only
 // the `iff` qualifier to read, where the source wrote one (LRM 9.4.2.3).
-template <ExprLowerer Lowerer>
 auto DeclareQualifierObservation(
-    Lowerer& lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     std::optional<hir::ExprId> condition) -> diag::Result<mir::LocalId> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
@@ -856,10 +847,9 @@ auto BuildTriggerCallExpr(
       {}, unit.builtins.void_type);
 }
 
-template <ExprLowerer Lowerer>
 auto BuildEventObjectWaitStmt(
-    Lowerer& lowerer, WalkFrame frame, mir::Builder block, mir::ExprId event)
-    -> diag::Result<mir::Stmt> {
+    ExprLowerer& lowerer, WalkFrame frame, mir::Builder block,
+    mir::ExprId event) -> diag::Result<mir::Stmt> {
   auto armed = ArmOccurrence(
       lowerer, frame,
       [&](ClosureBuilder& closure,
@@ -875,13 +865,6 @@ auto BuildEventObjectWaitStmt(
   return BuildWaitOnStmt(block, block, frame, lowerer, leaves);
 }
 
-template auto BuildEventObjectWaitStmt(
-    ProcessLowerer&, WalkFrame, mir::Builder, mir::ExprId)
-    -> diag::Result<mir::Stmt>;
-template auto BuildEventObjectWaitStmt(
-    const StructuralScopeLowerer&, WalkFrame, mir::Builder, mir::ExprId)
-    -> diag::Result<mir::Stmt>;
-
 auto ReadsStorageOrFails(
     const base::Arena<hir::Expr, hir::ExprId>& exprs,
     const hir::EventControl& ec) -> bool {
@@ -890,9 +873,8 @@ auto ReadsStorageOrFails(
   });
 }
 
-template <ExprLowerer Lowerer>
 auto BuildEventLeaves(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::EventControl& ec)
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::EventControl& ec)
     -> diag::Result<std::vector<ObservedLeaf>> {
   std::vector<ObservedLeaf> leaves;
   for (const hir::EventEntry& entry : ec.entries) {
@@ -931,16 +913,8 @@ auto BuildEventLeaves(
   return leaves;
 }
 
-template auto BuildEventLeaves(
-    ProcessLowerer&, const WalkFrame&, const hir::EventControl&)
-    -> diag::Result<std::vector<ObservedLeaf>>;
-template auto BuildEventLeaves(
-    const StructuralScopeLowerer&, const WalkFrame&, const hir::EventControl&)
-    -> diag::Result<std::vector<ObservedLeaf>>;
-
-template <ExprLowerer Lowerer>
 auto DeclarePartObservation(
-    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId part)
+    ExprLowerer& lowerer, const WalkFrame& frame, hir::ExprId part)
     -> diag::Result<mir::LocalId> {
   auto watch = BuildOccurrenceWatch(
       lowerer, frame,
@@ -957,16 +931,8 @@ auto DeclarePartObservation(
       support::BuiltinFn::kObservationOfPart, {watch->closure});
 }
 
-template auto DeclarePartObservation(
-    ProcessLowerer&, const WalkFrame&, hir::ExprId)
-    -> diag::Result<mir::LocalId>;
-template auto DeclarePartObservation(
-    const StructuralScopeLowerer&, const WalkFrame&, hir::ExprId)
-    -> diag::Result<mir::LocalId>;
-
-template <ExprLowerer Lowerer>
 auto BuildEventWaitStmt(
-    Lowerer& lowerer, WalkFrame frame, mir::Builder block,
+    ExprLowerer& lowerer, WalkFrame frame, mir::Builder block,
     const hir::EventControl& ec) -> diag::Result<mir::Stmt> {
   const std::vector<hir::ExprId> evaluated = EvaluatedBy(ec);
   if (ChangeDecides(lowerer.Owner().Hir(), lowerer.HirExprs(), evaluated)) {
@@ -975,13 +941,6 @@ auto BuildEventWaitStmt(
   }
   return BuildProcessDecidedEventWaitStmt(lowerer, frame, block, ec);
 }
-
-template auto BuildEventWaitStmt(
-    ProcessLowerer&, WalkFrame, mir::Builder, const hir::EventControl&)
-    -> diag::Result<mir::Stmt>;
-template auto BuildEventWaitStmt(
-    const StructuralScopeLowerer&, WalkFrame, mir::Builder,
-    const hir::EventControl&) -> diag::Result<mir::Stmt>;
 
 namespace {
 
@@ -1033,7 +992,7 @@ auto BuildCycleDelayWaitStmt(
     ProcessLowerer& process, const WalkFrame& frame, mir::Builder block,
     const hir::CycleDelay& delay) -> diag::Result<mir::Stmt> {
   const mir::CompilationUnit& unit = process.Owner().Unit();
-  const auto& exprs = process.HirBody().exprs;
+  const auto& exprs = process.HirExprs();
   auto count = process.LowerExpr(exprs.Get(delay.count), frame);
   if (!count) return std::unexpected(std::move(count.error()));
   const mir::ExprId trip_count =
@@ -1049,9 +1008,8 @@ auto BuildCycleDelayWaitStmt(
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto BuildOccurrencesWaitStmt(
-    Lowerer& lowerer, const WalkFrame& frame, mir::ExprId trip_count,
+    ExprLowerer& lowerer, const WalkFrame& frame, mir::ExprId trip_count,
     const EventRead& event) -> diag::Result<mir::Stmt> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
@@ -1070,13 +1028,6 @@ auto BuildOccurrencesWaitStmt(
       frame.bindings->DeclareAnonymous(unit.builtins.machine_int64),
       block.AddScope(std::move(each)));
 }
-
-template auto BuildOccurrencesWaitStmt(
-    ProcessLowerer&, const WalkFrame&, mir::ExprId, const EventRead&)
-    -> diag::Result<mir::Stmt>;
-template auto BuildOccurrencesWaitStmt(
-    const StructuralScopeLowerer&, const WalkFrame&, mir::ExprId,
-    const EventRead&) -> diag::Result<mir::Stmt>;
 
 auto LowerTimedStmt(
     ProcessLowerer& process, WalkFrame frame, const hir::TimedStmt& t)
@@ -1107,14 +1058,14 @@ auto LowerTimedStmt(
 }
 
 auto BuildRepeatedEventWaitStmt(
-    ProcessLowerer& process, const WalkFrame& frame, mir::ExprId trip_count,
+    ExprLowerer& lowerer, const WalkFrame& frame, mir::ExprId trip_count,
     const hir::EventControl& event) -> diag::Result<mir::Stmt> {
-  const mir::CompilationUnit& unit = process.Owner().Unit();
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   mir::Block each;
   mir::Builder each_block = block.Into(each);
   auto wait = BuildEventWaitStmt(
-      process, frame.WithLoopPreheader(&block.Body()).WithBlock(&each),
+      lowerer, frame.WithLoopPreheader(&block.Body()).WithBlock(&each),
       each_block, event);
   if (!wait) return std::unexpected(std::move(wait.error()));
   each_block.AppendStmt(*std::move(wait));
@@ -1175,7 +1126,7 @@ auto LowerDelayedAssignStmt(
   if (!wait) return std::unexpected(std::move(wait.error()));
   steps.Body().AppendStmt(*std::move(wait));
 
-  auto target = LowerLvalue(process, hir_proc.exprs.Get(a.lhs), at);
+  auto target = LowerLvalue(process, hir_proc.code.exprs.Get(a.lhs), at);
   if (!target) return std::unexpected(std::move(target.error()));
   auto stored = AppendStores(process.Owner(), at, *target, held);
   if (!stored) return std::unexpected(std::move(stored.error()));
@@ -1190,7 +1141,7 @@ auto LowerEventTriggerStmt(
     ProcessLowerer& process, WalkFrame frame, const hir::EventTriggerStmt& et)
     -> diag::Result<mir::Stmt> {
   mir::Builder block = frame.Builder();
-  const hir::Expr& event_hir = process.HirBody().exprs.Get(et.event);
+  const hir::Expr& event_hir = process.HirExprs().Get(et.event);
 
   auto effect_or = std::visit(
       Overloaded{
@@ -1264,7 +1215,7 @@ auto BuildStandingConditionWait(
   mir::CompilationUnit& unit = process.Owner().Unit();
   return BuildStopAtWait(
       frame, frame.Builder(), w.cells, process.Owner().Hir(),
-      process.HirBody().exprs, {}, false,
+      process.HirExprs(), {}, false,
       [&](mir::Builder storage, mir::Builder block) -> diag::Result<mir::Stmt> {
         const std::vector<ObservedLeaf> leaves = BuildValueChangeLeaves(
             unit, frame.WithBlock(&storage.Body()), storage, w.cells);
@@ -1334,7 +1285,7 @@ auto LowerWaitStmt(
   mir::Block whole;
   mir::Builder whole_builder(whole, frame.span);
   const WalkFrame whole_frame = frame.WithBlock(&whole);
-  auto waited = hir::ReadsStorageOrFails(hir_proc.exprs, w.cond)
+  auto waited = hir::ReadsStorageOrFails(hir_proc.code.exprs, w.cond)
                     ? BuildStandingConditionWait(process, whole_frame, w)
                     : BuildRecollectingConditionWait(process, whole_frame, w);
   if (!waited) return std::unexpected(std::move(waited.error()));
@@ -1358,7 +1309,7 @@ auto LowerWaitOrderStmt(
   std::vector<mir::ExprId> events;
   events.reserve(w.events.size());
   for (const hir::ExprId event : w.events) {
-    auto value = process.LowerExpr(process.HirBody().exprs.Get(event), inner);
+    auto value = process.LowerExpr(process.HirExprs().Get(event), inner);
     if (!value) return std::unexpected(std::move(value.error()));
     events.push_back(scope_builder.AsValue(
         unit.types, scope_builder.Add(*std::move(value))));

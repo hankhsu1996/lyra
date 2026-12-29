@@ -20,6 +20,7 @@
 #include "lyra/hir/constraint_id.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/pattern.hpp"
 #include "lyra/hir/place.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
@@ -28,14 +29,16 @@
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/constraint/constraint_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/constraint/randomization.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
+#include "lyra/mir/block_id.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/condition.hpp"
+#include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
@@ -83,7 +86,7 @@ inline auto PathOf(const Place& place) -> const SettledPath& {
 class ConstraintWriter {
  public:
   ConstraintWriter(
-      ProcessLowerer& lowerer, const WalkFrame& frame,
+      ExprLowerer& lowerer, const WalkFrame& frame,
       std::vector<hir::ProceduralVarId> loop_vars = {})
       : lowerer_(&lowerer), frame_(frame), loop_vars_(std::move(loop_vars)) {
   }
@@ -156,7 +159,7 @@ class ConstraintWriter {
   [[nodiscard]] auto Frame() const -> const WalkFrame& {
     return frame_;
   }
-  [[nodiscard]] auto Lowerer() const -> ProcessLowerer& {
+  [[nodiscard]] auto Lowerer() const -> ExprLowerer& {
     return *lowerer_;
   }
 
@@ -227,7 +230,7 @@ class ConstraintWriter {
   }
 
  private:
-  ProcessLowerer* lowerer_;
+  ExprLowerer* lowerer_;
   WalkFrame frame_;
   std::vector<hir::ProceduralVarId> loop_vars_;
   std::vector<Iteration> iterations_;

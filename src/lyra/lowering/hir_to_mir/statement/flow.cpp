@@ -7,7 +7,6 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/stmt.hpp"
@@ -17,6 +16,7 @@
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/declared_initial_value.hpp"
 #include "lyra/lowering/hir_to_mir/declared_variable.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
@@ -46,18 +46,18 @@ void EmitNormalCleanups(const WalkFrame& frame, const NormalCleanup* until) {
 
 // Binds a promoted variable to the cell its scope's entry made, so every
 // reference to it -- its own initializer's among them -- reaches that cell.
-auto BindPromotedVar(ProcessLowerer& process, hir::ProceduralVarId var)
+auto BindPromotedVar(ExprLowerer& lowerer, hir::ProceduralVarId var)
     -> PromotedVarBinding {
-  const PromotedVarBinding promoted = process.TakePendingActivation(var);
-  process.MapProceduralVar(var, promoted);
+  const PromotedVarBinding promoted = lowerer.TakePendingActivation(var);
+  lowerer.MapProceduralVar(var, promoted);
   return promoted;
 }
 
 auto InitializePromotedVar(
-    ProcessLowerer& process, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const PromotedVarBinding& promoted, mir::ExprId initial) -> mir::Stmt {
   mir::Builder block = frame.Builder();
-  mir::CompilationUnit& unit = process.Owner().Unit();
+  mir::CompilationUnit& unit = lowerer.Owner().Unit();
   const mir::ExprId cell =
       block.Add(PromotedVarPlace(unit.types, frame, promoted));
   return mir::Stmt{
@@ -71,61 +71,60 @@ auto InitializePromotedVar(
 }  // namespace
 
 auto DefaultInitialValue(
-    ProcessLowerer& process, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::ProceduralVarDecl& decl) -> InitialValue {
-  return [&process, &frame, &decl] {
-    return BuildDeclaredInitialValue(process.Owner(), frame, decl.type);
+  return [&lowerer, &frame, &decl] {
+    return BuildDeclaredInitialValue(lowerer.Owner(), frame, decl.type);
   };
 }
 
 auto LowerVarStart(
-    ProcessLowerer& process, WalkFrame frame, hir::ProceduralVarId var,
+    ExprLowerer& lowerer, WalkFrame frame, hir::ProceduralVarId var,
     const std::optional<std::string>& name, const InitialValue& initial)
     -> mir::Stmt {
-  const auto& hir_local = process.HirBody().procedural_vars.Get(var);
+  const auto& hir_local = lowerer.HirCode().procedural_vars.Get(var);
   // A lifetime-extended automatic (LRM 6.21) is a cell held by a shared
   // pointer, recorded where the scope declaring it was entered; its
   // declaration takes that pointer and initializes the cell through it.
   if (hir_local.lifetime_extended) {
-    const PromotedVarBinding promoted = BindPromotedVar(process, var);
-    return InitializePromotedVar(process, frame, promoted, initial());
+    const PromotedVarBinding promoted = BindPromotedVar(lowerer, var);
+    return InitializePromotedVar(lowerer, frame, promoted, initial());
   }
   mir::Builder block = frame.Builder();
-  mir::CompilationUnit& unit = process.Owner().Unit();
+  mir::CompilationUnit& unit = lowerer.Owner().Unit();
   const DeclaredVariable variable = DeclareVariable(
       unit, *frame.bindings, block, ProceduralOrigin{.var = var}, name,
-      process.Owner().TranslateType(hir_local.type),
+      lowerer.Owner().TranslateType(hir_local.type),
       frame.runs_as_function_call);
-  process.MapProceduralVar(var, AutomaticVarBinding{.type = variable.type});
+  lowerer.MapProceduralVar(var, AutomaticVarBinding{.type = variable.type});
   return InitializeVariable(unit, block, variable, initial());
 }
 
 auto LowerVarDeclaration(
-    ProcessLowerer& process, WalkFrame frame, hir::ProceduralVarId var)
+    ExprLowerer& lowerer, WalkFrame frame, hir::ProceduralVarId var)
     -> diag::Result<mir::Stmt> {
-  const auto& hir_local = process.HirBody().procedural_vars.Get(var);
+  const auto& hir_local = lowerer.HirCode().procedural_vars.Get(var);
   // LRM 6.21, 13.3: an automatic variable takes its default on each entry to
   // its scope, and its declaration assignment is made to it after, so an
   // assignment naming the variable reads that default.
   mir::Stmt started = LowerVarStart(
-      process, frame, var, hir_local.name,
-      DefaultInitialValue(process, frame, hir_local));
+      lowerer, frame, var, hir_local.name,
+      DefaultInitialValue(lowerer, frame, hir_local));
   if (!hir_local.init.has_value()) return started;
-  const mir::TypeId type = process.Owner().TranslateType(hir_local.type);
+  const mir::TypeId type = lowerer.Owner().TranslateType(hir_local.type);
   mir::Builder block = frame.Builder();
   block.AppendStmt(std::move(started));
-  auto init =
-      process.LowerExpr(process.HirBody().exprs.Get(*hir_local.init), frame);
+  auto init = lowerer.LowerExpr(lowerer.HirExprs().Get(*hir_local.init), frame);
   if (!init) return std::unexpected(std::move(init.error()));
   const mir::ExprId value = ConvertToType(
-      process.Owner().Unit(), block, block.Add(*std::move(init)), type);
+      lowerer.Owner().Unit(), block, block.Add(*std::move(init)), type);
   const AccessPath variable{
-      .owner = block.Add(LowerProceduralVarRefExpr(process, frame, var)),
+      .owner = block.Add(LowerProceduralVarRefExpr(lowerer, frame, var)),
       .descent = {}};
   return mir::Stmt{
       .data = mir::ExprStmt{
           .expr = block.Add(
-              BuildStoreExpr(process.Owner().Unit(), block, variable, value))}};
+              BuildStoreExpr(lowerer.Owner().Unit(), block, variable, value))}};
 }
 
 auto LowerVarDeclStmt(
@@ -144,7 +143,7 @@ auto LowerReturnStmt(
   std::optional<mir::ExprId> explicit_value;
   if (r.value.has_value()) {
     auto bound = EmitBoundActual(
-        process, frame, process.HirBody().exprs.Get(*r.value),
+        process, frame, process.HirExprs().Get(*r.value),
         process.ResultPassing(), process.DeclaredResultType());
     if (!bound) return std::unexpected(std::move(bound.error()));
     explicit_value = *bound;

@@ -19,9 +19,8 @@
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/pattern.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -217,9 +216,8 @@ auto BuildMergingSelection(
 // One clause as a predicate: its expression, or, where it matches a pattern,
 // the match of that expression's value, taken once and compared exactly, as
 // no case form governs it (LRM 12.6.2, 12.6.3).
-template <ExprLowerer Lowerer>
 auto ClausePredicate(
-    Lowerer& lowerer, const WalkFrame& declared_in,
+    ExprLowerer& lowerer, const WalkFrame& declared_in,
     const hir::ConditionClause& clause) -> Predicate {
   Predicate written = ExpressionPredicate(lowerer, clause.expr);
   if (!clause.pattern.has_value()) {
@@ -461,8 +459,7 @@ auto BuildTruth(
           mir::OneBitAnswerType(unit, {&type_id, 1})));
 }
 
-template <ExprLowerer Lowerer>
-auto ExpressionPredicate(Lowerer& lowerer, hir::ExprId id) -> Predicate {
+auto ExpressionPredicate(ExprLowerer& lowerer, hir::ExprId id) -> Predicate {
   return Predicate{
       .type = lowerer.Owner().TranslateType(lowerer.HirExprs().Get(id).type),
       .evaluate = [&lowerer,
@@ -510,9 +507,8 @@ auto SeriesPredicate(
       }};
 }
 
-template <ExprLowerer Lowerer>
 auto ClauseSeriesPredicate(
-    Lowerer& lowerer, const WalkFrame& declared_in,
+    ExprLowerer& lowerer, const WalkFrame& declared_in,
     std::span<const hir::ConditionClause> clauses) -> Predicate {
   std::vector<Predicate> terms;
   terms.reserve(clauses.size());
@@ -541,15 +537,5 @@ auto BuildSelection(
   if (!selection_or) return std::unexpected(std::move(selection_or.error()));
   return frame.current_block->exprs.Get(*selection_or);
 }
-
-template auto ExpressionPredicate(ProcessLowerer&, hir::ExprId) -> Predicate;
-template auto ExpressionPredicate(const StructuralScopeLowerer&, hir::ExprId)
-    -> Predicate;
-template auto ClauseSeriesPredicate(
-    ProcessLowerer&, const WalkFrame&, std::span<const hir::ConditionClause>)
-    -> Predicate;
-template auto ClauseSeriesPredicate(
-    const StructuralScopeLowerer&, const WalkFrame&,
-    std::span<const hir::ConditionClause>) -> Predicate;
 
 }  // namespace lyra::lowering::hir_to_mir

@@ -16,8 +16,8 @@ using ContinuousAssignId = base::Id<struct ContinuousAssignIdTag>;
 
 // LRM 10.3 `assign lhs = rhs;` -- source-aligned with slang's
 // `ContinuousAssignSymbol` at scope level. Both `lhs` and `rhs` are ExprIds
-// into the containing `StructuralScope.exprs` pool, matching how every other
-// scope-level expression (parameter values, variable initialisers) is stored.
+// into the code of the scope holding it, as every other expression the scope
+// is written with is (parameter values, variable initialisers).
 // The `lhs` form is restricted to a structural-var-rooted addressable
 // expression. It is evaluated once at time zero and again whenever something
 // in `sensitivity_list` changes (LRM 10.3.2), the same model as an

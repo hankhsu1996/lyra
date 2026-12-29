@@ -61,17 +61,15 @@ struct ClockingDrivingVariable {
 using ClockingPart = std::variant<ClockingBlockEvent, ClockingDrivingVariable>;
 
 // A reference to `part`, of type `type`, reached as `naming` reaches its block.
-template <ExprLowerer Lowerer>
 auto LowerClockingPart(
-    Lowerer& lowerer, WalkFrame frame, const ClockingNaming& naming,
+    ExprLowerer& lowerer, WalkFrame frame, const ClockingNaming& naming,
     const ClockingPart& part, hir::TypeId type, source::Span span)
     -> diag::Result<hir::Expr>;
 
 // A reference to the event the block `naming` reaches stands for (LRM 14.10),
 // which an event control waits on and a cycle delay counts (LRM 14.11).
-template <ExprLowerer Lowerer>
 auto LowerClockingBlockEvent(
-    Lowerer& lowerer, WalkFrame frame, const ClockingNaming& naming,
+    ExprLowerer& lowerer, WalkFrame frame, const ClockingNaming& naming,
     source::Span span) -> diag::Result<hir::Expr>;
 
 // What lands a drive of the output `clockvar` (LRM 14.16) on the instance of

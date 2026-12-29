@@ -11,24 +11,27 @@
 #include "lyra/base/arena.hpp"
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
+#include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/value_operations.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/system_subroutine.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -84,9 +87,8 @@ constexpr base::ComponentIndex kAdvancedSeed{1};
 
 }  // namespace
 
-template <ExprLowerer Lowerer>
 auto LowerRandomSystemSubroutineCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::RandomSystemSubroutineInfo& info)
     -> diag::Result<mir::Expr> {
   const std::vector<hir::ExprId> operands = RequiredOperands(call);
@@ -115,9 +117,8 @@ auto LowerRandomSystemSubroutineCall(
       std::move(arguments), unit.builtins.int_unsigned);
 }
 
-template <ExprLowerer Lowerer>
 auto LowerDistributionSystemSubroutineCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::DistributionSystemSubroutineInfo& info)
     -> diag::Result<mir::Expr> {
   const std::vector<hir::ExprId> operands = RequiredOperands(call);
@@ -197,21 +198,5 @@ auto LowerDistributionSystemSubroutineCall(
   return steps.Build(ProjectCompletionComponent(
       body, completion, payload_type, kDrawnValue, int_type));
 }
-
-template auto LowerRandomSystemSubroutineCall(
-    ProcessLowerer&, WalkFrame, const hir::CallExpr&,
-    const support::RandomSystemSubroutineInfo&) -> diag::Result<mir::Expr>;
-template auto LowerRandomSystemSubroutineCall(
-    const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&,
-    const support::RandomSystemSubroutineInfo&) -> diag::Result<mir::Expr>;
-
-template auto LowerDistributionSystemSubroutineCall(
-    ProcessLowerer&, WalkFrame, const hir::CallExpr&,
-    const support::DistributionSystemSubroutineInfo&)
-    -> diag::Result<mir::Expr>;
-template auto LowerDistributionSystemSubroutineCall(
-    const StructuralScopeLowerer&, WalkFrame, const hir::CallExpr&,
-    const support::DistributionSystemSubroutineInfo&)
-    -> diag::Result<mir::Expr>;
 
 }  // namespace lyra::lowering::hir_to_mir

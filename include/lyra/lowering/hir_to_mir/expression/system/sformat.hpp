@@ -14,9 +14,8 @@ namespace lyra::lowering::hir_to_mir {
 // The value a call yields (LRM 21.3.3), which `$sformatf` alone has: `$sformat`
 // and the `$swrite` tasks write an output argument and yield nothing, so a call
 // of one is lowered only as a statement.
-template <ExprLowerer Lowerer>
 auto LowerSFormatSystemSubroutineCall(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
+    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::SFormatSystemSubroutineInfo& info)
     -> diag::Result<mir::Expr>;
 

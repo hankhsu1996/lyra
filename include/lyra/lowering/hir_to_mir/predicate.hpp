@@ -14,7 +14,6 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/pattern.hpp"
-#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -24,6 +23,8 @@
 #include "lyra/mir/type_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
+
+class ExprLowerer;
 
 // Lowers one expression into the block of the frame it is handed and answers
 // with it there. Whatever steps evaluating it takes -- a value held for reuse,
@@ -78,8 +79,7 @@ struct Predicate {
 // An expression of the source as a predicate in a body a program runs: its own
 // value, of whatever type, which the search or selection reading it takes the
 // truth of.
-template <ExprLowerer Lowerer>
-auto ExpressionPredicate(Lowerer& lowerer, hir::ExprId id) -> Predicate;
+auto ExpressionPredicate(ExprLowerer& lowerer, hir::ExprId id) -> Predicate;
 
 // The predicate that is true where `predicate` is false, false where it is
 // true, and unknown where it is (LRM 11.4.7).
@@ -138,9 +138,8 @@ auto AssignAllHoldInOrder(
 // that matches a pattern being the match of its expression's value. The
 // identifiers its patterns introduce are declared in `declared_in`, which has
 // to enclose whatever reads them.
-template <ExprLowerer Lowerer>
 auto ClauseSeriesPredicate(
-    Lowerer& lowerer, const WalkFrame& declared_in,
+    ExprLowerer& lowerer, const WalkFrame& declared_in,
     std::span<const hir::ConditionClause> clauses) -> Predicate;
 
 // One arm of a selection: the predicate that selects it and the value it
