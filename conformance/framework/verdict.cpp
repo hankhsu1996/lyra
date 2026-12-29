@@ -73,72 +73,115 @@ struct Answered {
   std::vector<const ObservedReport*> left;
 };
 
-// Claims and reports are paired so that as many claims are answered as can
-// be. Taking the first report that fits each claim in turn can leave a claim
-// unanswered that another pairing answers -- a claim of a line taking the one
-// report that also carries the message another claim names -- so a claim that
-// finds every fitting report taken moves the claim holding one to another
-// report where it can (an augmenting path).
+// Pairs items of one list with items of another, each with one of its own, so
+// that as many of the first list are paired as can be. Taking the first partner
+// that fits each in turn can leave one unpaired that another pairing serves --
+// a claim of a line taking the one report that also carries the message another
+// claim names -- so an item that finds every fitting partner taken moves the
+// one holding it to another partner where it can (an augmenting path).
+template <class Fits>
 class Pairing {
  public:
-  Pairing(
-      std::span<const ReportPattern> asked,
-      std::span<const ObservedReport> issued)
-      : asked_(asked), issued_(issued), claim_of_(issued.size()) {
+  Pairing(std::size_t items, std::size_t partners, Fits fits)
+      : fits_(std::move(fits)), item_of_(partners), partner_of_(items) {
+    for (std::size_t item = 0; item < items; ++item) {
+      tried_.assign(partners, false);
+      Place(item);
+    }
   }
 
-  auto Answer() -> Answered {
-    Answered out;
-    for (std::size_t p = 0; p < asked_.size(); ++p) {
-      tried_.assign(issued_.size(), false);
-      (Place(p) ? out.answered : out.missing).push_back(&asked_[p]);
-    }
-    for (std::size_t i = 0; i < issued_.size(); ++i) {
-      if (!claim_of_[i]) {
-        out.left.push_back(&issued_[i]);
+  [[nodiscard]] auto PartnerOf(std::size_t item) const
+      -> std::optional<std::size_t> {
+    return partner_of_[item];
+  }
+
+  [[nodiscard]] auto ItemOf(std::size_t partner) const
+      -> std::optional<std::size_t> {
+    return item_of_[partner];
+  }
+
+  // The first item left without a partner. An item once paired stays so, so
+  // which items are left does not follow from the partners' order.
+  [[nodiscard]] auto FirstUnpaired() const -> std::optional<std::size_t> {
+    for (std::size_t item = 0; item < partner_of_.size(); ++item) {
+      if (!partner_of_[item]) {
+        return item;
       }
     }
-    return out;
+    return std::nullopt;
   }
 
  private:
-  auto Place(std::size_t p) -> bool {
-    for (std::size_t i = 0; i < issued_.size(); ++i) {
-      if (tried_[i] || !Matches(asked_[p], issued_[i])) {
+  auto Place(std::size_t item) -> bool {
+    for (std::size_t partner = 0; partner < item_of_.size(); ++partner) {
+      if (tried_[partner] || !fits_(item, partner)) {
         continue;
       }
-      tried_[i] = true;
-      if (!claim_of_[i] || Place(*claim_of_[i])) {
-        claim_of_[i] = p;
+      tried_[partner] = true;
+      if (!item_of_[partner] || Place(*item_of_[partner])) {
+        item_of_[partner] = item;
+        partner_of_[item] = partner;
         return true;
       }
     }
     return false;
   }
 
-  std::span<const ReportPattern> asked_;
-  std::span<const ObservedReport> issued_;
-  std::vector<std::optional<std::size_t>> claim_of_;
+  Fits fits_;
+  std::vector<std::optional<std::size_t>> item_of_;
+  std::vector<std::optional<std::size_t>> partner_of_;
   std::vector<bool> tried_;
 };
+
+auto AnswerEach(
+    std::span<const ReportPattern> asked,
+    std::span<const ObservedReport> issued) -> Answered {
+  const Pairing pairing(
+      asked.size(), issued.size(), [&](std::size_t p, std::size_t r) {
+        return Matches(asked[p], issued[r]);
+      });
+  Answered out;
+  for (std::size_t p = 0; p < asked.size(); ++p) {
+    (pairing.PartnerOf(p) ? out.answered : out.missing).push_back(&asked[p]);
+  }
+  for (std::size_t r = 0; r < issued.size(); ++r) {
+    if (!pairing.ItemOf(r)) {
+      out.left.push_back(&issued[r]);
+    }
+  }
+  return out;
+}
+
+// Whether what was not read of the reports leaves room for every one asked for
+// to be among them, each answered by a report of its own.
+auto MayAnswerEach(
+    std::span<const ReportPattern> asked,
+    std::span<const ObservedReport> issued) -> bool {
+  return !Pairing(
+              asked.size(), issued.size(),
+              [&](std::size_t p, std::size_t r) {
+                return MayMatch(asked[p], issued[r]);
+              })
+              .FirstUnpaired();
+}
 
 // The line ties a report to the statement that issued it, and nothing else in
 // a report names a statement. A report from a line a claim names answers that
 // line's claims, or a claim of its kind naming no line, which any line's report
 // may answer; one more than those can take is the statement reporting an
 // execution the standard does not have it report.
-auto Overreported(const IssuesReports& asked, const Observation& seen)
+auto Overreported(const HeldToItsReports& asked, const Observation& seen)
     -> std::optional<std::string> {
-  for (const ReportPattern& p : asked.reports) {
+  for (const ReportPattern& p : asked.required) {
     if (!p.line) {
       continue;
     }
     const auto from_the_line = [&](const auto& r) {
       return r.kind == p.kind && r.line == p.line;
     };
-    const auto wanted = std::ranges::count_if(asked.reports, from_the_line);
+    const auto wanted = std::ranges::count_if(asked.required, from_the_line);
     const auto anywhere = std::ranges::count_if(
-        asked.reports,
+        asked.required,
         [&](const ReportPattern& q) { return q.kind == p.kind && !q.line; });
     const auto issued = std::ranges::count_if(seen.reports, from_the_line);
     if (issued > wanted + anywhere) {
@@ -149,6 +192,33 @@ auto Overreported(const IssuesReports& asked, const Observation& seen)
     }
   }
   return std::nullopt;
+}
+
+// A report of a kind the claim forbids that is none of those it requires, or
+// null where each of that kind may be one of them, no two the same one. The
+// reports read as required are paired first, so the one given is another.
+auto ForbiddenIssued(const HeldToItsReports& asked, const Observation& seen)
+    -> const ObservedReport* {
+  std::vector<const ObservedReport*> of_the_kinds;
+  for (const ObservedReport& r : seen.reports) {
+    if (std::ranges::any_of(asked.forbidden, [&](ReportKind kind) {
+          return Forbids(kind, r.kind);
+        })) {
+      of_the_kinds.push_back(&r);
+    }
+  }
+  std::ranges::stable_partition(of_the_kinds, [&](const ObservedReport* r) {
+    return std::ranges::any_of(
+        asked.required, [&](const ReportPattern& p) { return Matches(p, *r); });
+  });
+  const auto another =
+      Pairing(
+          of_the_kinds.size(), asked.required.size(),
+          [&](std::size_t r, std::size_t p) {
+            return MayMatch(asked.required[p], *of_the_kinds[r]);
+          })
+          .FirstUnpaired();
+  return another ? of_the_kinds[*another] : nullptr;
 }
 
 auto Unchecked(std::string_view marker) -> Verdict {
@@ -171,7 +241,6 @@ auto ExitedNonZero(int exit_code) -> Verdict {
 // end it: a tool may end a run at a report, and how it then exits is its own.
 auto JudgeRun(const Claim& claim, const Ran& ran, const Observation& seen)
     -> Verdict {
-  const Verdict unchecked = Unchecked(kAllChecksPassed);
   const auto unplaced = [&](std::string_view about) -> Verdict {
     return Unresolved{std::format(
         "{}. The run also wrote a line that looks like a report of this "
@@ -186,7 +255,7 @@ auto JudgeRun(const Claim& claim, const Ran& ran, const Observation& seen)
           // program that runs is judged by its sentinel and its status alone.
           [&](const RunsToItsChecks&) -> Verdict {
             if (!seen.checks_passed) {
-              return unchecked;
+              return Unchecked(kAllChecksPassed);
             }
             if (ran.exit_code != 0) {
               return ExitedNonZero(ran.exit_code);
@@ -200,26 +269,26 @@ auto JudgeRun(const Claim& claim, const Ran& ran, const Observation& seen)
           },
           // Where the run may end at a report, the case prints that it is
           // ready for it before the report, and its sentinel only once the run
-          // has gone on past every report. A check after a report holds where
-          // the run reaches it: a $fatal there that no claim asked for is a
-          // check that failed.
-          [&](const IssuesReports& asked) -> Verdict {
+          // has gone on past every report, or from a final procedure after a
+          // fatal error. A check after a report holds where the run reaches it:
+          // a $fatal there that no claim asked for is a check that failed.
+          [&](const HeldToItsReports& asked) -> Verdict {
             const bool may_end = std::ranges::any_of(
-                asked.reports,
+                asked.required,
                 [](const ReportPattern& r) { return MayEndTheRun(r.kind); });
             const std::string_view marker =
                 may_end ? kReadyForTheReport : kAllChecksPassed;
             const bool marked =
                 may_end ? seen.ready_for_the_report : seen.checks_passed;
-            const Answered answered =
-                Pairing(asked.reports, seen.reports).Answer();
-            const bool asks_fatal =
-                std::ranges::any_of(asked.reports, [](const ReportPattern& r) {
-                  return r.kind == ReportKind::kFatal;
-                });
+            const Answered answered = AnswerEach(asked.required, seen.reports);
+            const auto may_be_required = [&](const ObservedReport* r) {
+              return std::ranges::any_of(
+                  asked.required,
+                  [&](const ReportPattern& p) { return MayMatch(p, *r); });
+            };
             const auto failed_check = std::ranges::find_if(
                 answered.left, [&](const ObservedReport* r) {
-                  return r->kind == ReportKind::kFatal && !asks_fatal;
+                  return r->kind == ReportKind::kFatal && !may_be_required(r);
                 });
             if (failed_check != answered.left.end()) {
               return DoesNotConform{std::format(
@@ -246,6 +315,14 @@ auto JudgeRun(const Claim& claim, const Ran& ran, const Observation& seen)
             if (std::optional<std::string> over = Overreported(asked, seen)) {
               return DoesNotConform{std::move(*over)};
             }
+            if (const ObservedReport* issued = ForbiddenIssued(asked, seen);
+                issued != nullptr) {
+              return DoesNotConform{std::format(
+                  "the standard allows no {}{} report, and the run issued one: "
+                  "{}",
+                  asked.required.empty() ? "" : "other ",
+                  SpellingOf(issued->kind), issued->written)};
+            }
             if (!may_end && ran.exit_code != 0) {
               return ExitedNonZero(ran.exit_code);
             }
@@ -254,26 +331,33 @@ auto JudgeRun(const Claim& claim, const Ran& ran, const Observation& seen)
               // asked for -- of a kind asked for by kind alone, or lacking
               // what would tell it apart -- leaves the count undecided, and so
               // does a line the reader could not place.
-              const auto more = std::ranges::find_if(
-                  answered.left, [&](const ObservedReport* r) {
-                    return std::ranges::any_of(
-                        asked.reports, [&](const ReportPattern& p) {
-                          return MayMatch(p, *r);
-                        });
-                  });
+              const auto more =
+                  std::ranges::find_if(answered.left, may_be_required);
               if (more != answered.left.end()) {
                 return Unresolved{std::format(
                     "every required report was found, but the run issued "
                     "another that may also be one of them: {}",
                     (*more)->written)};
               }
+              // An absence is of the whole run, and only the sentinel shows
+              // that a run was seen to its end.
+              if (!asked.forbidden.empty() && !seen.checks_passed) {
+                return Unresolved{std::format(
+                    "every required report was found, but the run ended at "
+                    "one without printing '{}', so nothing shows that no "
+                    "report the standard forbids would have followed",
+                    kAllChecksPassed)};
+              }
               if (!seen.unplaced.empty()) {
-                return unplaced("every required report was found");
+                return unplaced(
+                    asked.required.empty()
+                        ? "no report the standard forbids was found"
+                        : "every required report was found");
               }
               return Conforms{};
             }
             const ReportPattern& first = *answered.missing.front();
-            const auto times = std::ranges::count(asked.reports, first);
+            const auto times = std::ranges::count(asked.required, first);
             const auto read = std::ranges::count_if(
                 answered.answered,
                 [&](const ReportPattern* p) { return *p == first; });
@@ -303,46 +387,16 @@ auto JudgeRun(const Claim& claim, const Ran& ran, const Observation& seen)
             // A report missing something the claim names -- a line, a time, a
             // scope, a message the reader could not cut out -- may be the one
             // asked for, and cannot be told from it.
-            const auto unread = std::ranges::find_if(
-                answered.left, [&](const ObservedReport* r) {
-                  return std::ranges::any_of(
-                      answered.missing,
-                      [&](const ReportPattern* p) { return MayMatch(*p, *r); });
-                });
-            if (unread != answered.left.end()) {
+            if (MayAnswerEach(asked.required, seen.reports)) {
               return Unresolved{std::format(
-                  "{}. The run issued a report without enough detail to tell "
-                  "whether it is the missing one: {}",
-                  missing, (*unread)->written)};
+                  "{}. The run issued enough reports that it may have, but one "
+                  "of them lacks the detail to tell",
+                  missing)};
             }
             if (!seen.unplaced.empty()) {
               return unplaced(missing);
             }
             return DoesNotConform{missing};
-          },
-          [&](const IssuesNoReportOf& forbidden) -> Verdict {
-            if (!seen.checks_passed) {
-              return unchecked;
-            }
-            const auto issued = std::ranges::find_if(
-                seen.reports, [&](const ObservedReport& r) {
-                  return std::ranges::any_of(
-                      forbidden.kinds,
-                      [&](ReportKind kind) { return Forbids(kind, r.kind); });
-                });
-            if (issued != seen.reports.end()) {
-              return DoesNotConform{std::format(
-                  "the standard allows no {} report, and the run issued one: "
-                  "{}",
-                  SpellingOf(issued->kind), issued->written)};
-            }
-            if (ran.exit_code != 0) {
-              return ExitedNonZero(ran.exit_code);
-            }
-            if (!seen.unplaced.empty()) {
-              return unplaced("no report the standard forbids was found");
-            }
-            return Conforms{};
           }},
       claim);
 }

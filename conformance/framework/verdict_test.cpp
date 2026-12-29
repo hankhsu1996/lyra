@@ -110,7 +110,7 @@ TEST(VerdictTest, AReportClaimIsMetByItsKindAndWhatTheCaseNames) {
   asked.time = 37;
   asked.scope = "Top.probe";
   asked.message = "a probe report";
-  const IssuesReports claim{.reports = {asked}};
+  const HeldToItsReports claim{.required = {asked}};
 
   Observation reported = RanToItsSentinel();
   reported.reports.push_back(
@@ -159,8 +159,8 @@ TEST(VerdictTest, AReportClaimIsMetByItsKindAndWhatTheCaseNames) {
 }
 
 TEST(VerdictTest, EachReportAskedForIsAnsweredByOneOfItsOwn) {
-  const IssuesReports two{
-      .reports = {
+  const HeldToItsReports two{
+      .required = {
           Asking(ReportKind::kViolation), Asking(ReportKind::kViolation)}};
   Observation once = RanPastItsReports();
   once.reports.push_back(Report(ReportKind::kViolation));
@@ -179,7 +179,7 @@ TEST(VerdictTest, EachReportAskedForIsAnsweredByOneOfItsOwn) {
   Observation ended_at_first = once;
   ended_at_first.checks_passed = false;
   EXPECT_TRUE(Is<Unresolved>(Judge(two, ended_at_first)));
-  const IssuesReports one{.reports = {Asking(ReportKind::kViolation)}};
+  const HeldToItsReports one{.required = {Asking(ReportKind::kViolation)}};
   EXPECT_TRUE(Is<Conforms>(Judge(one, ended_at_first)));
   Observation early_at_first = ended_at_first;
   early_at_first.ready_for_the_report = false;
@@ -191,8 +191,8 @@ TEST(VerdictTest, EachReportAskedForIsAnsweredByOneOfItsOwn) {
 
   // A claim names a severity and is answered by it alone: a case's own
   // failing check is a $fatal, and it never stands in for the error asked.
-  const IssuesReports error{.reports = {Asking(ReportKind::kError)}};
-  const IssuesReports fatal{.reports = {Asking(ReportKind::kFatal)}};
+  const HeldToItsReports error{.required = {Asking(ReportKind::kError)}};
+  const HeldToItsReports fatal{.required = {Asking(ReportKind::kFatal)}};
   Observation checked = RanReadyForTheReport(1);
   checked.reports.push_back(Report(ReportKind::kFatal));
   EXPECT_TRUE(Is<DoesNotConform>(Judge(error, checked)));
@@ -203,8 +203,8 @@ TEST(VerdictTest, EachReportAskedForIsAnsweredByOneOfItsOwn) {
 }
 
 TEST(VerdictTest, AReportTiedToItsStatementIsCountedExactly) {
-  const IssuesReports two{
-      .reports = {
+  const HeldToItsReports two{
+      .required = {
           Asking(ReportKind::kError, 20), Asking(ReportKind::kError, 20)}};
   Observation went_on = RanPastItsReports();
   went_on.reports.push_back(Report(ReportKind::kError, 20));
@@ -223,7 +223,7 @@ TEST(VerdictTest, AReportTiedToItsStatementIsCountedExactly) {
   Observation unread = went_on;
   unread.unplaced.emplace_back("%Error: something unread");
   EXPECT_TRUE(Is<Unresolved>(Judge(two, unread)));
-  const IssuesReports kind_alone{.reports = {Asking(ReportKind::kError)}};
+  const HeldToItsReports kind_alone{.required = {Asking(ReportKind::kError)}};
   Observation once_unread = RanPastItsReports();
   once_unread.reports.push_back(Report(ReportKind::kError));
   EXPECT_TRUE(Is<Conforms>(Judge(kind_alone, once_unread)));
@@ -261,7 +261,7 @@ TEST(VerdictTest, TheLineTiesAReportToItsStatementAndNothingElse) {
   // that statement reporting once more than asked.
   ReportPattern saw_two = Asking(ReportKind::kError, 13);
   saw_two.message = "final saw 2";
-  const IssuesReports once{.reports = {saw_two}};
+  const HeldToItsReports once{.required = {saw_two}};
   Observation twice = RanPastItsReports();
   twice.reports.push_back(Report(ReportKind::kError, 13));
   twice.reports.back().message = "final saw 2";
@@ -272,8 +272,8 @@ TEST(VerdictTest, TheLineTiesAReportToItsStatementAndNothingElse) {
 
   // A surplus from one line is a failure even while another line's report is
   // missing and might be among what was not read.
-  const IssuesReports two_lines{
-      .reports = {
+  const HeldToItsReports two_lines{
+      .required = {
           Asking(ReportKind::kError, 20), Asking(ReportKind::kError, 30)}};
   Observation over_and_unread = RanPastItsReports();
   over_and_unread.reports.push_back(Report(ReportKind::kError, 20));
@@ -284,8 +284,8 @@ TEST(VerdictTest, TheLineTiesAReportToItsStatementAndNothingElse) {
   // A claim of the kind alone may be answered by a report from any line, so a
   // second report from line 20 may be its answer rather than line 20's
   // surplus.
-  const IssuesReports line_and_kind{
-      .reports = {Asking(ReportKind::kError), Asking(ReportKind::kError, 20)}};
+  const HeldToItsReports line_and_kind{
+      .required = {Asking(ReportKind::kError), Asking(ReportKind::kError, 20)}};
   Observation from_one_line = RanPastItsReports();
   from_one_line.reports.push_back(Report(ReportKind::kError, 20));
   from_one_line.reports.push_back(Report(ReportKind::kError, 20));
@@ -298,8 +298,8 @@ TEST(VerdictTest, TheLineTiesAReportToItsStatementAndNothingElse) {
   // written first.
   ReportPattern carrying = Asking(ReportKind::kError, 20);
   carrying.message = "x";
-  const IssuesReports either{
-      .reports = {Asking(ReportKind::kError, 20), carrying}};
+  const HeldToItsReports either{
+      .required = {Asking(ReportKind::kError, 20), carrying}};
   Observation both = RanPastItsReports();
   both.reports.push_back(Report(ReportKind::kError, 20));
   both.reports.back().message = "x";
@@ -311,8 +311,8 @@ TEST(VerdictTest, TheLineTiesAReportToItsStatementAndNothingElse) {
 TEST(VerdictTest, ARunEndsAtAReportOnlyWhereOneMayEndIt) {
   // A warning does not end the run, so a run that stopped after one, short of
   // the error asked for, issued no error.
-  const IssuesReports warning_then_error{
-      .reports = {
+  const HeldToItsReports warning_then_error{
+      .required = {
           Asking(ReportKind::kWarning, 10), Asking(ReportKind::kError, 20)}};
   Observation stopped = RanReadyForTheReport();
   stopped.reports.push_back(Report(ReportKind::kWarning, 10));
@@ -320,20 +320,20 @@ TEST(VerdictTest, ARunEndsAtAReportOnlyWhereOneMayEndIt) {
 }
 
 TEST(VerdictTest, AStatusThatFailsIsNotHiddenByAnUnreadLine) {
-  const IssuesReports warning{.reports = {Asking(ReportKind::kWarning, 5)}};
+  const HeldToItsReports warning{.required = {Asking(ReportKind::kWarning, 5)}};
   Observation failed = RanToItsSentinel(1);
   failed.reports.push_back(Report(ReportKind::kWarning, 5));
   failed.unplaced.emplace_back("%Error: something unread");
   EXPECT_TRUE(Is<DoesNotConform>(Judge(warning, failed)));
 
-  const IssuesNoReportOf none{.kinds = {ReportKind::kError}};
+  const HeldToItsReports none{.forbidden = {ReportKind::kError}};
   Observation silent_failed = RanToItsSentinel(1);
   silent_failed.unplaced.emplace_back("%Error: something unread");
   EXPECT_TRUE(Is<DoesNotConform>(Judge(none, silent_failed)));
 }
 
 TEST(VerdictTest, AReportTheRunGoesOnPastIsHeldToItsStatus) {
-  const IssuesReports warning{.reports = {Asking(ReportKind::kWarning)}};
+  const HeldToItsReports warning{.required = {Asking(ReportKind::kWarning)}};
   Observation clean = RanToItsSentinel();
   clean.reports.push_back(Report(ReportKind::kWarning));
   EXPECT_TRUE(Is<Conforms>(Judge(warning, clean)));
@@ -343,7 +343,8 @@ TEST(VerdictTest, AReportTheRunGoesOnPastIsHeldToItsStatus) {
 }
 
 TEST(VerdictTest, AReportTheRunMayEndAtIsPrecededByReadiness) {
-  const IssuesReports violation{.reports = {Asking(ReportKind::kViolation)}};
+  const HeldToItsReports violation{
+      .required = {Asking(ReportKind::kViolation)}};
 
   // Ready for the report is the marker such a case prints; the one a case
   // prints once every check has passed is not it.
@@ -368,8 +369,8 @@ TEST(VerdictTest, AReportTheRunMayEndAtIsPrecededByReadiness) {
 }
 
 TEST(VerdictTest, AnAbsenceIsOfOneKindOfReportOnly) {
-  const IssuesNoReportOf claim{
-      .kinds = {ReportKind::kViolation, ReportKind::kError}};
+  const HeldToItsReports claim{
+      .forbidden = {ReportKind::kViolation, ReportKind::kError}};
 
   Observation chatty = RanToItsSentinel();
   chatty.reports.push_back(Report(ReportKind::kInfo));
@@ -387,6 +388,96 @@ TEST(VerdictTest, AnAbsenceIsOfOneKindOfReportOnly) {
   Observation unread = RanToItsSentinel();
   unread.unplaced.emplace_back("%Error: something unread");
   EXPECT_TRUE(Is<Unresolved>(Judge(claim, unread)));
+}
+
+TEST(VerdictTest, AReportRequiredIsNotAmongThoseForbidden) {
+  // Forbidding an error forbids a fatal one too, save the one required.
+  const HeldToItsReports fatal_alone{
+      .required = {Asking(ReportKind::kFatal, 20)},
+      .forbidden = {ReportKind::kError}};
+  Observation ended = RanReadyForTheReport(1);
+  ended.checks_passed = true;
+  ended.reports.push_back(Report(ReportKind::kFatal, 20));
+  EXPECT_TRUE(Is<Conforms>(Judge(fatal_alone, ended)));
+  // The final procedures run after a fatal error, so a run that never reached
+  // the end of them has not been seen whole.
+  Observation cut_short = ended;
+  cut_short.checks_passed = false;
+  EXPECT_TRUE(Is<Unresolved>(Judge(fatal_alone, cut_short)));
+
+  Observation erred = ended;
+  erred.reports.push_back(Report(ReportKind::kError, 30));
+  const Verdict other = Judge(fatal_alone, erred);
+  ASSERT_TRUE(Is<DoesNotConform>(other));
+  EXPECT_NE(
+      std::get<DoesNotConform>(other).why.find("allows no other error"),
+      std::string::npos);
+  Observation warned = ended;
+  warned.reports.push_back(Report(ReportKind::kWarning, 30));
+  EXPECT_TRUE(Is<Conforms>(Judge(fatal_alone, warned)));
+  EXPECT_TRUE(Is<DoesNotConform>(Judge(fatal_alone, RanReadyForTheReport(1))));
+
+  // One read without its line may be the one required.
+  Observation unplaceable = RanReadyForTheReport(1);
+  unplaceable.reports.push_back(Report(ReportKind::kFatal));
+  EXPECT_TRUE(Is<Unresolved>(Judge(fatal_alone, unplaceable)));
+
+  // A second report of the kind required is one of those forbidden, though the
+  // claim names no line to tell them apart by.
+  const HeldToItsReports one_error{
+      .required = {Asking(ReportKind::kError)},
+      .forbidden = {ReportKind::kError}};
+  Observation once = RanPastItsReports();
+  once.reports.push_back(Report(ReportKind::kError));
+  EXPECT_TRUE(Is<Conforms>(Judge(one_error, once)));
+  Observation twice = once;
+  twice.reports.push_back(Report(ReportKind::kError));
+  EXPECT_TRUE(Is<DoesNotConform>(Judge(one_error, twice)));
+
+  // A tool may end the run at an error, and what the program would have
+  // reported after it is then not shown.
+  Observation ended_early = once;
+  ended_early.checks_passed = false;
+  EXPECT_TRUE(Is<Unresolved>(Judge(one_error, ended_early)));
+
+  // Of two fatal errors read without their lines, one at most is the one
+  // required.
+  unplaceable.reports.push_back(Report(ReportKind::kFatal));
+  EXPECT_TRUE(Is<DoesNotConform>(Judge(fatal_alone, unplaceable)));
+}
+
+TEST(VerdictTest, AFatalErrorNoClaimAsksForIsAFailedCheck) {
+  const HeldToItsReports fatal{.required = {Asking(ReportKind::kFatal, 20)}};
+  Observation seen = RanReadyForTheReport(1);
+  seen.reports.push_back(Report(ReportKind::kFatal, 20));
+  EXPECT_TRUE(Is<Conforms>(Judge(fatal, seen)));
+  seen.reports.push_back(Report(ReportKind::kFatal, 40));
+  const Verdict failed = Judge(fatal, seen);
+  ASSERT_TRUE(Is<DoesNotConform>(failed));
+  EXPECT_NE(
+      std::get<DoesNotConform>(failed).why.find("a check of the case failed"),
+      std::string::npos);
+}
+
+TEST(VerdictTest, TheOrderReportsCameInDecidesNothing) {
+  // The report from line 30 answers the claim of the kind alone, and the one
+  // read without its line may then be line 20's.
+  const std::array<ObservedReport, 2> reports{
+      Report(ReportKind::kError), Report(ReportKind::kError, 30)};
+  for (const bool forbids : {false, true}) {
+    HeldToItsReports claim{
+        .required = {
+            Asking(ReportKind::kError), Asking(ReportKind::kError, 20)}};
+    if (forbids) {
+      claim.forbidden.push_back(ReportKind::kError);
+    }
+    Observation in_order = RanPastItsReports();
+    in_order.reports.assign(reports.begin(), reports.end());
+    Observation reversed = RanPastItsReports();
+    reversed.reports.assign(reports.rbegin(), reports.rend());
+    EXPECT_TRUE(Is<Unresolved>(Judge(claim, in_order)));
+    EXPECT_TRUE(Is<Unresolved>(Judge(claim, reversed)));
+  }
 }
 
 TEST(VerdictTest, AUseModelIsAskedForAndNeverAssumed) {

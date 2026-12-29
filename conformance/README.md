@@ -207,8 +207,9 @@ cases are.
 
 ### What the run is held to
 
-A case states at most one of these. One that states none claims that it runs: it reaches its
-sentinel, having passed every check, and ends with a status of success.
+A case is refused before it runs (`@rejected:`), or it runs and is held to the reports it issues
+(`@reports:` and `@reports-none:`, alone or together). One that states neither claims that it runs:
+it reaches its sentinel, having passed every check, and ends with a status of success.
 
 `@rejected:` takes no value and is a program the standard requires a tool to refuse before it runs.
 Such a case makes no checks and prints no sentinel. Refusing it is the whole of what it is held to,
@@ -257,9 +258,12 @@ instead of printing its sentinel there.** That is a fatal error, a violation rep
 tool's own mechanism, `$stop`, and an error, after which nothing promises the run goes on. The case
 makes its checks, prints `Ready for the report` before the statement that issues it, and prints
 `All checks passed` in the same procedure after the last report, where only a run that went on past
-them reaches it -- never in a final procedure, which a tool ending the run at the report runs too.
-Whether readiness comes before the report shows only in a run that ends there; a run that goes on
-past the report says nothing about it, which is one thing a second tool's run of the corpus is for:
+them reaches it -- never in a final procedure, which a tool ending the run at the report runs too. A
+`fatal` is the exception, since it ends the run on every tool and the final procedures run after it
+(LRM 20.10, 9.2.3): what a case checks after one, it checks in a final procedure that prints the
+sentinel at its end. Whether readiness comes before the report shows only in a run that ends there;
+a run that goes on past the report says nothing about it, which is one thing a second tool's run of
+the corpus is for:
 
 ```systemverilog
 // @reports: error
@@ -274,9 +278,10 @@ The run is held to being ready and to the report. A check after the report holds
 reaches it -- a `$fatal` there fails the case -- and a run that went on past every report is held to
 every report the case asks for. Where a tool ended it at a report before the rest, that fails
 nothing, but the rest were never observed, so the verdict is unresolved; a case is therefore decided
-on every tool only where it asks for one such report. `info` and `warning` leave the run going, and
-`$finish` runs the final procedures (LRM 9.2.3), so a case claiming one of those prints its sentinel
-at its end as any case does.
+on every tool only where it asks for one such report, and forbids others beside it only where that
+report is a `fatal`. `info` and `warning` leave the run going, and `$finish` runs the final
+procedures (LRM 9.2.3), so a case claiming one of those prints its sentinel at its end as any case
+does.
 
 `@reports-none:` names the kinds of report the standard forbids where the case puts them, and the
 run is held to issuing none of them; `error` forbids `fatal` too. A tool may write anything else --
@@ -287,6 +292,17 @@ a banner, a summary, a remark of its own -- so silence as a whole is never the c
 //
 // An explicit else covers every value no condition matched, so a priority-if
 // carrying one issues no violation report (LRM 12.4.2).
+```
+
+Beside `@reports:`, it forbids every report of its kinds but the ones the case requires. A required
+report is never one of those forbidden, even a `fatal` beside `@reports-none: error`, and any other
+is a failure, whether or not the claim names a line. The absence is of the whole run, so it is met
+only where the run printed its sentinel, and a run the tool ended at a required report leaves it
+unresolved.
+
+```systemverilog
+// @reports: fatal line=25 message="the export gives up"
+// @reports-none: error
 ```
 
 **A requirement of this kind is only covered when both directions are written**, as two cases. An
@@ -326,7 +342,8 @@ and that reading into a verdict, the same for every tool:
   time it was given, the memory it was given, or a kill whose cause is not known; the report the
   claim asks about could be among the lines the reader could not place, or is one that lacks
   something the claim names; more reports of a kind asked for by kind alone were issued than asked;
-  or the run ended at a report before the rest the case asks for were observed;
+  or the run ended at a report before the rest the case asks for, or the absence it claims, could be
+  observed;
 - **not run** -- the case never reached the tool: the harness could not hand it the files, or had no
   directory to run it in. It says nothing of the tool.
 
