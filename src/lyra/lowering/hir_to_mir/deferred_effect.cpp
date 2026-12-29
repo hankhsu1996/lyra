@@ -75,34 +75,31 @@ auto BuildNbaEffectsAfterCall(
 auto BuildLandingCallee(
     ProcessLowerer& process, const WalkFrame& outer_frame,
     ClosureBuilder& carrier, const hir::ClockingLanding& landing)
-    -> mir::Callee {
+    -> diag::Result<mir::Callee> {
   UnitLowerer& unit_lowerer = process.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder body = carrier.Body();
   const auto object_of = [&](const hir::LandingReceiver& receiver) {
     return std::visit(
         Overloaded{
-            [&](const hir::RoutedObjectRef& routed) -> mir::ExprId {
+            [&](const hir::RoutedObjectRef& routed)
+                -> diag::Result<mir::ExprId> {
               return outer_frame.Builder().AsValue(
                   unit.types, process.EnclosingScopeLowerer().RouteEnd(
                                   outer_frame, routed.id));
             },
-            [&](const hir::InstanceOfTarget& target) -> mir::ExprId {
-              const auto bound = process.HeldInterfaceBoundTo(
-                  TargetAccessOf(process, target).instance.handle);
-              if (!bound.has_value()) {
-                throw InternalError(
-                    "BuildLandingCallee: a drive through a virtual interface "
-                    "binds the instance it reaches before its target is "
-                    "lowered");
-              }
-              return *bound;
+            [&](const hir::InstanceOfTarget& target)
+                -> diag::Result<mir::ExprId> {
+              return HeldInterfaceObject(
+                  process, outer_frame,
+                  TargetAccessOf(process, target).instance);
             }},
         receiver);
   };
   return std::visit(
       Overloaded{
-          [&](const hir::ClockingOutputLanding& own) -> mir::Callee {
+          [&](const hir::ClockingOutputLanding& own)
+              -> diag::Result<mir::Callee> {
             mir::Direct direct =
                 process.EnclosingScopeLowerer().TranslateClockingLanding(own);
             direct.receiver = BuildObjectDeref(
@@ -111,10 +108,12 @@ auto BuildLandingCallee(
                     carrier.Frame(), unit, mir::EnclosingHops{.value = 0}));
             return direct;
           },
-          [&](const hir::PublishedLanding& published) -> mir::Callee {
+          [&](const hir::PublishedLanding& published)
+              -> diag::Result<mir::Callee> {
+            auto object = object_of(published.receiver);
+            if (!object) return std::unexpected(std::move(object.error()));
             const mir::ExprId held = SnapshotValueIntoClosure(
-                unit_lowerer, outer_frame, carrier,
-                object_of(published.receiver));
+                unit_lowerer, outer_frame, carrier, *object);
             const mir::VirtualSlot slot = unit_lowerer.PublishedSubroutineSlot(
                 published.scope_class, published.callable);
             return mir::Virtual{
@@ -209,20 +208,20 @@ auto BuildDriveLandingStmt(
   }
   const mir::ExprId cycles =
       SnapshotValueIntoClosure(unit_lowerer, outer_frame, carrier, count);
+  auto landing =
+      BuildLandingCallee(process, outer_frame, carrier, drive.landing);
+  if (!landing) return std::unexpected(std::move(landing.error()));
   const mir::ExprId landed = body.Add(
       mir::MakeCallExpr(
-          BuildLandingCallee(process, outer_frame, carrier, drive.landing),
-          {cycles},
+          *std::move(landing), {cycles},
           SubroutineCallType(
               unit, hir::SubroutineKind::kTask,
               CompletionPayloadType(unit, {}))));
   return BuildAwaitStmt(unit_lowerer, body, landed);
 }
 
-auto DriveInstanceOf(
-    ProcessLowerer& process, const WalkFrame& frame,
-    const hir::AssignExpr& assign)
-    -> diag::Result<std::optional<DriveInstance>> {
+auto DriveHandleOf(const ProcessLowerer& process, const hir::AssignExpr& assign)
+    -> std::optional<hir::ExprId> {
   const auto* deferred = std::get_if<hir::NonBlockingEffect>(&assign.timing);
   if (deferred == nullptr || !deferred->control.has_value()) {
     return std::nullopt;
@@ -234,13 +233,7 @@ auto DriveInstanceOf(
   if (published == nullptr) return std::nullopt;
   const auto* target = std::get_if<hir::InstanceOfTarget>(&published->receiver);
   if (target == nullptr) return std::nullopt;
-  const hir::InterfaceMemberAccessExpr& access =
-      TargetAccessOf(process, *target);
-  auto object = HeldInterfaceObject(process, frame, access.instance);
-  if (!object) return std::unexpected(std::move(object.error()));
-  return DriveInstance{
-      .handle = access.instance.handle,
-      .object = EvaluatedOnce(frame, *object)};
+  return TargetAccessOf(process, *target).instance.handle;
 }
 
 auto RunWithoutLineage(

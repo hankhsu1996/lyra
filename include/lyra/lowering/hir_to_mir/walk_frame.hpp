@@ -574,6 +574,16 @@ struct WalkFrame {
     return next;
   }
 
+  // This frame where the walk goes on to an expression another body holds, as a
+  // procedure's reaches one of the scope it stands in. What is bound, evaluated
+  // earlier or read as of an earlier tick is named by the ids of the body the
+  // walk leaves, which name other expressions in the one it enters.
+  [[nodiscard]] auto EnteringAnotherBody() const -> WalkFrame {
+    return WithArgumentsEvaluatedEarlier(nullptr)
+        .WithBoundExprs({})
+        .WithPriorTicks({});
+  }
+
   [[nodiscard]] auto WithReadsAsOf(ReadsAsOf when) const -> WalkFrame {
     WalkFrame next = *this;
     next.reads_as_of = when;

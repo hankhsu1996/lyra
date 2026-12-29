@@ -1630,13 +1630,32 @@ int matched = $sscanf("42", "%d", value);
 expression, in an expression within a procedural continuous assignment, or in an expression that is
 not within a procedural statement." 10.5 calls the initializer of a variable "a special case of
 procedural assignment", and says it is "not a continuous assignment". An initializer outside a
-procedure is written in no statement, and no clause says whether 13.4 reaches it.
+procedure is written in no procedural statement, and no clause says whether 13.4 reaches it.
 
 The front end accepts the call in an initializer and refuses it in a continuous assignment. Lyra
 evaluates it as it evaluates any initializer, once and before any procedure starts, and what the
 function writes is written then. No clause orders two initializers, so a variable the call writes
 should have no initializer of its own. Write the call in an `initial` procedure, which every reading
 allows.
+
+#### An initializer using a component through a virtual interface
+
+```systemverilog
+virtual bus_if v = bus;
+int width = v.data_width();
+```
+
+25.9 says the components of a virtual interface "can only be used in procedural statements; they
+cannot be used in continuous assignments or sensitivity lists". 10.5 calls the initializer "a
+special case of procedural assignment", and says it is "not a continuous assignment". An initializer
+outside a procedure is written in no procedural statement, so the first half of the sentence leaves
+it out while neither place the second half names is one.
+
+The front end accepts the component in an initializer and refuses it in a continuous assignment and
+in a port connection. Lyra evaluates it as it evaluates any initializer, whichever component it is,
+a subroutine the interface imports included. No clause orders two initializers, and one that runs
+while `v` still holds null fails (25.9). Write the use in an `initial` procedure, which every
+reading allows.
 
 #### A part of an integral random variable named by an ordering or a disable
 

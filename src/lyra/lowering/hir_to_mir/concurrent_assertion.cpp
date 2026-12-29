@@ -29,6 +29,7 @@
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
+#include "lyra/lowering/hir_to_mir/expression/saved_values.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
@@ -1732,7 +1733,7 @@ auto LowerProceduralConcurrentAssertionStmt(
   mir::Block scope;
   const WalkFrame scope_frame = frame.WithBlock(&scope);
   mir::Builder scope_builder = scope_frame.Builder();
-  auto saved = process.SaveValues(operands, scope_frame);
+  auto saved = SaveValues(process, operands, scope_frame);
   if (!saved) return std::unexpected(std::move(saved.error()));
   ClosureBuilder instance(unit, scope_frame, support::ClosureKind::kFn);
   // It matures in the Observed region, where no process runs it.
