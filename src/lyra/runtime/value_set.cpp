@@ -1,6 +1,7 @@
 #include "lyra/runtime/value_set.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +12,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/natural.hpp"
+#include "lyra/runtime/rng.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::runtime {
@@ -60,11 +62,16 @@ auto ValueSet::Contains(std::uint64_t value) const -> bool {
 }
 
 auto ValueSet::Count() const -> Natural {
-  Natural count;
+  // Only every number of a whole word is more than a word counts.
+  unsigned __int128 count = 0;
   for (const ValueRange& range : ranges_) {
-    count = count + Natural{range.high - range.low} + Natural{1};
+    count += range.high - range.low;
+    ++count;
   }
-  return count;
+  const std::array words{
+      static_cast<std::uint64_t>(count),
+      static_cast<std::uint64_t>(count >> 64U)};
+  return Natural::FromWords(words);
 }
 
 auto ValueSet::CountUpTo(std::uint64_t most) const -> std::uint64_t {
@@ -95,6 +102,11 @@ auto ValueSet::At(std::uint64_t place) const -> std::uint64_t {
   }
   throw InternalError(
       "ValueSet: a place past the last value -- please report this as a bug");
+}
+
+auto ValueSet::Draw(DrawRng& rng) const -> std::uint64_t {
+  const Natural place = Natural::DrawBelow(rng, Count());
+  return At(place.IsZero() ? 0 : place.Words().front());
 }
 
 auto ValueSet::PlaceOf(std::uint64_t value) const -> std::uint64_t {

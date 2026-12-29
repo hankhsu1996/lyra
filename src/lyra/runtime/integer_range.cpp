@@ -1,0 +1,43 @@
+#include "lyra/runtime/integer_range.hpp"
+
+#include <algorithm>
+#include <vector>
+
+namespace lyra::runtime {
+
+auto MergedRanges(std::vector<IntegerRange> ranges)
+    -> std::vector<IntegerRange> {
+  std::ranges::sort(ranges, {}, &IntegerRange::low);
+  std::vector<IntegerRange> out;
+  for (const IntegerRange& range : ranges) {
+    if (!out.empty() && range.low <= out.back().high + 1) {
+      out.back().high = std::max(out.back().high, range.high);
+    } else {
+      out.push_back(range);
+    }
+  }
+  return out;
+}
+
+auto Intersection(
+    const std::vector<IntegerRange>& a, const std::vector<IntegerRange>& b)
+    -> std::vector<IntegerRange> {
+  std::vector<IntegerRange> out;
+  auto of_a = a.begin();
+  auto of_b = b.begin();
+  while (of_a != a.end() && of_b != b.end()) {
+    const Integer low = std::max(of_a->low, of_b->low);
+    const Integer high = std::min(of_a->high, of_b->high);
+    if (low <= high) {
+      out.push_back({.low = low, .high = high});
+    }
+    if (of_a->high < of_b->high) {
+      ++of_a;
+    } else {
+      ++of_b;
+    }
+  }
+  return out;
+}
+
+}  // namespace lyra::runtime

@@ -1270,6 +1270,47 @@ auto FormsOfSeveralRelations() -> std::vector<RandomForm> {
                return value;
              })};
            }},
+      {.name = "ordered_multiples",
+       .variables = {x},
+       .constraints = "foreach (x[i]) if (i > 0) x[i] > x[i-1];\n"
+                      "foreach (x[i]) x[i] % 4 == 0;\n"
+                      "x[0] >= s;",
+       .legal =
+           [](const FormValues& v, const FormSize& at) {
+             return Increasing(v[0]) && v[0][0] >= at.state &&
+                    AllPlaces(at.elements, [&](std::size_t i) {
+                      return v[0][i] % 4 == 0;
+                    });
+           },
+       .draw =
+           [](NumberSource& from, const FormSize& at) {
+             const std::uint64_t first = (at.state + 3) / 4;
+             const std::uint64_t end = (LargestOf(at.width) / 4) + 1;
+             Values out = Subset(from, end - first, at.elements);
+             for (std::uint64_t& value : out) {
+               value = 4 * (value + first);
+             }
+             return FormValues{std::move(out)};
+           }},
+      // The first and the last are tied by the others and by themselves.
+      {.name = "cycle_closed",
+       .variables = {x},
+       .constraints = "foreach (x[i]) if (i > 0) x[i] > x[i-1];\n"
+                      "x[N-1] - x[0] >= 2 * N + s;",
+       .legal =
+           [](const FormValues& v, const FormSize& at) {
+             return Increasing(v[0]) &&
+                    v[0].back() - v[0].front() >= (2 * at.elements) + at.state;
+           },
+       .draw =
+           [](NumberSource& from, const FormSize& at) {
+             while (true) {
+               Values out = Subset(from, LargestOf(at.width) + 1, at.elements);
+               if (out.back() - out.front() >= (2 * at.elements) + at.state) {
+                 return FormValues{std::move(out)};
+               }
+             }
+           }},
       {.name = "differ_and_total",
        .variables = {x},
        .constraints = "unique {x};\n"
@@ -1377,6 +1418,25 @@ auto FormsOfSeveralRelations() -> std::vector<RandomForm> {
                  return FormValues{out};
                }
              }
+           }},
+      // Each total leaves out most of what the other lets through.
+      {.name = "two_budgets",
+       .variables = {x},
+       .constraints = "foreach (x[i]) x[i] inside {[1:200]};\n"
+                      "x.sum() with ((W + 16)'(item)) <= 50 * N + s;\n"
+                      "x.sum() with ((W + 16)'(item) * (item.index + 1))\n"
+                      "  <= 18 * N * (N + 1);",
+       .legal =
+           [](const FormValues& v, const FormSize& at) {
+             WideNumber weighted = 0;
+             for (std::size_t i = 0; i < at.elements; ++i) {
+               weighted += Product(v[0][i], i + 1);
+             }
+             return AllPlaces(
+                        at.elements,
+                        [&](std::size_t i) { return IsIn(v[0][i], 1, 200); }) &&
+                    Sum(v[0]) <= (50 * at.elements) + at.state &&
+                    weighted <= Product(18 * at.elements, at.elements + 1);
            }},
       {.name = "weighed_ordered",
        .variables = {x},

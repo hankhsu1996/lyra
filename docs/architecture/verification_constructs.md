@@ -644,7 +644,8 @@ a library.
   is narrowed by what is asked of it alone and by the bounds of the sums it stands in; a value the
   others give is taken out (a definition; Lagniez, Lonca and Marquis, IJCAI 2016); and what no
   constraint ties together is counted apart and multiplied. What is left of a part is counted by the
-  method its form admits: one linear relation by its partial sums, a condition whose decision
+  method its form admits: linear relations that tie the values in a tree (a sum, an order, a chain
+  of either) by how many ways each number of a value can be completed, a condition whose decision
   diagram is small by the diagram, whether anything completes it by a search that ends at the first
   answer, and any other by fixing one value to each number it may be, which leaves a simpler part,
   and adding the counts up (search with component analysis and caching; Bayardo and Pehoushek, AAAI
@@ -656,10 +657,29 @@ a library.
   count that is given up is given up on every machine alike. The count is kept as it was found and a
   draw reads it down without working anything out (Sharma et al., LPAR-22, 2018), so neither what a
   draw costs nor whether it stops depends on what was asked before.
+- **What counting a tree of relations costs follows how the values are tied, not how many numbers
+  each may be.** Over a range of numbers the ways are a polynomial of the number, so a range is kept
+  as one, and a relation gives each number of the next value a sum over a range of the last (a
+  piecewise polynomial of one number, as counting the integer points of a polytope gives of any;
+  Verdoolaege et al., Algorithmica 48, 2007). A range of few numbers beside its polynomial's terms
+  is a list of counts instead, which is cheaper there to find and to read. Only the sums the values
+  drawn before can come to are counted, so numbers out of a long list cost what the list holds and
+  not how far it reaches. A value the others decide, as an address is by a row and a place in it, is
+  drawn after them, since it leaves each of their numbers as many ways. A relation may lead on to
+  others by one value only, since what is past it is then a function of one number.
+- **Relations that tie many values in more than a tree may stay out of reach.** An order with a
+  total over the same values, or two totals over them, would need the ways of several numbers at
+  once. Regions that lie apart in any order, and unlike values each from ranges of its own, tie each
+  value to every other, and counting the second is counting the matchings of a graph, which no
+  method is known to do cheaply (Valiant, Theoretical Computer Science 8, 1979). Numbers that lie in
+  very many ranges, as those with few bits set do, cost by the range, and a total of the bits set in
+  many wide values is over as many numbers as there are bits. Such a part is drawn evenly while a
+  diagram or checked draws reach it.
 - **A draw is also had without counting the whole, by checking.** The relations of a part that draws
   are found to break most are counted, the others left out, and a draw from that count is kept only
   where the whole part holds, which gives every solution an equal chance still, however seldom one
-  is kept.
+  is kept. Of two that every draw breaks, the one with fewer solutions is counted, since draws do
+  not tell them apart and its draws keep the other more often.
 - **Counting and checking take turns, each within little work and then within geometrically more.**
   Either may cost any number of times what the other does, and nothing short of trying tells which:
   a handful of tied values can take a count hundreds of times the work that a few checked draws do,

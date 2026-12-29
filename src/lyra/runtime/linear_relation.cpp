@@ -3,10 +3,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <map>
 #include <optional>
-#include <ranges>
 #include <span>
 #include <utility>
 #include <variant>
@@ -15,8 +13,8 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/constraint_component.hpp"
 #include "lyra/runtime/constraint_term.hpp"
-#include "lyra/runtime/natural.hpp"
-#include "lyra/runtime/rng.hpp"
+#include "lyra/runtime/integer_range.hpp"
+#include "lyra/runtime/term_facts.hpp"
 #include "lyra/runtime/value_set.hpp"
 #include "lyra/value/integral_words.hpp"
 
@@ -24,81 +22,128 @@ namespace lyra::runtime {
 
 namespace {
 
-// Wide enough that adding, or multiplying two numbers below `kFarthest`, never
-// passes it.
-using Wide = __int128;
-
-// How large a number of a relation may be: past it the relation is not taken as
-// linear, so that its sums and the steps between them fit a word.
-constexpr Wide kFarthest = Wide{1} << 60U;
-
 constexpr std::uint32_t kWordBits = 64;
+constexpr std::uint32_t kIntegerBits = 128;
 
-auto PowerOfTwo(std::uint32_t exponent) -> Wide {
-  return Wide{1} << exponent;
+// How large a number of a relation may be, as a power of two: past it the
+// relation is not taken as linear, so that adding a few never passes what an
+// integer holds.
+constexpr std::uint32_t kFarthestBits = 120;
+
+auto PowerOfTwo(std::uint32_t exponent) -> Integer {
+  return Integer{1} << exponent;
 }
 
-// The number `value` of `width` bits read as two's complement.
-auto SignedOf(std::uint64_t value, std::uint32_t width) -> Wide {
-  const Wide number = value;
-  return number < PowerOfTwo(width - 1) ? number : number - PowerOfTwo(width);
+auto Fits(Integer number) -> bool {
+  return number > -PowerOfTwo(kFarthestBits) &&
+         number < PowerOfTwo(kFarthestBits);
 }
 
-// The integers of `domain`, numbers of `width` bits, or none where some are too
-// large.
-auto IntegersOf(const ValueSet& domain, std::uint32_t width)
-    -> std::optional<std::vector<IntegerRange>> {
-  const std::uint64_t greatest_positive = value::LowBits(width - 1);
-  const ValueSet positive =
-      domain & ValueSet::Of({.low = 0, .high = greatest_positive});
-  const ValueSet negative = domain & ValueSet::Of(
-                                         {.low = greatest_positive + 1,
-                                          .high = value::LowBits(width)});
-  const bool read_signed =
-      !positive.Empty() && !negative.Empty() &&
-      Wide{positive.Greatest()} - SignedOf(negative.Least(), width) <
-          Wide{domain.Greatest()} - Wide{domain.Least()};
-  std::vector<IntegerRange> out;
-  bool fits = true;
-  const auto add = [&](const ValueSet& part, bool as_signed) {
-    for (const ValueRange& range : part.Ranges()) {
-      const Wide low = as_signed ? SignedOf(range.low, width) : Wide{range.low};
-      const Wide high =
-          as_signed ? SignedOf(range.high, width) : Wide{range.high};
-      fits = fits && low > -kFarthest && high < kFarthest;
-      if (fits) {
-        out.push_back(
-            {.low = static_cast<std::int64_t>(low),
-             .high = static_cast<std::int64_t>(high)});
-      }
-    }
-  };
-  if (read_signed) {
-    add(negative, true);
-    add(positive, true);
-  } else {
-    add(domain, false);
+// Adds `times` times `number` to `sum`, answering whether it fits.
+auto AddTimes(Integer& sum, Integer number, Integer times) -> bool {
+  Integer product = 0;
+  return !__builtin_mul_overflow(number, times, &product) && Fits(product) &&
+         Fits(sum += product);
+}
+
+// How far apart the sums are that a term of `width` bits is one number for. No
+// two sums that fit are as far apart as two numbers of more bits are, so those
+// are taken for fewer.
+auto ModulusOf(std::uint32_t width) -> Integer {
+  return PowerOfTwo(std::min(width, kFarthestBits + 2));
+}
+// The least number of `width` bits, read as two's complement or as unsigned.
+auto LeastOf(std::uint32_t width, bool is_signed) -> Integer {
+  return is_signed ? -(ModulusOf(width) / 2) : 0;
+}
+
+// The integer the constant `words` of `width` bits is, where it fits.
+auto IntegerOf(
+    std::span<const std::uint64_t> words, std::uint32_t width, bool is_signed)
+    -> std::optional<Integer> {
+  const bool negative = is_signed && value::BitAt(words, width - 1);
+  unsigned __int128 low = words[0];
+  if (words.size() > 1) {
+    low |= static_cast<unsigned __int128>(words[1]) << kWordBits;
   }
-  return fits ? std::optional(std::move(out)) : std::nullopt;
+  if (negative && width < kIntegerBits) {
+    low |= ~static_cast<unsigned __int128>(0) << width;
+  }
+  const auto number = static_cast<Integer>(low);
+  bool fits = Fits(number) && (number < 0) == negative;
+  for (std::size_t i = 2; i < words.size(); ++i) {
+    const std::uint64_t bits =
+        value::LowBits(std::min<std::uint64_t>(kWordBits, width - (i * 64)));
+    fits = fits && words[i] == (negative ? bits : 0);
+  }
+  return fits ? std::optional(number) : std::nullopt;
 }
 
-struct WideRange {
-  Wide low;
-  Wide high;
-};
+// The numbers of `domain`, each of `width` bits, as integers.
+auto IntegersOf(const ValueSet& domain, std::uint32_t width, bool is_signed)
+    -> AsInteger {
+  const Integer modulus = PowerOfTwo(width);
+  const Integer half = modulus / 2;
+  std::vector<IntegerRange> out;
+  for (const ValueRange& range : domain.Ranges()) {
+    const Integer low = range.low;
+    const Integer high = range.high;
+    if (!is_signed || high < half) {
+      out.push_back({.low = low, .high = high});
+      continue;
+    }
+    if (low < half) {
+      out.push_back({.low = low, .high = half - 1});
+    }
+    out.push_back(
+        {.low = std::max(low, half) - modulus, .high = high - modulus});
+  }
+  return {.integers = MergedRanges(std::move(out)), .is_signed = is_signed};
+}
 
-// A sum of the integers of some values that is the number a term gives but for
-// whole multiples of what the term's width holds.
+// The same, read whichever way they lie closer together.
+auto ClosestIntegersOf(const ValueSet& domain, std::uint32_t width)
+    -> AsInteger {
+  const auto spread = [](const AsInteger& read) {
+    return read.integers.back().high - read.integers.front().low;
+  };
+  AsInteger as_unsigned = IntegersOf(domain, width, false);
+  if (domain.Greatest() <= value::LowBits(width - 1)) {
+    return as_unsigned;
+  }
+  AsInteger as_signed = IntegersOf(domain, width, true);
+  return spread(as_signed) < spread(as_unsigned) ? as_signed : as_unsigned;
+}
+
+auto BoundsOfAdded(const std::variant<AsInteger, AsMembership>& adds)
+    -> IntegerRange {
+  return std::visit(
+      Overloaded{
+          [](const AsInteger& of) -> IntegerRange {
+            return {
+                .low = of.integers.front().low,
+                .high = of.integers.back().high};
+          },
+          [](const AsMembership&) -> IntegerRange {
+            return {.low = 0, .high = 1};
+          }},
+      adds);
+}
+
+// A sum of what some values add that is the number a term gives but for whole
+// multiples of what the term's width holds.
 struct Form {
-  std::map<LeafId, Wide> coefficients;
-  Wide constant = 0;
+  std::map<LeafId, Integer> coefficients;
+  Integer constant = 0;
 };
 
-// Reads terms of one component as forms.
+// Reads the terms of one relation as forms.
 class FormReader {
  public:
-  FormReader(const ConstraintTerms& terms, const Component& component)
-      : terms_(&terms), component_(&component) {
+  FormReader(
+      const ConstraintTerms& terms, TermFacts& facts,
+      const Component& component)
+      : terms_(&terms), facts_(&facts), component_(&component) {
   }
 
   // Whatever is added, negated or multiplied on the way down is one sum, read
@@ -110,56 +155,57 @@ class FormReader {
     while (!open.empty()) {
       const Counted next = open.back();
       open.pop_back();
-      if (!Fits(next.times) || terms_->WidthOf(next.term) > kWordBits ||
-          !AddTo(sum, next, open)) {
+      if (!Fits(next.times) || !AddTo(sum, next, open)) {
         return std::nullopt;
       }
     }
     return sum;
   }
 
-  // Adds `times` times `b` to `a`, answering whether no number grew too large.
-  static auto Add(Form& a, const Form& b, Wide times) -> bool {
-    a.constant += b.constant * times;
-    bool fits = Fits(a.constant);
+  // Adds `times` times `b` to `a`, answering whether every number fits.
+  static auto Add(Form& a, const Form& b, Integer times) -> bool {
+    bool fits = AddTimes(a.constant, b.constant, times);
     for (const auto& [leaf, coefficient] : b.coefficients) {
-      fits = AddLeaf(a, leaf, coefficient * times) && fits;
+      fits = fits && AddLeaf(a, leaf, coefficient, times);
     }
     return fits;
   }
 
   // The least and the greatest the sum `form` is can be.
   [[nodiscard]] auto RangeOf(const Form& form) const
-      -> std::optional<WideRange> {
-    WideRange out{.low = form.constant, .high = form.constant};
+      -> std::optional<IntegerRange> {
+    IntegerRange out{.low = form.constant, .high = form.constant};
     for (const auto& [leaf, coefficient] : form.coefficients) {
-      const std::vector<IntegerRange>& values = integers_.at(leaf);
-      const Wide at_low = coefficient * values.front().low;
-      const Wide at_high = coefficient * values.back().high;
-      out.low += std::min(at_low, at_high);
-      out.high += std::max(at_low, at_high);
-      if (!Fits(out.low) || !Fits(out.high)) {
+      const auto [low, high] = BoundsOfAdded(adds_.at(leaf));
+      const bool falls = coefficient < 0;
+      if (!AddTimes(out.low, falls ? high : low, coefficient) ||
+          !AddTimes(out.high, falls ? low : high, coefficient)) {
         return std::nullopt;
       }
     }
     return out;
   }
 
-  // `form`, a term's of `width` bits, as the very number the term gives, read
-  // so that the least is `least`; none where some of it would wrap and some
-  // not.
-  [[nodiscard]] auto Exactly(
-      std::optional<Form> form, std::uint32_t width, Wide least) const
-      -> std::optional<Form> {
-    if (!form.has_value()) {
-      return std::nullopt;
+  // The term `id` as the very number it gives, read as two's complement or as
+  // unsigned; none where some of its sum would wrap and some not.
+  auto Exactly(TermId id, bool is_signed) -> std::optional<Form> {
+    const std::uint32_t width = terms_->WidthOf(id);
+    if (const auto* leaf = std::get_if<LeafTerm>(&(*terms_)[id])) {
+      Form form{.coefficients = {{leaf->leaf, 1}}};
+      return Reads(
+                 leaf->leaf,
+                 IntegersOf(component_->DomainOf(leaf->leaf), width, is_signed))
+                 ? std::optional(std::move(form))
+                 : std::nullopt;
     }
-    const auto range = RangeOf(*form);
+    auto form = FormOf(id);
+    const auto range = form.has_value() ? RangeOf(*form) : std::nullopt;
     if (!range.has_value()) {
       return std::nullopt;
     }
-    const Wide modulus = PowerOfTwo(width);
-    const Wide moved = FirstMultipleFrom(least - range->low, modulus);
+    const Integer modulus = ModulusOf(width);
+    const Integer least = LeastOf(width, is_signed);
+    const Integer moved = CeilingOf(least - range->low, modulus) * modulus;
     if (range->high + moved >= least + modulus) {
       return std::nullopt;
     }
@@ -167,25 +213,16 @@ class FormReader {
     return Fits(form->constant) ? std::move(form) : std::nullopt;
   }
 
-  // The least multiple of `modulus` that is `from` or more.
-  static auto FirstMultipleFrom(Wide from, Wide modulus) -> Wide {
-    const Wide quotient = from / modulus;
-    return (quotient * modulus < from ? quotient + 1 : quotient) * modulus;
-  }
-
-  static auto Fits(Wide number) -> bool {
-    return number > -kFarthest && number < kFarthest;
-  }
-
-  [[nodiscard]] auto AddendsOf(const Form& form) const -> std::vector<Addend> {
+  // The addends of the one form left once everything is read.
+  auto AddendsOf(const Form& form) && -> std::vector<Addend> {
     std::vector<Addend> out;
     out.reserve(form.coefficients.size());
     for (const auto& [leaf, coefficient] : form.coefficients) {
       out.push_back(
           {.leaf = leaf,
            .width = terms_->WidthOf(terms_->TermOf(leaf)),
-           .coefficient = static_cast<std::int64_t>(coefficient),
-           .values = integers_.at(leaf)});
+           .coefficient = coefficient,
+           .adds = std::move(adds_.at(leaf))});
     }
     return out;
   }
@@ -194,17 +231,24 @@ class FormReader {
   // A term of a sum, and how many times it counts.
   struct Counted {
     TermId term;
-    Wide times;
+    Integer times;
   };
 
-  static auto AddLeaf(Form& sum, LeafId leaf, Wide times) -> bool {
+  static auto AddLeaf(
+      Form& sum, LeafId leaf, Integer coefficient, Integer times) -> bool {
     const auto at = sum.coefficients.try_emplace(leaf, 0).first;
-    at->second += times;
-    const bool fits = Fits(at->second);
+    const bool fits = AddTimes(at->second, coefficient, times);
     if (at->second == 0) {
       sum.coefficients.erase(at);
     }
     return fits;
+  }
+
+  // Takes `leaf` as adding `adds`, answering whether that is what it adds
+  // wherever the relation reads it.
+  auto Reads(LeafId leaf, std::variant<AsInteger, AsMembership> adds) -> bool {
+    const auto [at, is_new] = adds_.try_emplace(leaf, std::move(adds));
+    return is_new || at->second == adds;
   }
 
   // Adds `next` to `sum`, or to `open` the terms it is a sum of; answers
@@ -215,113 +259,133 @@ class FormReader {
     return std::visit(
         Overloaded{
             [&](const ConstantTerm&) {
-              sum.constant +=
-                  times * SignedOf(terms_->ConstantOf(id)->front(), width);
-              return Fits(sum.constant);
+              const auto number =
+                  IntegerOf(*terms_->ConstantOf(id), width, true);
+              return number.has_value() &&
+                     AddTimes(sum.constant, *number, times);
             },
             [&](const LeafTerm& of) {
-              return Read(of.leaf, width) && AddLeaf(sum, of.leaf, times);
+              if (!adds_.contains(of.leaf)) {
+                adds_.emplace(
+                    of.leaf,
+                    ClosestIntegersOf(component_->DomainOf(of.leaf), width));
+              }
+              return std::holds_alternative<AsInteger>(adds_.at(of.leaf)) &&
+                     AddLeaf(sum, of.leaf, 1, times);
             },
             [&](const UnaryTerm& of) {
-              return AddUnaryTo(sum, of, times, open);
+              return AddUnaryTo(sum, next, of, open);
             },
             [&](const BinaryTerm& of) {
-              return AddBinaryTo(sum, of, times, open);
+              return AddBinaryTo(sum, next, of, open);
             },
-            [](const SelectTerm&) { return false; },
+            [&](const SelectTerm&) { return AddConditionTo(sum, next); },
             [&](const SliceTerm& of) {
+              if (of.first != 0) {
+                return AddConditionTo(sum, next);
+              }
               // The low bits of a sum are the sum but for multiples of what
               // they hold.
               open.push_back({.term = of.of, .times = times});
-              return of.first == 0;
+              return true;
             },
-            [](const HoldsPositionTerm&) { return false; },
-            [](const AmongTerm&) { return false; }},
+            [&](const HoldsPositionTerm&) { return AddConditionTo(sum, next); },
+            [&](const AmongTerm&) { return AddConditionTo(sum, next); }},
         (*terms_)[id]);
   }
 
-  // Whether the integers `leaf` may be are known, having looked them up.
-  auto Read(LeafId leaf, std::uint32_t width) -> bool {
-    if (integers_.contains(leaf)) {
-      return true;
-    }
-    auto integers = IntegersOf(component_->DomainOf(leaf), width);
-    if (!integers.has_value()) {
+  // The same of a term that is no sum: it may be a condition on one value,
+  // which adds one where it holds.
+  auto AddConditionTo(Form& sum, Counted next) -> bool {
+    const auto [id, times] = next;
+    const auto leaf =
+        terms_->WidthOf(id) == 1 ? facts_->OnlyLeafOf(id) : std::nullopt;
+    if (!leaf.has_value()) {
       return false;
     }
-    integers_.emplace(leaf, *std::move(integers));
-    return true;
+    const auto& holding = facts_->NumbersWhere(id);
+    if (!holding.has_value()) {
+      return false;
+    }
+    const ValueSet& domain = component_->DomainOf(*leaf);
+    AsMembership adds{
+        .ones = domain & *holding,
+        .zeros = domain &
+                 holding->Complement(terms_->WidthOf(terms_->TermOf(*leaf)))};
+    if (adds.ones.Empty()) {
+      return true;
+    }
+    if (adds.zeros.Empty()) {
+      return AddTimes(sum.constant, 1, times);
+    }
+    return Reads(*leaf, std::move(adds)) && AddLeaf(sum, *leaf, 1, times);
   }
 
   auto AddUnaryTo(
-      Form& sum, const UnaryTerm& of, Wide times, std::vector<Counted>& open)
+      Form& sum, Counted next, const UnaryTerm& of, std::vector<Counted>& open)
       -> bool {
-    const std::uint32_t width = terms_->WidthOf(of.a);
     switch (of.op) {
       case UnaryOperator::kNegate:
-        open.push_back({.term = of.a, .times = -times});
+        open.push_back({.term = of.a, .times = -next.times});
         return true;
       case UnaryOperator::kNot:
         // The complement of a number is one less than its negation.
-        sum.constant -= times;
-        open.push_back({.term = of.a, .times = -times});
-        return Fits(sum.constant);
+        open.push_back({.term = of.a, .times = -next.times});
+        return AddTimes(sum.constant, -1, next.times);
       case UnaryOperator::kAnyBit:
-        return false;
+        return AddConditionTo(sum, next);
       case UnaryOperator::kSignExtend: {
-        const auto a = Exactly(FormOf(of.a), width, -PowerOfTwo(width - 1));
-        return a.has_value() && Add(sum, *a, times);
+        const auto a = Exactly(of.a, true);
+        return a.has_value() && Add(sum, *a, next.times);
       }
     }
     return false;
   }
 
   auto AddBinaryTo(
-      Form& sum, const BinaryTerm& of, Wide times, std::vector<Counted>& open)
+      Form& sum, Counted next, const BinaryTerm& of, std::vector<Counted>& open)
       -> bool {
+    const Integer times = next.times;
+    // Has `number` to add as many times as `next` and `factor` together say.
+    const auto open_times = [&](TermId number, Integer factor) {
+      Integer both = 0;
+      if (!AddTimes(both, times, factor)) {
+        return false;
+      }
+      open.push_back({.term = number, .times = both});
+      return true;
+    };
     switch (of.op) {
       case BinaryOperator::kAdd:
-        open.push_back({.term = of.a, .times = times});
-        open.push_back({.term = of.b, .times = times});
-        return true;
+        return open_times(of.a, 1) && open_times(of.b, 1);
       case BinaryOperator::kSubtract:
-        open.push_back({.term = of.a, .times = times});
-        open.push_back({.term = of.b, .times = -times});
-        return true;
+        return open_times(of.a, 1) && open_times(of.b, -1);
       case BinaryOperator::kMultiply: {
         for (const auto& [number, by] :
              {std::pair{of.a, of.b}, std::pair{of.b, of.a}}) {
           if (const auto words = terms_->ConstantOf(by)) {
-            const Wide factor = SignedOf(words->front(), terms_->WidthOf(by));
-            if (!Fits(factor)) {
-              return false;
-            }
-            open.push_back({.term = number, .times = times * factor});
-            return true;
+            const auto factor = IntegerOf(*words, terms_->WidthOf(by), true);
+            return factor.has_value() && open_times(number, *factor);
           }
         }
         return false;
       }
       case BinaryOperator::kShiftLeft: {
         const auto words = terms_->ConstantOf(of.b);
-        constexpr std::uint64_t kFarthestShift = 32;
-        if (!words.has_value() || words->size() != 1 ||
-            words->front() > kFarthestShift) {
-          return false;
-        }
-        const auto by = static_cast<std::uint32_t>(words->front());
-        open.push_back({.term = of.a, .times = times * PowerOfTwo(by)});
-        return true;
+        const auto by = words.has_value()
+                            ? IntegerOf(*words, terms_->WidthOf(of.b), false)
+                            : std::nullopt;
+        return by.has_value() && *by < Integer{kFarthestBits} &&
+               open_times(of.a, PowerOfTwo(static_cast<std::uint32_t>(*by)));
       }
       case BinaryOperator::kConcatenate: {
         const std::uint32_t below = terms_->WidthOf(of.b);
-        const auto low = Exactly(FormOf(of.b), below, 0);
-        if (!low.has_value() || !Fits(PowerOfTwo(below)) ||
-            !Add(sum, *low, times)) {
+        if (below >= kFarthestBits) {
           return false;
         }
-        open.push_back({.term = of.a, .times = times * PowerOfTwo(below)});
-        return true;
+        const auto low = Exactly(of.b, false);
+        return low.has_value() && Add(sum, *low, times) &&
+               open_times(of.a, PowerOfTwo(below));
       }
       case BinaryOperator::kDivide:
       case BinaryOperator::kDivideSigned:
@@ -337,406 +401,298 @@ class FormReader {
       case BinaryOperator::kLessSigned:
       case BinaryOperator::kLogicalAnd:
       case BinaryOperator::kLogicalOr:
-        return false;
+        return AddConditionTo(sum, next);
     }
     return false;
   }
 
   const ConstraintTerms* terms_;
+  TermFacts* facts_;
   const Component* component_;
-  std::map<LeafId, std::vector<IntegerRange>> integers_;
+  std::map<LeafId, std::variant<AsInteger, AsMembership>> adds_;
 };
 
-// The difference of the operands of the comparison `compared`, zero where they
-// are equal or negative where the first is less, exactly.
-auto DifferenceOf(
-    FormReader& reader, const BinaryTerm& compared, std::uint32_t width)
-    -> std::optional<Form> {
-  auto difference = reader.FormOf(compared.a);
-  auto b = difference.has_value() ? reader.FormOf(compared.b) : std::nullopt;
-  if (!b.has_value()) {
-    return std::nullopt;
-  }
-  const bool equality = compared.op == BinaryOperator::kEqual;
-  if (!equality) {
-    const Wide least = compared.op == BinaryOperator::kLessSigned
-                           ? -PowerOfTwo(width - 1)
-                           : Wide{0};
-    difference = reader.Exactly(std::move(difference), width, least);
-    b = reader.Exactly(std::move(b), width, least);
-  }
-  if (!difference.has_value() || !b.has_value() ||
-      !FormReader::Add(*difference, *b, -1)) {
-    return std::nullopt;
-  }
-  if (!equality) {
-    return difference;
-  }
-  // Two numbers are equal where their difference is a multiple of what the
-  // width holds, so where it can be one such multiple at most, that one is
-  // taken as zero.
-  const auto range = reader.RangeOf(*difference);
-  if (!range.has_value()) {
-    return std::nullopt;
-  }
-  const Wide modulus = PowerOfTwo(width);
-  const Wide multiple = FormReader::FirstMultipleFrom(range->low, modulus);
-  if (multiple > range->high) {
-    return difference;
-  }
-  if (multiple + modulus <= range->high) {
-    return std::nullopt;
-  }
-  difference->constant -= multiple;
-  return FormReader::Fits(difference->constant) ? difference : std::nullopt;
-}
+// A form and what the sum it is may be.
+struct FormAmong {
+  Form form;
+  std::vector<IntegerRange> sums;
+};
 
-// The part of `values` from `low` up to `high`, as numbers of `width` bits.
-auto NumbersWithin(
-    std::span<const IntegerRange> values, Wide low, Wide high,
-    std::uint32_t width) -> ValueSet {
-  std::vector<ValueRange> kept;
-  const std::uint64_t bits = value::LowBits(width);
-  for (const IntegerRange& range : values) {
-    const Wide from = std::max<Wide>(range.low, low);
-    const Wide to = std::min<Wide>(range.high, high);
-    if (from <= to) {
-      kept.push_back(
-          {.low = static_cast<std::uint64_t>(from) & bits,
-           .high = static_cast<std::uint64_t>(to) & bits});
+// The numbers a whole number of `modulus` away from one of `numbers`, which lie
+// less than that apart, as far as they lie in `within`; none where they are too
+// many ranges.
+auto Repeated(
+    std::span<const IntegerRange> numbers, Integer modulus,
+    const IntegerRange& within) -> std::optional<std::vector<IntegerRange>> {
+  std::vector<IntegerRange> out;
+  for (const auto& [low, high] : numbers) {
+    const Integer first = CeilingOf(within.low - high, modulus);
+    const Integer last = FloorOf(within.high - low, modulus);
+    if (last - first >= static_cast<Integer>(kMostRanges - out.size())) {
+      return std::nullopt;
+    }
+    for (Integer i = first; i <= last; ++i) {
+      out.push_back(
+          {.low = std::max(low + (i * modulus), within.low),
+           .high = std::min(high + (i * modulus), within.high)});
     }
   }
-  return ValueSet(std::move(kept));
+  return MergedRanges(std::move(out));
 }
 
-// How many integers there are in a range.
-auto CountOf(const IntegerRange& range) -> std::uint64_t {
-  return static_cast<std::uint64_t>(range.high - range.low) + 1;
+// The rest of `within`, which `numbers` lie in.
+auto Without(std::span<const IntegerRange> numbers, const IntegerRange& within)
+    -> std::vector<IntegerRange> {
+  std::vector<IntegerRange> out;
+  Integer from = within.low;
+  for (const auto& [low, high] : numbers) {
+    if (from < low) {
+      out.push_back({.low = from, .high = low - 1});
+    }
+    from = high + 1;
+  }
+  if (from <= within.high) {
+    out.push_back({.low = from, .high = within.high});
+  }
+  return out;
 }
+
+// What the sum of a comparison's or a membership's operands must be for it to
+// hold.
+class RelationReader {
+ public:
+  RelationReader(const ConstraintTerms& terms, FormReader& reader)
+      : terms_(&terms), reader_(&reader) {
+  }
+
+  auto Read(TermId relation) -> std::optional<FormAmong> {
+    const auto none = [] { return std::optional<FormAmong>{}; };
+    return std::visit(
+        Overloaded{
+            [&](const ConstantTerm&) { return none(); },
+            [&](const LeafTerm&) { return none(); },
+            [&](const SelectTerm&) { return none(); },
+            [&](const SliceTerm&) { return none(); },
+            [&](const HoldsPositionTerm&) { return none(); },
+            [&](const UnaryTerm& of) { return ReadUnary(of); },
+            [&](const BinaryTerm& of) { return ReadBinary(of); },
+            [&](const AmongTerm& of) {
+              std::vector<IntegerRange> numbers;
+              const ValueSet among = terms_->NumbersOf(of);
+              for (const auto& [low, high] : among.Ranges()) {
+                numbers.push_back({.low = low, .high = high});
+              }
+              return Among(of.of, numbers);
+            }},
+        (*terms_)[relation]);
+  }
+
+ private:
+  auto ReadUnary(const UnaryTerm& of) -> std::optional<FormAmong> {
+    std::optional<FormAmong> out;
+    if (of.op == UnaryOperator::kNot) {
+      out = Read(of.a);
+    } else if (of.op == UnaryOperator::kAnyBit) {
+      constexpr IntegerRange kZero{.low = 0, .high = 0};
+      out = Among(of.a, std::span(&kZero, 1));
+    }
+    if (out.has_value()) {
+      out->sums = Without(out->sums, *reader_->RangeOf(out->form));
+    }
+    return out;
+  }
+
+  auto ReadBinary(const BinaryTerm& of) -> std::optional<FormAmong> {
+    if (of.op == BinaryOperator::kEqual) {
+      auto difference = reader_->FormOf(of.a);
+      const auto b =
+          difference.has_value() ? reader_->FormOf(of.b) : std::nullopt;
+      if (!b.has_value() || !FormReader::Add(*difference, *b, -1)) {
+        return std::nullopt;
+      }
+      constexpr IntegerRange kZero{.low = 0, .high = 0};
+      return Among(
+          *std::move(difference), terms_->WidthOf(of.a), std::span(&kZero, 1));
+    }
+    const bool is_signed = of.op == BinaryOperator::kLessSigned;
+    if (!is_signed && of.op != BinaryOperator::kLess) {
+      return std::nullopt;
+    }
+    const std::uint32_t width = terms_->WidthOf(of.a);
+    const Integer least = LeastOf(width, is_signed);
+    if (const auto words = terms_->ConstantOf(of.b)) {
+      const auto number = IntegerOf(*words, width, is_signed);
+      return number.has_value()
+                 ? Among(of.a, Within({.low = least, .high = *number - 1}))
+                 : std::nullopt;
+    }
+    if (const auto words = terms_->ConstantOf(of.a)) {
+      const auto number = IntegerOf(*words, width, is_signed);
+      return number.has_value()
+                 ? Among(
+                       of.b, Within(
+                                 {.low = *number + 1,
+                                  .high = least + ModulusOf(width) - 1}))
+                 : std::nullopt;
+    }
+    auto difference = reader_->Exactly(of.a, is_signed);
+    const auto b = difference.has_value() ? reader_->Exactly(of.b, is_signed)
+                                          : std::nullopt;
+    if (!b.has_value() || !FormReader::Add(*difference, *b, -1)) {
+      return std::nullopt;
+    }
+    const auto range = reader_->RangeOf(*difference);
+    if (!range.has_value()) {
+      return std::nullopt;
+    }
+    return FormAmong{
+        .form = *std::move(difference),
+        .sums = Within(
+            {.low = range->low, .high = std::min<Integer>(range->high, -1)})};
+  }
+
+  // `range` where it holds a number.
+  static auto Within(const IntegerRange& range) -> std::vector<IntegerRange> {
+    return range.low <= range.high ? std::vector{range}
+                                   : std::vector<IntegerRange>{};
+  }
+
+  // `of` being one of `numbers`.
+  auto Among(TermId of, std::span<const IntegerRange> numbers)
+      -> std::optional<FormAmong> {
+    auto form = reader_->FormOf(of);
+    return form.has_value()
+               ? Among(*std::move(form), terms_->WidthOf(of), numbers)
+               : std::nullopt;
+  }
+  // The term of `width` bits `form` was read from being one of `numbers`.
+  auto Among(
+      Form form, std::uint32_t width, std::span<const IntegerRange> numbers)
+      -> std::optional<FormAmong> {
+    const auto range = reader_->RangeOf(form);
+    auto sums = range.has_value() ? Repeated(numbers, ModulusOf(width), *range)
+                                  : std::nullopt;
+    if (!sums.has_value()) {
+      return std::nullopt;
+    }
+    return FormAmong{.form = std::move(form), .sums = *std::move(sums)};
+  }
+
+  const ConstraintTerms* terms_;
+  FormReader* reader_;
+};
 
 }  // namespace
 
-auto LinearRelationOf(
-    const ConstraintTerms& terms, const Component& component, TermId relation)
-    -> std::optional<LinearRelation> {
-  bool holds = true;
-  TermId compared = relation;
-  while (const auto* unary = std::get_if<UnaryTerm>(&terms[compared])) {
-    if (unary->op != UnaryOperator::kNot) {
-      return std::nullopt;
+auto NumbersOf(std::span<const IntegerRange> integers, std::uint32_t width)
+    -> ValueSet {
+  std::vector<ValueRange> numbers;
+  numbers.reserve(integers.size());
+  const std::uint64_t bits = value::LowBits(width);
+  for (const IntegerRange& range : integers) {
+    const std::uint64_t low = static_cast<std::uint64_t>(range.low) & bits;
+    const std::uint64_t high = static_cast<std::uint64_t>(range.high) & bits;
+    // From below zero up past it the numbers wrap, so each side is its own.
+    if (range.low < 0 && range.high >= 0) {
+      numbers.push_back({.low = low, .high = bits});
+      numbers.push_back({.low = 0, .high = high});
+    } else {
+      numbers.push_back({.low = low, .high = high});
     }
-    holds = !holds;
-    compared = unary->a;
   }
-  const auto* binary = std::get_if<BinaryTerm>(&terms[compared]);
-  if (binary == nullptr || (binary->op != BinaryOperator::kEqual &&
-                            binary->op != BinaryOperator::kLess &&
-                            binary->op != BinaryOperator::kLessSigned)) {
+  return ValueSet(std::move(numbers));
+}
+
+auto Addend::Bounds() const -> IntegerRange {
+  return Times(BoundsOfAdded(adds), coefficient);
+}
+
+auto LinearRelationOf(
+    const ConstraintTerms& terms, TermFacts& facts, const Component& component,
+    TermId relation) -> std::optional<LinearRelation> {
+  FormReader reader(terms, facts, component);
+  auto read = RelationReader(terms, reader).Read(relation);
+  if (!read.has_value()) {
     return std::nullopt;
   }
-  const std::uint32_t width = terms.WidthOf(binary->a);
-  if (width > kWordBits) {
-    return std::nullopt;
+  auto& [form, sums] = *read;
+  // The greatest number that divides how much each is times, by Euclid's
+  // algorithm, below zero where the first is.
+  Integer divisor = 0;
+  for (const auto& [leaf, coefficient] : form.coefficients) {
+    for (Integer rest = coefficient; rest != 0;) {
+      rest = std::exchange(divisor, rest) % rest;
+    }
   }
-  FormReader reader(terms, component);
-  const auto difference = DifferenceOf(reader, *binary, width);
-  if (!difference.has_value() || !reader.RangeOf(*difference).has_value()) {
-    return std::nullopt;
+  if (divisor == 0) {
+    divisor = 1;
+  } else if ((divisor < 0) != (form.coefficients.begin()->second < 0)) {
+    divisor = -divisor;
   }
-  const bool equality = binary->op == BinaryOperator::kEqual;
-  SumMustBe must_be = SumMustBe::kZero;
-  if (equality) {
-    must_be = holds ? SumMustBe::kZero : SumMustBe::kNotZero;
-  } else {
-    must_be = holds ? SumMustBe::kNegative : SumMustBe::kNotNegative;
+  LinearRelation out{.addends = std::move(reader).AddendsOf(form), .sums = {}};
+  for (Addend& addend : out.addends) {
+    addend.coefficient /= divisor;
   }
-  return LinearRelation{
-      .addends = reader.AddendsOf(*difference),
-      .constant = static_cast<std::int64_t>(difference->constant),
-      .must_be = must_be};
+  for (const IntegerRange& range : sums) {
+    const IntegerRange divided = DividedBy(
+        {.low = range.low - form.constant, .high = range.high - form.constant},
+        divisor);
+    if (divided.low <= divided.high) {
+      out.sums.push_back(divided);
+    }
+  }
+  out.sums = MergedRanges(std::move(out.sums));
+  return out;
 }
 
 auto BoundsOf(const LinearRelation& relation) -> BoundsOfSum {
   // Each addend's own least and greatest, and the sum's.
-  std::vector<WideRange> each;
+  std::vector<IntegerRange> each;
   each.reserve(relation.addends.size());
-  WideRange sum{.low = relation.constant, .high = relation.constant};
+  IntegerRange sum;
   for (const Addend& addend : relation.addends) {
-    const Wide a = Wide{addend.coefficient} * addend.values.front().low;
-    const Wide b = Wide{addend.coefficient} * addend.values.back().high;
-    each.push_back({.low = std::min(a, b), .high = std::max(a, b)});
+    each.push_back(addend.Bounds());
     sum.low += each.back().low;
     sum.high += each.back().high;
   }
-  // The least and the greatest the relation lets the sum be.
-  WideRange allowed{.low = sum.low, .high = sum.high};
   BoundsOfSum out;
-  switch (relation.must_be) {
-    case SumMustBe::kZero:
-      allowed = {.low = 0, .high = 0};
-      out.certain = sum.low == 0 && sum.high == 0;
-      break;
-    case SumMustBe::kNotZero:
-      out.certain = sum.low > 0 || sum.high < 0;
-      out.possible = sum.low != 0 || sum.high != 0;
-      break;
-    case SumMustBe::kNegative:
-      allowed.high = -1;
-      out.certain = sum.high < 0;
-      break;
-    case SumMustBe::kNotNegative:
-      allowed.low = 0;
-      out.certain = sum.low >= 0;
-      break;
-  }
-  out.possible =
-      out.possible && sum.low <= allowed.high && sum.high >= allowed.low;
-  if (!out.possible || out.certain) {
+  if (relation.sums.empty()) {
+    out.possible = false;
     return out;
   }
+  if (relation.sums.front() == sum) {
+    out.certain = true;
+    return out;
+  }
+  const IntegerRange allowed{
+      .low = relation.sums.front().low, .high = relation.sums.back().high};
   for (std::size_t i = 0; i < each.size(); ++i) {
     // What the others leave this one to be, times how much.
-    const Wide low = allowed.low - (sum.high - each[i].high);
-    const Wide high = allowed.high - (sum.low - each[i].low);
-    if (low <= each[i].low && high >= each[i].high) {
+    const IntegerRange left{
+        .low = allowed.low - (sum.high - each[i].high),
+        .high = allowed.high - (sum.low - each[i].low)};
+    if (left.low <= each[i].low && left.high >= each[i].high) {
       continue;
     }
     const Addend& addend = relation.addends[i];
-    const Wide by = addend.coefficient;
-    const auto up = [&](Wide number) {
-      return FormReader::FirstMultipleFrom(number, by < 0 ? -by : by) / by;
-    };
-    const auto down = [&](Wide number) {
-      return -(FormReader::FirstMultipleFrom(-number, by < 0 ? -by : by) / by);
-    };
-    ValueSet left =
-        by > 0
-            ? NumbersWithin(addend.values, up(low), down(high), addend.width)
-            : NumbersWithin(addend.values, down(high), up(low), addend.width);
-    if (left.Empty()) {
+    const IntegerRange may_add = DividedBy(left, addend.coefficient);
+    ValueSet numbers = std::visit(
+        Overloaded{
+            [&](const AsInteger& of) {
+              return NumbersOf(
+                  Intersection(of.integers, {may_add}), addend.width);
+            },
+            [&](const AsMembership& of) {
+              return may_add.low > 0 ? of.ones : of.zeros;
+            }},
+        addend.adds);
+    if (may_add.low > may_add.high || numbers.Empty()) {
       out.possible = false;
       return out;
     }
-    out.narrowed.emplace_back(addend.leaf, std::move(left));
+    out.narrowed.emplace_back(addend.leaf, std::move(numbers));
   }
   return out;
-}
-
-auto PartialSums::StrideAt(std::size_t at) const -> std::int64_t {
-  return at == 0 ? 1 : std::abs(steps_[at - 1].addend.coefficient);
-}
-
-auto PartialSums::Of(
-    const LinearRelation& relation, const std::vector<bool>& asked,
-    std::size_t most_words) -> std::optional<PartialSums> {
-  PartialSums out;
-  out.start_ = relation.constant;
-  // Those asked for are added first, so that what the others can do is known
-  // of each sum these come to.
-  for (const bool first : {true, false}) {
-    for (std::size_t i = 0; i < relation.addends.size(); ++i) {
-      if (asked[i] == first) {
-        out.steps_.push_back({.addend = relation.addends[i], .asked = first});
-      }
-    }
-  }
-  const std::size_t steps = out.steps_.size();
-  // What each step can add at least and at most.
-  const auto range_of = [&](std::size_t at) {
-    const Addend& addend = out.steps_[at].addend;
-    const std::int64_t a = addend.coefficient * addend.values.front().low;
-    const std::int64_t b = addend.coefficient * addend.values.back().high;
-    return IntegerRange{.low = std::min(a, b), .high = std::max(a, b)};
-  };
-  out.sums_.resize(steps + 1);
-  IntegerRange reached{.low = out.start_, .high = out.start_};
-  for (std::size_t at = 0; at <= steps; ++at) {
-    out.sums_[at].first = reached.low;
-    out.sums_[at].last = reached.high;
-    if (at < steps) {
-      const IntegerRange added = range_of(at);
-      reached.low += added.low;
-      reached.high += added.high;
-    }
-  }
-  IntegerRange rest;
-  Natural all{1};
-  std::size_t words = 0;
-  for (std::size_t at = steps + 1; at-- > 0;) {
-    if (at < steps) {
-      const IntegerRange added = range_of(at);
-      rest.low += added.low;
-      rest.high += added.high;
-      if (out.steps_[at].asked) {
-        Natural count;
-        for (const IntegerRange& range : out.steps_[at].addend.values) {
-          count = count + Natural{CountOf(range)};
-        }
-        all = all * count;
-      }
-    }
-    Sums& sums = out.sums_[at];
-    std::int64_t low = -rest.high;
-    std::int64_t high = -rest.low;
-    switch (relation.must_be) {
-      case SumMustBe::kZero:
-        break;
-      case SumMustBe::kNotZero:
-        sums.below_holds = true;
-        sums.above_holds = true;
-        break;
-      case SumMustBe::kNegative:
-        sums.below_holds = true;
-        --high;
-        break;
-      case SumMustBe::kNotNegative:
-        sums.above_holds = true;
-        --high;
-        break;
-    }
-    const std::int64_t past = sums.last + 1;
-    sums.first = std::clamp(low, sums.first, past);
-    sums.last = std::max(std::min(high, sums.last), sums.first - 1);
-    sums.all = all;
-    const auto count = static_cast<std::uint64_t>(sums.last - sums.first + 1);
-    sums.words =
-        ((all * Natural{count + 1}).BitLength() + kWordBits - 1) / kWordBits;
-    if (count > most_words || words + (count * sums.words) > most_words) {
-      return std::nullopt;
-    }
-    words += count * sums.words;
-  }
-
-  for (std::size_t at = steps + 1; at-- > 0;) {
-    Sums& sums = out.sums_[at];
-    const std::int64_t stride = out.StrideAt(at);
-    std::vector<std::uint64_t> running;
-    const auto count = static_cast<std::size_t>(sums.last - sums.first + 1);
-    running.reserve(count * sums.words);
-    for (std::int64_t sum = sums.first; sum <= sums.last; ++sum) {
-      Natural ways;
-      if (at == steps) {
-        // The one sum still in question once nothing is left to add is zero.
-        ways = Natural{relation.must_be == SumMustBe::kZero ? 1U : 0U};
-      } else {
-        const Step& step = out.steps_[at];
-        for (const IntegerRange& values : step.addend.values) {
-          ways = ways + out.WaysAdding(at, sum, values);
-        }
-        if (!step.asked && !ways.IsZero()) {
-          ways = Natural{1};
-        }
-      }
-      if (sum - sums.first >= stride) {
-        const auto below = static_cast<std::size_t>(sum - sums.first - stride);
-        ways = ways +
-               Natural::FromWords(
-                   std::span(running).subspan(below * sums.words, sums.words));
-      }
-      const std::span<const std::uint64_t> held = ways.Words();
-      running.insert(running.end(), held.begin(), held.end());
-      running.insert(running.end(), sums.words - held.size(), 0);
-    }
-    sums.running = std::move(running);
-  }
-  return out;
-}
-
-auto PartialSums::WaysOver(std::size_t at, IntegerRange sums) const -> Natural {
-  const Sums& here = sums_[at];
-  const std::int64_t stride = StrideAt(at);
-  Natural ways;
-  const auto outside = [&](std::int64_t low, std::int64_t high) {
-    ways =
-        ways + (here.all *
-                Natural{static_cast<std::uint64_t>((high - low) / stride) + 1});
-  };
-  std::int64_t low = sums.low;
-  if (low < here.first) {
-    const std::int64_t steps_below = (here.first - low + stride - 1) / stride;
-    const std::int64_t next = low + (steps_below * stride);
-    if (here.below_holds) {
-      outside(low, std::min(next - stride, sums.high));
-    }
-    low = next;
-  }
-  std::int64_t high = sums.high;
-  if (high > here.last && low <= high) {
-    // From the first of them past the last sum in question.
-    const std::int64_t from =
-        low > here.last ? low
-                        : low + ((((here.last - low) / stride) + 1) * stride);
-    if (here.above_holds) {
-      outside(from, high);
-    }
-    high = from - stride;
-  }
-  if (low <= high) {
-    const auto running = [&](std::int64_t sum) {
-      return Natural::FromWords(
-          std::span(here.running)
-              .subspan(
-                  static_cast<std::size_t>(sum - here.first) * here.words,
-                  here.words));
-    };
-    Natural within = running(high);
-    if (low - stride >= here.first) {
-      within = within - running(low - stride);
-    }
-    ways = ways + within;
-  }
-  return ways;
-}
-
-auto PartialSums::WaysAdding(
-    std::size_t at, std::int64_t sum, IntegerRange values) const -> Natural {
-  const std::int64_t by = steps_[at].addend.coefficient;
-  const std::int64_t a = sum + (by * values.low);
-  const std::int64_t b = sum + (by * values.high);
-  return WaysOver(at + 1, {.low = std::min(a, b), .high = std::max(a, b)});
-}
-
-void PartialSums::Draw(
-    DrawRng& rng, std::vector<std::pair<LeafId, std::uint64_t>>& drawn) const {
-  std::int64_t sum = start_;
-  Natural rank = Natural::DrawBelow(rng, Count());
-  for (std::size_t at = 0; at < steps_.size() && steps_[at].asked; ++at) {
-    const Addend& addend = steps_[at].addend;
-    // The rank falls among the completions of one value, in increasing order
-    // of the values, and is then a rank among those.
-    auto range = addend.values.begin();
-    for (Natural ways = WaysAdding(at, sum, *range); !(rank < ways);
-         ways = WaysAdding(at, sum, *range)) {
-      rank = rank - ways;
-      ++range;
-    }
-    const auto [low, high] = *range;
-    const auto ways_up_to = [&](std::int64_t value) {
-      return WaysAdding(at, sum, {.low = low, .high = value});
-    };
-    const auto candidates = std::views::iota(low, high);
-    const std::int64_t value = *std::ranges::partition_point(
-        candidates,
-        [&](std::int64_t each) { return !(rank < ways_up_to(each)); });
-    if (value > low) {
-      rank = rank - ways_up_to(value - 1);
-    }
-    drawn.emplace_back(
-        addend.leaf,
-        static_cast<std::uint64_t>(value) & value::LowBits(addend.width));
-    sum += addend.coefficient * value;
-  }
-}
-
-auto PartialSums::HeldBytes() const -> std::size_t {
-  std::size_t bytes = steps_.size() * sizeof(Step);
-  for (const Step& step : steps_) {
-    bytes += step.addend.values.size() * sizeof(IntegerRange);
-  }
-  for (const Sums& sums : sums_) {
-    bytes += sizeof(Sums) + (sums.running.size() * sizeof(std::uint64_t));
-  }
-  return bytes;
 }
 
 }  // namespace lyra::runtime

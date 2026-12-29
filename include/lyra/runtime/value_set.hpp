@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "lyra/runtime/natural.hpp"
+#include "lyra/runtime/rng.hpp"
 
 namespace lyra::runtime {
 
@@ -71,6 +72,8 @@ class ValueSet {
 
   // The value `place` places after the least, of a set holding more.
   [[nodiscard]] auto At(std::uint64_t place) const -> std::uint64_t;
+  // A value of a set that is not empty, each as likely as any other.
+  [[nodiscard]] auto Draw(DrawRng& rng) const -> std::uint64_t;
   // How many values of the set are less than `value`.
   [[nodiscard]] auto PlaceOf(std::uint64_t value) const -> std::uint64_t;
 
