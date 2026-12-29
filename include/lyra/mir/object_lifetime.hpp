@@ -30,7 +30,7 @@ template <typename BaseOf>
           },
           [](const ObjectTreeRootRef&) { return ObjectLifetime::kStatic; },
           [](const ClassObjectRootRef&) { return ObjectLifetime::kManaged; },
-          [](const ObjectRootRef&) { return ObjectLifetime::kManaged; }},
+          [](const ObjectRootRef& root) { return root.lifetime; }},
       of);
 }
 

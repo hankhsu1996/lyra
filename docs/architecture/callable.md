@@ -367,8 +367,9 @@ scope defines the symbol, and the link keeps one ([emission_model.md](emission_m
 number is known only once the design is built, so its body is one branch that starts a `join_none`
 branch per definition and then waits for them; the formals' lifetime is extended as for any formal a
 `join_none` branch reads (LRM 6.21), and a call finding no definition is a run-time error reported
-at the call. The callback class is rooted at the plain managed object, not the class-object root,
-since nothing runs during resolve to give a class object its generator (LRM 18.14).
+at the call. The callback class is rooted at the plain object root, its objects managed, and not at
+the class-object root, since nothing runs during resolve to give a class object its generator (LRM
+18.14).
 
 Current implementation: the C++ backend renders a body whose receiver borrows its object as a member
 function whose first line binds `self` from `this`, a body that takes over its box as a static

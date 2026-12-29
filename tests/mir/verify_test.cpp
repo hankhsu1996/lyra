@@ -3556,6 +3556,44 @@ TEST(MirVerifyTest, AnEffectMayReachAnObjectThroughALocalAndNotTheLocal) {
       "storage of the frame that made it");
 }
 
+// How long an object the lowering builds for its own use lives is stated by the
+// root its class extends. An effect may refer into one that lives for the whole
+// run, and not into one that ends once nothing refers to it.
+TEST(MirVerifyTest, AnEffectRefersIntoAnObjectOnlyWhereTheRunKeepsIt) {
+  const auto unit_reaching_one_living = [](support::ObjectLifetime lifetime) {
+    const auto object = [lifetime](CompilationUnit& u) {
+      const ClassId id = u.DeclareClass();
+      Class cls;
+      cls.identity = support::UnnamedClass{.disambiguator = 0};
+      cls.base = ClassRef{ObjectRootRef{.lifetime = lifetime}};
+      u.DefineClass(id, std::move(cls));
+      return u.types.Intern(Type{ObjectType{.of = id}});
+    };
+    return UnitCommittingAnEffect(
+        [&](CompilationUnit& u) { return ReadOnlyReferenceTo(u, object(u)); },
+        [](CompilationUnit& u, CallableCode& code, Builder body, TypeId type) {
+          const TypeId reached =
+              u.types.Get(type).Get<ReferenceType>().referent;
+          const TypeId held =
+              u.types.Intern(Type{UnmanagedRefType{.pointee = reached}});
+          const LocalId local = DeclaredNull(code, body, held);
+          return body.Add(
+              Expr{
+                  .data =
+                      BorrowExpr{
+                          .operand = body.Deref(
+                              u.types, body.LocalPlace(local, held), reached)},
+                  .type = type});
+        });
+  };
+  EXPECT_NO_THROW(
+      Verify(unit_reaching_one_living(support::ObjectLifetime::kStatic)));
+  ExpectRefused(
+      unit_reaching_one_living(support::ObjectLifetime::kManaged),
+      "is kept past its maker's end yet captures in field 0 a reference into "
+      "an object it holds no share of");
+}
+
 // A borrow of a value its maker's evaluation makes, `-x`, refers to what ends
 // with that evaluation, before the effect is run.
 auto BorrowOfAMadeValue(
