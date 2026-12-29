@@ -1,0 +1,96 @@
+name: Mutated Cases (Nightly)
+
+# Looks for programs that end Lyra in an internal error, a signal or no answer,
+# among programs no run has looked at before: each is a test case with pieces of
+# its syntax tree replaced by others of the same kind. Whether such a program is
+# legal does not matter, since Lyra builds a design or says why it does not.
+#
+# It is red where it found any, with the least text that still fails in each
+# distinct way. The cure is a fix and a test case of its own, in the change that
+# fixes it.
+#
+# It runs on a schedule and never on a pull request: a pull request answers for
+# what it changed, and what a new program finds may have stood for months.
+
+on:
+  schedule:
+    - cron: "30 10 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "The seed to repeat a night with; a new one where not given"
+        required: false
+        default: ""
+
+jobs:
+  search:
+    name: Search New Programs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup Bazel
+        uses: bazel-contrib/setup-bazel@0.18.0
+        with:
+          bazelisk-cache: true
+          disk-cache: ${{ github.workflow }}-${{ github.job }}-${{ hashFiles('MODULE.bazel') }}
+          repository-cache: true
+
+      # What a seed makes follows from how this library reads a case, so its
+      # version is the front end's and moves with it.
+      - name: Setup pyslang
+        run: |
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install pyslang==12.2.0
+
+      # `dev` runs the build's actions remotely and brings the compiler back,
+      # since it runs here; a checkout with no key builds it on the runner.
+      - name: Build Lyra
+        env:
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+        run: |
+          REMOTE_FLAGS=""
+          if [[ -n "$BUILDBUDDY_API_KEY" ]]; then
+            REMOTE_FLAGS="--config=dev --remote_header=x-buildbuddy-api-key=$BUILDBUDDY_API_KEY"
+          fi
+          bazel build //:lyra $REMOTE_FLAGS
+
+      # A program is its seed and its number, so a night's seed is the count of
+      # the workflow's runs, and the summary names it. The search is stopped
+      # before the job is, so that what it found by then is still reported.
+      - name: Search
+        timeout-minutes: 90
+        env:
+          SEED: ${{ inputs.seed }}
+        run: |
+          set -o pipefail
+          SEED="${SEED:-$GITHUB_RUN_NUMBER}"
+          STATUS=0
+          for SEARCH in "llvm 20000" "cpp 10000"; do
+            read -r STAGE COUNT <<< "$SEARCH"
+            echo "Seed $SEED, as far as $STAGE" | tee -a report.txt
+            "$RUNNER_TEMP/python/bin/python3" tools/mutate/find_internal_errors.py \
+              -o found --stage "$STAGE" --count "$COUNT" --seed "$SEED" -j 4 \
+              | tee -a report.txt || STATUS=1
+          done
+          exit "$STATUS"
+
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo '```'
+            [[ ! -e report.txt ]] || cat report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          for PROGRAM in found/*.sv; do
+            [[ -e "$PROGRAM" ]] || continue
+            {
+              echo "$PROGRAM"
+              echo '```systemverilog'
+              cat "$PROGRAM"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done

@@ -2828,6 +2828,8 @@ auto lyra_rt_record_format_arg_make(
     const void* value, std::int64_t value_width, bool value_is_signed,
     bool value_is_four_state, bool every_member_read, const void* pattern,
     void* out) -> void*;
+// An empty argument, which every conversion writes as one space (LRM 21.2.1).
+auto lyra_rt_empty_format_arg_make(void* out) -> void*;
 auto lyra_rt_unmanagedref_format_arg_make(const void* value, void* out)
     -> void*;
 auto lyra_rt_managedref_format_arg_make(const void* value, void* out) -> void*;

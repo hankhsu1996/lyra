@@ -128,12 +128,13 @@ auto LowerScanSystemSubroutineCall(
     const support::ScanSystemSubroutineInfo& info) -> diag::Result<mir::Expr> {
   // $fscanf(fd, format, target...) / $sscanf(str, format, target...) --
   // LRM 21.3.4.3. Source and format, then one output per conversion that
-  // assigns.
+  // assigns, which is none where every conversion is suppressed or the format
+  // has none.
   const std::vector<hir::ExprId> operands = RequiredOperands(call);
-  if (operands.size() < 3) {
+  if (operands.size() < 2) {
     throw InternalError(
-        "LowerScanSystemSubroutineCall: fewer than 3 arguments reached "
-        "lowering");
+        "LowerScanSystemSubroutineCall: a scan with no source or no format "
+        "reached lowering");
   }
 
   const auto& hir_exprs = lowerer.HirExprs();

@@ -67,7 +67,8 @@ struct RecordMethodBody {
 // LRM 11.4.5 `==`, `!=` or `===` on `lhs` and `rhs`, answering at `result`:
 // the operand type's own body where it has one, which takes each operand
 // where it lies, and otherwise the operator on the two values, or the
-// library's case equality.
+// library's case equality. The operands are of one type, but for handles, which
+// may name classes apart or be a `null` of no handle's type.
 [[nodiscard]] auto BuildEquality(
     const mir::CompilationUnit& unit, mir::Builder block,
     support::EqualityItem item, mir::ExprId lhs, mir::ExprId rhs,

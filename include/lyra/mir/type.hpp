@@ -355,7 +355,7 @@ struct ManagedRefType {
 // because the simulation never reaches through it, and a virtual interface
 // (LRM 25.9), whose pointee is the object of the interface its type names and
 // which an access reaches through, the instance living as long as the
-// simulation does.
+// simulation does. A `null` that meets no handle is held as a chandle is.
 struct UnmanagedRefType {
   TypeId pointee;
 

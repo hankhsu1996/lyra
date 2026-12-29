@@ -121,6 +121,7 @@ Each moment answers a different question, and the answers are not interchangeabl
 | nightly    | how far does a real design get       | `bazel test //tests:external_design_tests`   |
 | nightly    | what does each configuration answer  | `bazel run //conformance/runner:conformance` |
 | nightly    | what does `randomize()` get wrong    | `search_randomize`, over classes new to it   |
+| nightly    | what ends Lyra in an internal error  | `find_internal_errors.py`, over new programs |
 | each merge | how much more work does it make      | `instruction-count.yml`, base against head   |
 
 Pre-commit and the merge gate run the same tests, and that is the whole point: a green run before
@@ -680,6 +681,21 @@ any class is drawn otherwise than its constraints ask, and its summary is each k
 with the smallest class that shows it. It holds no record, since the numbers are never the same
 twice, so it stays red while a kind of defect the gate's record names stands. It is a nightly
 because what it finds need not be the doing of the change in front of it.
+
+`mutated-cases-nightly.yml` asks whether any text ends Lyra in an internal error, a signal or no
+answer. `tools/mutate/find_internal_errors.py` replaces pieces of a test case's syntax tree with
+others of the same kind and lowers the result as far as LLVM IR, and again as far as emitted C++.
+Lyra owes every such program a design or a diagnostic, legal or not, so nothing has to say what the
+right answer is. It **gates its own run**, and its summary holds the least text that fails in each
+distinct way and the seed that repeats the night. It holds no record: a failure found is fixed, with
+a test case of its own. It is a nightly for the reason the one above is. A third stage runs each
+program too, which finds what only linking or running does and costs several times as much, so it is
+asked for by hand:
+
+```bash
+pip install pyslang==12.2.0   # the front end's version, which decides what a seed makes
+python3 tools/mutate/find_internal_errors.py -o found --stage run --count 5000 --seed 1 -j 4
+```
 
 `benchmark-nightly.yml` builds every case under `tests/benchmark/` on each backend and times it
 beside Verilator on the same sources where the case has no foreign code, and beside the case's

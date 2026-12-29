@@ -314,9 +314,9 @@ struct VirtualInterfaceType {
   auto operator==(const VirtualInterfaceType&) const -> bool = default;
 };
 
-// LRM 8.4, 6.14, 25.9: the type slang gives the `null` literal, a value of
-// every class handle, chandle and virtual interface type. The type it meets
-// decides which, so this type carries no identity of its own.
+// LRM 8.4, 6.14, 15.5.5.2, 25.9: the type slang gives the `null` literal, a
+// value of every class handle, chandle, event and virtual interface type. The
+// type it meets decides which, and a `null` that meets none keeps this one.
 struct NullType {
   auto operator==(const NullType&) const -> bool = default;
 };

@@ -9,7 +9,6 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/case_keyword.hpp"
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
@@ -60,11 +59,9 @@ auto DeclareWhetherHolds(
                     mir::Builder at = tried.Builder();
                     const mir::ExprId held_subject =
                         at.LocalPlace(subject_local, subject_type);
-                    const mir::ExprId label_value =
-                        OperandAtHandleType(unit, at, *written, subject_type);
                     return BuildCaseComparison(
                         unit, at, hir::CaseKeyword::kCase, held_subject,
-                        label_value);
+                        *written);
                   });
             }
             const mir::LocalId held =

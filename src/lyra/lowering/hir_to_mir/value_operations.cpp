@@ -1498,6 +1498,18 @@ auto BuildEquality(
     const mir::CompilationUnit& unit, mir::Builder block,
     support::EqualityItem item, mir::ExprId lhs, mir::ExprId rhs,
     mir::TypeId result) -> mir::ExprId {
+  // A handle is compared with one of a class it extends or implements, the
+  // same object whichever class it is seen as (LRM 8.15, 8.26.5), or with a
+  // `null` that met no handle before (LRM 8.4), so both are brought to one
+  // handle's type. Operands of any other kind are already of one type.
+  for (const mir::ExprId operand : {lhs, rhs}) {
+    const mir::TypeId handle = block.Get(operand).type;
+    if (unit.types.Get(handle).Is<mir::ManagedRefType>()) {
+      lhs = ConvertToType(unit, block, lhs, handle);
+      rhs = ConvertToType(unit, block, rhs, handle);
+      break;
+    }
+  }
   const mir::TypeId type = block.Get(lhs).type;
   if (std::optional<mir::DirectTarget> own =
           OwnOperationTarget(unit, type, item)) {

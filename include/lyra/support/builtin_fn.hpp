@@ -928,6 +928,9 @@ enum class BuiltinFn : std::uint16_t {
   // (LRM 21.2.1.1), whether a tagged union's tag let every member be read (LRM
   // 11.9), and the text its type renders it as (LRM 21.2.1.6).
   kRecordFormatArgMake,
+  // An empty argument of such a call, which has no value and which every
+  // conversion writes as one space (LRM 21.2.1).
+  kEmptyFormatArgMake,
   // A print item writing the characters a literal writes as they are, a zero
   // one included, handed as the literal and how many it writes (LRM 21.2.1,
   // 5.9.1). A factory rather than a constructor, an item being built over a

@@ -1731,6 +1731,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = StaticFactory{"Record"},
           .takes_the_location = false,
           .operands = {kNumber}};
+    case BuiltinFn::kEmptyFormatArgMake:
+      return {
+          .name = "empty_format_arg_make",
+          .declaration = StaticFactory{"Empty"},
+          .takes_the_location = false};
     case BuiltinFn::kTextPrintItemMake:
       return {
           .name = "text_print_item_make",

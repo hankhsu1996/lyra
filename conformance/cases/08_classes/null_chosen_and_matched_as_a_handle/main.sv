@@ -5,7 +5,10 @@
 // two `null`s yields the null of whatever type it is assigned to or compared
 // with, its predicate evaluated all the same, and a case statement over a
 // class handle or a chandle matches a `null` item exactly where it names
-// nothing (LRM 12.5, 11.4.5). Two `null`s compare equal to each other.
+// nothing (LRM 12.5, 11.4.5). `null` is as much the operand looked for: a case
+// over it takes the first handle naming nothing, and it is a member of a set or
+// a queue holding one (LRM 11.4.13). A const cast passes its operand's type
+// through (LRM 6.24.1), so one of `null` is `null`.
 interface Port;
   logic ready;
 endinterface
@@ -42,8 +45,13 @@ module Top;
   chandle pointer;
   int matched_pointer;
   int matched_null_pointer;
-  bit null_equals_null;
-  bit null_differs_from_null;
+  int null_matched;
+  bit in_set_without_null, in_set_with_null;
+  bit in_queue_without_null, in_queue_with_null;
+  Item queued[$];
+  Item cast_null;
+  bit cast_null_equals_present;
+  int matched_choice;
 
   function automatic bit Predicate(bit answer);
     predicates_evaluated = predicates_evaluated + 1;
@@ -95,14 +103,35 @@ module Top;
 
     matched_pointer = -1;
     matched_null_pointer = -1;
-    null_equals_null = 1'b0;
-    null_differs_from_null = 1'b1;
     pointer = allocate_cell();
     matched_pointer = MatchPointer(pointer);
     matched_null_pointer = MatchPointer(null);
-    null_equals_null = (null == null);
-    null_differs_from_null = (null != null);
     release_cell(pointer);
+
+    null_matched = -1;
+    in_set_without_null = 1'b1;
+    in_queue_without_null = 1'b1;
+    cast_null_equals_present = 1'b1;
+    case (Predicate(1'b1) ? null : null)
+      present: null_matched = 0;
+      absent: null_matched = 1;
+      default: null_matched = 2;
+    endcase
+    matched_choice = -1;
+    case (absent)
+      present: matched_choice = 0;
+      Predicate(1'b0) ? null : null: matched_choice = 1;
+      default: matched_choice = 2;
+    endcase
+    in_set_without_null = null inside {present, chosen_left};
+    in_set_with_null = null inside {present, absent};
+    queued.push_back(present);
+    in_queue_without_null = null inside {queued};
+    queued.push_back(absent);
+    in_queue_with_null = null inside {queued};
+    cast_null = present;
+    cast_null = const'(null);
+    cast_null_equals_present = (const'(null) == present);
   end
 
   final begin
@@ -129,8 +158,8 @@ module Top;
     if (both_null_equals_present !== 1'b0)
       $fatal(1, "a choice between two nulls compared to a handle as %b",
              both_null_equals_present);
-    if (predicates_evaluated !== 7)
-      $fatal(1, "%0d predicates were evaluated, expected 7",
+    if (predicates_evaluated !== 9)
+      $fatal(1, "%0d predicates were evaluated, expected 9",
              predicates_evaluated);
     if (matched_present !== 1)
       $fatal(1, "a handle matched case item %0d, expected 1", matched_present);
@@ -143,10 +172,24 @@ module Top;
     if (matched_null_pointer !== 0)
       $fatal(1, "a null chandle matched case item %0d, expected 0",
              matched_null_pointer);
-    if (null_equals_null !== 1'b1)
-      $fatal(1, "null == null was %b, expected 1", null_equals_null);
-    if (null_differs_from_null !== 1'b0)
-      $fatal(1, "null != null was %b, expected 0", null_differs_from_null);
+    if (null_matched !== 1)
+      $fatal(1, "null matched case item %0d, expected 1", null_matched);
+    if (matched_choice !== 1)
+      $fatal(1, "a null handle matched case item %0d, expected 1",
+             matched_choice);
+    if (in_set_without_null !== 1'b0)
+      $fatal(1, "null was in a set of objects: %b", in_set_without_null);
+    if (in_set_with_null !== 1'b1)
+      $fatal(1, "null was in a set holding a null handle: %b, expected 1",
+             in_set_with_null);
+    if (in_queue_without_null !== 1'b0)
+      $fatal(1, "null was in a queue of objects: %b", in_queue_without_null);
+    if (in_queue_with_null !== 1'b1)
+      $fatal(1, "null was in a queue holding a null handle: %b, expected 1",
+             in_queue_with_null);
+    if (cast_null !== null) $fatal(1, "a const cast of null named an object");
+    if (cast_null_equals_present !== 1'b0)
+      $fatal(1, "a const cast of null equalled an object");
     $display("All checks passed");
   end
 endmodule

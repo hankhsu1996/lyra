@@ -28,8 +28,8 @@ struct RealLiteral {
   auto operator==(const RealLiteral&) const -> bool = default;
 };
 
-// LRM 8.4 `null`: the handle literal that refers to no object. Its type is the
-// class handle type it is compared or assigned against.
+// LRM 8.4 `null`: the literal of a handle that refers to nothing. Which type of
+// handle it is, where it meets one, the conversion around it says.
 struct NullLiteral {
   auto operator==(const NullLiteral&) const -> bool = default;
 };

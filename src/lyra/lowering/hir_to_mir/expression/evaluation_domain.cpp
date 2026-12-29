@@ -124,8 +124,8 @@ auto ConcreteDomain::Unary(hir::UnaryOp op, Value operand, mir::TypeId type)
       return apply(mir::UnaryOp::kMinus);
     case hir::UnaryOp::kBitwiseNot:
       return apply(mir::UnaryOp::kBitwiseNot);
-    // LRM 11.4.7 negates the operand's truth, and a real (LRM 11.3.1) or a
-    // handle (LRM 6.14, 8.4) has one as well as an integral value does.
+    // LRM 11.4.7 negates the operand's truth, and a real (LRM 11.3.1), a handle
+    // (LRM 6.14, 8.4) or a string has one as well as an integral value does.
     case hir::UnaryOp::kLogicalNot:
       return mir::MakeUnary(
           unit, block.Body(), mir::UnaryOp::kLogicalNot,

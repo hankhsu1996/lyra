@@ -39,13 +39,13 @@ auto LowerConditionalExpr(
 // operand as it is. LRM 8.4, 6.14 and 25.9 make `null` a value of every type
 // that refers, so which one it is is the type it meets, and the front end
 // leaves it at a type of its own where it is compared with a value, chosen
-// beside one, listed against one, or formatted.
+// beside one, or listed against one. A `null` that meets only another keeps
+// that type.
 auto NullAsTypeOf(
     const hir::TypePool& types, const WalkFrame& frame, hir::ExprId operand,
     hir::TypeId type) -> hir::ExprId;
 
 // The two operands of a comparison, each a `null` brought to the other's type.
-// Two `null`s compare as chandles do (LRM 6.14).
 struct Comparands {
   hir::ExprId lhs;
   hir::ExprId rhs;

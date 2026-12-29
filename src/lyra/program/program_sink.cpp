@@ -1041,6 +1041,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_characters_format_arg_make",
       &lyra_rt_characters_format_arg_make);
   add("lyra_rt_record_format_arg_make", &lyra_rt_record_format_arg_make);
+  add("lyra_rt_empty_format_arg_make", &lyra_rt_empty_format_arg_make);
   add("lyra_rt_unmanagedref_format_arg_make",
       &lyra_rt_unmanagedref_format_arg_make);
   add("lyra_rt_managedref_format_arg_make",

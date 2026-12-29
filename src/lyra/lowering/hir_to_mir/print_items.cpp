@@ -689,16 +689,23 @@ auto BuildFormatArgOfType(
 // One operand of a format string the program computes (LRM 21.3.3). Such a
 // string reaches no directive until it is parsed, so each operand carries the
 // readings its type gives it, and one that names part of a net the text of its
-// strength besides (LRM 21.2.1.4).
+// strength besides (LRM 21.2.1.4). An empty argument has no value to read.
 //
 // Each operand is named once and every use of it refers to that name, so an
 // operand used twice is evaluated once -- which is what an operand whose
 // evaluation the design can observe requires.
 auto BuildRuntimeFormatOperand(
-    ExprLowerer& lowerer, WalkFrame frame, hir::ExprId hir_arg)
+    ExprLowerer& lowerer, WalkFrame frame, std::optional<hir::ExprId> argument)
     -> diag::Result<mir::ExprId> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
+  if (!argument.has_value()) {
+    return block.Add(
+        mir::MakeCallExpr(
+            mir::Direct{.target = support::BuiltinFn::kEmptyFormatArgMake}, {},
+            unit.builtins.format_arg));
+  }
+  const hir::ExprId hir_arg = *argument;
   const hir::TypeId source_type = lowerer.HirExprs().Get(hir_arg).type;
   const auto format_arg = [&](mir::ExprId value) {
     const mir::TypeId value_type = block.Get(value).type;
@@ -911,23 +918,14 @@ namespace {
 // The call formatting at simulation time, where the format string is parsed
 // and its directives bound (LRM 21.3.3), yielding the text or, where `as`
 // asks, the string it makes.
-// The format string lowers to an SV `string`, and each argument after it
-// becomes a bare type-erased operand, since no directive is known yet to bind
-// it to a conversion.
+// The format string lowers to an SV `string`, and each of the `arguments` after
+// it becomes a bare type-erased operand, since no directive is known yet to
+// bind it to a conversion.
 auto BuildRuntimeFormatCallExpr(
-    ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
-    std::size_t arg_offset, FormattedAs as) -> diag::Result<mir::Expr> {
+    ExprLowerer& lowerer, WalkFrame frame, hir::ExprId format,
+    std::span<const std::optional<hir::ExprId>> arguments, FormattedAs as)
+    -> diag::Result<mir::Expr> {
   auto& unit = lowerer.Owner().Unit();
-  std::vector<hir::ExprId> args;
-  args.reserve(call.arguments.size());
-  for (const std::optional<hir::ExprId>& argument : call.arguments) {
-    if (!argument.has_value()) {
-      throw InternalError(
-          "BuildRuntimeFormatCallExpr: an empty argument reached a call the "
-          "front end admits none to");
-    }
-    args.push_back(*argument);
-  }
 
   // Naming each operand and formatting through those names are the steps of one
   // block expression, so a name lives exactly as long as the call that borrows
@@ -940,16 +938,16 @@ auto BuildRuntimeFormatCallExpr(
   // An integral format string, or one an unpacked array of bytes holds,
   // carries its text as bytes (LRM 21.3.3), and reaches the parse as the string
   // value those bytes convert to, which holds no zero byte (LRM 6.16).
-  auto format_or = LowerFormatOperand(lowerer, step_frame, args[arg_offset]);
+  auto format_or = LowerFormatOperand(lowerer, step_frame, format);
   if (!format_or) return std::unexpected(std::move(format_or.error()));
   const mir::ExprId lowered_format = body.Add(*std::move(format_or));
   const mir::ExprId format_id =
       ConvertToType(unit, body, lowered_format, unit.builtins.string);
 
   std::vector<mir::ExprId> operands;
-  operands.reserve(args.size() - arg_offset - 1);
-  for (std::size_t i = arg_offset + 1; i < args.size(); ++i) {
-    auto operand_or = BuildRuntimeFormatOperand(lowerer, step_frame, args[i]);
+  operands.reserve(arguments.size());
+  for (const std::optional<hir::ExprId>& argument : arguments) {
+    auto operand_or = BuildRuntimeFormatOperand(lowerer, step_frame, argument);
     if (!operand_or) return std::unexpected(std::move(operand_or.error()));
     operands.push_back(*operand_or);
   }
@@ -1045,7 +1043,8 @@ auto BuildFormatStringTextExpr(
       return BuildFormatCallExpr(unit, block, items_array, as);
     }
   }
-  return BuildRuntimeFormatCallExpr(lowerer, frame, call, arg_offset, as);
+  return BuildRuntimeFormatCallExpr(
+      lowerer, frame, format, arguments.subspan(arg_offset + 1), as);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

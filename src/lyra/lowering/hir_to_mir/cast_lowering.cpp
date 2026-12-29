@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
@@ -280,6 +281,28 @@ auto ToContainer(
   RefuseConversion("an array");
 }
 
+// A `null` held before it met a class handle, taken as the null of the handle's
+// type `destination`. The other value of a reference to `void`, a chandle,
+// converts to no other type (LRM 6.14). It is evaluated already, so nothing is
+// lost by not reading what holds it.
+auto HeldNullAt(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId operand,
+    mir::TypeId destination) -> mir::Expr {
+  const mir::Expr& held = block.Get(operand);
+  const auto* source = unit.types.Get(held.type).As<mir::UnmanagedRefType>();
+  if (source == nullptr || source->pointee != unit.builtins.void_type) {
+    RefuseConversion("a class handle");
+  }
+  const auto* read = std::get_if<mir::CopyExpr>(&held.data);
+  if (!mir::IsConstant(held.data) &&
+      (read == nullptr ||
+       !mir::ReferencedLocal(block.Get(read->place).data).has_value())) {
+    throw InternalError(
+        "HeldNullAt: converting a `null` would drop what computes it");
+  }
+  return mir::Expr{.data = mir::NullLiteral{}, .type = destination};
+}
+
 // LRM 8.14: an object of a subclass is also an object of its base class, so a
 // handle to one is a value of a variable declared with the base class, and of
 // one declared with an interface class it implements (LRM 8.26.5). The object
@@ -291,7 +314,7 @@ auto ToClassHandle(
     return mir::Expr{
         .data = mir::CastExpr{.operand = operand}, .type = destination};
   }
-  RefuseConversion("a class handle");
+  return HeldNullAt(unit, block, operand, destination);
 }
 
 }  // namespace
@@ -479,15 +502,6 @@ auto ConvertToPropagatedType(
   }
   return block.Add(
       BuildPropagatedConversion(unit, block, operand_id, dst_type));
-}
-
-auto OperandAtHandleType(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    mir::ExprId operand_id, mir::TypeId compared_with) -> mir::ExprId {
-  if (!unit.types.Get(compared_with).Is<mir::ManagedRefType>()) {
-    return operand_id;
-  }
-  return ConvertToType(unit, block, operand_id, compared_with);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

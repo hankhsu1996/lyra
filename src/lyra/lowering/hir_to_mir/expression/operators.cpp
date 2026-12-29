@@ -217,35 +217,17 @@ auto BuildMirBinaryExpr(
             mir::OneBitAnswerType(unit, std::array{lhs_type, rhs_type})));
   };
 
-  // A handle is compared with one of a class it extends or implements, the
-  // same object whichever class it is seen as (LRM 8.15, 8.26.5), so both
-  // operands of an equality are brought to one handle's type where one of them
-  // is a handle. Operands of any other kind are left as they are.
-  struct Comparands {
-    mir::ExprId lhs;
-    mir::ExprId rhs;
-  };
-  const auto comparands = [&] {
-    const mir::TypeId compared_at =
-        unit.types.Get(lhs_type).Is<mir::ManagedRefType>() ? lhs_type
-                                                           : rhs_type;
-    return Comparands{
-        .lhs = OperandAtHandleType(unit, block, lhs_named, compared_at),
-        .rhs = OperandAtHandleType(unit, block, rhs_named, compared_at)};
-  };
   // LRM 11.4.5 `==` and `!=`.
   const auto logical_equality = [&](support::EqualityItem item) {
-    const Comparands compared = comparands();
-    return block.Get(BuildEquality(
-        unit, block, item, compared.lhs, compared.rhs, result_type));
+    return block.Get(
+        BuildEquality(unit, block, item, lhs_named, rhs_named, result_type));
   };
   // LRM 11.4.5 `===` over any data type, an aggregate included. The clause
   // makes the result always a known 1'b0 or 1'b1, so the question answers with
   // a two-state bit whatever its operands carry, and a context wanting another
   // representation takes the conversion.
   const auto case_equality = [&] {
-    const Comparands compared = comparands();
-    return BuildCaseEquality(unit, block, compared.lhs, compared.rhs);
+    return BuildCaseEquality(unit, block, lhs_named, rhs_named);
   };
 
   switch (op) {
@@ -442,6 +424,29 @@ auto LowerHirBinaryExpr(
   return domain.Binary(b.op, *lhs_or, *rhs_or, result_type);
 }
 
+namespace {
+
+// Where a conversion's operand is read. The sampled value of a constant cast
+// is its argument's current value, past ones included (LRM 16.5.1), so an
+// assertion reading as of the Preponed region or of an earlier tick reads
+// under one as it is now; every other conversion reads its operand where the
+// conversion is read.
+auto OperandFrameOf(hir::ConversionKind kind, const WalkFrame& frame)
+    -> WalkFrame {
+  switch (kind) {
+    case hir::ConversionKind::kConstCast:
+      return frame.WithReadsAsOf(ReadsAsOf::kNow).WithPriorTicks({});
+    case hir::ConversionKind::kImplicit:
+    case hir::ConversionKind::kPropagated:
+    case hir::ConversionKind::kStreamingConcat:
+    case hir::ConversionKind::kExplicit:
+    case hir::ConversionKind::kBitstreamCast:
+    case hir::ConversionKind::kCondition:
+      return frame;
+  }
+  throw InternalError("OperandFrameOf: unknown hir::ConversionKind");
+}
+
 // Whether `expr` is of `null`'s type, which a value of it has only until a
 // conversion says which type it is a value of.
 template <ValueLowerer Lowerer>
@@ -452,6 +457,10 @@ auto IsOfNullType(const Lowerer& lowerer, const hir::Expr& expr) -> bool {
       .template Is<hir::NullType>();
 }
 
+// An expression of `null`'s type taken as a value of `type` (LRM 8.4, 6.14,
+// 25.9): `null` itself is the null of `type`, a conditional choosing among
+// `null`s is the conditional at `type`, its predicate evaluated as written and
+// each arm taken the same way, and a constant cast of one is what it casts.
 template <ValueLowerer Lowerer>
 auto LowerNullAt(
     Lowerer& lowerer, WalkFrame frame, const hir::Expr& source,
@@ -459,15 +468,22 @@ auto LowerNullAt(
   if (const auto* chosen = std::get_if<hir::ConditionalExpr>(&source.data)) {
     return LowerHirConditionalExpr(lowerer, frame, *chosen, type);
   }
+  if (const auto* cast = std::get_if<hir::ConversionExpr>(&source.data)) {
+    return LowerNullAt(
+        lowerer, OperandFrameOf(cast->kind, frame),
+        lowerer.HirExprs().Get(cast->operand), type);
+  }
   const auto* primary = std::get_if<hir::PrimaryExpr>(&source.data);
   if (primary == nullptr ||
       !std::holds_alternative<hir::NullLiteral>(primary->data)) {
     throw InternalError(
         "hir_to_mir: an expression of null's type is neither `null` nor a "
-        "conditional choosing among them -- please report this as a bug");
+        "conditional or a constant cast of one");
   }
   return lowerer.DomainAt(frame).Null(type);
 }
+
+}  // namespace
 
 // The conditional operator: a selection by its predicate, a series of clauses,
 // between its two expressions (LRM 11.4.11, 12.6.3). A third operand that is
@@ -521,31 +537,6 @@ auto LowerHirConditionalExpr(
       arms, value_of(conditional->else_value), result_type);
 }
 
-namespace {
-
-// Where a conversion's operand is read. The sampled value of a constant cast
-// is its argument's current value, past ones included (LRM 16.5.1), so an
-// assertion reading as of the Preponed region or of an earlier tick reads
-// under one as it is now; every other conversion reads its operand where the
-// conversion is read.
-auto OperandFrameOf(hir::ConversionKind kind, const WalkFrame& frame)
-    -> WalkFrame {
-  switch (kind) {
-    case hir::ConversionKind::kConstCast:
-      return frame.WithReadsAsOf(ReadsAsOf::kNow).WithPriorTicks({});
-    case hir::ConversionKind::kImplicit:
-    case hir::ConversionKind::kPropagated:
-    case hir::ConversionKind::kStreamingConcat:
-    case hir::ConversionKind::kExplicit:
-    case hir::ConversionKind::kBitstreamCast:
-    case hir::ConversionKind::kCondition:
-      return frame;
-  }
-  throw InternalError("OperandFrameOf: unknown hir::ConversionKind");
-}
-
-}  // namespace
-
 template <ValueLowerer Lowerer>
 auto LowerHirConversionExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::ConversionExpr& cv,
@@ -570,9 +561,6 @@ template auto LowerHirBinaryExpr(
     -> diag::Result<ValueOf<ExprLowerer>>;
 template auto LowerHirConditionalExpr(
     ExprLowerer&, WalkFrame, const hir::ConditionalExpr&, mir::TypeId)
-    -> diag::Result<ValueOf<ExprLowerer>>;
-template auto LowerNullAt(
-    ExprLowerer&, WalkFrame, const hir::Expr&, mir::TypeId)
     -> diag::Result<ValueOf<ExprLowerer>>;
 template auto LowerHirConversionExpr(
     ExprLowerer&, WalkFrame, const hir::ConversionExpr&, mir::TypeId)

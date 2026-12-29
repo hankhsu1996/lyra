@@ -366,10 +366,13 @@ what the construct means.
   is `void`; a virtual interface, LRM 25.9, whose pointee is its interface's object). A variable
   holds either in a cell, defaults to null, prints and compares by identity, which no machine
   pointer does; a chandle crosses a foreign call as the machine pointer by a conversion, as an
-  integral value crosses as its words. `null` has no type of its own: it reaches MIR only at the
-  type its use gives it, which HIR states as a conversion -- the other operand's, or, formatted, the
-  chandle's, since a handle naming nothing prints alike whatever type of handle it is (LRM 21.2.1.6)
-  -- as the null of that type.
+  integral value crosses as its words. A `null` is the null of the type its use gives it, which HIR
+  states as a conversion to the other operand's type. One looked for among several, as the subject
+  of a case statement or the left of `inside` is, may meet a handle type in each, so each comparison
+  brings it to the handle's type it is made at. One that meets no handle -- a condition, a
+  comparison with another `null`, a formatted argument -- is a reference to `void` owning nothing,
+  as C++ holds a `std::nullptr_t` as a pointer to `void`, and tests false, compares and prints as
+  any handle naming nothing does (LRM 21.2.1.6).
 - Opening a class handle, as a call of the library's entry that answers a pointer to the object the
   handle names, which the dereference then reads through, as rustc's `ElaborateBoxDerefs` states a
   `Box`'s dereference through the pointer inside it. A handle naming no object fails the design

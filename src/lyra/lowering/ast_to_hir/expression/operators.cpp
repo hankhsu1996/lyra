@@ -84,12 +84,6 @@ auto ComparandsOf(
     hir::ExprId rhs) -> Comparands {
   const hir::TypeId lhs_type = frame.Exprs().Get(lhs).type;
   const hir::TypeId rhs_type = frame.Exprs().Get(rhs).type;
-  if (IsNull(types, lhs_type) && IsNull(types, rhs_type)) {
-    const hir::TypeId chandle = types.Intern(hir::Type{hir::ChandleType{}});
-    return Comparands{
-        .lhs = NullAsTypeOf(types, frame, lhs, chandle),
-        .rhs = NullAsTypeOf(types, frame, rhs, chandle)};
-  }
   return Comparands{
       .lhs = NullAsTypeOf(types, frame, lhs, rhs_type),
       .rhs = NullAsTypeOf(types, frame, rhs, lhs_type)};

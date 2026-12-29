@@ -213,6 +213,10 @@ struct FormatArg {
   // `arg`, a net's value, carrying the text of the net's strength besides.
   [[nodiscard]] static auto OfNet(const FormatArg& arg, const String& strength)
       -> FormatArg;
+
+  // An empty argument, which has no value and reads as one space under every
+  // conversion (LRM 21.2.1).
+  [[nodiscard]] static auto Empty() -> FormatArg;
 };
 
 // Whether `kind` writes a value without formatting rather than as text (LRM
@@ -293,6 +297,12 @@ inline auto FormatArg::OfNet(const FormatArg& arg, const String& strength)
   FormatArg net = arg;
   net.strength = &strength;
   return net;
+}
+inline auto FormatArg::Empty() -> FormatArg {
+  return FormatArg{
+      nullptr, [](const FormatSpec&, const FormatArg&, FormatContext& ctx) {
+        ctx.out.push_back(' ');
+      }};
 }
 template <typename Host>
 FormatArg::FormatArg(const RealValue<Host>& value)

@@ -7196,6 +7196,10 @@ auto lyra_rt_record_format_arg_make(
   return Emplace(out, arg);
 }
 
+auto lyra_rt_empty_format_arg_make(void* out) -> void* {
+  return Emplace(out, FormatArg::Empty());
+}
+
 auto lyra_rt_unmanagedref_format_arg_make(const void* value, void* out)
     -> void* {
   return Emplace(out, MakeFormatArg(Read<UnmanagedRef>(value)));
