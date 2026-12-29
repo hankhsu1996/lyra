@@ -23,7 +23,7 @@ class RuntimeProcess;
 // A process's having been started inside a disable target (LRM 9.6.2), as a
 // node of the target's list. The process's record of the target owns it, so it
 // stands from when the process is made until it terminates.
-struct TargetMembership : IntrusiveListNode<TargetMembership> {
+struct TargetMembership : IntrusiveListNode {
   RuntimeProcess* process = nullptr;
 };
 
@@ -117,7 +117,7 @@ extern template union NoDestructor<CancellationTarget>;
 //
 // An activation leaves one target at a time, so `leaving` with the activation
 // is the whole of a departure to a target.
-struct CancellableActivation : IntrusiveListNode<CancellableActivation> {
+struct CancellableActivation : IntrusiveListNode {
   CancellableActivation();
   CancellableActivation(const CancellableActivation&) = delete;
   auto operator=(const CancellableActivation&)

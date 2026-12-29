@@ -74,10 +74,6 @@ class TailValue {
   }
 
  protected:
-  // The value lies at the tail, or in `spilled` where it does not lie inline.
-  explicit TailValue(void* spilled)
-      : bytes_(spilled != nullptr ? spilled : Tail()) {
-  }
   ~TailValue() = default;
 
   // Whether the value is spilled, which only the storage that made the place
@@ -89,6 +85,14 @@ class TailValue {
   }
 
  private:
+  // Only `Storage` builds this, so nothing is taken for a storage it is not.
+  friend Storage;
+
+  // The value lies at the tail, or in `spilled` where it does not lie inline.
+  explicit TailValue(void* spilled)
+      : bytes_(spilled != nullptr ? spilled : Tail()) {
+  }
+
   [[nodiscard]] auto Self() const -> const Storage& {
     return static_cast<const Storage&>(*this);
   }

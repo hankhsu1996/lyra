@@ -30,7 +30,7 @@ class RuntimeEffects;
 // it does when it fires is bound once and reads its owner, which holds the
 // value of the one propagation pending -- every new value arms the timer again
 // -- so nothing is captured per change.
-class Timer : public IntrusiveListNode<Timer>,
+class Timer : public IntrusiveListNode,
               public std::enable_shared_from_this<Timer> {
  public:
   Timer();

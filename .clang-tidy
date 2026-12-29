@@ -16,6 +16,11 @@
 # which is no error, among them. The standard has `$system` run a command as
 # C's `system` does (LRM 20.17.1). And a test draws the same numbers every run,
 # so that what it says of a tree is always the same.
+#
+# One asks a base handed its own derived class to be built by that class alone.
+# Every such base is, but a closure's: a closure is made by a braced list of its
+# captures, whose maker builds the base too, so its constructor is public, as
+# the language has it of any aggregate.
 Checks: >
   -*,
   google-*,
@@ -41,6 +46,7 @@ Checks: >
   -bugprone-easily-swappable-parameters,
   -bugprone-branch-clone,
   -bugprone-command-processor,
+  -bugprone-crtp-constructor-accessibility,
   -bugprone-derived-method-shadowing-base-method,
   -bugprone-random-generator-seed,
   -bugprone-signed-bitwise,

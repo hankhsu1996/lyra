@@ -6,9 +6,11 @@
 namespace lyra::runtime {
 
 // A link in an intrusive list: the list holds no storage of its own, and an
-// object is in one by being linked through this. `Node` derives from it and is
-// what the list holds -- a wait's membership on a target, a process's
-// membership on a disable target, a schedulable in a queue.
+// object is in one by being linked through this. What the list holds derives
+// from it -- a wait's membership on a target, a process's membership on a
+// disable target, a schedulable in a queue -- and is in one list at a time.
+// Which type that is, only the list has to know, since leaving one is the same
+// for a node of any.
 //
 // Whoever the node serves owns it, and the list only links it. So the relation
 // is recorded once and reached from both ends, and leaving the list is an
@@ -17,7 +19,6 @@ namespace lyra::runtime {
 // unlinks itself, so nothing is left able to reach what it named -- LRM 9.7
 // process control releases a process while it is parked, which is what makes
 // that direction reachable.
-template <class Node>
 struct IntrusiveListNode {
   IntrusiveListNode* prev = nullptr;
   IntrusiveListNode* next = nullptr;
@@ -103,7 +104,7 @@ struct IntrusiveListNode {
 // value from its base hook.
 template <class Node>
 class IntrusiveList {
-  using Link = IntrusiveListNode<Node>;
+  using Link = IntrusiveListNode;
 
  public:
   IntrusiveList() {
@@ -256,7 +257,7 @@ class IntrusiveList {
 // node leaves in constant time without the list, as from the list beside this.
 template <class Node>
 class IntrusiveHList {
-  using Link = IntrusiveListNode<Node>;
+  using Link = IntrusiveListNode;
 
  public:
   IntrusiveHList() = default;

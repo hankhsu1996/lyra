@@ -310,7 +310,7 @@ enum class WhenReached : std::uint8_t {
 //
 // One stands for every place every waiting process watches, so its size is a
 // cost per place of the whole design; it is held to it below.
-struct WaitMembership : IntrusiveListNode<WaitMembership> {
+struct WaitMembership : IntrusiveListNode {
   Observer observer;
 
   DecidingAndThrough deciding_and_through;
