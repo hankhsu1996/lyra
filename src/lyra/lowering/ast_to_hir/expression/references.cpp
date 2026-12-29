@@ -95,9 +95,9 @@ auto IsValidOnlyForItsCall(const slang::ast::VariableSymbol& var) -> bool {
 // to a real referent must not hide in a catch-all and surface as a spurious
 // "unsupported" -- the failure mode that let a hierarchically reached parameter
 // read as an unsupported reference. Listing every kind forces a deliberate
-// classification of each (a plausible referent like a specparam is a conscious
-// entry, not a silent omission), and a kind added by a future slang release
-// fails to compile until it is classified here.
+// classification of each (a plausible referent like a primitive's port is a
+// conscious entry, not a silent omission), and a kind added by a future slang
+// release fails to compile until it is classified here.
 auto ResolveReferent(
     const slang::ast::ValueSymbol& value, const WalkFrame& frame,
     source::SpanId span) -> diag::Result<NamedReferent> {
@@ -129,6 +129,7 @@ auto ResolveReferent(
     }
 
     case SymbolKind::Parameter:
+    case SymbolKind::Specparam:
       return declared(Referent::kParameterConstant);
     case SymbolKind::EnumValue:
       return declared(Referent::kEnumConstant);
@@ -168,11 +169,6 @@ auto ResolveReferent(
       return declared(Referent::kPatternBinding);
     case SymbolKind::Net:
       return declared(Referent::kNetStorage);
-
-    // A specparam is a constant (LRM 6.20.4) and belongs with the two above by
-    // what it is; it stands here because the front end declares it apart.
-    case SymbolKind::Specparam:
-      return declared(Referent::kSpecparam);
 
     // The rest of what a value reference can denote, each with its own
     // vocabulary in the standard.
@@ -317,9 +313,6 @@ namespace {
 // misclassified there.
 auto UnsupportedReferentMessage(Referent referent) -> base::DiagMessage {
   switch (referent) {
-    // LRM 6.20.5.
-    case Referent::kSpecparam:
-      return base::DiagMessage("a 'specparam' is not yet supported");
     // LRM 29.
     case Referent::kPrimitivePort:
       return base::DiagMessage(
@@ -414,29 +407,28 @@ auto MakeEnumValueExpr(
   return MakeIntegralLiteralExpr(cv.integer(), type, span);
 }
 
-// A parameter read here is folded to the value one elaboration gave it. This
-// unit's own and another instance's are folded as elaboration settled them,
-// and a namespace's as that namespace published it. For this unit's own that
-// holds only where the value varies with nothing but the parameterization of
-// the unit, package or class declaring it, since a parameterization is an
-// artifact of its own. One that varies with something else is resolved to its
-// declaration instead -- one a generate block declares, which varies with the
-// index; one the instance is handed when it is built (LRM 23.10.2), or works
-// out from such a value, which varies per instance; and a constant a
-// subroutine or a procedural block declares from either, which its body
-// holds. One of these that every object of this unit holds alike is folded
+// A parameter or specparam read here is folded to the value one elaboration
+// gave it. This unit's own and another instance's are folded as elaboration
+// settled them, and a namespace's as that namespace published it. For this
+// unit's own that holds only where the value varies with nothing but the
+// parameterization of the unit, package or class declaring it, since a
+// parameterization is an artifact of its own. One that varies with something
+// else is resolved to its declaration instead -- one a generate block declares,
+// which varies with the index; one the instance is handed when it is built (LRM
+// 23.10.2), or works out from such a value, which varies per instance; and a
+// constant a subroutine or a procedural block declares from either, which its
+// body holds. One of these that every object of this unit holds alike is folded
 // here too, each lowering folding its own value.
 auto MakeParameterConstantExpr(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
-    const slang::ast::Symbol& sym, const slang::ast::Type& type,
+    const slang::ast::ValueSymbol& param, const slang::ast::Type& type,
     source::Span span) -> diag::Result<hir::Expr> {
   if (type.isUnbounded()) {
     return MakeUnevaluatedUnboundedExpr(unit_lowerer, frame, span);
   }
   auto type_id = unit_lowerer.InternType(type, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
-  auto value = unit_lowerer.ParameterValueOf(
-      sym.as<slang::ast::ParameterSymbol>(), frame.InternSpan(span));
+  auto value = unit_lowerer.ParameterValueOf(param, frame.InternSpan(span));
   if (!value) return std::unexpected(std::move(value.error()));
   return MakeConstantValueExpr(
       *std::move(value), *type_id, frame.InternSpan(span));
@@ -628,8 +620,8 @@ auto LowerImplicitMemberExpr(
   // A value parameter of a parameterized class (LRM 8.25) is fixed by the
   // specialization the class is, so it names a value already known and folds
   // exactly as the bare name does.
-  if (member.kind == slang::ast::SymbolKind::Parameter) {
-    return MakeParameterConstantExpr(unit_lowerer, frame, member, type, span);
+  if (const auto* param = member.as_if<slang::ast::ParameterSymbol>()) {
+    return MakeParameterConstantExpr(unit_lowerer, frame, *param, type, span);
   }
   // LRM 8.11.
   return diag::Fail(
@@ -742,7 +734,6 @@ auto LowerNamedValue(
       return MakeProceduralVarRefExpr(
           unit_lowerer, frame, *local, *named.type, span);
     }
-    case Referent::kSpecparam:
     case Referent::kPrimitivePort:
     case Referent::kClockingOutput:
     case Referent::kStructureMember:
@@ -781,8 +772,7 @@ auto LowerHierarchicalValue(
     // unit holds it alike. Any other of this instance, held by each object
     // built from its scope, is reached there as a variable is.
     case Referent::kParameterConstant: {
-      if (unit_lowerer.ReadsParameterFromCell(
-              target.as<slang::ast::ParameterSymbol>())) {
+      if (unit_lowerer.ReadsParameterFromCell(target)) {
         auto type_id = unit_lowerer.InternExpressionType(hve, span);
         if (!type_id) return std::unexpected(std::move(type_id.error()));
         auto reached = unit_lowerer.ResolveValueTarget(
@@ -808,7 +798,6 @@ auto LowerHierarchicalValue(
           "at a property of one");
     case Referent::kThisHandle:
       return FailOnCurrentInstanceHandle(frame.InternSpan(span));
-    case Referent::kSpecparam:
     case Referent::kPrimitivePort:
     case Referent::kClockingOutput:
     case Referent::kAssertionLocal:
@@ -865,7 +854,6 @@ auto LowerArbitrarySymbol(
       }
       case Referent::kParameterConstant:
       case Referent::kEnumConstant:
-      case Referent::kSpecparam:
       case Referent::kClassProperty:
       case Referent::kThisHandle:
       case Referent::kPatternBinding:

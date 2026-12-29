@@ -17,6 +17,7 @@
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/climb.hpp"
 #include "lyra/lowering/ast_to_hir/connected_interface.hpp"
+#include "lyra/lowering/ast_to_hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/outside_reach.hpp"
 #include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
 
@@ -50,7 +51,7 @@ auto EnvironmentOf(const slang::ast::InstanceSymbol& inst) -> Environment {
 Environment::Environment(
     const slang::ast::InstanceBodySymbol& reader,
     ParametersOfInstance parameters, ClassHomes class_homes,
-    const std::vector<const slang::ast::ParameterSymbol*>& foreign_parameters,
+    const std::vector<const slang::ast::ValueSymbol*>& foreign_parameters,
     PortBindings ports)
     : reader_(&reader),
       parameters_(std::move(parameters)),
@@ -81,15 +82,15 @@ auto Environment::ReachOf(const slang::ast::Scope& scope) const
           scope.asSymbol().name));
 }
 
-auto Environment::SettledValueOf(const slang::ast::ParameterSymbol& parameter)
-    const -> const slang::ConstantValue& {
+auto Environment::ForeignValueOf(const slang::ast::ValueSymbol& parameter) const
+    -> const slang::ConstantValue& {
   // Another instance's parameter is to this body what a template argument of
   // another class is to a C++ template reading it, so the body is compiled with
   // the constant elaboration settled it to wherever it reads it -- its object's
   // construction included, which runs before any route to another object
   // exists -- whatever that instance's objects store.
   if (foreign_parameters_.contains(&parameter)) {
-    return parameter.getValue();
+    return SettledValueOf(parameter);
   }
   throw InternalError(
       std::format(

@@ -215,14 +215,6 @@ auto CompiledBodiesOfGenerate(std::string_view source, std::size_t depth)
   return BodiesOfGenerate(*design, depth);
 }
 
-// How many units `definition` was compiled into across the design `source`.
-auto CompiledUnitsOf(std::string_view source, std::string_view definition)
-    -> std::size_t {
-  const auto design = LowerDesign(source);
-  if (!design.has_value()) return 0;
-  return UnitsOf(*design, definition);
-}
-
 TEST(ArtifactCount, RepeatedBlocksAreCompiledOnce) {
   // Eight blocks, one body: every block declares the same thing and reads the
   // index, which is a value each construction is handed (LRM 27.4).
@@ -900,26 +892,37 @@ endmodule
 TEST(ArtifactCount, AValueWorkedOutFromASuppliedOneIsCompiledOnce) {
   // A constant written from a supplied parameter varies with it, instance by
   // instance, and is read only as a value; it decides no more than the value
-  // it is written from.
-  EXPECT_EQ(
-      CompiledUnitsOf(
-          R"(
+  // it is written from. A specparam is such a constant, whether the module's
+  // body or a specify block declares it (LRM 6.20.5).
+  const auto design = LowerDesign(R"(
 module Leaf #(parameter int K = 0, parameter int D = K + 100)
     (input bit c, output int o);
   localparam int L = K * 2 + 1;
   always @(posedge c) o <= L + D;
 endmodule
 
+module Timed #(parameter int K = 0) (input bit c, output int o);
+  specparam HOLD = K * 2 + 1;
+  specify
+    specparam RISE = HOLD + 1;
+  endspecify
+  always @(posedge c) o <= #HOLD RISE;
+endmodule
+
 module Top;
   bit clk;
-  int o [4];
+  int o [4], timed [4];
   for (genvar i = 0; i < 4; i += 1) begin : g
     Leaf #(.K(i)) u (.c(clk), .o(o[i]));
+    Timed #(.K(i)) t (.c(clk), .o(timed[i]));
   end
 endmodule
-)",
-          "Leaf"),
-      1U);
+)");
+  ASSERT_TRUE(design.has_value());
+  for (const std::string_view definition : {"Leaf", "Timed"}) {
+    EXPECT_EQ(UnitsOf(*design, definition), 1U) << definition;
+    EXPECT_EQ(BodiesOf(*design, definition), 1U) << definition;
+  }
 }
 
 TEST(ArtifactCount, ARangeTheFrontEndFoldsIsSeenAndCompiledPerValue) {

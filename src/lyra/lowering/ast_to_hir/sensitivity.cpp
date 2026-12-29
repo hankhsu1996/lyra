@@ -588,7 +588,8 @@ template <typename Collect>
 auto ContentsCollected(
     const slang::ast::Symbol& containing_symbol,
     const NodeDeclarations& declarations, Collect collect) -> TextContents {
-  slang::ast::EvalContext eval_context(containing_symbol);
+  slang::ast::EvalContext eval_context(
+      containing_symbol, slang::ast::EvalFlags::SpecparamsAllowed);
   TextContents contents;
   TextCollector collector(eval_context, contents.names, contents.calls);
   collect(collector);

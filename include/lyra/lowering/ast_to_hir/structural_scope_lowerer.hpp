@@ -223,9 +223,9 @@ class StructuralScopeLowerer : public ExprLowerer {
       WalkFrame frame) -> diag::Result<std::optional<hir::DescribedDataObject>>;
   // What such a reader finds of a parameter or a specparam every object of the
   // scope holds alike, written in `lexical_scope` (LRM 37.28): the value
-  // `settled` elaboration gave it.
+  // elaboration gave it.
   auto DescribedConstantOf(
-      const slang::ast::ValueSymbol& value, const slang::ConstantValue& settled,
+      const slang::ast::ValueSymbol& value,
       std::optional<hir::ProceduralScopeId> lexical_scope, WalkFrame frame)
       -> diag::Result<std::optional<hir::DescribedDataObject>>;
   // What such a reader finds of a type parameter written in `lexical_scope`

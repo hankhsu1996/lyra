@@ -11,7 +11,22 @@
 #include "lyra/source/span.hpp"
 #include "lyra/source/span_id.hpp"
 
+namespace slang::ast {
+class Symbol;
+class ValueSymbol;
+}  // namespace slang::ast
+
 namespace lyra::lowering::ast_to_hir {
+
+// `symbol` where it declares a constant holding a value, which a value
+// parameter (LRM 6.20.2) and a specparam (LRM 6.20.5) alike do; null for any
+// other declaration.
+auto DeclaredConstant(const slang::ast::Symbol& symbol)
+    -> const slang::ast::ValueSymbol*;
+
+// The value the front end settled `constant`, a declared constant, to.
+auto SettledValueOf(const slang::ast::ValueSymbol& constant)
+    -> const slang::ConstantValue&;
 
 // A value the front end settled, `cv` of the type `type`, in its HIR form: a
 // scalar leaf, or an unpacked aggregate's values in position order, each at

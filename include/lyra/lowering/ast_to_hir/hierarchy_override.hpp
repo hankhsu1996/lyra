@@ -10,6 +10,7 @@
 namespace slang::ast {
 class Expression;
 class ParameterSymbol;
+class ValueSymbol;
 }  // namespace slang::ast
 
 namespace lyra::lowering::ast_to_hir {
@@ -38,8 +39,9 @@ namespace lyra::lowering::ast_to_hir {
 // no object built from this elaboration is left to: one that does not hold for
 // the values the other parameters were given here, or one of another type than
 // the parameter has here, which a parameter declared with no type and no range
-// takes from its value (LRM 6.20.2).
+// takes from its value (LRM 6.20.2). A specparam's value is always the one its
+// declaration writes (LRM 6.20.5).
 [[nodiscard]] auto ValueWrittenAtDeclaration(
-    const slang::ast::ParameterSymbol& param) -> const slang::ast::Expression*;
+    const slang::ast::ValueSymbol& param) -> const slang::ast::Expression*;
 
 }  // namespace lyra::lowering::ast_to_hir

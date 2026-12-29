@@ -31,6 +31,7 @@
 #include <slang/ast/symbols/InstanceSymbols.h>
 #include <slang/ast/symbols/MemberSymbols.h>
 #include <slang/ast/symbols/PortSymbols.h>
+#include <slang/ast/symbols/SpecifySymbols.h>
 #include <slang/ast/symbols/SubroutineSymbols.h>
 #include <slang/ast/symbols/ValueSymbol.h>
 #include <slang/ast/symbols/VariableSymbols.h>
@@ -831,6 +832,13 @@ void UnitLowerer::DeclareMemberIdentities(
         DeclareMemberIdentities(item, into);
       }
       return;
+    // Nor does a specify block, whose specparams are this scope's (LRM 30.3).
+    case SymbolKind::SpecifyBlock:
+      for (const auto& item :
+           OwnMembersOf(member.as<slang::ast::SpecifyBlockSymbol>())) {
+        DeclareMemberIdentities(item, into);
+      }
+      return;
     case SymbolKind::Modport:
       DeclareModportEvaluators(member.as<slang::ast::ModportSymbol>(), into);
       return;
@@ -867,14 +875,15 @@ void UnitLowerer::DeclareMemberIdentities(
               .symbol = &value, .id = id, .holder = published.class_path});
       return;
     }
-    // A parameter each object built from this scope is handed or works out is
-    // held by each of them, so a name this instance writes reaches it there as
-    // it reaches a variable (LRM 23.6). One the specialization fixes is a
-    // constant of the specialization, which a name reaching it reads as one. A
-    // name another instance writes reads either kind as the constant it
-    // settled to.
-    case SymbolKind::Parameter: {
-      const auto& param = member.as<slang::ast::ParameterSymbol>();
+    // A parameter or specparam each object built from this scope is handed or
+    // works out is held by each of them, so a name this instance writes reaches
+    // it there as it reaches a variable (LRM 23.6). One the specialization
+    // fixes is a constant of the specialization, which a name reaching it reads
+    // as one. A name another instance writes reads either kind as the constant
+    // it settled to.
+    case SymbolKind::Parameter:
+    case SymbolKind::Specparam: {
+      const auto& param = member.as<slang::ast::ValueSymbol>();
       if (!HeldByEachObject(param)) return;
       const hir::StructuralDataObjectId id =
           decls.structural_data_objects.Declare();
@@ -946,7 +955,6 @@ void UnitLowerer::DeclareMemberIdentities(
     case SymbolKind::ForwardingTypedef:
     case SymbolKind::NetType:
     case SymbolKind::TypeParameter:
-    case SymbolKind::Specparam:
     case SymbolKind::DefParam:
     case SymbolKind::Genvar:
     case SymbolKind::ExplicitImport:
@@ -980,7 +988,6 @@ void UnitLowerer::DeclareMemberIdentities(
     case SymbolKind::CoverageBin:
     case SymbolKind::Primitive:
     case SymbolKind::PrimitivePort:
-    case SymbolKind::SpecifyBlock:
     case SymbolKind::TimingPath:
     case SymbolKind::PulseStyle:
     case SymbolKind::SystemTimingCheck:
@@ -1197,7 +1204,7 @@ void UnitLowerer::DeclareProceduralStatics(
   }
 }
 
-auto UnitLowerer::ValueSourceOf(const slang::ast::ParameterSymbol& param) const
+auto UnitLowerer::ValueSourceOf(const slang::ast::ValueSymbol& param) const
     -> ParameterValueSource {
   // The sources are kept by where a parameter is declared, which another
   // instance of the same definition shares; its value is the constant it
@@ -1229,8 +1236,8 @@ auto UnitLowerer::IsStaticLocal(const slang::ast::Symbol& member) const
          (constant != nullptr && HeldByEachObject(*constant));
 }
 
-auto UnitLowerer::HeldByEachObject(
-    const slang::ast::ParameterSymbol& param) const -> bool {
+auto UnitLowerer::HeldByEachObject(const slang::ast::ValueSymbol& param) const
+    -> bool {
   switch (ValueSourceOf(param)) {
     case ParameterValueSource::kSettledAtElaboration:
       return false;

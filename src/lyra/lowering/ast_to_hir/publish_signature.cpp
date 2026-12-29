@@ -1143,7 +1143,7 @@ auto UnitLowerer::DeclarationStorage(const slang::ast::ValueSymbol& value)
   if (const auto binding = ReferenceBindingOf(value)) {
     return hir::PublishedStorage{hir::ReferenceStorage{.binding = *binding}};
   }
-  if (value.kind == slang::ast::SymbolKind::Parameter) {
+  if (DeclaredConstant(value) != nullptr) {
     return hir::PublishedStorage{hir::ConstantStorage{}};
   }
   if (IsDrivenVariable(value)) {
@@ -1457,24 +1457,24 @@ auto NamespaceLoweringNameOf(
 // it stands: blocks of one class may each settle a constant of their own (LRM
 // 27.4), so where each stands is what tells their values apart.
 auto HolderOf(
-    const slang::ast::ParameterSymbol& param,
-    const GenerateConstructs& generates) -> support::DefPath {
+    const slang::ast::ValueSymbol& param, const GenerateConstructs& generates)
+    -> support::DefPath {
   return DefPathOf(param.getParentScope()->asSymbol(), PathNames(generates));
 }
 
 }  // namespace
 
 auto UnitLowerer::ParameterValueOf(
-    const slang::ast::ParameterSymbol& param, source::SpanId span) const
+    const slang::ast::ValueSymbol& param, source::SpanId span) const
     -> diag::Result<hir::ConstantValue> {
   if (Owns(param)) {
-    return MakeConstantValue(param.getValue(), param.getType(), span);
+    return MakeConstantValue(SettledValueOf(param), param.getType(), span);
   }
   // Another instance's parameter is the constant the environment says it
   // settled to; a namespace's is the value it published.
   if (StandsInAnotherInstance(*param.getParentScope())) {
     return MakeConstantValue(
-        environment_.SettledValueOf(param), param.getType(), span);
+        environment_.ForeignValueOf(param), param.getType(), span);
   }
   const std::string holding = NamespaceLoweringNameOf(param, Names());
   const auto& published = Signatures().ValuesOf(holding).parameters;

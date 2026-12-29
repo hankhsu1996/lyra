@@ -62,6 +62,7 @@
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/ast_to_hir/climb.hpp"
 #include "lyra/lowering/ast_to_hir/connected_interface.hpp"
+#include "lyra/lowering/ast_to_hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/covergroup_access.hpp"
 #include "lyra/lowering/ast_to_hir/expression/references.hpp"
 #include "lyra/lowering/ast_to_hir/expression/view_names.hpp"
@@ -1500,30 +1501,22 @@ auto UnitLowerer::DescendPublishedFrom(
 
 auto UnitLowerer::NameFilledDuringElaboration(
     const slang::ast::Symbol& named) const -> const slang::ast::ValueSymbol* {
-  if (named.kind != slang::ast::SymbolKind::Parameter &&
-      named.kind != slang::ast::SymbolKind::Genvar) {
+  const slang::ast::ValueSymbol* constant = DeclaredConstant(named);
+  if (constant == nullptr || HeldAlike(*constant)) {
     return nullptr;
   }
-  const auto* value = named.as_if<slang::ast::ValueSymbol>();
-  if (value == nullptr) {
-    return nullptr;
-  }
-  if (const auto* param = named.as_if<slang::ast::ParameterSymbol>();
-      param != nullptr && HeldAlike(*param)) {
-    return nullptr;
-  }
-  return LookupStructuralDataObjectBinding(*value).has_value() ? value
-                                                               : nullptr;
+  return LookupStructuralDataObjectBinding(*constant).has_value() ? constant
+                                                                  : nullptr;
 }
 
-auto UnitLowerer::HeldAlike(const slang::ast::ParameterSymbol& param) const
+auto UnitLowerer::HeldAlike(const slang::ast::ValueSymbol& param) const
     -> bool {
   return held_alike_ != nullptr && Owns(param) &&
          held_alike_->HoldsAlike(param);
 }
 
 auto UnitLowerer::ReadsParameterFromCell(
-    const slang::ast::ParameterSymbol& param) const -> bool {
+    const slang::ast::ValueSymbol& param) const -> bool {
   if (NameFilledDuringElaboration(param) != nullptr) {
     return true;
   }
@@ -2241,12 +2234,10 @@ auto UnitLowerer::StaticPrefixesWith(
         break;
       }
       // A value fixed before simulation starts never changes, so a read of one
-      // subscribes to nothing -- a parameter or an enumeration name (LRM 6.20,
-      // 6.19), and a specparam, which LRM 6.20.4 makes a constant too however
-      // little of it this compiler carries elsewhere.
+      // subscribes to nothing: a parameter, a specparam or an enumeration name
+      // (LRM 6.20.2, 6.20.5, 6.19).
       case Referent::kParameterConstant:
       case Referent::kEnumConstant:
-      case Referent::kSpecparam:
         break;
       case Referent::kPatternBinding:
         throw InternalError(

@@ -231,7 +231,6 @@ auto LowerVirtualInterfaceMember(
       case Referent::kEnumConstant:
         return name_through_held_instance(MakeEnumConstantExpr(
             unit_lowerer, frame, *resolved->symbol, member_type, span));
-      case Referent::kSpecparam:
       case Referent::kVariableStorage:
       case Referent::kNetStorage:
       case Referent::kClassProperty:
