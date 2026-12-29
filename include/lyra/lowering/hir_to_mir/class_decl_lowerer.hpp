@@ -91,11 +91,12 @@ class ClassDeclLowerer {
   // the class is not committed.
   void PopulateBodies(WalkFrame declaring_frame, StorageBringUp owner_bring_up);
 
-  // Keeps what every sampled value function in the class's methods and
-  // constructor keeps (LRM 16.9.3), as `KeepSampledHistories` keeps a body's,
-  // in the processes of whatever replicates the class's declaration: the
-  // instance of the scope declaring it, whose names the class's bodies resolve
-  // in, or the namespace declaring it.
+  // Keeps what every sampled value function in the class's methods, its
+  // constructor and the initializers of its static properties keeps (LRM
+  // 16.9.3), as `KeepSampledHistories` keeps a body's, in the processes of
+  // whatever replicates the class's declaration: the instance of the scope
+  // declaring it, whose names the class's bodies resolve in, or the namespace
+  // declaring it.
   [[nodiscard]] auto KeepSampledHistories(
       const WalkFrame& ctor_frame, ClockingEventProcesses& processes,
       const WalkFrame& activate_frame) const
@@ -170,6 +171,9 @@ class ClassDeclLowerer {
   // them.
   base::Translation<hir::MethodId, StaticCellBindings> method_statics_;
   StaticCellBindings ctor_static_bindings_;
+  // What the sampled value functions in the initializers of the static
+  // properties keep.
+  KeptHistories static_init_histories_;
   DeclaredScopes scopes_;
   // The class each run-time class makes the object holding its static
   // properties as, none for a class of no instance and for an interface class,

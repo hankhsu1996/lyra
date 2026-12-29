@@ -52,7 +52,8 @@ class SampledHistory {
 
   // Fills every entry with the expression's default sampled value (LRM 16.5.1).
   // Run where the design is activated, which is after every declaration
-  // initializer has run (LRM 10.5) and before any procedure can write.
+  // initializer has run (LRM 10.5) and before any procedure can write, and
+  // ahead of each read made before that, by an initializer or what one calls.
   void Install(const T& default_sampled_value, std::int64_t entries) {
     if (entries < 1) {
       throw InternalError(

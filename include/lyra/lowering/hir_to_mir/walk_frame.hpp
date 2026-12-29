@@ -268,6 +268,11 @@ struct WalkFrame {
   // of its own.
   bool runs_as_function_call = false;
 
+  // Whether the code being lowered may run before the design activates, as the
+  // initializer of a static variable does (LRM 10.5) and so what one calls may.
+  // Which of its calls do is known only at run time.
+  bool may_run_before_activation = false;
+
   // What evaluation the code being lowered is made for. A callable boundary
   // leaves it behind, since the report it hands on is a variable of this body.
   EvaluationContext evaluation_context = PotentiallyEvaluated{};
@@ -508,10 +513,20 @@ struct WalkFrame {
     return mir::EnclosingHops{hops - StructuralBaseHops()};
   }
 
+  // An initializer may make a function call, so a body running as one may run
+  // before the design activates unless its only callers are known not to.
   [[nodiscard]] auto WithRunsAsFunctionCall(bool as_function_call) const
       -> WalkFrame {
     WalkFrame next = *this;
     next.runs_as_function_call = as_function_call;
+    next.may_run_before_activation = as_function_call;
+    return next;
+  }
+
+  [[nodiscard]] auto WithMayRunBeforeActivation(bool may_run) const
+      -> WalkFrame {
+    WalkFrame next = *this;
+    next.may_run_before_activation = may_run;
     return next;
   }
 

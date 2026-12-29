@@ -1718,6 +1718,25 @@ a subroutine the interface imports included. No clause orders two initializers, 
 while `v` still holds null fails (25.9). Write the use in an `initial` procedure, which every
 reading allows.
 
+#### A sampled value function in an initializer
+
+```systemverilog
+Leaf leaf ();  // declares int late = 7
+int y = 5;
+int assigned = $past(y, 1, , @(posedge clk));
+int early = $past(leaf.late, 1, , @(posedge clk));
+```
+
+16.9.3 lets `$past` stand in any expression, and before any tick it answers the operand's default
+sampled value. 16.5.1 makes that "the value assigned in its declaration" for a static variable. An
+initializer is an expression run when it is reached, and no clause orders two of them (6.8, 10.5),
+so the text does not say what the answer is where the operand's declaration has yet to assign.
+
+Lyra answers what the operand holds there, as a plain read of it does: `assigned` is 5 and `early`
+is 0, since an instance's initializers run after those of the scope holding it. The value a
+declaration assigns may come from a function with effects, so it is not computed ahead of its turn.
+The answer for a net is its type's default, x, whatever it holds.
+
 #### A part of an integral random variable named by an ordering or a disable
 
 ```systemverilog

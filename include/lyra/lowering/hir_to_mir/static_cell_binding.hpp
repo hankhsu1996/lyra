@@ -12,6 +12,7 @@
 #include "lyra/base/registry.hpp"
 #include "lyra/hir/assertion.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/expression_arenas.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/process.hpp"
@@ -410,6 +411,13 @@ class KeptHistories {
 
   std::map<hir::ExprId, std::vector<Cell>> by_call_;
 };
+
+// Declares in `owner` what the sampled value functions of `code` keep, the
+// expressions a scope is written with outside its bodies: the initializers of
+// its variables, and in a module what its assignments and connections read.
+[[nodiscard]] auto DeclareScopeHistories(
+    const UnitLowerer& unit_lowerer, const StaticStorageOwner& owner,
+    const hir::ExpressionArenas& code) -> KeptHistories;
 
 // The field a cell of a body in the design hierarchy took. Such a body is
 // replicated with its instance, so its cells are that instance's fields and no

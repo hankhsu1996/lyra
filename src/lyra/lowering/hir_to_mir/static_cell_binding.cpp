@@ -129,6 +129,36 @@ void KeepAttemptsCells(
 
 namespace {
 
+// Declares in `owner` the cell of each piece the sampled value functions of
+// `code` keep (LRM 16.9.3), handing `keep` the call, the piece, the cell's home
+// and its type.
+template <class Keep>
+void DeclareHistories(
+    const UnitLowerer& unit_lowerer, const StaticStorageOwner& owner,
+    const hir::ExpressionArenas& code, const Keep& keep) {
+  for (const hir::ExprId call : SampledValueCalls(code.exprs)) {
+    const diag::FailureContext at(code.exprs.Get(call).span);
+    for (KeptPiece& kept :
+         KeptPieces(unit_lowerer.Hir().scope_classes, code, call)) {
+      // What keeps a piece is filled at every tick of its clock by a process
+      // started where its home is brought up: an instance's, or the design
+      // root's for a namespace's. A run-time class is made as the design
+      // resolves, with nothing to start one, so a class keeping its cells
+      // there was refused before its statics are bound.
+      if (std::holds_alternative<RunTimeClassStorage>(owner)) {
+        throw InternalError(
+            "DeclareHistories: a sampled value function keeps a piece in a "
+            "run-time class's storage -- please report this as a bug");
+      }
+      const mir::TypeId cell_type = SampledHistoryTypeOf(
+          unit_lowerer, code.exprs.Get(kept.piece).type, kept.kept_as);
+      keep(
+          call, std::move(kept), DeclareStaticCell(owner, cell_type),
+          cell_type);
+    }
+  }
+}
+
 auto BindCells(
     const UnitLowerer& unit_lowerer,
     const base::Registry<hir::ProceduralScopeDecl, hir::ProceduralScopeId>&
@@ -214,30 +244,17 @@ auto BindCells(
     enclosing.pop_back();
   };
   bind(bind, body.root_scope);
-  for (const hir::ExprId call : SampledValueCalls(body.code.exprs)) {
-    const diag::FailureContext at(body.code.exprs.Get(call).span);
-    for (KeptPiece& kept :
-         KeptPieces(unit_lowerer.Hir().scope_classes, body.code, call)) {
-      // What keeps a piece is filled at every tick of its clock by a process
-      // started where its home is brought up (LRM 16.9.3): an instance's, or
-      // the design root's for a namespace's. A run-time class is made as the
-      // design resolves, with nothing to start one, so a class keeping its
-      // cells there was refused before its statics are bound.
-      if (std::holds_alternative<RunTimeClassStorage>(owner)) {
-        throw InternalError(
-            "BindCells: a sampled value function keeps a piece in a "
-            "run-time class's storage -- please report this as a bug");
-      }
-      const mir::TypeId cell_type = SampledHistoryTypeOf(
-          unit_lowerer, body.code.exprs.Get(kept.piece).type, kept.kept_as);
-      bindings.push_back(
-          StaticCellBinding{
-              .of = SampledHistoryCell{.call = call, .kept = std::move(kept)},
-              .scope = body.root_scope,
-              .home = DeclareStaticCell(owner, cell_type),
-              .cell_type = cell_type});
-    }
-  }
+  DeclareHistories(
+      unit_lowerer, owner, body.code,
+      [&](hir::ExprId call, KeptPiece kept, StaticStorageHome home,
+          mir::TypeId cell_type) {
+        bindings.push_back(
+            StaticCellBinding{
+                .of = SampledHistoryCell{.call = call, .kept = std::move(kept)},
+                .scope = body.root_scope,
+                .home = home,
+                .cell_type = cell_type});
+      });
   if (std::vector<NamedScope> named = NamedScopesOf(scopes, body);
       !named.empty()) {
     keep(
@@ -519,6 +536,19 @@ void KeptHistories::Add(
     mir::TypeId cell_type) {
   by_call_[call].push_back(
       Cell{.kept = std::move(kept), .home = home, .cell_type = cell_type});
+}
+
+auto DeclareScopeHistories(
+    const UnitLowerer& unit_lowerer, const StaticStorageOwner& owner,
+    const hir::ExpressionArenas& code) -> KeptHistories {
+  KeptHistories histories;
+  DeclareHistories(
+      unit_lowerer, owner, code,
+      [&](hir::ExprId call, KeptPiece kept, StaticStorageHome home,
+          mir::TypeId cell_type) {
+        histories.Add(call, std::move(kept), home, cell_type);
+      });
+  return histories;
 }
 
 auto KeptHistories::PiecesOf(hir::ExprId call) const -> std::vector<KeptPiece> {

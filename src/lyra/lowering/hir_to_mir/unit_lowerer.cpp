@@ -1253,7 +1253,8 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
   value_code.result_type = unit_.builtins.void_type;
   CallableBindings value_bindings(unit_, value_code);
   const WalkFrame value_frame = namespace_frame.WithBlock(&value_code.Body())
-                                    .WithBindings(&value_bindings);
+                                    .WithBindings(&value_bindings)
+                                    .WithMayRunBeforeActivation(true);
 
   mir::CallableCode activate_code =
       mir::CallableCode::Defined(hir_->root_scope.span);
@@ -1289,8 +1290,9 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
 
   // The code the namespace is written with outside its bodies names what the
   // namespace declares as members of it, so it counts its hops from no scope.
-  const KeptHistories no_histories;
-  ExprLowerer own_code(*this, nullptr, scope.code, no_histories);
+  const KeptHistories own_histories = DeclareScopeHistories(
+      *this, UnitStorage{.variables = &unit_.static_variables}, scope.code);
+  ExprLowerer own_code(*this, nullptr, scope.code, own_histories);
   if (auto own = PopulateNamespaceOwnStorage(
           *this, scope, own_code, subroutine_statics, package_scopes,
           install_frame, value_frame);
@@ -1389,6 +1391,7 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
       fills.push_back(*std::move(fill));
     }
   };
+  take_fills(KeepSampledHistories(own_code, clocked, activate_frame));
   for (const hir::StructuralSubroutineId id :
        scope.structural_subroutines.Ids()) {
     const hir::SubroutineDecl& src = scope.structural_subroutines.Get(id);

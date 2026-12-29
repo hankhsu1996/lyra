@@ -818,6 +818,7 @@ auto lyra_rt_observed_effects(void* runtime) -> void*;
 auto lyra_rt_reactive_effects(void* runtime) -> void*;
 auto lyra_rt_next_observed_effects(void* runtime) -> void*;
 auto lyra_rt_now(void* runtime) -> std::uint64_t;
+auto lyra_rt_simulation_started(void* runtime) noexcept -> bool;
 auto lyra_rt_deferred_effects_allocate(
     void* effects, std::uint64_t size, std::uint64_t alignment) -> void*;
 void lyra_rt_deferred_effects_commit(void* effects, void* made);

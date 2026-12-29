@@ -92,7 +92,6 @@
 #include "lyra/lowering/hir_to_mir/expression/dpi_call.hpp"
 #include "lyra/lowering/hir_to_mir/extern_binding.hpp"
 #include "lyra/lowering/hir_to_mir/gate_instance.hpp"
-#include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/net_declaration.hpp"
 #include "lyra/lowering/hir_to_mir/object_change.hpp"
@@ -3499,22 +3498,9 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   // outside this scope names, so the unit publishes nothing about it: what
   // reaches it is the scope's own activation, its clock's process, and the
   // reads that asked for it (LRM 16.9.3).
-  for (const hir::ExprId call : SampledValueCalls(hir_scope.code.exprs)) {
-    const diag::FailureContext at(hir_scope.code.exprs.Get(call).span);
-    for (KeptPiece& kept :
-         KeptPieces(unit_lowerer.Hir().scope_classes, hir_scope.code, call)) {
-      const mir::TypeId cell_type = SampledHistoryTypeOf(
-          unit_lowerer, hir_scope.code.exprs.Get(kept.piece).type,
-          kept.kept_as);
-      const mir::FieldId field = shape.AddField(cell_type);
-      kept_histories_.Add(
-          call, std::move(kept),
-          InstanceFieldHome{
-              .field =
-                  mir::ClassFieldTarget{.owner = class_id_, .slot = field}},
-          cell_type);
-    }
-  }
+  kept_histories_ = DeclareScopeHistories(
+      unit_lowerer, InstanceStorage{.owner = class_id_, .shape = &shape},
+      hir_scope.code);
 
   // What a clocking block counts its clocking event in, the copy each input
   // skewed by a delay reads, and what an output onto a variable puts its value
@@ -4812,7 +4798,7 @@ void StructuralScopeLowerer::PopulateBodies() {
   const ScopeBodyFrames frames{
       .ctor = ctor.frame,
       .resolve = resolve.frame,
-      .init = initialize.frame,
+      .init = initialize.frame.WithMayRunBeforeActivation(true),
       .activate = activate.frame};
 
   // Each prefix param the base contract demands lands as an ordinary local

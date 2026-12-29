@@ -320,7 +320,8 @@ auto LowerStraightLineProcedure(
   const WalkFrame entry_frame =
       process
           .InRootScope(parent.WithBlock(&code.Body()).WithBindings(&bindings))
-          .WithRunsAsFunctionCall(body.runs_as_function_call);
+          .WithRunsAsFunctionCall(body.runs_as_function_call)
+          .WithMayRunBeforeActivation(false);
   const WalkFrame body_frame =
       body.runs_as_function_call
           ? BeginActivationOf(process, entry_frame, process.HirRootStmt())

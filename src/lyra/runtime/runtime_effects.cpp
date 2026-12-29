@@ -860,10 +860,6 @@ auto RuntimeEffects::ResolvingProgramScope() const -> bool {
   return AsRuntime(*this).resolving_program_scope_;
 }
 
-auto RuntimeEffects::RegionsHaveBegun() const -> bool {
-  return AsRuntime(*this).CurrentPhase() != Runtime::Phase::kBringingUp;
-}
-
 void RuntimeEffects::DriveContinuously(const VariableCell& variable) {
   AsRuntime(*this).driven_continuously_.insert(&variable);
 }
@@ -1087,6 +1083,10 @@ void RuntimeEffects::ReportDesignFailure(
 
 auto RuntimeEffects::Now() const -> SimTime {
   return AsRuntime(*this).now_;
+}
+
+auto RuntimeEffects::SimulationStarted() const noexcept -> bool {
+  return AsRuntime(*this).simulation_started_;
 }
 
 auto RuntimeEffects::GlobalPrecisionPower() const -> std::int8_t {

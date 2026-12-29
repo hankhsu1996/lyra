@@ -106,6 +106,9 @@ auto SampledHistories::KeptHolding(const ErasedReference& reference) const
 
 auto SampledHistories::At(
     const ErasedReference& reference, std::int64_t back) const -> const void* {
+  // Before the design activates, a part's sampled value is its default one (LRM
+  // 16.5.1).
+  if (!CurrentRuntime().SimulationStarted()) return reference.Preponed();
   const Kept& kept = KeptHolding(reference);
   return value::Offset(
       EntryOf(kept, back).Bytes(),

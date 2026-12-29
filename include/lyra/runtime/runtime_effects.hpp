@@ -235,11 +235,6 @@ class RuntimeEffects {
   // so that a driver attached as it resolves runs there.
   [[nodiscard]] auto ResolvingProgramScope() const -> bool;
 
-  // Whether the first time slot's regions have begun, which they have not
-  // while the design is brought up: constructed, its storage initialized and
-  // its processes made (LRM 4.4, 10.5).
-  [[nodiscard]] auto RegionsHaveBegun() const -> bool;
-
   // States that a continuous assignment drives `variable` (LRM 10.3). A
   // variable does not say so itself: the fact is asked only as a procedural
   // continuous assignment comes to cover one (LRM 10.6.2), so it is kept here
@@ -488,6 +483,10 @@ class RuntimeEffects {
       base::NoSourceLocation no_location, const base::DiagMessage& message);
 
   [[nodiscard]] auto Now() const -> SimTime;
+  // Whether the simulation's time-zero cycle has begun, which it does once
+  // every initializer has run and every scope has activated (LRM 10.5,
+  // 38.36.3).
+  [[nodiscard]] auto SimulationStarted() const noexcept -> bool;
   [[nodiscard]] auto GlobalPrecisionPower() const -> std::int8_t;
   // `steps` of 10^`unit_power` seconds in a scope whose precision is
   // 10^`precision_power`, as ticks of the global time precision (LRM 3.14).

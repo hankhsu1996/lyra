@@ -1231,6 +1231,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kReactiveEffects:
     case support::BuiltinFn::kNextObservedEffects:
     case support::BuiltinFn::kNow:
+    case support::BuiltinFn::kSimulationStarted:
     case support::BuiltinFn::kDynamicArrayConstruct:
     case support::BuiltinFn::kDynamicArrayGeneration:
     case support::BuiltinFn::kDynamicArrayAdopt:
