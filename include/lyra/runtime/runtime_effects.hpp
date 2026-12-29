@@ -579,7 +579,7 @@ void RequireCallerMayScheduleAfterReturn(
 // currently executing. Throws when read on a thread with no attached Runtime
 // so a stray access surfaces as a located error rather than reading a stale
 // handle.
-[[nodiscard]] auto current_runtime() -> RuntimeEffects&;
+[[nodiscard]] auto CurrentRuntime() -> RuntimeEffects&;
 
 // The procedure an effect made now is made for: the one running on the runtime
 // attached to this thread, or none with no runtime attached.

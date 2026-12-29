@@ -586,7 +586,7 @@ class Cell : public VariableCell {
   // a per-interval observer where the open interval accumulated the write.
   void AfterModify(
       const PartPath& reached, const Change& change, bool accumulated) {
-    current_runtime().WakeParkedOn(*this, reached, change, accumulated);
+    CurrentRuntime().WakeParkedOn(*this, reached, change, accumulated);
   }
 
  protected:
@@ -675,7 +675,7 @@ class Cell : public VariableCell {
     if (this->EveryWaitReadsTheWhole()) {
       this->BeforeModifyPreponed(PartPath{});
       if (OverwriteHeld(storage_, overwrite)) {
-        this->WakeEveryWait(current_runtime());
+        this->WakeEveryWait(CurrentRuntime());
       }
       return;
     }
@@ -1825,7 +1825,7 @@ auto Cell<HeldAs>::RecordTakeover(
   // what that driver last produced, which is what it shows again wherever
   // nothing covers it (LRM 10.6.2).
   if (takeovers->Beneath() == nullptr &&
-      current_runtime().DrivenContinuously(*this)) {
+      CurrentRuntime().DrivenContinuously(*this)) {
     takeovers->KeepBeneath(storage_.AsOwned());
   }
   // A takeover that just recorded shows its value only where no higher level
@@ -1861,7 +1861,7 @@ void Cell<HeldAs>::EndTakeover(
   if (takeovers->Beneath() == nullptr && !takeovers->Shows()) {
     return;
   }
-  RuntimeEffects& runtime = current_runtime();
+  RuntimeEffects& runtime = CurrentRuntime();
   runtime.Submit(
       runtime.Now(), support::Region::kActive, [this] { Reevaluate(); });
 }

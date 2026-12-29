@@ -70,7 +70,7 @@ auto ObjectHolding(const ErasedReference& member) -> ConnectedObject* {
 }  // namespace
 
 void CarriedDrives::DesignResolved() {
-  const BoundMembers& bound = current_runtime().Bound();
+  const BoundMembers& bound = CurrentRuntime().Bound();
   const std::size_t driven = names_.size();
   for (ConnectedName& name : names_) {
     if (!name.object->WrittenByOneDesignDriver()) {
@@ -153,7 +153,7 @@ auto CarriedDrives::NameOf(const ErasedReference& reference) const
     return nullptr;
   }
   const auto at =
-      by_member_.find(&current_runtime().Bound().NameOf(*reference.member));
+      by_member_.find(&CurrentRuntime().Bound().NameOf(*reference.member));
   return at != by_member_.end() ? at->second : nullptr;
 }
 

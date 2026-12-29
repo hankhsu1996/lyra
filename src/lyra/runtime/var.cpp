@@ -180,7 +180,7 @@ constexpr WriteDestinationOperations kVariableDestination{
     .tell =
         [](void* object, const PartPath& part, const Change& change,
            bool accumulated) {
-          current_runtime().WakeParkedOn(
+          CurrentRuntime().WakeParkedOn(
               CellAt(object), part, change, accumulated);
         },
     .watched_inside =
@@ -319,7 +319,7 @@ void ErasedReference::DriveContinuously() const {
       Overloaded{
           [](std::monostate) {},
           [](const HeldByVariable& variable) {
-            current_runtime().DriveContinuously(*variable.cell);
+            CurrentRuntime().DriveContinuously(*variable.cell);
           },
           [](GcObject*) {}, [](HeldByNet) {}},
       holder);
@@ -353,7 +353,7 @@ auto ErasedReference::Preponed() const -> const void* {
             return variable.cell->Preponed(storage);
           },
           [&](const GcObject* object) -> const void* {
-            return object->Preponed(storage, current_runtime().Now());
+            return object->Preponed(storage, CurrentRuntime().Now());
           },
           [&](HeldByNet net) -> const void* {
             // A net's default sampled value is its type's, which no
@@ -390,7 +390,7 @@ void ReplacePartAt(
   ReplaceLaidOut(
       type, part, variable.WatchedInside(path), assign,
       [&](const Change& change) {
-        current_runtime().WakeParkedOn(variable, path, change, accumulated);
+        CurrentRuntime().WakeParkedOn(variable, path, change, accumulated);
       });
 }
 
@@ -423,7 +423,7 @@ void ReplaceBitsAt(
       return;
     }
     WriteBits(live.AsConst(), reached, insert, [&](const Change& change) {
-      current_runtime().WakeParkedOn(variable, path, change, accumulated);
+      CurrentRuntime().WakeParkedOn(variable, path, change, accumulated);
     });
   });
 }
@@ -529,7 +529,7 @@ auto ErasedReference::PartDestination(CopyOriginal copy) const
   if (OverridesWrites()) {
     return WriteDestination(
         std::make_unique<OverriddenPartWrite>(
-            *this, copy(current_runtime().StorageForEffects())));
+            *this, copy(CurrentRuntime().StorageForEffects())));
   }
   return {storage, Place()};
 }

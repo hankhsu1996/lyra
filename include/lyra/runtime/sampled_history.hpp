@@ -91,7 +91,7 @@ class SampledHistory {
     }
     const auto reached = static_cast<std::size_t>(back);
     const std::size_t offset =
-        settled_in_ == current_runtime().Now() ? reached : reached - 1;
+        settled_in_ == CurrentRuntime().Now() ? reached : reached - 1;
     return entries_[(newest_ + entries_.size() - offset) % entries_.size()];
   }
 
@@ -101,7 +101,7 @@ class SampledHistory {
   // (LRM 16.5).
   [[nodiscard]] auto EntryOfThisStep() -> T& {
     RequireInstalled();
-    const SimTime now = current_runtime().Now();
+    const SimTime now = CurrentRuntime().Now();
     if (settled_in_ != now) {
       newest_ = (newest_ + 1) % entries_.size();
       settled_in_ = now;

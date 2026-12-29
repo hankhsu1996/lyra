@@ -155,7 +155,7 @@ void BoundMembers::Move(
   if (from != nullptr) {
     // Which places a process uses, and what its clock is, are read off the
     // members, so each waits by itself while they change.
-    Runtime& runtime = AsRuntime(current_runtime());
+    Runtime& runtime = AsRuntime(CurrentRuntime());
     runtime.Clocked().ReleaseUsersOf(runtime, *from);
     std::ranges::sort(followers);
     struct Wait {
@@ -182,7 +182,7 @@ void BoundMembers::Move(
       // there, so it is told the net change so far first, while it still
       // watches what each update wrote.
       if (ToldPerInterval(*membership)) {
-        current_runtime().EndInterval();
+        CurrentRuntime().EndInterval();
       }
       const PartPath watched = part.path.StripPrefix(through->path);
       from->Withdraw(part, *membership);
@@ -238,7 +238,7 @@ void BoundMembers::DriveFrom(
   // a continuous driver's value does (LRM 10.6.2).
   own.DriveContinuously();
   state.connected_part = std::make_unique<ConnectedPart>(own, access);
-  current_runtime().Carried().Add(
+  CurrentRuntime().Carried().Add(
       *state.connected_part, member,
       [take = access.take, &own](RuntimeEffects&, const void* bytes) {
         take(own, bytes);

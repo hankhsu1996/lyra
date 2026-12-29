@@ -40,7 +40,7 @@ auto WhenReachedOf(Observer observer, const DecidingAndThrough& how)
             if (how.Through() == nullptr) {
               return WhenReached::kTold;
             }
-            const Runner* const running = current_runtime().RunningExecution();
+            const Runner* const running = CurrentRuntime().RunningExecution();
             if (running == nullptr) {
               return WhenReached::kTold;
             }
@@ -85,7 +85,7 @@ void EnrolOnPlace(
       WhenReachedOf(observer, membership.deciding_and_through);
   watched.observable->Enrol(watched.part, membership);
   if (watched.through != nullptr && membership.RunsAtTheOccurrence()) {
-    current_runtime().Carried().Unshare(*watched.through);
+    CurrentRuntime().Carried().Unshare(*watched.through);
   }
 }
 
@@ -265,11 +265,11 @@ auto StateAwaiter::EndsWait(const WaitMembership& membership) -> bool {
 }
 
 auto Park(Activation& stopping, Awaiter& waited) -> bool {
-  return ParkAt(current_runtime(), stopping, waited);
+  return ParkAt(CurrentRuntime(), stopping, waited);
 }
 
 void RegainControl() {
-  TakeDepartureIfDue(current_runtime());
+  TakeDepartureIfDue(CurrentRuntime());
 }
 
 auto ParkAt(RuntimeEffects& services, Activation& stopping, Awaiter& waited)

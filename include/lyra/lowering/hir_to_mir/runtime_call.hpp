@@ -147,7 +147,7 @@ struct DelayRead {
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId amount,
     TimeResolution resolution) -> mir::ExprId;
 
-// Builds the file-IO broker expression `current_runtime().Files()`: a
+// Builds the file-IO broker expression `CurrentRuntime().Files()`: a
 // `Files` method call on the engine handle, typed as the unit's `files`
 // builtin. Returns the outer call detached; the caller interns it. The
 // inner runtime call is interned into `block` as a child. LRM 21.3
@@ -164,7 +164,7 @@ struct DelayRead {
     const UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId text)
     -> mir::Expr;
 
-// Builds `current_runtime().<entry>(arguments...)`, the keeper of deferred
+// Builds `CurrentRuntime().<entry>(arguments...)`, the keeper of deferred
 // effects `entry` answers, which a closure kept there is emplaced into. Returns
 // the call detached; the engine handle is interned into `block` as a child.
 [[nodiscard]] auto BuildRegionEffectsCallExpr(
@@ -181,7 +181,7 @@ struct DelayRead {
     const std::function<diag::Result<void>(const WalkFrame&)>& lower)
     -> diag::Result<void>;
 
-// Builds the diagnostic broker expression `current_runtime().Diagnostic()`:
+// Builds the diagnostic broker expression `CurrentRuntime().Diagnostic()`:
 // a `Diagnostic` method call on the engine handle, typed as the unit's
 // `diagnostic` builtin. Returns the call detached; the caller interns it. The
 // engine handle is interned into `block` as a child.

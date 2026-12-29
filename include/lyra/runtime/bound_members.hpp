@@ -154,7 +154,7 @@ class BoundMembers {
 // What generated code calls to bind a `ref` port, on the engine it runs under.
 template <value::LyraValue T>
 void BindAlias(VariableRef<T>& alias, const VariableRef<T>& bound) {
-  current_runtime().Bound().Alias(alias.AsMember(), bound.Erased());
+  CurrentRuntime().Bound().Alias(alias.AsMember(), bound.Erased());
 }
 
 // What generated code calls to bind a reference an object holds, which names
@@ -180,14 +180,14 @@ void BindReference(VariableRef<T>& member, const VariableRef<T>& bound) {
 // on the engine it runs under.
 template <value::LyraValue T>
 void BindOwnValue(VariableRef<T>& member, const VariableRef<T>& own) {
-  current_runtime().Bound().Own(member.AsMember(), own.Erased());
+  CurrentRuntime().Bound().Own(member.AsMember(), own.Erased());
 }
 
 // What a write from foreign code through a member calls first, on the engine
 // it runs under.
 template <value::LyraValue T>
 void Unshare(const VariableRef<T>& reference) {
-  current_runtime().Carried().Unshare(reference.Erased());
+  CurrentRuntime().Carried().Unshare(reference.Erased());
 }
 
 // What generated code binds in place of a member, where a reference to what it
@@ -195,7 +195,7 @@ void Unshare(const VariableRef<T>& reference) {
 // runs under: the member pinned.
 template <value::LyraValue T>
 auto Pin(const VariableRef<T>& reference) -> VariableRef<T> {
-  return VariableRef<T>(current_runtime().Carried().Pin(reference.Erased()));
+  return VariableRef<T>(CurrentRuntime().Carried().Pin(reference.Erased()));
 }
 
 // How the run reaches a variable holding a value of type `T`, where a reference
@@ -232,7 +232,7 @@ template <class C>
     return WholeVariable<C>(reference);
   }
   return WholeVariable<C>(
-      current_runtime().Bound().OwnOf(ForcedMember(reference, level)));
+      CurrentRuntime().Bound().OwnOf(ForcedMember(reference, level)));
 }
 
 // Starts a procedural continuous assignment at `level` through `reference`,
@@ -242,7 +242,7 @@ auto BeginTakeoverThrough(
     const ErasedReference& reference, std::int64_t level, std::int64_t first,
     std::int64_t count, base::SourceLocation at,
     TakePositionsOf<typename C::Owned> take_positions) -> std::int64_t {
-  current_runtime().Carried().Unshare(reference);
+  CurrentRuntime().Carried().Unshare(reference);
   return VariableTakenOver<C>(reference, level)
       .BeginTakeover(level, first, count, at, take_positions);
 }
