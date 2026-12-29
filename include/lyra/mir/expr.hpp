@@ -873,7 +873,7 @@ struct Expr {
 [[nodiscard]] inline auto BuiltinCalleeAnswering(
     support::BuiltinFn entry, std::optional<ExprId> receiver, TypeId answer)
     -> Direct {
-  const auto type_arguments = [&]() -> std::vector<TypeId> {
+  const auto type_arguments = [&] -> std::vector<TypeId> {
     switch (support::RuntimeEntryOf(entry).type_parameters) {
       case support::TypeParameters::kNone:
         return {};

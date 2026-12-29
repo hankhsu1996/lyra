@@ -692,7 +692,7 @@ auto PartBodyOf(UnitLowerer& owner, hir::TypeId declared, PartBody body)
   const hir::TypeId type = CanonicalTypeUpToBounds(owner, declared);
   return owner.GetOrCreateCallable(
       owner.PartBodiesByType(), std::pair{type, body},
-      [&]() -> mir::CallableCode {
+      [&] -> mir::CallableCode {
         PartBodyBuilder builder(owner, type);
         switch (body) {
           case PartBody::kSettle:

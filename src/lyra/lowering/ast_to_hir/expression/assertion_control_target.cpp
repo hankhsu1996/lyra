@@ -146,7 +146,7 @@ auto TargetOf(
   const auto nothing = [] { return Target{std::nullopt}; };
   // The front end binds every name of the list to a scope or an instance, so
   // a kind that is neither never arrives.
-  const auto cannot_arrive = []() -> Target {
+  const auto cannot_arrive = [] -> Target {
     throw InternalError(
         "LowerAssertionControlTarget: the front end binds each name an "
         "assertion control task's list holds to a scope or an instance");

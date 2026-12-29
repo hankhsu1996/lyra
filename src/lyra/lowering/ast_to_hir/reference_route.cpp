@@ -1540,7 +1540,7 @@ auto UnitLowerer::ResolveValueTarget(
     return in_namespace(
         *unit, support::UnqualifiedName(std::string{value.name}));
   }
-  const auto routed = [&]() -> diag::Result<hir::ValueTarget> {
+  const auto routed = [&] -> diag::Result<hir::ValueTarget> {
     auto route = TranslateReferenceRoute(frame, value, std::move(origin));
     if (!route) return std::unexpected(std::move(route.error()));
     if (!route->has_value()) {

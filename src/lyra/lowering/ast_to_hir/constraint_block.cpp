@@ -19,8 +19,9 @@ auto OverriddenConstraintBlock(
     // the name is the constraint or nothing of that kind is.
     if (const slang::ast::Symbol* member = base_class.find(name)) {
       if (const auto* block =
-              member->as_if<slang::ast::ConstraintBlockSymbol>()) {
-        if (block->getParentScope() == &base_class) return block;
+              member->as_if<slang::ast::ConstraintBlockSymbol>();
+          block != nullptr && block->getParentScope() == &base_class) {
+        return block;
       }
     }
     base = base_class.getBaseClass();

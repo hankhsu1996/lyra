@@ -78,8 +78,9 @@ across this repo. This is not a Node project; no unrelated JS tooling belongs he
 ### Static Analysis
 
 ```bash
-bazel run //:refresh_compile_commands
-clang-tidy -p . <files>
+python3 tools/tidy/tidy.py <files>                    # Every check, on the files named
+python3 tools/tidy/tidy.py --changed-since origin/main
+python3 tools/tidy/tidy.py --add-includes             # Add the includes a file is missing
 ```
 
 ## Code Style

@@ -229,16 +229,16 @@ constexpr auto WithValueClass(ValueDomain domain, F f)
 // so the two never disagree on what lies in the storage stated for it.
 consteval auto EveryDomainObjectIsItsDomainsClass() -> bool {
   bool same = true;
-  ForEachDeclaredObjectClass([&]<typename Built, typename Written>(
-                                 support::LibraryDecl decl,
-                                 BuiltIn<Built, Written>) {
-    const auto* held = std::get_if<support::DomainObject>(
-        &support::DeclarationOf(decl).holding);
-    same = same &&
-           (held == nullptr || WithValueClass(held->domain, []<typename T>() {
-              return std::is_same_v<T, Built>;
-            }));
-  });
+  ForEachDeclaredObjectClass(
+      [&]<typename Built, typename Written>(
+          support::LibraryDecl decl, BuiltIn<Built, Written>) {
+        const auto* held = std::get_if<support::DomainObject>(
+            &support::DeclarationOf(decl).holding);
+        same = same &&
+               (held == nullptr || WithValueClass(held->domain, []<typename T> {
+                  return std::is_same_v<T, Built>;
+                }));
+      });
   return same;
 }
 static_assert(EveryDomainObjectIsItsDomainsClass());
@@ -286,7 +286,7 @@ struct AdmitsUnresolvedNet
 // class.
 template <template <typename> class Storage, template <typename> class Admits>
 auto StorageOver(ValueDomain domain) -> ObjectLayout {
-  return WithValueClass(domain, []<typename T>() -> ObjectLayout {
+  return WithValueClass(domain, []<typename T> -> ObjectLayout {
     if constexpr (Admits<T>::value) {
       return Of<Storage<T>>();
     } else {
@@ -325,7 +325,7 @@ auto ReadAt() -> std::uint64_t {
 
 auto LayoutOf(ValueDomain domain) -> ObjectLayout {
   return WithValueClass(
-      domain, []<typename T>() -> ObjectLayout { return Of<T>(); });
+      domain, []<typename T> -> ObjectLayout { return Of<T>(); });
 }
 
 auto LayoutOf(support::LibraryObject object) -> ObjectLayout {
@@ -360,7 +360,7 @@ auto LayoutOf(
                 "bug");
           },
           [&](const support::ValueCellMember& m) {
-            return WithValueClass(m.domain, [&]<typename T>() -> ObjectLayout {
+            return WithValueClass(m.domain, [&]<typename T> -> ObjectLayout {
               if constexpr (AdmitsLocal<T>::value) {
                 return HolderLayout<typename ValueCellFor<T>::Type, T>(held);
               } else {
@@ -378,21 +378,21 @@ auto LayoutOf(
                 found = WithValueClass(m.domain, layout);
               }
             };
-            built(support::LibraryDecl::kCell, [&]<typename T>() {
+            built(support::LibraryDecl::kCell, [&]<typename T> {
               if constexpr (AdmitsLocal<T>::value) {
                 return HolderLayout<typename VariableOf<T>::Type, T>(held);
               } else {
                 return NotRealized<ObjectLayout>();
               }
             });
-            built(support::LibraryDecl::kResolvedNet, [&]<typename T>() {
+            built(support::LibraryDecl::kResolvedNet, [&]<typename T> {
               if constexpr (AdmitsResolvedNet<T>::value) {
                 return HolderLayout<ResolvedNet<T>, T>(held);
               } else {
                 return NotRealized<ObjectLayout>();
               }
             });
-            built(support::LibraryDecl::kUnresolvedNet, [&]<typename T>() {
+            built(support::LibraryDecl::kUnresolvedNet, [&]<typename T> {
               if constexpr (AdmitsUnresolvedNet<T>::value) {
                 return HolderLayout<UnresolvedNet<T>, T>(held);
               } else {
@@ -440,7 +440,7 @@ auto ThroughOffset(support::Layout held, Through through, Args... args)
 // width or type: where the address lies does not depend on which.
 template <class Holder, class T, class Through>
 auto TailThroughOffset(Through through) -> std::uint64_t {
-  using HeldAs = typename StorageFor<T>::Type;
+  using HeldAs = StorageFor<T>::Type;
   if constexpr (value::HeldAsWords<T>) {
     constexpr std::uint64_t kWidth = 65;
     return ThroughOffset<Holder>(
@@ -448,7 +448,7 @@ auto TailThroughOffset(Through through) -> std::uint64_t {
   } else {
     // A probe holds a bit, built at the bit's default, which no read sees.
     static value::ElementScratch scratch;
-    static const value::ElementType held(
+    static const value::ElementType kHeld(
         value::IntegralValueType::Of<value::Bit>().Type(),
         [](void* out) -> void* {
           return std::construct_at(static_cast<value::Bit*>(out));
@@ -461,11 +461,11 @@ auto TailThroughOffset(Through through) -> std::uint64_t {
                       const value::NetWitnessTable&>) {
       static constexpr value::NetWitnessTable kAsksNothing{};
       return ThroughOffset<Holder>(
-          HeldAs::ValueLayoutFor(held), through, std::cref(held),
+          HeldAs::ValueLayoutFor(kHeld), through, std::cref(kHeld),
           std::cref(kAsksNothing));
     } else {
       return ThroughOffset<Holder>(
-          HeldAs::ValueLayoutFor(held), through, std::cref(held));
+          HeldAs::ValueLayoutFor(kHeld), through, std::cref(kHeld));
     }
   }
 }
@@ -495,7 +495,7 @@ auto HeldContentsOf(support::DeclaredMemberStorage storage)
   return std::visit(
       Overloaded{
           [](const support::InlineValueMember& m) {
-            return WithValueClass(m.domain, [&]<typename T>() -> Held {
+            return WithValueClass(m.domain, [&]<typename T> -> Held {
               if constexpr (HeldInOneWord<T>) {
                 return ContentsAt{.offset = 0};
               } else {
@@ -517,26 +517,24 @@ auto HeldContentsOf(support::DeclaredMemberStorage storage)
                 found = WithValueClass(m.domain, contents);
               }
             };
-            held(
-                support::LibraryDecl::kSampledHistory,
-                []<typename T>() -> Held { return std::nullopt; });
-            held(support::LibraryDecl::kResolvedNet, [&]<typename T>() -> Held {
+            held(support::LibraryDecl::kSampledHistory, []<typename T> -> Held {
+              return std::nullopt;
+            });
+            held(support::LibraryDecl::kResolvedNet, [&]<typename T> -> Held {
               if constexpr (AdmitsResolvedNet<T>::value) {
                 return through(ShownOffsetOf<ResolvedNet<T>, T>());
               } else {
                 return NotRealized<Held>();
               }
             });
-            held(
-                support::LibraryDecl::kUnresolvedNet,
-                [&]<typename T>() -> Held {
-                  if constexpr (AdmitsUnresolvedNet<T>::value) {
-                    return through(ShownOffsetOf<UnresolvedNet<T>, T>());
-                  } else {
-                    return NotRealized<Held>();
-                  }
-                });
-            held(support::LibraryDecl::kCell, [&]<typename T>() -> Held {
+            held(support::LibraryDecl::kUnresolvedNet, [&]<typename T> -> Held {
+              if constexpr (AdmitsUnresolvedNet<T>::value) {
+                return through(ShownOffsetOf<UnresolvedNet<T>, T>());
+              } else {
+                return NotRealized<Held>();
+              }
+            });
+            held(support::LibraryDecl::kCell, [&]<typename T> -> Held {
               if constexpr (HeldInOneWord<T>) {
                 return ContentsAt{.offset = ReadAt<Var<T>>()};
               } else if constexpr (DynamicallySized<T>) {
@@ -557,7 +555,7 @@ auto HeldContentsOf(support::DeclaredMemberStorage storage)
             return *found;
           },
           [&](const support::ValueCellMember& m) {
-            return WithValueClass(m.domain, [&]<typename T>() -> Held {
+            return WithValueClass(m.domain, [&]<typename T> -> Held {
               if constexpr (HeldInOneWord<T>) {
                 return ContentsAt{.offset = ReadAt<ValueCell<T>>()};
               } else if constexpr (DynamicallySized<T>) {

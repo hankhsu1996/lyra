@@ -86,14 +86,14 @@ constexpr std::array<std::string_view, 1> kSimulationOutOfMemory = {
 // Why a build that ended without a program ended, where it was not the program
 // being refused.
 auto BuildFailure(std::string_view diagnostics) -> std::optional<ToolFailed> {
-  if (diagnostics.find(kInternalErrorReport) != std::string_view::npos) {
+  if (diagnostics.contains(kInternalErrorReport)) {
     return ToolFailed{std::string(framework::kToolInternalError)};
   }
-  if (diagnostics.find(kNotYetSupported) != std::string_view::npos) {
+  if (diagnostics.contains(kNotYetSupported)) {
     return ToolFailed{std::string(framework::kToolUnsupportedConstruct)};
   }
   for (const std::string_view failure : kHostToolFailures) {
-    if (diagnostics.find(failure) != std::string_view::npos) {
+    if (diagnostics.contains(failure)) {
       return ToolFailed{std::string(framework::kToolGeneratedCodeDidNotBuild)};
     }
   }

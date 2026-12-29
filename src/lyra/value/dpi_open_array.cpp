@@ -184,7 +184,7 @@ auto DpiOpenArray::PositionOf(std::span<const int> indices) const
         std::int64_t{indices[d]} - dimension.range.Low();
     const std::size_t start = dimension.Start(position);
     const std::size_t count = dimension.Start(position + 1) - start;
-    if (offset < 0 || static_cast<std::size_t>(offset) >= count) {
+    if (offset < 0 || std::cmp_greater_equal(offset, count)) {
       return std::nullopt;
     }
     position = start + static_cast<std::size_t>(offset);

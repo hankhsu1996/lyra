@@ -549,7 +549,7 @@ class Observable {
     static_assert(sizeof(ReachedAloneList) == sizeof(Word));
     static_assert(alignof(ObserverRecord) > kMarks);
 
-    alignas(ReachedAloneList) Word word_;
+    alignas(ReachedAloneList) Word word_{};
   };
 
   // The node of the part at `at`, none where no wait has needed one.

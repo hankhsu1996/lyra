@@ -215,7 +215,7 @@ auto ReadingOfValueChange(
     return BuildWatchedValue(
         unit, at_block, edge, at_block.Add(*std::move(value_or)));
   };
-  diag::Result<mir::ExprId> now = [&]() -> diag::Result<mir::ExprId> {
+  diag::Result<mir::ExprId> now = [&] -> diag::Result<mir::ExprId> {
     const std::optional<mir::LocalId> reported_to = evaluation.ReportingTo();
     if (!reported_to.has_value()) {
       return watched_part(evaluation);

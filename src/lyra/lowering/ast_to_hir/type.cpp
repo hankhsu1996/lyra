@@ -296,7 +296,7 @@ auto LowerUnpackedStruct(
   hir::TypeDeclarationRef declaration =
       TypeDeclarationOf(struct_type, unit_lowerer.Names());
   auto defined = unit_lowerer.DefineType(
-      declaration, [&]() -> diag::Result<hir::TypeDefinition> {
+      declaration, [&] -> diag::Result<hir::TypeDefinition> {
         auto fields = LowerUnpackedAggregateFields(
             struct_type.fields, decl_span, unit_lowerer);
         if (!fields) return std::unexpected(std::move(fields.error()));
@@ -383,7 +383,7 @@ auto LowerUnpackedUnion(
   hir::TypeDeclarationRef declaration =
       TypeDeclarationOf(union_type, unit_lowerer.Names());
   auto defined = unit_lowerer.DefineType(
-      declaration, [&]() -> diag::Result<hir::TypeDefinition> {
+      declaration, [&] -> diag::Result<hir::TypeDefinition> {
         // Both the untagged overlapping-storage form (LRM 7.3) and the tagged
         // type-checked sum form (LRM 7.3.2) come through here.
         //
@@ -426,7 +426,7 @@ auto LowerEnum(
   hir::TypeDeclarationRef declaration =
       TypeDeclarationOf(enum_type, unit_lowerer.Names());
   auto defined = unit_lowerer.DefineType(
-      declaration, [&]() -> diag::Result<hir::TypeDefinition> {
+      declaration, [&] -> diag::Result<hir::TypeDefinition> {
         auto base_type = unit_lowerer.InternType(enum_type.baseType, decl_span);
         if (!base_type) return std::unexpected(std::move(base_type.error()));
         std::vector<hir::EnumMember> members;

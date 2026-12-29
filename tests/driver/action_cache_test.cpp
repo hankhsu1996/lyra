@@ -57,7 +57,7 @@ TEST(ActionCache, AStepThatThrowsReleasesWhoeverWaitsOnIt) {
   auto answer = answered.get_future();
   std::thread second([cache, action,
                       claimed_once = claimed.get_future().share(), &asked,
-                      answered = std::move(answered)]() mutable {
+                      answered = std::move(answered)] mutable {
     claimed_once.wait();
     asked.set_value();
     answered.set_value(

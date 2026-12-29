@@ -53,18 +53,28 @@ constexpr auto DefinitionOf(
 // Every object the runtime holds is one of a class extending the part every
 // object starts with, which is what holds its creator's reference until a
 // handle takes it over, and is ended as its class's definition says.
-struct Counted : GcObject {
-  static inline int alive = 0;
+class Counted : public GcObject {
+ public:
   Counted() {
-    ++alive;
+    ++alive_;
   }
   Counted(const Counted&) = delete;
   auto operator=(const Counted&) -> Counted& = delete;
   Counted(Counted&&) = delete;
   auto operator=(Counted&&) -> Counted& = delete;
   ~Counted() {
-    --alive;
+    --alive_;
   }
+
+  static auto Alive() -> int {
+    return alive_;
+  }
+  static void CountAfresh() {
+    alive_ = 0;
+  }
+
+ private:
+  static inline int alive_ = 0;
 };
 
 const ObjectDefinition kCounted = DefinitionOf<Counted>(nullptr);
@@ -81,7 +91,7 @@ auto Create(const ObjectDefinition& definition) -> ObjectRef {
 class ObjectRefTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    Counted::alive = 0;
+    Counted::CountAfresh();
   }
 };
 
@@ -99,9 +109,9 @@ TEST_F(ObjectRefTest, ANullHandleIsAllZeroBytes) {
 TEST_F(ObjectRefTest, LastReferenceDropReleasesObject) {
   {
     auto a = Create<Counted>(kCounted);
-    EXPECT_EQ(Counted::alive, 1);
+    EXPECT_EQ(Counted::Alive(), 1);
   }
-  EXPECT_EQ(Counted::alive, 0);
+  EXPECT_EQ(Counted::Alive(), 0);
 }
 
 // An object's first word is its class's definition, which is where every
@@ -117,11 +127,18 @@ TEST_F(ObjectRefTest, AnObjectStartsWithItsDefinition) {
 
 // An object refers to itself from its first moment, so a reference its
 // constructor hands out shares ownership with the one `new` answers.
-struct Registers : Counted {
-  static inline ObjectRef last;
+class Registers : public Counted {
+ public:
   Registers() {
-    last = SelfHandle(this);
+    last_ = SelfHandle(this);
   }
+
+  static auto Last() -> ObjectRef& {
+    return last_;
+  }
+
+ private:
+  static inline ObjectRef last_;
 };
 
 const ObjectDefinition kRegisters = DefinitionOf<Registers>(&kCounted);
@@ -129,12 +146,12 @@ const ObjectDefinition kRegisters = DefinitionOf<Registers>(&kCounted);
 TEST_F(ObjectRefTest, ConstructorHandsOutAReferenceToItself) {
   {
     auto a = Create<Registers>(kRegisters);
-    EXPECT_EQ(a, Registers::last);
+    EXPECT_EQ(a, Registers::Last());
     a = ObjectRef{};
-    EXPECT_EQ(Counted::alive, 1);
-    Registers::last = ObjectRef{};
+    EXPECT_EQ(Counted::Alive(), 1);
+    Registers::Last() = ObjectRef{};
   }
-  EXPECT_EQ(Counted::alive, 0);
+  EXPECT_EQ(Counted::Alive(), 0);
 }
 
 TEST_F(ObjectRefTest, ReferenceCopyRetainsObject) {
@@ -142,17 +159,17 @@ TEST_F(ObjectRefTest, ReferenceCopyRetainsObject) {
     auto a = Create<Counted>(kCounted);
     {
       auto b = a;
-      EXPECT_EQ(Counted::alive, 1);
+      EXPECT_EQ(Counted::Alive(), 1);
     }
-    EXPECT_EQ(Counted::alive, 1);
+    EXPECT_EQ(Counted::Alive(), 1);
   }
-  EXPECT_EQ(Counted::alive, 0);
+  EXPECT_EQ(Counted::Alive(), 0);
 }
 
 TEST_F(ObjectRefTest, ReassignmentReleasesPrevious) {
   auto a = Create<Counted>(kCounted);
   a = Create<Counted>(kCounted);
-  EXPECT_EQ(Counted::alive, 1);
+  EXPECT_EQ(Counted::Alive(), 1);
 }
 
 TEST_F(ObjectRefTest, IdentityByObject) {
@@ -171,7 +188,7 @@ TEST_F(ObjectRefTest, NullReferenceEquality) {
   EXPECT_NE(a, c);
   c = ObjectRef{};
   EXPECT_EQ(c, a);
-  EXPECT_EQ(Counted::alive, 0);
+  EXPECT_EQ(Counted::Alive(), 0);
 }
 
 TEST_F(ObjectRefTest, OpeningANullReferenceIsTheDesignsFailure) {
@@ -197,13 +214,13 @@ TEST_F(ObjectRefTest, SelfReferentialAcyclicChainReclaims) {
   head.Object<Node>(kWrittenAt)->next = tail;
   EXPECT_EQ(
       head.Object<Node>(kWrittenAt)->next.Object<Node>(kWrittenAt)->value, 2);
-  EXPECT_EQ(Counted::alive, 2);
+  EXPECT_EQ(Counted::Alive(), 2);
   // Dropping the head releases the reference it holds, which is the only thing
   // keeping the tail alive besides the local one.
   head = ObjectRef{};
-  EXPECT_EQ(Counted::alive, 1);
+  EXPECT_EQ(Counted::Alive(), 1);
   tail = ObjectRef{};
-  EXPECT_EQ(Counted::alive, 0);
+  EXPECT_EQ(Counted::Alive(), 0);
 }
 
 // A lineage of two classes, a class outside it, and two interface classes,

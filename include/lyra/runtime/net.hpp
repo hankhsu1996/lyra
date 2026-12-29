@@ -106,7 +106,7 @@ struct Contributing {
 };
 template <class T>
 struct Showing {
-  typename StorageFor<T>::Type* shown;
+  StorageFor<T>::Type* shown;
   bool watched;
 };
 template <class T>
@@ -1302,7 +1302,7 @@ class ConnectableNet : public Observable {
 template <class Self, NetValue T>
 class PositionalNet : public ConnectableNet {
  public:
-  using HeldAs = typename StorageFor<T>::Type;
+  using HeldAs = StorageFor<T>::Type;
 
   PositionalNet(const PositionalNet&) = delete;
   auto operator=(const PositionalNet&) -> PositionalNet& = delete;
@@ -1991,7 +1991,7 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
 template <NetValue T>
 class UnresolvedNet : public Observable {
  public:
-  using HeldAs = typename StorageFor<T>::Type;
+  using HeldAs = StorageFor<T>::Type;
 
   UnresolvedNet()
     requires(!value::LaidOutByType<T>);

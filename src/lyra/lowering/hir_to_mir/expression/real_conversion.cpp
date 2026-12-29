@@ -45,7 +45,7 @@ auto LowerRealConversionCall(
     auto pattern = lower(RequiredOperands(c, 1).at(0));
     if (!pattern) return std::unexpected(std::move(pattern.error()));
     const mir::ExprId bits =
-        BuildToInt64Call(unit_lowerer.Unit(), block, *pattern);
+        mir::BuildToInt64Call(unit_lowerer.Unit(), block, *pattern);
     return mir::MakeCallExpr(
         mir::Direct{
             .target = support::BuiltinFn::kFromBits,

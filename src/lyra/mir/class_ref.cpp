@@ -53,7 +53,7 @@ auto ClassOfObject(const TypePool& types, TypeId object) -> ClassId {
             "as a bug",
             what));
   };
-  const auto not_an_object = [&]() -> ClassId {
+  const auto not_an_object = [&] -> ClassId {
     return refers_to_no_class("something that is not an object");
   };
   return types.Get(object).Visit(

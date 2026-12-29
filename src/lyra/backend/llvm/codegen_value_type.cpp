@@ -1023,7 +1023,7 @@ auto CodeGenValueTypes::GetAddrOfValueType(lir::TypeId type)
     -> diag::Result<llvm::Constant*> {
   using Answer = diag::Result<llvm::Constant*>;
   // A value no domain realizes is no value the library is told a type of.
-  const auto unrealized = [&]() -> Answer {
+  const auto unrealized = [&] -> Answer {
     return diag::Fail(
         diag::DiagCode::kUnsupportedTypeKind,
         "a value of type '{}' is not yet supported with '--backend llvm'",
@@ -1039,7 +1039,7 @@ auto CodeGenValueTypes::GetAddrOfValueType(lir::TypeId type)
           // library states the type of each other scalar, whose bytes are what
           // generated code lays out.
           [&](const value::Scalar& scalar) -> Answer {
-            const auto stated_by_the_library = [&]() -> Answer {
+            const auto stated_by_the_library = [&] -> Answer {
               return owner_->LibraryData(
                   ValueTypeSymbol(value::FactsOf(scalar).domain));
             };

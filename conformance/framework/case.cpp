@@ -181,7 +181,7 @@ auto ReadReportPattern(std::string_view text) -> std::optional<ReadPattern> {
 // against.
 void CheckFiledUnderClause(
     const std::string& id, const std::filesystem::path& directory) {
-  if (id.find('/') == std::string::npos) {
+  if (!id.contains('/')) {
     throw std::runtime_error(
         std::format(
             "{}: a case sits in the directory of the LRM clause it tests, and "

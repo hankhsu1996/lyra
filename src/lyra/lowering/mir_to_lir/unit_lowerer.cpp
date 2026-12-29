@@ -788,7 +788,7 @@ auto UnitLowerer::ReferentOf(
           // A class's definition is named by the class, as what ends its
           // objects and the tables they dispatch through are.
           [&](const mir::StaticDataRef& r) -> lir::Referent {
-            const auto by_symbol = [&]() -> lir::Referent {
+            const auto by_symbol = [&] -> lir::Referent {
               return lir::SharedStorageReferent{
                   .symbol = StaticDataSymbolOf(r.data)};
             };

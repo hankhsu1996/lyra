@@ -128,7 +128,7 @@ auto UnitHoldingAnIntAcrossACall() -> mir::CompilationUnit {
   code.result_type = unit.builtins.void_type;
   const mir::LocalId held = code.locals.Add(mir::LocalDecl{.type = int_type});
   mir::Builder body(code.Body(), source::SpanId{});
-  const auto call_h = [&]() {
+  const auto call_h = [&] {
     return body.Add(
         mir::MakeCallExpr(
             mir::Direct{.target = mir::CallableTarget{h}}, {}, int_type));
@@ -400,7 +400,7 @@ auto UnitDroppingWhatABlockYields(bool of_a_string, bool in_a_task)
                                : unit.builtins.void_type;
   mir::Block scope;
   mir::Builder within(scope, source::SpanId{});
-  const auto call_h = [&]() {
+  const auto call_h = [&] {
     return within.Add(
         mir::MakeCallExpr(
             mir::Direct{.target = mir::CallableTarget{h}}, {}, type));

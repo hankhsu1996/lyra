@@ -116,13 +116,13 @@ constexpr std::array<std::string_view, 3> kOutOfMemory = {
 
 // How a build that produced no program ended, read off everything it wrote.
 auto BuildEnd(std::string_view written) -> RunEnd {
-  if (written.find(kInternalError) != std::string_view::npos) {
+  if (written.contains(kInternalError)) {
     return ToolFailed{std::string(framework::kToolInternalError)};
   }
-  if (written.find(kUnsupported) != std::string_view::npos) {
+  if (written.contains(kUnsupported)) {
     return ToolFailed{std::string(framework::kToolUnsupportedConstruct)};
   }
-  if (written.find(kRefusalEnding) != std::string_view::npos) {
+  if (written.contains(kRefusalEnding)) {
     return Rejected{};
   }
   return ToolFailed{std::string(framework::kToolGeneratedCodeDidNotBuild)};

@@ -327,7 +327,7 @@ void RenderReferenceExpr(
 void WriteNamedEntity(
     const mir::CompilationUnit& unit, const mir::ReferenceTarget& target,
     TargetText& out) {
-  const auto named_where_written = []() {
+  const auto named_where_written = [] {
     throw InternalError(
         "backend::cpp: a local or a constant is named as an entity of no text "
         "-- please report this as a bug");

@@ -119,7 +119,7 @@ TEST_P(PreparedHeader, IsNamedByEveryFileItReads) {
 
   const auto build_dir = project / "build";
   // Each asks as a build of its own would, of one store.
-  const auto offer = [&]() -> std::optional<lyra::driver::pch::Offer> {
+  const auto offer = [&] -> std::optional<lyra::driver::pch::Offer> {
     lyra::driver::ActionCache actions(
         project / "store", project / "scratch", lyra::driver::CacheMode::kUse);
     auto inputs =

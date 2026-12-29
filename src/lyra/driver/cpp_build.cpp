@@ -1187,8 +1187,8 @@ auto IsAPlaceReferringToIt(std::string_view line) -> bool {
 // Whether `line` is what the compiler driver says of the linker's exit status,
 // which the build reports as its own.
 auto IsDriverExitSummary(std::string_view line) -> bool {
-  return line.find("ld returned") != std::string_view::npos ||
-         line.find("error: linker command failed") != std::string_view::npos;
+  return line.contains("ld returned") ||
+         line.contains("error: linker command failed");
 }
 
 // The names a linker's report says nothing it links defines, and the rest of
@@ -1256,8 +1256,7 @@ auto ReadUndefinedNames(std::string_view report) -> UndefinedNames {
       keep(*in_function);
       in_function.reset();
     }
-    if (line.find(": in function ") != std::string_view::npos &&
-        line.ends_with("':")) {
+    if (line.contains(": in function ") && line.ends_with("':")) {
       in_function = line;
     } else if (!line.empty() && !IsDriverExitSummary(line)) {
       keep(line);
@@ -1598,7 +1597,7 @@ auto CppProjectSink::Write(
     const compiler::BodyToLower& body, const source::PresumedLocs& positions,
     diag::DiagnosticSink& refusals) const -> std::optional<WrittenUnit> {
   const base::WorkStage stage("cpp");
-  auto rendered = [&]() -> std::optional<RenderedBody> {
+  auto rendered = [&] -> std::optional<RenderedBody> {
     if (!store_.has_value()) {
       return LowerAndRender(body, positions, refusals);
     }

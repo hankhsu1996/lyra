@@ -70,8 +70,8 @@ auto EndOf(
     std::span<const std::string_view> out_of_memory) -> RunEnd {
   const bool exhausted =
       std::ranges::any_of(out_of_memory, [&](std::string_view words) {
-        return outcome.stdout_text.find(words) != std::string::npos ||
-               outcome.stderr_text.find(words) != std::string::npos;
+        return outcome.stdout_text.contains(words) ||
+               outcome.stderr_text.contains(words);
       });
   const RunEnd ended = std::visit(
       Overloaded{
@@ -162,10 +162,8 @@ void ReadOutputs(
 }
 
 void ReadMarkers(std::string_view program_output, Observation& seen) {
-  seen.checks_passed =
-      program_output.find(kAllChecksPassed) != std::string_view::npos;
-  seen.ready_for_the_report =
-      program_output.find(kReadyForTheReport) != std::string_view::npos;
+  seen.checks_passed = program_output.contains(kAllChecksPassed);
+  seen.ready_for_the_report = program_output.contains(kReadyForTheReport);
 }
 
 }  // namespace conformance::framework

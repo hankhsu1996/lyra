@@ -570,8 +570,8 @@ auto CodeGenFunction::ResolvePlaceAddress(
     if (step == place.chain.end()) {
       address = OpenedReferent(*base, base_type);
     } else {
-      auto named = dereferenced(
-          base_type, *base, [&]() -> llvm::Value* { return *base; });
+      auto named =
+          dereferenced(base_type, *base, [&] -> llvm::Value* { return *base; });
       if (!named) {
         return std::unexpected(std::move(named.error()));
       }
@@ -590,7 +590,7 @@ auto CodeGenFunction::ResolvePlaceAddress(
         Overloaded{
             // Storage holding a reference holds it as an address to load.
             [&](const lir::DerefProjection&) -> diag::Result<llvm::Value*> {
-              return dereferenced(reached, address, [&]() -> llvm::Value* {
+              return dereferenced(reached, address, [&] -> llvm::Value* {
                 return builder_.CreateLoad(module_->Types().Ptr(), address);
               });
             },
@@ -932,7 +932,7 @@ auto CodeGenFunction::LowerBinary(
             llvm::Value* const bytes = builder_.CreateMul(
                 counted, builder_.getInt64(
                              module_->Types().LayoutOf(pointee).layout.size));
-            auto* const by = [&]() -> llvm::Value* {
+            auto* const by = [&] -> llvm::Value* {
               switch (binary.op) {
                 case lir::BinaryOp::kAdd:
                   return bytes;
@@ -2112,7 +2112,7 @@ auto CodeGenFunction::StoreBits(const lir::StoreInstr& store)
               parts->back().start.value, *written});
     };
     return std::visit(Overloaded{store_value, insert_bits}, *form)
-        .transform([]() -> llvm::Value* { return nullptr; });
+        .transform([] -> llvm::Value* { return nullptr; });
   }
   // Anywhere else the bits are written where the value lies.
   auto address = ResolvePlaceAddress(holding, PlaceAccess::kWrite);
@@ -2127,7 +2127,7 @@ auto CodeGenFunction::StoreBits(const lir::StoreInstr& store)
   return StoreBitsAt(
              at, whole, *parts,
              OperandRef{.value = *written, .type = written_type})
-      .transform([]() -> llvm::Value* { return nullptr; });
+      .transform([] -> llvm::Value* { return nullptr; });
 }
 
 auto CodeGenFunction::StoreBitsAt(
@@ -2411,7 +2411,7 @@ auto CodeGenFunction::LowerOperand(const lir::Operand& operand)
             if (!layout) {
               return std::unexpected(std::move(layout.error()));
             }
-            const auto measured = [&]() -> std::uint64_t {
+            const auto measured = [&] -> std::uint64_t {
               switch (c.measure) {
                 case lir::LayoutConst::Measure::kSize:
                   return layout->size;

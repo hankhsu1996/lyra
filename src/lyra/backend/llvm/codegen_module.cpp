@@ -638,7 +638,7 @@ auto CodeGenModule::EmitStep(
     std::span<llvm::Value* const> args) -> diag::Result<void> {
   // What an owning pointer being ended reaches. Only its end goes through what
   // it points at: it relocates as its bytes and is never copied.
-  const auto reached = [&]() -> llvm::Value* {
+  const auto reached = [&] -> llvm::Value* {
     if (step != support::ValueStep::kEnd) {
       throw InternalError(
           "llvm codegen: an owning pointer is asked through what it points at "
@@ -1298,7 +1298,7 @@ auto CodeGenModule::AllocationLayoutOf(lir::TypeId type)
   if (!declaration.has_value()) {
     return types_.LayoutOf(type).layout;
   }
-  const auto object = [&]() -> diag::Result<support::Layout> {
+  const auto object = [&] -> diag::Result<support::Layout> {
     auto placed = PlacedMembersOf(type);
     if (!placed) {
       return std::unexpected(std::move(placed.error()));

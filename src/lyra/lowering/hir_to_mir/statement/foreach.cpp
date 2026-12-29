@@ -88,7 +88,7 @@ struct Dimension {
 // (LRM 6.11.1), numbered from its most significant bit down to 0.
 auto DimensionOf(const UnitLowerer& unit_lowerer, hir::TypeId type)
     -> Dimension {
-  const auto whole_vector = [&]() -> Dimension {
+  const auto whole_vector = [&] -> Dimension {
     const std::uint64_t width = unit_lowerer.Unit()
                                     .types.Get(unit_lowerer.TranslateType(type))
                                     .Integral()
@@ -99,7 +99,7 @@ auto DimensionOf(const UnitLowerer& unit_lowerer, hir::TypeId type)
                 .left = static_cast<std::int64_t>(width) - 1, .right = 0},
         .element = std::nullopt};
   };
-  const auto none = []() -> Dimension {
+  const auto none = [] -> Dimension {
     throw InternalError(
         "DimensionOf: a foreach names a variable for a dimension its array "
         "does not have, which the front end rejects (LRM 12.7.3)");

@@ -62,7 +62,8 @@ auto PartNaming(const ClockingPart& part) -> DrivingVariableNaming {
       Overloaded{
           [](const ClockingBlockEvent&) {
             return DrivingVariableNaming{
-                .name = ClockingBlockEventName(), .held_by_scope = false};
+                .name = std::string(ClockingBlockEventName()),
+                .held_by_scope = false};
           },
           [](const ClockingDrivingVariable& driving) {
             return DrivingVariableNamingOf(*driving.clockvar);

@@ -230,11 +230,11 @@ inline constexpr IntegralEntryArguments kArgumentsAt =
     IntegralEntryArgumentsOf(kOperationAt<row>);
 
 template <std::size_t row, std::size_t at>
-using ArgumentCppType = typename CppTypeOf<MachineTypeOf(
+using ArgumentCppType = CppTypeOf<MachineTypeOf(
     kOperationAt<row>, kArgumentsAt<row>.All()[at])>::Type;
 
 template <std::size_t row>
-using ReturnCppType = typename ReturnCppTypeOf<
+using ReturnCppType = ReturnCppTypeOf<
     support::IntegralOperationOf(kOperationAt<row>).answer>::Type;
 
 template <std::size_t row, std::size_t at>

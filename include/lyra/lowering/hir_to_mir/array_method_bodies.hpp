@@ -363,9 +363,9 @@ class ArrayMethodBodies : public OperationBodies {
     std::vector<mir::ExprId> conditions{within};
     if (until.has_value()) {
       conditions.push_back(
-          BuildConditionNot(Unit(), block, FlagNow(block, *until)));
+          mir::BuildConditionNot(Unit(), block, FlagNow(block, *until)));
     }
-    return AllHold(Unit(), block, conditions);
+    return mir::AllHold(Unit(), block, conditions);
   }
 
   // A loop of a machine index from `first`, moved by `step`, while
@@ -468,8 +468,8 @@ class ArrayMethodBodies : public OperationBodies {
             Walk(
                 code, block, p[0], from, until,
                 [&](mir::Builder body, const HeldEntry& entry) {
-                  const mir::ExprId holds =
-                      ReduceToCondition(Unit(), body, KeyOf(body, key, entry));
+                  const mir::ExprId holds = mir::ReduceToCondition(
+                      Unit(), body, KeyOf(body, key, entry));
                   mir::Block kept;
                   mir::Builder kept_builder = body.Into(kept);
                   AppendPushBack(
@@ -521,14 +521,14 @@ class ArrayMethodBodies : public OperationBodies {
                     Declared(code, body, key_type, KeyOf(body, key, entry));
                 const mir::TypeId answer = mir::OneBitAnswerType(
                     Unit(), std::array{key_type, key_type});
-                const mir::ExprId comes_first = ReduceToCondition(
+                const mir::ExprId comes_first = mir::ReduceToCondition(
                     Unit(), body,
                     body.Add(BuildMirBinaryExpr(
                         Unit(), body, comparison,
                         body.ReadLocal(held, key_type),
                         body.ReadLocal(best, key_type), answer)));
                 const std::array better{
-                    BuildConditionNot(Unit(), body, FlagNow(body, seen)),
+                    mir::BuildConditionNot(Unit(), body, FlagNow(body, seen)),
                     comes_first};
                 mir::Block taken;
                 mir::Builder taken_builder = body.Into(taken);
@@ -540,7 +540,7 @@ class ArrayMethodBodies : public OperationBodies {
                     IndexOfEntry(taken_builder, entry));
                 Raise(taken_builder, seen);
                 body.AppendIfThen(
-                    AnyHolds(Unit(), body, better), std::move(taken));
+                    mir::AnyHolds(Unit(), body, better), std::move(taken));
               });
           mir::Block answered;
           mir::Builder answered_builder = block.Into(answered);
@@ -615,7 +615,8 @@ class ArrayMethodBodies : public OperationBodies {
                     Unit(), first_builder, found, result,
                     CollectedOf(first_builder, collected, entry, kept_type));
                 body.AppendIfThen(
-                    BuildConditionNot(Unit(), body, FlagNow(body, repeated)),
+                    mir::BuildConditionNot(
+                        Unit(), body, FlagNow(body, repeated)),
                     std::move(first));
               });
           block.AppendStmt(

@@ -102,7 +102,7 @@ auto LowerValuePlusargs(
           converted_type));
   if (!store) return std::unexpected(std::move(store.error()));
   body.AppendIfThen(
-      ReduceToCondition(
+      mir::ReduceToCondition(
           unit, body,
           ProjectCompletionComponent(
               body, completion, payload, kCompletionResult,

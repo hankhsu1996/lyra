@@ -43,9 +43,9 @@ concept ValueLowerer = requires(L& lowerer, hir::ExprId id, WalkFrame frame) {
 // The value an expression lowered by `L` is, and the operand an operation of
 // its domain takes once that value is added where the operation is written.
 template <typename L>
-using ValueOf = typename L::Domain::Value;
+using ValueOf = L::Domain::Value;
 template <typename L>
-using OperandOf = typename L::Domain::Operand;
+using OperandOf = L::Domain::Operand;
 
 // The operand `id` evaluated where `frame` stands.
 template <ValueLowerer L>

@@ -86,7 +86,7 @@ auto DescribeMemory(
     const std::optional<SliceIndices>& slice, std::string_view task,
     source::SpanId span) -> diag::Result<MemoryDescription> {
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
-  const auto not_a_memory = [&]() -> diag::Result<MemoryDescription> {
+  const auto not_a_memory = [&] -> diag::Result<MemoryDescription> {
     throw InternalError(
         std::format(
             "{} reached lowering with a target that is no memory", task));
@@ -252,7 +252,7 @@ auto LowerMemFileSystemSubroutineCallStmt(
   const auto& hir_proc = process.HirBody();
   const bool is_store = info.direction == support::MemFileDirection::kStore;
   const bool is_binary = info.base == 2U;
-  const std::string_view task = [&]() -> std::string_view {
+  const std::string_view task = [&] -> std::string_view {
     if (is_store) return is_binary ? "$writememb" : "$writememh";
     return is_binary ? "$readmemb" : "$readmemh";
   }();

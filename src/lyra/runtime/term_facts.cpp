@@ -385,7 +385,7 @@ auto TermFacts::NumbersGiving(TermId term, const ValueSet& wanted) const
   if (wanted.Empty()) {
     return ValueSet{};
   }
-  const auto by_truth = [&]() -> std::optional<ValueSet> {
+  const auto by_truth = [&] -> std::optional<ValueSet> {
     const auto holds = NumbersHolding(term);
     if (!holds.has_value()) {
       return std::nullopt;

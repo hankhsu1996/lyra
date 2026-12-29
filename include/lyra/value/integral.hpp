@@ -476,7 +476,7 @@ class Integral {
   static constexpr std::size_t kWords = WordCountForBits(kWidth);
   static constexpr std::size_t kUnknownWords = kFourState ? kWords : 0;
   // The integer a word of each plane is held in.
-  using Word = typename Storage::Word;
+  using Word = Storage::Word;
 
   constexpr Integral() {
     FillDefault(MutableView());

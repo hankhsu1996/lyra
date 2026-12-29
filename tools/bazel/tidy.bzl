@@ -1,8 +1,10 @@
 """Read each C++ file with the clang-tidy of the release that compiles it.
 
-Every source and every header is read once, on its own, as it is compiled, and a
-finding belongs to the file it is in. Reading a header again in each source that
-includes it says nothing new and is most of what reading a whole tree costs.
+Every source and every header is read on its own, as it is compiled. A header is
+read as well with each source that includes it, since what a template does is
+known only where it is used. What a tree costs to read is then mostly each
+file's own, because the static analyzer follows only what the file read defines
+and no library's headers are looked into.
 
 Each file is an action, so it is read again only when it, a header it reaches,
 how it is compiled or `.clang-tidy` has changed, and the build shares the work
@@ -44,6 +46,13 @@ def _tidy_reports_impl(target, ctx):
         unsupported_features = ctx.disabled_features,
     )
     context = target[CcInfo].compilation_context
+
+    # Every library reaches Lyra's headers as system headers, in which
+    # clang-tidy finds nothing. Named as a project's own, they are read with the
+    # source including them, and the headers of the C++ library and of every
+    # dependency still are not.
+    system_includes = context.system_includes.to_list()
+    own_includes = [d for d in system_includes if d in ["include", ctx.bin_dir.path + "/include"]]
     copts = [ctx.expand_make_variables("copts", c, {}) for c in getattr(ctx.rule.attr, "copts", [])]
     flags = cc_common.get_memory_inefficient_command_line(
         feature_configuration = features,
@@ -52,12 +61,12 @@ def _tidy_reports_impl(target, ctx):
             feature_configuration = features,
             cc_toolchain = toolchain,
             user_compile_flags = ctx.fragments.cpp.copts + ctx.fragments.cpp.cxxopts + copts,
-            include_directories = context.includes,
+            include_directories = depset(own_includes, transitive = [context.includes]),
             quote_include_directories = context.quote_includes,
-            system_include_directories = depset(transitive = [
-                context.system_includes,
-                context.external_includes,
-            ]),
+            system_include_directories = depset(
+                [d for d in system_includes if d not in own_includes],
+                transitive = [context.external_includes],
+            ),
             framework_include_directories = context.framework_includes,
             preprocessor_defines = depset(transitive = [
                 context.defines,
@@ -74,7 +83,7 @@ def _tidy_reports_impl(target, ctx):
         arguments.add(ctx.executable._clang_tidy)
         arguments.add("--quiet")
         arguments.add(ctx.file._config, format = "--config-file=%s")
-        arguments.add("--header-filter=^$")
+        arguments.add("--header-filter=(^|/)(include/lyra|tests|conformance)/")
         arguments.add(report, format = "--export-fixes=%s")
         arguments.add(file)
         arguments.add("--")

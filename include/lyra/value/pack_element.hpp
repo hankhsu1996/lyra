@@ -33,7 +33,6 @@ auto TypeAt(const Positioned<I, T>& position) -> std::type_identity<T>;
 // each lookup spells the whole pack out again each time, which costs a compiler
 // as much as the pack is long at every one.
 template <std::size_t I, typename Positions>
-using PackElement =
-    typename decltype(TypeAt<I>(std::declval<const Positions&>()))::type;
+using PackElement = decltype(TypeAt<I>(std::declval<const Positions&>()))::type;
 
 }  // namespace lyra::value::detail

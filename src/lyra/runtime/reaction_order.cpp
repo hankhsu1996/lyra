@@ -698,7 +698,6 @@ void ReactionOrder::RankAfresh(ReactionTable& reactions) {
   // of a pass: only the last can land in the middle of one, and which storage
   // it reaches is known only as the pass runs (LRM 11.5.3).
   std::vector<Arrival> arrivals;
-  std::uint64_t visits = 0;
   {
     // Every reaction in the design is walked, so what only the walk needs ends
     // with it, before the search holds as much again.
@@ -756,7 +755,9 @@ void ReactionOrder::RankAfresh(ReactionTable& reactions) {
       walk_written(start.Reach());
     }
     graph.nodes.ReleaseTable();
-    visits = builder.Visits() + start.Visits();
+    if constexpr (kKeepsStatistics) {
+      TheKeptWork().counts.ranking_visits += builder.Visits() + start.Visits();
+    }
   }
 
   // A reaction runs again in a pass where what it waits on changes after it
@@ -847,9 +848,7 @@ void ReactionOrder::RankAfresh(ReactionTable& reactions) {
   }
 
   if constexpr (kKeepsStatistics) {
-    RunWork& counts = TheKeptWork().counts;
-    counts.reactions_ranked = ranked_.size();
-    counts.ranking_visits += visits;
+    TheKeptWork().counts.reactions_ranked = ranked_.size();
   }
 }
 

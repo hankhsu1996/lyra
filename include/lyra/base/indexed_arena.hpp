@@ -30,7 +30,7 @@ namespace lyra::base {
 template <typename T, typename Id, typename KeyOf>
 class IndexedArena {
  public:
-  using Key = typename KeyOf::Key;
+  using Key = KeyOf::Key;
 
   auto Add(T value) -> Id {
     const Id id = items_.Add(std::move(value));

@@ -225,7 +225,7 @@ struct CallAt<Closure, R(Params...)> {
 // whether that operator only reads the closure or also writes it.
 template <typename Closure>
 using SignatureOf =
-    typename detail::CallOperator<decltype(&Closure::operator())>::Signature;
+    detail::CallOperator<decltype(&Closure::operator())>::Signature;
 
 // A closure of a known type made one of no known type called at `Signature`,
 // as Rust's unsizing coercion makes a `Box<dyn FnMut>` of a `Box<T>` and a

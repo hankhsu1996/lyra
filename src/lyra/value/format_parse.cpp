@@ -141,7 +141,7 @@ auto ParseInt32(std::string_view text, std::size_t& pos)
   bool any_digits = false;
   while (pos < text.size() &&
          std::isdigit(static_cast<unsigned char>(text[pos])) != 0) {
-    value = value * 10 + (text[pos] - '0');
+    value = (value * 10) + (text[pos] - '0');
     if (value > std::numeric_limits<std::int32_t>::max()) {
       return std::nullopt;
     }

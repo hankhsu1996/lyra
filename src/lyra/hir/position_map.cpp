@@ -28,7 +28,7 @@ auto PositionMapOf(const CompilationUnit& unit, TypeId receiver)
   // One vector numbered `[width-1:0]` (LRM 7.2.1, 7.3.1), a bit per step.
   constexpr PositionMap kBitsFromZero{
       .origin = 0, .reversed = false, .step = 1, .from_right = true};
-  const auto numbers_no_parts = []() -> PositionMap {
+  const auto numbers_no_parts = [] -> PositionMap {
     throw InternalError(
         "PositionMapOf: a select reaching by position has a receiver that "
         "numbers its parts, and this one does not");

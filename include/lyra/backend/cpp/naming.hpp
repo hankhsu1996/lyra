@@ -776,7 +776,7 @@ inline void WriteOne(TargetText& out, const ClassPath& path) {
 [[nodiscard]] inline auto CppRecordNameOf(const support::DefPath& path)
     -> CppName {
   const std::span<const support::DefPathData> steps{path.data};
-  const auto from_whole_path = [&]() -> CppName {
+  const auto from_whole_path = [&] -> CppName {
     return MintedPathName{.what = "type", .steps = steps};
   };
   if (steps.size() != 1) {
@@ -1369,7 +1369,7 @@ inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
           },
           [&](const mir::ClassDefinition& of) {
             const mir::Class& cls = unit.GetClass(of.cls);
-            const auto scope = [&]() -> NamespaceQualifier {
+            const auto scope = [&] -> NamespaceQualifier {
               if (cls.defining_unit.has_value()) {
                 return CppUnitScope(*cls.defining_unit);
               }
@@ -1381,7 +1381,7 @@ inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
                     .of_class = TextOf(CppClassName(unit, of.cls))}};
           },
           [&](const mir::TypedefTypespec& of) {
-            const auto scope = [&]() -> NamespaceQualifier {
+            const auto scope = [&] -> NamespaceQualifier {
               if (mir::IsDefinedElsewhere(unit, of)) {
                 return CppUnitScope(of.declaration.unit_name);
               }
@@ -1393,7 +1393,7 @@ inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
                     .what = "typespec", .steps = of.declaration.path.data}};
           },
           [&](const mir::NamespaceDeclarations& of) {
-            const auto scope = [&]() -> NamespaceQualifier {
+            const auto scope = [&] -> NamespaceQualifier {
               if (mir::IsDefinedElsewhere(unit, of)) {
                 return CppUnitScope(of.unit_name);
               }

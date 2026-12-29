@@ -19,7 +19,6 @@
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/lowering/hir_to_mir/real_literal.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
-#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -85,7 +84,7 @@ auto RangeAroundCenter(
     const mir::CompilationUnit& unit, const Domain& domain,
     typename Domain::Operand center, typename Domain::Operand spread)
     -> diag::Result<ValueRangeBounds<typename Domain::Operand>> {
-  using Operand = typename Domain::Operand;
+  using Operand = Domain::Operand;
   const mir::TypeId type = domain.TypeOf(center);
   const auto held = [&](hir::BinaryOp op, Operand lhs, Operand rhs,
                         mir::TypeId answer_type) -> diag::Result<Operand> {

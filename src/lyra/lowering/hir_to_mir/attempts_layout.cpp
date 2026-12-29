@@ -2011,7 +2011,7 @@ class LayoutBuilder {
               const SettingSite match_site = SiteAt(id, SetWhen::kMatched);
               const auto [entry, body] = Entering(
                   entered, instance.arguments, SiteAt(id, SetWhen::kEntered),
-                  [&]() -> Matched {
+                  [&] -> Matched {
                     const Matched matched = Sequence(entered.body).at_ticks;
                     if (!matched.has_value() || instance.outputs.empty()) {
                       return matched;

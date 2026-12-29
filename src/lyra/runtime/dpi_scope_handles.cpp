@@ -64,7 +64,7 @@ auto DpiScopeHandles::ScopeOfName(std::string_view name) const
     -> std::optional<ScopeHolder> {
   const std::optional<HierarchicalName> read = ReadHierarchicalName(name);
   if (!read.has_value()) return std::nullopt;
-  const auto from_root = [&]() -> std::optional<ScopeHolder> {
+  const auto from_root = [&] -> std::optional<ScopeHolder> {
     const ScopeReached reached = LongestNamedPrefix(*root_, read->parts);
     if (reached.parts != read->parts.size()) return std::nullopt;
     return reached.scope;

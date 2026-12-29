@@ -272,7 +272,7 @@ auto IntegralToWrite(const IntegralShape& shape, const s_vpi_value& value)
     }
     return held(*std::move(bits));
   };
-  const auto text = [&]() -> std::string_view {
+  const auto text = [&] -> std::string_view {
     return value::CStringText(GetMember<PLI_BYTE8*>(value.value));
   };
   switch (value.format) {

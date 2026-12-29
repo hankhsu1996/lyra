@@ -405,7 +405,7 @@ auto FromLexicalScope(
 auto RelatedToObject(PLI_INT32 relation, const VpiObject& from, VpiMode mode)
     -> VpiAnswer<std::vector<VpiObject>> {
   using Answer = VpiAnswer<std::vector<VpiObject>>;
-  const auto of_variable = [&]() -> Answer {
+  const auto of_variable = [&] -> Answer {
     return RelatedToVariablePart(relation, from, mode);
   };
   return std::visit(
@@ -801,10 +801,10 @@ auto ObjectIntegerProperty(
     if (!answer.has_value()) return VpiNotAProperty();
     return *answer;
   };
-  const auto of_variable = [&]() {
+  const auto of_variable = [&] {
     return VariablePartIntegerProperty(property, object, mode);
   };
-  const auto of_parameter = [&]() {
+  const auto of_parameter = [&] {
     return ParameterPartIntegerProperty(property, object);
   };
   return std::visit(
@@ -877,10 +877,10 @@ auto ObjectStringProperty(
   if (AsksWhereWritten(property)) {
     return VpiNotYet("where an object was written");
   }
-  const auto of_variable = [&]() {
+  const auto of_variable = [&] {
     return VariablePartStringProperty(property, object, mode);
   };
-  const auto of_parameter = [&]() {
+  const auto of_parameter = [&] {
     return ParameterPartStringProperty(property, object);
   };
   return std::visit(
@@ -1003,8 +1003,8 @@ auto VpiObjectHandles::Release(const PLI_UINT32* handle) -> bool {
 }
 
 auto TypeOf(const VpiObject& object, VpiMode mode) -> PLI_INT32 {
-  const auto of_variable = [&]() { return TypeOfVariablePart(object, mode); };
-  const auto of_parameter = [&]() { return TypeOfParameterPart(object); };
+  const auto of_variable = [&] { return TypeOfVariablePart(object, mode); };
+  const auto of_parameter = [&] { return TypeOfParameterPart(object); };
   return std::visit(
       Overloaded{
           [](Scope* scope) { return ScopeType(*scope); },
@@ -1228,10 +1228,10 @@ auto RelatedOne(RuntimeEffects& run, PLI_INT32 relation, const Referent& from)
   }
   const auto* object = std::get_if<VpiObject>(&from);
   if (object == nullptr) return VpiNotYet("this relation from no object");
-  const auto of_variable = [&]() {
+  const auto of_variable = [&] {
     return OneRelatedToVariablePart(run, relation, *object);
   };
-  const auto of_parameter = [&]() {
+  const auto of_parameter = [&] {
     return OneRelatedToParameterPart(run, relation, *object);
   };
   switch (relation) {

@@ -76,7 +76,7 @@ class Piece {
   auto operator=(Piece&&) -> Piece& = delete;
 
  private:
-  std::uint64_t id_;
+  std::uint64_t id_ = 0;
 };
 
 // One piece of the phase under way was taken from what an earlier build kept,

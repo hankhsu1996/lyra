@@ -596,7 +596,7 @@ class LirDumper {
                   "{}:{}", FormatConstant(c.value), FormatType(c.type));
             },
             [](const LayoutConst& c) -> std::string {
-              const auto measure = [&]() -> std::string_view {
+              const auto measure = [&] -> std::string_view {
                 switch (c.measure) {
                   case LayoutConst::Measure::kSize:
                     return "size";

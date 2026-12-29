@@ -419,7 +419,7 @@ void WriteOne(TargetText& out, const CppIntegralLiteral& literal) {
 
 auto DerefSpellingAsCpp(const mir::CompilationUnit& unit, mir::TypeId type_id)
     -> DerefSpelling {
-  const auto reaches_nothing = []() -> DerefSpelling {
+  const auto reaches_nothing = [] -> DerefSpelling {
     throw InternalError(
         "backend::cpp: a value of this type reaches nothing, so there is "
         "nothing for a dereference to open -- please report this as a bug");
@@ -492,7 +492,7 @@ auto DerefSpellingAsCpp(const mir::CompilationUnit& unit, mir::TypeId type_id)
 auto ReceiverSpellingAsCpp(
     const mir::CompilationUnit& unit, mir::TypeId receiver_type)
     -> ReceiverSpelling {
-  const auto holds_no_object = []() -> ReceiverSpelling {
+  const auto holds_no_object = [] -> ReceiverSpelling {
     throw InternalError(
         "backend::cpp: a body's receiver is of a type that holds no object "
         "for the body to run against -- please report this as a bug");
@@ -632,7 +632,7 @@ void WriteOne(TargetText& out, const CppInitListType& built) {
 
 auto ComponentSpellingAsCpp(const mir::CompilationUnit& unit, mir::TypeId type)
     -> ComponentSpelling {
-  const auto has_no_components = []() -> ComponentSpelling {
+  const auto has_no_components = [] -> ComponentSpelling {
     throw InternalError(
         "backend::cpp: a component is reached in a type that has none -- "
         "please report this as a bug");

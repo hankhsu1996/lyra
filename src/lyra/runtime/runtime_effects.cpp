@@ -117,7 +117,7 @@ auto AssertionReportValidity(
 // that one's draws do not move (LRM 18.14).
 auto StartWhenDue(RuntimeEffects& effects, Coroutine<void> action) {
   return [&runtime = AsRuntime(effects), taken = TakeNoThreadContext(effects),
-          action = std::move(action)]() mutable {
+          action = std::move(action)] mutable {
     runtime.StartAction(taken.context, std::move(action), taken.generator);
   };
 }
@@ -125,7 +125,7 @@ auto StartWhenDue(RuntimeEffects& effects, Coroutine<void> action) {
 // The same for an action that cannot stop, called to its end once it is due.
 auto CallWhenDue(RuntimeEffects& effects, OwnedEffect action) {
   return [&runtime = AsRuntime(effects), taken = TakeNoThreadContext(effects),
-          action = std::move(action)]() mutable {
+          action = std::move(action)] mutable {
     auto call = [&action] { action.Call(); };
     runtime.CallAction(
         taken.context, base::FunctionRef<void()>(call), taken.generator);
@@ -413,7 +413,7 @@ void RuntimeEffects::SubmitDeferredObserved(
        queued_under =
            CapturedControl{
                .control = &control, .generation = control.Generation()},
-       action = StartWhenDue(*this, std::move(body))]() mutable {
+       action = StartWhenDue(*this, std::move(body))] mutable {
         if (!validity.Holds() || !queued_under.Holds()) return;
         Submit(Now(), support::Region::kReactive, std::move(action));
       });
@@ -438,7 +438,7 @@ void RuntimeEffects::SubmitDeferredFinal(
   Submit(
       Now(), support::Region::kPostponed,
       [validity = AssertionReportValidity(*this, control), queued_under,
-       action = std::move(action)]() mutable {
+       action = std::move(action)] mutable {
         if (validity.Holds() && queued_under.Holds()) action();
       });
 }
@@ -453,12 +453,12 @@ void RuntimeEffects::KeepDeferredObserved(
       .control = &control, .generation = control.Generation()};
   // As a body that can stop is queued, matured in Observed and run in
   // Reactive (LRM 16.4.1).
-  matures_in.Emplace(
-      [this, validity = AssertionReportValidity(*this, control), queued_under,
-       action = CallWhenDue(*this, std::move(action))]() mutable {
-        if (!validity.Holds() || !queued_under.Holds()) return;
-        Submit(Now(), support::Region::kReactive, std::move(action));
-      });
+  matures_in.Emplace([this, validity = AssertionReportValidity(*this, control),
+                      queued_under,
+                      action = CallWhenDue(*this, std::move(action))] mutable {
+    if (!validity.Holds() || !queued_under.Holds()) return;
+    Submit(Now(), support::Region::kReactive, std::move(action));
+  });
 }
 
 void RuntimeEffects::KeepDeferredFinal(
@@ -473,7 +473,7 @@ void RuntimeEffects::KeepDeferredFinal(
   const CapturedControl queued_under{
       .control = &control, .generation = control.Generation()};
   matures_in.Emplace([validity = AssertionReportValidity(*this, control),
-                      queued_under, action = std::move(action)]() mutable {
+                      queued_under, action = std::move(action)] mutable {
     if (validity.Holds() && queued_under.Holds()) action();
   });
 }

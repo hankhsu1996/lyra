@@ -327,7 +327,7 @@ void Pieces(std::size_t count) {
   }
 }
 
-Piece::Piece(std::string name) : id_(0) {
+Piece::Piece(std::string name) {
   State& state = TheState();
   const std::scoped_lock lock(state.lock);
   id_ = ++state.pieces_begun;

@@ -584,7 +584,7 @@ auto LowerComposedDimensionQuery(
       throw InternalError(
           "LowerComposedDimensionQuery: dimension index out of range");
     }
-    const auto row = [&]() -> diag::Result<hir::Expr> {
+    const auto row = [&] -> diag::Result<hir::Expr> {
       if (i == 1) {
         return LowerOperandDimensionResult(lowerer, frame, call, query, span);
       }

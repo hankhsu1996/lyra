@@ -106,7 +106,7 @@ inline auto ElementAt(
   }
   std::size_t position = 0;
   for (std::size_t d = 0; d < selects.size(); ++d) {
-    position = position * ranges[d].width() + selects[d];
+    position = (position * ranges[d].width()) + selects[d];
   }
   if (position >= elements.size()) {
     throw InternalError(

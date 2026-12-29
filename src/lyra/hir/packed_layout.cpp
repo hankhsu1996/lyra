@@ -73,7 +73,7 @@ auto PackedLayoutOf(const CompilationUnit& unit, const Type& aggregate)
 
 auto BitWidthOf(const CompilationUnit& unit, const Type& type)
     -> std::uint64_t {
-  const auto not_integral = []() -> std::uint64_t {
+  const auto not_integral = [] -> std::uint64_t {
     throw InternalError("hir::BitWidthOf: type is not integral");
   };
   return type.Visit(
@@ -125,7 +125,7 @@ auto IsFourState(const CompilationUnit& unit, const Type& type) -> bool {
       return IsFourState(unit, unit.types.Get(field.type));
     });
   };
-  const auto not_integral = []() -> bool {
+  const auto not_integral = [] -> bool {
     throw InternalError("hir::IsFourState: type is not integral");
   };
   return type.Visit(

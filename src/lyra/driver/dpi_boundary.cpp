@@ -15,13 +15,11 @@
 #include <variant>
 #include <vector>
 
-#include <llvm/ADT/StringRef.h>
 #include <llvm/BinaryFormat/ELF.h>
 #include <llvm/Object/Archive.h>
 #include <llvm/Object/Binary.h>
 #include <llvm/Object/ELF.h>
 #include <llvm/Object/ELFObjectFile.h>
-#include <llvm/Object/ObjectFile.h>
 #include <llvm/Support/Casting.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/MemoryBuffer.h>

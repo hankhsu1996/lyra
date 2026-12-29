@@ -193,7 +193,7 @@ template <typename Arithmetic>
 auto NumberedSelectOf(
     const CompilationUnit& unit, const Arithmetic& arithmetic, TypeId receiver,
     const PartSelect& select) -> NumberedSelect<typename Arithmetic::Number> {
-  using Number = typename Arithmetic::Number;
+  using Number = Arithmetic::Number;
   using Numbered = NumberedSelect<Number>;
   const Type& type = unit.types.Get(receiver);
   const auto numbered = [&](PartKind kind, Number number) {
@@ -395,8 +395,8 @@ auto ComputePartPositions(
     const CompilationUnit& unit, const Arithmetic& arithmetic, TypeId root,
     std::span<const PartSelect> selects)
     -> ComputedPartPositions<typename Arithmetic::Number> {
-  using Number = typename Arithmetic::Number;
-  using Truth = typename Arithmetic::Truth;
+  using Number = Arithmetic::Number;
+  using Truth = Arithmetic::Truth;
   const auto constant = [](std::int64_t value) {
     return Arithmetic::Constant(value);
   };
@@ -582,8 +582,8 @@ auto ComputePartPositions(
 template <typename Arithmetic>
 auto EdgeCountOf(
     const Arithmetic& arithmetic,
-    const ComputedPartPositions<typename Arithmetic::Number>& positions) ->
-    typename Arithmetic::Number {
+    const ComputedPartPositions<typename Arithmetic::Number>& positions)
+    -> Arithmetic::Number {
   return arithmetic.Select(
       arithmetic.Equal(positions.lowest, positions.first), positions.count,
       Arithmetic::Constant(0));

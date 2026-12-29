@@ -298,7 +298,7 @@ struct CompilationUnit {
     const CompilationUnit& unit, TypeId type)
     -> std::optional<std::span<const TypeId>> {
   using Elements = std::optional<std::span<const TypeId>>;
-  const auto none = []() -> Elements { return std::nullopt; };
+  const auto none = [] -> Elements { return std::nullopt; };
   return unit.types.Get(type).Visit(
       Overloaded{
           [](const TupleType& t) -> Elements {
@@ -375,7 +375,7 @@ struct CompilationUnit {
     const CompilationUnit& unit, TypeId type)
     -> std::optional<std::span<const TypeId>> {
   using Parts = std::optional<std::span<const TypeId>>;
-  const auto none = []() -> Parts { return std::nullopt; };
+  const auto none = [] -> Parts { return std::nullopt; };
   return unit.types.Get(type).Visit(
       Overloaded{
           [](const TupleType& t) -> Parts {

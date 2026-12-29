@@ -98,7 +98,7 @@ auto ProcessLowerer::Run(
 auto ProcessLowerer::KindOf(
     const slang::ast::ProceduralBlockSymbol& proc, const WalkFrame& frame)
     -> diag::Result<hir::ProcessKind> {
-  const auto always_comb = [&]() -> diag::Result<hir::ProcessKind> {
+  const auto always_comb = [&] -> diag::Result<hir::ProcessKind> {
     auto summary = AccessesOfImplicitListProcedure(*this, frame, proc);
     if (!summary) return std::unexpected(std::move(summary.error()));
     return hir::ProcessKind{

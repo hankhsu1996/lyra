@@ -27,7 +27,6 @@
 #include <llvm/Object/ELFObjectFile.h>
 #include <llvm/Object/IRObjectFile.h>
 #include <llvm/Object/ObjectFile.h>
-#include <llvm/Object/SymbolicFile.h>
 #include <llvm/Passes/OptimizationLevel.h>
 #include <llvm/Support/Caching.h>
 #include <llvm/Support/Casting.h>

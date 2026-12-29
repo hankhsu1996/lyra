@@ -239,13 +239,13 @@ auto BuildReference(void* out, const ErasedReference& reference) -> void* {
 // A variable of `T`, and a value cell of one, behind the addresses the
 // ABI carries them as.
 template <class T>
-auto VariableAt(void* cell) -> typename VariableOf<T>::Type& {
-  return *static_cast<typename VariableOf<T>::Type*>(cell);
+auto VariableAt(void* cell) -> VariableOf<T>::Type& {
+  return *static_cast<VariableOf<T>::Type*>(cell);
 }
 
 template <class T>
-auto ValueCellAt(void* cell) -> typename ValueCellFor<T>::Type& {
-  return *static_cast<typename ValueCellFor<T>::Type*>(cell);
+auto ValueCellAt(void* cell) -> ValueCellFor<T>::Type& {
+  return *static_cast<ValueCellFor<T>::Type*>(cell);
 }
 
 // A counted hold on a new variable of `T`, told the width or the type of a
@@ -884,8 +884,7 @@ auto FoundAs(
 // anywhere else is discarded (LRM 7.5, 7.10.1).
 auto QueueStepAppends(const void* queue, std::optional<std::int64_t> at)
     -> bool {
-  return at.has_value() &&
-         *at == static_cast<std::int64_t>(value::QueueType::Count(queue));
+  return at.has_value() && std::cmp_equal(*at, value::QueueType::Count(queue));
 }
 
 // LRM 7.4.5, 7.10.1: the element the position `position` points at names in a

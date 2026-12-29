@@ -95,7 +95,7 @@ using testing::Not;
 // running each on whichever backend a command naming none builds on.
 auto ThePathName() -> const std::string& {
   static const std::optional<lyra::test::ConformancePath> kPath =
-      []() -> std::optional<lyra::test::ConformancePath> {
+      [] -> std::optional<lyra::test::ConformancePath> {
     const char* named = std::getenv("LYRA_PATH_UNDER_TEST");
     if (named == nullptr) return std::nullopt;
     return lyra::test::FindConformancePath(named);
@@ -5488,7 +5488,7 @@ TEST(LyraRun, TheRunsOptionsChooseWhatIsDumped) {
     return RunChildProcess(lyra, args);
   };
   const auto has = [](const std::string& text, std::string_view line) {
-    return text.find(line) != std::string::npos;
+    return text.contains(line);
   };
 
   {

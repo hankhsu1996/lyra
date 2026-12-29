@@ -146,7 +146,7 @@ auto Spawn(const ProcessRequest& request, posix_spawn_file_actions_t& actions)
   ::posix_spawnattr_setsigmask(&attributes, &none_held);
   ::posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK);
   int refused = 0;
-  const std::optional<pid_t> child = StartChild([&]() -> std::optional<pid_t> {
+  const std::optional<pid_t> child = StartChild([&] -> std::optional<pid_t> {
     pid_t pid = 0;
     refused = ::posix_spawn(
         &pid, exe.c_str(), &actions, &attributes, argv_ptrs.data(),

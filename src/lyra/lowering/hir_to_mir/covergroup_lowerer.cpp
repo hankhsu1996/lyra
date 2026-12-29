@@ -2926,7 +2926,7 @@ auto LowerCovergroupMethodCallExpr(
   // front end reaches it through one.
   const auto* through =
       std::get_if<hir::CovergroupInstanceReceiver>(&call.receiver);
-  const auto instance = [&]() -> diag::Result<mir::ExprId> {
+  const auto instance = [&] -> diag::Result<mir::ExprId> {
     if (through == nullptr) {
       throw InternalError(
           "a method of a covergroup instance is called on none -- please "
@@ -3102,8 +3102,7 @@ auto LowerCoverageDatabaseCall(
   UnitLowerer& unit_lowerer = lowerer.Owner();
   const CoverageLibrary library(unit_lowerer.Hir());
   const hir::CoverageRegistryMembers& registry = library.Members().registry;
-  const hir::ClassMethodTarget& called =
-      [&]() -> const hir::ClassMethodTarget& {
+  const hir::ClassMethodTarget& called = [&] -> const hir::ClassMethodTarget& {
     switch (database) {
       case support::CoverageDatabaseCall::kGetCoverage:
         return registry.get_coverage;

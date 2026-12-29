@@ -565,7 +565,7 @@ void Convert(
                             chunk)),
                     mir::BorrowedPointerTo(
                         unit.types, chunk, CAccess(conversion.toward))));
-            const auto write = [&]() {
+            const auto write = [&] {
               const support::BuiltinFn into =
                   canonical.four_state
                       ? support::BuiltinFn::kWriteCanonicalLogicVec
@@ -578,7 +578,7 @@ void Convert(
                               {groups, block.AsValue(unit.types, sv(block))},
                               unit.builtins.void_type))});
             };
-            const auto read = [&]() {
+            const auto read = [&] {
               const support::BuiltinFn from =
                   canonical.four_state
                       ? support::BuiltinFn::kReadCanonicalLogicVec
@@ -1127,7 +1127,7 @@ auto PopulateForeignImportBoundary(
     mir::ExprId seed_sv{};
     if (support::DpiDirectionWritesBack(param.direction)) {
       const hir::Expr& actual_hir = hir_exprs.Get(actual);
-      diag::Result<Lvalue> place_or = [&]() -> diag::Result<Lvalue> {
+      diag::Result<Lvalue> place_or = [&] -> diag::Result<Lvalue> {
         if (!omitted) return LowerLvalue(lowerer, actual_hir, cframe);
         auto answered = EvaluateImportDefault(lowerer, cframe, ref, i, held);
         if (!answered) return std::unexpected(std::move(answered.error()));
@@ -1196,7 +1196,7 @@ auto PopulateForeignImportBoundary(
               // declared with no value and converted into part by part.
               const mir::TypeId c_type =
                   RepresentationType(unit_lowerer, rep, std::nullopt);
-              const auto declare_representation = [&]() -> mir::LocalId {
+              const auto declare_representation = [&] -> mir::LocalId {
                 if (const std::optional<support::DpiScalarAbi> scalar =
                         support::CScalarOf(rep)) {
                   return DeclareLocal(
@@ -1785,7 +1785,7 @@ void ReturnTheFallbackAnswer(
     return;
   }
   const mir::TypeId scalar = ScalarRepresentationType(unit, ret_abi);
-  const auto zero = [&]() -> std::optional<mir::ExprId> {
+  const auto zero = [&] -> std::optional<mir::ExprId> {
     switch (ret_abi) {
       case support::DpiScalarAbi::kVoid:
         return std::nullopt;

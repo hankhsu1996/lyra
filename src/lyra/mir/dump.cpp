@@ -563,7 +563,7 @@ class MirDumper {
         });
   }
 
-  static auto FormatUnaryOp(UnaryOp op) -> std::string {
+  static auto FormatUnaryOp(UnaryOp op) -> std::string_view {
     switch (op) {
       case UnaryOp::kMinus:
         return "Minus";
@@ -575,7 +575,7 @@ class MirDumper {
     throw InternalError("MirDumper: unknown UnaryOp");
   }
 
-  static auto FormatBinaryOp(BinaryOp op) -> std::string {
+  static auto FormatBinaryOp(BinaryOp op) -> std::string_view {
     switch (op) {
       case BinaryOp::kAdd:
         return "Add";

@@ -4452,7 +4452,7 @@ TEST(LyraDump, ARefusalSaysTheUncheckedBuildGetsPastItOnlyWhereItDoes) {
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
   const auto& dir = *tmp_or;
 
-  const std::string_view kModuleHead =
+  constexpr std::string_view kModuleHead =
       "checker only_asserts(logic clk, logic a);\n"
       "  assert property (@(posedge clk) a);\n"
       "endchecker\n"
@@ -4497,9 +4497,9 @@ TEST(LyraDump, ARefusalSaysTheUncheckedBuildGetsPastItOnlyWhereItDoes) {
         lyra, dir,
         std::format("dump hir --assertions {} --top Test {}", policy, source));
   };
-  const std::string_view kSequenceEnd =
+  constexpr std::string_view kSequenceEnd =
       "error: a sequence or property instance is not yet supported here";
-  const std::string_view kNote =
+  constexpr std::string_view kNote =
       "note: pass '--assertions skip' to leave the assertion out";
 
   const auto asserted = dump("assert.sv", "check");
@@ -6152,7 +6152,7 @@ TEST(LyraBuild, ALinkReportsEachUndefinedNameOnceWhicheverLinkerSaysIt) {
     std::string_view said;
     std::string expected;
   };
-  const std::array<Position, 3> kPositions = {
+  const std::array<Position, 3> positions = {
       {{.linker = "gold",
         .said = "/tmp/a.o:main.c:function main:(.text+0x18): error: undefined "
                 "reference to 'c_add'\n"
@@ -6192,7 +6192,7 @@ TEST(LyraBuild, ALinkReportsEachUndefinedNameOnceWhicheverLinkerSaysIt) {
             "note: >>> did you mean to declare c_add(int, int) as extern "
             "\"C\"?\n>>> defined in: add.o\n" +
             counted}}};
-  for (const auto& position : kPositions) {
+  for (const auto& position : positions) {
     const auto built = report_saying(std::string(position.said));
     EXPECT_THAT(built, ExitedWithCode(1)) << position.linker;
     EXPECT_EQ(built.stderr_text, position.expected) << position.linker;
@@ -6206,7 +6206,7 @@ TEST(LyraBuild, ALinkReportsEachUndefinedNameOnceWhicheverLinkerSaysIt) {
     std::string_view linker;
     std::string_view said;
   };
-  const std::array<Said, 4> kVersions = {
+  static constexpr std::array<Said, 4> kVersions = {
       {{.linker = "GNU ld",
         .said = "/usr/bin/ld: /l/libneeds.so: undefined reference to "
                 "`added@GLIBCXX_9.9.9'\n"

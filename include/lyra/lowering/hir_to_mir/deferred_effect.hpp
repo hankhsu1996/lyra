@@ -104,7 +104,7 @@ auto BuildDeferredEffect(
     const std::optional<hir::NonBlockingControl>& control, Capture capture,
     Apply apply) -> diag::Result<mir::Expr> {
   AppendScheduleAfterReturnRequirement(process.Owner(), frame);
-  const auto effect = [&]() -> diag::Result<mir::Expr> {
+  const auto effect = [&] -> diag::Result<mir::Expr> {
     ClosureBuilder closure(
         process.Owner().Unit(), frame, support::ClosureKind::kFn);
     auto captured = capture(closure);

@@ -302,7 +302,7 @@ auto svGetScope() -> svScope {
 // Whether the address is a scope is decided here, where it arrives, because
 // only a scope this run handed out is one (LRM Annex H.9.3).
 auto svSetScope(const svScope scope) -> svScope {
-  const auto given = [&]() -> lyra::runtime::CurrentDpiHandle {
+  const auto given = [&] -> lyra::runtime::CurrentDpiHandle {
     if (scope == nullptr) return lyra::runtime::NoDpiScope{};
     if (const auto* named = Handles().Find(scope)) return *named;
     return lyra::runtime::UnissuedHandle{.address = scope};

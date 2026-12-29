@@ -698,7 +698,7 @@ class HirDumper {
   static auto FormatQualifiedCheck(std::optional<QualifiedCheck> check)
       -> std::string {
     if (!check.has_value()) return "";
-    const auto keyword = [&]() -> std::string_view {
+    const auto keyword = [&] -> std::string_view {
       switch (check->keyword) {
         case UniquePriorityCheck::kUnique:
           return "unique";
@@ -753,7 +753,7 @@ class HirDumper {
         definition);
   }
 
-  static auto FormatUnaryOp(UnaryOp op) -> std::string {
+  static auto FormatUnaryOp(UnaryOp op) -> std::string_view {
     switch (op) {
       case UnaryOp::kPlus:
         return "Plus";
@@ -779,7 +779,7 @@ class HirDumper {
     throw InternalError("HirDumper: unknown UnaryOp");
   }
 
-  static auto FormatBinaryOp(BinaryOp op) -> std::string {
+  static auto FormatBinaryOp(BinaryOp op) -> std::string_view {
     switch (op) {
       case BinaryOp::kAdd:
         return "Add";
