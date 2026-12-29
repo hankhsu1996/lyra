@@ -359,8 +359,8 @@ auto ChainOf(
   return SelectChain{.name = id, .selects = std::move(selects)};
 }
 
-// The select `selector`, a published descent into a member's value, makes;
-// its index is a constant the publishing scope fixed.
+// The select that `selector`, a published descent into a member's value, makes.
+// Any index it holds is a constant the publishing scope fixed.
 auto PublishedSelectOf(
     const hir::CompilationUnit& unit, const hir::PublishedSelector& selector,
     hir::TypeId receiver) -> hir::PartSelect {
@@ -384,6 +384,11 @@ auto PublishedSelectOf(
                         .index = std::optional<std::int64_t>{start.index},
                         .shift = start.shift},
                 .part_type = slice.projected_type};
+          },
+          [&](const hir::PublishedFieldSelector& field) {
+            return hir::PartSelect{
+                .select = hir::MemberPartSelect{.index = field.index},
+                .part_type = field.projected_type};
           }},
       selector);
 }

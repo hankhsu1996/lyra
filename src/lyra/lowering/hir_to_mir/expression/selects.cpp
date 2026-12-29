@@ -277,32 +277,24 @@ auto PackedMemberStep(
       .part_type = part_type};
 }
 
-// Reconciles a field read materialised at its part-select natural type to the
-// field's declared type with an explicit conversion when they differ: the
-// field's signedness (LRM 7.2.1) and, for a 2-state field inside a 4-state
-// aggregate, the X-to-0 collapse into its narrower state domain. A no-op when
-// the value already carries the declared type.
-auto WrapSliceToDeclaredType(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::Expr owned,
-    mir::TypeId final_type) -> mir::Expr {
-  if (owned.type == final_type) return owned;
-  const mir::ExprId owned_id =
-      block.AsValue(unit.types, block.Add(std::move(owned)));
-  return BuildValueConversion(unit, block, owned_id, final_type);
-}
-
-// The member `step` reaches in what `base_id` names, at the member's declared
-// type. A structure's component and a union's member are the place they lie
-// in, which a read then reads. A packed member is bits of
-// the aggregate's vector (LRM 7.2.1: it "can be selected as if it were a packed
-// array"), so it is read at its part-select natural type and brought to the
-// declared type.
-auto ReadMember(
-    UnitLowerer& unit_lowerer, mir::Builder block, const DescentStep& step,
-    mir::ExprId base_id, mir::TypeId result_type) -> mir::Expr {
-  const mir::CompilationUnit& unit = unit_lowerer.Unit();
-  return WrapSliceToDeclaredType(
-      unit, block, StepForRead(unit, block, step, base_id), result_type);
+// The part `step` reaches in what `base_id` names, at the type the step gives
+// it, which is the one it is declared with. A part that is storage of its own
+// is the place it lies in, which a read then reads. A part of a packed value is
+// bits of a vector (LRM 7.2.1: a member "can be selected as if it were a packed
+// array"), so it is read as a part-select is, unsigned and in the vector's
+// state domain, and converted to the declared type: to its signedness, and for
+// a 2-state part of a 4-state value, with each x or z made 0.
+auto ReadPartAsDeclared(
+    const mir::CompilationUnit& unit, mir::Builder block, DescentStep step,
+    mir::ExprId base_id) -> mir::Expr {
+  const mir::TypeId declared = step.part_type;
+  step.part_type =
+      PartSelectNaturalType(unit, block.Get(base_id).type, declared);
+  mir::Expr part = StepForRead(unit, block, step, base_id);
+  if (part.type == declared) return part;
+  return BuildValueConversion(
+      unit, block, block.AsValue(unit.types, block.Add(std::move(part))),
+      declared);
 }
 
 // Where a read of `expr` finds its value: in no storage, handed a value that
@@ -768,12 +760,10 @@ auto BuildPackedMemberRead(
     const hir::PackedLayout& layout, base::ComponentIndex index,
     mir::TypeId result_type) -> mir::Expr {
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
-  const mir::TypeId natural =
-      PartSelectNaturalType(unit, block.Get(base).type, result_type);
-  return ReadMember(
-      unit_lowerer, block,
-      PackedMemberStep(unit, block, layout, index, natural, std::nullopt), base,
-      result_type);
+  return ReadPartAsDeclared(
+      unit, block,
+      PackedMemberStep(unit, block, layout, index, result_type, std::nullopt),
+      base);
 }
 
 auto PublishedSelectorStep(
@@ -799,8 +789,24 @@ auto PublishedSelectorStep(
             return SliceStepAt(
                 unit, block, map, start.shift,
                 mir::BuildIntLiteral(unit, block, start.index), part_type);
+          },
+          [&](const hir::PublishedFieldSelector& field) {
+            return MemberStep(
+                unit_lowerer, block,
+                unit_lowerer.Hir().types.Get(receiver_type), field.index,
+                unit_lowerer.TranslateType(field.projected_type));
           }},
       selector);
+}
+
+auto ReadPublishedSelector(
+    UnitLowerer& unit_lowerer, mir::Builder block,
+    const hir::PublishedSelector& selector, hir::TypeId receiver_type,
+    mir::ExprId receiver) -> mir::Expr {
+  return ReadPartAsDeclared(
+      unit_lowerer.Unit(), block,
+      PublishedSelectorStep(unit_lowerer, block, selector, receiver_type),
+      receiver);
 }
 
 auto LowerHirElementSelectExpr(
@@ -894,19 +900,16 @@ auto LowerHirMemberAccessExpr(
     ExprLowerer& lowerer, WalkFrame frame, const hir::MemberAccessExpr& sel,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
-  const mir::CompilationUnit& unit = unit_lowerer.Unit();
   const hir::Expr& base_expr = lowerer.HirExprs().Get(sel.base_value);
   const hir::Type& aggregate = unit_lowerer.Hir().types.Get(base_expr.type);
   mir::Builder block = frame.Builder();
   auto base_or = lowerer.LowerAsPlace(base_expr, frame);
   if (!base_or) return std::unexpected(std::move(base_or.error()));
   const mir::ExprId base_id = block.Add(*std::move(base_or));
-  const mir::TypeId natural =
-      PartSelectNaturalType(unit, block.Get(base_id).type, result_type);
-  return ReadMember(
-      unit_lowerer, block,
-      MemberStep(unit_lowerer, block, aggregate, sel.field_index, natural),
-      base_id, result_type);
+  return ReadPartAsDeclared(
+      unit_lowerer.Unit(), block,
+      MemberStep(unit_lowerer, block, aggregate, sel.field_index, result_type),
+      base_id);
 }
 
 // LRM 8.4: a class property read reaches the object through the handle.

@@ -57,12 +57,20 @@ namespace lyra::lowering::hir_to_mir {
 
 // The step one selector of a published path takes in a value of `receiver_type`
 // (LRM 23.2.2.2, 25.5.4). A signature carries the indices the declaring unit
-// wrote, and they resolve against the value they descend into as a select
-// written in a body does.
+// wrote and the members it named, and each resolves against the value it
+// descends into as a select written in a body does.
 [[nodiscard]] auto PublishedSelectorStep(
     UnitLowerer& unit_lowerer, mir::Builder block,
     const hir::PublishedSelector& selector, hir::TypeId receiver_type)
     -> DescentStep;
+
+// The part one selector of a published path reaches, read from `receiver`, a
+// value of `receiver_type`: the place it lies in where it is storage of its
+// own, and otherwise its value at the type it is declared with (LRM 7.2.1).
+[[nodiscard]] auto ReadPublishedSelector(
+    UnitLowerer& unit_lowerer, mir::Builder block,
+    const hir::PublishedSelector& selector, hir::TypeId receiver_type,
+    mir::ExprId receiver) -> mir::Expr;
 
 // The step `aggregate.member` takes as the source selects it (LRM 7.2, 7.3).
 // An unpacked aggregate's member is named by its declaration-order position: a

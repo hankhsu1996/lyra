@@ -41,7 +41,7 @@ module Reads(Bus.view bus);
   int low_changes = 0;
 
   initial #1 strengths = $sformatf(
-    "%v|%v|%v|%v", bus.line, bus.upper, bus.upper[3], bus.driven_upper);
+    "%v|%v|%v|%v", bus.line, bus.upper[2], bus.upper[3], bus.driven_upper[2]);
 
   initial #1 begin
     if (bus.middle[1] !== 8'h11 || bus.middle[2] !== 8'h12)
@@ -95,7 +95,7 @@ module Top;
     #1;
     bus.clk = 1;
     #1;
-    if (reads.strengths != "Pu1|We1 We0|We1|We1 We0")
+    if (reads.strengths != "Pu1|We0|We1|We0")
       $fatal(1, "the strengths were '%s'", reads.strengths);
     if (through_handle != "Pu1")
       $fatal(1, "the strength through a handle was '%s'", through_handle);

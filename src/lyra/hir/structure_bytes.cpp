@@ -314,6 +314,11 @@ class Writer {
                         }},
                     s.range);
                 Type(s.projected_type);
+              },
+              [&](const PublishedFieldSelector& s) {
+                Mark('f');
+                Number(s.index.value);
+                Type(s.projected_type);
               }},
           selector);
     });

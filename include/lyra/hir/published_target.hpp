@@ -4,6 +4,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/component_index.hpp"
 #include "lyra/hir/published_member.hpp"
 #include "lyra/hir/type_id.hpp"
 
@@ -55,13 +56,22 @@ struct PublishedSliceSelector {
   auto operator==(const PublishedSliceSelector&) const -> bool = default;
 };
 
+// A member of a structure or a union, by its declaration-order position (LRM
+// 7.2, 7.3).
+struct PublishedFieldSelector {
+  base::ComponentIndex index;
+  TypeId projected_type;
+
+  auto operator==(const PublishedFieldSelector&) const -> bool = default;
+};
+
 // One descent step into the value a published member holds, with the type the
-// step lands on. Every coordinate is the source-level one, which is what lets
-// the step cross a boundary at all: a storage position would only mean anything
-// under the declaring unit's own range, and the range travels on the types
-// here.
-using PublishedSelector =
-    std::variant<PublishedElementSelector, PublishedSliceSelector>;
+// step lands on. An index or a bound is the one the source wrote, and a member
+// is named by its place in its type's declaration, which is what lets the step
+// cross a boundary: where the part lies follows from the types here, and a
+// storage position would mean something only to the declaring unit.
+using PublishedSelector = std::variant<
+    PublishedElementSelector, PublishedSliceSelector, PublishedFieldSelector>;
 
 [[nodiscard]] inline auto ProjectedTypeOf(const PublishedSelector& selector)
     -> TypeId {

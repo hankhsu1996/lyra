@@ -31,8 +31,8 @@ struct PeeledPortExpression {
   std::vector<const slang::ast::Expression*> steps;
 };
 
-// Nothing where the expression is neither a name nor element and range selects
-// of one.
+// Nothing where the expression is neither a name nor a chain of selects of one:
+// of an element, of a range, or of a member of a structure or a union.
 [[nodiscard]] auto PeelPortExpression(const slang::ast::Expression& expr)
     -> std::optional<PeeledPortExpression>;
 
