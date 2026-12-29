@@ -10,6 +10,7 @@
 // at numbers no run has looked at is a search, a program of its own, which
 // also cuts what it finds down to the least that shows it.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -19,6 +20,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -147,7 +149,7 @@ auto Less() -> Condition {
 }
 
 // Calls that drew each of `values` in turn, `count` of them.
-auto Drawing(const std::vector<std::uint32_t>& values, std::size_t count)
+auto Drawing(std::span<const std::uint32_t> values, std::size_t count)
     -> std::vector<std::optional<std::uint32_t>> {
   std::vector<std::optional<std::uint32_t>> calls;
   for (std::size_t n = 0; n < count; ++n) {
@@ -157,7 +159,7 @@ auto Drawing(const std::vector<std::uint32_t>& values, std::size_t count)
 }
 
 // `a + 4 * b` for each `a < b`.
-const std::vector<std::uint32_t> kLesser{4, 8, 9, 12, 13, 14};
+constexpr std::array<std::uint32_t, 6> kLesser{4, 8, 9, 12, 13, 14};
 
 // A checker nothing fails says nothing, so each way to disagree is shown to it.
 TEST(RandomizeCheck, SeesEachWayToDisagree) {
@@ -176,7 +178,9 @@ TEST(RandomizeCheck, SeesEachWayToDisagree) {
       DisagreementOf(hard, every, once_broken),
       Disagreement::kBrokeHardConstraint);
   EXPECT_EQ(
-      DisagreementOf(hard, every, Drawing({4, 4, 8, 9, 12, 13, 14}, 600)),
+      DisagreementOf(
+          hard, every,
+          Drawing(std::to_array<std::uint32_t>({4, 4, 8, 9, 12, 13, 14}), 600)),
       Disagreement::kWrongShares);
 
   const RandomClass soft = ClassOf({{.body = Less(), .soft = true}});

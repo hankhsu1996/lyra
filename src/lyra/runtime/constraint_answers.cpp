@@ -557,6 +557,17 @@ auto KindOf(const ConditionedTerms& stated) -> DrawKind {
   return kind;
 }
 
+// Adds a draw of `kind`, which took `work`, to what the run says of itself. No
+// kind is kept where it says nothing.
+void KeepDraw(const DrawKind* kind, bool uneven, std::uint64_t work) {
+  if constexpr (kKeepsStatistics) {
+    DrawsOfAKind& drawn = TheKeptWork().Randomizing().drawn[*kind];
+    ++drawn.draws;
+    drawn.uneven += uneven ? 1 : 0;
+    drawn.drawing += work;
+  }
+}
+
 }  // namespace
 
 ValuesToDraw::ValuesToDraw(
@@ -582,12 +593,9 @@ auto ValuesToDraw::Draw(DrawRng& rng, RandomizeWork& work) const
     -> std::optional<DrawnValues> {
   const std::size_t before = work.Spent();
   std::optional<std::vector<TermValue>> values = solutions_->Draw(rng, work);
-  if constexpr (kKeepsStatistics) {
-    DrawsOfAKind& drawn = TheKeptWork().Randomizing().drawn[*kind_];
-    ++drawn.draws;
-    drawn.uneven += values.has_value() && !solutions_->Uniform() ? 1 : 0;
-    drawn.drawing += work.Spent() - before;
-  }
+  KeepDraw(
+      kind_.get(), values.has_value() && !solutions_->Uniform(),
+      work.Spent() - before);
   if (!values.has_value()) {
     return std::nullopt;
   }

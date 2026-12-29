@@ -33,7 +33,9 @@ jobs:
               - 'BUILD.bazel'
               - 'MODULE.bazel'
               - 'tools/bazel/**'
+              - 'tools/tidy/**'
               - '.bazelrc'
+              - '.clang-tidy'
               - '.github/workflows/bazel-build.yml'
 
       - name: Log detected changes
@@ -127,23 +129,20 @@ jobs:
           bazel build //... --config=gcc \
             --remote_header=x-buildbuddy-api-key=$BUILDBUDDY_API_KEY
 
-  # A file a pull request changes includes what it uses. clang-tidy reads each
-  # file as an action of the build, remotely and kept in the shared cache, so
-  # this too runs beside the others and adds no time to the gate. clang-tidy is
-  # itself built from the LLVM the build pins, which is hours of one runner, so
-  # a checkout with no key reads nothing.
+  # clang-tidy finds nothing in any file. It reads each file as an action of the
+  # build, remotely and kept in the shared cache, so this too runs beside the
+  # others and adds no time to the gate. clang-tidy is itself built from the
+  # LLVM the build pins, which is hours of one runner, so a checkout with no key
+  # reads nothing.
   tidy:
     name: Read With clang-tidy
     needs: changes
-    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.src == 'true' }}
+    if: ${{ needs.changes.outputs.src == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      # The merge commit and its parents, the first of which is the base.
       - name: Checkout code
         uses: actions/checkout@v6
-        with:
-          fetch-depth: 2
 
       - name: Setup Bazel
         uses: bazel-contrib/setup-bazel@0.18.0
@@ -151,7 +150,7 @@ jobs:
           bazelisk-cache: true
           repository-cache: true
 
-      - name: Read the changed files
+      - name: Read every file
         env:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         run: |
@@ -161,7 +160,7 @@ jobs:
           fi
           echo "build --config=rbe" >> .bazelrc.user
           echo "build --remote_header=x-buildbuddy-api-key=$BUILDBUDDY_API_KEY" >> .bazelrc.user
-          python3 tools/tidy/tidy.py --changed-since HEAD^1 --missing-includes
+          python3 tools/tidy/tidy.py
 
   build-status:
     name: Build Status
@@ -178,9 +177,8 @@ jobs:
           elif [[ "${{ needs.gcc.result }}" != "success" ]]; then
             echo "Build under GCC failed"
             exit 1
-          elif [[ "${{ github.event_name }}" == "pull_request" \
-              && "${{ needs.tidy.result }}" != "success" ]]; then
-            echo "clang-tidy found something in a changed file"
+          elif [[ "${{ needs.tidy.result }}" != "success" ]]; then
+            echo "clang-tidy found something"
             exit 1
           elif [[ "${{ needs.build.result }}" != "success" ]]; then
             echo "Build or tests failed"

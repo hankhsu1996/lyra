@@ -2481,7 +2481,8 @@ void ReadTerm(
         part.of);
     const std::uint32_t shift = first % kWordBits;
     words[first / kWordBits] |= number << shift;
-    if (shift + part.width > kWordBits) {
+    // A part is at most a word wide, so one that starts a word ends in it.
+    if (shift != 0 && shift + part.width > kWordBits) {
       words[(first / kWordBits) + 1] |= number >> (kWordBits - shift);
     }
     first += part.width;

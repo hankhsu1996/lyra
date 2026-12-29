@@ -47,7 +47,7 @@ struct ChosenValues {
 // call chooses, which nothing is left to place; its orderings put a variable
 // before itself (LRM 18.5.9, 18.5.11); or nothing meets its constraints.
 struct EvaluationError {
-  EvaluationErrorKind kind;
+  EvaluationErrorKind kind = EvaluationErrorKind::kNullObject;
   base::SourceLocation at;
 };
 struct StatementFails {

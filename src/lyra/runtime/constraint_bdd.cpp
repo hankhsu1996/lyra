@@ -255,7 +255,7 @@ auto ConstraintBdd::BuildOf(
   // The nodes made are counted from here, so the variables' own are not among
   // them.
   const std::size_t of_variables = Cudd_ReadKeys(dd);
-  const auto made = [&]() -> std::size_t {
+  const auto made = [&] -> std::size_t {
     return Cudd_ReadKeys(dd) - of_variables;
   };
   // How many may be made before what is being built is taken not to fit.

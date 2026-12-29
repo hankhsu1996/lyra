@@ -7,9 +7,8 @@ name: Host C++ Tests (Nightly)
 # other one is checked against would never run in CI at all. Here it runs on
 # its own schedule.
 #
-# Unlike the nightly clang-tidy sweep, this one gates its own run: a corpus
-# case that stops passing is a regression, not a backlog item, so a red nightly
-# is the signal to act on.
+# It gates its own run: a corpus case that stops passing is a regression, not a
+# backlog item, so a red nightly is the signal to act on.
 on:
   schedule:
     - cron: '0 6 * * *'

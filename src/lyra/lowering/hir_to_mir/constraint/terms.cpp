@@ -40,7 +40,6 @@
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/bit_vector.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
-#include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/value_range.hpp"
@@ -383,7 +382,7 @@ auto ToleranceBounds(
   auto center = lowerer.LowerOperand(range.center, w.Frame());
   if (!center) return std::unexpected(std::move(center.error()));
   const SymbolicValue held_center = domain.Held(*center);
-  auto tolerance = [&]() -> diag::Result<SymbolicValue> {
+  auto tolerance = [&] -> diag::Result<SymbolicValue> {
     if (MentionsVariable(w, range.tolerance)) {
       auto written = lowerer.LowerOperand(range.tolerance, w.Frame());
       if (!written) return written;

@@ -9,6 +9,7 @@
 #include <format>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -195,9 +196,10 @@ auto FormProgram::Run(
         continue;
       }
       std::uint64_t number = 0;
+      const char* const last = std::to_address(text.end());
       const auto [end, error] =
-          std::from_chars(text.data(), text.data() + text.size(), number, 16);
-      if (error != std::errc{} || end != text.data() + text.size()) {
+          std::from_chars(std::to_address(text.begin()), last, number, 16);
+      if (error != std::errc{} || end != last) {
         throw std::runtime_error(
             std::format("{} prints what is no number: {}", form_->name, text));
       }

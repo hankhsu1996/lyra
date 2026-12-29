@@ -232,7 +232,7 @@ auto SearchTerms(
   searched.operands.push_back(searched.answer);
   for (const Predicate& term : terms.subspan(1)) {
     const mir::LocalId so_far = searched.answer;
-    const auto [decided, combine] = [&]() -> std::pair<mir::ExprId, BuiltinFn> {
+    const auto [decided, combine] = [&] -> std::pair<mir::ExprId, BuiltinFn> {
       switch (rule) {
         case SettledBy::kTrueTerm:
           return {

@@ -12,10 +12,12 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/abi/records.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/constraint_cycle.hpp"
 #include "lyra/runtime/constraint_problem.hpp"
 #include "lyra/runtime/constraint_term.hpp"
+#include "lyra/runtime/object_change.hpp"
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/randomization.hpp"
 #include "lyra/runtime/randomize_descriptions.hpp"

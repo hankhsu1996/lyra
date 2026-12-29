@@ -300,11 +300,11 @@ TEST(ConstraintAnswersTest, AnyMixOfRelationsIsCountedAsTryingEachValueDoes) {
                        : terms.ZeroExtend(leaf, kRead));
       assignments <<= width;
     }
-    const auto value = [&]() -> TermId {
+    const auto value = [&] -> TermId {
       return pick(4) == 0 ? terms.Number(pick(1U << kRead), kRead)
                           : read[pick(read.size())];
     };
-    const auto computed = [&]() -> TermId {
+    const auto computed = [&] -> TermId {
       constexpr std::array kOperators{
           BinaryOperator::kAdd,       BinaryOperator::kSubtract,
           BinaryOperator::kMultiply,  BinaryOperator::kDivide,
@@ -315,7 +315,7 @@ TEST(ConstraintAnswersTest, AnyMixOfRelationsIsCountedAsTryingEachValueDoes) {
                                 kOperators.at(pick(kOperators.size())), value(),
                                 value());
     };
-    const auto related = [&]() -> TermId {
+    const auto related = [&] -> TermId {
       constexpr std::array kOperators{
           BinaryOperator::kEqual, BinaryOperator::kEqual, BinaryOperator::kLess,
           BinaryOperator::kLessSigned};
