@@ -1,6 +1,7 @@
 #include "conformance/framework/process_matchers.hpp"
 
 #include <gmock/gmock.h>
+#include <gtest/gtest.h>
 #include <optional>
 #include <ostream>
 #include <utility>

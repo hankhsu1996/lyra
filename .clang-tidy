@@ -1,3 +1,7 @@
+# Three checks a release brought ask for what Lyra has decided otherwise: where
+# a list ends in a comma is clang-format's to lay out, a closed set is consumed
+# by a `switch` however few its alternatives are, and an index already known to
+# be in range is not checked again.
 Checks: >
   -*,
   google-*,
@@ -14,18 +18,32 @@ Checks: >
   -readability-redundant-member-init,
   -readability-braces-around-statements,
   -readability-suspicious-call-argument,
+  -readability-trailing-comma,
+  -readability-trivial-switch,
   -google-readability-braces-around-statements,
   -cppcoreguidelines-avoid-magic-numbers,
   -cppcoreguidelines-avoid-capturing-lambda-coroutines,
+  -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
   -bugprone-easily-swappable-parameters,
   -bugprone-branch-clone,
   -bugprone-unchecked-optional-access,
 
 CheckOptions:
-  # Ignore external headers for misc-include-cleaner
-  # Also ignore POSIX sys/ headers which the tool doesn't map correctly
+  # A name is taken from the header a program is told to include, and the check
+  # answers these with the header that happens to declare it:
+  #   - a library whose umbrella header provides what its other headers declare;
+  #   - the C library, whose types are declared in its private `bits/` headers,
+  #     and some again in each of several public ones, such as `fcntl.h` and
+  #     those under `sys/`;
+  #   - a POSIX name declared in a header of the C standard, which is included
+  #     by its C++ name, as modernize-deprecated-headers asks.
   - key: misc-include-cleaner.IgnoreHeaders
-    value: "slang/.*;fmt/.*;spdlog/.*;toml\\+\\+/.*;yaml-cpp/.*;sys/.*"
+    value: "slang/.*;fmt/.*;spdlog/.*;toml\\+\\+/.*;yaml-cpp/.*;nlohmann/json_fwd\\.hpp;bits/.*;sys/.*;fcntl\\.h;signal\\.h;stdio\\.h;stdlib\\.h;time\\.h"
+
+  # A function states its result after its parameters. A lambda states one only
+  # where it cannot be deduced.
+  - key: modernize-use-trailing-return-type.TransformLambdas
+    value: none
 
   # A downcast is checked where the class has a table of virtual functions,
   # which `dynamic_cast` can read instead. A closed hierarchy that states which

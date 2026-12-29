@@ -127,9 +127,45 @@ jobs:
           bazel build //... --config=gcc \
             --remote_header=x-buildbuddy-api-key=$BUILDBUDDY_API_KEY
 
+  # A file a pull request changes includes what it uses. clang-tidy reads each
+  # file as an action of the build, remotely and kept in the shared cache, so
+  # this too runs beside the others and adds no time to the gate. clang-tidy is
+  # itself built from the LLVM the build pins, which is hours of one runner, so
+  # a checkout with no key reads nothing.
+  tidy:
+    name: Read With clang-tidy
+    needs: changes
+    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.src == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      # The merge commit and its parents, the first of which is the base.
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+
+      - name: Setup Bazel
+        uses: bazel-contrib/setup-bazel@0.18.0
+        with:
+          bazelisk-cache: true
+          repository-cache: true
+
+      - name: Read the changed files
+        env:
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+        run: |
+          if [[ -z "$BUILDBUDDY_API_KEY" ]]; then
+            echo "::notice::No remote execution key, so clang-tidy reads nothing here."
+            exit 0
+          fi
+          echo "build --config=rbe" >> .bazelrc.user
+          echo "build --remote_header=x-buildbuddy-api-key=$BUILDBUDDY_API_KEY" >> .bazelrc.user
+          python3 tools/tidy/tidy.py --changed-since HEAD^1 --check misc-include-cleaner
+
   build-status:
     name: Build Status
-    needs: [changes, build, gcc]
+    needs: [changes, build, gcc, tidy]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -141,6 +177,10 @@ jobs:
             exit 0
           elif [[ "${{ needs.gcc.result }}" != "success" ]]; then
             echo "Build under GCC failed"
+            exit 1
+          elif [[ "${{ github.event_name }}" == "pull_request" \
+              && "${{ needs.tidy.result }}" != "success" ]]; then
+            echo "clang-tidy found something in a changed file"
             exit 1
           elif [[ "${{ needs.build.result }}" != "success" ]]; then
             echo "Build or tests failed"

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "conformance/framework/case.hpp"
+#include "conformance/framework/execution.hpp"
 #include "conformance/framework/observation.hpp"
 #include "conformance/framework/process.hpp"
 

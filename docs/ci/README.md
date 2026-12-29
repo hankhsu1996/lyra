@@ -114,6 +114,7 @@ Each moment answers a different question, and the answers are not interchangeabl
 | pre-commit | will this land green                 | `bazel test //...`                           |
 | merge gate | is `main` still correct              | `bazel test //...`                           |
 | merge gate | does it still build under GCC        | `bazel build //... --config=gcc`             |
+| merge gate | does a file include what it uses     | `tools/tidy/tidy.py --changed-since main`    |
 | nightly    | is the C++ path still correct        | `bazel test //... --config=nightly`          |
 | nightly    | is any of it reading freed bits      | `bazel test //... --config=asan`             |
 | nightly    | does an answer rest on optional work | `bazel test //tests:llvm_unoptimized_tests`  |
@@ -125,8 +126,8 @@ Each moment answers a different question, and the answers are not interchangeabl
 Pre-commit and the merge gate run the same tests, and that is the whole point: a green run before
 committing means "this lands green" only while the two sets are identical. Any change that makes the
 local command wider or narrower than the gate turns its answer back into a guess. The build under
-GCC is where the gate is wider, and the section on the gating workflows says why it is there all the
-same.
+GCC and clang-tidy's reading are where the gate is wider, and the section on the gating workflows
+says why they are there all the same.
 
 Every run reports every case that fails, the ones someone waits on included. What a test binary is
 handed is part of its cache key, and the gate and a local run share every passing result only while
@@ -520,18 +521,18 @@ The two workflows that start many long jobs, `external-designs-nightly.yml` and
 so what they hold does not grow with how many branches and merges ask. Their answers come later on a
 busy day, and a pull request's checks find runners free.
 
-| Workflow               | What it enforces                                                                             |
-| ---------------------- | -------------------------------------------------------------------------------------------- |
-| `bazel-build.yml`      | `bazel build //...` with warnings fatal, then the default set, and the whole graph under GCC |
-| `cpp-style.yml`        | `clang-format` over `src include tests`, plus C++ style policy                               |
-| `bazel-lint.yml`       | `buildifier` formatting and lint warnings                                                    |
-| `md-format.yml`        | Prettier over every markdown file                                                            |
-| `ascii-policy.yml`     | ASCII-only, on the diff against `origin/main`                                                |
-| `exception-policy.yml` | The thrown-type policy, on the same diff                                                     |
-| `architecture.yml`     | Layer boundaries between the IRs and the backends, and what a test reserves of the machine   |
-| `docs-policy.yml`      | The doc claims a machine can settle (paths, links, indexes)                                  |
-| `pinned-sources.yml`   | The front end's pinned commit is on the fork's branch for its release                        |
-| `runtime-abi.yml`      | Each runtime entry is declared, defined and published alike                                  |
+| Workflow               | What it enforces                                                                           |
+| ---------------------- | ------------------------------------------------------------------------------------------ |
+| `bazel-build.yml`      | `bazel build //...` with warnings fatal, the default set, the graph under GCC, clang-tidy  |
+| `cpp-style.yml`        | `clang-format` over `src include tests`, plus C++ style policy                             |
+| `bazel-lint.yml`       | `buildifier` formatting and lint warnings                                                  |
+| `md-format.yml`        | Prettier over every markdown file                                                          |
+| `ascii-policy.yml`     | ASCII-only, on the diff against `origin/main`                                              |
+| `exception-policy.yml` | The thrown-type policy, on the same diff                                                   |
+| `architecture.yml`     | Layer boundaries between the IRs and the backends, and what a test reserves of the machine |
+| `docs-policy.yml`      | The doc claims a machine can settle (paths, links, indexes)                                |
+| `pinned-sources.yml`   | The front end's pinned commit is on the fork's branch for its release                      |
+| `runtime-abi.yml`      | Each runtime entry is declared, defined and published alike                                |
 
 `bazel-build.yml` runs its two commands as steps of one job rather than as two jobs. The separate
 durations are worth having, but a second runner would not inherit the first's analysis: Bazel holds
@@ -555,6 +556,19 @@ and runs nothing, since the tests already ran under clang. It executes remotely 
 job, so it adds work to the remote queue and no time to the gate, and the same command reproduces it
 wherever a key is set. That GCC exists only in the image, so with no key the job builds nothing and
 says so.
+
+Its fourth, `tools/tidy/tidy.py`, has clang-tidy read each C++ file a pull request changes, and
+refuses one that does not include what it uses, header and source alike. A file that reaches a name
+through a header it included for something else builds until that header stops including it, and
+then a change that never touched the file breaks it. `tidy.py --add-includes` adds what is missing.
+
+The build does the reading, as an action for each file (`tools/bazel/tidy.bzl`), remotely and kept
+in the shared cache, with the clang-tidy of the release that compiles Lyra. So a change is answered
+within the gate's time: one source is read again in under a minute, and the whole tree, which is
+what a change to a header everything includes comes to, in about three. Two things make that so.
+Each header is read once, on its own, rather than again in every source that includes it; and the
+static analyzer runs in its shallow mode, since at its default depth it took minutes over one source
+where every other check together took seconds.
 
 ## Nightly workflows
 
