@@ -24,12 +24,12 @@
 namespace lyra::backend::llvm_backend {
 
 // How one argument of a call crosses to its callee, the role rustc gives
-// `PassMode`: the value as it is held, which for one held in storage is where
-// it lies; the immediate lying there, read by the caller and handed over in
-// registers; the value and what its type states to a callee reading its bits,
-// or reading it as a number; the value and the constant of a type the callee
-// keeps and acts on; the value and how wide an integral type is; or where an
-// array lies and how many elements it has.
+// `PassMode`: an immediate, in registers, or any other way, where a value of
+// the design crosses as where it lies -- alone; with what its type states to a
+// callee reading its bits, or reading it as a number; with the constant of a
+// type the callee keeps and acts on; with how wide an integral type is; or,
+// for an array, with how many elements it has. Whatever is no value of the
+// design crosses as itself.
 struct PassDirect {};
 struct PassImmediate {
   lir::TypeId type;
@@ -147,11 +147,6 @@ struct Realization {
   Told told;
   lir::TypeId of;
 };
-
-// Whether a value of `type` is an immediate: a scalar the machine target holds
-// in one register or, where its bits may be x or z, in two, as rustc's `Scalar`
-// and `ScalarPair` are. A wider integral value is reached where it lies.
-[[nodiscard]] auto IsImmediate(const lir::Type& type) -> bool;
 
 // What crosses a call to a body of the program, handed `operands` as they are
 // stated: an immediate in registers, so a caller owes it no storage the callee

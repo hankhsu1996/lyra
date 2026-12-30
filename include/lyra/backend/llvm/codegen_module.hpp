@@ -224,6 +224,10 @@ class CodeGenModule {
   // `value`, a value of `type`, as the data it is laid out as.
   auto ValueData(lir::TypeId type, const lir::Constant& value)
       -> llvm::Constant*;
+  // `value`, an immediate of `type`, as the registers it is computed with,
+  // read out of the data it is laid out as.
+  auto ImmediateConstant(lir::TypeId type, const lir::Constant& value)
+      -> llvm::Constant*;
   // One of the unit's constants: data laid out as a value of its type is, whose
   // address is where the value lies. The module defines the ones its code and
   // its definitions name.

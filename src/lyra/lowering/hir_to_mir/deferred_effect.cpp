@@ -222,8 +222,7 @@ auto BuildDriveLandingStmt(
       mir::MakeCallExpr(
           *std::move(landing), {cycles},
           SubroutineCallType(
-              unit, hir::SubroutineKind::kTask,
-              CompletionPayloadType(unit, {}))));
+              unit, hir::SubroutineKind::kTask, unit.builtins.void_type)));
   return BuildAwaitStmt(unit_lowerer, body, landed);
 }
 

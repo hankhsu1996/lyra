@@ -26,6 +26,7 @@
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/variable_uses.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 
 namespace slang::ast {
@@ -84,13 +85,13 @@ class ProcessLowerer : public ExprLowerer {
       WalkFrame parent_frame)
       -> diag::Result<std::optional<hir::ConcurrentAssertionDecl>>;
 
-  // Computes which automatic locals a detached fork branch borrows and can
-  // outlive (LRM 6.21), as a set of slang symbols. Run once over the body
-  // before it is lowered, so each declaration's status is settled when the
-  // declaration is created rather than back-patched at a later reference.
-  // `declared_ahead` are what the body's scope declares before its first
-  // statement: a subroutine's formals and result, and nothing for a process.
-  void AnalyzeLifetimeExtended(
+  // Reads off the whole body what it does with its automatic variables that
+  // decides how each is stored. Run once before the body is lowered, so each
+  // declaration states it when it is created rather than being corrected at a
+  // later reference. `declared_ahead` are what the body's scope declares before
+  // its first statement: a subroutine's formals and result, and nothing for a
+  // process.
+  void AnalyzeVariableUses(
       std::span<const slang::ast::VariableSymbol* const> declared_ahead,
       const slang::ast::Statement& body);
 
@@ -112,7 +113,7 @@ class ProcessLowerer : public ExprLowerer {
   void DefineProceduralVar(
       hir::ProceduralBody& body, hir::ProceduralVarId id,
       const slang::ast::VariableSymbol& var, hir::TypeId type,
-      std::optional<hir::ExprId> init);
+      std::optional<hir::ExprId> init) const;
 
   // Both steps for a declaration the source gives no declaration assignment --
   // a formal, a function's result, a loop variable -- whose content is known
@@ -168,7 +169,7 @@ class ProcessLowerer : public ExprLowerer {
 
   ConsumedBodyExpressions consumed_body_exprs_;
 
-  std::unordered_set<const slang::ast::VariableSymbol*> lifetime_extended_;
+  VariableUses variable_uses_;
 
   struct InstantiatedProperty {
     std::vector<ExpansionInstance> expansion;

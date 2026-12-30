@@ -370,15 +370,35 @@ TEST(MirToLirCleanupTest, AVariableHasStorageOfItsOwnInItsScope) {
   EXPECT_EQ(unwinding, ended);
 }
 
-// A namespace unit whose body `h` can depart and answers a string or an `int`,
-// and whose body `f`, a task or a function, drops what a block expression
-// yields: one call of `h` inside the block, dropped there, and another the
-// block's value is.
-auto UnitDroppingWhatABlockYields(bool of_a_string, bool in_a_task)
+// The values a statement makes, by what is owed at its end: a string is ended
+// and its bytes go out of use, a vector wider than any register has bytes and
+// nothing to end, and an `int` is held in a register.
+enum class Yielded : std::uint8_t { kString, kWideVector, kInt };
+
+auto TypeOf(mir::CompilationUnit& unit, Yielded yielded) -> mir::TypeId {
+  switch (yielded) {
+    case Yielded::kString:
+      return unit.builtins.string;
+    case Yielded::kWideVector:
+      return unit.types.Intern(
+          mir::Type{mir::IntegralType{
+              .bit_width = 200,
+              .signedness = mir::Signedness::kUnsigned,
+              .state_kind = mir::IntegralStateKind::kTwoState}});
+    case Yielded::kInt:
+      return unit.builtins.int_type;
+  }
+  throw InternalError("a kind of value the test does not know");
+}
+
+// A namespace unit whose body `h` can depart and answers a value of the kind
+// `kind`, and whose body `f`, a task or a function, drops what a block
+// expression yields: one call of `h` inside the block, dropped there, and
+// another the block's value is.
+auto UnitDroppingWhatABlockYields(Yielded kind, bool in_a_task)
     -> mir::CompilationUnit {
   mir::CompilationUnit unit = NamespaceUnit();
-  const mir::TypeId type =
-      of_a_string ? unit.builtins.string : unit.builtins.int_type;
+  const mir::TypeId type = TypeOf(unit, kind);
 
   mir::CallableCode departing = mir::CallableCode::Defined(source::SpanId{});
   departing.result_type = type;
@@ -454,17 +474,21 @@ auto EndsOfMadeValuesIn(const lir::Function& function, bool unwinding)
 
 // The bytes of a value a statement makes go out of use where the statement
 // ends, whether ending the value does something, as a string's does, or
-// nothing, as an `int`'s, and whether a block expression yielded it or the
+// nothing, as a wide vector's, and whether a block expression yielded it or the
 // statement made it itself. A value is ended ahead of the bytes it lies in. A
 // task states the same where a call is unwound out of, which made no value but
 // had its bytes in use, since a region of the task takes what unwinds; a
-// function lets unwinding end its frame and names no block for it.
+// function lets unwinding end its frame and names no block for it. A value held
+// in a register has no bytes, so neither body states anything of it.
 TEST(MirToLirCleanupTest, AMadeValuesBytesEndWithTheStatementMakingIt) {
   for (const bool in_a_task : {false, true}) {
-    for (const bool of_a_string : {false, true}) {
-      SCOPED_TRACE(std::format("task {}, string {}", in_a_task, of_a_string));
+    for (const Yielded yielded :
+         {Yielded::kString, Yielded::kWideVector, Yielded::kInt}) {
+      SCOPED_TRACE(
+          std::format(
+              "task {}, value {}", in_a_task, std::to_underlying(yielded)));
       const std::optional<lir::CompilationUnit> lowered =
-          Lowered(UnitDroppingWhatABlockYields(of_a_string, in_a_task));
+          Lowered(UnitDroppingWhatABlockYields(yielded, in_a_task));
       ASSERT_TRUE(lowered.has_value());
       EXPECT_NO_THROW(lir::Verify(*lowered));
       EXPECT_NO_THROW(lir::VerifyStorage(*lowered));
@@ -484,13 +508,13 @@ TEST(MirToLirCleanupTest, AMadeValuesBytesEndWithTheStatementMakingIt) {
         for (const std::string& stated : ordinary) {
           if (stated.starts_with("bytes ")) {
             bytes.push_back(stated);
-            if (of_a_string) {
+            if (yielded == Yielded::kString) {
               expected.push_back("value " + stated.substr(6));
             }
             expected.push_back(stated);
           }
         }
-        // An `int` a block yields is copied out of it, whose bytes end too.
+        // A vector a block yields is copied out of it, whose bytes end too.
         EXPECT_GE(bytes.size(), 2U);
         EXPECT_EQ(ordinary, expected);
         if (in_a_task) {
@@ -503,7 +527,7 @@ TEST(MirToLirCleanupTest, AMadeValuesBytesEndWithTheStatementMakingIt) {
           EXPECT_TRUE(unwinding.empty());
         }
       }
-      EXPECT_EQ(making, 1);
+      EXPECT_EQ(making, yielded == Yielded::kInt ? 0 : 1);
     }
   }
 }

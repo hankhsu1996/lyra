@@ -20,6 +20,7 @@
 #include "lyra/backend/llvm/codegen_function.hpp"
 #include "lyra/backend/llvm/codegen_module.hpp"
 #include "lyra/backend/llvm/integral_planes.hpp"
+#include "lyra/backend/llvm/llvm_fn_abi.hpp"
 #include "lyra/backend/llvm/machine_signature.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -67,7 +68,14 @@ class CodeGenFunction::IntegralEmitter {
       OperandRef bits) -> bool;
   auto ReadBitsInPlace(
       llvm::Value* at, lir::TypeId whole, std::span<const BitsPartRef> parts,
-      lir::TypeId answer_type, llvm::Value* out) -> bool;
+      lir::TypeId answer_type, llvm::Value* out) -> std::optional<llvm::Value*>;
+  // The planes of `operand`, an integral value: read off the registers it is,
+  // or loaded from where it lies.
+  auto PlanesOf(const OperandRef& operand) -> Planes;
+  // The value of `type` whose planes `answer` states: the registers it is, or
+  // laid out in `out`, which is what this then answers with.
+  auto ValueOf(Planes answer, lir::TypeId type, llvm::Value* out)
+      -> llvm::Value*;
 
  private:
   // The types `op` applied to `operands` and answering at `answer_type` is
@@ -91,7 +99,8 @@ class CodeGenFunction::IntegralEmitter {
   // publishes its entries in.
   auto EntryOf(IntegralOp op) -> llvm::Value*;
   // The call on that entry: the arguments its declaration gives it, each taken
-  // from the operands, from `out`, or from the types.
+  // from the operands, which it reads where they lie, from `out`, which is
+  // where it builds an integral answer, or from the types.
   auto ResolveEntryCall(
       IntegralOp op, std::span<const OperandRef> operands,
       const IntegralShapes& shapes, lir::TypeId answer_type, llvm::Value* out)
@@ -189,7 +198,10 @@ auto CodeGenFunction::IntegralEmitter::ResolveEntryCall(
     llvm::Value* const handed = std::visit(
         Overloaded{
             [&](const runtime::OperandArgument& operand) {
-              return operands[operand.operand].value;
+              const OperandRef& stated = operands[operand.operand];
+              return function_->IsImmediate(stated.type)
+                         ? function_->LocationOf(stated.type, stated.value)
+                         : stated.value;
             },
             [&](const runtime::AnswerStorageArgument&) { return out; },
             [&](const runtime::OperandTypeArgument& told) {
@@ -219,6 +231,9 @@ auto CodeGenFunction::IntegralEmitter::ResolveEntryCall(
       .callee = llvm::FunctionCallee(type, EntryOf(op)),
       .args = std::move(args),
       .attributes = UnsignedExtensions(type),
+      .ret = shapes.answer.has_value()
+                 ? ReturnInfo{ReturnIndirect{.returned = answered}}
+                 : ReturnInfo{ReturnDirect{.type = answered}},
       .return_slot = shapes.answer.has_value() ? out : nullptr};
 }
 
@@ -227,14 +242,15 @@ auto CodeGenFunction::IntegralEmitter::Lower(
     lir::TypeId answer_type, llvm::Value* out) -> llvm::Value* {
   const IntegralShapes shapes = ShapesOf(op, operands, answer_type);
   const auto planes = [&](std::size_t index) {
-    return LoadPlanes(
-        *builder_, operands[index].value, *shapes.operands.at(index));
+    return PlanesOf(operands[index]);
   };
   const auto machine = [&](std::size_t index) { return operands[index].value; };
   std::optional<WordsLyingAt> lying;
   const auto words = [&](std::size_t index) -> const ValueWords& {
     return lying.emplace(
-        *builder_, operands[index].value, *shapes.operands.at(index));
+        *builder_,
+        function_->LocationOf(operands[index].type, operands[index].value),
+        *shapes.operands.at(index));
   };
   if (const std::optional<PlaneAnswer> on_planes = LowerOnPlanes(
           *builder_, op, shapes,
@@ -243,17 +259,39 @@ auto CodeGenFunction::IntegralEmitter::Lower(
     return std::visit(
         Overloaded{
             [&](const Planes& answer) {
-              StorePlanes(*builder_, answer, out, *shapes.answer);
-              return out;
+              return ValueOf(answer, answer_type, out);
             },
             [](llvm::Value* answer) { return answer; }},
         *on_planes);
   }
+  llvm::Value* const built_in = function_->StorageForAnswer(answer_type, out);
   const ResolvedCall entry =
-      ResolveEntryCall(op, operands, shapes, answer_type, out);
+      ResolveEntryCall(op, operands, shapes, answer_type, built_in);
   llvm::Value* const answered =
       function_->EmitCallOrInvoke(entry.callee, entry.args, entry.attributes);
-  return entry.return_slot != nullptr ? entry.return_slot : answered;
+  return shapes.answer.has_value()
+             ? function_->LoadOnReturn(answer_type, built_in)
+             : answered;
+}
+
+auto CodeGenFunction::IntegralEmitter::PlanesOf(const OperandRef& operand)
+    -> Planes {
+  const value::IntegralShape shape =
+      module_->Types().RequiredIntegralShapeOf(operand.type);
+  return function_->IsImmediate(operand.type)
+             ? PlanesOfImmediate(*builder_, operand.value, shape)
+             : LoadPlanes(*builder_, operand.value, shape);
+}
+
+auto CodeGenFunction::IntegralEmitter::ValueOf(
+    Planes answer, lir::TypeId type, llvm::Value* out) -> llvm::Value* {
+  const value::IntegralShape shape =
+      module_->Types().RequiredIntegralShapeOf(type);
+  if (function_->IsImmediate(type)) {
+    return ImmediateOfPlanes(*builder_, answer, shape);
+  }
+  StorePlanes(*builder_, answer, out, shape);
+  return out;
 }
 
 auto CodeGenFunction::IntegralEmitter::WithBitsWritten(
@@ -263,7 +301,7 @@ auto CodeGenFunction::IntegralEmitter::WithBitsWritten(
   const BitsPartRef& part = parts[at];
   const value::IntegralShape start_shape =
       module_->Types().RequiredIntegralShapeOf(part.start.type);
-  const Planes start = LoadPlanes(*builder_, part.start.value, start_shape);
+  const Planes start = PlanesOf(part.start);
   const auto no_machine_operand = [](std::size_t) -> llvm::Value* {
     throw InternalError(
         "llvm codegen: a part of an integral value is read or written over "
@@ -311,7 +349,7 @@ auto CodeGenFunction::IntegralEmitter::WithBitsWritten(
   if (at + 1 == parts.size()) {
     const value::IntegralShape bits_shape =
         module_->Types().RequiredIntegralShapeOf(bits.type);
-    return with(LoadPlanes(*builder_, bits.value, bits_shape), bits_shape);
+    return with(PlanesOf(bits), bits_shape);
   }
   const value::IntegralShape part_lying{
       .width = module_->Types().RequiredIntegralShapeOf(part.type).width,
@@ -324,7 +362,7 @@ auto CodeGenFunction::IntegralEmitter::WithBitsWritten(
 
 auto CodeGenFunction::IntegralEmitter::ReadBitsInPlace(
     llvm::Value* at, lir::TypeId whole, std::span<const BitsPartRef> parts,
-    lir::TypeId answer_type, llvm::Value* out) -> bool {
+    lir::TypeId answer_type, llvm::Value* out) -> std::optional<llvm::Value*> {
   const value::IntegralShape lying =
       module_->Types().RequiredIntegralShapeOf(whole);
   const value::IntegralShape answer =
@@ -356,8 +394,7 @@ auto CodeGenFunction::IntegralEmitter::ReadBitsInPlace(
           .width = module_->Types().RequiredIntegralShapeOf(part.type).width,
           .signedness = value::Signedness::kUnsigned,
           .domain = answer.domain};
-      const std::array operands{
-          reached, LoadPlanes(*builder_, part.start.value, start_shape(part))};
+      const std::array operands{reached, PlanesOf(part.start)};
       const std::optional<PlaneAnswer> taken = LowerOnPlanes(
           *builder_, IntegralOp::kSlice,
           IntegralShapes{
@@ -375,31 +412,28 @@ auto CodeGenFunction::IntegralEmitter::ReadBitsInPlace(
       reached = std::get<Planes>(*taken);
       reached_shape = part_shape;
     }
-    StorePlanes(*builder_, reached, out, answer);
-    return true;
+    return ValueOf(reached, answer_type, out);
   }
   // Past one word, the bits are read from the words they span; bits past what
   // a frame keeps are the library's.
   if (!IsReachedByWords(lying, answer)) {
-    return false;
+    return std::nullopt;
   }
   std::vector<PartOfValue> reached;
   reached.reserve(parts.size());
   for (const BitsPartRef& part : parts) {
     reached.push_back(
         PartOfValue{
-            .start = LoadPlanes(*builder_, part.start.value, start_shape(part)),
+            .start = PlanesOf(part.start),
             .start_shape = start_shape(part),
             .width =
                 module_->Types().RequiredIntegralShapeOf(part.type).width});
   }
-  StorePlanes(
-      *builder_,
+  return ValueOf(
       ReadPartOfWords(
           *builder_, WordsLyingAt(*builder_, at, lying), lying, reached,
           answer),
-      out, answer);
-  return true;
+      answer_type, out);
 }
 
 auto CodeGenFunction::IntegralEmitter::StoreBitsInPlace(
@@ -432,22 +466,21 @@ auto CodeGenFunction::IntegralEmitter::StoreBitsInPlace(
   std::vector<PartOfValue> reached;
   reached.reserve(parts.size());
   for (const BitsPartRef& part : parts) {
-    const value::IntegralShape start_shape =
-        module_->Types().RequiredIntegralShapeOf(part.start.type);
     reached.push_back(
         PartOfValue{
-            .start = LoadPlanes(*builder_, part.start.value, start_shape),
-            .start_shape = start_shape,
+            .start = PlanesOf(part.start),
+            .start_shape =
+                module_->Types().RequiredIntegralShapeOf(part.start.type),
             .width =
                 module_->Types().RequiredIntegralShapeOf(part.type).width});
   }
   WritePartOfWords(
       *builder_, WordsLyingAt(*builder_, at, lying), lying, reached,
-      LoadPlanes(*builder_, bits.value, bits_shape), bits_shape);
+      PlanesOf(bits), bits_shape);
   return true;
 }
 
-auto CodeGenFunction::LoadPosition(const OperandRef& position) -> Planes {
+auto CodeGenFunction::PositionPlanes(const OperandRef& position) -> Planes {
   const std::optional<value::IntegralShape> stated =
       module_->Types().IntegralShapeOf(position.type);
   if (!stated.has_value() || *stated != value::kShapeOf<value::Position>) {
@@ -455,7 +488,13 @@ auto CodeGenFunction::LoadPosition(const OperandRef& position) -> Planes {
         "llvm codegen: an element is named by something that is not stated "
         "as a position -- please report this as a bug");
   }
-  return LoadPlanes(builder_, position.value, *stated);
+  return IntegralEmitter(*this).PlanesOf(position);
+}
+
+auto CodeGenFunction::ComparisonAnswer(Planes answer, lir::TypeId type)
+    -> llvm::Value* {
+  return ImmediateOfPlanes(
+      builder_, answer, module_->Types().RequiredIntegralShapeOf(type));
 }
 
 auto CodeGenFunction::StoreBitsInPlace(
@@ -466,7 +505,7 @@ auto CodeGenFunction::StoreBitsInPlace(
 
 auto CodeGenFunction::ReadBitsInPlace(
     llvm::Value* at, lir::TypeId whole, std::span<const BitsPartRef> parts,
-    lir::TypeId answer_type, llvm::Value* out) -> bool {
+    lir::TypeId answer_type, llvm::Value* out) -> std::optional<llvm::Value*> {
   return IntegralEmitter(*this).ReadBitsInPlace(
       at, whole, parts, answer_type, out);
 }

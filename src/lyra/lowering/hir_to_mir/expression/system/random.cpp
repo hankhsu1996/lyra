@@ -190,7 +190,7 @@ auto LowerDistributionSystemSubroutineCall(
   const mir::LocalId completion = DeclareLocal(step_frame, draw_call);
 
   auto stored = AppendStores(
-      unit_lowerer, step_frame, seed->lvalue,
+      lowerer, step_frame, seed->lvalue,
       ProjectCompletionComponent(
           body, completion, payload_type, kAdvancedSeed, int_type));
   if (!stored) return std::unexpected(std::move(stored.error()));

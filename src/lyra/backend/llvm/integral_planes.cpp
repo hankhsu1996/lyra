@@ -908,28 +908,22 @@ auto LoadComparisonAnswer(
   return builder.CreateOr(value_bit, unknown_bit);
 }
 
-void StoreComparisonAnswer(
-    llvm::IRBuilderBase& builder, llvm::Value* scalar, llvm::Value* at,
-    const value::IntegralShape& answer) {
+auto PlanesOfComparisonAnswer(
+    llvm::IRBuilderBase& builder, llvm::Value* scalar,
+    const value::IntegralShape& answer) -> Planes {
   RequireOneBit(answer);
-  llvm::Type* const byte = builder.getInt8Ty();
   if (!answer.IsFourState()) {
-    builder.CreateStore(
-        builder.CreateZExt(
-            builder.CreateICmpEQ(
-                scalar,
-                builder.getInt8(std::to_underlying(value::FourStateBit::kOne))),
-            byte),
-        at);
-    return;
+    return Known(builder.CreateICmpEQ(
+        scalar,
+        builder.getInt8(std::to_underlying(value::FourStateBit::kOne))));
   }
   const auto plane_bit = [&](unsigned position) {
-    llvm::Value* const shifted = builder.CreateLShr(scalar, position);
-    return builder.CreateAnd(shifted, builder.getInt8(1));
+    return builder.CreateTrunc(
+        builder.CreateLShr(scalar, position), builder.getInt1Ty());
   };
-  builder.CreateStore(plane_bit(value::kScalarValueBit), at);
+  llvm::Value* const value_bit = plane_bit(value::kScalarValueBit);
   llvm::Value* const unknown_bit = plane_bit(value::kScalarUnknownBit);
-  builder.CreateStore(unknown_bit, UnknownPlaneOfOneBit(builder, at));
+  return Planes{.value = value_bit, .unknown = unknown_bit};
 }
 
 auto LowerOnPlanes(
@@ -1480,9 +1474,9 @@ auto LoadPlanes(
                      : llvm::Constant::getNullValue(exact)};
 }
 
-void StorePlanes(
-    llvm::IRBuilderBase& builder, Planes planes, llvm::Value* at,
-    const value::IntegralShape& shape) {
+namespace {
+
+void RequireWidthOf(const value::IntegralShape& shape, Planes planes) {
   if (planes.value->getType()->getIntegerBitWidth() != shape.width) {
     throw InternalError(
         std::format(
@@ -1490,6 +1484,46 @@ void StorePlanes(
             "its answer's type has {} -- please report this as a bug",
             planes.value->getType()->getIntegerBitWidth(), shape.width));
   }
+}
+
+}  // namespace
+
+auto PlanesOfImmediate(
+    llvm::IRBuilderBase& builder, llvm::Value* immediate,
+    const value::IntegralShape& shape) -> Planes {
+  llvm::Type* const exact =
+      builder.getIntNTy(static_cast<unsigned>(shape.width));
+  if (!shape.IsFourState()) {
+    return Known(builder.CreateTrunc(immediate, exact));
+  }
+  llvm::Value* const value = builder.CreateExtractValue(immediate, {0});
+  llvm::Value* const unknown = builder.CreateExtractValue(immediate, {1});
+  return Planes{
+      .value = builder.CreateTrunc(value, exact),
+      .unknown = builder.CreateTrunc(unknown, exact)};
+}
+
+auto ImmediateOfPlanes(
+    llvm::IRBuilderBase& builder, Planes planes,
+    const value::IntegralShape& shape) -> llvm::Value* {
+  RequireWidthOf(shape, planes);
+  llvm::Type* const unit = builder.getIntNTy(
+      static_cast<unsigned>(8 * value::PlaneBytesFor(shape.width)));
+  llvm::Value* const value = builder.CreateZExt(planes.value, unit);
+  if (!shape.IsFourState()) {
+    return value;
+  }
+  llvm::Value* const unknown = builder.CreateZExt(planes.unknown, unit);
+  llvm::Value* const pair =
+      llvm::PoisonValue::get(llvm::StructType::get(unit, unit));
+  return builder.CreateInsertValue(
+      builder.CreateInsertValue(pair, value, {0}), unknown, {1});
+}
+
+void StorePlanes(
+    llvm::IRBuilderBase& builder, Planes planes, llvm::Value* at,
+    const value::IntegralShape& shape) {
+  RequireWidthOf(shape, planes);
   const std::size_t plane_bytes = value::PlaneBytesFor(shape.width);
   llvm::Type* const unit =
       builder.getIntNTy(static_cast<unsigned>(8 * plane_bytes));

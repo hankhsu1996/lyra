@@ -9,16 +9,16 @@ kinds of thing**:
 
 - a **closure** -- an anonymous, concrete callable value: capture fields plus one invoke body;
 - a **lifted automatic local** -- an automatic local a detached fork branch names, which LRM 6.21
-  requires to outlive its scope: the observable cell every variable a waiting body declares is, held
+  requires to outlive its scope: the observable cell a variable a process may wait on is, held
   through shared ownership.
 
 Neither is a nominal SystemVerilog object ([`object_model.md`](object_model.md)).
 
 > A closure is a **`ClosureType`** (an anonymous concrete callable value). A lifted local is its own
-> cell -- the observable cell any variable a waiting body declares is -- reached through a
-> `Shared<>` wrapper whose dereference names the cell. A closure's captures are fields of its
-> declaration, reached by field access; a lifted local is reached through its own handle. The two
-> share `CallableCode` and nothing else.
+> cell -- the observable cell a variable a process may wait on is -- reached through a `Shared<>`
+> wrapper whose dereference names the cell. A closure's captures are fields of its declaration,
+> reached by field access; a lifted local is reached through its own handle. The two share
+> `CallableCode` and nothing else.
 
 ## Owns
 
@@ -47,8 +47,8 @@ Neither is a nominal SystemVerilog object ([`object_model.md`](object_model.md))
 - The nominal object model -- methods, inheritance, dispatch, lifecycle, managed handles
   ([`object_model.md`](object_model.md)). The object shares the field vocabulary with a closure and
   nothing with a lifted local.
-- The value-type system and the observable cell a variable is ([`mir.md`](mir.md)). Every variable a
-  body that can wait declares is such a cell ([`storage.md`](storage.md) invariant 14).
+- The value-type system and the observable cell ([`mir.md`](mir.md)), and which variables that stay
+  in their scope are held in one ([`storage.md`](storage.md) invariant 14).
 - How long a lifted local's variable lives, which is the automatic regime's
   ([`lifetime.md`](lifetime.md)); this doc owns the hold that carries its storage past its scope.
 - Which references a closure handed to the runtime may hold, by how long it is kept
@@ -65,19 +65,22 @@ Neither is a nominal SystemVerilog object ([`object_model.md`](object_model.md))
 Stated positively: each fixes one rule, and what is allowed or forbidden follows from it.
 
 1. **A closure is a `ClosureType`; a lifted local is a cell.** A `ClosureDecl` is capture fields
-   plus exactly one invoke body; a lifted local is the cell its declaration would have had in the
-   frame, held elsewhere. There is no fused type and no `is_closure` / `is_frame` discriminator, and
-   neither is a `mir::Class`: a closure has one entry and no inheritance, dispatch or managed
-   handle, and a cell has the operations of a variable. _Serves the rule that a consumer reads what
-   a type is off the type: callability is the unconditional presence of the invoke._
+   plus exactly one invoke body; a lifted local is the cell a declaration a process may wait on has
+   in the frame, held elsewhere. There is no fused type and no `is_closure` / `is_frame`
+   discriminator, and neither is a `mir::Class`: a closure has one entry and no inheritance,
+   dispatch or managed handle, and a cell has the operations of a variable. _Serves the rule that a
+   consumer reads what a type is off the type: callability is the unconditional presence of the
+   invoke._
 
 2. **A lifted local is the variable it was, not a new kind of storage.** Its cell is the same
-   observable cell a local of a waiting body has, read, written, waited on and lent through the same
-   operations; only where the cell lives differs. A subroutine's formal a detached branch names is
-   lifted like any local of its body, and lifting it changes nothing else: an `output` or `inout`
-   argument is still copied back when the subroutine returns, and a write the branch makes
-   afterwards reaches the cell and not the caller. _Serves LRM 6.21, which extends the variable's
-   lifetime and nothing about it, and LRM 13.3, which copies an argument back at completion._
+   observable cell a local a process may wait on has, read, written, waited on and lent through the
+   same operations; only where the cell lives differs. It is that cell whether or not anything waits
+   on it, since it takes an allocation of its own either way, beside which what a cell adds to the
+   value is a word or two. A subroutine's formal a detached branch names is lifted like any local of
+   its body, and lifting it changes nothing else: an `output` or `inout` argument is still copied
+   back when the subroutine returns, and a write the branch makes afterwards reaches the cell and
+   not the caller. _Serves LRM 6.21, which extends the variable's lifetime and nothing about it, and
+   LRM 13.3, which copies an argument back at completion._
 
 3. **A closure's invoke reaches its captures through its receiver, and the receiver's type is the
    closure's kind.** The receiver is the invoke body's `locals[0]`, and a captured read is field

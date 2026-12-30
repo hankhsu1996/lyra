@@ -239,23 +239,28 @@ actual; an unpacked array element is both. Every rule below follows from taking 
     changed (LRM 9.2.2.2.1), and the bound that a write costs the part it reaches, not the
     variable._
 
-14. **Which storage a process may wait on is decided by its declaration, and lending it changes
-    nothing.** Every variable of a body that can wait, and every variable of static lifetime -- a
-    design element's, a package's, a class's static property, a static a subroutine declares -- is
-    storage that reports its writes, because any process that reaches a variable may wait on it (LRM
-    9.4.2), and a body's variable is reached by the branches the body forks and the subroutines it
-    lends the variable to (LRM 6.21, 13.5.2). A function cannot wait (LRM 13.4.4), so its automatic
-    variables are plain values, as is every local the compiler makes. A class property is plain
+14. **Storage reports its writes where a process may wait on it, and who may is read off the text
+    that can name it.** A variable of static lifetime -- a design element's, a package's, a class's
+    static property, a static a subroutine declares -- is named by other processes and other units,
+    so every one reports. An automatic variable is named by the body declaring it, the branches that
+    body forks and the subroutines it is lent to (LRM 6.21, 13.5.2), so it reports exactly where a
+    wait of that body or of a branch names it (LRM 9.4), or where the body lends it to a task, which
+    may wait on its `ref` formal. Any other is a plain value, as every automatic variable of a
+    function is, since a function cannot wait (LRM 13.4.4), and as is every local the compiler
+    makes; one a detached branch names outlives its scope and lies in a cell for that
+    ([`compiler_generated_storage.md`](compiler_generated_storage.md)). A class property is plain
     storage, and its object is the event source every property of it shares, since LRM 9.4.2 has a
     change to a data member reevaluate whatever reached the object. A declared variable's source is
     reached by a fact the compiler states; an object's is made the first time something waits on it,
     or as the object is made where its class keeps sampled values of its properties
     ([`assertions.md`](assertions.md)), and any other object carries none. _Serves LRM 9.4.2, which
-    lets any variable be waited on, and north star invariant 5 ([`north_star.md`](north_star.md)):
-    another unit may wait on a published variable, so "nothing waits on this" cannot be answered
-    where the declaration is lowered. The two kinds of source are realized apart because their
-    populations differ -- declared variables are fixed and mostly watched, objects are unbounded and
-    almost never watched -- while nothing above the realization asks which kind it holds._
+    lets any variable be waited on, the bound that a use costs what it does, and north star
+    invariant 5 ([`north_star.md`](north_star.md)): another unit may wait on a published variable,
+    so "nothing waits on this" cannot be answered of it where the declaration is lowered, while of
+    an automatic variable one body's text answers it whole. The two kinds of source are realized
+    apart because their populations differ -- declared variables are fixed and mostly watched,
+    objects are unbounded and almost never watched -- while nothing above the realization asks which
+    kind it holds._
 
 ## Boundary to Adjacent Layers
 
@@ -333,13 +338,17 @@ Each names the requirement it fails.
   cost follows the variable, not the part written.
 - **An update raised once per component on a write's path** fails LRM 4.3, which puts the update on
   the variable, and multiplies the notifications of a write by its depth.
-- **A storage form chosen by whether anything waits on the variable**, read from the body or the
-  program, fails invariant 14: LRM 9.4.2 lets any process reaching the variable wait on it, and
-  another unit's wait cannot be seen where the declaration is lowered.
-- **A storage form chosen by whether anything lends the variable** fails the bound that a use costs
-  what it does: a constraint of lending allowed to choose how the place itself is represented is
-  paid by every read and write of the place, which lend nothing. How a storage kind is lent is each
-  backend's answer for that kind (Boundary, above), never a shape the place takes.
+- **The storage form of a static variable chosen by whether anything waits on it** fails invariant
+  14: LRM 9.4.2 lets any process reaching the variable wait on it, and another unit's wait cannot be
+  seen where the declaration is lowered.
+- **An automatic variable reporting its writes because its body can wait** fails the bound that a
+  use costs what it does: every read and write of it goes through storage nobody can be waiting on,
+  and the body's other waits have nothing to do with it.
+- **A storage form chosen by the lending of the variable itself**, whoever it is lent to, fails the
+  same bound: a constraint of lending allowed to choose how the place is represented is paid by
+  every read and write of the place, which lend nothing. How a storage kind is lent is each
+  backend's answer for that kind (Boundary, above). Lending to a task counts under invariant 14 for
+  the wait the task may make, and lending to a function, which makes none, for nothing.
 - **A table keyed by storage address on the write path of a declared variable** fails the write
   path's cost: the source is reached by a fact the compiler states, and a declared variable is
   mostly watched. The premise is that measured population; the abstraction above the realization
@@ -385,8 +394,8 @@ What a reference carries, for each referent LRM 13.5.2 admits:
 
 | Referent                                                       | What holds its storage                                      |
 | -------------------------------------------------------------- | ----------------------------------------------------------- |
-| a variable of a body that can wait, or of static lifetime      | the variable, whole                                         |
-| an automatic variable of a function                            | nothing                                                     |
+| a variable a process may wait on (invariant 14)                | the variable, whole                                         |
+| any other automatic variable                                   | nothing                                                     |
 | a class property                                               | its object                                                  |
 | a member or an element of a variable                           | the variable, as a part                                     |
 | an element of a dynamic array, a queue or an associative array | the variable, as a part; the binding leases what it lies in |

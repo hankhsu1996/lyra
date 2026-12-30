@@ -82,9 +82,6 @@ class CallArranger {
   // An argument that is the machine value of `type` it is: an address this
   // target computed, or a count it states.
   [[nodiscard]] static auto Direct(llvm::Type* type) -> LlvmArgAbi;
-  // An argument that is a value of `type`, handed over with nothing beside it.
-  [[nodiscard]] static auto DirectValue(CodeGenTypes& types, lir::TypeId type)
-      -> LlvmArgAbi;
   // How a body of the program making a value of `type` hands it back, the one
   // return arrangement its declaration, its body and every call of it read, as
   // clang's `CGFunctionInfo` is: an immediate in registers, any other value

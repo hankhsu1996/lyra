@@ -24,6 +24,7 @@
 #include "lyra/hir/subroutine_prototype.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
+#include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/passing.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
@@ -53,7 +54,14 @@ auto SubroutineCallType(
 auto CompletionPayloadType(
     const mir::CompilationUnit& unit,
     const std::vector<mir::TypeId>& components) -> mir::TypeId {
+  if (components.empty()) return unit.builtins.void_type;
   return unit.types.Intern(mir::Type{mir::TupleType{.elements = components}});
+}
+
+auto CompletionOf(const mir::CompilationUnit& unit, mir::TypeId call_type)
+    -> mir::TypeId {
+  const auto* execution = unit.types.Get(call_type).As<mir::CoroutineType>();
+  return execution != nullptr ? execution->payload : call_type;
 }
 
 auto BuildCompletionLayout(
@@ -352,27 +360,44 @@ auto ProjectCompletionComponent(
           component_type)));
 }
 
+auto CompletedValue(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId call)
+    -> mir::ExprId {
+  const auto* const execution =
+      unit.types.Get(block.Get(call).type).As<mir::CoroutineType>();
+  if (execution == nullptr) return call;
+  return block.Add(
+      mir::Expr{
+          .data = mir::AwaitExpr{.execution = call},
+          .type = execution->payload});
+}
+
+auto BoundCompletion::Local() const -> mir::LocalId {
+  if (!local.has_value()) {
+    throw InternalError(
+        "BoundCompletion: a call that completes with nothing is read a value "
+        "of -- please report this as a bug");
+  }
+  return *local;
+}
+
 auto BindCompletion(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::Expr call,
-    mir::TypeId payload_type, std::span<const CompletionWriteback> writebacks)
-    -> diag::Result<mir::LocalId> {
-  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+    ExprLowerer& lowerer, const WalkFrame& frame, mir::Expr call,
+    std::span<const CompletionWriteback> writebacks)
+    -> diag::Result<BoundCompletion> {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder body = frame.Builder();
-  const mir::ExprId call_id = body.Add(std::move(call));
-  const mir::ExprId completion_value =
-      unit.types.Get(body.Get(call_id).type).Is<mir::CoroutineType>()
-          ? body.Add(
-                mir::Expr{
-                    .data = mir::AwaitExpr{.execution = call_id},
-                    .type = payload_type})
-          : call_id;
-  const mir::LocalId completion = DeclareLocal(frame, completion_value);
+  const mir::ExprId finished =
+      CompletedValue(unit, body, body.Add(std::move(call)));
+  const mir::TypeId payload_type = body.Get(finished).type;
+  const BoundCompletion completion{
+      .local = HoldAnswer(unit, frame, finished), .payload_type = payload_type};
 
   for (const CompletionWriteback& writeback : writebacks) {
     const mir::ExprId component = ProjectCompletionComponent(
-        body, completion, payload_type, writeback.component, writeback.type);
-    auto stored =
-        AppendStores(unit_lowerer, frame, writeback.target, component);
+        body, completion.Local(), payload_type, writeback.component,
+        writeback.type);
+    auto stored = AppendStores(lowerer, frame, writeback.target, component);
     if (!stored) return std::unexpected(std::move(stored.error()));
   }
   return completion;

@@ -182,8 +182,7 @@ auto LowerFileGetsCall(
                          lowerer, steps.Frame(), support::BuiltinFn::kFileGets,
                          {*fd_or, max_characters}, text_type)));
   auto stored = AppendStores(
-      lowerer.Owner(), steps.Frame(), *line_or,
-      body.ReadLocal(line, text_type));
+      lowerer, steps.Frame(), *line_or, body.ReadLocal(line, text_type));
   if (!stored) return std::unexpected(std::move(stored.error()));
   // The count is of what was read, whatever of it the variable keeps.
   return steps.Build(AsCallResult(
@@ -269,8 +268,7 @@ auto LowerFileReadMemory(
               body.LocalPlace(loaded, dest_type),
               {body.LocalPlace(words, words_type)}, unit.builtins.void_type))});
   auto stored = AppendStores(
-      unit_lowerer, step_frame, changed->lvalue,
-      body.ReadLocal(loaded, dest_type));
+      lowerer, step_frame, changed->lvalue, body.ReadLocal(loaded, dest_type));
   if (!stored) return std::unexpected(std::move(stored.error()));
   const mir::ExprId bytes = body.Add(BuildBuiltinMethodCall(
       unit, body, support::BuiltinFn::kMemoryWordsBytesRead,
@@ -341,18 +339,18 @@ auto LowerFileReadCall(
       .component = *layout.formals.front().component,
       .type = dest_type}};
   auto completion = BindCompletion(
-      unit_lowerer, step_frame,
+      lowerer, step_frame,
       BuildFileIoCall(
           lowerer, step_frame, support::BuiltinFn::kFileRead,
           {body.ReadLocal(incoming, dest_type),
            body.ReadLocal(fd, unit.builtins.machine_int64)},
           payload),
-      payload, writebacks);
+      writebacks);
   if (!completion) return std::unexpected(std::move(completion.error()));
   return steps.Build(AsCallResult(
       unit, body,
       ProjectCompletionComponent(
-          body, *completion, payload, kCompletionResult,
+          body, completion->Local(), payload, kCompletionResult,
           unit.builtins.int_type)));
 }
 
@@ -379,7 +377,7 @@ auto LowerFileErrorCall(
                          lowerer, steps.Frame(), support::BuiltinFn::kFileError,
                          {fd_id}, code_type)));
   auto stored = AppendStores(
-      lowerer.Owner(), steps.Frame(), *message_or,
+      lowerer, steps.Frame(), *message_or,
       body.Add(
           mir::MakeBuiltinCall(
               unit, body.Body(), support::BuiltinFn::kDescribeFileError,

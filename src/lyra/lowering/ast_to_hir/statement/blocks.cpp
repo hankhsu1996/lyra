@@ -17,9 +17,9 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/stmt.hpp"
-#include "lyra/lowering/ast_to_hir/lifetime_extension.hpp"
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/variable_uses.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
 

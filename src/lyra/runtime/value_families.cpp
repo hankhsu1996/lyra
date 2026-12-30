@@ -10,7 +10,6 @@
 #include "lyra/value/object_ref.hpp"
 #include "lyra/value/real.hpp"
 #include "lyra/value/string.hpp"
-#include "lyra/value/tuple.hpp"
 #include "lyra/value/unmanaged_ref.hpp"
 
 namespace lyra::runtime {
@@ -73,7 +72,6 @@ template class CompletionSlot<value::Real>;
 template class CompletionSlot<value::ShortReal>;
 template class CompletionSlot<value::UnmanagedRef>;
 template class CompletionSlot<value::ObjectRef>;
-template class CompletionSlot<value::Tuple<>>;
 
 template class Coroutine<void>;
 template class Coroutine<value::String>;
@@ -81,13 +79,8 @@ template class Coroutine<value::Real>;
 template class Coroutine<value::ShortReal>;
 template class Coroutine<value::UnmanagedRef>;
 template class Coroutine<value::ObjectRef>;
-template class Coroutine<value::Tuple<>>;
 
 template auto Coroutine<void>::promise_type::await_transform(
-    const Coroutine<value::Tuple<>>&)
-    -> Coroutine<value::Tuple<>>::EnableAwaiter;
-template auto Coroutine<value::Tuple<>>::promise_type::await_transform(
-    const Coroutine<value::Tuple<>>&)
-    -> Coroutine<value::Tuple<>>::EnableAwaiter;
+    const Coroutine<void>&) -> Coroutine<void>::EnableAwaiter;
 
 }  // namespace lyra::runtime

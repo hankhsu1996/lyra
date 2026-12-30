@@ -21,10 +21,9 @@ namespace lyra::lowering::hir_to_mir {
 auto DeclareVariable(
     mir::CompilationUnit& unit, CallableBindings& bindings, mir::Builder block,
     BindingOriginId origin, const std::optional<std::string>& name,
-    mir::TypeId value_type, bool runs_as_function_call) -> DeclaredVariable {
+    mir::TypeId value_type, bool observed) -> DeclaredVariable {
   const mir::TypeId held_as =
-      runs_as_function_call ? value_type
-                            : mir::ObservableCellOf(unit.types, value_type);
+      observed ? mir::ObservableCellOf(unit.types, value_type) : value_type;
   const mir::LocalId local = bindings.DeclareProcedural(origin, name, held_as);
   if (!unit.types.Get(held_as).Defines(support::BuiltinFn::kInitialize)) {
     return DeclaredVariable{.local = local, .type = held_as};

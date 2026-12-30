@@ -29,7 +29,6 @@
 #include "lyra/backend/llvm/codegen_types.hpp"
 #include "lyra/backend/llvm/codegen_value_type.hpp"
 #include "lyra/backend/llvm/emit_block.hpp"
-#include "lyra/backend/llvm/fn_abi.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
 #include "lyra/backend/llvm/runtime_entry.hpp"
 #include "lyra/backend/llvm/target_lowering.hpp"
@@ -69,36 +68,21 @@ auto CodeGenFunction::IsCoroutine() const -> bool {
 }
 
 auto CodeGenFunction::BindParameters() -> void {
-  // A parameter handed an immediate that is a pair takes two arguments, so an
+  // A parameter whose value is a structure is handed as its fields, so an
   // argument's place is counted over the ones before it.
   unsigned next = 0;
   for (const lir::LocalId arg : fn_->Args()) {
-    const lir::TypeId type = fn_->locals.Get(arg).type;
-    if (!IsImmediate(module_->Unit().types.Get(type))) {
-      // A view of a run crosses as two arguments, which no body the unit
-      // states takes.
-      if (module_->Types().Map(type)->isStructTy()) {
-        throw InternalError(
-            "llvm codegen: a body takes a structure, which crosses as its "
-            "fields -- please report this as a bug");
-      }
+    llvm::Type* const type = module_->Types().Map(fn_->locals.Get(arg).type);
+    auto* const fields = llvm::dyn_cast<llvm::StructType>(type);
+    if (fields == nullptr) {
       values_.emplace(arg, value_->getArg(next++));
       continue;
     }
-    llvm::Type* const crossed = module_->Types().ImmediateType(type);
-    llvm::Value* immediate = nullptr;
-    if (auto* const pair = llvm::dyn_cast<llvm::StructType>(crossed)) {
-      immediate = llvm::PoisonValue::get(pair);
-      for (unsigned plane = 0; plane < pair->getNumElements(); ++plane) {
-        immediate = builder_.CreateInsertValue(
-            immediate, value_->getArg(next++), {plane});
-      }
-    } else {
-      immediate = value_->getArg(next++);
+    llvm::Value* value = llvm::PoisonValue::get(fields);
+    for (unsigned i = 0; i < fields->getNumElements(); ++i) {
+      value = builder_.CreateInsertValue(value, value_->getArg(next++), {i});
     }
-    llvm::Value* const slot = StorageFor(type);
-    module_->Types().StoreImmediate(builder_, type, immediate, slot);
-    values_.emplace(arg, slot);
+    values_.emplace(arg, value);
   }
 }
 
@@ -250,10 +234,49 @@ auto CodeGenFunction::LaidOutStorage(support::Layout layout) -> llvm::Value* {
 }
 
 auto CodeGenFunction::StorageFor(lir::TypeId type) -> llvm::Value* {
-  if (!module_->Unit().types.Get(type).HasAggregateEvaluationKind()) {
-    return nullptr;
-  }
-  return LaidOutStorage(module_->Types().LayoutOf(type).layout);
+  return HasAggregateEvaluationKind(type)
+             ? LaidOutStorage(module_->Types().LayoutOf(type).layout)
+             : FrameStorage(module_->Types().Map(type));
+}
+
+auto CodeGenFunction::StorageForAnswer(lir::TypeId type, llvm::Value* out)
+    -> llvm::Value* {
+  return HasAggregateEvaluationKind(type)
+             ? out
+             : LifetimeEndsAfterInstr(StorageFor(type));
+}
+
+auto CodeGenFunction::IsImmediate(lir::TypeId type) const -> bool {
+  return module_->Unit().types.Get(type).IsImmediate();
+}
+
+auto CodeGenFunction::HasAggregateEvaluationKind(lir::TypeId type) const
+    -> bool {
+  return module_->Unit().types.Get(type).HasAggregateEvaluationKind();
+}
+
+auto CodeGenFunction::LoadOperand(
+    llvm::IRBuilderBase& at, lir::TypeId type, llvm::Value* address)
+    -> llvm::Value* {
+  return HasAggregateEvaluationKind(type)
+             ? address
+             : module_->Types().Load(at, type, address);
+}
+
+auto CodeGenFunction::LoadOnReturn(lir::TypeId type, llvm::Value* address)
+    -> llvm::Value* {
+  llvm::IRBuilder<> at(
+      invoke_dest_.has_value() ? invoke_dest_->normal
+                               : builder_.GetInsertBlock());
+  at.SetCurrentDebugLocation(builder_.getCurrentDebugLocation());
+  return LoadOperand(at, type, address);
+}
+
+auto CodeGenFunction::LibraryAnswer(lir::TypeId type, llvm::Value* answered)
+    -> llvm::Value* {
+  return module_->Unit().types.Get(type).IsHeldInStorage()
+             ? LoadOnReturn(type, answered)
+             : answered;
 }
 
 void CodeGenFunction::EmitLifetimeStart(llvm::Value* storage) {
@@ -285,8 +308,7 @@ void CodeGenFunction::EndLifetimesOfInstr(llvm::IRBuilderBase& at) const {
 auto CodeGenFunction::LocalStorage(lir::TypeId type)
     -> diag::Result<llvm::Value*> {
   if (!module_->Unit().types.Get(type).IsAddressOnly()) {
-    llvm::Value* const owned = StorageFor(type);
-    return owned != nullptr ? owned : FrameStorage(module_->Types().Map(type));
+    return StorageFor(type);
   }
   auto layout = module_->AllocationLayoutOf(type);
   if (!layout) {
@@ -336,9 +358,7 @@ auto CodeGenFunction::TypeOf(const DestinationRef& destination) const
 
 auto CodeGenFunction::StorageOf(const DestinationRef& destination) const
     -> llvm::Value* {
-  if (!module_->Unit()
-           .types.Get(TypeOf(destination))
-           .HasAggregateEvaluationKind()) {
+  if (!HasAggregateEvaluationKind(TypeOf(destination))) {
     return nullptr;
   }
   return std::visit(
@@ -370,11 +390,10 @@ void CodeGenFunction::StoreInto(
           },
           // What lies in storage of its own was built where the place is.
           [&](const PlaceRef& place) {
-            if (!module_->Unit()
-                     .types.Get(place.type)
-                     .HasAggregateEvaluationKind()) {
-              at.CreateStore(value, place.address);
+            if (value == nullptr || HasAggregateEvaluationKind(place.type)) {
+              return;
             }
+            module_->Types().Store(at, place.type, value, place.address);
           }},
       destination);
 }
@@ -446,18 +465,14 @@ auto CodeGenFunction::AssignValue(
   return module_->EmitStep(builder_, type, support::ValueStep::kAssign, args);
 }
 
-// A value lying in storage of its own is named by that storage already; one
-// held as itself -- a pointer owning what it points at -- is put in a slot of
-// the frame, since a step takes where the value lies.
 auto CodeGenFunction::LocationOf(lir::TypeId type, llvm::Value* value)
     -> llvm::Value* {
-  if (module_->Unit().types.Get(type).HasAggregateEvaluationKind()) {
+  if (HasAggregateEvaluationKind(type)) {
     return value;
   }
-  llvm::Value* const slot =
-      LifetimeEndsAfterInstr(FrameStorage(value->getType()));
-  builder_.CreateStore(value, slot);
-  return slot;
+  llvm::Value* const storage = LifetimeEndsAfterInstr(StorageFor(type));
+  module_->Types().Store(builder_, type, value, storage);
+  return storage;
 }
 
 auto CodeGenFunction::ComponentAddress(
@@ -709,21 +724,10 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
               builder_.CreateRetVoid();
               return {};
             }
-            // An answer the caller gave storage for is already there, which the
-            // body answers with as an entry does.
-            llvm::Value* answer = values_.at(*fn_->return_place);
-            builder_.CreateRet(
-                std::visit(
-                    Overloaded{
-                        [&](const ReturnDirect& direct) -> llvm::Value* {
-                          return builder_.CreateLoad(direct.type, answer);
-                        },
-                        [&](const ReturnImmediate& immediate) {
-                          return module_->Types().LoadImmediate(
-                              builder_, immediate.type, answer);
-                        },
-                        [&](const ReturnIndirect&) { return answer; }},
-                    CallArranger::ReturnOfBody(*module_, fn_->result_type)));
+            // An answer named by where it lies is in the storage the caller
+            // gave already, which the body answers with as an entry does.
+            builder_.CreateRet(LoadOperand(
+                builder_, fn_->result_type, values_.at(*fn_->return_place)));
             return {};
           },
           [&](const lir::BranchTerm& br) -> diag::Result<void> {

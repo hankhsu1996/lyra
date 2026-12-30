@@ -3264,9 +3264,10 @@ class HirDumper {
       const auto& lv = code.procedural_vars.Get(id);
       Line(
           std::format(
-              "ProceduralVar[{}]{} : {}{}{}", id.value, FormatName(lv.name),
+              "ProceduralVar[{}]{} : {}{}{}{}", id.value, FormatName(lv.name),
               FormatTypeId(lv.type),
               lv.lifetime_extended ? " lifetime-extended" : "",
+              lv.observed ? " observed" : "",
               lv.init.has_value()
                   ? std::format(" init=Expr[{}]", lv.init->value)
                   : ""));

@@ -56,13 +56,23 @@ auto CodeGenTypes::Void() const -> llvm::Type* {
   return llvm::Type::getVoidTy(*ctx_);
 }
 
+auto CodeGenTypes::FloatOf(support::FloatWidth width) const -> llvm::Type* {
+  switch (width) {
+    case support::FloatWidth::k32:
+      return llvm::Type::getFloatTy(*ctx_);
+    case support::FloatWidth::k64:
+      return llvm::Type::getDoubleTy(*ctx_);
+  }
+  throw InternalError("llvm codegen: unknown FloatWidth");
+}
+
 auto CodeGenTypes::Map(lir::TypeId id) -> llvm::Type* {
   if (auto it = cache_.find(id); it != cache_.end()) {
     return it->second;
   }
   // An address, which is the whole of what a machine register holds for such a
   // type. The arms below are grouped by why a type answers this way: a value
-  // held where its bytes lie, whether this backend lays them out or the
+  // named by where its bytes lie, whether this backend lays them out or the
   // runtime realizes the value as an object of its own; storage whose every
   // operation consumes where it lives; and a value that already is an address.
   const auto address = [&](const auto&) -> llvm::Type* { return ptr_ty_; };
@@ -77,15 +87,7 @@ auto CodeGenTypes::Map(lir::TypeId id) -> llvm::Type* {
           [&](const lir::MachineIntType& m) -> llvm::Type* {
             return llvm::IntegerType::get(*ctx_, lir::BitsOf(m.width));
           },
-          [&](const lir::MachineFloatType& m) -> llvm::Type* {
-            switch (m.width) {
-              case support::FloatWidth::k32:
-                return llvm::Type::getFloatTy(*ctx_);
-              case support::FloatWidth::k64:
-                return llvm::Type::getDoubleTy(*ctx_);
-            }
-            throw InternalError("llvm codegen: unknown FloatWidth");
-          },
+          [&](const lir::MachineFloatType& m) { return FloatOf(m.width); },
           // A view is where the values it names lie and how many there are.
           [&](const lir::MachineSpanType&) -> llvm::Type* { return span_ty_; },
           [&](const lir::MachineCStringType& t) { return address(t); },
@@ -94,19 +96,26 @@ auto CodeGenTypes::Map(lir::TypeId id) -> llvm::Type* {
           // address itself, which is why the address is all this maps to.
           [&](const lir::MachineFunctionType& t) { return address(t); },
 
-          // An integral value is the bytes its type lays it out in, built in
-          // storage this backend sizes from the type and held where they lie.
-          [&](const lir::IntegralType& t) { return address(t); },
-          // A real is the IEEE value of its width, laid out here as that
-          // float and held where it lies, as an integral value is.
-          [&](const lir::RealType& t) { return address(t); },
+          // An integral value no wider than the widest integer the target has
+          // is its planes, one register each; a wider one is named by where its
+          // bytes lie.
+          [&](const lir::IntegralType& t) -> llvm::Type* {
+            if (!unit_->types.Get(id).IsImmediate()) {
+              return address(t);
+            }
+            const value::IntegralShape shape = RequiredIntegralShapeOf(id);
+            llvm::Type* const plane = llvm::IntegerType::get(
+                *ctx_,
+                static_cast<unsigned>(8 * value::PlaneBytesFor(shape.width)));
+            return shape.IsFourState()
+                       ? llvm::StructType::get(*ctx_, {plane, plane})
+                       : plane;
+          },
+          // A real is the IEEE value of its width (LRM 6.12).
+          [&](const lir::RealType& t) { return FloatOf(t.width); },
           // An array is its elements one after another, laid out here from the
-          // type and held where they lie.
+          // type and named by where they lie.
           [&](const lir::ArrayType& t) { return address(t); },
-          // A reference owning nothing is held where the address it is lies,
-          // as every value of the design is, which is what lets a variable's
-          // cell and a container hold one as they hold any other.
-          [&](const lir::UnmanagedRefType& t) { return address(t); },
           // A tuple and a record, which this backend lays out itself from
           // their components and members; each is held where it lies, like
           // every value above.
@@ -129,9 +138,11 @@ auto CodeGenTypes::Map(lir::TypeId id) -> llvm::Type* {
           [&](const lir::ErasedCallableType& t) { return address(t); },
 
           // A value that already is an address: a handle onto storage of some
-          // other lifetime, an execution's own frame, or -- for a class handle
-          // (LRM 8.3) -- a value whose whole content is what it refers to.
+          // other lifetime, an execution's own frame, a reference owning
+          // nothing, or -- for a class handle (LRM 8.3) -- a value whose whole
+          // content is what it refers to.
           [&](const lir::PointerType& t) { return address(t); },
+          [&](const lir::UnmanagedRefType& t) { return address(t); },
           [&](const lir::ManagedRefType& t) { return address(t); },
           [&](const lir::CoroutineType& t) { return address(t); },
       });
@@ -139,96 +150,51 @@ auto CodeGenTypes::Map(lir::TypeId id) -> llvm::Type* {
   return mapped;
 }
 
-auto CodeGenTypes::ImmediateType(lir::TypeId type) const -> llvm::Type* {
-  const std::optional<lir::Holding> held = unit_->types.Get(type).HeldAs();
-  const auto* scalar =
-      held.has_value() ? std::get_if<value::Scalar>(&*held) : nullptr;
-  if (scalar == nullptr) {
-    throw InternalError(
-        "llvm codegen: a value that is no scalar is asked for as an immediate "
-        "-- please report this as a bug");
-  }
-  return std::visit(
-      Overloaded{
-          [&](const value::IntegralScalar& integral) -> llvm::Type* {
-            llvm::Type* const plane = llvm::IntegerType::get(
-                *ctx_, static_cast<unsigned>(
-                           8 * value::PlaneBytesFor(integral.width)));
-            switch (integral.states) {
-              case value::StateDomain::kTwoState:
-                return plane;
-              case value::StateDomain::kFourState:
-                return llvm::StructType::get(*ctx_, {plane, plane});
-            }
-            throw InternalError("llvm codegen: unknown state domain");
-          },
-          [&](const value::RealScalar& real) -> llvm::Type* {
-            switch (real.width) {
-              case support::FloatWidth::k32:
-                return llvm::Type::getFloatTy(*ctx_);
-              case support::FloatWidth::k64:
-                return llvm::Type::getDoubleTy(*ctx_);
-            }
-            throw InternalError("llvm codegen: unknown FloatWidth");
-          },
-          [&](const value::UnmanagedRefScalar&) -> llvm::Type* {
-            return ptr_ty_;
-          }},
-      *scalar);
+auto CodeGenTypes::MapForLibrary(lir::TypeId type) -> llvm::Type* {
+  return unit_->types.Get(type).IsHeldInStorage() ? ptr_ty_ : Map(type);
 }
 
-namespace {
-
-// Where plane `plane` of the pair `pair` lies, the pair lying at `at`: its two
-// registers are of one type and lie side by side.
-auto PlaneAt(
-    llvm::IRBuilderBase& builder, llvm::StructType* pair, unsigned plane,
-    llvm::Value* at) -> llvm::Value* {
-  const unsigned bytes = pair->getElementType(plane)->getIntegerBitWidth() / 8;
-  return plane == 0
-             ? at
-             : builder.CreateConstInBoundsGEP1_64(
-                   builder.getInt8Ty(), at, std::uint64_t{plane} * bytes);
+auto CodeGenTypes::AlignmentOf(lir::TypeId type) -> llvm::Align {
+  return unit_->types.Get(type).IsImmediate()
+             ? llvm::Align(LayoutOf(type).layout.align)
+             : module_->Module().getDataLayout().getABITypeAlign(Map(type));
 }
 
-}  // namespace
-
-// A pair is read and written a register at a time, as rustc reads a
+// A structure is read and written a register at a time, as rustc reads a
 // `ScalarPair`, since LLVM keeps a structure loaded whole from being split.
-auto CodeGenTypes::LoadImmediate(
+auto CodeGenTypes::Load(
     llvm::IRBuilderBase& builder, lir::TypeId type, llvm::Value* at)
     -> llvm::Value* {
-  llvm::Type* const immediate = ImmediateType(type);
-  const llvm::Align align(LayoutOf(type).layout.align);
-  auto* const pair = llvm::dyn_cast<llvm::StructType>(immediate);
-  if (pair == nullptr) {
-    return builder.CreateAlignedLoad(immediate, at, align);
+  const llvm::Align align = AlignmentOf(type);
+  auto* const fields = llvm::dyn_cast<llvm::StructType>(Map(type));
+  if (fields == nullptr) {
+    return builder.CreateAlignedLoad(Map(type), at, align);
   }
-  llvm::Value* loaded = llvm::PoisonValue::get(pair);
-  for (unsigned plane = 0; plane < pair->getNumElements(); ++plane) {
+  llvm::Value* loaded = llvm::PoisonValue::get(fields);
+  for (unsigned i = 0; i < fields->getNumElements(); ++i) {
     loaded = builder.CreateInsertValue(
         loaded,
         builder.CreateAlignedLoad(
-            pair->getElementType(plane), PlaneAt(builder, pair, plane, at),
+            fields->getElementType(i), builder.CreateStructGEP(fields, at, i),
             align),
-        {plane});
+        {i});
   }
   return loaded;
 }
 
-void CodeGenTypes::StoreImmediate(
-    llvm::IRBuilderBase& builder, lir::TypeId type, llvm::Value* immediate,
+void CodeGenTypes::Store(
+    llvm::IRBuilderBase& builder, lir::TypeId type, llvm::Value* value,
     llvm::Value* at) {
-  const llvm::Align align(LayoutOf(type).layout.align);
-  auto* const pair = llvm::dyn_cast<llvm::StructType>(immediate->getType());
-  if (pair == nullptr) {
-    builder.CreateAlignedStore(immediate, at, align);
+  const llvm::Align align = AlignmentOf(type);
+  auto* const fields = llvm::dyn_cast<llvm::StructType>(Map(type));
+  if (fields == nullptr) {
+    builder.CreateAlignedStore(value, at, align);
     return;
   }
-  for (unsigned plane = 0; plane < pair->getNumElements(); ++plane) {
+  for (unsigned i = 0; i < fields->getNumElements(); ++i) {
     builder.CreateAlignedStore(
-        builder.CreateExtractValue(immediate, {plane}),
-        PlaneAt(builder, pair, plane, at), align);
+        builder.CreateExtractValue(value, {i}),
+        builder.CreateStructGEP(fields, at, i), align);
   }
 }
 
@@ -354,9 +320,7 @@ auto CodeGenTypes::GetFunctionType(const LlvmFnAbi& abi)
   llvm::Type* const returned = std::visit(
       Overloaded{
           [](const ReturnDirect& direct) { return direct.type; },
-          [&](const ReturnImmediate& immediate) {
-            return ImmediateType(immediate.type);
-          },
+          [&](const ReturnImmediate& immediate) { return Map(immediate.type); },
           [](const ReturnIndirect& indirect) { return indirect.returned; }},
       abi.ret);
   return llvm::FunctionType::get(returned, params, false);
@@ -374,7 +338,7 @@ auto CodeGenTypes::AttributesOf(const LlvmFnAbi& abi) -> llvm::AttributeList {
           },
           [&](const ReturnImmediate& immediate) {
             return ExtensionAttributes(
-                ImmediateType(immediate.type), ArgExtension::kZero);
+                Map(immediate.type), ArgExtension::kZero);
           },
           [](const ReturnIndirect& indirect) {
             return ExtensionAttributes(indirect.returned, ArgExtension::kZero);

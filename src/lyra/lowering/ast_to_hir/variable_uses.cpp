@@ -1,20 +1,26 @@
-#include "lyra/lowering/ast_to_hir/lifetime_extension.hpp"
+#include "lyra/lowering/ast_to_hir/variable_uses.hpp"
 
 #include <cstddef>
 #include <span>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <slang/ast/ASTVisitor.h>
+#include <slang/ast/SemanticFacts.h>
 #include <slang/ast/Statement.h>
+#include <slang/ast/TimingControl.h>
+#include <slang/ast/expressions/AssignmentExpressions.h>
+#include <slang/ast/expressions/CallExpression.h>
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/statements/LoopStatements.h>
 #include <slang/ast/statements/MiscStatements.h>
+#include <slang/ast/symbols/SubroutineSymbols.h>
 #include <slang/ast/symbols/VariableSymbols.h>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -27,19 +33,43 @@ namespace {
 // whose declaration index is below that boundary -- one of the fork's own or
 // one declared before the fork, so enclosing the branch -- is a borrow. A
 // branch's own locals are declared after the boundary and so are excluded.
-struct LifetimeExtendedCollector
+struct VariableUseCollector
     : slang::ast::ASTVisitor<
-          LifetimeExtendedCollector, slang::ast::VisitFlags::AllGood> {
+          VariableUseCollector, slang::ast::VisitFlags::AllGood> {
   std::unordered_map<const slang::ast::VariableSymbol*, std::size_t>
       declared_index;
   std::size_t declared_count = 0;
   std::vector<std::size_t> detached_boundaries;
-  std::unordered_set<const slang::ast::VariableSymbol*> result;
+  SensitivityAnalyzer* sensitivity;
+  const slang::ast::Symbol* containing_symbol;
+  // Whether what is being walked is something a process may wait on.
+  bool waited_on = false;
+  VariableUses uses;
+
+  VariableUseCollector(
+      SensitivityAnalyzer& analyzer, const slang::ast::Symbol& containing)
+      : sensitivity(&analyzer), containing_symbol(&containing) {
+  }
+
+  void Observe(const slang::ast::ValueSymbol& symbol) {
+    const auto* const var = symbol.as_if<slang::ast::VariableSymbol>();
+    if (var != nullptr && !HasStaticStorage(*var)) {
+      uses.observed.insert(var);
+    }
+  }
 
   void Declare(const slang::ast::VariableSymbol& var) {
     if (!HasStaticStorage(var)) {
       declared_index.emplace(&var, declared_count++);
     }
+  }
+
+  // Walks what `walk` walks as something a process may wait on.
+  template <typename Walk>
+  void WalkWaitedOn(Walk walk) {
+    const bool outer = std::exchange(waited_on, true);
+    walk();
+    waited_on = outer;
   }
 
   void handle(const slang::ast::VariableDeclStatement& s) {
@@ -85,14 +115,73 @@ struct LifetimeExtendedCollector
     detached_boundaries.pop_back();
   }
 
+  // Every event control names what it waits for here (LRM 9.4.2), whether a
+  // statement stands under it or it stands inside an assignment, a trigger, a
+  // repetition or a list.
+  void handle(const slang::ast::SignalEventControl& c) {
+    WalkWaitedOn([&] { visitDefault(c); });
+  }
+
+  // LRM 9.4.2.2: an implicit list is what the statement under it reads.
+  void handle(const slang::ast::TimedStatement& s) {
+    if (s.timing.kind == slang::ast::TimingControlKind::ImplicitEvent) {
+      for (const AccessedPart& listed : sensitivity->AnalyzeImplicitEventList(
+               s.stmt, *containing_symbol)) {
+        Observe(*listed.symbol);
+      }
+    }
+    visitDefault(s);
+  }
+
+  void handle(const slang::ast::WaitStatement& s) {
+    WalkWaitedOn([&] { s.cond.visit(*this); });
+    s.stmt.visit(*this);
+  }
+
+  void handle(const slang::ast::WaitOrderStatement& s) {
+    WalkWaitedOn([&] { s.visitExprs(*this); });
+    s.visitStmts(*this);
+  }
+
+  // What a property reads between two of its ticks, as a disable condition
+  // does, is waited on (LRM 16.12).
+  void handle(const slang::ast::ConcurrentAssertionStatement& s) {
+    WalkWaitedOn([&] { s.visitExprs(*this); });
+    s.visitStmts(*this);
+  }
+
+  void handle(const slang::ast::CallExpression& e) {
+    e.visitExprsNoArgs(*this);
+    const auto* const callee =
+        std::get_if<const slang::ast::SubroutineSymbol*>(&e.subroutine);
+    for (std::size_t i = 0; i < e.arguments().size(); ++i) {
+      const slang::ast::Expression& actual = *e.arguments()[i];
+      const bool lent_to_a_task =
+          callee != nullptr &&
+          (*callee)->subroutineKind == slang::ast::SubroutineKind::Task &&
+          (*callee)->getArguments()[i]->direction ==
+              slang::ast::ArgumentDirection::Ref;
+      if (lent_to_a_task) {
+        WalkWaitedOn([&] { actual.visit(*this); });
+      } else {
+        actual.visit(*this);
+      }
+    }
+  }
+
+  // A covergroup samples at a clocking event that may name its formals (LRM
+  // 19.3), which one passed by reference is another name of the actual.
+  void handle(const slang::ast::NewCovergroupExpression& e) {
+    WalkWaitedOn([&] { visitDefault(e); });
+  }
+
   void handle(const slang::ast::NamedValueExpression& e) {
-    if (!detached_boundaries.empty()) {
-      if (const auto* var = e.symbol.as_if<slang::ast::VariableSymbol>()) {
-        const auto it = declared_index.find(var);
-        if (it != declared_index.end() &&
-            it->second < detached_boundaries.back()) {
-          result.insert(var);
-        }
+    if (waited_on) Observe(e.symbol);
+    if (const auto* var = e.symbol.as_if<slang::ast::VariableSymbol>()) {
+      const auto it = declared_index.find(var);
+      if (it != declared_index.end() && !detached_boundaries.empty() &&
+          it->second < detached_boundaries.back()) {
+        uses.lifetime_extended.insert(var);
       }
     }
     visitDefault(e);
@@ -133,16 +222,17 @@ auto BranchesMayOutliveBlock(slang::ast::StatementBlockKind kind) -> bool {
   throw InternalError("BranchesMayOutliveBlock: unknown StatementBlockKind");
 }
 
-auto CollectLifetimeExtendedVars(
+auto CollectVariableUses(
+    SensitivityAnalyzer& sensitivity,
+    const slang::ast::Symbol& containing_symbol,
     std::span<const slang::ast::VariableSymbol* const> declared_ahead,
-    const slang::ast::Statement& body)
-    -> std::unordered_set<const slang::ast::VariableSymbol*> {
-  LifetimeExtendedCollector collector;
+    const slang::ast::Statement& body) -> VariableUses {
+  VariableUseCollector collector(sensitivity, containing_symbol);
   for (const slang::ast::VariableSymbol* var : declared_ahead) {
     collector.Declare(*var);
   }
   body.visit(collector);
-  return std::move(collector.result);
+  return std::move(collector.uses);
 }
 
 }  // namespace lyra::lowering::ast_to_hir

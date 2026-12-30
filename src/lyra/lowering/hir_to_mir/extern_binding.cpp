@@ -136,18 +136,14 @@ auto FormalsOf(mir::Builder block, const mir::CallableCode& code)
 void AnswerWithCall(
     mir::CompilationUnit& unit, mir::Builder block, mir::CallableCode& code,
     mir::Expr call) {
-  const mir::ExprId called = block.Add(std::move(call));
-  const auto* execution =
-      unit.types.Get(code.result_type).As<mir::CoroutineType>();
-  const mir::TypeId answer =
-      execution != nullptr ? execution->payload : code.result_type;
   const mir::ExprId finished =
-      execution != nullptr
-          ? block.Add(
-                mir::Expr{
-                    .data = mir::AwaitExpr{.execution = called},
-                    .type = answer})
-          : called;
+      CompletedValue(unit, block, block.Add(std::move(call)));
+  const mir::TypeId answer = block.Get(finished).type;
+  if (answer == unit.builtins.void_type) {
+    block.AppendStmt(mir::ExprStmt{.expr = finished});
+    block.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
+    return;
+  }
   const mir::LocalId held = code.AddLocal(answer);
   block.AppendStmt(mir::LocalDeclStmt{.target = held, .init = finished});
   block.AppendStmt(mir::ReturnStmt{.value = block.ReadLocal(held, answer)});
@@ -209,15 +205,12 @@ auto RunDefinition(
         break;
     }
   }
-  const mir::TypeId payload = unit.types.Get(binding.invoke.result_type)
-                                  .Get<mir::CoroutineType>()
-                                  .payload;
   auto completed = BindCompletion(
-      unit_lowerer, frame,
+      process, frame,
       CallOf(
           binding, DefinitionCallee(unit, block, binding, handle),
           std::move(formals)),
-      payload, writebacks);
+      writebacks);
   if (!completed) return std::unexpected(std::move(completed.error()));
   return {};
 }

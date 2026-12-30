@@ -30,6 +30,7 @@ struct SubroutineDecl;
 
 namespace lyra::lowering::hir_to_mir {
 
+class ExprLowerer;
 class UnitLowerer;
 
 // The type a call to a subroutine yields, which is how the call states its
@@ -44,13 +45,17 @@ auto SubroutineCallType(
 
 // The type a call hands its caller: the product of the values the callee
 // completes with -- its return value, if it has one, followed by each `output`
-// / inout value in declaration order (LRM 13.5). It is a product at every
-// count, including none, so that a completion is a value a caller can always
-// bind and project from, and so that the count is read off the type rather than
-// carried beside it.
+// / inout value in declaration order (LRM 13.5). It is a product however many
+// they are, so that a caller projects each the same way, and `void` where there
+// are none, which no caller has anything to hold of.
 auto CompletionPayloadType(
     const mir::CompilationUnit& unit,
     const std::vector<mir::TypeId>& components) -> mir::TypeId;
+
+// What a call typed `call_type` completes with: the payload of the coroutine a
+// task's call produces, or what a function's yields.
+auto CompletionOf(const mir::CompilationUnit& unit, mir::TypeId call_type)
+    -> mir::TypeId;
 
 // Where a completion carries the callee's result: ahead of every component a
 // formal receives (LRM 13.5), which is the order the layout is built in. A
@@ -71,15 +76,30 @@ struct CompletionWriteback {
   mir::TypeId type;
 };
 
-// Binds a call's completion into the block `frame` is writing, then writes each
-// component to the lvalue its writeback names. A call whose type says its
-// callee completes as a coroutine is awaited first, the payload being what the
-// await yields (LRM 13.3). Yields the local the completion is bound to, which a
-// caller reads its own result component from.
+// The value `call`, a call of `block`, completes with: what the coroutine it
+// produces yields once awaited, and the call's own value otherwise (LRM 13.3).
+auto CompletedValue(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId call)
+    -> mir::ExprId;
+
+// What a call completed with, of type `payload_type`, bound to a local of the
+// block that made the call. A callee completing with nothing leaves none.
+struct BoundCompletion {
+  std::optional<mir::LocalId> local;
+  mir::TypeId payload_type;
+
+  // The local, asked for only of a callee that completes with something.
+  [[nodiscard]] auto Local() const -> mir::LocalId;
+};
+
+// Runs a call in the block `frame` is writing, then writes each component it
+// completes with to the lvalue its writeback names. Yields the completion,
+// which a caller reads its own result component from. `lowerer` lowers the code
+// that wrote the call.
 auto BindCompletion(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::Expr call,
-    mir::TypeId payload_type, std::span<const CompletionWriteback> writebacks)
-    -> diag::Result<mir::LocalId>;
+    ExprLowerer& lowerer, const WalkFrame& frame, mir::Expr call,
+    std::span<const CompletionWriteback> writebacks)
+    -> diag::Result<BoundCompletion>;
 
 // One formal as a completion is derived from it: how the call transfers it,
 // what type it carries, and the type its declaration states, which bounds the

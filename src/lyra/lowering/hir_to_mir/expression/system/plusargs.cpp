@@ -93,7 +93,7 @@ auto LowerValuePlusargs(
   auto place_or = LowerLvalue(lowerer, target_hir, stored_frame);
   if (!place_or) return std::unexpected(std::move(place_or.error()));
   auto store = AppendStores(
-      unit_lowerer, stored_frame, *place_or,
+      lowerer, stored_frame, *place_or,
       ProjectCompletionComponent(
           stored_frame.Builder(), completion, payload, kConvertedValue,
           converted_type));

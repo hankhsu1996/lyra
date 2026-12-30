@@ -29,7 +29,6 @@
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
-#include "lyra/support/float_width.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/linkage.hpp"
 #include "lyra/support/mutability.hpp"
@@ -1086,13 +1085,17 @@ TEST(LirVerifyTest, AWayThatBreaksAVariablesPairingIsRefused) {
   }
 }
 
-// A real, which lies in storage, that a body defines once.
-auto RealValue(UnwindingBody& body) -> LocalId {
+// A vector wider than any register, which lies in storage, that a body defines
+// once.
+auto WideValue(UnwindingBody& body) -> LocalId {
   return body.body.locals.Add(
       LocalDecl{
           .name = "r",
           .type = body.unit.types.Intern(
-              Type{RealType{.width = support::FloatWidth::k64}}),
+              Type{IntegralType{
+                  .bit_width = 200,
+                  .signedness = Signedness::kUnsigned,
+                  .state_kind = IntegralStateKind::kTwoState}}),
           .kind = LocalKind::kValue});
 }
 
@@ -1103,7 +1106,9 @@ auto Made(const UnwindingBody& body, LocalId value) -> Instr {
           .destination = Transient{.value = value},
           .value = UseInstr{
               .operand = ConstOperand{
-                  .value = {ConstantFloating{.value = 1.5}},
+                  .value = {ConstantIntegral{
+                      .value =
+                          {.value_words = {1, 0, 0, 0}, .state_words = {}}}},
                   .type = body.body.locals.Get(value).type}}}};
 }
 
@@ -1170,12 +1175,12 @@ TEST(LirVerifyTest, AMadeValueWhoseBytesEndOnceOnEveryWayPasses) {
        }},
       {"named by another value",
        [](UnwindingBody& body, LocalId r) {
-         const LocalId moved = RealValue(body);
+         const LocalId moved = WideValue(body);
          return std::vector<BasicBlock>{Returning(
              {Made(body, r),
               Defined(moved, UseInstr{.operand = Use{.value = r}}),
               Defined(
-                  RealValue(body), UseInstr{.operand = Use{.value = moved}}),
+                  WideValue(body), UseInstr{.operand = Use{.value = moved}}),
               OutOfUse(r)})};
        }},
       {"made by a call",
@@ -1194,7 +1199,7 @@ TEST(LirVerifyTest, AMadeValueWhoseBytesEndOnceOnEveryWayPasses) {
        }}};
   for (const auto& [what, blocks] : bodies) {
     UnwindingBody body(Unwinds::kMayUnwind);
-    const LocalId r = RealValue(body);
+    const LocalId r = WideValue(body);
     std::vector<BasicBlock> built = blocks(body, r);
     EXPECT_NO_THROW(body.Verify(Unwinds::kMayUnwind, std::move(built))) << what;
   }
@@ -1248,7 +1253,7 @@ TEST(LirVerifyTest, AWayThatBreaksAMadeValuesBytesIsRefused) {
              return std::vector<BasicBlock>{Returning(
                  {Made(body, r), OutOfUse(r),
                   Defined(
-                      RealValue(body), UseInstr{.operand = Use{.value = r}})})};
+                      WideValue(body), UseInstr{.operand = Use{.value = r}})})};
            },
        .because = "no storage in use",
        .where = InstructionsOf(BlockId{0})},
@@ -1279,13 +1284,13 @@ TEST(LirVerifyTest, AWayThatBreaksAMadeValuesBytesIsRefused) {
       // Through a value moved out of it, and through one read out of a slot.
       {.blocks =
            [](UnwindingBody& body, LocalId r) {
-             const LocalId moved = RealValue(body);
+             const LocalId moved = WideValue(body);
              return std::vector<BasicBlock>{Returning(
                  {Made(body, r),
                   Defined(moved, UseInstr{.operand = Use{.value = r}}),
                   OutOfUse(r),
                   Defined(
-                      RealValue(body),
+                      WideValue(body),
                       UseInstr{.operand = Use{.value = moved}})})};
            },
        .because = "no storage in use",
@@ -1301,13 +1306,13 @@ TEST(LirVerifyTest, AWayThatBreaksAMadeValuesBytesIsRefused) {
                  {InUse(slot), Defined(r, LoadInstr{.place = PlaceOf(slot)}),
                   OutOfUse(slot),
                   Defined(
-                      RealValue(body), UseInstr{.operand = Use{.value = r}})})};
+                      WideValue(body), UseInstr{.operand = Use{.value = r}})})};
            },
        .because = "no storage in use",
        .where = InstructionsOf(BlockId{0})}};
   for (const Refused& refused : bodies) {
     UnwindingBody body(Unwinds::kMayUnwind);
-    const LocalId r = RealValue(body);
+    const LocalId r = WideValue(body);
     std::vector<BasicBlock> built = refused.blocks(body, r);
     ExpectRefusedUnwinding(
         body, Unwinds::kMayUnwind, std::move(built), refused.because,

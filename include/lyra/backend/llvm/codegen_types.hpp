@@ -11,9 +11,11 @@
 #include <llvm/IR/Attributes.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Type.h>
+#include <llvm/Support/Alignment.h>
 
 #include "lyra/backend/llvm/machine_signature.hpp"
 #include "lyra/lir/type_id.hpp"
+#include "lyra/support/float_width.hpp"
 #include "lyra/support/layout.hpp"
 #include "lyra/support/runtime_object.hpp"
 #include "lyra/value/integral.hpp"
@@ -77,10 +79,8 @@ using FieldsShape = std::variant<
 auto HolderStorageOf(const support::RuntimeObject& object)
     -> support::ObjectLayout;
 
-// Maps a LIR type to the LLVM type a value of it is held in. A machine type
-// names itself, because a target's own type system already spells what the
-// target computes with; every other type answers with an address, because what
-// it names lives in storage rather than in a register.
+// What a LIR type is in LLVM's types: the one a value of it is computed with,
+// and how much storage a value of it takes.
 class CodeGenTypes {
  public:
   // Made for one module and reading its context and unit from it, as clang's
@@ -89,19 +89,25 @@ class CodeGenTypes {
   // every declaration, placing every closure's before any body asks.
   explicit CodeGenTypes(CodeGenModule& module);
 
+  // The type a value of `id` is computed with and crosses a call of the program
+  // at, as rustc's `immediate_llvm_type` answers one: a register's; a structure
+  // of two for an integral value whose bits may be x or z, its value plane and
+  // its unknown plane, and for a view; and an address for one an operand names
+  // by where it lies. A value of any but the last lies in storage as the bytes
+  // of this type, an integral plane being as wide here as it is there, so
+  // reading one takes no instruction beside the load.
   auto Map(lir::TypeId id) -> llvm::Type*;
+  // The type a value of `type` crosses to and from the library at: an address,
+  // where the value lies, for one held in storage, and the one it is computed
+  // with otherwise.
+  auto MapForLibrary(lir::TypeId type) -> llvm::Type*;
 
-  // The machine type an immediate of `type` crosses a call at, as rustc's
-  // `immediate_llvm_type` answers one: a register's, or a structure of two for
-  // a value whose bits may be x or z, its value plane and its unknown plane.
-  // Its bytes are the value's where the value lies.
-  [[nodiscard]] auto ImmediateType(lir::TypeId type) const -> llvm::Type*;
-  // The immediate of `type` lying at `at`, and one put there.
-  auto LoadImmediate(
-      llvm::IRBuilderBase& builder, lir::TypeId type, llvm::Value* at)
+  // The value of `type` lying at `at`, and one put there, for a type whose
+  // operands are not named by where they lie.
+  auto Load(llvm::IRBuilderBase& builder, lir::TypeId type, llvm::Value* at)
       -> llvm::Value*;
-  void StoreImmediate(
-      llvm::IRBuilderBase& builder, lir::TypeId type, llvm::Value* immediate,
+  void Store(
+      llvm::IRBuilderBase& builder, lir::TypeId type, llvm::Value* value,
       llvm::Value* at);
 
   // The machine type a callee a call crosses to as `abi` arranges is declared
@@ -175,6 +181,11 @@ class CodeGenTypes {
   // which its type and its attributes are both read off.
   [[nodiscard]] auto ParamsOf(const LlvmFnAbi& abi) const
       -> std::vector<MachineParam>;
+  // The register a real or a machine float of `width` is computed in.
+  [[nodiscard]] auto FloatOf(support::FloatWidth width) const -> llvm::Type*;
+  // How a value of `type` that is no address of itself is aligned where it
+  // lies: as the design lays it out, or as the target does machine data.
+  auto AlignmentOf(lir::TypeId type) -> llvm::Align;
   // The storage machine data the design does not hold takes where it lies: a
   // machine number or boolean, an address, or a structure of such data laid
   // out as C does.

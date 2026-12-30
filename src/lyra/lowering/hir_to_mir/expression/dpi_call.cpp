@@ -1280,19 +1280,14 @@ auto PopulateForeignImportBoundary(
   // before it is read. A task hands back no SV value and still hands back the
   // protocol's int (LRM 35.8), which is read only to hold the foreign side to
   // what the protocol asks of it.
-  std::optional<mir::LocalId> ret_temp;
-  if (call_type != unit.builtins.void_type) {
-    ret_temp = DeclareLocal(cframe, body.Add(std::move(foreign_call)));
-  } else {
-    body.AppendStmt(mir::ExprStmt{.expr = body.Add(std::move(foreign_call))});
-  }
+  const std::optional<mir::LocalId> ret_temp =
+      HoldAnswer(unit, cframe, body.Add(std::move(foreign_call)));
 
   for (const std::optional<Writeback>& wb : writebacks) {
     if (!wb.has_value()) continue;
     wb->read_back(cframe);
     auto stored = AppendStores(
-        unit_lowerer, cframe, wb->actual,
-        body.ReadLocal(wb->held, wb->sv_type));
+        lowerer, cframe, wb->actual, body.ReadLocal(wb->held, wb->sv_type));
     if (!stored) return std::unexpected(std::move(stored.error()));
   }
 
@@ -2036,10 +2031,7 @@ auto SynthesizeForeignExportEntry(
   // exported subroutine's result either way; for a task it is the coroutine's
   // payload, reached past the protocol.
   const mir::TypeId method_result_type = result_type;
-  const mir::TypeId payload_type =
-      is_task
-          ? unit.types.Get(method_result_type).Get<mir::CoroutineType>().payload
-          : method_result_type;
+  const mir::TypeId payload_type = CompletionOf(unit, method_result_type);
   const mir::ExprId method_call = body_builder.Add(
       mir::MakeCallExpr(
           mir::Direct{.target = target, .receiver = receiver},
@@ -2058,17 +2050,18 @@ auto SynthesizeForeignExportEntry(
                     {method_call}, payload_type))
           : method_call;
 
-  // Bind the completion value to a local every component projects out of. A
-  // completion is a product at every count, so it binds the same way whether or
-  // not anything is projected back out of it.
-  const mir::LocalId completion = DeclareLocal(body_frame, completion_source);
+  // Bind the completion value to a local every component projects out of, of
+  // which there is none where the subroutine completes with nothing.
+  const BoundCompletion completion{
+      .local = HoldAnswer(unit, body_frame, completion_source),
+      .payload_type = payload_type};
   const auto component_place = [&](std::size_t k) -> PlaceIn {
     const base::ComponentIndex position{static_cast<std::uint32_t>(k)};
     const mir::TypeId sv_type = components[k].sv_type;
-    return [completion, payload_type, position, sv_type](mir::Builder in) {
+    return [completion, position, sv_type](mir::Builder in) {
       return in.Add(
           mir::MakeFieldAccessExpr(
-              in.LocalPlace(completion, payload_type),
+              in.LocalPlace(completion.Local(), completion.payload_type),
               mir::ComponentFieldTarget{.position = position}, sv_type));
     };
   };

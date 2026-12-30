@@ -259,13 +259,10 @@ struct WalkFrame {
 
   // Whether the body being lowered runs as a function call, as a function, a
   // constructor and a final procedure do (LRM 9.2.3). Such a body cannot wait
-  // (LRM 13.4), and nothing else can reach one of its variables while it runs
-  // -- a branch it forks outlives it and so holds what it names in storage of
-  // its own -- so a variable it declares has no one to report its writes to.
-  // What it schedules past its return is allowed only where the calling thread
-  // was created by an initial or always procedure, or a fork of one (LRM
-  // 13.4.4). Set where a callable's frame is built; a fork branch is a process
-  // of its own.
+  // (LRM 13.4), and what it schedules past its return is allowed only where the
+  // calling thread was created by an initial or always procedure, or a fork of
+  // one (LRM 13.4.4). Set where a callable's frame is built; a fork branch is a
+  // process of its own.
   bool runs_as_function_call = false;
 
   // Whether the code being lowered may run before the design activates, as the

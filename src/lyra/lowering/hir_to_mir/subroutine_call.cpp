@@ -516,12 +516,10 @@ auto PlanSubroutineCall(
       call.callee);
 }
 
-// The call itself, still unowned, alongside what a caller needs to consume its
-// completion: the payload's shape and the actual places its written-back
-// components land in.
+// The call itself, still unowned, alongside the actual places the components it
+// writes back land in.
 struct EmittedCall {
   mir::Expr call;
-  mir::TypeId payload_type;
   std::vector<CompletionWriteback> writebacks;
 };
 
@@ -1212,10 +1210,8 @@ auto EmitSubroutineCall(
   const auto& hir_exprs = lowerer.HirExprs();
   mir::Builder block = frame.Builder();
 
-  const mir::TypeId payload_type =
-      CompletionPayloadType(unit, plan.completion.components);
-  const mir::TypeId call_result_type =
-      SubroutineCallType(unit, plan.kind, payload_type);
+  const mir::TypeId call_result_type = SubroutineCallType(
+      unit, plan.kind, CompletionPayloadType(unit, plan.completion.components));
 
   // The object the call is made on is formed after the arguments the source
   // wrote, as in any call, unless a default needs it first: then it is formed
@@ -1264,16 +1260,8 @@ auto EmitSubroutineCall(
   return EmittedCall{
       .call = mir::MakeCallExpr(
           std::move(resolved.callee), std::move(call_args), call_result_type),
-      .payload_type = payload_type,
       .writebacks = std::move(bound->writebacks)};
 }
-
-// Where a call taking steps of its own left its completion: the local it is
-// bound to and the payload type to project components out of it by.
-struct BoundCompletion {
-  mir::LocalId completion;
-  mir::TypeId payload_type;
-};
 
 // Emits the call, binds its completion, and writes each output component back
 // to its actual, into whichever body `frame` is currently writing, which is
@@ -1284,13 +1272,8 @@ auto EmitCallSteps(
   auto emitted = EmitSubroutineCall(lowerer, frame, call, plan);
   if (!emitted) return std::unexpected(std::move(emitted.error()));
 
-  const mir::TypeId payload_type = emitted->payload_type;
-  auto completion = BindCompletion(
-      lowerer.Owner(), frame, std::move(emitted->call), payload_type,
-      emitted->writebacks);
-  if (!completion) return std::unexpected(std::move(completion.error()));
-  return BoundCompletion{
-      .completion = *completion, .payload_type = payload_type};
+  return BindCompletion(
+      lowerer, frame, std::move(emitted->call), emitted->writebacks);
 }
 
 auto LowerCallInItsOwnScope(
@@ -1313,7 +1296,7 @@ auto LowerCallInItsOwnScope(
   auto bound = EmitCallSteps(lowerer, steps.Frame(), call, plan);
   if (!bound) return std::unexpected(std::move(bound.error()));
   return steps.Build(ProjectCompletionComponent(
-      steps.Body(), bound->completion, bound->payload_type, kCompletionResult,
+      steps.Body(), bound->Local(), bound->payload_type, kCompletionResult,
       *plan.result_type));
 }
 

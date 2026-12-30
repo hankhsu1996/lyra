@@ -9,7 +9,7 @@
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
 // @each-adds: bytes, mir.callables 11, mir.constants 1, mir.fields 2,
-// @each-adds: mir.static properties 4, mir.statements 80,
+// @each-adds: mir.static properties 4, mir.statements 82,
 // @each-adds: lir.functions 11, lir.constants 1, lir.definitions 2,
 // @each-adds: lir.members 2, mir.static data 6, lir.static storage 4
 class Base;

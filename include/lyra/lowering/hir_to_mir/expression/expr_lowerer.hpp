@@ -96,8 +96,7 @@ struct AutomaticVarBinding {
 // across the declaring frame's return.
 struct PromotedVarBinding {
   BindingOriginId handle_origin;
-  // The cell the handle holds, the observable cell every variable a body
-  // declares is.
+  // The observable cell the handle holds.
   mir::TypeId cell_type;
 };
 

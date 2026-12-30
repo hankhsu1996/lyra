@@ -64,19 +64,18 @@ struct LvalueSlice {
   mir::ExprId start;
 };
 
-// LRM 11.4.14.4: an array in a stream target, of `element`s, of which only the
-// elements a `with` range names are filled. The range is evaluated when the
-// array's turn comes, after the shares before it are handed on, so that a
-// write made at once reads what the stream unpacked into the operands before
-// it; `range` evaluates it then, as a select of the array where it is located.
+// LRM 11.4.14.4: an array in a stream target, declared of `array_type` and
+// holding `element`s, of which only the elements the `with` range names are
+// filled. The range stays the source's here and is evaluated when the array's
+// turn comes, after the shares before it are handed on, so that a write made at
+// once reads what the stream unpacked into the operands before it.
 //
 //   {>> {len, payload with [0 +: len]}} = v;
 struct ArrayRangeTarget {
   AccessPath array;
   mir::TypeId element;
-  std::function<diag::Result<StepToArrayRange>(
-      const WalkFrame& at, const AccessPath& array)>
-      range;
+  hir::TypeId array_type;
+  hir::StreamRange range;
 };
 
 struct StreamTargetOperand;
@@ -230,9 +229,10 @@ void ForEachPlace(const Lvalue& lvalue, Visit visit) {
 // place. A join or a stream target cuts it down to the places, taking each
 // part where it lies, and holds a value that lies nowhere once, as a step of
 // `frame`'s block; a select of a join gives every place the whole of it. The
-// shares are cut in the order the source wrote the places.
+// shares are cut in the order the source wrote the places. `lowerer` lowers
+// the code that wrote `lvalue`, which a `with` range is evaluated by.
 [[nodiscard]] auto Shares(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame, const Lvalue& lvalue,
+    ExprLowerer& lowerer, const WalkFrame& frame, const Lvalue& lvalue,
     mir::ExprId value) -> diag::Result<std::vector<Share>>;
 
 // Writes `value` to `lvalue` where `frame` stands: one store per place, each
@@ -246,7 +246,7 @@ void ForEachPlace(const Lvalue& lvalue, Visit visit) {
 // target is evaluated at its turn, after the operands before it are written
 // (LRM 11.4.14.4).
 [[nodiscard]] auto AppendStores(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame, const Lvalue& lvalue,
+    ExprLowerer& lowerer, const WalkFrame& frame, const Lvalue& lvalue,
     mir::ExprId value) -> diag::Result<void>;
 
 // `lvalue` as an operand that is read now and written later (LRM 13.5

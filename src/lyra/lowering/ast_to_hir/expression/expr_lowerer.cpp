@@ -42,6 +42,7 @@ auto ExprLowerer::EnsureConstructVar(
               .name = std::string{var.name},
               .type = type,
               .lifetime_extended = false,
+              .observed = false,
               .init = std::nullopt});
   return id;
 }

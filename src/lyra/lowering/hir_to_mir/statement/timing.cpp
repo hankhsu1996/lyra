@@ -1128,7 +1128,7 @@ auto LowerDelayedAssignStmt(
 
   auto target = LowerLvalue(process, hir_proc.code.exprs.Get(a.lhs), at);
   if (!target) return std::unexpected(std::move(target.error()));
-  auto stored = AppendStores(process.Owner(), at, *target, held);
+  auto stored = AppendStores(process, at, *target, held);
   if (!stored) return std::unexpected(std::move(stored.error()));
   return steps.BuildStatement();
 }

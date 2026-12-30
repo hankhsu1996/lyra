@@ -293,7 +293,7 @@ auto LowerScanSystemSubroutineCall(
         LowerLvalue(lowerer, hir_exprs.Get(operands[k + 2]), then_frame);
     if (!lvalue_or) return std::unexpected(std::move(lvalue_or.error()));
     auto stored = AppendStores(
-        lowerer.Owner(), then_frame, *lvalue_or,
+        lowerer, then_frame, *lvalue_or,
         ProjectCompletionComponent(
             then_frame.Builder(), completion, payload_type, ScanParsedValue(k),
             target_types[k]));

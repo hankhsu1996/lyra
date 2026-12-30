@@ -19,6 +19,7 @@
 #include "lyra/support/runtime_object.hpp"
 #include "lyra/support/value_domain.hpp"
 #include "lyra/value/integral_fwd.hpp"
+#include "lyra/value/integral_words.hpp"
 #include "lyra/value/scalar.hpp"
 
 namespace lyra::lir {
@@ -460,8 +461,25 @@ auto Type::IsHeldInStorage() const -> bool {
   return IsOwnedValue() && !IsOwnedStorageAddress();
 }
 
+auto Type::IsImmediate() const -> bool {
+  const std::optional<Holding> held = HeldAs();
+  if (!held.has_value()) {
+    return false;
+  }
+  const auto* scalar = std::get_if<value::Scalar>(&*held);
+  return scalar != nullptr &&
+         std::visit(
+             Overloaded{
+                 [](const value::IntegralScalar& integral) {
+                   return integral.width <= value::kWidestPrimitiveBits;
+                 },
+                 [](const value::RealScalar&) { return true; },
+                 [](const value::UnmanagedRefScalar&) { return true; }},
+             *scalar);
+}
+
 auto Type::HasAggregateEvaluationKind() const -> bool {
-  return IsHeldInStorage() || Is<MachineStructType>();
+  return (IsHeldInStorage() && !IsImmediate()) || Is<MachineStructType>();
 }
 
 auto Type::LibraryClassOf() const -> std::optional<support::LibraryDecl> {

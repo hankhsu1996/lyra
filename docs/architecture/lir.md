@@ -77,8 +77,12 @@ below LIR, at LIR-to-LLVM.
   ends every byte of the frame. So what a body keeps across a wait is what the wait stands inside,
   and what a call has to take on the stack is what one evaluation needs at once, however many values
   the body makes, where a target lets bytes out of use hold another value. The statement is owed for
-  every value lying in storage, whether or not its end does anything: a real or a constant's packed
-  value keeps bytes as a string does. It is a promise a target may act on -- the bytes may hold
+  every value lying in storage, whether or not its end does anything: a vector wider than two
+  machine words keeps bytes as a string does. A scalar -- a packed value of at most two machine
+  words, a real, a pointer nothing owns -- lies in no storage as a transient: it is the machine
+  values it is computed with, as rustc's `Scalar` and `ScalarPair` operands are and as clang tells
+  scalar and complex evaluation from aggregate, so it has no bytes to state anything of, and only
+  one put in a slot has. The statement is a promise a target may act on -- the bytes may hold
   something else after their end -- so a value read after its storage's end is a miscompile, never a
   lost optimization.
 - Whether a write initializes or assigns: a value put into storage holding none -- a slot's first
@@ -537,11 +541,12 @@ The current execution backend realizes the statements of when bytes are in use a
 any other body where the module is optimized or the address sanitizer watches it, as clang does.
 LLVM's coroutine split asks of every slot whether it is in use across a suspension, and without
 those statements answers from every pair of the slot's uses, which costs the square of a long body.
-Storage only one instruction names -- a constant put where a call reads it, a run of bits handed to
-the library -- is the backend's own, in use to the end of that instruction, or to the end of the
-body where a body that is no coroutine is unwound into from it. Storage no way out ends -- the slot
-a landing keeps what is unwinding in -- has a start and no end. An unoptimized body that is no
-coroutine shares no bytes, so its frame does grow with the values it makes.
+Storage only one instruction names -- a constant or a scalar put where a call into the library reads
+it, a scalar the library answers, a run of bits handed to it -- is the backend's own, in use to the
+end of that instruction, or to the end of the body where a body that is no coroutine is unwound into
+from it. Storage no way out ends -- the slot a landing keeps what is unwinding in -- has a start and
+no end. An unoptimized body that is no coroutine shares no bytes, so its frame does grow with the
+values it makes.
 
 A closure lowers to a value of its declaration, built from its captures by an instruction of its
 own; its one body is entered with a borrow of that value, or its box, as `self`, by its kind -- a
