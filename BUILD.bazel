@@ -614,6 +614,7 @@ cc_library(
     includes = ["include"],
     visibility = ["//visibility:public"],
     deps = [
+        ":abi",
         ":diag",
         ":lir",
         ":mir",

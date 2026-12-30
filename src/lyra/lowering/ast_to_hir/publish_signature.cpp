@@ -58,6 +58,7 @@
 #include "lyra/hir/published_target.hpp"
 #include "lyra/hir/scope_class.hpp"
 #include "lyra/hir/scope_class_id.hpp"
+#include "lyra/hir/specialization_name.hpp"
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/subroutine_id.hpp"
 #include "lyra/hir/subroutine_kind.hpp"
@@ -1095,25 +1096,33 @@ auto UnitLowerer::ImportSignatureType(
 
 auto UnitLowerer::PublishingImporter(hir::TypeImportMemo& memo)
     -> hir::TypeImporter {
+  const auto as_published = [this](auto key) {
+    if (hir::DeclaresItself(unit_.name, key)) {
+      key.specialization = specialization_;
+    }
+    return key;
+  };
   return {
       unit_.types,
       signature_.types,
       memo,
-      [this](hir::ClassId id) {
-        return signature_.ClassIdOf(unit_.classes.KeyOf(id));
+      [this, as_published](hir::ClassId id) {
+        return signature_.ClassIdOf(as_published(unit_.classes.KeyOf(id)));
       },
-      [this](hir::CovergroupId id) {
-        return signature_.CovergroupIdOf(unit_.covergroups.KeyOf(id));
+      [this, as_published](hir::CovergroupId id) {
+        return signature_.CovergroupIdOf(
+            as_published(unit_.covergroups.KeyOf(id)));
       },
       [this](hir::ScopeClassId id) {
         return signature_.ScopeClassIdOf(unit_.scope_classes.KeyOf(id));
-      }};
+      },
+      as_published};
 }
 
 auto UnitLowerer::ReadingImporter(const hir::UnitSignature& signature)
     -> hir::TypeImporter {
   return hir::ReaderImporter(
-      signature, unit_.types, unit_.classes, unit_.covergroups,
+      signature, specialization_, unit_.types, unit_.classes, unit_.covergroups,
       unit_.scope_classes, signature_type_memos_[&signature]);
 }
 
@@ -1270,30 +1279,36 @@ void UnitLowerer::DefineNamespaceVariable(
   defined.variables.Define(*variable, object);
 }
 
-auto UnitLowerer::DeclarationOf(hir::ClassId cls)
-    -> const hir::ClassDeclaration& {
-  if (unit_.classes.HasDeclaration(cls)) {
-    return unit_.classes.Declaration(cls);
-  }
+auto UnitLowerer::PublishedClassOf(hir::ClassId cls) const -> PublishedClass {
   const hir::ClassKey& key = unit_.classes.KeyOf(cls);
-  const hir::UnitSignature* signature = Signatures().Find(key.unit_name);
+  const std::string& publisher = hir::PublisherOf(key);
+  const hir::UnitSignature* signature = Signatures().Find(publisher);
   const hir::ClassDeclaration* published =
       signature == nullptr ? nullptr : signature->FindClass(key.class_path);
   if (published == nullptr) {
     throw InternalError(
         std::format(
-            "UnitLowerer::DeclarationOf: '{}' published no class '{}', and "
+            "UnitLowerer::PublishedClassOf: '{}' published no class '{}', and "
             "every class a unit declares is published",
-            key.unit_name, support::DisplayOf(key.class_path)));
+            publisher, support::DisplayOf(key.class_path)));
   }
+  return {.signature = signature, .declaration = published};
+}
+
+auto UnitLowerer::DeclarationOf(hir::ClassId cls)
+    -> const hir::ClassDeclaration& {
+  if (unit_.classes.HasDeclaration(cls)) {
+    return unit_.classes.Declaration(cls);
+  }
+  const PublishedClass published = PublishedClassOf(cls);
   // A value of the class is laid out after the whole of what it extends, and
   // is also a value of each interface class it names and of what those extend,
   // so reading its signature reads the signature of every class it names, and
   // so on up: each states only what its own declaration says. A class of this
   // unit up that lineage is this unit's own, declared already.
-  hir::TypeImporter importer = ReadingImporter(*signature);
+  hir::TypeImporter importer = ReadingImporter(*published.signature);
   unit_.classes.SetDeclaration(
-      cls, hir::ImportClassDeclaration(importer, *published));
+      cls, hir::ImportClassDeclaration(importer, *published.declaration));
   const hir::ClassDeclaration& declared = unit_.classes.Declaration(cls);
   for (const hir::ClassId iface : declared.implements) {
     DeclarationOf(iface);
@@ -1409,12 +1424,12 @@ void UnitLowerer::PublishTypeDefinitions() {
   hir::TypeImportMemo memo;
   hir::TypeImporter importer = PublishingImporter(memo);
   for (const auto& [declaration, definition] : unit_.type_definitions) {
-    if (!unit_.IsItself(declaration.unit_name) ||
-        signature_.type_definitions.Find(declaration) != nullptr) {
-      continue;
-    }
+    if (!unit_.Declares(declaration)) continue;
+    const hir::TypeDeclarationRef published =
+        importer.ImportDeclaration(declaration);
+    if (signature_.type_definitions.Find(published) != nullptr) continue;
     signature_.type_definitions.Define(
-        declaration, hir::ImportTypeDefinition(importer, definition));
+        published, hir::ImportTypeDefinition(importer, definition));
   }
 }
 
@@ -1430,7 +1445,10 @@ auto UnitLowerer::NamespaceNamed(std::string unit_name) -> hir::NamespaceId {
   // What a namespace declares is what it published, read the first time a
   // name reaches it -- by its own unit as by any other, so the two read one
   // declaration.
-  const hir::UnitSignature* signature = Signatures().Find(key.unit_name);
+  const std::string& publisher = key.unit_name == unit_.name
+                                     ? hir::PublisherOf(signature_)
+                                     : key.unit_name;
+  const hir::UnitSignature* signature = Signatures().Find(publisher);
   const auto* declared =
       signature == nullptr
           ? nullptr

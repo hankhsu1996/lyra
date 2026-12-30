@@ -4,7 +4,9 @@
 
 #include <slang/ast/Scope.h>
 #include <slang/ast/Symbol.h>
+#include <slang/ast/symbols/ClassSymbols.h>
 
+#include "lyra/hir/class_declaration.hpp"
 #include "lyra/hir/fixed_name.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 
@@ -32,6 +34,11 @@ auto FixedNameOf(const slang::ast::Scope& scope) -> hir::FixedName {
   const slang::ast::Symbol& symbol = scope.asSymbol();
   if (symbol.kind == slang::ast::SymbolKind::CompilationUnit) {
     return hir::WholeName{};
+  }
+  if (const auto* cls = symbol.as_if<slang::ast::ClassType>();
+      cls != nullptr &&
+      RunTimeClassMakerOf(*cls) == hir::RunTimeClassMaker::kProgram) {
+    return hir::NameBelowSpecialization{};
   }
   // The front end writes the instance's name, then `.`, then what the
   // instance declares, so what follows that is the scope's name below it.

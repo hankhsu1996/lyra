@@ -41,12 +41,17 @@ constexpr abi::ObjectDefinition kProcessObjectDefinition{
     .base = nullptr,
     .scope = nullptr,
     .class_object = &kProcessRandomization,
+    .create = nullptr,
     .end = &EndObjectOf<T>,
     .interfaces = {},
     .methods = nullptr,
-    .run_time_class = nullptr,
+    .summaries = {},
+    .run_time_class_offset = 0,
+    .static_property_offsets = {},
     .link = nullptr,
-    .initialize = nullptr};
+    .prepare = nullptr,
+    .initialize = nullptr,
+    .activate = nullptr};
 
 }  // namespace
 

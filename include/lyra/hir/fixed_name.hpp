@@ -14,12 +14,22 @@ namespace lyra::hir {
 // One compiled body serves every instance of a design element, so where the
 // scope lies inside an instance its name begins with that instance's, which
 // only a run knows, and the text is what follows it -- nothing, for the
-// instance's own scope. Elsewhere -- a package, `$unit`, a class declared in
-// either -- no instance holds the scope and the text is the whole name.
+// instance's own scope. One compiled body serves several specializations of a
+// class too, whose name holds the values of its parameters (LRM 8.25), so in
+// one a namespace holds the name begins with that of the specialization the
+// code runs as, and the text is what follows it, the separator joining the two
+// included. Elsewhere -- a package, `$unit`, any other class declared in
+// either -- the text is the whole name.
 struct NameBelowInstance {
   std::string text;
 
   auto operator==(const NameBelowInstance&) const -> bool = default;
+};
+
+struct NameBelowSpecialization {
+  std::string text;
+
+  auto operator==(const NameBelowSpecialization&) const -> bool = default;
 };
 
 struct WholeName {
@@ -28,6 +38,7 @@ struct WholeName {
   auto operator==(const WholeName&) const -> bool = default;
 };
 
-using FixedName = std::variant<NameBelowInstance, WholeName>;
+using FixedName =
+    std::variant<NameBelowInstance, NameBelowSpecialization, WholeName>;
 
 }  // namespace lyra::hir

@@ -26,6 +26,11 @@ using CovergroupIdMap = std::function<CovergroupId(CovergroupId)>;
 // The same for the class of a scope of the design hierarchy.
 using ScopeClassIdMap = std::function<ScopeClassId(ScopeClassId)>;
 
+// What the destination's context calls the declaration of an enumeration, a
+// structure or a union the source's names.
+using TypeDeclarationMap =
+    std::function<TypeDeclarationRef(TypeDeclarationRef)>;
+
 // What one source pool's identities became in a destination pool. Held outside
 // the importer so a consumer taking types out of the same source over the
 // course of its lowering keeps taking each one once, which is what makes the
@@ -43,7 +48,7 @@ class TypeImporter {
   TypeImporter(
       const TypePool& source, TypePool& destination, TypeImportMemo& memo,
       ClassIdMap classes, CovergroupIdMap covergroups,
-      ScopeClassIdMap scope_classes);
+      ScopeClassIdMap scope_classes, TypeDeclarationMap declarations);
 
   auto Import(TypeId id) -> TypeId;
 
@@ -64,6 +69,10 @@ class TypeImporter {
   // destination's.
   [[nodiscard]] auto ImportScopeClass(ScopeClassId id) const -> ScopeClassId;
 
+  // What the destination's context calls `declaration`.
+  [[nodiscard]] auto ImportDeclaration(TypeDeclarationRef declaration) const
+      -> TypeDeclarationRef;
+
  private:
   auto Import(const Type& type) -> Type;
 
@@ -73,6 +82,7 @@ class TypeImporter {
   ClassIdMap classes_;
   CovergroupIdMap covergroups_;
   ScopeClassIdMap scope_classes_;
+  TypeDeclarationMap declarations_;
 };
 
 }  // namespace lyra::hir

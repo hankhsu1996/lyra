@@ -37,6 +37,7 @@ auto EntryBody(
     code.params.push_back(code.AddLocal(param));
   }
   code.result_type = prototype.result;
+  code.is_thunk = true;
   const mir::LocalId handed = code.params.front();
   // A callable reporting at its caller is entered through an entry that does
   // the same: what the entry was handed is what the callable is handed, which
@@ -53,41 +54,45 @@ auto EntryBody(
                   .operand =
                       body.ReadLocal(handed, code.locals.Get(handed).type)},
           .type = cls.self_pointer_type});
-  std::vector<mir::ExprId> args;
-  for (const mir::LocalId param : std::span{code.params}.subspan(1)) {
-    if (code.caller_location != param) {
-      args.push_back(body.ReadLocal(param, code.locals.Get(param).type));
-    }
-  }
   const mir::ExprId call = body.Add(
       mir::MakeCallExpr(
           mir::Direct{
               .target = mir::CallableTarget{.callable = callable},
               .receiver = BuildObjectDeref(unit, body, self)},
-          std::move(args), code.result_type));
-  CompleteWith(unit, body, call, code.result_type);
+          ArgumentsHandedOn(
+              unit, body, code, std::span{code.params}.subspan(1)),
+          code.result_type));
+  AnswerWithCall(unit, body, call, code.result_type);
   return code;
 }
 
 }  // namespace
 
-void CompleteWith(
+auto ArgumentsHandedOn(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    const mir::CallableCode& thunk, std::span<const mir::LocalId> params)
+    -> std::vector<mir::ExprId> {
+  std::vector<mir::ExprId> arguments;
+  arguments.reserve(params.size());
+  for (const mir::LocalId param : params) {
+    if (thunk.caller_location == param) continue;
+    const mir::TypeId type = thunk.locals.Get(param).type;
+    arguments.push_back(
+        unit.types.Get(type).IsReferenceOrPointerLike()
+            ? block.ReadLocal(param, type)
+            : block.MoveLocal(param, type));
+  }
+  return arguments;
+}
+
+void AnswerWithCall(
     const mir::CompilationUnit& unit, mir::Builder body, mir::ExprId call,
     mir::TypeId result) {
-  const auto* coroutine = unit.types.Get(result).As<mir::CoroutineType>();
-  const mir::TypeId completion =
-      coroutine != nullptr ? coroutine->payload : result;
-  const mir::ExprId completed =
-      coroutine != nullptr ? body.Add(
-                                 mir::Expr{
-                                     .data = mir::AwaitExpr{.execution = call},
-                                     .type = completion})
-                           : call;
-  if (completion == unit.builtins.void_type) {
-    body.AppendStmt(mir::ExprStmt{.expr = completed});
+  if (result == unit.builtins.void_type) {
+    body.AppendStmt(mir::ExprStmt{.expr = call});
     body.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
   } else {
-    body.AppendStmt(mir::ReturnStmt{.value = completed});
+    body.AppendStmt(mir::ReturnStmt{.value = call});
   }
 }
 

@@ -20,7 +20,6 @@
 #include "lyra/base/interner.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/registry.hpp"
-#include "lyra/mir/block_body_ordinal.hpp"
 #include "lyra/mir/bring_up_entry.hpp"
 #include "lyra/mir/callable.hpp"
 #include "lyra/mir/callable_code.hpp"
@@ -36,6 +35,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/foreign_linkage.hpp"
 #include "lyra/mir/library_records.hpp"
+#include "lyra/mir/object_of_body.hpp"
 #include "lyra/mir/phase.hpp"
 #include "lyra/mir/position_layout.hpp"
 #include "lyra/mir/record_decl.hpp"
@@ -156,23 +156,9 @@ using ReferencedDeclaration =
     std::variant<ReferencedNamespace, ReferencedClass, ReferencedObjectEntry>;
 
 // A unit whose instances are a tree of objects the runtime drives (LRM 23.3):
-// the class at the root of the tree, the one body that brings one into
-// existence, and, for each of its block bodies, the one that brings a block of
-// it into existence (LRM 27), with where that block body stands among the
-// unit's.
-//
-// That body exists because what a unit publishes of its object states what may
-// be reached and never how much storage the object takes -- so an instantiator
-// cannot make one and asks for one instead. The party that builds the design's
-// tops asks the same way, having no more than any other referrer. A block's
-// entry exists because which body stands at a place is the object's, so the
-// scope building the block names none of them and calls the entry its table
-// holds. None answers to a name, which is why the unit holds each as the body
-// it is rather than among the bodies an identifier reaches.
+// the class at the root of the tree.
 struct RootedTree {
   ClassId root;
-  CallableId object_entry;
-  std::map<CallableId, BlockBodyOrdinal> block_entries;
 };
 
 // A unit that is a namespace rather than a hierarchy -- a package (LRM 26.2) or
@@ -219,12 +205,19 @@ struct BroughtUpNamespace {
 // through a value of the type compiles against, and nothing that runs.
 struct UninstantiatedScope {};
 
+// A unit of the specializations of a generic class that publish alike (LRM
+// 8.25). Each keeps what it keeps in its run-time class, which whoever
+// assembles the program states and brings up, so the unit contributes the code
+// those run and brings up nothing.
+struct SpecializationCode {};
+
 // What a unit contributes to the program it links into. A hierarchy's storage
-// comes up with the instances that hold it and a namespace has no instances, so
-// a unit is one or the other, or a hierarchy with no instance at all, and none
-// can be asked of a unit that is not it.
-using UnitContent =
-    std::variant<RootedTree, BroughtUpNamespace, UninstantiatedScope>;
+// comes up with the instances that hold it, a namespace has no instances, and a
+// specialization keeps its own with its run-time class, so a unit is one of
+// these, or a hierarchy with no instance at all, and none can be asked of a
+// unit that is not it.
+using UnitContent = std::variant<
+    RootedTree, BroughtUpNamespace, UninstantiatedScope, SpecializationCode>;
 
 // Named TypeIds the lowering and rendering reuse. Most are language or runtime
 // atomic types (the literal `int` type, the 1-bit selector type, the `void`
@@ -343,6 +336,17 @@ struct CompilationUnit {
   // each declared with what that unit published (`Class::defining_unit`).
   base::Registry<Class, ClassId> classes;
   UnitContent content;
+  // Each callable of the unit's namespace that makes an object of this body for
+  // whoever assembles the program, with which object it makes. What a unit
+  // publishes of an object states what may be reached and never how much
+  // storage it takes, so an instantiator, and the party that builds the
+  // design's tops, asks for one instead of making it. Which body stands at a
+  // place of a generate (LRM 27) is the object's, and which body's code a
+  // specialization runs is its run-time class's (LRM 8.25), so neither the
+  // scope building the block nor the class names one, and each entry is held
+  // by a table of the program's. None answers to a name, which is why each is
+  // here rather than among the bodies an identifier reaches.
+  std::map<CallableId, ObjectOfBody> object_entries;
   // Every callable this unit names, declared once and reached by its identity,
   // whoever declares it: the callables of its classes, their constructions,
   // its closures' bodies, its records' methods and those of its namespace, and
@@ -629,7 +633,8 @@ struct CompilationUnit {
   }
 
   // The part the class callable `id`, taken and not yet stated, takes in its
-  // class's dispatch, which its class settles before any body lowers.
+  // class's dispatch, which its class settles before any body lowers. Its code
+  // may arrive with the part stated again, which has to be the same one.
   void StateDispatchRole(CallableId id, VirtualDispatchRole role) {
     auto* of_class = std::get_if<DeclaredByClass>(&UnstatedOwner(id));
     if (of_class == nullptr) {
@@ -639,7 +644,22 @@ struct CompilationUnit {
               "declares it -- please report this as a bug",
               id.value));
     }
+    if (of_class->virtual_dispatch.has_value()) {
+      if (*of_class->virtual_dispatch != role) {
+        throw InternalError(
+            std::format(
+                "mir: callable {} is given two different parts in its class's "
+                "dispatch -- please report this as a bug",
+                id.value));
+      }
+      return;
+    }
     of_class->virtual_dispatch = std::move(role);
+    if (IntroducesSlot(of_class->virtual_dispatch)) {
+      std::vector<CallableId>& introduced =
+          ClassCallables(of_class->cls).introduced;
+      introduced.insert(std::ranges::upper_bound(introduced, id), id);
+    }
   }
 
   // The construction of the class `cls`: its identity alone, for one named
@@ -974,11 +994,13 @@ struct CompilationUnit {
 // every body stating it states it alike.
 //
 // That is every class another unit can name of a unit compiled to several
-// bodies, a design element: what it published of its scopes -- an instance's
-// class, a generate block's -- and each class and covergroup it declares, whose
-// operations enter the code of the body the object's instance is. Each body
-// states those its own construction reaches. A namespace unit is compiled to
-// one body, so nothing of it is stated by another.
+// bodies. Of a design element it is what the unit published of its scopes -- an
+// instance's class, a generate block's -- and each class and covergroup it
+// declares, whose operations enter the code of the body the object's instance
+// is; each body states those its own construction reaches. Of a unit of
+// specializations it is every class it declares, whose operations enter the
+// code of the body the object's run-time class names. Any other namespace unit
+// is compiled to one body, so nothing of it is stated by another.
 [[nodiscard]] inline auto IsOneDefinitionAmongBodies(
     const CompilationUnit& unit, ClassId id) -> bool {
   return IsPublished(unit, id) &&
@@ -986,6 +1008,7 @@ struct CompilationUnit {
              Overloaded{
                  [](const RootedTree&) { return true; },
                  [](const UninstantiatedScope&) { return true; },
+                 [](const SpecializationCode&) { return true; },
                  [](const BroughtUpNamespace&) { return false; }},
              unit.content);
 }
@@ -1092,11 +1115,10 @@ struct ReachedByName {
 struct ReachedByBringUpEntry {
   BringUpEntry entry;
 };
-// Each body a unit is compiled to has its own, and one for each of its block
-// bodies, so the entry is spelled from the unit, the body and, for a block
-// body, where it stands among the body's.
+// Each body a unit is compiled to has its own entries, so one is spelled from
+// the unit, the body and which of the body's objects it makes.
 struct ReachedAsObjectEntry {
-  std::optional<BlockBodyOrdinal> block;
+  const ObjectOfBody* object;
 };
 // A subroutine another unit's namespace defines, spelled as that unit spells
 // it (LRM 26.3).
@@ -1153,14 +1175,9 @@ using NamespaceReach = std::variant<
       return ReachedByBringUpEntry{BringUpEntry::kActivate};
     }
   }
-  if (const RootedTree* tree = RootedTreeOf(unit)) {
-    if (id == tree->object_entry) {
-      return ReachedAsObjectEntry{.block = std::nullopt};
-    }
-    if (const auto block = tree->block_entries.find(id);
-        block != tree->block_entries.end()) {
-      return ReachedAsObjectEntry{.block = block->second};
-    }
+  if (const auto entry = unit.object_entries.find(id);
+      entry != unit.object_entries.end()) {
+    return ReachedAsObjectEntry{.object = &entry->second};
   }
   if (const std::optional<std::string_view> name =
           NameOf(unit.named_callables, id)) {
@@ -1172,24 +1189,24 @@ using NamespaceReach = std::variant<
 // What spells one body a class declares: being the entry of a method, which
 // every unit names by the method it enters; the callback of the runtime library
 // it answers; being the body that records, in an object being created of a
-// covergroup's class, the instance it belongs to (LRM 19.3); being the class's
-// copy assignment (LRM 8.12); the identifier the class answers for it (LRM
-// 8.3); or, where nothing names it, where it stands
-// among the class's callables. Each but the position is what the body is, so
-// every unit reaching the class spells it alike. The position is only where
-// this unit holds it, which another unit has no reason to count alike, so no
-// body of a class another unit defines is spelled by one, as an Itanium symbol
-// is composed from what it names and never from where a compiler kept it.
+// covergroup's class, what declares the covergroup (LRM 19.3, 19.4); being the
+// class's copy assignment (LRM 8.12); the identifier the class answers for it
+// (LRM 8.3); or, where nothing names it, where it stands among the class's
+// callables. Each but the position is what the body is, so every unit reaching
+// the class spells it alike. The position is only where this unit holds it,
+// which another unit has no reason to count alike, so no body of a class
+// another unit defines is spelled by one, as an Itanium symbol is composed from
+// what it names and never from where a compiler kept it.
 struct ReachedAsMethodEntry {
   CallableId method;
 };
 struct ReachedByCallback {
   support::LibraryCallback callback;
 };
-struct ReachedAsDeclaringInstanceRecorder {};
+struct ReachedAsDeclarerRecorder {};
 struct ReachedAsCopyAssignment {};
 using ClassBodyReach = std::variant<
-    ReachedAsMethodEntry, ReachedByCallback, ReachedAsDeclaringInstanceRecorder,
+    ReachedAsMethodEntry, ReachedByCallback, ReachedAsDeclarerRecorder,
     ReachedAsCopyAssignment, ReachedByName, ReachedByPosition>;
 
 // How `id`, a body some class declares, is spelled. Every target names it from
@@ -1214,8 +1231,8 @@ using ClassBodyReach = std::variant<
           cls.CallbackAnsweredBy(id)) {
     return ReachedByCallback{.callback = *callback};
   }
-  if (cls.declaring_instance_recorder == id) {
-    return ReachedAsDeclaringInstanceRecorder{};
+  if (cls.declarer_recorder == id) {
+    return ReachedAsDeclarerRecorder{};
   }
   if (cls.copy_assignment == id) {
     return ReachedAsCopyAssignment{};
@@ -1424,6 +1441,14 @@ using ClassBodyReach = std::variant<
     return std::nullopt;
   }
   return ProductElements(unit, type);
+}
+
+// Whether `code` runs as a coroutine: its call is entered and completed through
+// the coroutine protocol, and its own body may suspend. A thunk of that
+// protocol only hands on the execution another callable's call answers.
+[[nodiscard]] inline auto IsCoroutine(
+    const CompilationUnit& unit, const CallableCode& code) -> bool {
+  return unit.types.Get(code.result_type).Is<CoroutineType>() && !code.is_thunk;
 }
 
 // `text` as C++ writes a string literal: the address of its characters, which

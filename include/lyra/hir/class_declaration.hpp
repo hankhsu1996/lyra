@@ -1,10 +1,12 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "lyra/base/indexed_arena.hpp"
+#include "lyra/base/internal_error.hpp"
 #include "lyra/hir/callee_interface.hpp"
 #include "lyra/hir/class_id.hpp"
 #include "lyra/hir/class_ref.hpp"
@@ -120,6 +122,21 @@ struct DeclaredConstructor {
   auto operator==(const DeclaredConstructor&) const -> bool = default;
 };
 
+// Who says what the run-time classes of a class are: the types it is, each with
+// static properties of its own (LRM 8.9), that one code serves.
+//
+// A class that is one type for the whole program and whose code serves no
+// other has none, its declaration being the whole of what it is. A
+// specialization of a parameterized class (LRM 8.25) has them, which the
+// program states, and so has any class that extends or implements one, since an
+// object records the one type it is of and what it inherits reads that: one
+// stated whole where it is a type of no instance, and otherwise a pattern the
+// run makes one from for each tuple of instances the types it is given belong
+// to. The class's code does not tell the two apart. A class a structural scope
+// declares is a type of each instance of it (LRM 6.22), and the instance says
+// what its run-time class there names.
+enum class RunTimeClassMaker : std::uint8_t { kNone, kProgram, kInstance };
+
 // What a class declares (LRM 8), as the front end elaborated it and as every
 // unit asks about it: the one answer to every question about a class, whether
 // the unit asking declares it or reaches it in another unit. The unit declaring
@@ -161,26 +178,22 @@ struct ClassDeclaration {
   // unit extending this one places its own properties after them all.
   DeclaredProperties properties;
   // Everything the class itself keeps rather than an object of it (LRM 8.9,
-  // 6.21). Where the class is a type of no instance, each is a cell the class
-  // keeps, at its position here; where it is a type of instances, each is a
-  // cell every run-time class of it keeps (LRM 6.22, 8.25), at the same
-  // position. A method's static is the class's in the same way, declared here
-  // and nowhere in the method's body, so every body and every unit naming it
-  // names this entry.
+  // 6.21). Where the class has no run-time class, each is a cell the class
+  // keeps, at its position here; where it has, each is a cell every run-time
+  // class of it keeps (LRM 6.22, 8.25), at the same position. A method's static
+  // is the class's in the same way, declared here and nowhere in the method's
+  // body, so every body and every unit naming it names this entry.
   DeclaredStaticProperties static_properties;
   // What a construction of the class is entered with (LRM 8.7). Absent for an
   // interface class, of which no object is constructed (LRM 8.26.5).
   std::optional<DeclaredConstructor> constructor;
   // Every method the class declares, as the class places them.
   DeclaredMethods methods;
-  // Whether the class is a type of instances of the design hierarchy (LRM
-  // 6.22, 8.25): one a structural scope declares, or a specialization on a type
-  // one declares. The run makes a type of it for each tuple of instances its
-  // parts belong to; a construction of the class and a call of a method of the
-  // class itself are handed that type, and an object records it. An interface
-  // class is one as any class is, and has neither a construction nor code (LRM
-  // 8.26).
-  bool of_instances;
+  // Who makes the class's run-time classes. Where it has any, a construction of
+  // the class and a call of a method of the class itself are handed the one
+  // they are for, and an object records it. An interface class has them as any
+  // class does, and has neither a construction nor code (LRM 8.26).
+  RunTimeClassMaker run_time_classes;
   // The scope of the design hierarchy declaring the class, where one does: the
   // first instance each of its run-time classes is applied to, whose body's
   // code is the class's code. Absent for a class a namespace holds.
@@ -191,5 +204,19 @@ struct ClassDeclaration {
 
   auto operator==(const ClassDeclaration&) const -> bool = default;
 };
+
+// Whether the class has a run-time class, whoever makes it: what its code is
+// handed and what an object of it records does not depend on the maker.
+[[nodiscard]] inline auto HasRunTimeClass(const ClassDeclaration& declared)
+    -> bool {
+  switch (declared.run_time_classes) {
+    case RunTimeClassMaker::kNone:
+      return false;
+    case RunTimeClassMaker::kProgram:
+    case RunTimeClassMaker::kInstance:
+      return true;
+  }
+  throw InternalError("HasRunTimeClass: unknown RunTimeClassMaker");
+}
 
 }  // namespace lyra::hir

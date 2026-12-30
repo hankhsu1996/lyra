@@ -31,6 +31,7 @@
 #include "lyra/hir/primary.hpp"
 #include "lyra/hir/published_modport.hpp"
 #include "lyra/hir/published_scope.hpp"
+#include "lyra/hir/resolved_method.hpp"
 #include "lyra/hir/subroutine.hpp"
 #include "lyra/hir/subroutine_id.hpp"
 #include "lyra/hir/subroutine_kind.hpp"
@@ -44,6 +45,7 @@
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
+#include "lyra/lowering/hir_to_mir/class_code.hpp"
 #include "lyra/lowering/hir_to_mir/class_shape.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
@@ -64,10 +66,12 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/enclosing_hops.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/callable_bounds.hpp"
@@ -82,9 +86,9 @@ namespace {
 struct OwnScopeReceiver {};
 
 // The run-time class a callee that dispatches on nothing is handed: a
-// receiver-less callable of a class that is a type of instances reaches what
-// that type keeps for itself, and has no object to reach it through (LRM 6.22,
-// 8.10, 8.25).
+// receiver-less callable of a class with run-time classes reaches what the one
+// it runs for keeps, and has no object to reach it through (LRM 6.22, 8.10,
+// 8.25).
 struct RunTimeClassArgument {
   hir::RunTimeClassReach reach;
 };
@@ -161,7 +165,16 @@ struct DispatchedCallee {
   mir::VirtualSlot slot;
 };
 
-using CalleeForm = std::variant<NamedCallee, DispatchedCallee>;
+// The callee is a static method (LRM 8.10) the specialization the calling code
+// runs as settles (LRM 8.25), or what evaluates a default of one, so the call
+// reads its code off the run-time class that code runs as and leads with
+// nothing.
+struct ResolvedMethodCallee {
+  hir::ResolvedMethodId method;
+};
+
+using CalleeForm =
+    std::variant<NamedCallee, DispatchedCallee, ResolvedMethodCallee>;
 
 // The function evaluating a formal's default (LRM 13.5.3), a function of
 // whatever declares the callee, made on the same handle the callee is, so a
@@ -192,15 +205,12 @@ struct NamedTarget {
   std::optional<mir::VirtualSlot> slot;
 };
 
-// A method of the same class evaluating a formal's default, the type it
-// answers, and whether it runs on the object the call does: a constant of an
-// interface class's is evaluated on none, whichever class that object is of
-// (LRM 8.26.8).
+// A method of the same class evaluating a formal's default, and the type it
+// answers.
 struct MethodDefault {
   mir::Direct evaluator;
   mir::TypeId type;
   Passing passing;
-  bool on_object = true;
 };
 
 // What a call reads off a class method it reaches: the interface it marshals
@@ -239,9 +249,7 @@ auto ReadMethodCallee(
                       hir::ClassMethodTarget{
                           .owner = callee.owner, .method = method})},
           .type = unit_lowerer.TranslateType(evaluating.prototype.result_type),
-          .passing = ResultPassingOf(evaluating.prototype.result_direction),
-          .on_object = !std::holds_alternative<hir::TypeAssociated>(
-              evaluating.dispatch)};
+          .passing = ResultPassingOf(evaluating.prototype.result_direction)};
     }));
   }
   return MethodCalleeFacts{
@@ -256,27 +264,100 @@ auto ReadMethodCallee(
       .defaults = std::move(defaults)};
 }
 
-// What any call to a class method states about its boundary, whatever object
-// it runs on: what the callee marshals against and yields, and how it is
-// named.
-// A formal's default is evaluated by a method of the class on the same handle
-// the call is made on, named outright: the default is the one of the method
-// the call names, whichever body the object's class runs for it.
-auto PlanMethodBoundary(
-    const MethodCalleeFacts& facts, std::optional<mir::TypeId> result_type,
-    CalleeForm form, std::optional<AmbientHandle> handle,
-    std::optional<AmbientHandle> handle_of_class) -> SubroutineCallee {
+// The run-time class a call of `named` hands it, none where its class has none.
+auto RunTimeClassHandedTo(const hir::StaticMethodCallRef& named)
+    -> std::optional<AmbientHandle> {
+  return named.run_time_class.transform(
+      [](const hir::RunTimeClassReach& reach) {
+        return AmbientHandle{RunTimeClassArgument{.reach = reach}};
+      });
+}
+
+// How each default of the method `facts` is of is evaluated on `handle`, the
+// one the call is made on: by a method of the class named outright, since the
+// default is the one of the method the call names, whichever body the object's
+// class runs for it.
+auto DefaultsOnHandle(
+    const MethodCalleeFacts& facts, const std::optional<AmbientHandle>& handle)
+    -> std::vector<std::optional<DefaultEvaluation>> {
   std::vector<std::optional<DefaultEvaluation>> defaults;
   for (const std::optional<MethodDefault>& value : facts.defaults) {
     defaults.push_back(value.transform([&](const MethodDefault& method) {
       return DefaultEvaluation{
           .form = CalleeForm{NamedCallee{
-              .callee = method.evaluator,
-              .handle = method.on_object ? handle : handle_of_class}},
+              .callee = method.evaluator, .handle = handle}},
           .type = method.type,
           .passing = method.passing};
     }));
   }
+  return defaults;
+}
+
+// How the static method `evaluator` evaluates a default.
+auto EvaluationBy(
+    UnitLowerer& unit_lowerer, const hir::StaticMethodCallRef& evaluator)
+    -> DefaultEvaluation {
+  const hir::SubroutinePrototype& evaluating =
+      unit_lowerer.Hir()
+          .classes.Declaration(evaluator.callee.owner)
+          .methods.Get(evaluator.callee.method)
+          .prototype;
+  return DefaultEvaluation{
+      .form =
+          NamedCallee{
+              .callee =
+                  mir::Direct{
+                      .target =
+                          unit_lowerer.TranslateMethodTarget(evaluator.callee)},
+              .handle = RunTimeClassHandedTo(evaluator)},
+      .type = unit_lowerer.TranslateType(evaluating.result_type),
+      .passing = ResultPassingOf(evaluating.result_direction)};
+}
+
+// The same of one the specialization the code at `frame` runs as settles.
+auto EvaluationByResolved(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const hir::ResolvedMethodCallRef& evaluator) -> DefaultEvaluation {
+  const hir::SubroutinePrototype& evaluating =
+      frame.ResolvedMembers().methods.Get(evaluator.method).prototype;
+  return DefaultEvaluation{
+      .form = ResolvedMethodCallee{.method = evaluator.method},
+      .type = unit_lowerer.TranslateType(evaluating.result_type),
+      .passing = ResultPassingOf(evaluating.result_direction)};
+}
+
+// How each default the call `ref` omits is evaluated where the method is an
+// interface class's (LRM 8.26.8).
+auto InterfaceDefaults(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const hir::MethodCallRef& ref)
+    -> std::vector<std::optional<DefaultEvaluation>> {
+  std::vector<std::optional<DefaultEvaluation>> defaults;
+  for (const std::optional<hir::StaticMethodRef>& evaluator :
+       ref.interface_defaults) {
+    defaults.push_back(
+        evaluator.transform([&](const hir::StaticMethodRef& method) {
+          return std::visit(
+              Overloaded{
+                  [&](const hir::StaticMethodCallRef& named) {
+                    return EvaluationBy(unit_lowerer, named);
+                  },
+                  [&](const hir::ResolvedMethodCallRef& named) {
+                    return EvaluationByResolved(unit_lowerer, frame, named);
+                  }},
+              method);
+        }));
+  }
+  return defaults;
+}
+
+// What any call to a class method states about its boundary, whatever object
+// it runs on: what the callee marshals against and yields, how it is named, and
+// how each default the call may omit is evaluated.
+auto PlanMethodBoundary(
+    const MethodCalleeFacts& facts, std::optional<mir::TypeId> result_type,
+    CalleeForm form, std::vector<std::optional<DefaultEvaluation>> defaults)
+    -> SubroutineCallee {
   return SubroutineCallee{
       .kind = facts.kind,
       .result_type = result_type,
@@ -290,8 +371,9 @@ auto PlanMethodBoundary(
 // 8.26.9). A call in mode `virtual` dispatches where the callee fills a slot;
 // one in mode `super` runs the method it names (LRM 8.15).
 auto PlanInstanceMethodCall(
-    UnitLowerer& unit_lowerer, const hir::MethodCallRef& ref,
-    std::optional<mir::TypeId> result_type) -> std::optional<SubroutineCallee> {
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const hir::MethodCallRef& ref, std::optional<mir::TypeId> result_type)
+    -> std::optional<SubroutineCallee> {
   const std::optional<hir::ClassMethodTarget> runs =
       unit_lowerer.MethodRunBy(ref.callee);
   if (!runs.has_value()) {
@@ -299,11 +381,15 @@ auto PlanInstanceMethodCall(
   }
   MethodCalleeFacts facts = ReadMethodCallee(unit_lowerer, *runs);
   const AmbientHandle object{CalledObject{.receiver = ref.receiver}};
+  std::vector<std::optional<DefaultEvaluation>> defaults =
+      ref.interface_defaults.empty()
+          ? DefaultsOnHandle(facts, object)
+          : InterfaceDefaults(unit_lowerer, frame, ref);
   const auto named = [&] {
     return PlanMethodBoundary(
         facts, result_type,
-        NamedCallee{.callee = facts.target.direct, .handle = object}, object,
-        std::nullopt);
+        NamedCallee{.callee = facts.target.direct, .handle = object},
+        std::move(defaults));
   };
   switch (ref.mode) {
     case hir::InvocationMode::kVirtual:
@@ -311,7 +397,7 @@ auto PlanInstanceMethodCall(
         return PlanMethodBoundary(
             facts, result_type,
             DispatchedCallee{.receiver = object, .slot = *std::move(slot)},
-            object, std::nullopt);
+            std::move(defaults));
       }
       return named();
     case hir::InvocationMode::kSuper:
@@ -321,21 +407,45 @@ auto PlanInstanceMethodCall(
 }
 
 // Plans a call to a type-associated method (LRM 8.10), which has no object to
-// dispatch on. One of a class that is a type of instances leads with the
-// run-time class the call names: it reaches what that type keeps for itself,
-// and has no object to reach it through (LRM 6.22, 8.25).
+// dispatch on. One of a class with run-time classes leads with the one the call
+// names: it reaches what that one keeps, and has no object to reach it through
+// (LRM 6.22, 8.25).
 auto PlanTypeAssociatedMethodCall(
     UnitLowerer& unit_lowerer, const hir::StaticMethodCallRef& ref,
     std::optional<mir::TypeId> result_type) -> SubroutineCallee {
   const MethodCalleeFacts facts = ReadMethodCallee(unit_lowerer, ref.callee);
-  const std::optional<AmbientHandle> handle =
-      ref.run_time_class.transform([](const hir::RunTimeClassReach& reach) {
-        return AmbientHandle{RunTimeClassArgument{.reach = reach}};
-      });
+  const std::optional<AmbientHandle> handle = RunTimeClassHandedTo(ref);
   return PlanMethodBoundary(
       facts, result_type,
-      NamedCallee{.callee = facts.target.direct, .handle = handle}, handle,
-      handle);
+      NamedCallee{.callee = facts.target.direct, .handle = handle},
+      DefaultsOnHandle(facts, handle));
+}
+
+// Plans a call of a static method the specialization the code runs as settles
+// (LRM 8.10, 8.25), off what the class of the code states of it.
+auto PlanResolvedMethodCall(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const hir::ResolvedMethodCallRef& ref,
+    std::optional<mir::TypeId> result_type) -> SubroutineCallee {
+  const hir::ResolvedMethod& called =
+      frame.ResolvedMembers().methods.Get(ref.method);
+  const hir::CalleeInterface& interface = called.prototype.interface;
+  SubroutineCallee plan;
+  plan.kind = interface.kind;
+  plan.result_type = result_type;
+  plan.completion = BuildCompletionLayout(
+      CalleeFormalsOf(unit_lowerer, interface), result_type);
+  plan.form = ResolvedMethodCallee{.method = ref.method};
+  for (const std::optional<hir::ResolvedMethodId>& evaluator :
+       called.defaults) {
+    plan.defaults.push_back(
+        evaluator.transform([&](hir::ResolvedMethodId method) {
+          return EvaluationByResolved(
+              unit_lowerer, frame,
+              hir::ResolvedMethodCallRef{.method = method});
+        }));
+  }
+  return plan;
 }
 
 // How a call names a subroutine of its own scope, on that scope's object.
@@ -389,7 +499,7 @@ auto FormOfPublishedSubroutine(
 // a callee kind added later is classified here rather than falling silently to
 // one side.
 auto PlanSubroutineCall(
-    ExprLowerer& lowerer, const hir::CallExpr& call,
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
     mir::TypeId call_result_type) -> std::optional<SubroutineCallee> {
   auto& unit_lowerer = lowerer.Owner();
   // The payload's result component is the call's own result type, unless the
@@ -497,10 +607,15 @@ auto PlanSubroutineCall(
             return plan;
           },
           [&](const hir::MethodCallRef& ref) -> Planned {
-            return PlanInstanceMethodCall(unit_lowerer, ref, result_type);
+            return PlanInstanceMethodCall(
+                unit_lowerer, frame, ref, result_type);
           },
           [&](const hir::StaticMethodCallRef& ref) -> Planned {
             return PlanTypeAssociatedMethodCall(unit_lowerer, ref, result_type);
+          },
+          [&](const hir::ResolvedMethodCallRef& ref) -> Planned {
+            return PlanResolvedMethodCall(
+                unit_lowerer, frame, ref, result_type);
           },
           [](const hir::SystemSubroutineRef&) -> Planned {
             return std::nullopt;
@@ -571,12 +686,14 @@ auto BuildAmbientHandle(
 // Where the first parameter of the callee `form` names comes from, or nothing
 // for a callee taking none.
 auto AmbientHandleOf(const CalleeForm& form) -> std::optional<AmbientHandle> {
+  using Handle = std::optional<AmbientHandle>;
   return std::visit(
       Overloaded{
           [](const NamedCallee& named) { return named.handle; },
           [](const DispatchedCallee& dispatched) {
-            return std::optional{dispatched.receiver};
-          }},
+            return Handle{dispatched.receiver};
+          },
+          [](const ResolvedMethodCallee&) { return Handle{}; }},
       form);
 }
 
@@ -638,11 +755,98 @@ auto EvaluateHandle(
   return std::optional{*value};
 }
 
+// What the evaluator `form` names is made on where the call's own handle
+// evaluated to `called`: that value where it is an object, and otherwise the
+// run-time class the evaluator is handed, if any, which costs nothing to name
+// again and need not be what the call is made on (LRM 8.26.8).
+auto HandleOfDefault(
+    ExprLowerer& lowerer, const WalkFrame& frame, const CalleeForm& form,
+    std::optional<mir::ExprId> called)
+    -> diag::Result<std::optional<mir::ExprId>> {
+  if (AmbientHandleOf(form).transform(BindsAsReceiver).value_or(false)) {
+    return called;
+  }
+  return EvaluateHandle(lowerer, frame, form);
+}
+
+// The code of the method `method` that the specialization the body runs as
+// settles (LRM 8.25), as a callee: read off the run-time class the body runs
+// as, where it stands with its prototype erased, and converted back to
+// `prototype`, which it has.
+auto ResolvedCodeAs(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    hir::ResolvedMethodId method, const mir::CallableCode& prototype)
+    -> mir::Callee {
+  mir::Builder block = frame.Builder();
+  const mir::ExprId erased = block.Add(
+      mir::MakeBuiltinCall(
+          unit, block.Body(), support::BuiltinFn::kRunTimeClassResolvedMethod,
+          std::nullopt,
+          {BuildOwnRunTimeClass(frame, unit),
+           mir::BuildMachineCount(unit, block, method.value)},
+          mir::ErasedFunction(unit.types)));
+  return mir::Indirect{
+      .code = block.Add(
+          mir::Expr{
+              .data = mir::CastExpr{.operand = erased},
+              .type = mir::FunctionTypeOf(unit.types, prototype)})};
+}
+
+// What the method `called` takes ahead of its formals, as the type it takes it
+// at: an object as the root every object is.
+auto LeadTypeOf(
+    const mir::CompilationUnit& unit, const hir::ResolvedMethod& called)
+    -> std::optional<mir::TypeId> {
+  switch (called.lead) {
+    case hir::ResolvedMethodLead::kObject:
+      return mir::ObjectRootPointer(unit.types);
+    case hir::ResolvedMethodLead::kRunTimeClass:
+      return mir::RunTimeClassPointer(unit.types);
+    case hir::ResolvedMethodLead::kNone:
+      return std::nullopt;
+  }
+  throw InternalError("LeadTypeOf: unknown ResolvedMethodLead");
+}
+
+// The same for a method that is no constructor, by what the class of the body
+// states of it.
+auto CodeOfResolvedMethod(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    hir::ResolvedMethodId method) -> mir::Callee {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const hir::ResolvedMethod& called =
+      frame.ResolvedMembers().methods.Get(method);
+  return ResolvedCodeAs(
+      unit, frame, method,
+      PrototypeOf(unit_lowerer, called.prototype, LeadTypeOf(unit, called)));
+}
+
+// What a call of the static method `method`, which the specialization the body
+// runs as settles, leads with: the run-time class the method runs for, where
+// the code states that it is entered with one.
+auto LeadOfResolvedMethod(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    hir::ResolvedMethodId method) -> std::optional<mir::ExprId> {
+  switch (frame.ResolvedMembers().methods.Get(method).lead) {
+    case hir::ResolvedMethodLead::kRunTimeClass:
+      return BuildRunTimeClassOfResolvedMethod(
+          unit_lowerer.Unit(), frame, method);
+    case hir::ResolvedMethodLead::kNone:
+      return std::nullopt;
+    case hir::ResolvedMethodLead::kObject:
+      break;
+  }
+  throw InternalError(
+      "LeadOfResolvedMethod: a method run on an object is called on none -- "
+      "please report this as a bug");
+}
+
 // How a call names the callee `form` names and what leads the arguments the
 // source wrote, where its handle evaluated to `handle`.
 auto ResolveCalleeOn(
-    const UnitLowerer& unit_lowerer, mir::Builder block, const CalleeForm& form,
+    UnitLowerer& unit_lowerer, const WalkFrame& frame, const CalleeForm& form,
     std::optional<mir::ExprId> handle) -> ResolvedCallee {
+  mir::Builder block = frame.Builder();
   return std::visit(
       Overloaded{
           [&](const NamedCallee& named) -> ResolvedCallee {
@@ -666,6 +870,13 @@ auto ResolveCalleeOn(
                 .callee = DispatchingCallee(
                     unit_lowerer, block, *handle, dispatched.slot),
                 .leading = std::nullopt};
+          },
+          [&](const ResolvedMethodCallee& called) -> ResolvedCallee {
+            return ResolvedCallee{
+                .callee =
+                    CodeOfResolvedMethod(unit_lowerer, frame, called.method),
+                .leading =
+                    LeadOfResolvedMethod(unit_lowerer, frame, called.method)};
           }},
       form);
 }
@@ -708,8 +919,7 @@ auto CallDefaultEvaluator(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, const CalleeForm& form,
     std::optional<mir::ExprId> handle, std::span<const mir::ExprId> earlier,
     mir::TypeId answered) -> mir::ExprId {
-  ResolvedCallee evaluator =
-      ResolveCalleeOn(unit_lowerer, frame.Builder(), form, handle);
+  ResolvedCallee evaluator = ResolveCalleeOn(unit_lowerer, frame, form, handle);
   std::vector<mir::ExprId> arguments;
   arguments.reserve(earlier.size() + 1);
   if (evaluator.leading.has_value()) arguments.push_back(*evaluator.leading);
@@ -720,10 +930,10 @@ auto CallDefaultEvaluator(
 }
 
 auto EvaluateOmitted(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame,
-    const SubroutineCallee& plan, std::size_t position,
-    std::optional<mir::ExprId> handle, std::span<const mir::ExprId> earlier)
-    -> EvaluatedDefault {
+    ExprLowerer& lowerer, const WalkFrame& frame, const SubroutineCallee& plan,
+    std::size_t position, std::optional<mir::ExprId> called,
+    std::span<const mir::ExprId> earlier) -> diag::Result<EvaluatedDefault> {
+  UnitLowerer& unit_lowerer = lowerer.Owner();
   if (position >= plan.defaults.size() ||
       !plan.defaults[position].has_value()) {
     throw InternalError(
@@ -731,9 +941,11 @@ auto EvaluateOmitted(
         "evaluates");
   }
   const DefaultEvaluation& evaluation = *plan.defaults[position];
+  auto handle = HandleOfDefault(lowerer, frame, evaluation.form, called);
+  if (!handle) return std::unexpected(std::move(handle.error()));
   return EvaluatedDefault{
       .answer = CallDefaultEvaluator(
-          unit_lowerer, frame, evaluation.form, handle, earlier,
+          unit_lowerer, frame, evaluation.form, *handle, earlier,
           PassedTypeOf(
               unit_lowerer.Unit(), evaluation.type, evaluation.passing)),
       .type = evaluation.type};
@@ -1208,7 +1420,6 @@ auto EmitSubroutineCall(
   }
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   const auto& hir_exprs = lowerer.HirExprs();
-  mir::Builder block = frame.Builder();
 
   const mir::TypeId call_result_type = SubroutineCallType(
       unit, plan.kind, CompletionPayloadType(unit, plan.completion.components));
@@ -1231,7 +1442,7 @@ auto EmitSubroutineCall(
           handle = *shared;
         }
         return EvaluateOmitted(
-            lowerer.Owner(), frame, plan, position, *handle, earlier);
+            lowerer, frame, plan, position, *handle, earlier);
       });
   if (!bound) return std::unexpected(std::move(bound.error()));
   if (!handle.has_value()) {
@@ -1240,7 +1451,7 @@ auto EmitSubroutineCall(
     handle = *evaluated;
   }
   ResolvedCallee resolved =
-      ResolveCalleeOn(lowerer.Owner(), block, plan.form, *handle);
+      ResolveCalleeOn(lowerer.Owner(), frame, plan.form, *handle);
 
   std::vector<mir::ExprId> call_args;
   call_args.reserve(call.arguments.size() + 1);
@@ -1368,7 +1579,7 @@ auto LowerSubroutineCallStmtForm(
     ProcessLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     mir::TypeId result_type) -> std::optional<diag::Result<mir::Stmt>> {
   const std::optional<SubroutineCallee> planned =
-      PlanSubroutineCall(lowerer, call, result_type);
+      PlanSubroutineCall(lowerer, frame, call, result_type);
   if (!planned.has_value()) return std::nullopt;
   const SubroutineCallee& callee = *planned;
 
@@ -1461,7 +1672,7 @@ auto LowerSubroutineCall(
   }
 
   const std::optional<SubroutineCallee> planned =
-      PlanSubroutineCall(lowerer, call, result_type);
+      PlanSubroutineCall(lowerer, frame, call, result_type);
   if (!planned.has_value()) return std::nullopt;
   const SubroutineCallee& callee = *planned;
 
@@ -1495,7 +1706,7 @@ auto FunctionBodiesEntered(
     ExprLowerer& lowerer, const WalkFrame& frame, const hir::Expr& hir_call,
     const hir::CallExpr& call) -> diag::Result<std::vector<ResolvedCallee>> {
   const std::optional<SubroutineCallee> planned = PlanSubroutineCall(
-      lowerer, call, lowerer.Owner().TranslateType(hir_call.type));
+      lowerer, frame, call, lowerer.Owner().TranslateType(hir_call.type));
   if (!planned.has_value() || planned->kind != hir::SubroutineKind::kFunction) {
     throw InternalError(
         "FunctionBodiesEntered: a call an implicit list follows names "
@@ -1503,9 +1714,8 @@ auto FunctionBodiesEntered(
   }
   auto handle = EvaluateHandle(lowerer, frame, planned->form);
   if (!handle) return std::unexpected(std::move(handle.error()));
-  mir::Builder block = frame.Builder();
   std::vector<ResolvedCallee> entered{
-      ResolveCalleeOn(lowerer.Owner(), block, planned->form, *handle)};
+      ResolveCalleeOn(lowerer.Owner(), frame, planned->form, *handle)};
   const std::vector<hir::ExprId> operands = RequiredOperands(call);
   for (std::size_t i = 0; i < operands.size(); ++i) {
     if (!std::holds_alternative<hir::CalleeDefaultExpr>(
@@ -1517,8 +1727,11 @@ auto FunctionBodiesEntered(
           "FunctionBodiesEntered: an omitted formal has a default its callee "
           "evaluates");
     }
-    entered.push_back(ResolveCalleeOn(
-        lowerer.Owner(), block, planned->defaults[i]->form, *handle));
+    const CalleeForm& evaluator = planned->defaults[i]->form;
+    auto made_on = HandleOfDefault(lowerer, frame, evaluator, *handle);
+    if (!made_on) return std::unexpected(std::move(made_on.error()));
+    entered.push_back(
+        ResolveCalleeOn(lowerer.Owner(), frame, evaluator, *made_on));
   }
   return entered;
 }
@@ -1530,7 +1743,6 @@ auto ImportBodiesEntered(
     ExprLowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
     const hir::ForeignImportRef& ref)
     -> diag::Result<std::vector<ResolvedCallee>> {
-  mir::Builder block = frame.Builder();
   std::vector<ResolvedCallee> entered;
   const std::vector<hir::ExprId> operands = RequiredOperands(call);
   for (std::size_t i = 0; i < operands.size(); ++i) {
@@ -1543,7 +1755,7 @@ auto ImportBodiesEntered(
     auto handle = EvaluateHandle(lowerer, frame, evaluation.form);
     if (!handle) return std::unexpected(std::move(handle.error()));
     entered.push_back(
-        ResolveCalleeOn(lowerer.Owner(), block, evaluation.form, *handle));
+        ResolveCalleeOn(lowerer.Owner(), frame, evaluation.form, *handle));
   }
   return entered;
 }
@@ -1578,6 +1790,7 @@ auto ResolveBodiesEntered(
           [&](const hir::PublishedScopeMethodRef&) { return function(); },
           [&](const hir::MethodCallRef&) { return function(); },
           [&](const hir::StaticMethodCallRef&) { return function(); },
+          [&](const hir::ResolvedMethodCallRef&) { return function(); },
           [&](const hir::ForeignImportRef& ref) {
             return ImportBodiesEntered(lowerer, frame, *call, ref);
           },
@@ -1590,22 +1803,101 @@ auto ResolveBodiesEntered(
       call->callee);
 }
 
+auto ConstructorOf(UnitLowerer& unit_lowerer, hir::ClassId cls)
+    -> EnteredConstructor {
+  const hir::ClassRegistry& classes = unit_lowerer.Hir().classes;
+  EnteredConstructor constructor{
+      .formals = ConstructorFormalsOf(unit_lowerer, cls), .defaults = {}};
+  for (const std::optional<hir::ClassMethodTarget>& method :
+       classes.Declaration(cls).constructor->defaults) {
+    constructor.defaults.push_back(
+        method.transform([&](const hir::ClassMethodTarget& evaluator) {
+          return EnteredConstructor::Default{
+              .prototype = &classes.Declaration(evaluator.owner)
+                                .methods.Get(evaluator.method)
+                                .prototype,
+              .evaluator = evaluator};
+        }));
+  }
+  return constructor;
+}
+
+auto ResolvedConstructorOf(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    hir::ResolvedMethodId constructor) -> EnteredConstructor {
+  const hir::ResolvedMethod& called =
+      frame.ResolvedMembers().methods.Get(constructor);
+  EnteredConstructor entered{
+      .formals = CalleeFormalsOf(unit_lowerer, called.prototype.interface),
+      .defaults = {}};
+  for (const std::optional<hir::ResolvedMethodId>& method : called.defaults) {
+    entered.defaults.push_back(
+        method.transform([&](hir::ResolvedMethodId evaluator) {
+          return EnteredConstructor::Default{
+              .prototype =
+                  &frame.ResolvedMembers().methods.Get(evaluator).prototype,
+              .evaluator = evaluator};
+        }));
+  }
+  return entered;
+}
+
+auto CodeOfResolvedConstructor(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    hir::ResolvedMethodId constructor) -> mir::Callee {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  return ResolvedCodeAs(
+      unit, frame, constructor,
+      ConstructorPrototype(
+          unit_lowerer,
+          frame.ResolvedMembers().methods.Get(constructor).prototype.interface,
+          mir::ObjectRootPointer(unit.types)));
+}
+
+namespace {
+
+// How a construction names what evaluates the default `evaluated` of a formal
+// it leaves out, run on the object `object` points at.
+auto ConstructorDefaultOn(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const EnteredConstructor::Default& evaluated, mir::ExprId object)
+    -> ResolvedCallee {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  mir::Builder block = frame.Builder();
+  return std::visit(
+      Overloaded{
+          [&](const hir::ClassMethodTarget& method) {
+            return ResolvedCallee{
+                .callee =
+                    mir::Direct{
+                        .target = unit_lowerer.TranslateMethodTarget(method),
+                        .receiver = BuildObjectDeref(unit, block, object)},
+                .leading = std::nullopt};
+          },
+          [&](hir::ResolvedMethodId method) {
+            return ResolvedCallee{
+                .callee = CodeOfResolvedMethod(unit_lowerer, frame, method),
+                .leading = ObjectAs(
+                    block, object, mir::ObjectRootPointer(unit.types))};
+          }},
+      evaluated.evaluator);
+}
+
+}  // namespace
+
 auto EmitConstructionActuals(
-    ExprLowerer& lowerer, const WalkFrame& frame, hir::ClassId cls,
-    std::span<const hir::ExprId> actuals,
+    ExprLowerer& lowerer, const WalkFrame& frame,
+    const EnteredConstructor& constructor, std::span<const hir::ExprId> actuals,
     const std::function<mir::ExprId()>& object)
     -> diag::Result<std::vector<mir::ExprId>> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
-  mir::Builder block = frame.Builder();
-  const CompletionLayout layout = BuildCompletionLayout(
-      ConstructorFormalsOf(unit_lowerer, cls), std::nullopt);
+  const CompletionLayout layout =
+      BuildCompletionLayout(constructor.formals, std::nullopt);
   if (actuals.size() != layout.formals.size()) {
     throw InternalError(
         "EmitConstructionActuals: argument / formal count mismatch");
   }
-  const hir::ClassDeclaration& declaration =
-      unit_lowerer.Hir().classes.Declaration(cls);
   // A default is evaluated by a method of the class that wrote it, which for a
   // formal a `default` keyword took is a class this one extends (LRM 8.17), on
   // the object being built. It takes the formals before the one it evaluates in
@@ -1616,30 +1908,28 @@ auto EmitConstructionActuals(
       lowerer, frame, layout.formals, actuals,
       [&](std::size_t position, std::span<const mir::ExprId> earlier)
           -> diag::Result<EvaluatedDefault> {
-        const std::optional<hir::ClassMethodTarget>& method =
-            declaration.constructor->defaults[position];
-        if (!method.has_value()) {
+        const std::optional<EnteredConstructor::Default>& evaluated =
+            constructor.defaults[position];
+        if (!evaluated.has_value()) {
           throw InternalError(
               "EmitConstructionActuals: a constructor's formal a construction "
               "omits has a default the class evaluates");
         }
-        const hir::SubroutinePrototype& evaluating =
-            unit_lowerer.Hir()
-                .classes.Declaration(method->owner)
-                .methods.Get(method->method)
-                .prototype;
+        const hir::SubroutinePrototype& evaluating = *evaluated->prototype;
         const std::span<const mir::ExprId> taken =
             earlier.last(evaluating.interface.params.size());
-        std::vector<mir::ExprId> arguments(taken.begin(), taken.end());
+        ResolvedCallee evaluator =
+            ConstructorDefaultOn(unit_lowerer, frame, *evaluated, object());
+        std::vector<mir::ExprId> arguments;
+        if (evaluator.leading.has_value()) {
+          arguments.push_back(*evaluator.leading);
+        }
+        arguments.insert(arguments.end(), taken.begin(), taken.end());
         const mir::TypeId type =
             unit_lowerer.TranslateType(evaluating.result_type);
         return EvaluatedDefault{
             .answer = BuildFunctionCall(
-                unit, frame,
-                mir::Direct{
-                    .target = unit_lowerer.TranslateMethodTarget(*method),
-                    .receiver = BuildObjectDeref(unit, block, object())},
-                std::move(arguments),
+                unit, frame, std::move(evaluator.callee), std::move(arguments),
                 PassedTypeOf(
                     unit, type, ResultPassingOf(evaluating.result_direction))),
             .type = type};

@@ -359,6 +359,17 @@ struct CompilationUnit {
   throw InternalError("lir: unknown record kind");
 }
 
+// Whether `fn` runs as a coroutine: its call protocol is the coroutine one and
+// what it answers is what its execution completes with. One whose answer is an
+// execution, being of the type it results in, hands on one it was answered and
+// is itself no coroutine.
+[[nodiscard]] inline auto IsCoroutine(
+    const CompilationUnit& unit, const Function& fn) -> bool {
+  return unit.types.Get(fn.result_type).Is<CoroutineType>() &&
+         (!fn.return_place.has_value() ||
+          fn.locals.Get(*fn.return_place).type != fn.result_type);
+}
+
 // Whether `type` is a tagged union, whose member is chosen by its tag (LRM
 // 7.3.2).
 [[nodiscard]] inline auto IsTaggedUnion(

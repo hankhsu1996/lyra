@@ -39,6 +39,10 @@ auto Joined(
             return hir::NameBelowInstance{
                 .text = JoinedText(below.text, separator, *part)};
           },
+          [&](const hir::NameBelowSpecialization& below) -> hir::FixedName {
+            return hir::NameBelowSpecialization{
+                .text = std::format("{}{}{}", below.text, separator, *part)};
+          },
           [&](const hir::WholeName& whole) -> hir::FixedName {
             return hir::WholeName{
                 .text = JoinedText(whole.text, separator, *part)};

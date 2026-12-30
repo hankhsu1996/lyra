@@ -28,6 +28,13 @@
 // the unit renames no class but its own. A unit is named by its definition and
 // the digest of all of it, so the name moves only where what referrers compile
 // against moves.
+//
+// The specializations of a generic class (LRM 8.25) are grouped the same way,
+// once the units above are found, and what one publishes names no instance at
+// all. A handle is alike whatever class it is of (LRM 8.4), so the class of one
+// that a specialization publishes is written by where it first appears; a class
+// it extends or implements, and a type whose declaration decides a layout, by
+// its unit.
 
 #include <cstdint>
 #include <functional>
@@ -47,6 +54,7 @@
 #include "lyra/support/def_path.hpp"
 
 namespace slang::ast {
+class ClassType;
 class GenerateBlockSymbol;
 class InstanceBodySymbol;
 class InstanceSymbol;
@@ -104,6 +112,15 @@ class UnitNames final : public InstanceNames {
       const slang::ast::InstanceSymbol& iface) const -> std::string override;
   [[nodiscard]] auto BlockStepOf(const slang::ast::GenerateBlockSymbol& block)
       const -> support::GenerateBlockStep override;
+  [[nodiscard]] auto UnitOfSpecialization(
+      const std::string& specialization) const -> std::string override;
+
+  // Takes the unit of each class specialization grouped, by the
+  // specialization's name.
+  void NameSpecializationUnits(
+      std::unordered_map<std::string, std::string> units) {
+    unit_of_specialization_ = std::move(units);
+  }
 
   // The class path of every generate block the lowering of `inst` built, as
   // its unit publishes the block's class.
@@ -132,6 +149,8 @@ class UnitNames final : public InstanceNames {
   // interface type the design names.
   std::vector<const slang::ast::InstanceSymbol*> virtual_interface_instances_;
   const GenerateConstructs* generates_;
+  // The unit of each class specialization grouped, by its own name.
+  std::unordered_map<std::string, std::string> unit_of_specialization_;
 };
 
 // The units of the lowerings `lowered` holds -- the instance each is lowered
@@ -140,5 +159,17 @@ class UnitNames final : public InstanceNames {
     const ElaboratedInstances& instances, const GenerateConstructs& generates,
     const std::vector<const slang::ast::InstanceSymbol*>& lowered,
     const DeclareLowering& declare) -> std::unique_ptr<UnitNames>;
+
+// What one class specialization publishes, or nothing where it fails to
+// declare.
+using DeclareSpecialization = std::function<std::optional<hir::UnitSignature>(
+    const slang::ast::ClassType& specialization)>;
+
+// The unit of each specialization `specializations` holds, by its name in
+// `names`, each declared through `declare` under that name.
+[[nodiscard]] auto GroupSpecializations(
+    const std::vector<const slang::ast::ClassType*>& specializations,
+    const InstanceNames& names, const DeclareSpecialization& declare)
+    -> std::unordered_map<std::string, std::string>;
 
 }  // namespace lyra::lowering::ast_to_hir

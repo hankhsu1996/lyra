@@ -449,8 +449,9 @@ class Runtime final : public RuntimeEffects {
   // a crash's report, so it reads only what a signal handler may.
   [[nodiscard]] auto RunningProcedure() const noexcept -> ProcedureRef;
 
-  // The initialization RNG of the namespace named `name`, whose bring-up has
-  // been claimed (LRM 18.14.1). Held for the run, as an instance's is.
+  // The initialization RNG of the namespace named `name` (LRM 18.14.1), seeded
+  // with the default seed as the first initializer drawing from it runs. Held
+  // for the run, as an instance's is.
   [[nodiscard]] auto NamespaceSeeds(std::string_view name)
       -> InitializationRng&;
 
@@ -463,9 +464,8 @@ class Runtime final : public RuntimeEffects {
   // with none of them taken.
   auto ClaimNamespaceInitialization(std::string_view name) -> bool;
 
-  // The run-time classes the run has loaded of the design's classes (LRM 6.22,
-  // 8.25).
-  [[nodiscard]] auto LoadedRunTimeClasses() -> RunTimeClassDictionary& {
+  // The run-time classes the run has of the design's classes (LRM 6.22, 8.25).
+  [[nodiscard]] auto RunTimeClasses() -> RunTimeClassDictionary& {
     return run_time_classes_;
   }
 
@@ -841,12 +841,14 @@ class Runtime final : public RuntimeEffects {
   // for work its Postponed region placed back into it; nothing more of it runs,
   // and the run ends.
   bool slot_given_up_ = false;
-  // The initialization RNG of each namespace, by its name (LRM 18.14.1), held
-  // for the run as an instance holds its own. A namespace is here once its one
-  // bring-up has been taken: it reaches its initializers through whichever of
-  // its readers got there first, so what orders them is this map plus the calls
-  // each one makes, and no party holds the whole graph.
+  // The initialization RNG of each namespace an initializer has drawn from, by
+  // its name (LRM 18.14.1), held for the run as an instance holds its own.
   std::unordered_map<std::string, InitializationRng> namespace_seeds_;
+  // The namespaces whose one bring-up has been taken. Each reaches its
+  // initializers through whichever of its readers got there first, so what
+  // orders them is this set plus the calls each one makes, and no party holds
+  // the whole graph.
+  std::unordered_set<std::string> initialized_namespaces_;
   std::vector<const abi::ScopeDeclarations*> namespaces_;
   // None until a name from outside the design is looked up.
   std::unique_ptr<NameLookup> names_;

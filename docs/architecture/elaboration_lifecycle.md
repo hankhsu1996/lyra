@@ -46,9 +46,10 @@ conflation.
 - The rule that variable initialization runs in Initialize, after that barrier, so an initializer
   observes only bound references and joined nets.
 - The rule that every static cell of the design takes its default before Initialize -- an instance's
-  in Build, a type of instances' as the run links it at the end of Resolve -- and is made known to
-  the run in Resolve, so Initialize runs only what the source assigned, since an initializer may
-  reach any instance's cell and none is ordered before another.
+  in Build, that of a type of no instance as the design root is built, a type of instances' as the
+  run links it at the end of Resolve -- and is made known to the run in Resolve, so Initialize runs
+  only what the source assigned, since an initializer may reach any instance's cell and none is
+  ordered before another.
 - The phase each port-connection realization belongs to, by port semantics.
 - The order processes start in at time zero, which is bring-up's and not the engine's.
 
@@ -91,13 +92,14 @@ connection: a port connection, a hierarchical reference, an alias binding and a 
 statement of an entry Resolve runs, of the class whose source writes it, compiled with that class's
 unit, so each exists before any instance does and Build has nothing of them to make. Each cell takes
 its declared representation and its default as the object is built -- a variable, a static property
-of a class that is a type of no instance, a clocking block's own storage, a covergroup's event --
-while a static property of a type of instances is the type's and is made with it in Resolve; so a
-reference bound to it in Resolve names storage that exists, and a later store is held to that
-representation rather than fixing it by running first. A net fixes what its declaration gives it --
-its type, its fold and the contribution its net type makes (`net_resolution.md`). Build does **not**
-execute any value-level SystemVerilog body: no variable initializer, no process body, no port read,
-no reference dereference.
+of a class that has no run-time class, a clocking block's own storage, a covergroup's event -- and
+those of a run-time class the program states ([`object_model.md`](object_model.md) invariant 14) are
+made with the namespaces' cells, as the design root is built; while a static property of a type of
+instances is the type's and is made with it in Resolve; so a reference bound to it in Resolve names
+storage that exists, and a later store is held to that representation rather than fixing it by
+running first. A net fixes what its declaration gives it -- its type, its fold and the contribution
+its net type makes (`net_resolution.md`). Build does **not** execute any value-level SystemVerilog
+body: no variable initializer, no process body, no port read, no reference dereference.
 
 Generate is Build-phase logic: its conditions are constant expressions (LRM 27.5), available from
 the parameter environment, so generate never depends on Resolve. A nested scope's parameter
@@ -158,10 +160,13 @@ class that one declares, whether or not anything names it, since its static prop
 initialized regardless (LRM 10.5) -- reaching each instance through a route it has just bound. Once
 every scope has, the run links each one loaded: it resolves the run-time classes of what the class
 extends, of the interface classes its declaration names and of the classes its bodies name, which
-may load more, and makes its static properties at their defaults. Which run-time classes exist then
-depends on no order the walk took, since a type is one whichever scope loaded it first. The same
-moment fixes the ranges each net's positions are cut into: a connection or a driver may cut one only
-while the walk runs, so the run reads them as they stood when it ended.
+may load more, and makes its static properties at their defaults. One of a specialization is linked
+from the pattern the design root states for it, which says what its code names in terms of the
+instances it is loaded for. A run-time class of no instance is stated whole by the design root, so
+nothing loads or links it. Which run-time classes exist then depends on no order the walk took,
+since a type is one whichever scope loaded it first. The same moment fixes the ranges each net's
+positions are cut into: a connection or a driver may cut one only while the walk runs, so the run
+reads them as they stood when it ended.
 
 Nothing runs between Resolve and Initialize, because nothing is left to check there: whether a route
 reaches a constructed object is the front end's, so is how many drivers a net may have
@@ -188,14 +193,15 @@ names a static property. A member the source gives no initializer keeps its defa
 with no case of its own. An owned child, a reference slot and a net take no initializer: a child is
 built by its own construction, a reference is bound by its route, and a net's value comes from its
 drivers. The walk is parent-first, and the design root runs every package's and compilation unit's
-initializers first, each such unit's entry running those of the units it reads first, so an
-initializer that reads another unit's cell reaches it initialized (LRM 26.2); then the initializers
-of every run-time class's static properties, each after those of the run-time classes it extends and
-those its bodies name, as [`lifetime.md`](lifetime.md) says, and otherwise in the order the run made
-them; then the top instances'. The standard orders no static initializer against another (LRM 10.5),
-so this order is Lyra's, and it lets a class's initializer read a package's variable or a static
-property its class inherits, and an instance's initializer read a static property of a class it
-declares, each seeing the value its declaration assigns.
+initializers first, each such unit's entry running those of the units and of the run-time classes it
+reads first, so an initializer that reads another's cell reaches it initialized (LRM 26.2); then the
+initializers of every other run-time class's static properties, each after those of the run-time
+classes it extends and those its initializers use, as [`lifetime.md`](lifetime.md) says, and
+otherwise those the program states first and then the rest in the order the run loaded them; then
+the top instances'. The standard orders no static initializer against another (LRM 10.5), so this
+order is Lyra's, and it lets a class's initializer read a package's variable or a static property
+its class inherits, and an instance's initializer read a static property of a class it declares,
+each seeing the value its declaration assigns.
 
 ### Activate
 

@@ -1,7 +1,11 @@
 #include "lyra/mir/dispatch_table.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <iterator>
+#include <map>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -14,45 +18,27 @@
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/expr.hpp"
+#include "lyra/mir/field.hpp"
 #include "lyra/support/library_callback.hpp"
 
 namespace lyra::mir {
 
 namespace {
 
-// What `callable` gives `behavior`: its body, nothing where it restates the
-// behavior with no body, and no answer at all where it is not one of the
-// behavior's bodies.
-auto GivenBody(
-    CallableId callable, const CallableDecl& decl, const VirtualSlot& behavior)
-    -> std::optional<std::optional<CallableId>> {
-  const std::optional<VirtualDispatchRole>& role = VirtualDispatchOf(decl);
-  if (!role.has_value()) {
-    return std::nullopt;
-  }
-  const auto body = [&](bool is_pure) -> std::optional<CallableId> {
-    if (is_pure) {
-      return std::nullopt;
-    }
-    return callable;
-  };
+// The behavior `callable`, taking the part `role` in dispatch, gives a body for
+// or leaves abstract.
+auto BehaviorOf(CallableId callable, const VirtualDispatchRole& role)
+    -> VirtualSlot {
   return std::visit(
       Overloaded{
-          [&](const IntroducesVirtualSlot& introduced)
-              -> std::optional<std::optional<CallableId>> {
-            if (VirtualSlot{.introduced_by = callable} != behavior) {
-              return std::nullopt;
-            }
-            return body(introduced.is_pure);
+          [&](const IntroducesVirtualSlot&) {
+            return VirtualSlot{.introduced_by = callable};
           },
-          [&](const OverridesVirtualSlot& overriding)
-              -> std::optional<std::optional<CallableId>> {
-            if (overriding.overridden != behavior) {
-              return std::nullopt;
-            }
-            return body(overriding.is_pure);
+          [](const OverridesVirtualSlot& overriding) {
+            return overriding.overridden;
           }},
-      *role);
+      role);
 }
 
 void AppendInterface(
@@ -64,21 +50,6 @@ void AppendInterface(
   for (const ClassId extended : unit.GetClass(iface).implements) {
     AppendInterface(unit, extended, out);
   }
-}
-
-// The body the nearest class of the lineage of `cls`, starting at `cls`
-// itself, gives as `given` reads it off the class, or none where no class
-// gives one.
-template <typename Given>
-auto NearestGiven(const CompilationUnit& unit, ClassId cls, const Given& given)
-    -> std::optional<CallableId> {
-  for (std::optional<ClassId> at = cls; at.has_value();
-       at = DeclaredBase(unit.GetClass(*at))) {
-    if (const std::optional<CallableId> found = given(unit.GetClass(*at))) {
-      return found;
-    }
-  }
-  return std::nullopt;
 }
 
 }  // namespace
@@ -96,34 +67,47 @@ auto DispatchTableOf(const CompilationUnit& unit, ClassId cls)
   return table;
 }
 
-auto DispatchedBody(
-    const CompilationUnit& unit, ClassId cls, const VirtualSlot& behavior)
-    -> std::optional<CallableId> {
+auto DispatchedBodies(const CompilationUnit& unit, ClassId cls)
+    -> std::map<CallableId, std::optional<CallableId>> {
+  std::map<CallableId, std::optional<CallableId>> bodies;
   for (std::optional<ClassId> at = cls; at.has_value();
        at = DeclaredBase(unit.GetClass(*at))) {
     for (const CallableId callable : unit.CallablesOf(*at).callables) {
-      if (auto given =
-              GivenBody(callable, unit.callables.Get(callable), behavior)) {
-        return *given;
-      }
+      const std::optional<VirtualDispatchRole>& role =
+          VirtualDispatchOf(unit, callable);
+      if (!role.has_value()) continue;
+      // A class nearer the object has already given what it gives.
+      bodies.emplace(
+          BehaviorOf(callable, *role).introduced_by,
+          IsLeftAbstract(*role) ? std::nullopt : std::optional{callable});
     }
   }
-  throw InternalError(
-      "mir::DispatchedBody: a class is asked for a behavior its lineage does "
-      "not carry -- please report this as a bug");
+  return bodies;
 }
 
 auto CallbackBodyOf(
     const CompilationUnit& unit, ClassId cls, support::LibraryCallback callback)
     -> std::optional<CallableId> {
-  return NearestGiven(
-      unit, cls, [&](const Class& at) { return at.CallbackBody(callback); });
+  for (std::optional<ClassId> at = cls; at.has_value();
+       at = DeclaredBase(unit.GetClass(*at))) {
+    if (const std::optional<CallableId> body =
+            unit.GetClass(*at).CallbackBody(callback)) {
+      return body;
+    }
+  }
+  return std::nullopt;
 }
 
-auto RunTimeClassBodyOf(const CompilationUnit& unit, ClassId cls)
-    -> std::optional<CallableId> {
-  return NearestGiven(
-      unit, cls, [](const Class& at) { return at.run_time_class; });
+auto RunTimeClassFieldOf(const CompilationUnit& unit, ClassId cls)
+    -> std::optional<ClassFieldTarget> {
+  for (std::optional<ClassId> at = cls; at.has_value();
+       at = DeclaredBase(unit.GetClass(*at))) {
+    if (const std::optional<FieldId> field = unit.GetClass(*at).run_time_class;
+        field.has_value()) {
+      return ClassFieldTarget{.owner = *at, .slot = *field};
+    }
+  }
+  return std::nullopt;
 }
 
 auto InterfacesOf(const CompilationUnit& unit, ClassId cls)
@@ -149,14 +133,22 @@ auto RequirementsOf(const CompilationUnit& unit, ClassId iface)
 }
 
 auto IntroducedBehaviors(const CompilationUnit& unit, ClassId cls)
-    -> std::vector<CallableId> {
-  std::vector<CallableId> introduced;
-  for (const CallableId callable : unit.CallablesOf(cls).callables) {
-    if (IntroducesSlot(VirtualDispatchOf(unit, callable))) {
-      introduced.push_back(callable);
-    }
+    -> std::span<const CallableId> {
+  return unit.CallablesOf(cls).introduced;
+}
+
+auto IntroducedPosition(
+    const CompilationUnit& unit, const VirtualSlot& behavior) -> std::uint32_t {
+  const std::span<const CallableId> introduced =
+      IntroducedBehaviors(unit, DeclaringClassOf(unit, behavior.introduced_by));
+  const auto at = std::ranges::lower_bound(introduced, behavior.introduced_by);
+  if (at == introduced.end() || *at != behavior.introduced_by) {
+    throw InternalError(
+        "mir::IntroducedPosition: a dispatch names a callable introducing no "
+        "behavior -- please report this as a bug");
   }
-  return introduced;
+  return static_cast<std::uint32_t>(
+      std::ranges::distance(introduced.begin(), at));
 }
 
 auto DispatchNameOf(const CompilationUnit& unit, CallableId method)
@@ -177,9 +169,6 @@ auto DispatchNameOf(const CompilationUnit& unit, CallableId method)
   if (const std::optional<support::LibraryCallback> callback =
           cls.CallbackAnsweredBy(method)) {
     return *callback;
-  }
-  if (cls.run_time_class == method) {
-    return RunTimeClassName{};
   }
   const std::optional<VirtualDispatchRole>& role =
       VirtualDispatchOf(unit.callables.Get(method));

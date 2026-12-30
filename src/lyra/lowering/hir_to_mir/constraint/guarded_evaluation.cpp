@@ -73,8 +73,9 @@ auto HandleReadThrough(const ConstraintWriter& w, hir::ExprId id)
   if (!handle.has_value()) {
     return std::nullopt;
   }
-  const auto* primary =
-      std::get_if<hir::PrimaryExpr>(&HirExpr(w, *handle).data);
+  const auto* primary = std::get_if<hir::PrimaryExpr>(
+      &HirExpr(w, hir::HandleBeforeConversion(w.Lowerer().HirExprs(), *handle))
+           .data);
   if (primary != nullptr &&
       (std::holds_alternative<hir::ThisHandle>(primary->data) ||
        std::holds_alternative<hir::RandomizedObject>(primary->data))) {

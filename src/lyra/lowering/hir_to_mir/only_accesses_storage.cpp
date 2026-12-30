@@ -175,6 +175,7 @@ class ExprWalk {
         Overloaded{
             [](const hir::StructuralSubroutineRef&) { return true; },
             [](const hir::StaticMethodCallRef&) { return true; },
+            [](const hir::ResolvedMethodCallRef&) { return true; },
             [](const hir::NamespaceSubroutineRef&) { return true; },
             [](const hir::PublishedScopeMethodRef&) { return true; },
             [](const hir::SystemSubroutineRef& ref) {

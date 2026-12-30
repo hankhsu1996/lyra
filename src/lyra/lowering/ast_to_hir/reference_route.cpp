@@ -34,13 +34,17 @@
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
-#include "lyra/hir/class_decl.hpp"
+#include "lyra/hir/class_declaration.hpp"
+#include "lyra/hir/class_id.hpp"
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/clocking_event_id.hpp"
 #include "lyra/hir/compilation_unit.hpp"
+#include "lyra/hir/declared_method.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_builders.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/instance_position.hpp"
+#include "lyra/hir/method_id.hpp"
 #include "lyra/hir/namespace.hpp"
 #include "lyra/hir/owned_child_step.hpp"
 #include "lyra/hir/param_direction.hpp"
@@ -52,18 +56,26 @@
 #include "lyra/hir/published_scope.hpp"
 #include "lyra/hir/published_scope_ref.hpp"
 #include "lyra/hir/published_target.hpp"
+#include "lyra/hir/resolved_method.hpp"
+#include "lyra/hir/resolved_value_id.hpp"
+#include "lyra/hir/run_time_class_reference.hpp"
 #include "lyra/hir/scope_class.hpp"
 #include "lyra/hir/scope_class_id.hpp"
+#include "lyra/hir/stated_run_time_class.hpp"
 #include "lyra/hir/structural_scope.hpp"
+#include "lyra/hir/subroutine_prototype.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/hir/type.hpp"
+#include "lyra/hir/type_import.hpp"
 #include "lyra/hir/unit_definition.hpp"
+#include "lyra/hir/unit_signature.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/ast_to_hir/climb.hpp"
 #include "lyra/lowering/ast_to_hir/connected_interface.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/covergroup_access.hpp"
+#include "lyra/lowering/ast_to_hir/covergroup_decl.hpp"
 #include "lyra/lowering/ast_to_hir/expression/references.hpp"
 #include "lyra/lowering/ast_to_hir/expression/view_names.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
@@ -1332,6 +1344,16 @@ auto UnitLowerer::HeldAlike(const slang::ast::ValueSymbol& param) const
          held_alike_->HoldsAlike(param);
 }
 
+auto UnitLowerer::ResolvedValueOf(
+    const WalkFrame& frame, const slang::ast::ValueSymbol& param) const
+    -> std::optional<hir::ResolvedValueId> {
+  if (frame.resolved_by_specialization == nullptr || !Owns(param) ||
+      HeldAlike(param) || !IsStatedAsData(param.getType())) {
+    return std::nullopt;
+  }
+  return frame.resolved_by_specialization->values.Intern(&param);
+}
+
 auto UnitLowerer::ReadsParameterFromCell(
     const slang::ast::ValueSymbol& param) const -> bool {
   if (NameFilledDuringElaboration(param) != nullptr) {
@@ -1533,76 +1555,416 @@ auto UnitLowerer::ReachInstance(
       MakeRoutedObjectRef(frame.Current(), *std::move(route), object_type)};
 }
 
-auto UnitLowerer::ReachDeclaringInstance(
+auto UnitLowerer::ReachDeclarer(
     const slang::ast::CovergroupType& covergroup, const WalkFrame& frame,
-    source::Span span) -> diag::Result<hir::InstanceReach> {
-  return ReachInstance(ReplicatingScope(covergroup), frame, span);
+    source::Span span) -> diag::Result<std::optional<hir::DeclarerReach>> {
+  if (DeclaredInAnInstance(covergroup)) {
+    return ReachInstance(ReplicatingScope(covergroup), frame, span)
+        .transform([](hir::InstanceReach&& reach) {
+          return std::optional{hir::DeclarerReach{std::move(reach)}};
+        });
+  }
+  const slang::ast::ClassType* embedding = EmbeddingOf(covergroup);
+  if (embedding == nullptr) return std::nullopt;
+  return RunTimeClassOf(*embedding, frame, span)
+      .transform([](std::optional<hir::RunTimeClassReach>&& reach) {
+        return std::move(reach).transform([](hir::RunTimeClassReach&& cls) {
+          return hir::DeclarerReach{std::move(cls)};
+        });
+      });
+}
+
+namespace {
+
+// The class whose body stands at `frame`, a body of a covergroup the class
+// embeds being one of them (LRM 19.4), and none for a body of no class.
+auto ClassTheBodyIsOf(const WalkFrame& frame) -> const slang::ast::ClassType* {
+  if (frame.procedural_scope_owner == nullptr) return nullptr;
+  const slang::ast::Symbol& owner = frame.procedural_scope_owner->asSymbol();
+  if (const auto* covergroup = owner.as_if<slang::ast::CovergroupType>()) {
+    return EmbeddingOf(*covergroup);
+  }
+  return owner.as_if<slang::ast::ClassType>();
+}
+
+}  // namespace
+
+auto UnitLowerer::StatedRunTimeClassNameOf(const slang::ast::ClassType& cls)
+    const -> std::optional<hir::StatedRunTimeClassName> {
+  switch (RunTimeClassMakerOf(cls)) {
+    case hir::RunTimeClassMaker::kNone:
+    case hir::RunTimeClassMaker::kInstance:
+      return std::nullopt;
+    case hir::RunTimeClassMaker::kProgram: {
+      std::string specialization =
+          CompilationUnitName(UnitHomeOf(cls), Names());
+      support::DefPath class_path = DefPathOf(cls, Names());
+      if (InstancesOf(cls).empty()) {
+        return hir::ProgramRunTimeClass{
+            .specialization = std::move(specialization),
+            .class_path = std::move(class_path)};
+      }
+      return hir::RunTimeClassPattern{
+          .specialization = std::move(specialization),
+          .class_path = std::move(class_path)};
+    }
+  }
+  throw InternalError(
+      "UnitLowerer::StatedRunTimeClassNameOf: unknown RunTimeClassMaker");
+}
+
+auto UnitLowerer::RunTimeClassNamedBy(
+    const slang::ast::ClassType& naming, const slang::ast::ClassType& cls,
+    source::Span span)
+    -> diag::Result<std::optional<hir::RunTimeClassReference>> {
+  if (ImportedLibraryClassOf(cls).has_value() ||
+      RunTimeClassMakerOf(cls) == hir::RunTimeClassMaker::kNone) {
+    return std::nullopt;
+  }
+  std::optional<hir::StatedRunTimeClassName> stated =
+      StatedRunTimeClassNameOf(cls);
+  std::optional<hir::RunTimeClassPattern> pattern;
+  if (stated.has_value()) {
+    if (auto* whole = std::get_if<hir::ProgramRunTimeClass>(&*stated)) {
+      return hir::RunTimeClassReference{std::move(*whole)};
+    }
+    pattern = std::get<hir::RunTimeClassPattern>(*std::move(stated));
+  }
+  auto id = ResolveClass(cls, span);
+  if (!id) return std::unexpected(std::move(id.error()));
+  hir::RunTimeClassOnInstances named{
+      .cls = unit_.classes.KeyOf(*id),
+      .pattern = std::move(pattern),
+      .positions = {}};
+  // Every instance a type `naming` names belongs to is one `naming` is applied
+  // to, since the namespace holding it names no instance of its own (LRM 26.3).
+  const TypeInstances applied_to = InstancesOf(naming);
+  for (const slang::ast::Scope* instance : InstancesOf(cls)) {
+    const std::optional<hir::InstancePosition> found =
+        applied_to.Find(instance);
+    if (!found.has_value()) {
+      throw InternalError(
+          "UnitLowerer::RunTimeClassNamedBy: a class a namespace holds names a "
+          "type of an instance the class is not applied to -- please report "
+          "this as a bug");
+    }
+    named.positions.push_back(*found);
+  }
+  return hir::RunTimeClassReference{std::move(named)};
 }
 
 auto UnitLowerer::RunTimeClassOf(
     const slang::ast::ClassType& cls, const WalkFrame& frame, source::Span span)
     -> diag::Result<std::optional<hir::RunTimeClassReach>> {
-  // A class of no instance has no run-time class, and a class the runtime
-  // library defines is of none.
-  if (ImportedLibraryClassOf(cls).has_value() || !OfInstances(cls)) {
+  // A class the runtime library defines has none.
+  if (ImportedLibraryClassOf(cls).has_value() ||
+      RunTimeClassMakerOf(cls) == hir::RunTimeClassMaker::kNone) {
     return std::nullopt;
   }
-  // A class a class declares is a type of the same instances, its static
-  // properties given their values whether or not anything names it (LRM 10.5),
-  // so it is made wherever the class declaring it is.
-  for (const slang::ast::ClassType& nested :
-       MembersOfType<slang::ast::ClassType>(cls)) {
-    auto made = RunTimeClassOf(nested, frame, span);
-    if (!made) return std::unexpected(std::move(made.error()));
+  // The code of a specialization is not its alone, so its own run-time class
+  // resolves the one named.
+  const slang::ast::ClassType* own = ClassTheBodyIsOf(frame);
+  if (frame.run_time_class_references != nullptr && own != nullptr &&
+      RunTimeClassMakerOf(*own) != hir::RunTimeClassMaker::kNone) {
+    auto named = RunTimeClassNamedBy(*own, cls, span);
+    if (!named) return std::unexpected(std::move(named.error()));
+    return hir::RunTimeClassReach{hir::ClassRunTimeClass{
+        .reference = frame.run_time_class_references->Intern(
+            std::move(named->value()))}};
+  }
+
+  // Any other body is one body, which names one of no instance outright.
+  std::optional<hir::StatedRunTimeClassName> stated =
+      StatedRunTimeClassNameOf(cls);
+  if (stated.has_value()) {
+    if (auto* whole = std::get_if<hir::ProgramRunTimeClass>(&*stated)) {
+      return hir::RunTimeClassReach{std::move(*whole)};
+    }
+  }
+  if (frame.run_time_class_references != nullptr) {
+    throw InternalError(
+        "UnitLowerer::RunTimeClassOf: a body outside every scope of the design "
+        "hierarchy names a class of instances, and is no body of a class of "
+        "any -- please report this as a bug");
+  }
+  // A class an instance's class declares is a type of the same instance, its
+  // static properties given their values whether or not anything names it (LRM
+  // 10.5), so it is made wherever the class declaring it is; a pattern states
+  // those declared in its class itself.
+  if (!stated.has_value()) {
+    for (const slang::ast::ClassType& nested :
+         MembersOfType<slang::ast::ClassType>(cls)) {
+      auto made = RunTimeClassOf(nested, frame, span);
+      if (!made) return std::unexpected(std::move(made.error()));
+    }
+  }
+  // It names one of instances as one the scope it stands in loads, from where
+  // it reaches each instance.
+  auto id = ResolveClass(cls, span);
+  if (!id) return std::unexpected(std::move(id.error()));
+  hir::ScopeRunTimeClassSlot slot{
+      .cls = *id, .pattern = std::nullopt, .instances = {}};
+  if (stated.has_value()) {
+    slot.pattern = std::get<hir::RunTimeClassPattern>(*std::move(stated));
+  }
+  for (const slang::ast::Scope* instance : InstancesOf(cls)) {
+    auto reached = ReachInstance(*instance, frame, span);
+    if (!reached) return std::unexpected(std::move(reached.error()));
+    slot.instances.push_back(*std::move(reached));
+  }
+  return hir::RunTimeClassReach{hir::ScopeRunTimeClass{
+      .slot =
+          RoutesOf(frame.Current()).run_time_classes.Intern(std::move(slot))}};
+}
+
+auto UnitLowerer::ClassNamedBy(
+    const slang::ast::ClassType& cls, const WalkFrame& frame, source::Span span)
+    -> diag::Result<std::optional<hir::ClassReach>> {
+  auto settled = SettledBySpecialization(cls, frame, span);
+  if (!settled) return std::unexpected(std::move(settled.error()));
+  if (settled->has_value()) {
+    return hir::ClassReach{hir::ResolvedDefinition{
+        .position =
+            frame.resolved_by_specialization->definitions.Intern(**settled)}};
+  }
+  auto run_time_class = RunTimeClassOf(cls, frame, span);
+  if (!run_time_class) {
+    return std::unexpected(std::move(run_time_class.error()));
+  }
+  return std::move(*run_time_class)
+      .transform([](hir::RunTimeClassReach&& reach) {
+        return hir::ClassReach{std::move(reach)};
+      });
+}
+
+namespace {
+
+// The constructor `cls`, a class a `new` constructs an object of, declares.
+auto ConstructorPublishedOf(const hir::ClassDeclaration& cls)
+    -> const hir::DeclaredConstructor& {
+  if (!cls.constructor.has_value()) {
+    throw InternalError(
+        "ConstructorPublishedOf: an interface class is never constructed (LRM "
+        "8.26.5) -- please report this as a bug");
+  }
+  return *cls.constructor;
+}
+
+}  // namespace
+
+auto UnitLowerer::SettledBySpecialization(
+    const slang::ast::ClassType& cls, const WalkFrame& frame, source::Span span)
+    -> diag::Result<std::optional<NamedClass>> {
+  if (frame.resolved_by_specialization == nullptr ||
+      frame.resolved_by_specialization->of->isDerivedFrom(cls) ||
+      ImportedLibraryClassOf(cls).has_value()) {
+    return std::nullopt;
   }
   auto id = ResolveClass(cls, span);
   if (!id) return std::unexpected(std::move(id.error()));
-  const TypeInstances instances = InstancesOf(cls);
+  if (unit_.classes.IsOwn(*id)) return std::nullopt;
+  auto run_time_class =
+      RunTimeClassNamedBy(*frame.resolved_by_specialization->of, cls, span);
+  if (!run_time_class) {
+    return std::unexpected(std::move(run_time_class.error()));
+  }
+  return NamedClass{.cls = *id, .run_time_class = *std::move(run_time_class)};
+}
 
-  // A body standing in a scope of the design hierarchy names the run-time
-  // class as one that scope loads, from where it reaches each instance.
-  if (frame.run_time_class_references == nullptr) {
-    hir::ScopeRunTimeClassSlot slot{.cls = *id, .instances = {}};
-    for (const slang::ast::Scope* instance : instances) {
-      auto reached = ReachInstance(*instance, frame, span);
-      if (!reached) return std::unexpected(std::move(reached.error()));
-      slot.instances.push_back(*std::move(reached));
-    }
-    return hir::RunTimeClassReach{hir::ScopeRunTimeClass{
-        .slot = RoutesOf(frame.Current())
-                    .run_time_classes.Intern(std::move(slot))}};
+auto UnitLowerer::StaticMethodOf(
+    const slang::ast::ClassType& cls, hir::MethodId method,
+    const WalkFrame& frame, source::Span span)
+    -> diag::Result<hir::StaticMethodRef> {
+  auto settled = SettledBySpecialization(cls, frame, span);
+  if (!settled) return std::unexpected(std::move(settled.error()));
+  if (settled->has_value() && !PublishedClassOf((*settled)->cls)
+                                   .declaration->methods.Get(method)
+                                   .prototype.interface.track_caller) {
+    return hir::ResolvedMethodCallRef{
+        .method = ResolveMethod(
+            *frame.resolved_by_specialization, **settled, method)};
   }
+  auto id = ResolveClass(cls, span);
+  if (!id) return std::unexpected(std::move(id.error()));
+  auto run_time_class = RunTimeClassOf(cls, frame, span);
+  if (!run_time_class) {
+    return std::unexpected(std::move(run_time_class.error()));
+  }
+  return hir::StaticMethodCallRef{
+      .callee = {.owner = *id, .method = method},
+      .run_time_class = *std::move(run_time_class)};
+}
 
-  // A body of a class a namespace holds stands in no such scope; every
-  // instance a type it names belongs to is one its own class is applied to,
-  // since the namespace names no instance of its own (LRM 26.3), and its own
-  // run-time class resolves the run-time class from those.
-  const auto* own = frame.procedural_scope_owner == nullptr
-                        ? nullptr
-                        : frame.procedural_scope_owner->asSymbol()
-                              .as_if<slang::ast::ClassType>();
-  if (own == nullptr) {
-    throw InternalError(
-        "UnitLowerer::RunTimeClassOf: a body outside every scope of the design "
-        "hierarchy names a class of instances, and is no body of a class -- "
-        "please report this as a bug");
+auto UnitLowerer::ResolvedConstructionOf(
+    const slang::ast::ClassType& cls, const WalkFrame& frame, source::Span span)
+    -> diag::Result<std::optional<hir::ResolvedConstruction>> {
+  auto settled = SettledBySpecialization(cls, frame, span);
+  if (!settled) return std::unexpected(std::move(settled.error()));
+  if (!settled->has_value()) return std::nullopt;
+  if (ConstructorPublishedOf(*PublishedClassOf((*settled)->cls).declaration)
+          .interface.track_caller) {
+    return std::nullopt;
   }
-  const TypeInstances applied_to = InstancesOf(*own);
-  hir::RunTimeClassReference referenced{.cls = *id, .positions = {}};
-  for (const slang::ast::Scope* instance : instances) {
-    const std::optional<hir::InstancePosition> found =
-        applied_to.Find(instance);
-    if (!found.has_value()) {
-      throw InternalError(
-          "UnitLowerer::RunTimeClassOf: a class a namespace holds names a type "
-          "of an instance its own class is not applied to -- please report "
-          "this as a bug");
+  ResolvedBySpecialization& resolved = *frame.resolved_by_specialization;
+  auto constructor = ResolveConstructor(resolved, cls, **settled, span);
+  if (!constructor) return std::unexpected(std::move(constructor.error()));
+  return hir::ResolvedConstruction{
+      .definition = {.position = resolved.definitions.Intern(**settled)},
+      .constructor = *constructor};
+}
+
+auto UnitLowerer::NamedInLineage(
+    const slang::ast::ClassType& naming, const slang::ast::ClassType& cls,
+    hir::ClassId declaring, source::Span span) -> diag::Result<NamedClass> {
+  for (const slang::ast::Type* at = &cls; at != nullptr;) {
+    const auto& level = at->getCanonicalType().as<slang::ast::ClassType>();
+    auto id = ResolveClass(level, span);
+    if (!id) return std::unexpected(std::move(id.error()));
+    if (*id == declaring) {
+      auto run_time_class = RunTimeClassNamedBy(naming, level, span);
+      if (!run_time_class) {
+        return std::unexpected(std::move(run_time_class.error()));
+      }
+      return NamedClass{
+          .cls = *id, .run_time_class = *std::move(run_time_class)};
     }
-    referenced.positions.push_back(*found);
+    at = level.getBaseClass();
   }
-  return hir::RunTimeClassReach{hir::ClassRunTimeClass{
-      .reference =
-          frame.run_time_class_references->Intern(std::move(referenced))}};
+  throw InternalError(
+      "UnitLowerer::NamedInLineage: a class takes a member of a class it does "
+      "not extend -- please report this as a bug");
+}
+
+auto UnitLowerer::ResolveConstructor(
+    ResolvedBySpecialization& resolved, const slang::ast::ClassType& cls,
+    const NamedClass& named, source::Span span)
+    -> diag::Result<hir::ResolvedMethodId> {
+  const MethodOfClass constructor{.of = named, .name = std::nullopt};
+  if (const auto known = resolved.methods.Find(constructor)) return *known;
+
+  const PublishedClass published = PublishedClassOf(named.cls);
+  const hir::DeclaredConstructor& declared =
+      ConstructorPublishedOf(*published.declaration);
+  hir::TypeImporter importer = ReadingImporter(*published.signature);
+  // A default comes from the class that wrote it, which one a `default`
+  // keyword took is of a class this one extends (LRM 8.17).
+  std::vector<std::optional<hir::ResolvedMethodId>> defaults;
+  for (const std::optional<hir::ClassMethodTarget>& evaluator :
+       declared.defaults) {
+    if (!evaluator.has_value()) {
+      defaults.emplace_back(std::nullopt);
+      continue;
+    }
+    auto writer = NamedInLineage(
+        *resolved.of, cls, importer.ImportClass(evaluator->owner), span);
+    if (!writer) return std::unexpected(std::move(writer.error()));
+    defaults.emplace_back(ResolveMethod(resolved, *writer, evaluator->method));
+  }
+  resolved.relied_on.methods.Add(
+      hir::ResolvedMethod{
+          .prototype =
+              hir::SubroutinePrototype{
+                  .name = "new",
+                  .interface =
+                      hir::ImportCalleeInterface(importer, declared.interface),
+                  .result_type = unit_.builtins.void_type},
+          .defaults = std::move(defaults),
+          .lead = hir::ResolvedMethodLead::kObject});
+  return resolved.methods.Intern(constructor);
+}
+
+namespace {
+
+// What the method `method` of the class `cls` is entered with ahead of its
+// formals.
+auto LeadOf(const hir::ClassDeclaration& cls, const hir::DeclaredMethod& method)
+    -> hir::ResolvedMethodLead {
+  if (!std::holds_alternative<hir::TypeAssociated>(method.dispatch)) {
+    return hir::ResolvedMethodLead::kObject;
+  }
+  return hir::HasRunTimeClass(cls) ? hir::ResolvedMethodLead::kRunTimeClass
+                                   : hir::ResolvedMethodLead::kNone;
+}
+
+}  // namespace
+
+auto UnitLowerer::ResolveMethod(
+    ResolvedBySpecialization& resolved, const NamedClass& cls,
+    hir::MethodId method) -> hir::ResolvedMethodId {
+  const PublishedClass published = PublishedClassOf(cls.cls);
+  const hir::DeclaredMethod& declared =
+      published.declaration->methods.Get(method);
+  const MethodOfClass named{.of = cls, .name = declared.prototype.name};
+  if (const auto known = resolved.methods.Find(named)) return *known;
+
+  std::vector<std::optional<hir::ResolvedMethodId>> defaults;
+  for (const std::optional<hir::MethodId>& evaluator : declared.defaults) {
+    defaults.push_back(evaluator.transform([&](hir::MethodId evaluating) {
+      return ResolveMethod(resolved, cls, evaluating);
+    }));
+  }
+  hir::TypeImporter importer = ReadingImporter(*published.signature);
+  resolved.relied_on.methods.Add(
+      hir::ResolvedMethod{
+          .prototype = hir::ImportCallable(importer, declared.prototype),
+          .defaults = std::move(defaults),
+          .lead = LeadOf(*published.declaration, declared)});
+  return resolved.methods.Intern(named);
+}
+
+void UnitLowerer::StateResolved(
+    const ResolvedBySpecialization& resolved,
+    hir::StatedRunTimeClass& stated) const {
+  for (const NamedClass& named : resolved.definitions) {
+    stated.definitions.push_back(
+        hir::StatedClass{
+            .cls = unit_.classes.KeyOf(named.cls),
+            .run_time_class = named.run_time_class});
+  }
+  for (const auto& [method, called] :
+       std::views::zip(resolved.methods, resolved.relied_on.methods)) {
+    stated.methods.push_back(
+        hir::StatedMethod{
+            .cls = unit_.classes.KeyOf(method.of.cls),
+            .name = method.name,
+            .kind = called.prototype.interface.kind,
+            .run_time_class =
+                called.lead == hir::ResolvedMethodLead::kRunTimeClass
+                    ? method.of.run_time_class
+                    : std::nullopt});
+  }
+  for (const StaticOfClass& property : resolved.statics) {
+    const hir::ClassId cls = property.of.cls;
+    if (!property.of.run_time_class.has_value()) {
+      stated.statics.emplace_back(
+          hir::StatedStaticOfClass{
+              .cls = unit_.classes.KeyOf(cls), .name = property.name});
+      continue;
+    }
+    stated.statics.emplace_back(
+        hir::StatedStaticOfRunTimeClass{
+            .run_time_class = *property.of.run_time_class,
+            .property = Positioned(
+                cls, support::DisplayOf(property.name),
+                PublishedClassOf(cls).declaration->static_properties.IdOf(
+                    property.name))});
+  }
+}
+
+auto UnitLowerer::ResolveStatic(
+    ResolvedBySpecialization& resolved, const NamedClass& cls,
+    const support::QualifiedName& name) -> hir::ResolvedStaticId {
+  const StaticOfClass named{.of = cls, .name = name};
+  if (const auto known = resolved.statics.Find(named)) return *known;
+
+  const PublishedClass published = PublishedClassOf(cls.cls);
+  const hir::DeclaredStaticProperties& statics =
+      published.declaration->static_properties;
+  hir::DeclaredStatic taken = statics.Get(
+      Positioned(cls.cls, support::DisplayOf(name), statics.IdOf(name)));
+  taken.type = ReadingImporter(*published.signature).Import(taken.type);
+  resolved.relied_on.statics.Add(std::move(taken));
+  return resolved.statics.Intern(named);
 }
 
 auto UnitLowerer::ResolveStaticPropertyTarget(
@@ -1617,12 +1979,20 @@ auto UnitLowerer::ResolveClassStatic(
     const WalkFrame& frame, const slang::ast::ClassType& owner_class,
     const support::QualifiedName& name, source::Span span)
     -> diag::Result<hir::ValueTarget> {
+  auto settled = SettledBySpecialization(owner_class, frame, span);
+  if (!settled) return std::unexpected(std::move(settled.error()));
+  if (settled->has_value()) {
+    return hir::ValueTarget{hir::StaticPropertyRef{
+        .target = hir::ResolvedStaticTarget{
+            .position = ResolveStatic(
+                *frame.resolved_by_specialization, **settled, name)}}};
+  }
   auto owner = ResolveClass(owner_class, span);
   if (!owner) return std::unexpected(std::move(owner.error()));
   // The cell is named by the class and the variable's position in its
-  // declaration. A class of no instance keeps one, whichever unit declares
-  // it; a class of instances keeps one per run-time class (LRM 6.22, 8.25), so
-  // the reference names the run-time class too.
+  // declaration. A class with run-time classes keeps one for each (LRM 6.22,
+  // 8.25), so the reference names the run-time class too; any other keeps one,
+  // whichever unit declares it.
   const hir::ClassStaticPropertyTarget property{
       .owner = *owner, .prop = StaticPropertyPositionOf(*owner, name)};
   auto run_time_class = RunTimeClassOf(owner_class, frame, span);

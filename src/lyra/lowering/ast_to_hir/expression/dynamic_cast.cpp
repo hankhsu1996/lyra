@@ -3,6 +3,7 @@
 #include <expected>
 #include <optional>
 #include <utility>
+#include <variant>
 
 #include <slang/ast/Expression.h>
 #include <slang/ast/SystemSubroutine.h>
@@ -10,6 +11,7 @@
 #include <slang/ast/types/AllTypes.h>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
@@ -105,6 +107,26 @@ auto ClassifyValidity(
   return valid ? allowed(hir::RunTimeCheck::kNone) : none;
 }
 
+// Whether the cast asks, as it runs, if the object is of the destination class.
+// One the declared types settle names that class nowhere in what it does.
+auto ChecksTheClass(const hir::AssignmentValidity& validity) -> bool {
+  return std::visit(
+      Overloaded{
+          [](const hir::NoAssignmentAllowed&) { return false; },
+          [](const hir::AssignmentAllowed& allowed) {
+            switch (allowed.check) {
+              case hir::RunTimeCheck::kNone:
+              case hir::RunTimeCheck::kValueIsAMemberOfTheEnumeration:
+              case hir::RunTimeCheck::kValueIsOfAnEquivalentType:
+                return false;
+              case hir::RunTimeCheck::kObjectIsOfTheDestinationClass:
+                return true;
+            }
+            throw InternalError("ChecksTheClass: unknown run-time check");
+          }},
+      validity);
+}
+
 }  // namespace
 
 auto IsDynamicCast(const slang::ast::CallExpression& call) -> bool {
@@ -148,23 +170,16 @@ auto LowerDynamicCastExpr(
   auto type_id = lowerer.Owner().InternExpressionType(call, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
 
-  // A class of instances is a type for each tuple of instances its parts
-  // belong to (LRM 6.22, 8.25), so the cast is toward the one named where it
-  // stands.
-  std::optional<hir::RunTimeClassReach> destination_run_time_class;
   const slang::ast::Type& destination_type =
       destination_actual.type->getCanonicalType();
-  if (const auto* cls = destination_type.as_if<slang::ast::ClassType>()) {
-    auto reached = lowerer.Owner().RunTimeClassOf(*cls, frame, span);
-    if (!reached) return std::unexpected(std::move(reached.error()));
-    destination_run_time_class = *std::move(reached);
-    // The type the cast asks about is one of the class's run-time classes,
-    // whose definition the class's declaration states.
-    if (destination_run_time_class.has_value()) {
-      auto id = lowerer.Owner().ResolveClass(*cls, span);
-      if (!id) return std::unexpected(std::move(id.error()));
-      lowerer.Owner().ReadDeclarationLater(*id);
-    }
+  const hir::AssignmentValidity validity = ClassifyValidity(
+      destination_type, call.arguments()[1]->type->getCanonicalType());
+  std::optional<hir::ClassReach> destination_class;
+  if (const auto* cls = destination_type.as_if<slang::ast::ClassType>();
+      cls != nullptr && ChecksTheClass(validity)) {
+    auto named = lowerer.Owner().ClassNamedBy(*cls, frame, span);
+    if (!named) return std::unexpected(std::move(named.error()));
+    destination_class = *std::move(named);
   }
 
   return hir::Expr{
@@ -173,11 +188,8 @@ auto LowerDynamicCastExpr(
           hir::DynamicCastExpr{
               .destination = destination,
               .source = source,
-              .validity = ClassifyValidity(
-                  destination_type,
-                  call.arguments()[1]->type->getCanonicalType()),
-              .destination_run_time_class =
-                  std::move(destination_run_time_class)},
+              .validity = validity,
+              .destination_class = destination_class},
       .span = frame.InternSpan(span),
   };
 }

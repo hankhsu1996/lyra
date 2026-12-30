@@ -33,7 +33,7 @@
 
 namespace lyra::runtime {
 class GcObject;
-struct RunTimeClass;
+struct LoadedRunTimeClass;
 class Scope;
 class Selection;
 class SelectionSettler;
@@ -48,6 +48,8 @@ namespace lyra::abi {
 struct AccessSummary;
 struct ObjectDefinition;
 struct ConstructionTable;
+struct RunTimeClass;
+struct RunTimeClassPattern;
 
 // What a definition is, as every scope of the run that comes from it answers
 // (LRM 37.10): what kind of definition, its name as a hierarchical name writes
@@ -441,18 +443,8 @@ struct ScopeDeclarations {
 // (LRM 9.2); each is entered on the instance, as every entry of a class's
 // definition is. What a unit publishes of its object has none of this, since no
 // instance is built of it.
-//
-// The summary of what each method the scope's published class introduces
-// accesses is listed at the method's position there, as the body the
-// instance's class gives it does: each subroutine the scope publishes first,
-// at its position in the scope's signature, for a call made on the instance
-// from another scope (LRM 23.8, 25.7), then the code the body compiled for
-// each class the scope declares, for the entry of that class into it. A method
-// no call of the source names -- what lands a clocking block's drives, what a
-// definer binds -- states nothing.
 struct ScopeInfo {
   ScopeDeclarations scope_declarations;
-  value::ConstantSpan<const AccessSummary*> published_summaries;
   ScopePhase bind_child_ports = nullptr;
   ScopePhase resolve = nullptr;
   ScopePhase initialize = nullptr;
@@ -513,22 +505,22 @@ struct ClassObjectInfo {
 
 // The definition of one class: what it extends, what a class whose values
 // stand in the design hierarchy or are class objects (LRM 8.3) states of them,
-// how an object of it ends, the interface classes it implements, the body each
-// of its virtual methods runs (LRM 8.20), and, for a class that is a type of
-// instances (LRM 6.22, 8.25), which of its run-time classes an object of it is
-// of and how one of those is linked and initialized. Which body initializes
-// a value is settled where the value is asked for rather than by the class it
-// is of (LRM 8.7), so what a definition carries is what every value of the
-// class shares and nothing about any one of them.
+// how an object of it is created and ends, the interface classes it implements,
+// the body each of its virtual methods runs (LRM 8.20), and, for a class with
+// run-time classes (LRM 6.22, 8.25), which of them an object of it is of and
+// how one of them is linked, prepared, initialized and activated. Which body
+// initializes a value is settled where the value is asked for rather than by
+// the class it is of (LRM 8.7), so what a definition carries is what every
+// value of the class shares and nothing about any one of them.
 //
-// Every entry is a body entered on an object whose class the caller does not
-// know, on an instance, or on a run-time class of the class. One driving or
-// randomizing the object, or answering its run-time class, is handed it as the
-// root every object is and views it as the class whose body it calls; the one
-// ending it is handed its storage, which is what the class's destructor takes.
-// The unit declaring the class emits the definition as one constant, which
-// every unit naming the class reaches by the symbol it is linked under; nothing
-// is declared to the library while the program runs.
+// Every entry but the one creating an object is a body entered on an object
+// whose class the caller does not know, on an instance, or on a run-time class
+// of the class. One driving or randomizing the object is handed it as the root
+// every object is and views it as the class whose body it calls; the one ending
+// it is handed its storage, which is what the class's destructor takes. The
+// unit declaring the class emits the definition as one constant, which every
+// unit naming the class reaches by the symbol it is linked under; nothing is
+// declared to the library while the program runs.
 struct ObjectDefinition {
   // The class this one extends (LRM 8.13), or nothing where it extends none.
   const ObjectDefinition* base = nullptr;
@@ -538,6 +530,12 @@ struct ObjectDefinition {
   // What only a class of the language has, whether the source or the library
   // defines it, absent for every other class.
   const ClassObjectInfo* class_object = nullptr;
+  // Creates an object of the class in storage of its own, every member of every
+  // class of its lineage at the value its type starts with and no constructor
+  // run, for code that learns only as it runs which class `new` names (LRM
+  // 8.7). Absent for a class no code creates an object of so: one whose values
+  // stand in the design hierarchy, and an interface class.
+  runtime::GcObject* (*create)() = nullptr;
   // Ends an object of the class: every member, the class's own and then what
   // it extends, and then the storage it was created in. Absent for an
   // interface class, of which no object is created.
@@ -549,22 +547,191 @@ struct ObjectDefinition {
   // 8.20), laid out by the code that dispatches on one and read by nothing
   // here. Absent for an interface class.
   const void* methods = nullptr;
-  // The run-time class an object of this class was made of (LRM 6.22, 8.25),
-  // as the object keeps it. Absent where the class is a type of no instance,
-  // its definition being the whole of what it is, and for an interface class,
-  // of which no object is made.
-  runtime::RunTimeClass* (*run_time_class)(runtime::GcObject*) = nullptr;
-  // Links a run-time class of this class once the run has loaded it: resolves
-  // the run-time classes of what it extends, of each interface class its
-  // declaration names and of each class its bodies name, and makes what it
-  // keeps (LRM 8.9) at the value each type starts with. What it extends and
-  // implements is linked first, since a run-time class holds what those hold
-  // of their supertypes. Absent where the class is a type of no instance.
-  void (*link)(runtime::RunTimeClass*) = nullptr;
+  // The summary of what the body answering each method that the class this one
+  // extends introduces accesses, at the method's position among those, for a
+  // caller that knows only that class: of an instance's class, each subroutine
+  // its scope publishes, at its position in the scope's signature, for a call
+  // from another scope (LRM 23.8, 25.7), and the code compiled for each class
+  // the scope declares; and of the class of the object holding a
+  // specialization's code (LRM 8.25), that code. A method no call of the source
+  // names -- what lands a clocking block's drives, what a definer binds --
+  // states nothing. Empty for a class of the language, since no implicit list
+  // follows a method called on an object (LRM 9.2.2.2.1).
+  value::ConstantSpan<const AccessSummary*> summaries;
+  // How many bytes into an object of this class lies the pointer to the
+  // run-time class it was made of (LRM 6.22, 8.25), counted from the root every
+  // object is; zero, where that root itself lies, for a class with no run-time
+  // class, whose definition is the whole of what it is, and for an interface
+  // class, of which no object is made.
+  std::size_t run_time_class_offset = 0;
+  // How many bytes into the object a run-time class of this class holds its
+  // static properties in lies the cell of each (LRM 8.9), in the order the
+  // class declares them, for code of another class that knows the property only
+  // through its own run-time class. Empty where the class has no run-time
+  // class.
+  value::ConstantSpan<std::size_t> static_property_offsets;
+  // Links a run-time class of this class once the run has loaded it: reads off
+  // the instance declaring the class the run-time classes of what it extends
+  // and of each interface class its declaration names. Those are linked first,
+  // since a run-time class holds what they hold of their supertypes. Absent
+  // where no instance declares the class, whose specialization states what its
+  // run-time classes name.
+  void (*link)(const RunTimeClass*) = nullptr;
+  // The `prepare` of each run-time class of this class the run loads, all of
+  // them running one code. Absent wherever `link` is.
+  void (*prepare)(const RunTimeClass*) = nullptr;
   // Gives what a run-time class of this class keeps the value its declaration
-  // assigns (LRM 10.5). Absent where the class is a type of no instance, or
-  // keeps nothing its declaration assigns.
-  void (*initialize)(runtime::RunTimeClass*) = nullptr;
+  // assigns (LRM 10.5). Absent where the class has no run-time class.
+  void (*initialize)(const RunTimeClass*) = nullptr;
+  // Starts keeping, for a run-time class of this class, what the class's code
+  // reads as of the Preponed region or of an earlier tick (LRM 16.5.1, 16.9.3),
+  // once every initializer of the design has run. Absent where that code reads
+  // nothing so, and where what replicates the class keeps it instead.
+  void (*activate)(const RunTimeClass*) = nullptr;
+};
+
+// A class the code of a specialization creates an object of or casts to, which
+// the specialization names (LRM 8.7, 8.16, 8.25): its definition, and the
+// run-time class meant where the class has any, which is then the type the
+// object is made of and the cast is toward.
+struct ResolvedDefinition {
+  const ObjectDefinition* definition = nullptr;
+  const RunTimeClass* run_time_class = nullptr;
+};
+
+// A method the code of a specialization calls of a class the specialization
+// names (LRM 8.25), as that code enters it: `code`, entered with the object it
+// runs on first where it runs on one, and with `run_time_class` first where it
+// runs on none and its class has run-time classes (LRM 8.10); and what it
+// accesses, which an implicit list follows a call of it by (LRM 9.2.2.2.1). A
+// constructor states no accesses, since no list follows a construction.
+//
+// The prototype is erased so methods of every prototype share one array, and
+// the code calling one restores the prototype it was written against.
+struct ResolvedMethod {
+  ErasedEntry code = nullptr;
+  const AccessSummary* accesses = nullptr;
+  const RunTimeClass* run_time_class = nullptr;
+};
+
+// A static property (LRM 8.9) the code of a specialization names of a class the
+// specialization names. Where that class has no run-time class, it is the one
+// cell `cell`, and `initialize` gives the static storage of the namespace
+// declaring it the values its declarations assign (LRM 10.5), which an
+// initializer reading the cell runs first. Otherwise it is the one
+// `run_time_class` holds, `position` among those the class declares, and it is
+// that run-time class whose initialization comes first.
+//
+// The cell's type is erased so cells of every type share one array, and the
+// code reading one restores the type it was written against.
+struct ResolvedStatic {
+  void* cell = nullptr;
+  void (*initialize)() = nullptr;
+  const RunTimeClass* run_time_class = nullptr;
+  std::size_t position = 0;
+};
+
+// One type among those the code of one class serves, as the run has it -- a
+// specialization, a class of instances of the design hierarchy, or a class
+// extending or implementing either: the class's definition applied to the
+// instances its parts belong to (LRM 6.22, 8.25), as a JVM's run-time class is
+// a class file applied to the loader defining it. The definition is the code
+// every such type shares; this is the type an object is of, what reaches its
+// static properties, and what a cast toward the type compares (LRM 8.16). One
+// of no instance is a single type for the whole program, which states it as a
+// constant; two of instances are one type exactly where the class, the
+// specialization and their instances are, so the run loads each once.
+//
+// `name` is what a construct in the class reports the class as (LRM 21.2.1.5),
+// its parameters' values included, and nothing for a class an instance
+// declares, whose code reports it by the instance's name.
+//
+// `instances` is first the one declaring the class, where an instance does,
+// then those its parameters' types belong to, each once, in the order the
+// class's declaration first reaches them. What the run knows of its supertypes
+// is held once for every object of it, as a JVM's run-time class holds them:
+// `primary_supers` is the run-time class of each class of its lineage that has
+// one, from the first such down to this one, so the code of a class at depth d
+// finds its own at position d, and a cast toward a class compares one entry;
+// `transitive_interfaces` is every interface class it is of, each once however
+// many ways it is reached (LRM 8.26.6.3). The run-time class of each class its
+// bodies name is in `resolved_classes`, at the position those bodies read it
+// at. The specializations one code serves each name classes of their own, so
+// each class of another unit that code creates an object of or casts to is in
+// `resolved_definitions`, at the position that code reads it at; each method of
+// one that code calls, constructors among them, is in `resolved_methods` the
+// same way, as each static property of one it names is in `resolved_statics`,
+// each entry saying whether the class has a run-time class, so code creating an
+// object of one that has any is the code creating one of a class that has none.
+// Each value parameter that code reads which those specializations hold apart
+// is in `resolved_values`, the address of its value as data -- a number in the
+// form its type lies in, a string as the machine C string it is made of -- its
+// type erased so values of every type share one array.
+// `prepare` makes the object holding its static properties (LRM 8.9), at the
+// value each type starts with, before any initializer of the design may read
+// one (LRM 10.5), as a JVM prepares a class it has linked. What code the class
+// runs is found through that object, and two specializations of one class may
+// run different code, so each names its own. `statics` is where the address of
+// that object is kept, written as `prepare` hands the object to the run, which
+// owns it. `loaded` is what the run keeps of one it loaded, and nothing for one
+// the program states.
+struct RunTimeClass {
+  const char* name = nullptr;
+  const ObjectDefinition* definition = nullptr;
+  value::ConstantSpan<runtime::Scope*> instances;
+  value::ConstantSpan<const RunTimeClass*> primary_supers;
+  value::ConstantSpan<const RunTimeClass*> transitive_interfaces;
+  value::ConstantSpan<const RunTimeClass*> resolved_classes;
+  value::ConstantSpan<ResolvedDefinition> resolved_definitions;
+  value::ConstantSpan<ResolvedMethod> resolved_methods;
+  value::ConstantSpan<ResolvedStatic> resolved_statics;
+  value::ConstantSpan<const void*> resolved_values;
+  void (*prepare)(const RunTimeClass*) = nullptr;
+  runtime::GcObject** statics = nullptr;
+  runtime::LoadedRunTimeClass* loaded = nullptr;
+};
+
+// A run-time class as a constant names it. `stated` is one of no instance,
+// which the program states whole; otherwise it is the one the run loads of the
+// class `definition` defines, from `pattern` where the class is a
+// specialization's, applied to the instances at `positions` among those the
+// type naming it is applied to. Every member is empty where the class named has
+// no run-time class.
+struct RunTimeClassReference {
+  const RunTimeClass* stated = nullptr;
+  const ObjectDefinition* definition = nullptr;
+  const RunTimeClassPattern* pattern = nullptr;
+  value::ConstantSpan<std::int32_t> positions;
+};
+
+// What the program states of the run-time classes of one specialization of a
+// class that is a type of instances (LRM 6.22, 8.25), which the run fills in
+// for each tuple of instances it is applied to, as the Swift runtime makes the
+// metadata of a generic type from the pattern its compiler states. Each such
+// run-time class has the name, the methods, the values and the `prepare` stated
+// here, and what it holds of other run-time classes is what a reference here
+// names from its instances: `base` is the class it extends,
+// `local_interfaces` the interface classes its declaration names,
+// `declared` the classes declared in it, which are types of the same instances
+// and are made whether or not anything names them (LRM 10.5), and
+// `resolved_classes` the classes its bodies name. `definition_classes`,
+// `method_classes` and `static_classes` name the run-time class of the entry at
+// the same position of the list each is beside, since the entry itself cannot
+// state one the run loads.
+struct RunTimeClassPattern {
+  const char* name = nullptr;
+  RunTimeClassReference base;
+  value::ConstantSpan<RunTimeClassReference> local_interfaces;
+  value::ConstantSpan<RunTimeClassReference> declared;
+  value::ConstantSpan<RunTimeClassReference> resolved_classes;
+  value::ConstantSpan<ResolvedDefinition> resolved_definitions;
+  value::ConstantSpan<RunTimeClassReference> definition_classes;
+  value::ConstantSpan<ResolvedMethod> resolved_methods;
+  value::ConstantSpan<RunTimeClassReference> method_classes;
+  value::ConstantSpan<ResolvedStatic> resolved_statics;
+  value::ConstantSpan<RunTimeClassReference> static_classes;
+  value::ConstantSpan<const void*> resolved_values;
+  void (*prepare)(const RunTimeClass*) = nullptr;
 };
 
 // How the object at one place of a scope's construction is made: one object
@@ -661,7 +828,7 @@ struct Position {
 // and the run of positions of that part, given as a report is told a part.
 struct StaticPrefix {
   Location storage;
-  runtime::WatchedPlace (*reports_to)(void* storage) = nullptr;
+  runtime::WatchedPlace (*reports_to)(const void* storage) = nullptr;
   value::ConstantSpan<Position> steps;
   Position first;
   Position count;
@@ -691,10 +858,13 @@ struct WrittenPart {
 // body runs, the one of the body at `position` -- among the methods the scope
 // class of the object introduces, which the object's class gives, or among the
 // methods of the interface class `interface`, which the object's class states
-// beside the table answering them. The kind is held as the number a constant
-// record writes. `in_action` says the call stands in an immediate assertion's
-// action block, so an implicit list takes nothing of what the callee reads, and
-// still excludes what it writes and declares.
+// beside the table answering them; or, where the calling code's run-time class
+// says it, the one of the method at `position` among those that run-time class
+// resolves, `on` then locating the run-time class, and the method being one
+// run on nothing. The kind is held as the number a constant record writes.
+// `in_action` says the call stands in an immediate assertion's action block, so
+// an implicit list takes nothing of what the callee reads, and still excludes
+// what it writes and declares.
 struct CallSite {
   Location on;
   std::uint8_t kind = 0;
@@ -709,12 +879,13 @@ struct CallSite {
 };
 
 // Where a body only passes control on to the body another object's class gives
-// it -- the entry of a class a design element declares, into the code the body
-// realizing the element compiled for it -- the body it enters, which runs on
-// the same object, so what that body accesses is what this one does: the
-// method at `position` among those the scope class of the object `receiver`
-// locates introduces. A debugger reads a trampoline's target the same way
-// (DWARF's `DW_AT_trampoline`), to step through it rather than into it.
+// it -- the entry of a class whose code is held apart from it, into the code of
+// the body realizing the design element declaring it or of the body its
+// specialization shares -- the body it enters, which runs on the same object,
+// so what that body accesses is what this one does: the method whose summary
+// the class of the object `receiver` locates lists at `position`. A debugger
+// reads a trampoline's target the same way (DWARF's `DW_AT_trampoline`), to
+// step through it rather than into it.
 struct Trampoline {
   Location receiver;
   std::uint32_t position = 0;
@@ -759,7 +930,7 @@ struct AccessSummary {
   value::ConstantSpan<StaticPrefix> declared_statics;
   value::ConstantSpan<WrittenPart> writes;
   value::ConstantSpan<CallSite> calls;
-  void (*observe)(void* on, void* observations) = nullptr;
+  void (*observe)(const void* on, void* observations) = nullptr;
   const Refusal* unreportable = nullptr;
   const Trampoline* trampoline = nullptr;
   bool only_accesses_storage = false;
@@ -1126,10 +1297,9 @@ constexpr void ForEachField(
 
 template <typename Visit>
 constexpr void ForEachField(const ScopeInfo& record, const Visit& visit) {
-  const auto& [scope_declarations, published_summaries, bind_child_ports, resolve, initialize, create_processes] =
+  const auto& [scope_declarations, bind_child_ports, resolve, initialize, create_processes] =
       record;
   visit(scope_declarations);
-  visit(published_summaries);
   visit(bind_child_ports);
   visit(resolve);
   visit(initialize);
@@ -1160,17 +1330,96 @@ constexpr void ForEachField(const ClassObjectInfo& record, const Visit& visit) {
 template <typename Visit>
 constexpr void ForEachField(
     const ObjectDefinition& record, const Visit& visit) {
-  const auto& [base, scope, class_object, end, interfaces, methods, run_time_class, link, initialize] =
+  const auto& [base, scope, class_object, create, end, interfaces, methods, summaries, run_time_class_offset, static_property_offsets, link, prepare, initialize, activate] =
       record;
   visit(base);
   visit(scope);
   visit(class_object);
+  visit(create);
   visit(end);
   visit(interfaces);
   visit(methods);
-  visit(run_time_class);
+  visit(summaries);
+  visit(run_time_class_offset);
+  visit(static_property_offsets);
   visit(link);
+  visit(prepare);
   visit(initialize);
+  visit(activate);
+}
+
+template <typename Visit>
+constexpr void ForEachField(
+    const ResolvedDefinition& record, const Visit& visit) {
+  const auto& [definition, run_time_class] = record;
+  visit(definition);
+  visit(run_time_class);
+}
+
+template <typename Visit>
+constexpr void ForEachField(const ResolvedMethod& record, const Visit& visit) {
+  const auto& [code, accesses, run_time_class] = record;
+  visit(code);
+  visit(accesses);
+  visit(run_time_class);
+}
+
+template <typename Visit>
+constexpr void ForEachField(const ResolvedStatic& record, const Visit& visit) {
+  const auto& [cell, initialize, run_time_class, position] = record;
+  visit(cell);
+  visit(initialize);
+  visit(run_time_class);
+  visit(position);
+}
+
+template <typename Visit>
+constexpr void ForEachField(const RunTimeClass& record, const Visit& visit) {
+  const auto& [name, definition, instances, primary_supers, transitive_interfaces, resolved_classes, resolved_definitions, resolved_methods, resolved_statics, resolved_values, prepare, statics, loaded] =
+      record;
+  visit(name);
+  visit(definition);
+  visit(instances);
+  visit(primary_supers);
+  visit(transitive_interfaces);
+  visit(resolved_classes);
+  visit(resolved_definitions);
+  visit(resolved_methods);
+  visit(resolved_statics);
+  visit(resolved_values);
+  visit(prepare);
+  visit(statics);
+  visit(loaded);
+}
+
+template <typename Visit>
+constexpr void ForEachField(
+    const RunTimeClassReference& record, const Visit& visit) {
+  const auto& [stated, definition, pattern, positions] = record;
+  visit(stated);
+  visit(definition);
+  visit(pattern);
+  visit(positions);
+}
+
+template <typename Visit>
+constexpr void ForEachField(
+    const RunTimeClassPattern& record, const Visit& visit) {
+  const auto& [name, base, local_interfaces, declared, resolved_classes, resolved_definitions, definition_classes, resolved_methods, method_classes, resolved_statics, static_classes, resolved_values, prepare] =
+      record;
+  visit(name);
+  visit(base);
+  visit(local_interfaces);
+  visit(declared);
+  visit(resolved_classes);
+  visit(resolved_definitions);
+  visit(definition_classes);
+  visit(resolved_methods);
+  visit(method_classes);
+  visit(resolved_statics);
+  visit(static_classes);
+  visit(resolved_values);
+  visit(prepare);
 }
 
 template <typename Visit>

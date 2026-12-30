@@ -149,6 +149,7 @@ class LocationBuilder {
                reference != nullptr &&
                (std::holds_alternative<mir::StaticVariableRef>(
                     reference->target) ||
+                std::holds_alternative<mir::StaticDataRef>(reference->target) ||
                 std::holds_alternative<mir::StaticPropertyRef>(
                     reference->target))) {
       StartAt(reference->target, expr.type);
@@ -204,6 +205,10 @@ class LocationBuilder {
             .step = support::LocationOpKind::kRunTimeClassResolvedClass,
             .numbered = true},
         RunTimeClassStep{
+            .entry = support::BuiltinFn::kRunTimeClassResolvedStatic,
+            .step = support::LocationOpKind::kRunTimeClassResolvedStatic,
+            .numbered = true},
+        RunTimeClassStep{
             .entry = support::BuiltinFn::kRunTimeClassPrimarySuper,
             .step = support::LocationOpKind::kRunTimeClassPrimarySuper,
             .numbered = true},
@@ -246,7 +251,8 @@ auto ReportsToFunction(UnitLowerer& unit_lowerer, mir::TypeId type)
   auto found = made.find(type);
   if (found == made.end()) {
     mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
-    const mir::TypeId erased = mir::ErasedPointer(unit.types);
+    const mir::TypeId erased =
+        mir::ErasedPointer(unit.types, support::Mutability::kReadOnly);
     const mir::LocalId storage = code.AddLocal(erased);
     code.params.push_back(storage);
     code.result_type =
@@ -320,10 +326,34 @@ auto NoLocation(const mir::CompilationUnit& unit) -> mir::ConstantValue {
   return std::move(steps).Build(unit);
 }
 
-[[noreturn]] void NotEnteredByNameOrDispatch() {
+[[noreturn]] void EnteredAnotherWay() {
   throw InternalError(
       "CallSiteOf: a body an implicit list follows is entered other than by "
-      "name or by dispatch -- please report this as a bug");
+      "name, by dispatch or as a method a run-time class resolves -- please "
+      "report this as a bug");
+}
+
+// The call of the library that reads, off a run-time class, the code `code`
+// calls through, which stands there with its prototype erased.
+auto ResolvedMethodRead(const mir::Block& body, mir::ExprId code)
+    -> const mir::CallExpr& {
+  const auto* as_prototype =
+      std::get_if<mir::CastExpr>(&body.exprs.Get(code).data);
+  if (as_prototype == nullptr) EnteredAnotherWay();
+  const mir::CallExpr* read = mir::BuiltinCallOf(
+      body.exprs.Get(as_prototype->operand),
+      support::BuiltinFn::kRunTimeClassResolvedMethod);
+  if (read == nullptr) EnteredAnotherWay();
+  return *read;
+}
+
+// The number `number` names, which the text fixes.
+auto FixedNumber(const mir::Block& body, mir::ExprId number)
+    -> mir::ConstantValue {
+  const auto* literal =
+      std::get_if<mir::MachineIntLiteral>(&body.exprs.Get(number).data);
+  if (literal == nullptr) EnteredAnotherWay();
+  return mir::NumberConstant(literal->value);
 }
 
 // The call `entered` names, made in `body`, whose expressions it reads, on
@@ -369,9 +399,11 @@ auto CallSiteOf(
             const mir::ClassId introducing =
                 mir::DeclaringClassOf(unit, dispatched.slot.introduced_by);
             site.Set(&CallSite::named, mir::NullConstant());
+            site.Set(
+                &CallSite::position,
+                mir::NumberConstant(
+                    mir::IntroducedPosition(unit, dispatched.slot)));
             if (unit.GetClass(introducing).is_interface) {
-              const std::vector<mir::VirtualSlot> required =
-                  mir::RequirementsOf(unit, introducing);
               site.Set(
                   &CallSite::kind,
                   NumberOf(support::CalleeKind::kThroughInterface));
@@ -379,29 +411,22 @@ auto CallSiteOf(
                   &CallSite::interface,
                   mir::ConstantValue{mir::StaticDataAddress(
                       unit, mir::ClassDefinition{.cls = introducing})});
-              site.Set(
-                  &CallSite::position,
-                  mir::NumberConstant(
-                      std::ranges::distance(
-                          required.begin(),
-                          std::ranges::find(required, dispatched.slot))));
               return;
             }
-            const std::vector<mir::CallableId> introduced =
-                mir::IntroducedBehaviors(unit, introducing);
             site.Set(
                 &CallSite::kind, NumberOf(support::CalleeKind::kPublished));
             site.Set(&CallSite::interface, mir::NullConstant());
-            site.Set(
-                &CallSite::position,
-                mir::NumberConstant(
-                    std::ranges::distance(
-                        introduced.begin(),
-                        std::ranges::find(
-                            introduced, dispatched.slot.introduced_by))));
           },
-          [](const mir::Indirect&) { NotEnteredByNameOrDispatch(); },
-          [](const mir::Construct&) { NotEnteredByNameOrDispatch(); }},
+          [&](const mir::Indirect& through) {
+            const mir::CallExpr& read = ResolvedMethodRead(body, through.code);
+            entered_on(read.arguments.at(0));
+            site.Set(&CallSite::kind, NumberOf(support::CalleeKind::kResolved));
+            site.Set(&CallSite::named, mir::NullConstant());
+            site.Set(&CallSite::interface, mir::NullConstant());
+            site.Set(
+                &CallSite::position, FixedNumber(body, read.arguments.at(1)));
+          },
+          [](const mir::Construct&) { EnteredAnotherWay(); }},
       entered.callee);
   return std::move(site).Build();
 }
@@ -478,9 +503,12 @@ AccessSummaryBuilder::AccessSummaryBuilder(
       scope_(scope),
       observe_(mir::CallableCode::Defined(root.span)),
       bindings_(unit_lowerer.Unit(), observe_),
-      on_(observe_.AddLocal(mir::ErasedPointer(unit_lowerer.Unit().types))),
-      observations_(
-          observe_.AddLocal(mir::ErasedPointer(unit_lowerer.Unit().types))),
+      on_(observe_.AddLocal(
+          mir::ErasedPointer(
+              unit_lowerer.Unit().types, support::Mutability::kReadOnly))),
+      observations_(observe_.AddLocal(
+          mir::ErasedPointer(
+              unit_lowerer.Unit().types, support::Mutability::kMutable))),
       restored_(Restored(root, restore)) {
 }
 
@@ -491,8 +519,7 @@ auto AccessSummaryBuilder::Restored(
   const WalkFrame frame =
       root.WithBlock(&observe_.Body()).WithBindings(&bindings_);
   return restore(
-      frame, frame.Builder().ReadLocal(
-                 on_, mir::ErasedPointer(unit_lowerer_->Unit().types)));
+      frame, frame.Builder().ReadLocal(on_, observe_.locals.Get(on_).type));
 }
 
 auto AccessSummaryBuilder::PositionOf(const hir::SettledPosition& position)
@@ -576,7 +603,7 @@ auto AccessSummaryBuilder::AddCompared(
   // Only a report listing what wakes a procedure watches the part, so only
   // one hands the observation somewhere to put the watch.
   mir::Builder block = Frame().Builder();
-  const mir::TypeId erased = mir::ErasedPointer(unit.types);
+  const mir::TypeId erased = observe_.locals.Get(observations_).type;
   mir::Block observing;
   mir::Builder observing_block = block.Into(observing);
   auto observation = observe(Frame().WithBlock(&observing));

@@ -236,6 +236,11 @@ enum class LibraryDecl : std::uint8_t {
   kReactionDefinition,
   kClassObjectInfo,
   kInterfaceRow,
+  kResolvedDefinition,
+  kResolvedMethod,
+  kResolvedStatic,
+  kRunTimeClassReference,
+  kRunTimeClassPattern,
   kConstructionTable,
   kInstantiation,
   kGeneratePlaces,
@@ -264,10 +269,10 @@ enum class LibraryDecl : std::uint8_t {
   // is told of its element type by, as Rust's `TypeId` names a type at run
   // time.
   kValueType,
-  // A class of the design applied to the instances its parts belong to, as
-  // the run made it (LRM 6.22, 8.25): what an object of a class that is a type
-  // of instances is of, and what keeps that type's static properties, as a
-  // JVM's run-time class is a class file applied to its loader.
+  // One type among those the code of one class serves, as the run has it (LRM
+  // 6.22, 8.25): what an object of such a type is of, and what keeps that
+  // type's static properties, as a JVM's run-time class is a class file
+  // applied to its loader.
   kRunTimeClass,
 
   // The facilities the runtime holds for the whole run, each reached as a
@@ -1887,6 +1892,36 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           LifetimeCategory::kNotAPointer);
       return &kInterfaceRow;
     }
+    case LibraryDecl::kResolvedDefinition: {
+      static constexpr LibraryDeclData kResolvedDefinition = kNamedByAddress(
+          "resolved definition", "lyra::abi::ResolvedDefinition",
+          LifetimeCategory::kNotAPointer);
+      return &kResolvedDefinition;
+    }
+    case LibraryDecl::kResolvedMethod: {
+      static constexpr LibraryDeclData kResolvedMethod = kNamedByAddress(
+          "resolved method", "lyra::abi::ResolvedMethod",
+          LifetimeCategory::kNotAPointer);
+      return &kResolvedMethod;
+    }
+    case LibraryDecl::kResolvedStatic: {
+      static constexpr LibraryDeclData kResolvedStatic = kNamedByAddress(
+          "resolved static", "lyra::abi::ResolvedStatic",
+          LifetimeCategory::kNotAPointer);
+      return &kResolvedStatic;
+    }
+    case LibraryDecl::kRunTimeClassReference: {
+      static constexpr LibraryDeclData kRunTimeClassReference = kNamedByAddress(
+          "run-time class reference", "lyra::abi::RunTimeClassReference",
+          LifetimeCategory::kNotAPointer);
+      return &kRunTimeClassReference;
+    }
+    case LibraryDecl::kRunTimeClassPattern: {
+      static constexpr LibraryDeclData kRunTimeClassPattern = kNamedByAddress(
+          "run-time class pattern", "lyra::abi::RunTimeClassPattern",
+          LifetimeCategory::kNotAPointer);
+      return &kRunTimeClassPattern;
+    }
     case LibraryDecl::kConstructionTable: {
       static constexpr LibraryDeclData kConstructionTable = kNamedByAddress(
           "construction table", "lyra::abi::ConstructionTable",
@@ -1986,7 +2021,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     case LibraryDecl::kRunTimeClass: {
       static constexpr LibraryDeclData kRunTimeClass = [] {
         LibraryDeclData declaration = kNamedByAddress(
-            "run-time class", "lyra::runtime::RunTimeClass",
+            "run-time class", "lyra::abi::RunTimeClass",
             LifetimeCategory::kNotAPointer, BorrowedMember{});
         declaration.holding =
             StorageElsewhere{.lifetime = ObjectLifetime::kStatic};

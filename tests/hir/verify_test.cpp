@@ -52,7 +52,6 @@
 #include "lyra/hir/subroutine_prototype.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/timing.hpp"
-#include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/source/span_id.hpp"
@@ -480,7 +479,7 @@ auto DeclarationOf(std::string name, std::optional<ClassId> extends)
       .static_properties = {},
       .constructor = std::nullopt,
       .methods = {},
-      .of_instances = false,
+      .run_time_classes = RunTimeClassMaker::kNone,
       .instance_scope = std::nullopt,
       .conforming = {}};
 }
@@ -538,8 +537,10 @@ TEST(HirVerifyTest, EveryReadOfAClassNeedsItsDeclaration) {
              u, b,
              MethodCallRef{
                  .receiver = AddLeaf(u, b),
-                 .callee = BuiltinHookCallee{
-                     .cls = cls, .hook = RandomizationHook::kPreRandomize}});
+                 .callee =
+                     BuiltinHookCallee{
+                         .cls = cls, .hook = RandomizationHook::kPreRandomize},
+                 .interface_defaults = {}});
        }},
       {"a method call",
        [&](CompilationUnit& u, ProceduralBody& b, ClassId cls) {
@@ -548,7 +549,8 @@ TEST(HirVerifyTest, EveryReadOfAClassNeedsItsDeclaration) {
              MethodCallRef{
                  .receiver = AddLeaf(u, b),
                  .callee =
-                     ClassMethodTarget{.owner = cls, .method = MethodId{0}}});
+                     ClassMethodTarget{.owner = cls, .method = MethodId{0}},
+                 .interface_defaults = {}});
        }},
       {"a static method call",
        [&](CompilationUnit& u, ProceduralBody& b, ClassId cls) {
@@ -589,27 +591,10 @@ TEST(HirVerifyTest, EveryReadOfAClassNeedsItsDeclaration) {
          return std::vector<ExprId>{expr(
              u, b,
              ClassNewExpr{
-                 .class_id = cls,
-                 .arguments = {},
-                 .run_time_class = std::nullopt})};
-       }},
-      {"a dynamic cast",
-       [&](CompilationUnit& u, ProceduralBody& b, ClassId cls) {
-         const ExprId destination = b.code.exprs.Add(
-             Expr{
-                 .type = u.types.Intern(Type{ClassHandleType{.class_id = cls}}),
-                 .data = PrimaryExpr{.data = NullLiteral{}},
-                 .span = kLeaf});
-         return std::vector<ExprId>{expr(
-             u, b,
-             DynamicCastExpr{
-                 .destination = destination,
-                 .source = AddLeaf(u, b),
-                 .validity =
-                     AssignmentAllowed{
-                         .check = RunTimeCheck::kObjectIsOfTheDestinationClass},
-                 .destination_run_time_class =
-                     ScopeRunTimeClass{.slot = RunTimeClassSlotId{0}}})};
+                 .construction =
+                     NamedConstruction{
+                         .class_id = cls, .run_time_class = std::nullopt},
+                 .arguments = {}})};
        }},
   };
   // What another unit published is read of no piece of this unit's source.
@@ -861,8 +846,7 @@ TEST(HirVerifyTest, ACoverageItemIsNamedThroughACovergroupTheUnitHolds) {
                   CovergroupMethodCallExpr{
                       .covergroup = g,
                       .receiver =
-                          CovergroupTypeReceiver{
-                              .declaring_instance = std::nullopt},
+                          CovergroupTypeReceiver{.declarer = std::nullopt},
                       .item =
                           CoverpointRef{
                               .covergroup = own ? g : h,

@@ -22,6 +22,8 @@ using lyra::test::kWrittenAt;
 using lyra::abi::InterfaceRow;
 using lyra::abi::ObjectDefinition;
 using lyra::runtime::AdoptObject;
+using lyra::runtime::CreateObjectOf;
+using lyra::runtime::CreateObjectOfClass;
 using lyra::runtime::Dispatch;
 using lyra::runtime::DynamicCast;
 using lyra::runtime::EndObjectOf;
@@ -42,12 +44,17 @@ constexpr auto DefinitionOf(
       .base = base,
       .scope = nullptr,
       .class_object = nullptr,
+      .create = &CreateObjectOf<T>,
       .end = &EndObjectOf<T>,
       .interfaces = interfaces,
       .methods = methods,
-      .run_time_class = nullptr,
+      .summaries = {},
+      .run_time_class_offset = 0,
+      .static_property_offsets = {},
       .link = nullptr,
-      .initialize = nullptr};
+      .prepare = nullptr,
+      .initialize = nullptr,
+      .activate = nullptr};
 }
 
 // Every object the runtime holds is one of a class extending the part every
@@ -78,6 +85,23 @@ class Counted : public GcObject {
 };
 
 constexpr ObjectDefinition kCounted = DefinitionOf<Counted>(nullptr);
+
+// A class whose members are entered by code that knows only their code.
+class Scaled : public GcObject {
+ public:
+  explicit Scaled(int value) : value_(value) {
+  }
+  auto ScaleBy(int factor) noexcept -> int {
+    value_ *= factor;
+    return value_;
+  }
+  static auto Twice(int value) -> int {
+    return 2 * value;
+  }
+
+ private:
+  int value_;
+};
 
 // A new object of `T`, of the class `definition` defines, held by the handle
 // its creation answers.
@@ -112,6 +136,31 @@ TEST_F(ObjectRefTest, LastReferenceDropReleasesObject) {
     EXPECT_EQ(Counted::Alive(), 1);
   }
   EXPECT_EQ(Counted::Alive(), 0);
+}
+
+// Code that learns only as it runs which class it creates an object of (LRM
+// 8.7, 8.25) has the class's definition make it: the object is of that class,
+// and the handle it is made into is the one thing holding it.
+TEST_F(ObjectRefTest, ADefinitionCreatesAnObjectOfItsClass) {
+  {
+    const ObjectRef made = CreateObjectOfClass(&kCounted);
+    EXPECT_EQ(Counted::Alive(), 1);
+    EXPECT_EQ(made.Object<GcObject>(kWrittenAt)->definition, &kCounted);
+  }
+  EXPECT_EQ(Counted::Alive(), 0);
+}
+
+// A method entered by its code alone is handed the object it runs on first, as
+// the root every object starts with, and one of no object is handed none (LRM
+// 8.10).
+TEST_F(ObjectRefTest, AMethodIsEnteredByItsCode) {
+  using OnObject = auto (*)(GcObject*, int)->int;
+  using OnNone = auto (*)(int)->int;
+  Scaled object(3);
+  const OnObject scale = lyra::runtime::MethodEntry<&Scaled::ScaleBy>::kCode;
+  const OnNone twice = lyra::runtime::MethodEntry<&Scaled::Twice>::kCode;
+  EXPECT_EQ(scale(&object, 5), 15);
+  EXPECT_EQ(twice(5), 10);
 }
 
 // An object's first word is its class's definition, which is where every
@@ -240,22 +289,32 @@ constexpr ObjectDefinition kNamed{
     .base = nullptr,
     .scope = nullptr,
     .class_object = nullptr,
+    .create = nullptr,
     .end = nullptr,
     .interfaces = {},
     .methods = nullptr,
-    .run_time_class = nullptr,
+    .summaries = {},
+    .run_time_class_offset = 0,
+    .static_property_offsets = {},
     .link = nullptr,
-    .initialize = nullptr};
+    .prepare = nullptr,
+    .initialize = nullptr,
+    .activate = nullptr};
 constexpr ObjectDefinition kRanked{
     .base = nullptr,
     .scope = nullptr,
     .class_object = nullptr,
+    .create = nullptr,
     .end = nullptr,
     .interfaces = {},
     .methods = nullptr,
-    .run_time_class = nullptr,
+    .summaries = {},
+    .run_time_class_offset = 0,
+    .static_property_offsets = {},
     .link = nullptr,
-    .initialize = nullptr};
+    .prepare = nullptr,
+    .initialize = nullptr,
+    .activate = nullptr};
 
 // The table type the class introducing a behavior declares, and the one a
 // class extending it declares over it, as generated code lays tables out: the

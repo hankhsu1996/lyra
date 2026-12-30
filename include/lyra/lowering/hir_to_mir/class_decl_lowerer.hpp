@@ -1,5 +1,6 @@
 #pragma once
 
+#include <deque>
 #include <optional>
 #include <vector>
 
@@ -11,6 +12,7 @@
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/lowering/hir_to_mir/class_shape.hpp"
 #include "lyra/lowering/hir_to_mir/clocking_event_processes.hpp"
+#include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
 #include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
@@ -96,7 +98,7 @@ class ClassDeclLowerer {
   // 16.9.3), as `KeepSampledHistories` keeps a body's, in the processes of
   // whatever replicates the class's declaration: the instance of the scope
   // declaring it, whose names the class's bodies resolve in, or the namespace
-  // declaring it.
+  // declaring it. None where each run-time class keeps them.
   [[nodiscard]] auto KeepSampledHistories(
       const WalkFrame& ctor_frame, ClockingEventProcesses& processes,
       const WalkFrame& activate_frame) const
@@ -141,20 +143,36 @@ class ClassDeclLowerer {
       const WalkFrame& declaring_frame, mir::Class& mir_class,
       const SampledProperties& sampled) const -> mir::CallableCode;
 
-  // Compiles into `compiled` what the run does to each run-time class of a
-  // class of instances (LRM 6.22, 8.25), each for the callable the class took
-  // for it. Linking one resolves each run-time class its own bodies name and
-  // what it extends and each interface class it names, and makes the object
-  // holding its static properties, each cell as its type starts (LRM 8.26.2,
-  // 8.9); initializing it gives each the value its declaration writes, before
-  // any procedure of the design starts (LRM 10.5).
+  // Compiles into `compiled` what the run does to each run-time class of the
+  // class (LRM 6.22, 8.25), each for the callable the class took for it.
+  // Linking one the run loads resolves each run-time class its own bodies name
+  // and what it extends and each interface class it names (LRM 8.26.2);
+  // preparing one makes the object holding its static properties, each cell as
+  // its type starts (LRM 8.9); initializing it gives each the value its
+  // declaration writes, before any procedure of the design starts (LRM 10.5).
   [[nodiscard]] auto DefineRunTimeClassBodies(
       const WalkFrame& declaring_frame, mir::Class& mir_class,
       CompiledClassCode& compiled) const -> diag::Result<void>;
 
+  // The body the run calls on each run-time class of the class once every
+  // initializer of the design has run, where the run-time class keeps what the
+  // class's bodies keep: it starts the process of each clocking event those
+  // bodies read a history by, handed the run-time class, arms the storage they
+  // read the sampled value of, `sampled`, and fills each history (LRM 16.5.1,
+  // 16.9.3).
+  [[nodiscard]] auto Activation(
+      const WalkFrame& declaring_frame, mir::Class& mir_class,
+      const SampledPlaces& sampled) const -> diag::Result<mir::CallableCode>;
+
+  // Keeps the histories `KeepSampledHistories` says, whatever keeps them.
+  [[nodiscard]] auto KeepHistoriesOfBodies(
+      const WalkFrame& ctor_frame, ClockingEventProcesses& processes,
+      const WalkFrame& activate_frame) const
+      -> std::vector<diag::Result<mir::Stmt>>;
+
   // Whether each run-time class keeps what the class's bodies keep for
-  // themselves, as it keeps the static properties: a class of instances no
-  // instance declares, since a namespace replicates nothing (LRM 8.25).
+  // themselves, as it keeps the static properties: one a namespace holds, which
+  // replicates nothing of its own (LRM 8.25).
   [[nodiscard]] auto RunTimeClassKeepsBodyCells() const -> bool {
     return statics_class_.has_value() && declaring_scope_ == nullptr;
   }
@@ -175,9 +193,10 @@ class ClassDeclLowerer {
   // properties keep.
   KeptHistories static_init_histories_;
   DeclaredScopes scopes_;
+  // The covergroups the class embeds.
+  std::deque<CovergroupLowerer> embedded_covergroups_;
   // The class each run-time class makes the object holding its static
-  // properties as, none for a class of no instance and for an interface class,
-  // which has no static property (LRM 8.26).
+  // properties as, none for a class with no run-time class.
   std::optional<mir::ClassId> statics_class_;
 };
 

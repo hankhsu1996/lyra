@@ -178,6 +178,12 @@ auto CreateUnconstructedObject(const abi::ObjectDefinition* definition)
   return held;
 }
 
+// The same, of the class `definition` defines, for code that learns only as it
+// runs which class that is: one body may serve several classes a parameter
+// names (LRM 8.25).
+[[nodiscard]] auto CreateObjectOfClass(const abi::ObjectDefinition* definition)
+    -> value::ObjectRef;
+
 // A SystemVerilog `new` of an object of class `T` (LRM 8.7): the object is
 // created whole -- `T`'s C++ constructor builds every member of every class it
 // extends, and runs none of the design's code, and the object is given its
@@ -218,6 +224,39 @@ auto InterfaceDispatch(GcObject& self, Args&&... args) -> decltype(auto) {
   return (table->*Slot)(&self, std::forward<Args>(args)...);
 }
 
+// Creates an object of exactly the class `T` with no constructor run: how the
+// definition of `T` states its objects are created, where `T` is a class C++
+// knows whole.
+template <std::derived_from<GcObject> T>
+auto CreateObjectOf() -> GcObject* {
+  return std::make_unique<T>().release();
+}
+
+// The code of `Method`, a member function of a class of the design, as code
+// that knows only the root of the object it runs on enters it: `kCode`, a
+// function taking that object first where `Method` runs on one, and then what
+// `Method` takes.
+template <auto Method>
+struct MethodEntry;
+
+template <
+    typename Result, typename... Params, bool kNoexcept,
+    Result (*Method)(Params...) noexcept(kNoexcept)>
+struct MethodEntry<Method> {
+  static constexpr auto kCode = Method;
+};
+
+template <
+    typename Result, typename T, typename... Params, bool kNoexcept,
+    Result (T::*Method)(Params...) noexcept(kNoexcept)>
+struct MethodEntry<Method> {
+  static auto Enter(GcObject* self, Params... args) noexcept(kNoexcept)
+      -> Result {
+    return (static_cast<T*>(self)->*Method)(std::forward<Params>(args)...);
+  }
+  static constexpr auto kCode = &Enter;
+};
+
 // Ends the object of exactly the class `T` whose storage starts at `object`:
 // how the definition of `T` states its objects end, where `T` is a class C++
 // knows whole.
@@ -234,12 +273,17 @@ constexpr auto LibraryObjectDefinition() -> abi::ObjectDefinition {
       .base = nullptr,
       .scope = nullptr,
       .class_object = nullptr,
+      .create = nullptr,
       .end = &EndObjectOf<T>,
       .interfaces = {},
       .methods = nullptr,
-      .run_time_class = nullptr,
+      .summaries = {},
+      .run_time_class_offset = 0,
+      .static_property_offsets = {},
       .link = nullptr,
-      .initialize = nullptr};
+      .prepare = nullptr,
+      .initialize = nullptr,
+      .activate = nullptr};
 }
 
 // Ends an object one owner holds alone, through its class's definition, so the

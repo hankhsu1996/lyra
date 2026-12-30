@@ -222,25 +222,30 @@ auto AllocatedStorage(const Function& fn) -> std::vector<bool> {
 // a construction takes but does not prove each part is made exactly once,
 // which no check here tracks.
 auto HoldsNothingYet(
-    const Function& fn, const std::vector<bool>& allocated, const Place& place)
-    -> bool {
+    const CompilationUnit& unit, const Function& fn,
+    const std::vector<bool>& allocated, const Place& place) -> bool {
   const auto* base = std::get_if<Use>(&place.base);
   if (base == nullptr) {
     return false;
   }
-  std::span<const Projection> within = place.chain;
-  if (allocated.at(base->value.value) && !within.empty() &&
-      std::holds_alternative<DerefProjection>(within.front())) {
-    within = within.subspan(1);
+  std::ptrdiff_t first = 0;
+  if (allocated.at(base->value.value) && !place.chain.empty() &&
+      std::holds_alternative<DerefProjection>(place.chain.front())) {
+    first = 1;
   } else if (!IsPlaceLocal(fn, place.base) && fn.return_place != base->value) {
     return false;
   }
-  return std::ranges::all_of(within, [](const Projection& step) {
+  const auto steps = std::views::iota(first, std::ranges::ssize(place.chain));
+  return std::ranges::all_of(steps, [&](std::ptrdiff_t at) {
     return std::visit(
         Overloaded{
             [](const ComponentProjection&) { return true; },
             [](const ElementProjection&) { return true; },
-            [](const IndexProjection&) { return true; },
+            // What a view is of is somebody else's storage.
+            [&](const IndexProjection&) {
+              return !unit.types.Get(PlaceTypeBefore(unit, fn, place, at))
+                          .Is<MachineSpanType>();
+            },
             // A member step that opens nothing is a capture of the closure
             // being built.
             [](const MemberProjection&) { return true; },
@@ -249,7 +254,7 @@ auto HoldsNothingYet(
             [](const DerefProjection&) { return false; },
             // Bits are written into the value already there.
             [](const SliceProjection&) { return false; }},
-        step);
+        place.chain[static_cast<std::size_t>(at)]);
   });
 }
 
@@ -264,7 +269,7 @@ void RequireInitializes(
       Overloaded{
           [](const Transient&) {},
           [&](const Place& place) {
-            if (!makes_value || !HoldsNothingYet(fn, allocated, place)) {
+            if (!makes_value || !HoldsNothingYet(unit, fn, allocated, place)) {
               const auto* base = std::get_if<Use>(&place.base);
               throw InternalError(
                   std::format(
@@ -756,7 +761,7 @@ void VerifyFunction(const CompilationUnit& unit, FunctionId id) {
   const auto in_function =
       diag::FailureContext::InFunction(declared.name, fn.span);
   const bool cannot_unwind = !declared.can_unwind;
-  const bool is_coroutine = unit.types.Get(fn.result_type).Is<CoroutineType>();
+  const bool is_coroutine = IsCoroutine(unit, fn);
   const std::vector<bool> allocated = AllocatedStorage(fn);
   for (const BasicBlock& block : fn.blocks) {
     for (const Instr& instr : block.instrs) {

@@ -263,7 +263,9 @@ void ReachCallee(const SubroutineRef& callee, const auto& reach) {
           [&](const MethodCallRef& ref) {
             reach(ref.receiver, OperandSlot::kOperand);
           },
-          [](const StaticMethodCallRef&) {}, [](const SystemSubroutineRef&) {},
+          [](const StaticMethodCallRef&) {},
+          [](const ResolvedMethodCallRef&) {},
+          [](const SystemSubroutineRef&) {},
           [&](const BuiltinMethodRef& ref) {
             if (ref.receiver.has_value()) {
               reach(*ref.receiver, OperandSlot::kOperand);
@@ -398,6 +400,7 @@ void ForEachExprNamed(const ExprData& data, const auto& reach) {
           [&](const ConversionExpr& e) { operand(e.operand); },
           [](const ConstantExpr&) {},
           [](const ElaborationConstantExpr&) {},
+          [](const ResolvedValueExpr&) {},
           [&](const ValueRangeExpr& e) { ReachValueRange(e, operand); },
           [&](const InsideExpr& e) {
             operand(e.lhs);

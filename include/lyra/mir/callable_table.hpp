@@ -39,8 +39,13 @@ struct CompilationUnit;
 // prototype. It never dispatches, so it is none of `callables`. Absent for a
 // class no object is ever built of: an interface (LRM 8.26) holds no storage
 // and is never constructed, so it has no construction to state.
+//
+// `introduced` is those of `callables` that introduce a behavior (LRM 8.20), in
+// the same order, and so by ascending identity, since a class takes each
+// identity after the last.
 struct DeclaredCallables {
   std::vector<CallableId> callables;
+  std::vector<CallableId> introduced;
   std::optional<CallableId> constructor;
 };
 

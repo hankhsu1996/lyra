@@ -31,19 +31,20 @@
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/array_iterator_method.hpp"
 #include "lyra/hir/callee_interface.hpp"
 #include "lyra/hir/class_ref.hpp"
-#include "lyra/hir/class_registry.hpp"
 #include "lyra/hir/constraint_id.hpp"
 #include "lyra/hir/conversion.hpp"
 #include "lyra/hir/declared_method.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_builders.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/method_id.hpp"
 #include "lyra/hir/namespace.hpp"
 #include "lyra/hir/primary.hpp"
 #include "lyra/hir/published_callable.hpp"
@@ -149,12 +150,60 @@ struct WrittenActuals {
 // What a call of the method `target` passes and awaits, as the class declaring
 // it declared the method, whichever unit that is.
 auto MethodInterfaceOf(
-    const UnitLowerer& unit_lowerer, const hir::ClassMethodTarget& target)
+    UnitLowerer& unit_lowerer, const hir::ClassMethodTarget& target)
     -> const hir::CalleeInterface& {
-  return unit_lowerer.Unit()
-      .classes.Declaration(target.owner)
+  return unit_lowerer.DeclarationOf(target.owner)
       .methods.Get(target.method)
       .prototype.interface;
+}
+
+// The same of a static method a body at `frame` names, one the specialization
+// it runs as settles by what the class of the body states of it.
+auto InterfaceOf(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const hir::StaticMethodRef& named) -> const hir::CalleeInterface& {
+  return *std::visit(
+      Overloaded{
+          [&](const hir::StaticMethodCallRef& method) {
+            return &MethodInterfaceOf(unit_lowerer, method.callee);
+          },
+          [&](const hir::ResolvedMethodCallRef& method) {
+            return &frame.resolved_by_specialization->relied_on.methods
+                        .Get(method.method)
+                        .prototype.interface;
+          }},
+      named);
+}
+
+// The method evaluating each default of `method`, of the class `declaring`, at
+// the positions `omitted`, where that class is an interface class (LRM 8.26.8);
+// none for any other class, whose defaults the object the call is made on
+// reaches.
+auto InterfaceDefaultsOf(
+    UnitLowerer& unit_lowerer, const slang::ast::ClassType& declaring,
+    const hir::ClassMethodTarget& method, std::span<const std::size_t> omitted,
+    const WalkFrame& frame, source::Span span)
+    -> diag::Result<std::vector<std::optional<hir::StaticMethodRef>>> {
+  std::vector<std::optional<hir::StaticMethodRef>> evaluators;
+  if (!declaring.isInterface || omitted.empty()) return evaluators;
+  const std::vector<std::optional<hir::MethodId>> defaults =
+      unit_lowerer.DeclarationOf(method.owner)
+          .methods.Get(method.method)
+          .defaults;
+  evaluators.resize(defaults.size());
+  for (const std::size_t position : omitted) {
+    const std::optional<hir::MethodId>& evaluator = defaults.at(position);
+    if (!evaluator.has_value()) {
+      throw InternalError(
+          "InterfaceDefaultsOf: a call omits a formal with no default -- "
+          "please report this as a bug");
+    }
+    auto named =
+        unit_lowerer.StaticMethodOf(declaring, *evaluator, frame, span);
+    if (!named) return std::unexpected(std::move(named.error()));
+    evaluators[position] = *std::move(named);
+  }
+  return evaluators;
 }
 
 // The class whose body is being lowered, which `this` is a handle of (LRM
@@ -1109,10 +1158,12 @@ auto LowerBuiltinClassMethodCall(
         hir::CallExpr{
             .callee =
                 hir::MethodCallRef{
-                    .receiver = *receiver,
+                    .receiver = lowerer.Owner().ObjectHavingMembersOf(
+                        *cls, *receiver, frame, span),
                     .callee =
                         hir::BuiltinHookCallee{.cls = *cls, .hook = *hook},
-                    .mode = *mode},
+                    .mode = *mode,
+                    .interface_defaults = {}},
             .arguments = std::move(arg_ids)});
   }
   auto object = ObjectOfCall(lowerer, frame, call.thisClass(), span);
@@ -1221,47 +1272,30 @@ auto LowerSubroutineCall(
     }
   }
 
-  // A static class method call (LRM 8.10): the target has no receiver, so it
-  // lowers to `StaticMethodCallRef` rather than `MethodCallRef`. The declaring
-  // class comes from slang's resolved callee, so an inherited static call
-  // reaches the base's arena the same way an instance-method call does under
-  // LRM 8.13.
-  bool is_type_associated = false;
-  if (declaring != nullptr) {
-    auto answered = unit_lowerer.IsTypeAssociatedMethod(*sym, span);
-    if (!answered) return std::unexpected(std::move(answered.error()));
-    is_type_associated = *answered;
-  }
-  if (is_type_associated) {
-    const auto& declaring_class = *declaring;
-    auto callee =
-        unit_lowerer.MakeClassMethodTarget(declaring_class, *sym, span);
+  // A static class method call (LRM 8.10) is made on no object. An inherited
+  // method is the one of the class declaring it (LRM 8.13).
+  if (declaring != nullptr && sym->flags.has(slang::ast::MethodFlags::Static)) {
+    auto callee = unit_lowerer.StaticMethodOf(
+        *declaring, unit_lowerer.MethodPositionIn(*declaring, *sym), frame,
+        span);
     if (!callee) return std::unexpected(std::move(callee.error()));
-    auto static_result_type = unit_lowerer.InternExpressionType(call, span);
-    if (!static_result_type) {
-      return std::unexpected(std::move(static_result_type.error()));
-    }
-    auto run_time_class =
-        unit_lowerer.RunTimeClassOf(declaring_class, frame, span);
-    if (!run_time_class) {
-      return std::unexpected(std::move(run_time_class.error()));
-    }
+    auto result_type = unit_lowerer.InternExpressionType(call, span);
+    if (!result_type) return std::unexpected(std::move(result_type.error()));
     auto arguments = std::move(actuals).Through(
-        MethodInterfaceOf(unit_lowerer, *callee), frame, span);
-    return BuildStaticMemberCall(
-        lowerer, frame, call,
-        hir::Expr{
-            .type = *static_result_type,
-            .data =
-                hir::CallExpr{
-                    .callee =
-                        hir::StaticMethodCallRef{
-                            .callee = *std::move(callee),
-                            .run_time_class = *std::move(run_time_class)},
-                    .arguments = std::move(arguments),
-                },
-            .span = frame.InternSpan(span),
-        });
+        InterfaceOf(unit_lowerer, frame, *callee), frame, span);
+    return std::visit(
+        [&](auto& named) {
+          return BuildStaticMemberCall(
+              lowerer, frame, call,
+              hir::Expr{
+                  .type = *result_type,
+                  .data =
+                      hir::CallExpr{
+                          .callee = std::move(named),
+                          .arguments = std::move(arguments)},
+                  .span = frame.InternSpan(span)});
+        },
+        *callee);
   }
 
   if (const slang::ast::Expression* this_class = call.thisClass();
@@ -1299,12 +1333,23 @@ auto LowerSubroutineCall(
     if (!receiver) return std::unexpected(std::move(receiver.error()));
     auto mode = InvocationModeOf(lowerer, frame, call, *receiver, span);
     if (!mode) return std::unexpected(std::move(mode.error()));
-    auto callee =
-        unit_lowerer.MakeClassMethodTarget(declaring_class, *sym, span);
+    // A formal left to its default takes the default of the method the source
+    // names (LRM 13.5.3), which an override may give another of, so such a call
+    // names that method whatever runs.
+    const bool dispatches =
+        *mode == hir::InvocationMode::kVirtual && actuals.omitted.empty();
+    auto callee = dispatches ? unit_lowerer.BehaviorNamedBy(*sym, span)
+                             : unit_lowerer.MakeClassMethodTarget(
+                                   declaring_class, *sym, span);
     if (!callee) return std::unexpected(std::move(callee.error()));
     auto method_result_type = unit_lowerer.InternExpressionType(call, span);
     if (!method_result_type) {
       return std::unexpected(std::move(method_result_type.error()));
+    }
+    auto interface_defaults = InterfaceDefaultsOf(
+        unit_lowerer, declaring_class, *callee, actuals.omitted, frame, span);
+    if (!interface_defaults) {
+      return std::unexpected(std::move(interface_defaults.error()));
     }
     auto arguments = std::move(actuals).Through(
         MethodInterfaceOf(unit_lowerer, *callee), frame, span);
@@ -1314,9 +1359,11 @@ auto LowerSubroutineCall(
             hir::CallExpr{
                 .callee =
                     hir::MethodCallRef{
-                        .receiver = *receiver,
-                        .callee = *std::move(callee),
-                        .mode = *mode},
+                        .receiver = unit_lowerer.ObjectHavingMembersOf(
+                            callee->owner, *receiver, frame, span),
+                        .callee = *callee,
+                        .mode = *mode,
+                        .interface_defaults = *std::move(interface_defaults)},
                 .arguments = std::move(arguments),
             },
         .span = frame.InternSpan(span),
@@ -1570,6 +1617,7 @@ auto LowerRandomizationCall(
     const slang::ast::ConstraintBlockSymbol& introducing =
         IntroducingConstraintBlock(*named->block);
     if (introducing.flags.has(slang::ast::ConstraintBlockFlags::Static)) {
+      lowerer.Owner().StateSpecialization();
       auto introducer = lowerer.Owner().ResolveClass(
           introducing.getParentScope()->asSymbol().as<slang::ast::ClassType>(),
           span);

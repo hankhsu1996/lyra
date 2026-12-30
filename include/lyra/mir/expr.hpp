@@ -11,7 +11,6 @@
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/mir/binary_op.hpp"
-#include "lyra/mir/block_body_ordinal.hpp"
 #include "lyra/mir/block_id.hpp"
 #include "lyra/mir/bring_up_entry.hpp"
 #include "lyra/mir/callable_id.hpp"
@@ -24,6 +23,7 @@
 #include "lyra/mir/field.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/local_ref.hpp"
+#include "lyra/mir/object_of_body.hpp"
 #include "lyra/mir/static_data_id.hpp"
 #include "lyra/mir/static_property_id.hpp"
 #include "lyra/mir/static_variable_id.hpp"
@@ -32,6 +32,7 @@
 #include "lyra/mir/unary_op.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/def_path.hpp"
 #include "lyra/support/value_operation.hpp"
 
 namespace lyra::mir {
@@ -698,17 +699,17 @@ struct FunctionRef {
   auto operator==(const FunctionRef&) const -> bool = default;
 };
 
-// The entry that makes an object of one body of another unit, or a block of
-// one block body of it, named as the code it is, as `FunctionRef` names a body
-// of this unit. The source declares no such entry, so it is named by the body
-// it makes and the unit that body realizes, and every target spells it from
-// those. `Expr::type` is the machine function type the unit published the
-// entry with, not the prototype-erased type a construction table holds it at,
-// which is a conversion of this.
+// The entry that makes `object` of one body of another unit, named as the code
+// it is, as `FunctionRef` names a body of this unit. The source declares no
+// such entry, so it is named by what it makes, the body making it and the unit
+// that body realizes, and every target spells it from those. `Expr::type` is
+// the machine function type the unit published the entry with, not the
+// prototype-erased type a construction table holds it at, which is a
+// conversion of this.
 struct ExternalObjectEntryRef {
   std::string unit_name;
   std::string body_name;
-  std::optional<BlockBodyOrdinal> block;
+  ObjectOfBody object;
 
   auto operator==(const ExternalObjectEntryRef&) const -> bool = default;
 };
@@ -723,6 +724,55 @@ struct DispatchEntryRef {
   CallableId method;
 
   auto operator==(const DispatchEntryRef&) const -> bool = default;
+};
+
+// The code of the method `name` of the class `of`, or of its constructor where
+// there is no name, as code that knows neither the class nor the method's
+// prototype enters it: with the object it runs on first, as the root every
+// object is, where it runs on one, and then every other parameter as the method
+// takes it. `of` is a class some unit declares, and the reference reads nothing
+// of what it declares, as a C declaration `extern void f();` states a function
+// and none of its prototype. `Expr::type` is the function type with its
+// prototype erased.
+struct MethodRef {
+  ClassId of;
+  std::optional<std::string> name;
+
+  auto operator==(const MethodRef&) const -> bool = default;
+};
+
+// The cell of the static property `name` of the class `of` (LRM 8.9), as code
+// that knows neither the class nor the property's type names it: `of` is a
+// class some unit declares, and the reference reads nothing of what it
+// declares. Only its address is taken, at the type of a pointer to nothing in
+// particular, so `Expr::type` is the void type.
+struct NamedStaticPropertyRef {
+  ClassId of;
+  support::QualifiedName name;
+
+  auto operator==(const NamedStaticPropertyRef&) const -> bool = default;
+};
+
+// The code of what `ExternalBringUpTarget` calls: a body the namespace of the
+// unit `unit_name` publishes for bringing its cells up. `Expr::type` is its
+// machine function type, taking nothing and answering nothing.
+struct BringUpRef {
+  std::string unit_name;
+  BringUpEntry entry;
+
+  auto operator==(const BringUpRef&) const -> bool = default;
+};
+
+// What creates an object of the class `of` in storage of its own, every member
+// of every class of its lineage at the value its type starts with, and runs no
+// constructor, as a C++ allocating constructor of a class with an empty
+// constructor body does. `of` is a class some unit declares that is no
+// interface, whichever unit defines it. `Expr::type` is its machine function
+// type, taking nothing and answering the object as the root every object is.
+struct CreationRef {
+  ClassId of;
+
+  auto operator==(const CreationRef&) const -> bool = default;
 };
 
 // What ends an object of the class `of`: each member, the class's own and then
@@ -763,8 +813,9 @@ struct InterfaceTableRef {
 // constant or code that exists whether or not this expression names it.
 using ReferenceTarget = std::variant<
     LocalRef, ConstantRef, StaticDataRef, StaticPropertyRef, StaticVariableRef,
-    FunctionRef, DispatchEntryRef, DestructorRef, DispatchTableRef,
-    InterfaceTableRef, ExternalObjectEntryRef>;
+    FunctionRef, DispatchEntryRef, MethodRef, NamedStaticPropertyRef,
+    BringUpRef, CreationRef, DestructorRef, DispatchTableRef, InterfaceTableRef,
+    ExternalObjectEntryRef>;
 
 // Names a declared thing. Reading it loads what the name reaches, assigning to
 // it stores there, and taking its address yields a pointer to it -- one node

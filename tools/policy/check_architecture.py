@@ -1588,6 +1588,8 @@ HIR_TEXT_FIELDS = {
     ("compilation_unit.hpp", "CompilationUnit", "name"): FOUND_IN_UNITS,
     ("compilation_unit.hpp", "CompilationUnit", "body_name"): FOUND_IN_UNITS,
     ("compilation_unit.hpp", "CompilationUnit", "source_name"): SPELLING,
+    ("compilation_unit.hpp", "CompilationUnit", "declared_in"):
+        FOUND_AT_RUN_TIME,
     ("covergroup.hpp", "BinConstruct", "name"): SPELLING,
     ("covergroup.hpp", "Coverpoint", "name"): SPELLING,
     ("covergroup.hpp", "CrossBin", "name"): SPELLING,
@@ -1602,6 +1604,7 @@ HIR_TEXT_FIELDS = {
     ("expr.hpp", "ConstraintBlockMode", "name"): FOUND_AT_RUN_TIME,
     ("expr.hpp", "StaticConstraintBlockMode", "block"): FOUND_AT_RUN_TIME,
     ("fixed_name.hpp", "NameBelowInstance", "text"): SPELLING,
+    ("fixed_name.hpp", "NameBelowSpecialization", "text"): SPELLING,
     ("fixed_name.hpp", "WholeName", "text"): SPELLING,
     ("foreign_export.hpp", "ForeignExportDecl", "foreign_name"): SPELLING,
     ("foreign_import.hpp", "ForeignImportDecl", "name"): SPELLING,
@@ -1639,6 +1642,10 @@ HIR_TEXT_FIELDS = {
     ("scope_class.hpp", "ScopeClassKey", "class_path"): SPELLING,
     ("signature_reads.hpp", "UnitSignatureRead", "unit_name"): SPELLING,
     ("signature_reads.hpp", "ValuesRead", "lowering"): SPELLING,
+    ("specialization_name.hpp", "OneSpecialization", "name"): SPELLING,
+    ("stated_run_time_class.hpp", "StatedMethod", "name"): SPELLING,
+    ("stated_run_time_class.hpp", "StatedStaticOfClass", "name"): SPELLING,
+    ("stated_run_time_class.hpp", "StatedRunTimeClass", "name"): SPELLING,
     ("structural_data_object.hpp", "StructuralDataObjectDecl", "name"):
         SPELLING,
     ("structural_scope.hpp", "GenerateBlockName", "name"): SPELLING,
@@ -1664,6 +1671,12 @@ HIR_TEXT_FIELDS = {
     ("unit_signatures.hpp", "UnitSignatures", "name"): SPELLING,
     ("unit_signatures.hpp", "UnitSignatures", "names"): SPELLING,
     ("unit_signatures.hpp", "SignatureReader", "reading_unit_"): SPELLING,
+    ("value_ref.hpp", "ProgramRunTimeClass", "specialization"):
+        FOUND_IN_UNITS,
+    ("value_ref.hpp", "ProgramRunTimeClass", "class_path"): SPELLING,
+    ("value_ref.hpp", "RunTimeClassPattern", "specialization"):
+        FOUND_IN_UNITS,
+    ("value_ref.hpp", "RunTimeClassPattern", "class_path"): SPELLING,
 }
 
 
@@ -1734,7 +1747,6 @@ HIR_LOOKUPS_BELOW = {
     (HIR_TO_MIR + "pattern.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "pattern_rendering.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "translate_type.cpp", "DefinitionOf"): FOUND_IN_TYPES,
-    (HIR_TO_MIR + "class_code.cpp", "PublishedClassOf"): FOUND_IN_SCOPES,
     (HIR_TO_MIR + "covergroup_lowerer.cpp", "PublishedClassOf"):
         FOUND_IN_SCOPES,
     (HIR_TO_MIR + "unit_lowerer.cpp", "PublishedClassOf"): FOUND_IN_SCOPES,

@@ -24,6 +24,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/linkage.hpp"
+#include "lyra/support/mutability.hpp"
 
 namespace lyra::backend::cpp {
 
@@ -147,7 +148,7 @@ auto StaticName(
 
 // In place, a constant is a static of its own, which a call of a lambda
 // defines with every constant it reaches before it:
-// `[]() -> const T& { static const T sv_held_0 = {...}; return sv_held_0; }()`.
+// `[]() -> T const& { static T const sv_held_0 = {...}; return sv_held_0; }()`.
 // A static whose initializer is a constant expression is initialized before
 // anything runs ([basic.start.static]/2), so reaching one then runs nothing.
 void WriteReference(
@@ -167,7 +168,9 @@ void WriteReference(
             std::vector<mir::ConstantId> statics;
             AppendReached(unit, constant, statics);
             const ConstantNaming inside = NamedByEnclosingStatics{statics};
-            Write(out, "[]() -> const ", CppType(unit, named.type), "& { ");
+            Write(
+                out, "[]() -> ", CppType(unit, named.type),
+                CppConstQualifier{support::Mutability::kReadOnly}, "& { ");
             for (const mir::ConstantId held : statics) {
               const mir::ConstantDecl& defined = unit.constants.Get(held);
               WriteStaticLocal(

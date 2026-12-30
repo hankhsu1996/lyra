@@ -19,14 +19,21 @@ every instance lowered from the body elaborated for it -- and a shared artifact 
 where distinct concrete forms are shown alike. Where they cannot be shown alike, concrete artifacts
 are retained, which is a correct outcome (an optimization miss, not a failure).
 
+Two kinds of definition are applied to arguments: a design element, whose applications are its
+instances, and a generic class (LRM 8.25), whose applications are types. One of a package's or a
+`$unit` scope's generic stands on its own, named from anywhere, and is lowered on its own; one of a
+generic a design element declares is held by that element's unit and lowered with it. Both kinds are
+shared by the same comparison. An instance's object holds the values its arguments gave it; a type
+has no such object, so its run-time class holds what its arguments gave it (invariant 13).
+
 Four words carry the model, each for one thing:
 
-| Word     | What it is                                                                                         | Named by                                               |
-| -------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Instance | an occurrence of a definition in the hierarchy (LRM 23.3)                                          | its hierarchical path (LRM 23.6)                       |
-| Lowering | one body the frontend elaborated and did not share, lowered for the instance it was elaborated for | that instance's hierarchical path                      |
-| Unit     | the lowerings whose published structure reads alike                                                | the definition, with the digest of what it publishes   |
-| Body     | the lowerings of one unit whose code comes out equal                                               | the unit's name, with the digest of the code it states |
+| Word     | What it is                                                                                                                                           | Named by                                                            |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Instance | an occurrence of a definition in the hierarchy (LRM 23.3)                                                                                            | its hierarchical path (LRM 23.6)                                    |
+| Lowering | one body the frontend elaborated and did not share, lowered for the instance it was elaborated for, or one specialization of a free-standing generic | that instance's hierarchical path, or the specialization's spelling |
+| Unit     | the lowerings whose published structure reads alike                                                                                                  | the definition, with the digest of what it publishes                |
+| Body     | the lowerings of one unit whose code comes out equal                                                                                                 | the unit's name, with the digest of the code it states              |
 
 ## The two questions
 
@@ -212,7 +219,10 @@ unequal.
   body, shared by every instance they serve.
 - How a unit, a body and a lowering are named, and how a definition, a value and a type are spelled
   in a name.
-- The rule for which parameter reads are fields of the object and which constants.
+- The rule for which parameter reads are fields of the object, which are read of a run-time class,
+  and which are constants.
+- What the code of a specialization states itself and what it leaves to the specialization it runs
+  for.
 
 ## Does Not Own
 
@@ -365,10 +375,12 @@ unequal.
     or a `$unit` scope's generic differing only in the instances their parameters' types belong to
     are one name, with one addition: where each such instance stands among those the specialization
     reaches, counting repeats, since which of its types are the same type is what its code can
-    compare (LRM 6.23). Specializations spelled alike are one unit, lowered once, and which of them
-    is lowered is settled by its instances' hierarchical paths rather than by where the frontend
-    allocated it, so every compilation of the design lowers the same one; the instances are applied
-    as the run makes each type ([`object_model.md`](object_model.md) invariant 14).
+    compare (LRM 6.23). Specializations spelled alike are lowered once, and which of them is lowered
+    is settled by its instances' hierarchical paths rather than by where the frontend allocated it,
+    so every compilation of the design lowers the same one; the instances are applied as the run
+    makes each type ([`object_model.md`](object_model.md) invariant 14). That spelling names the
+    specialization and never the artifact: which unit and which body it is are found as any
+    lowering's are (invariant 13).
 12. **What a body states is lowered as the expression the source wrote, never as the answer the
     front end settled, whether or not the standard requires a constant there.** A clause requiring a
     constant expression says the value is known before the program runs, a fact about the source,
@@ -389,6 +401,35 @@ unequal.
     instance (LRM 7.4.5, 11.5.1) -- the answer is read, and the body reads it as an elaboration
     constant, a value the object's construction table supplies as it supplies which body each child
     is, never compiled in, so code that states alike still compares alike.
+13. **A specialization of a generic class owns an identity and data; the code is a body's, and what
+    an argument changes reaches that code as data wherever the code does the same with it.** Every
+    specialization is a type of its own (LRM 8.25), with a run-time class of its own
+    ([`object_model.md`](object_model.md) invariant 14), and every free-standing one is lowered to
+    HIR. They are then grouped as every lowering is: one unit where what they publish reads alike,
+    one body where their HIR is equal (invariant 6). Nothing asks which argument is a class or which
+    parameter the text uses (invariant 3). What makes the comparison find them equal is what HIR
+    states of a thing another unit declares, which follows what the code relies on of it, as C++
+    tells an incomplete type from a complete one:
+    - A class the code only holds handles to is stated by its position among such classes, since a
+      handle is alike whatever class it is of (LRM 8.4). What a unit publishes states it the same
+      way, by where it first appears.
+    - A class it creates an object of or casts to, a static method or a constructor it calls, a
+      static property it names and a value parameter it reads are each stated by a position among
+      those this specialization resolves, with what the code relies on beside it -- a prototype, a
+      type. The run-time class the code runs for holds the thing itself at that position, as a
+      shared generic's dictionary does in CoreCLR and Go.
+    - Where the code relies on how the class is laid out or dispatches -- it extends it, reaches a
+      property of it, calls a virtual method it introduced -- the class is stated by its name.
+
+    So a width, a member's position or a base is in the code, and arguments that differ there are
+    two bodies: a lost share, never a wrong answer. Two arguments that are one class and two that
+    are two classes state different positions, and stay apart as they must where the code compares
+    its types (LRM 6.23). A value parameter every specialization of the unit holds alike is compiled
+    as its value in an optimized build, by invariant 4's rule for an object's. A referrer cannot see
+    which body a specialization came out as: a call of a method that is not virtual, from outside
+    the body, goes through the specialization, and one inside the body is direct. What each
+    specialization resolves is written by the design's root, which already states which body each
+    object is of, so one specialization more recompiles no body that others share.
 
 ## Boundary to Adjacent Layers
 
@@ -425,6 +466,15 @@ something other than computing the same function (its invariant 5)?
 - Predicting before lowering which parameters a declaration or a body relies on. It fails invariant
   3: the prediction is a list of how SystemVerilog lets a value reach a class, which has no end, and
   each miss is a wrong program rather than a lost share.
+- Deciding by the kind of an argument that specializations share code, as a compiler does whose
+  generics are checked against a constraint. It fails [`north_star.md`](north_star.md) invariant 3:
+  SystemVerilog checks each specialization's text against its own argument (LRM 8.25), so `obj.a`
+  may name members at two places of two classes, and only comparing the code says it is equal.
+- A shared body, or anything compiled with it, holding a list of the specializations it serves. It
+  fails [`north_star.md`](north_star.md) invariant 4: one specialization more would rebuild it.
+- Leaving it to the linker or the optimizer to fold bodies that came out equal. It fails
+  [`north_star.md`](north_star.md) invariant 1: each copy is still lowered and compiled, and copies
+  that name different classes do not fold.
 - Compiling, for one lowering, a body elaborated for an instance outside it. It fails invariant 8:
   that body states different types at the same positions.
 - A lowering compiling into a body an answer the frontend folded, other than the value of another
@@ -474,9 +524,9 @@ while each object still holds `Width` and `W` as at the lowest level. `INIT` abo
 instance and 1 to another, differs between the objects of its unit and is read from each at every
 level.
 
-`parameter type T = int` substituting a type parameter: T changes emitted types and operations.
-Distinct types produce distinct units. "Distinct" follows the language: a built-in type, or one
-built out of others, is told apart by its form, and a type the source declares -- a class, an
+`parameter type T = int` substituting a type parameter: T changes emitted types and operations, so a
+module handed distinct types is distinct units. "Distinct" follows the language: a built-in type, or
+one built out of others, is told apart by its form, and a type the source declares -- a class, an
 enumeration, a structure or a union, packed or not -- by its declaration (LRM 6.22.1, 8.3), so two
 declared alike are two. Which instance of a design element a declaration was elaborated for is no
 part of it: the children every instance of a module hands a type the module declares are one unit
@@ -489,3 +539,9 @@ one instance twice, the second two instances once each -- so they are two units 
 where `type(A) == type(B)` sizes a member. `lib::Pair #(p.narrow_e, p.narrow_e)` named by two
 instances whose ports are bound to different interface instances is one unit and one body, and two
 run-time classes.
+
+`Registry #(A, "a")` and `Registry #(B, "b")` of `class Registry #(type T = Base, string N = "")`,
+whose `create` does `T made = new; return made;` and prints `N`: one unit, one body and two run-time
+classes, each holding the class its `T` is, that class's constructor and its own `N`. Where `T`
+extends `Base` in both and `create` also reads a property of `Base`, they are still one body; where
+it reads a property `T` itself declares, `A` and `B` are named and there are two.

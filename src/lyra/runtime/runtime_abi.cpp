@@ -1605,6 +1605,7 @@ using lyra::abi::AccessSummary;
 using lyra::abi::ConstructionTable;
 using lyra::abi::ElaboratedScopeRecord;
 using lyra::abi::ObjectDefinition;
+using lyra::abi::RunTimeClass;
 using lyra::abi::ScopeDeclarations;
 using lyra::runtime::AccessReport;
 using lyra::runtime::Activation;
@@ -3529,13 +3530,13 @@ void lyra_rt_access_report_add_object(void* report, void* object) {
 }
 
 void lyra_rt_access_report_report_accesses(
-    void* report, const void* summary, void* on) {
+    void* report, const void* summary, const void* on) {
   static_cast<AccessReport*>(report)->ReportAccesses(
       static_cast<const AccessSummary*>(summary), on);
 }
 
 void lyra_rt_access_report_report_cells_read(
-    void* report, const void* summary, void* on) {
+    void* report, const void* summary, const void* on) {
   static_cast<AccessReport*>(report)->ReportCellsRead(
       static_cast<const AccessSummary*>(summary), on);
 }
@@ -4293,6 +4294,13 @@ auto lyra_rt_hierarchy_segment_make(
       SpanAt<const std::int64_t>(indices, indices_count));
 }
 
+auto lyra_rt_name_below_run_time_class(
+    const void* cls, const void* below, void* out) -> void* {
+  return Emplace(
+      out, lyra::runtime::NameBelowRunTimeClass(
+               static_cast<const RunTimeClass*>(cls), Read<String>(below)));
+}
+
 auto lyra_rt_hierarchical_path_of(void* self, const void* below, void* out)
     -> void* {
   return Emplace(
@@ -4393,6 +4401,22 @@ auto lyra_rt_self_handle(void* self, void* out) -> void* {
   return Emplace(out, lyra::runtime::SelfHandle(static_cast<GcObject*>(self)));
 }
 
+auto lyra_rt_create_object_of_resolved_definition(
+    const void* cls, std::int64_t position, void* out) -> void* {
+  return Emplace(
+      out, lyra::runtime::CreateObjectOfResolvedDefinition(
+               static_cast<const RunTimeClass*>(cls), position));
+}
+
+auto lyra_rt_dynamic_cast_to_resolved_definition(
+    const void* handle, const void* cls, std::int64_t position, void* out)
+    -> void* {
+  return Emplace(
+      out, lyra::runtime::DynamicCastToResolvedDefinition(
+               Read<ObjectRef>(handle), static_cast<const RunTimeClass*>(cls),
+               position));
+}
+
 auto lyra_rt_dynamic_cast(const void* handle, const void* definition, void* out)
     -> void* {
   return Emplace(
@@ -4405,63 +4429,78 @@ auto lyra_rt_dynamic_cast_to_run_time_class(
     const void* handle, const void* cls, void* out) -> void* {
   return Emplace(
       out, lyra::runtime::DynamicCastToRunTimeClass(
-               Read<ObjectRef>(handle),
-               static_cast<const lyra::runtime::RunTimeClass*>(cls)));
+               Read<ObjectRef>(handle), static_cast<const RunTimeClass*>(cls)));
 }
 
 auto lyra_rt_load_run_time_class(
-    void* runtime, const void* definition, void* instances,
-    std::uint64_t instances_count) -> void* {
+    void* runtime, const void* definition, const void* pattern, void* instances,
+    std::uint64_t instances_count) -> const void* {
   return lyra::runtime::LoadRunTimeClass(
       *static_cast<RuntimeEffects*>(runtime),
       static_cast<const ObjectDefinition*>(definition),
+      static_cast<const lyra::abi::RunTimeClassPattern*>(pattern),
       std::span<lyra::runtime::Scope* const>(
           static_cast<lyra::runtime::Scope* const*>(instances),
           instances_count));
 }
 
-auto lyra_rt_run_time_class_instance(
+auto lyra_rt_run_time_class_resolved_static(
     const void* cls, std::int64_t position) noexcept -> void* {
-  return lyra::runtime::RunTimeClassInstance(
-      static_cast<const lyra::runtime::RunTimeClass*>(cls), position);
+  return lyra::runtime::RunTimeClassResolvedStatic(
+      static_cast<const RunTimeClass*>(cls), position);
 }
 
-auto lyra_rt_run_time_class_resolved_class(
-    const void* cls, std::int64_t position) noexcept -> void* {
-  return lyra::runtime::RunTimeClassResolvedClass(
-      static_cast<const lyra::runtime::RunTimeClass*>(cls), position);
+void lyra_rt_initialize_resolved_static(
+    void* runtime, const void* cls, std::int64_t position) {
+  lyra::runtime::InitializeResolvedStatic(
+      *static_cast<RuntimeEffects*>(runtime),
+      static_cast<const RunTimeClass*>(cls), position);
 }
 
-auto lyra_rt_run_time_class_primary_super(
-    const void* cls, std::int64_t depth) noexcept -> void* {
-  return lyra::runtime::RunTimeClassPrimarySuper(
-      static_cast<const lyra::runtime::RunTimeClass*>(cls), depth);
-}
-
-auto lyra_rt_run_time_class_statics(const void* cls) noexcept -> void* {
-  return lyra::runtime::RunTimeClassStatics(
-      static_cast<const lyra::runtime::RunTimeClass*>(cls));
+void lyra_rt_initialize_resolved_definition(
+    void* runtime, const void* cls, std::int64_t position) {
+  lyra::runtime::InitializeResolvedDefinition(
+      *static_cast<RuntimeEffects*>(runtime),
+      static_cast<const RunTimeClass*>(cls), position);
 }
 
 void lyra_rt_link_run_time_class(
-    void* cls, void* base, void* local_interfaces,
-    std::uint64_t local_interfaces_count, void* resolved_classes,
-    std::uint64_t resolved_classes_count, const void* statics) {
-  using lyra::runtime::RunTimeClass;
+    const void* cls, const void* base, void* local_interfaces,
+    std::uint64_t local_interfaces_count) {
   lyra::runtime::LinkRunTimeClass(
-      static_cast<RunTimeClass*>(cls), static_cast<RunTimeClass*>(base),
-      std::span<RunTimeClass* const>(
-          static_cast<RunTimeClass* const*>(local_interfaces),
-          local_interfaces_count),
-      std::span<RunTimeClass* const>(
-          static_cast<RunTimeClass* const*>(resolved_classes),
-          resolved_classes_count),
-      Read<ObjectRef>(statics));
+      static_cast<const RunTimeClass*>(cls),
+      static_cast<const RunTimeClass*>(base),
+      std::span<const RunTimeClass* const>(
+          static_cast<const RunTimeClass* const*>(local_interfaces),
+          local_interfaces_count));
+}
+
+void lyra_rt_register_run_time_class(void* runtime, const void* cls) {
+  lyra::runtime::RegisterRunTimeClass(
+      *static_cast<RuntimeEffects*>(runtime),
+      static_cast<const RunTimeClass*>(cls));
+}
+
+void lyra_rt_keep_run_time_class_statics(
+    void* runtime, const void* cls, const void* statics) {
+  lyra::runtime::KeepRunTimeClassStatics(
+      *static_cast<RuntimeEffects*>(runtime),
+      static_cast<const RunTimeClass*>(cls), Read<ObjectRef>(statics));
+}
+
+void lyra_rt_initialize_run_time_class(void* runtime, const void* cls) {
+  lyra::runtime::InitializeRunTimeClass(
+      *static_cast<RuntimeEffects*>(runtime),
+      static_cast<const RunTimeClass*>(cls));
 }
 
 void lyra_rt_initialize_run_time_classes(void* runtime) {
   lyra::runtime::InitializeRunTimeClasses(
       *static_cast<RuntimeEffects*>(runtime));
+}
+
+void lyra_rt_activate_run_time_classes(void* runtime) {
+  lyra::runtime::ActivateRunTimeClasses(*static_cast<RuntimeEffects*>(runtime));
 }
 
 auto lyra_rt_interface_table(const void* object, const void* iface) -> const

@@ -37,7 +37,7 @@ auto ObjectEventSourceOf(
     -> mir::ExprId {
   return Call(
       unit, block, support::BuiltinFn::kObjectEventSource, std::nullopt, object,
-      mir::ErasedPointer(unit.types));
+      mir::ErasedPointer(unit.types, support::Mutability::kMutable));
 }
 
 auto PropertyStorage(

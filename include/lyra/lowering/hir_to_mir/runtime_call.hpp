@@ -46,8 +46,9 @@ void WrapInScopeStaticInitExtent(
     const UnitLowerer& unit_lowerer, const WalkFrame& init_frame,
     mir::Block& body);
 
-// The same for a declaration a namespace holds (LRM 26.2). A namespace is not
-// instantiated, so its RNG is the one the run holds under the unit's name.
+// The same for a declaration a namespace holds (LRM 26.2), a static property of
+// a class declared there included, whichever unit holds the class. A namespace
+// is not instantiated, so its RNG is the one the run holds under its name.
 void WrapInNamespaceStaticInitExtent(
     const UnitLowerer& unit_lowerer, mir::Block& body);
 
@@ -200,7 +201,15 @@ struct DelayRead {
     const mir::CompilationUnit& unit, const WalkFrame& frame, std::string below)
     -> mir::ExprId;
 
-// The same for the instance object `instance` points to, built in `block`.
+// The name of the class specialization the body `frame` writes runs as, which
+// its run-time class answers, followed by `below`, the part of a name below it
+// which its text fixes. Built in the block `frame` builds into.
+[[nodiscard]] auto BuildNameBelowRunTimeClassExpr(
+    const mir::CompilationUnit& unit, const WalkFrame& frame, std::string below)
+    -> mir::ExprId;
+
+// `BuildNameBelowInstanceExpr` for the instance object `instance` points to,
+// built in `block`.
 [[nodiscard]] auto BuildNameBelowInstanceExpr(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId instance,
     std::string below) -> mir::ExprId;
@@ -209,8 +218,9 @@ struct DelayRead {
 // report name: the hierarchical name of the scope `frame` lowers in -- the
 // innermost named block around it when there is one (LRM 9.3.5), a task or
 // function when it sits in one (LRM 23.9), and the body's own scope otherwise.
-// Where no instance holds the declaration -- a package, `$unit`, a class
-// declared in either -- the whole name is a constant. A deferred caller
+// A class specialization the program states answers its own name, at run time
+// too. Where neither holds the declaration -- a package, `$unit`, any other
+// class declared in either -- the whole name is a constant. A deferred caller
 // ($strobe, an NBA) reaches the instance the way it reaches the rest of its
 // operands, so a delayed fire still reads the issuing scope's name. Built in
 // the block `frame` builds into.

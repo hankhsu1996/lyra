@@ -1,20 +1,16 @@
 #pragma once
 
-#include <cstddef>
 #include <optional>
 #include <vector>
 
-#include "lyra/base/hash.hpp"
-#include "lyra/base/id.hpp"
-#include "lyra/base/interner.hpp"
 #include "lyra/base/registry.hpp"
-#include "lyra/hir/class_id.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/field_id.hpp"
 #include "lyra/hir/fixed_name.hpp"
 #include "lyra/hir/method_id.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_scope.hpp"
+#include "lyra/hir/resolved_members.hpp"
 #include "lyra/hir/static_property_id.hpp"
 #include "lyra/hir/subroutine.hpp"
 #include "lyra/hir/value_ref.hpp"
@@ -73,55 +69,16 @@ struct BaseCall {
   auto operator==(const BaseCall&) const -> bool = default;
 };
 
-// The position of one instance among those a run-time class is applied to
-// (LRM 6.22, 8.25), the instance declaring the class first where one does.
-struct InstancePositionTag {
-  static constexpr bool kStableWithinBody = true;
-};
-using InstancePosition = base::Id<InstancePositionTag>;
-
-inline constexpr InstancePosition kDeclaringInstancePosition{0};
-
-// A class a run-time class of a specialization a namespace holds resolves as
-// it is linked (LRM 8.25): `cls`, applied to the instances at `positions` among
-// those the specialization is applied to, in `cls`'s order of them.
-struct RunTimeClassReference {
-  ClassId cls;
-  std::vector<InstancePosition> positions;
-
-  auto operator==(const RunTimeClassReference&) const -> bool = default;
-
-  struct Hash {
-    auto operator()(const RunTimeClassReference& reference) const
-        -> std::size_t {
-      std::size_t seed = reference.cls.value;
-      for (const InstancePosition position : reference.positions) {
-        base::HashCombine(seed, position.value);
-      }
-      return seed;
-    }
-  };
-};
-
-// The run-time classes a class of instances a namespace holds references, each
-// kept once however many of its bodies name it.
-using RunTimeClassReferences = base::Interner<
-    RunTimeClassReference, RunTimeClassReferenceId,
-    RunTimeClassReference::Hash>;
-
-// What linking each run-time class of a class that is a type of instances
-// (LRM 6.22, 8.25) fills in from other run-time classes: what the class
-// extends, where that is such a type too, and each interface class of
-// instances its declaration names -- what it implements, or what an interface
-// class extends (LRM 8.26.2) -- in the order written, an object of the class
-// being of each. A class of instances a namespace holds also lists
-// `references`, every one its bodies and these name, which a reach of its own
-// names a position of; any other class reaches them as slots of the scope
-// declaring it.
+// What linking each run-time class of a class an instance declares (LRM 6.22)
+// fills in from other run-time classes, read off that instance: what the class
+// extends, where that has one, and each interface class its declaration names
+// that has one -- what it implements, or what an interface class extends (LRM
+// 8.26.2) -- in the order written, an object of the class being of each. Empty
+// for a class a namespace holds, whose specializations may share the class's
+// bodies and each settle these apart from them.
 struct RunTimeClassLinkage {
   std::optional<RunTimeClassReach> base;
   std::vector<RunTimeClassReach> local_interfaces;
-  RunTimeClassReferences references;
 
   auto operator==(const RunTimeClassLinkage&) const -> bool = default;
 };
@@ -167,8 +124,11 @@ struct RunTimeClassLinkage {
 // base's construction, so "nobody computed the arguments" is not a state this
 // reaches.
 //
-// `run_time_class` is what the class names of the types the run makes, where
-// it is a type of instances, and empty otherwise.
+// `run_time_class_linkage` is what linking a run-time class of the class reads
+// off the instance declaring it, and empty where none does.
+//
+// `resolved` is what its code relies on of the members it names of classes the
+// specialization the code runs as settles (LRM 8.25).
 //
 // `field_inits` peers with `constructor` for the same reason: an initializer
 // executes as part of the class's construction protocol before the user
@@ -181,9 +141,8 @@ struct RunTimeClassLinkage {
 // expression tree (LRM 10.5), kept separate from the constructor body because
 // such an initializer runs once for the cell rather than once per instance
 // constructed. It is a bare `ProceduralBody` -- no `self`, no receiver --
-// because the code carries no per-instance context. They run once for the
-// class where it is a type of no instance, and once for each of its run-time
-// classes otherwise.
+// because the code carries no per-instance context. They run once for each
+// run-time class of the class, and once for a class that has none.
 //
 // `static_property_inits` pairs each source-written `= value` initializer
 // with what the class keeps that it sets -- its static properties in source
@@ -206,6 +165,7 @@ struct ClassDecl {
   SubroutineDecl constructor;
   BaseCall base_call;
   RunTimeClassLinkage run_time_class_linkage;
+  ResolvedMembers resolved;
   std::vector<FieldInit> field_inits;
   ProceduralBody static_init;
   std::vector<StaticPropertyInit> static_property_inits;

@@ -25,12 +25,13 @@ struct ClockingEventProcess {
   source::SpanId written_at;
 };
 
-// The processes of what `ctor_frame` stands on, an object or a namespace, that
-// run what its clocking events have evaluated at each tick: its concurrent
-// assertions (LRM 16.5) and the histories of its sampled value functions (LRM
-// 16.9.3). Nothing those do waits on its own, and LRM 4.7 leaves the order
-// among them open, so an event has one process, which waits for the event and
-// then runs, in the Observed region, whatever was written into it, for ever.
+// The processes of what `ctor_frame` stands on, an object, a run-time class or
+// a namespace, that run what its clocking events have evaluated at each tick:
+// its concurrent assertions (LRM 16.5) and the histories of its sampled value
+// functions (LRM 16.9.3). Nothing those do waits on its own, and LRM 4.7 leaves
+// the order among them open, so an event has one process, which waits for the
+// event and then runs, in the Observed region, whatever was written into it,
+// for ever.
 //
 // Non-movable: the frames it hands out refer to the processes it holds.
 class ClockingEventProcesses {

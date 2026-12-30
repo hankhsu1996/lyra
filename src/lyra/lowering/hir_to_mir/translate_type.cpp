@@ -11,6 +11,7 @@
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/integral_constant.hpp"
 #include "lyra/hir/packed_layout.hpp"
+#include "lyra/hir/specialization_name.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_definition.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
@@ -108,7 +109,7 @@ void UnitLowerer::DefineRecord(const hir::Type& source, mir::RecordId id) {
     return;
   }
   const hir::TypeDeclarationRef& declaration = *source.NamedDeclaration();
-  const bool is_own = hir_->IsItself(declaration.unit_name);
+  const bool is_own = hir_->Declares(declaration);
   const auto declared =
       [&](std::variant<
           mir::StructRecord, mir::UnionRecord, mir::TaggedUnionRecord>
@@ -116,6 +117,7 @@ void UnitLowerer::DefineRecord(const hir::Type& source, mir::RecordId id) {
         return mir::RecordDecl{
             .defining_unit =
                 is_own ? std::nullopt : std::optional{declaration.unit_name},
+            .specialization = hir::TextOf(declaration.specialization),
             .path = declaration.path,
             .shape = std::move(shape),
             .layout = mir::LanguageLayout{}};
@@ -192,6 +194,7 @@ auto UnitLowerer::CStructureOf(
       record.declaration,
       mir::RecordDecl{
           .defining_unit = std::nullopt,
+          .specialization = std::nullopt,
           .path =
               support::DefPath{
                   .data = {support::ForeignLayoutStep{.position = position}}},
@@ -370,8 +373,12 @@ auto UnitLowerer::TranslateType(const hir::Type& type) -> mir::Type {
             return mir::Type{
                 mir::UnmanagedRefType{.pointee = unit_.builtins.void_type}};
           },
-          // A class handle is a managed reference to the class object.
+          // A class handle is a managed reference to the class object, seen as
+          // an object of any class where the code states none.
           [&](const hir::ClassHandleType& src) -> mir::Type {
+            if (hir_->classes.IsOnlyHeld(src.class_id)) {
+              return unit_.types.Get(mir::ObjectRootHandle(unit_.types));
+            }
             return mir::Type{
                 mir::ManagedRefType{.pointee = ClassPointee(src.class_id)}};
           },

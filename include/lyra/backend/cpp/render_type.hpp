@@ -333,6 +333,24 @@ void WriteOne(TargetText& out, const CppNoDestructor& holder);
 // The member of that holder a name of the variable reaches the variable as.
 [[nodiscard]] auto CppNoDestructorMember() -> std::string_view;
 
+// What creates an object of the class `of`, a class C++ knows whole, and enters
+// no constructor of the design's: `lyra::runtime::CreateObjectOf<C>`.
+struct CppObjectCreator {
+  CppClassRef of;
+};
+
+void WriteOne(TargetText& out, const CppObjectCreator& creator);
+
+// The code of the member function `method` of the class `of` as code that knows
+// neither enters it: `lyra::runtime::MethodEntry<&C::f>::kCode`. Naming a
+// member needs the class defined.
+struct CppMethodEntry {
+  CppClassRef of;
+  CppName method;
+};
+
+void WriteOne(TargetText& out, const CppMethodEntry& entry);
+
 // What ends an object of the class `of`, a class C++ knows whole: every member,
 // then the storage the object was created in,
 // `lyra::runtime::EndObjectOf<C>`.

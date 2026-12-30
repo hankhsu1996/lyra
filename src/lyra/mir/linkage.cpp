@@ -97,7 +97,15 @@ auto LinkageOf(const CompilationUnit& unit, const StaticDataKey& key)
           [&](const CallableAccesses& of) {
             return LinkageOf(unit, CallableTarget{.callable = of.callable});
           },
+          [&](const MethodAccesses& of) { return LinkageOf(unit, of.cls); },
           [&](const ClassDefinition& of) { return LinkageOf(unit, of.cls); },
+          // The design root alone defines these, once for the program.
+          [](const ProgramRunTimeClass&) {
+            return support::Linkage::kExternal;
+          },
+          [](const RunTimeClassPattern&) {
+            return support::Linkage::kExternal;
+          },
           // Every body building the scope declaring the typedef defines it
           // alike, as each defines a record of the unit's.
           [](const TypedefTypespec&) { return support::Linkage::kShared; },

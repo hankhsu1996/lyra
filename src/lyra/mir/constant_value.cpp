@@ -16,6 +16,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/local_ref.hpp"
+#include "lyra/mir/object_of_body.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/support/mutability.hpp"
 
@@ -50,6 +51,19 @@ void HashTarget(std::size_t& seed, const ReferenceTarget& target) {
           [&](const DispatchEntryRef& r) {
             base::HashField(seed, r.method.value);
           },
+          [&](const MethodRef& r) {
+            base::HashField(seed, r.of.value);
+            base::HashField(seed, r.name);
+          },
+          [&](const NamedStaticPropertyRef& r) {
+            base::HashField(seed, r.of.value);
+            base::HashField(seed, r.name);
+          },
+          [&](const BringUpRef& r) {
+            base::HashField(seed, r.unit_name);
+            base::HashField(seed, r.entry);
+          },
+          [&](const CreationRef& r) { base::HashField(seed, r.of.value); },
           [&](const DestructorRef& r) { base::HashField(seed, r.of.value); },
           [&](const DispatchTableRef& r) { base::HashField(seed, r.of.value); },
           [&](const InterfaceTableRef& r) {
@@ -59,9 +73,17 @@ void HashTarget(std::size_t& seed, const ReferenceTarget& target) {
           [&](const ExternalObjectEntryRef& r) {
             base::HashField(seed, r.unit_name);
             base::HashField(seed, r.body_name);
-            base::HashField(seed, r.block.transform([](BlockBodyOrdinal b) {
-              return b.value;
-            }));
+            base::HashField(seed, r.object.index());
+            std::visit(
+                Overloaded{
+                    [](const RootObject&) {},
+                    [&](BlockBodyOrdinal block) {
+                      base::HashField(seed, block.value);
+                    },
+                    [&](const StaticsObject& statics) {
+                      base::HashField(seed, statics.class_path);
+                    }},
+                r.object);
           }},
       target);
 }
@@ -138,6 +160,10 @@ auto PointsAtData(const ReferenceTarget& to) -> bool {
           [](const StaticVariableRef&) { return true; },
           [](const FunctionRef&) { return false; },
           [](const DispatchEntryRef&) { return false; },
+          [](const MethodRef&) { return false; },
+          [](const NamedStaticPropertyRef&) { return true; },
+          [](const BringUpRef&) { return false; },
+          [](const CreationRef&) { return false; },
           [](const DestructorRef&) { return false; },
           [](const DispatchTableRef&) { return false; },
           [](const InterfaceTableRef&) { return false; },

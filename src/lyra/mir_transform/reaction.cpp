@@ -40,6 +40,7 @@
 #include "lyra/mir_transform/node_ref.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/linkage.hpp"
+#include "lyra/support/mutability.hpp"
 #include "lyra/support/start_kind.hpp"
 
 namespace lyra::mir_transform {
@@ -455,8 +456,10 @@ auto SetupCodeOf(
   for (const mir::LocalId id : process.locals.Ids()) {
     code.locals.Add(process.locals.Get(id));
   }
-  const mir::LocalId object = code.AddLocal(mir::ErasedPointer(unit.types));
-  const mir::LocalId reaction = code.AddLocal(mir::ErasedPointer(unit.types));
+  const mir::TypeId erased =
+      mir::ErasedPointer(unit.types, support::Mutability::kMutable);
+  const mir::LocalId object = code.AddLocal(erased);
+  const mir::LocalId reaction = code.AddLocal(erased);
   code.params = {object, reaction};
   code.result_type = unit.builtins.machine_bool;
   code.named_locals = process.named_locals;
@@ -480,7 +483,8 @@ auto PassCodeOf(
   for (const mir::LocalId id : process.locals.Ids()) {
     code.locals.Add(process.locals.Get(id));
   }
-  const mir::LocalId object = code.AddLocal(mir::ErasedPointer(unit.types));
+  const mir::LocalId object = code.AddLocal(
+      mir::ErasedPointer(unit.types, support::Mutability::kMutable));
   code.params = {object};
   code.result_type = unit.builtins.void_type;
   code.named_locals = process.named_locals;
@@ -492,7 +496,8 @@ auto PassCodeOf(
 auto RestoreErased(
     const mir::CompilationUnit& unit, BlockRebuild& rebuild, mir::LocalId from,
     mir::LocalId to, mir::TypeId type) -> mir::StmtId {
-  const mir::TypeId erased = mir::ErasedPointer(unit.types);
+  const mir::TypeId erased =
+      mir::ErasedPointer(unit.types, support::Mutability::kMutable);
   const mir::ExprId read = rebuild.Add(
       mir::MakeCopyExpr(
           rebuild.Add(mir::MakeLocalRefExpr(from, erased)), erased));
@@ -550,7 +555,8 @@ auto SetupOf(
     const ReactionShape& shape) -> mir::CallableCode {
   SetupCode part = SetupCodeOf(unit, process);
   const mir::Block& body = process.Body();
-  const mir::TypeId erased = mir::ErasedPointer(unit.types);
+  const mir::TypeId erased =
+      mir::ErasedPointer(unit.types, support::Mutability::kMutable);
   const RebuildRules rules{
       .expr = [&](BlockRebuild& rebuild,
                   mir::ExprId id) -> std::optional<mir::Expr> {

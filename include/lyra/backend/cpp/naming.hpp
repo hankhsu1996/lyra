@@ -23,6 +23,7 @@
 #include "lyra/mir/dispatch_table.hpp"
 #include "lyra/mir/field.hpp"
 #include "lyra/mir/local.hpp"
+#include "lyra/mir/object_of_body.hpp"
 #include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/static_property_id.hpp"
@@ -33,6 +34,7 @@
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/integral_operation.hpp"
 #include "lyra/support/library_callback.hpp"
+#include "lyra/support/scope_kind.hpp"
 #include "lyra/support/value_operation.hpp"
 #include "lyra/support/value_step.hpp"
 
@@ -249,9 +251,8 @@ struct MintedSourceName {
 
 // The name a method that takes part in dispatch, or answers what the runtime
 // library asks of an object, is spelled by in every unit naming it: as the
-// source wrote it, as the library names the function it answers, for the body
-// answering an object's run-time class, `sv_run_time_class`.
-using CppDispatchName = std::variant<SourceName, VerbatimName, MintedWord>;
+// source wrote it, or as the library names the function it answers.
+using CppDispatchName = std::variant<SourceName, VerbatimName>;
 
 // The name of the entry of a method, made from the method's dispatch name:
 // `sv_entry_f` for the entry of a method `f`. A method is named alike in every
@@ -286,11 +287,22 @@ struct StaticDataName {
   source::SpanId piece;
 };
 
+// The name of what the program states of the run-time classes of a class (LRM
+// 8.25), made from the word for what that is, the name of the specialization it
+// is of and the scopes leading to its class there, spelled as a path name's
+// steps are: `sv_run_time_class_n3_p_C_c1_C`. The design root defines every one
+// of them in its own namespace, so the specialization is part of the name.
+struct RunTimeClassName {
+  std::string_view what;
+  std::string_view specialization;
+  std::span<const support::DefPathData> steps;
+};
+
 // Any of the above, for a declaration whose kind decides which.
 using CppName = std::variant<
     SourceName, MintedName, MintedWord, VerbatimName, MintedPathName,
     MintedStaticName, MintedSourceName, EntryName, DefinitionName,
-    AccessSummaryName, StaticDataName>;
+    AccessSummaryName, StaticDataName, RunTimeClassName>;
 
 void WriteOne(TargetText& out, SourceName name);
 void WriteOne(TargetText& out, const MintedName& name);
@@ -303,6 +315,7 @@ void WriteOne(TargetText& out, const EntryName& name);
 void WriteOne(TargetText& out, const DefinitionName& name);
 void WriteOne(TargetText& out, const AccessSummaryName& name);
 void WriteOne(TargetText& out, StaticDataName name);
+void WriteOne(TargetText& out, RunTimeClassName name);
 void WriteOne(TargetText& out, const CppName& name);
 
 [[nodiscard]] inline auto ToCppName(std::string_view name) -> SourceName {
@@ -475,9 +488,6 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
           },
           [](support::LibraryCallback callback) -> CppDispatchName {
             return VerbatimName{.text = support::LibraryCallbackName(callback)};
-          },
-          [](mir::RunTimeClassName) -> CppDispatchName {
-            return MintedWord{.word = "run_time_class"};
           }},
       mir::DispatchNameOf(unit, method));
 }
@@ -502,11 +512,11 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
 // The name of a function a class owns -- a method, a process, a lifecycle
 // body, or the entry of a method -- spelled from what MIR says spells it: an
 // entry as the method it enters, a body answering a library callback as the
-// callback, the body recording in a new object of a covergroup's class the
-// instance it belongs to as `sv_record_declaring_instance`, the class's copy
-// assignment as `sv_copy_assignment`, a named body by its
-// name, and any other as `sv_body_<n>`, `n` where it stands among the class's
-// callables. The declaration, the definition and every call take it from here.
+// callback, the body recording in a new object of a covergroup's class what
+// declares the covergroup as `sv_record_declarer`, the class's copy assignment
+// as `sv_copy_assignment`, a named body by its name, and any other as
+// `sv_body_<n>`, `n` where it stands among the class's callables. The
+// declaration, the definition and every call take it from here.
 //
 // It spells only a body a class declares, because a function of a namespace can
 // also be reached by a foreign linkage name or as a fixed entry, which this
@@ -522,8 +532,8 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
             return VerbatimName{
                 .text = support::LibraryCallbackName(reach.callback)};
           },
-          [](mir::ReachedAsDeclaringInstanceRecorder) -> CppName {
-            return MintedWord{.word = "record_declaring_instance"};
+          [](mir::ReachedAsDeclarerRecorder) -> CppName {
+            return MintedWord{.word = "record_declarer"};
           },
           [](mir::ReachedAsCopyAssignment) -> CppName {
             return MintedWord{.word = "copy_assignment"};
@@ -912,6 +922,14 @@ inline void WriteOne(TargetText& out, const ClosureQualifiedName& ref) {
   return MintedWord{.word = "construct"};
 }
 
+// The member function a class's method the source declares as `name` is, or its
+// constructor where there is no name.
+[[nodiscard]] inline auto CppMethodMemberName(
+    const std::optional<std::string>& name) -> CppName {
+  if (name.has_value()) return ToCppName(*name);
+  return CppConstructorMemberName();
+}
+
 // The name of a constant of the unit, `sv_const_<n>`: a position in the unit's
 // list of constants, since the source wrote the value and no name.
 [[nodiscard]] inline auto CppConstantName(mir::ConstantId constant)
@@ -1139,13 +1157,25 @@ inline void WriteOne(TargetText& out, const ClassDetailPath& path) {
 }
 
 // `sv_create`, the entry that makes an object of a body, in that body's
-// namespace, or `sv_create_block_<n>` for the block body standing at `block`
-// among the body's. The source names none, but the design root's tables name
-// it, so it is a fixed spelling both units write.
-[[nodiscard]] inline auto CppObjectEntryName(
-    std::optional<mir::BlockBodyOrdinal> block) -> CppName {
-  if (!block.has_value()) return MintedWord{.word = "create"};
-  return MintedCppName("create_block", block->value);
+// namespace, `sv_create_block_<n>` for the block body standing at `n` among the
+// body's, or `sv_create_statics_c5_Quiet` for what holds the static properties
+// of a class, named by the class's path. The source names none, but the design
+// root's data names it, so it is a fixed spelling both units write.
+[[nodiscard]] inline auto CppObjectEntryName(const mir::ObjectOfBody& object)
+    -> CppName {
+  return std::visit(
+      Overloaded{
+          [](const mir::RootObject&) -> CppName {
+            return MintedWord{.word = "create"};
+          },
+          [](mir::BlockBodyOrdinal block) -> CppName {
+            return MintedCppName("create_block", block.value);
+          },
+          [](const mir::StaticsObject& statics) -> CppName {
+            return MintedPathName{
+                .what = "create_statics", .steps = statics.class_path.data};
+          }},
+      object);
 }
 
 // The name of a function in a unit's namespace, chosen by how other code
@@ -1165,7 +1195,7 @@ inline void WriteOne(TargetText& out, const ClassDetailPath& path) {
             return CppBringUpEntryName(r.entry);
           },
           [](const mir::ReachedAsObjectEntry& r) -> CppName {
-            return CppObjectEntryName(r.block);
+            return CppObjectEntryName(*r.object);
           },
           [](const mir::ReachedInAnotherUnit& r) -> CppName {
             return ToCppName(r.name);
@@ -1371,6 +1401,12 @@ inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
                     }},
                 unit.OwnerOf(of.callable));
           },
+          [&](const mir::MethodAccesses& of) {
+            return ScopedVariableName{
+                .scope = StaticDataMemberOf{.cls = CppClassPath(unit, of.cls)},
+                .identifier =
+                    AccessSummaryName{.of_body = TextOf(ToCppName(of.name))}};
+          },
           [&](const mir::ClassDefinition& of) {
             const mir::Class& cls = unit.GetClass(of.cls);
             const auto scope = [&] -> NamespaceQualifier {
@@ -1383,6 +1419,26 @@ inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
                 .scope = NamespaceVariableOf{.ns = scope()},
                 .identifier = DefinitionName{
                     .of_class = TextOf(CppClassName(unit, of.cls))}};
+          },
+          [&](const mir::ProgramRunTimeClass& of) {
+            return ScopedVariableName{
+                .scope =
+                    NamespaceVariableOf{
+                        .ns = CppUnitScope(support::kDesignRootName)},
+                .identifier = RunTimeClassName{
+                    .what = "run_time_class",
+                    .specialization = of.specialization,
+                    .steps = of.class_path.data}};
+          },
+          [&](const mir::RunTimeClassPattern& of) {
+            return ScopedVariableName{
+                .scope =
+                    NamespaceVariableOf{
+                        .ns = CppUnitScope(support::kDesignRootName)},
+                .identifier = RunTimeClassName{
+                    .what = "run_time_class_pattern",
+                    .specialization = of.specialization,
+                    .steps = of.class_path.data}};
           },
           [&](const mir::TypedefTypespec& of) {
             const auto scope = [&] -> NamespaceQualifier {
@@ -1434,6 +1490,30 @@ inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
       .cpp_namespace = TextOf(UnitNamespaceOf(of.declaration.unit_name)),
       .declared = ForwardConstant{
           .type = support::LibraryDecl::kTypespec,
+          .cpp_constant = TextOf(CppStaticDatumOf(unit, of).identifier)}};
+}
+
+// The forward declaration of the run-time class `of` names, in the namespace of
+// the design root, which defines it.
+[[nodiscard]] inline auto CppForwardDeclarationOf(
+    const mir::CompilationUnit& unit, const mir::ProgramRunTimeClass& of)
+    -> ForwardDeclaration {
+  return ForwardDeclaration{
+      .cpp_namespace = TextOf(UnitNamespaceOf(support::kDesignRootName)),
+      .declared = ForwardConstant{
+          .type = support::LibraryDecl::kRunTimeClass,
+          .cpp_constant = TextOf(CppStaticDatumOf(unit, of).identifier)}};
+}
+
+// The forward declaration of the pattern of run-time classes `of` names, in the
+// namespace of the design root, which defines it.
+[[nodiscard]] inline auto CppForwardDeclarationOf(
+    const mir::CompilationUnit& unit, const mir::RunTimeClassPattern& of)
+    -> ForwardDeclaration {
+  return ForwardDeclaration{
+      .cpp_namespace = TextOf(UnitNamespaceOf(support::kDesignRootName)),
+      .declared = ForwardConstant{
+          .type = support::LibraryDecl::kRunTimeClassPattern,
           .cpp_constant = TextOf(CppStaticDatumOf(unit, of).identifier)}};
 }
 

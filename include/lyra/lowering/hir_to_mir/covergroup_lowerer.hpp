@@ -42,8 +42,13 @@ class UnitLowerer;
 // wherever the covergroup is declared: what the covergroup's unit published of
 // it, and where each property of the class sits.
 struct CovergroupClass {
+  CovergroupClass(
+      hir::CovergroupId covergroup, const hir::PublishedCovergroup& published)
+      : covergroup(covergroup), published(&published), layout(published) {
+  }
+
   hir::CovergroupId covergroup;
-  const hir::PublishedCovergroup* published = nullptr;
+  const hir::PublishedCovergroup* published;
   CovergroupLayout layout;
 };
 
@@ -65,6 +70,14 @@ struct CovergroupClass {
 [[nodiscard]] auto PublishedCovergroupClass(
     UnitLowerer& unit_lowerer, hir::CovergroupId published) -> mir::Class;
 
+// What holds the code of a class apart from the class: `body`, the class of the
+// object that code is reached through, which answers with it the methods
+// `introducer`, a class it extends, introduced for it.
+struct CodeHolder {
+  mir::ClassId body;
+  mir::ClassId introducer;
+};
+
 // Writes the class one covergroup this unit declares is: its properties, its
 // construction over the coverage library, `sample`, the record of its type,
 // and the execution sampling it at its event (LRM 19.3, 19.8).
@@ -72,22 +85,25 @@ struct CovergroupClass {
 // A covergroup a structural scope declares is a type of that scope's instance
 // (LRM 6.22), so the object records the instance and the covergroup's own
 // expressions reach that scope's declarations as a body of the scope does;
-// one a class embeds reaches the object embedding it (LRM 19.4). The lowering
-// runs in the two stages a class's does: the shape, which a peer reads while
-// its own bodies lower, and then the bodies.
+// one a class embeds reaches the object embedding it (LRM 19.4), and is a type
+// of each run-time class of that class (LRM 8.25), which the object then
+// records. The lowering runs in the two stages a class's does: the shape,
+// which a peer reads while its own bodies lower, and then the bodies.
 class CovergroupLowerer {
  public:
   CovergroupLowerer(
-      UnitLowerer& unit_lowerer, const hir::ReplicatedCovergroup& covergroup,
+      UnitLowerer& unit_lowerer, hir::CovergroupId covergroup,
+      const hir::CovergroupDecl& code,
       const StructuralScopeLowerer* declaring_scope);
 
-  // Settles the class's shape. `declaring_shape` is the not-yet-published
-  // shape of the scope declaring the covergroup, null for a namespace unit's.
-  // `type_event` is where that scope keeps the event its blocks trigger for
-  // the covergroup's type, for one sampled at the blocks of an instance; one
-  // a namespace unit declares keeps it itself.
+  // Settles the class's shape. `declarer_storage` is where what declares the
+  // covergroup keeps what is one per type, none where the covergroup is one
+  // type for the whole program and its class keeps that itself. `type_event`
+  // is where a scope declaring it keeps the event its blocks trigger for the
+  // type, for one sampled at the blocks of an instance.
   void DeclareShape(
-      ClassShape* declaring_shape, std::optional<StaticStorageHome> type_event);
+      const std::optional<StaticStorageOwner>& declarer_storage,
+      std::optional<StaticStorageHome> type_event);
 
   // Adds to `triggers` what each block the covergroup is sampled at owes the
   // event kept for its type, for one sampled at blocks no object embedding it
@@ -98,14 +114,18 @@ class CovergroupLowerer {
   // what the class keeps for its type where `bring_up` brings up the rest of
   // what replicates the covergroup's declaration. Each body holding what is not
   // yet supported is reported into the unit and the others are still written;
-  // then the class is not committed.
+  // then the class is not committed. `holder` is where the class's code goes
+  // where it is reached through what declares the covergroup, none where the
+  // class holds it.
   void PopulateBodies(
-      const WalkFrame& declaring_frame, const StorageBringUp& bring_up);
+      const WalkFrame& declaring_frame, const StorageBringUp& bring_up,
+      const std::optional<CodeHolder>& holder);
 
   // Keeps what every sampled value function in the covergroup's expressions
   // keeps (LRM 16.9.3), as `KeepSampledHistories` keeps a body's, in the
-  // processes of whatever replicates the covergroup's declaration: the
-  // instance of the scope declaring it, or the namespace declaring it.
+  // processes of whatever keeps what is one per type of it: the instance of the
+  // scope declaring it, each run-time class of the class embedding it, or the
+  // namespace declaring it.
   [[nodiscard]] auto KeepSampledHistories(
       const WalkFrame& ctor_frame, ClockingEventProcesses& processes,
       const WalkFrame& activate_frame) const
@@ -118,6 +138,8 @@ class CovergroupLowerer {
   const StructuralScopeLowerer* declaring_scope_;
   mir::ClassId class_id_;
   std::optional<StaticStorageHome> type_event_;
+  // Where the record of the covergroup's type is kept (LRM 19.11.3).
+  StaticStorageHome type_record_;
   DeclaredScopes scopes_;
   // The cells the covergroup's expressions keep past an evaluation: what each
   // sampled value function in them keeps of its operand.
@@ -136,12 +158,24 @@ struct CovergroupOperation {
 // Those operations, in the order the class takes them.
 [[nodiscard]] auto CovergroupOperations() -> std::array<CovergroupOperation, 4>;
 
-// Whether the class `covergroup` is written as belongs to an instance (LRM
-// 6.22), as the covergroup's declaration states to every unit naming it: an
-// object of it records the instance, and each type-associated body of it is
-// handed one.
-[[nodiscard]] auto TakesDeclaringInstance(
+// Whether a class embeds `covergroup` (LRM 19.4), so it is lowered with that
+// class rather than as a declaration of the scope the class stands in.
+[[nodiscard]] auto IsEmbeddedInAClass(
     const UnitLowerer& unit_lowerer, hir::CovergroupId covergroup) -> bool;
+
+// What declares `covergroup`, where that tells its type from others (LRM 6.22,
+// 8.25), as the covergroup's declaration and that of the class embedding it
+// state to every unit naming it: an object of the class it is written as
+// records the declarer, and each type-associated body of that class is handed
+// it. None where the covergroup is one type for the whole program.
+[[nodiscard]] auto DeclarerKindOf(
+    const UnitLowerer& unit_lowerer, hir::CovergroupId covergroup)
+    -> std::optional<DeclarerKind>;
+
+// The type that declarer is recorded and handed as.
+[[nodiscard]] auto DeclarerTypeOf(
+    const UnitLowerer& unit_lowerer, hir::CovergroupId covergroup)
+    -> std::optional<mir::TypeId>;
 
 // What the code of `operation`, a callable of the class the covergroup
 // `covergroup` is written as, takes and answers, read off what the unit
@@ -152,11 +186,11 @@ struct CovergroupOperation {
     UnitLowerer& unit_lowerer, hir::CovergroupId covergroup,
     mir::CallableId operation) -> mir::CallableCode;
 
-// The class the covergroup `covergroup`, which belongs to an instance (LRM
-// 6.22), is written as, as every body naming it states it: its layout and an
-// entry for each of its operations, read off what the unit published of it,
-// so a body whose construction did not build the scope declaring it (LRM 27.5)
-// states it alike.
+// The class the covergroup `covergroup`, one whose declarer holds its code, is
+// written as, as every body naming it states it: its layout and an entry for
+// each of its operations, read off what the unit published of it, so a body
+// whose construction did not build the scope declaring it (LRM 27.5) states it
+// alike.
 [[nodiscard]] auto StateCovergroupClassFromDeclaration(
     UnitLowerer& unit_lowerer, hir::CovergroupId covergroup) -> mir::Class;
 

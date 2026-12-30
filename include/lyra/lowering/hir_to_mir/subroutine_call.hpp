@@ -13,8 +13,11 @@
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/resolved_method.hpp"
+#include "lyra/hir/subroutine_prototype.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/type_id.hpp"
+#include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/passing.hpp"
@@ -167,8 +170,8 @@ auto LowerSubroutineCallStmtForm(
     mir::TypeId result_type) -> std::optional<diag::Result<mir::Stmt>>;
 
 // How a call names the body it enters, and what leads the arguments the source
-// wrote: the object a static method is called through, or the run-time class
-// a body of a class of instances is handed (LRM 8.10, 8.25).
+// wrote: the object a static method is called through, or the run-time class a
+// body run on no object is handed (LRM 8.10, 8.25).
 struct ResolvedCallee {
   mir::Callee callee;
   std::optional<mir::ExprId> leading;
@@ -198,15 +201,42 @@ auto EmitBoundActual(
     ExprLowerer& lowerer, const WalkFrame& frame, const hir::Expr& actual,
     Passing passing, hir::TypeId formal) -> diag::Result<mir::ExprId>;
 
-// Emits into `frame` the arguments a construction of `cls` is entered with
+// The constructor a construction enters (LRM 8.7): its formals, and, at the
+// position of each that has a default, what evaluates it (LRM 13.5.3).
+struct EnteredConstructor {
+  struct Default {
+    const hir::SubroutinePrototype* prototype;
+    std::variant<hir::ClassMethodTarget, hir::ResolvedMethodId> evaluator;
+  };
+  std::vector<CalleeFormal> formals;
+  std::vector<std::optional<Default>> defaults;
+};
+
+// The constructor of the class `cls`, as its declaration states it, and the one
+// at `constructor` among the methods the specialization the body runs as
+// settles (LRM 8.25), as the class of the body states it.
+auto ConstructorOf(UnitLowerer& unit_lowerer, hir::ClassId cls)
+    -> EnteredConstructor;
+auto ResolvedConstructorOf(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    hir::ResolvedMethodId constructor) -> EnteredConstructor;
+
+// How a body enters that second constructor: with the object, as the root every
+// object is, then what the construction hands it and where it reports what it
+// reads.
+auto CodeOfResolvedConstructor(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    hir::ResolvedMethodId constructor) -> mir::Callee;
+
+// Emits into `frame` the arguments a construction enters `constructor` with
 // (LRM 8.7) for `actuals`, each bound by its formal's direction as a call
 // binds it: an input as its value, a `ref` as what it names (LRM 13.5.2). The
 // same for `new` and for a constructor's call of its base's. Those the source
 // wrote come first, then each it left to a default, evaluated in order on the
 // object `object` answers a pointer to, which is asked only where there is one.
 auto EmitConstructionActuals(
-    ExprLowerer& lowerer, const WalkFrame& frame, hir::ClassId cls,
-    std::span<const hir::ExprId> actuals,
+    ExprLowerer& lowerer, const WalkFrame& frame,
+    const EnteredConstructor& constructor, std::span<const hir::ExprId> actuals,
     const std::function<mir::ExprId()>& object)
     -> diag::Result<std::vector<mir::ExprId>>;
 

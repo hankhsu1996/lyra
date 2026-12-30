@@ -59,7 +59,6 @@ constexpr ScopeInfo kScopeInfo{
          .def_params = {},
          .param_assigns = {},
          .exports = {}},
-    .published_summaries = {},
     .bind_child_ports = nullptr,
     .resolve = nullptr,
     .initialize = nullptr,
@@ -72,12 +71,17 @@ constexpr auto ScopeClass(const ObjectDefinition* base) -> ObjectDefinition {
       .base = base,
       .scope = &kScopeInfo,
       .class_object = nullptr,
+      .create = nullptr,
       .end = &EndObjectOf<Scope>,
       .interfaces = {},
       .methods = nullptr,
-      .run_time_class = nullptr,
+      .summaries = {},
+      .run_time_class_offset = 0,
+      .static_property_offsets = {},
       .link = nullptr,
-      .initialize = nullptr};
+      .prepare = nullptr,
+      .initialize = nullptr,
+      .activate = nullptr};
 }
 
 constexpr ObjectDefinition kRoot = ScopeClass(nullptr);
@@ -92,12 +96,17 @@ constexpr ObjectDefinition kPlain{
     .base = nullptr,
     .scope = nullptr,
     .class_object = nullptr,
+    .create = nullptr,
     .end = nullptr,
     .interfaces = {},
     .methods = nullptr,
-    .run_time_class = nullptr,
+    .summaries = {},
+    .run_time_class_offset = 0,
+    .static_property_offsets = {},
     .link = nullptr,
-    .initialize = nullptr};
+    .prepare = nullptr,
+    .initialize = nullptr,
+    .activate = nullptr};
 
 // A scope's segment, declared under `name` as an instance is. Each record is
 // kept for the whole test, as a unit's constant is kept for the whole run.
@@ -206,7 +215,6 @@ const ScopeInfo kOwnClassScopeInfo{
          .def_params = {},
          .param_assigns = {},
          .exports = {}},
-    .published_summaries = {},
     .bind_child_ports = nullptr,
     .resolve = &Resolve,
     .initialize = &Initialize,
@@ -216,12 +224,17 @@ const ObjectDefinition kOwnClassScope{
     .base = nullptr,
     .scope = &kOwnClassScopeInfo,
     .class_object = nullptr,
+    .create = nullptr,
     .end = &EndObjectOf<OwnClassScope>,
     .interfaces = {},
     .methods = nullptr,
-    .run_time_class = nullptr,
+    .summaries = {},
+    .run_time_class_offset = 0,
+    .static_property_offsets = {},
     .link = nullptr,
-    .initialize = nullptr};
+    .prepare = nullptr,
+    .initialize = nullptr,
+    .activate = nullptr};
 
 // An owner holds every scope as a scope, so driving one through its phases runs
 // what its own class's definition states of each, and letting go of it ends
@@ -319,12 +332,17 @@ const ObjectDefinition kOwnObject{
     .base = nullptr,
     .scope = nullptr,
     .class_object = nullptr,
+    .create = nullptr,
     .end = &EndObjectOf<OwnObject>,
     .interfaces = {},
     .methods = nullptr,
-    .run_time_class = nullptr,
+    .summaries = {},
+    .run_time_class_offset = 0,
+    .static_property_offsets = {},
     .link = nullptr,
-    .initialize = nullptr};
+    .prepare = nullptr,
+    .initialize = nullptr,
+    .activate = nullptr};
 
 // A value the program built with `new` is handed, constructed, to the handle
 // that owns it, which reaches it at the address it was made at and ends it as

@@ -16,6 +16,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/abi/records.hpp"
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -283,7 +284,18 @@ auto FunctionLowerer::TakeParam(mir::LocalId param) -> lir::LocalId {
   return value;
 }
 
+auto FunctionLowerer::HandsOnAsLent(mir::LocalId param) const -> bool {
+  const mir::TypeId type = code_->locals.Get(param).type;
+  return code_->is_thunk &&
+         !unit_->Mir().types.Get(type).IsReferenceOrPointerLike() &&
+         !lir::IsMoveOnly(unit_->Lir(), unit_->TranslateType(type));
+}
+
 void FunctionLowerer::BindParam(mir::LocalId param, lir::LocalId argument) {
+  if (HandsOnAsLent(param)) {
+    lent_on_.emplace(param, argument);
+    return;
+  }
   // A parameter is a declared local whose first write is the incoming argument.
   // An argument the caller only lends is copied into a slot owning its value,
   // which the body may then write (LRM 13.5.1) and ends on its way out.
@@ -316,20 +328,22 @@ auto FunctionLowerer::Run(
 }
 
 auto FunctionLowerer::Lower() -> diag::Result<lir::Function> {
-  // A coroutine-bodied callable keeps its coroutine result type: coroutine-ness
-  // is the call protocol carried by the type, so a backend realizes suspension
-  // and completion from the type, never from a separate flag.
+  // A coroutine-bodied callable keeps its coroutine result type: the call
+  // protocol is carried by the type, and what the body answers says whether it
+  // runs under that protocol or hands on an execution of it.
   fn_.result_type = unit_->TranslateType(code_->result_type);
   // What the body answers: its result, or for a coroutine the value it
   // completes with, since its call answers the execution and not that value.
-  const auto* coroutine =
-      unit_->Mir().types.Get(code_->result_type).As<mir::CoroutineType>();
-  const bool is_coroutine = coroutine != nullptr;
+  const bool is_coroutine = mir::IsCoroutine(unit_->Mir(), *code_);
   const lir::TypeId nothing =
       unit_->TranslateType(unit_->Mir().builtins.void_type);
   const bool answers_nothing = fn_.result_type == nothing;
   const lir::TypeId answered = unit_->TranslateType(
-      is_coroutine ? coroutine->payload : code_->result_type);
+      is_coroutine ? unit_->Mir()
+                         .types.Get(code_->result_type)
+                         .Get<mir::CoroutineType>()
+                         .payload
+                   : code_->result_type);
 
   // The entry block exists first, so the arguments are taken there, ahead of
   // the body. A closure invoke's receiver names the storage its captures live
@@ -427,7 +441,7 @@ auto FunctionLowerer::UnwindDestinationHere()
 auto FunctionLowerer::UnwindDestinationOf(CleanupNodeId node)
     -> std::optional<lir::BlockId> {
   if (node == CleanupTree::UnwindResumeRoot() &&
-      !unit_->Types().Get(fn_.result_type).Is<lir::CoroutineType>()) {
+      !mir::IsCoroutine(unit_->Mir(), *code_)) {
     return std::nullopt;
   }
   return EntryOf(node);
@@ -1761,6 +1775,45 @@ auto FunctionLowerer::FieldStep(const mir::FieldRef& field) -> lir::Projection {
 
 namespace {
 
+// Where a run-time class holds what `fn` reads off one, where it does.
+auto RunTimeClassReadOf(support::BuiltinFn fn)
+    -> std::optional<RunTimeClassRead> {
+  using abi::ResolvedMethod;
+  using abi::RunTimeClass;
+  using support::BuiltinFn;
+  const auto at = [](auto member) {
+    return base::ComponentIndex{
+        static_cast<std::uint32_t>(abi::PositionOf(member))};
+  };
+  const auto entry = [&](auto member) {
+    return RunTimeClassRead{
+        .member = at(member),
+        .from = RunTimeClassRead::Entry{.part = std::nullopt}};
+  };
+  const auto method = [&](auto part) {
+    return RunTimeClassRead{
+        .member = at(&RunTimeClass::resolved_methods),
+        .from = RunTimeClassRead::Entry{.part = at(part)}};
+  };
+  static const std::unordered_map<BuiltinFn, RunTimeClassRead> kReads{
+      {BuiltinFn::kRunTimeClassInstance, entry(&RunTimeClass::instances)},
+      {BuiltinFn::kRunTimeClassResolvedClass,
+       entry(&RunTimeClass::resolved_classes)},
+      {BuiltinFn::kRunTimeClassResolvedMethod, method(&ResolvedMethod::code)},
+      {BuiltinFn::kRunTimeClassOfResolvedMethod,
+       method(&ResolvedMethod::run_time_class)},
+      {BuiltinFn::kRunTimeClassResolvedValue,
+       entry(&RunTimeClass::resolved_values)},
+      {BuiltinFn::kRunTimeClassPrimarySuper,
+       entry(&RunTimeClass::primary_supers)},
+      {BuiltinFn::kRunTimeClassStatics,
+       {.member = at(&RunTimeClass::statics),
+        .from = RunTimeClassRead::Pointed{}}}};
+  const auto found = kReads.find(fn);
+  if (found == kReads.end()) return std::nullopt;
+  return found->second;
+}
+
 // Whether a call names a library entry answering with a reference to what the
 // capability wrapper it is taken on holds.
 auto AnswersReferenceToContents(const mir::CallExpr& call) -> bool {
@@ -1963,6 +2016,23 @@ auto FunctionLowerer::ReferenceValue(
                 "mir_to_lir: a body reads the entry of a method -- please "
                 "report this as a bug");
           },
+          // Only what the program states of a specialization holds one.
+          [&](const mir::MethodRef&) -> diag::Result<lir::Operand> {
+            throw InternalError(
+                "mir_to_lir: a body reads the code of a method by its name -- "
+                "please report this as a bug");
+          },
+          [&](const mir::NamedStaticPropertyRef&) { return storage(); },
+          [&](const mir::BringUpRef&) -> diag::Result<lir::Operand> {
+            throw InternalError(
+                "mir_to_lir: a body reads the address of what brings a "
+                "namespace up -- please report this as a bug");
+          },
+          [&](const mir::CreationRef&) -> diag::Result<lir::Operand> {
+            throw InternalError(
+                "mir_to_lir: a body reads what creates a class's objects -- "
+                "please report this as a bug");
+          },
           [&](const mir::DestructorRef&) -> diag::Result<lir::Operand> {
             throw InternalError(
                 "mir_to_lir: a body reads what ends a class's objects -- "
@@ -2047,6 +2117,20 @@ auto FunctionLowerer::ReferencePlace(
             NamesNoPlace("a function");
           },
           [](const mir::DispatchEntryRef&) -> diag::Result<lir::Place> {
+            NamesNoPlace("a function");
+          },
+          [](const mir::MethodRef&) -> diag::Result<lir::Place> {
+            NamesNoPlace("a function");
+          },
+          [](const mir::NamedStaticPropertyRef&) -> diag::Result<lir::Place> {
+            throw InternalError(
+                "mir_to_lir: a body names the cell of a static property whose "
+                "type it does not know -- please report this as a bug");
+          },
+          [](const mir::BringUpRef&) -> diag::Result<lir::Place> {
+            NamesNoPlace("a function");
+          },
+          [](const mir::CreationRef&) -> diag::Result<lir::Place> {
             NamesNoPlace("a function");
           },
           [](const mir::DestructorRef&) -> diag::Result<lir::Place> {
@@ -2207,6 +2291,13 @@ auto FunctionLowerer::LowerRead(const mir::Block& block, mir::ExprId place)
     throw InternalError(
         "mir_to_lir: a value is read of a storage cell, which is reached only "
         "through its address");
+  }
+  // A parameter a thunk hands on as it was lent is the argument itself.
+  if (const std::optional<mir::LocalId> local =
+          mir::ReferencedLocal(block.exprs.Get(place).data)) {
+    if (const auto lent = lent_on_.find(*local); lent != lent_on_.end()) {
+      return lir::Use{.value = lent->second};
+    }
   }
   auto named = LowerPlace(block, place);
   if (!named) {
@@ -2685,6 +2776,39 @@ auto FunctionLowerer::LowerPropertyReference(
       *std::move(args), unit_->TranslateType(type));
 }
 
+auto FunctionLowerer::LowerRunTimeClassRead(
+    const mir::Block& block, const mir::CallExpr& call,
+    const RunTimeClassRead& read, mir::TypeId type)
+    -> diag::Result<lir::Operand> {
+  auto args = LowerCallOperands(block, call, type);
+  if (!args) {
+    return std::unexpected(std::move(args.error()));
+  }
+  lir::Place place = StorageAt(args->front());
+  place.chain.emplace_back(lir::ComponentProjection{.index = read.member});
+  std::visit(
+      Overloaded{
+          [&](const RunTimeClassRead::Pointed&) {
+            place.chain.emplace_back(lir::DerefProjection{});
+          },
+          [&](const RunTimeClassRead::Entry& entry) {
+            place.chain.emplace_back(
+                lir::IndexProjection{.index = args->at(1)});
+            if (entry.part.has_value()) {
+              place.chain.emplace_back(
+                  lir::ComponentProjection{.index = *entry.part});
+            }
+          }},
+      read.from);
+  const lir::TypeId held = lir::PlaceType(unit_->Lir(), fn_, place);
+  const lir::TypeId read_as = unit_->TranslateType(type);
+  lir::Operand value = Load(std::move(place), held);
+  if (held == read_as) {
+    return value;
+  }
+  return Emit(read_as, lir::CastInstr{.operand = std::move(value)});
+}
+
 auto FunctionLowerer::LowerCallInto(
     const mir::Block& block, const mir::CallExpr& call, mir::TypeId type,
     const lir::Destination& destination) -> diag::Result<void> {
@@ -2758,6 +2882,11 @@ auto FunctionLowerer::LowerCallInto(
     }
     if (*fn == support::BuiltinFn::kReferProperty) {
       return settled(LowerPropertyReference(block, call, type));
+    }
+    // What a run-time class holds is read where it lies, as clang reads it
+    // through an accessor whose definition it sees.
+    if (const auto read = RunTimeClassReadOf(*fn); read.has_value()) {
+      return settled(LowerRunTimeClassRead(block, call, *read, type));
     }
     // A foreign caller cannot be parked, so the entry point it reached drives
     // the body to its end where it stands instead of waiting for it (LRM 35.8).

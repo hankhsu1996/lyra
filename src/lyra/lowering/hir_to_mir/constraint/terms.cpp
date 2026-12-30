@@ -1308,6 +1308,11 @@ auto TermOf(const ConstraintWriter& w, hir::ExprId id)
                 "Term: a leaf that is neither a variable nor a value -- please "
                 "report this as a bug");
           },
+          [](const hir::ResolvedValueExpr&) -> diag::Result<mir::ExprId> {
+            throw InternalError(
+                "Term: a leaf that is neither a variable nor a value -- please "
+                "report this as a bug");
+          },
           [](const hir::ValueRangeExpr&) -> diag::Result<mir::ExprId> {
             throw InternalError(
                 "Term: a value range stands only in a set membership or a "

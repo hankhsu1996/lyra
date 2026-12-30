@@ -200,7 +200,7 @@ class TypespecBuilder {
     return Intern(
         hir::TypedefTypespec{
             .name = std::string{typedef_type.name},
-            .declaration = TypeDeclarationOf(typedef_type, owner_->Names()),
+            .declaration = owner_->TypeDeclarationOf(typedef_type),
             .names = **named,
             .aliases = IsNamedType(target)});
   }

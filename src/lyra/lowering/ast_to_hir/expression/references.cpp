@@ -357,19 +357,19 @@ auto MakeEnumValueExpr(
   return MakeIntegralLiteralExpr(cv.integer(), type, span);
 }
 
-// A parameter or specparam read here is folded to the value one elaboration
-// gave it. This unit's own and another instance's are folded as elaboration
-// settled them, and a namespace's as that namespace published it. For this
-// unit's own that holds only where the value varies with nothing but the
-// parameterization of the unit, package or class declaring it, since a
-// parameterization is an artifact of its own. One that varies with something
-// else is resolved to its declaration instead -- one a generate block declares,
-// which varies with the index; one the instance is handed when it is built (LRM
-// 23.10.2), or works out from such a value, which varies per instance; and a
-// constant a subroutine or a procedural block declares from either, which its
-// body holds. One of these that every object of this unit holds alike is folded
-// here too, each lowering folding its own value.
-auto MakeParameterConstantExpr(
+// A parameter or specparam no object holds a value of. A class's own that the
+// specializations running this code hold apart is read of the one it runs as
+// (LRM 8.25). Any other is folded to the value one elaboration gave it: this
+// unit's own and another instance's as elaboration settled them, and a
+// namespace's as that namespace published it. One of this unit's own that
+// varies between its objects is resolved to its declaration instead -- one a
+// generate block declares, which varies with the index; one the instance is
+// handed when it is built (LRM 23.10.2), or works out from such a value, which
+// varies per instance; and a constant a subroutine or a procedural block
+// declares from either, which its body holds. One of these that every object of
+// this unit holds alike is folded here too, each lowering folding its own
+// value.
+auto MakeParameterExpr(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
     const slang::ast::ValueSymbol& param, const slang::ast::Type& type,
     source::Span span) -> diag::Result<hir::Expr> {
@@ -378,6 +378,12 @@ auto MakeParameterConstantExpr(
   }
   auto type_id = unit_lowerer.InternType(type, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
+  if (const auto resolved = unit_lowerer.ResolvedValueOf(frame, param)) {
+    return hir::Expr{
+        .type = *type_id,
+        .data = hir::ResolvedValueExpr{.position = *resolved},
+        .span = frame.InternSpan(span)};
+  }
   auto value = unit_lowerer.ParameterValueOf(param, frame.InternSpan(span));
   if (!value) return std::unexpected(std::move(value.error()));
   return MakeConstantValueExpr(
@@ -556,10 +562,9 @@ auto LowerImplicitMemberExpr(
     return MakeClassPropertyRefExpr(unit_lowerer, frame, member, type, span);
   }
   // A value parameter of a parameterized class (LRM 8.25) is fixed by the
-  // specialization the class is, so it names a value already known and folds
-  // exactly as the bare name does.
+  // specialization the class is, so it is read exactly as the bare name is.
   if (const auto* param = member.as_if<slang::ast::ParameterSymbol>()) {
-    return MakeParameterConstantExpr(unit_lowerer, frame, *param, type, span);
+    return MakeParameterExpr(unit_lowerer, frame, *param, type, span);
   }
   // LRM 8.11 has `this` name nothing else, and the front end holds a design to
   // it.
@@ -605,8 +610,7 @@ auto LowerNamedValue(
           "LowerNamedValue: a plain identifier does not reach a name a view "
           "offers");
     case Referent::kParameterConstant:
-      return MakeParameterConstantExpr(
-          unit_lowerer, frame, target, *named.type, span);
+      return MakeParameterExpr(unit_lowerer, frame, target, *named.type, span);
     case Referent::kEnumConstant:
       return MakeEnumConstantExpr(
           unit_lowerer, frame, target, *named.type, span);
@@ -726,8 +730,7 @@ auto LowerHierarchicalValue(
         return hir::MakeValueTargetRefExpr(
             *reached, *type_id, frame.InternSpan(span));
       }
-      return MakeParameterConstantExpr(
-          unit_lowerer, frame, target, *hve.type, span);
+      return MakeParameterExpr(unit_lowerer, frame, target, *hve.type, span);
     }
     case Referent::kEnumConstant:
       return MakeEnumConstantExpr(unit_lowerer, frame, target, *hve.type, span);

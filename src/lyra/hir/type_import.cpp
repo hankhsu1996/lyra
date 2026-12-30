@@ -35,13 +35,14 @@ auto ImportPackedFields(
 TypeImporter::TypeImporter(
     const TypePool& source, TypePool& destination, TypeImportMemo& memo,
     ClassIdMap classes, CovergroupIdMap covergroups,
-    ScopeClassIdMap scope_classes)
+    ScopeClassIdMap scope_classes, TypeDeclarationMap declarations)
     : source_(&source),
       destination_(&destination),
       memo_(&memo),
       classes_(std::move(classes)),
       covergroups_(std::move(covergroups)),
-      scope_classes_(std::move(scope_classes)) {
+      scope_classes_(std::move(scope_classes)),
+      declarations_(std::move(declarations)) {
 }
 
 auto TypeImporter::Import(TypeId id) -> TypeId {
@@ -69,6 +70,11 @@ auto TypeImporter::ImportCovergroup(CovergroupId id) const -> CovergroupId {
 
 auto TypeImporter::ImportScopeClass(ScopeClassId id) const -> ScopeClassId {
   return scope_classes_(id);
+}
+
+auto TypeImporter::ImportDeclaration(TypeDeclarationRef declaration) const
+    -> TypeDeclarationRef {
+  return declarations_(std::move(declaration));
 }
 
 auto TypeImporter::Import(const PublishedCovergroup& published)
@@ -131,12 +137,20 @@ auto TypeImporter::Import(const Type& type) -> Type {
                 .signedness = t.signedness,
                 .tagged = t.tagged}};
           },
-          // A declared type is its declaration, whatever pool holds it; what
-          // the declaration declares crosses on its own, where it is asked
-          // for.
-          [](const EnumType& t) -> Type { return Type{t}; },
-          [](const UnpackedStructType& t) -> Type { return Type{t}; },
-          [](const UnpackedUnionType& t) -> Type { return Type{t}; },
+          // A declared type is its declaration; what the declaration declares
+          // crosses on its own, where it is asked for.
+          [this](const EnumType& t) -> Type {
+            return Type{
+                EnumType{.declaration = ImportDeclaration(t.declaration)}};
+          },
+          [this](const UnpackedStructType& t) -> Type {
+            return Type{UnpackedStructType{
+                .declaration = ImportDeclaration(t.declaration)}};
+          },
+          [this](const UnpackedUnionType& t) -> Type {
+            return Type{UnpackedUnionType{
+                .declaration = ImportDeclaration(t.declaration)}};
+          },
           [this](const UnpackedArrayType& t) -> Type {
             return Type{UnpackedArrayType{
                 .element_type = Import(t.element_type), .dim = t.dim}};

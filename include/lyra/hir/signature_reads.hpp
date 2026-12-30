@@ -6,7 +6,8 @@
 
 namespace lyra::hir {
 
-// A unit's signature: what it declares for another unit to name.
+// A unit's signature, or that of one of the specializations a unit is of: what
+// it declares for another unit to name, by the name it is published under.
 struct UnitSignatureRead {
   std::string unit_name;
 

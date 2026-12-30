@@ -61,7 +61,8 @@ auto HashFields(std::size_t seed, const std::vector<Field>& fields)
   return hash;
 }
 
-// A declared type is the declaration it names, so that is all it hashes by.
+// A declared type is the declaration it names, so that is all it hashes by;
+// which specialization's it is is left to equality.
 auto HashDeclaration(std::size_t seed, const TypeDeclarationRef& declaration)
     -> std::size_t {
   return Combine(Combine(seed, declaration.unit_name), declaration.path);

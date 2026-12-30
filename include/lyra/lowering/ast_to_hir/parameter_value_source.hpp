@@ -9,6 +9,7 @@
 #include "lyra/hir/constant_value.hpp"
 
 namespace slang::ast {
+class ClassType;
 class InstanceSymbol;
 class ParameterSymbol;
 class ValueSymbol;
@@ -52,23 +53,30 @@ struct ParametersOfInstance {
 [[nodiscard]] auto ParametersOf(const slang::ast::InstanceSymbol& inst)
     -> ParametersOfInstance;
 
-// The constants each object of a unit is handed or works out, whose every
-// copy holds one value: the copy elaboration made of the declaration in each
-// instance the unit is compiled for, and in each block of a loop around it.
-// Each object then holds that value, so a read of one may be compiled as the
-// value whichever object runs it. The values are compared as they are
-// compiled, so two reals agree only where every bit does.
+// The constants whose value can differ within one unit -- each an object of it
+// is handed or works out, and each a class specialization of it holds (LRM
+// 8.25) -- whose every copy holds one value: the copy elaboration made of the
+// declaration in each instance or specialization the unit is compiled for, and
+// in each block of a loop around it. A read of one may then be compiled as the
+// value whichever object or specialization runs it. The values are compared as
+// they are compiled, so two reals agree only where every bit does.
 class ParametersHeldAlike {
  public:
   // Merges in what the objects of `inst`, an instance the unit is compiled
   // for, hold.
   void MergeIn(const slang::ast::InstanceSymbol& inst);
 
+  // Merges in what `specialization`, one the unit is compiled for, holds.
+  void MergeIn(const slang::ast::ClassType& specialization);
+
   // Whether every copy of the declaration `param` is a copy of holds one value.
   [[nodiscard]] auto HoldsAlike(const slang::ast::ValueSymbol& param) const
       -> bool;
 
  private:
+  // Merges in the value `param`, one copy of its declaration, holds.
+  void MergeInValueOf(const slang::ast::ValueSymbol& param);
+
   // The value every copy of a declaration merged in holds, by where the
   // declaration is written, which every copy shares and no other declaration
   // does; nothing once two copies differ.

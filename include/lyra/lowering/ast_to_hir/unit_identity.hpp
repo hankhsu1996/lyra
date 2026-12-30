@@ -21,8 +21,9 @@
 #include <vector>
 
 #include "lyra/base/interner.hpp"
-#include "lyra/hir/class_decl.hpp"
-#include "lyra/hir/type.hpp"
+#include "lyra/hir/class_declaration.hpp"
+#include "lyra/hir/instance_position.hpp"
+#include "lyra/hir/specialization_name.hpp"
 #include "lyra/support/def_path.hpp"
 
 namespace slang {
@@ -172,6 +173,14 @@ class InstanceNames {
   [[nodiscard]] virtual auto BlockStepOf(
       const slang::ast::GenerateBlockSymbol& block) const
       -> support::GenerateBlockStep = 0;
+
+  // The unit the class specialization named `specialization` is in this stage:
+  // the one it is grouped into once those publishing alike have been found, and
+  // one named as it is until then.
+  [[nodiscard]] virtual auto UnitOfSpecialization(
+      const std::string& specialization) const -> std::string {
+    return specialization;
+  }
 };
 
 // The step `block` is in the scope holding it, by where it stands in its
@@ -306,7 +315,9 @@ auto QualifiedStaticsOf(const slang::ast::SubroutineSymbol& subroutine)
 // under the name it answers to (LRM 6.22.1), and a block or type with no name
 // by where it sits. The unit's own scope is the path of no steps, so the block
 // instances of one application are one declaration, as the instances of one
-// unit are.
+// unit are. A free-standing specialization is under its name alone, as is each
+// class around it, since every specialization of one unit declares alike, and a
+// name reaching one from another unit says beside the path which it means.
 //
 // The source alone decides the answer, so the unit declaring something and
 // every unit naming it compute the same path here, and a type SystemVerilog
@@ -316,12 +327,18 @@ auto DefPathOf(
     const slang::ast::Symbol& declaration, const InstanceNames& names)
     -> support::DefPath;
 
-// The declaration of a type -- a typedef, or an enumeration, a structure or a
-// union -- named the way every unit names it: the unit holding it and its path
-// there.
-auto TypeDeclarationOf(
-    const slang::ast::Symbol& declared, const InstanceNames& names)
-    -> hir::TypeDeclarationRef;
+// The name a unit reaching a declaration of another's names it by: the unit
+// holding it, its path there, and which specialization's it is where that unit
+// is of several (LRM 8.25).
+struct DeclarationName {
+  std::string unit_name;
+  support::DefPath path;
+  hir::SpecializationName specialization;
+};
+
+auto DeclarationNameOf(
+    const slang::ast::Symbol& declaration, const InstanceNames& names)
+    -> DeclarationName;
 
 // The name a covergroup goes by (LRM 19.3): the one it was declared with, or
 // for one a class embeds, which declares an anonymous type and a property of it
@@ -405,7 +422,7 @@ using TypeInstances = base::Interner<
 // unit uses its declarations. A declaration an instance replicates belongs to
 // the design element's body that scope lies in. Otherwise, one that is or lies
 // in a specialization of a generic class belongs to that specialization, which
-// is a unit of its own, since its parameters are written wherever it is named
+// is lowered on its own, since its parameters are written wherever it is named
 // and the unit declaring the generic fixes none of them (LRM 8.25) -- whatever
 // instances the types it is given belong to, which are the run's to supply.
 // Every other declaration belongs to its declaring compilation unit.
@@ -419,12 +436,16 @@ using TypeInstances = base::Interner<
 // the file-set scope are named once and declare once.
 [[nodiscard]] auto IsDesignElement(const slang::ast::Symbol& unit) -> bool;
 
-// Whether `type`, a class or a covergroup, is a type of instances (LRM 6.22,
-// 8.25): `InstancesOf` names at least one, and the coverage library, whose
-// classes count what a covergroup samples, does not declare it. No text of the
-// design names a class of that library, so no design observes which instances
-// one of its specializations belongs to.
-[[nodiscard]] auto OfInstances(const slang::ast::Symbol& type) -> bool;
+// Who says what the run-time classes of `cls` are: the instance declaring it,
+// where one does (LRM 6.22); the program, where it is or lies in a
+// specialization of a generic class a namespace holds (LRM 8.25), or is a value
+// of a class that does (LRM 8.16) -- the code of what it extends reads the
+// run-time class an object records, and so does a cast toward an interface
+// class; and nobody otherwise. A class of the coverage library, whose classes
+// count what a covergroup samples, has none: no text of the design names one,
+// so no design observes which specialization of it an object is of.
+[[nodiscard]] auto RunTimeClassMakerOf(const slang::ast::ClassType& cls)
+    -> hir::RunTimeClassMaker;
 
 // The name a compilation unit publishes for itself, so a consumer reaching one
 // of its declarations and the unit emitting that declaration agree with no
@@ -433,11 +454,13 @@ using TypeInstances = base::Interner<
 // file-set scope, modeled as a namespace unit with no source name) publishes a
 // name derived from its own source-input identity: the only property
 // distinguishing two such scopes is which compilation-unit input they belong
-// to, which the LRM uses to define the scope boundary itself. A specialization
-// that is a unit of its own publishes the name of the unit declaring its
-// generic joined to its own the way a unit's name joins its definition to the
-// rest, so the name is an identifier as a module's is. Both the producer and
-// every consumer compute this from the same slang unit symbol.
+// to, which the LRM uses to define the scope boundary itself. The
+// free-standing specializations of one generic that publish alike are one unit,
+// whose name is that of the unit declaring the generic joined to what tells
+// these specializations from the generic's others, the way a module's unit name
+// joins its definition to the rest, so it is an identifier as a module's is.
+// Both the producer and every consumer compute this from the same slang unit
+// symbol.
 auto CompilationUnitName(
     const slang::ast::Symbol& unit, const InstanceNames& names) -> std::string;
 

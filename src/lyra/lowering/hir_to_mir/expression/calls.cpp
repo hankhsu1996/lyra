@@ -776,6 +776,11 @@ auto LowerHirCallExpr(
                 "LowerHirCallExpr: a class method call is planned before this "
                 "dispatch");
           },
+          [](const hir::ResolvedMethodCallRef&) -> diag::Result<mir::Expr> {
+            throw InternalError(
+                "LowerHirCallExpr: a call of a method a specialization settles "
+                "is planned before this dispatch");
+          },
           [&](const hir::BuiltinMethodRef& b) -> diag::Result<mir::Expr> {
             return LowerBuiltinMethodCall(lowerer, frame, c, b, result_type);
           },

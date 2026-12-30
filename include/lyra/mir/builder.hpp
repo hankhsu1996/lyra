@@ -111,6 +111,15 @@ class Builder {
     return Read(LocalPlace(local, type));
   }
 
+  // What the local `local`, of type `type`, holds, moved out as its last use,
+  // as Rust's `return made;` moves: the local's end goes with the value.
+  auto MoveLocal(LocalId local, TypeId type) -> ExprId {
+    return Add(
+        Expr{
+            .data = MoveExpr{.operand = LocalPlace(local, type)},
+            .type = type});
+  }
+
   // What `*pointer` opens `pointer` as: the storage itself where its type is
   // taken so, and otherwise a value, read where it names storage.
   auto DerefOperand(const TypePool& types, ExprId pointer) -> ExprId {

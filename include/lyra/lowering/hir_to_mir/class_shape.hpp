@@ -51,22 +51,28 @@ namespace lyra::lowering::hir_to_mir {
 // the formals the source wrote depends on it: an instance member runs on an
 // object (LRM 8.6), a constructor among them (LRM 8.7), a type-associated one
 // has none (LRM 8.10), and the one recording in a new object of a covergroup's
-// class the instance the covergroup belongs to (LRM 19.3) is handed the object
-// and that, since the object holds nothing yet to find it by.
+// class what declares the covergroup (LRM 19.3, 19.4) is handed the object and
+// that, since the object holds nothing yet to find it by.
 enum class CallableForm : std::uint8_t {
   kInstanceMember,
   kTypeAssociated,
-  kRecordsDeclaringInstance,
+  kRecordsDeclarer,
 };
 
-// The instance of the structural scope that declares a covergroup (LRM 19.3),
-// as the class the covergroup is written as keeps it: the type the body
-// recording it in a new object, and a type-associated body of the class, are
-// handed it as, and the member each object records it in, from its creation
-// on, for every body run on the object to read. It is held as the base every
-// scope extends because the class is published, and what it publishes may name
-// no class the scope keeps to itself.
-struct DeclaringInstance {
+// What declares a covergroup, where that tells its type from others: the
+// instance of the structural scope declaring it (LRM 6.22, 19.3), or the
+// run-time class of the class embedding it, which a namespace holds (LRM 8.25,
+// 19.4).
+enum class DeclarerKind : std::uint8_t { kInstance, kRunTimeClass };
+
+// That declarer as the class the covergroup is written as keeps it: the type
+// the body recording it in a new object, and a type-associated body of the
+// class, are handed it as, and the member each object records it in, from its
+// creation on, for every body run on the object to read. An instance is held as
+// the base every scope extends because the class is published, and what it
+// publishes may name no class the scope keeps to itself.
+struct Declarer {
+  DeclarerKind kind;
   mir::TypeId type;
   mir::FieldId member;
 };
@@ -105,18 +111,18 @@ struct ClassShape {
   // instance storage.
   std::vector<mir::ClassId> implements;
   mir::TypeId self_pointer_type;
-  // Whether the class is a type of instances (LRM 6.22, 8.25), so that it has a
-  // run-time class for each tuple of instances its parts belong to, which every
-  // body of it run on no object is handed. An interface class can be one; a
-  // scope of the design hierarchy and a covergroup's class are not.
-  bool of_instances = false;
-  // How the class keeps what an object records of where it was made: the
-  // instance a covergroup belongs to (LRM 19.3), or the run-time class of a
-  // class that is a type of instances (LRM 6.22, 8.25). What each body run on
-  // an object is handed follows from it. Absent for a scope of the design
-  // hierarchy, for an interface class, which has no object (LRM 8.26), and for
-  // any class that is a type of no instance.
-  std::optional<DeclaringInstance> declaring_instance;
+  // Whether the class has a run-time class (LRM 6.22, 8.25), which every body
+  // of it run on no object is handed. An interface class can have one; a scope
+  // of the design hierarchy does not, nor does a covergroup's class, which is
+  // handed what declares the covergroup instead.
+  bool has_run_time_class = false;
+  // How the class keeps what an object records of where it was made: what
+  // declares the covergroup (LRM 19.3, 19.4), or the run-time class it was
+  // made of (LRM 6.22, 8.25). What each body run on an object is handed follows
+  // from it. Absent for a scope of the design hierarchy, for an interface
+  // class, which has no object (LRM 8.26), and for any class that has no
+  // run-time class.
+  std::optional<Declarer> declarer;
   std::optional<RunTimeClassThroughMember> run_time_class;
   std::optional<mir::ScopeDeclarations> scope_declarations;
   base::Arena<mir::ParamDecl, mir::ParamId> ctor_prefix_params;
@@ -129,12 +135,11 @@ struct ClassShape {
   std::map<support::LibraryCallback, mir::CallableId> library_callbacks;
   // Where each static property's cell was placed. It is a home rather than a
   // slot because which pool holds it follows from the class: each run-time
-  // class of a class that is a type of instances holds its own (LRM 8.25), and
-  // a class of no instance owns its cells (LRM 8.9). The pool of a class of no
-  // instance also takes what its bodies keep for the whole class -- a
-  // static-lifetime variable, and what a `disable` naming a block of a method
-  // invalidates -- so a property's position in it is not its position in the
-  // class.
+  // class of a class that has any holds its own (LRM 8.25), and any other class
+  // owns its cells (LRM 8.9). The pool of a class owning its cells also takes
+  // what its bodies keep for the whole class -- a static-lifetime variable, and
+  // what a `disable` naming a block of a method invalidates -- so a property's
+  // position in it is not its position in the class.
   base::Translation<hir::StaticPropertyId, StaticStorageHome>
       static_property_translation;
   std::vector<mir::ClassId> contained;

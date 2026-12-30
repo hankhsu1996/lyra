@@ -43,15 +43,6 @@ consteval auto MachineIntWidthOf() -> MachineIntWidth {
   }
 }
 
-auto VoidPointer(const TypePool& types, support::Mutability mutability)
-    -> TypeId {
-  return types.Intern(
-      Type{PointerType{
-          .pointee = types.Intern(Type{VoidType{}}),
-          .ownership = PointerOwnership::kBorrowed,
-          .mutability = mutability}});
-}
-
 template <typename Field>
 auto MirTypeOf(const TypePool& types) -> TypeId;
 
@@ -90,19 +81,21 @@ auto MirTypeOf(const TypePool& types) -> TypeId {
   } else if constexpr (std::is_same_v<Field, const char*>) {
     return types.Intern(Type{MachineCStringType{}});
   } else if constexpr (std::is_same_v<Field, const void*>) {
-    return VoidPointer(types, support::Mutability::kReadOnly);
+    return ErasedPointer(types, support::Mutability::kReadOnly);
   } else if constexpr (std::is_same_v<Field, void*>) {
-    return VoidPointer(types, support::Mutability::kMutable);
+    return ErasedPointer(types, support::Mutability::kMutable);
   } else if constexpr (std::is_same_v<Field, const value::ValueType*>) {
     // The library's own description of a type, which generated code only
     // hands back to it.
-    return VoidPointer(types, support::Mutability::kReadOnly);
+    return ErasedPointer(types, support::Mutability::kReadOnly);
   } else if constexpr (std::is_same_v<Field, runtime::GcObject*>) {
     return ObjectRootPointer(types);
   } else if constexpr (std::is_same_v<Field, runtime::Scope*>) {
     return ScopePointer(types);
-  } else if constexpr (std::is_same_v<Field, runtime::RunTimeClass*>) {
-    return RunTimeClassPointer(types);
+  } else if constexpr (std::is_same_v<Field, runtime::LoadedRunTimeClass*>) {
+    // What the run keeps of a run-time class it loaded, which only the library
+    // reads.
+    return ErasedPointer(types, support::Mutability::kMutable);
   } else if constexpr (std::is_same_v<Field, runtime::ValueSerializer&>) {
     return LibraryTypeOf(types, support::LibraryDecl::kValueSerializer);
   } else if constexpr (std::is_same_v<Field, runtime::SelectionSettler&>) {

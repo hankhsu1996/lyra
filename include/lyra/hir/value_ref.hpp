@@ -2,6 +2,8 @@
 
 #include <compare>
 #include <cstddef>
+#include <optional>
+#include <string>
 #include <variant>
 #include <vector>
 
@@ -18,6 +20,7 @@
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/structural_hops.hpp"
 #include "lyra/hir/with_clause_depth.hpp"
+#include "lyra/support/def_path.hpp"
 
 namespace lyra::hir {
 
@@ -76,15 +79,20 @@ struct RoutedObjectRef {
 // instance out, and otherwise the route to its object.
 using InstanceReach = std::variant<StructuralHops, RoutedObjectRef>;
 
-// A class that is a type of instances (LRM 6.22, 8.25), as the type the run
-// loads of it for the instances its parts belong to: its run-time class. Two
-// things load them, and each keeps those it loaded in a list the reach names a
-// position of. A structural scope loads, as it resolves, each one the bodies
+// The type a specialization of a class or a class of instances is (LRM 6.22,
+// 8.25), as the run has it: its run-time class. Three things say which.
+//
+// A structural scope loads, as it resolves, each one of instances the bodies
 // standing in it name -- its own processes and subroutines, and the methods of
-// the classes it declares -- in its slots. A class of instances a namespace
-// holds has no scope to stand in, so its run-time class resolves, as it is
-// linked, each one its bodies reference, from the instances it is applied to,
-// as a JVM resolves a class's symbolic references to other classes.
+// the classes it declares -- and keeps it in a slot the reach names. A class a
+// namespace holds has no scope to stand in, and one code may serve several
+// specializations of it, so its run-time class resolves each one its bodies
+// reference, as a JVM resolves a class's symbolic references to other classes,
+// and the reach names a position among those. One of no instance is a single
+// type for the whole program, so any other body names it outright: by the
+// specialization it belongs to and the path in it of the class it is of. The
+// class alone does not say which it is, since the specializations one code
+// serves are all of one class.
 struct RunTimeClassSlotIdTag {
   static constexpr bool kStableWithinBody = true;
 };
@@ -109,12 +117,60 @@ struct ClassRunTimeClass {
       -> std::strong_ordering = default;
 };
 
-using RunTimeClassReach = std::variant<ScopeRunTimeClass, ClassRunTimeClass>;
+struct ProgramRunTimeClass {
+  std::string specialization;
+  support::DefPath class_path;
+
+  auto operator<=>(const ProgramRunTimeClass&) const
+      -> std::strong_ordering = default;
+};
+
+// What the program states of the run-time classes of the class at `class_path`
+// in the specialization named `specialization`, a type of instances (LRM 6.22,
+// 8.25), which the run makes one from for each tuple of them.
+struct RunTimeClassPattern {
+  std::string specialization;
+  support::DefPath class_path;
+
+  auto operator<=>(const RunTimeClassPattern&) const
+      -> std::strong_ordering = default;
+};
+
+using RunTimeClassReach =
+    std::variant<ScopeRunTimeClass, ClassRunTimeClass, ProgramRunTimeClass>;
+
+// How a body reaches what declares a covergroup, where that is what makes the
+// covergroup a type of its own: the instance of the scope declaring it (LRM
+// 6.22), or, for one a class a namespace holds embeds (LRM 19.4), the run-time
+// class of that class, since each specialization has its own (LRM 8.25).
+using DeclarerReach = std::variant<InstanceReach, RunTimeClassReach>;
+
+// The class a body creates an object of or casts to (LRM 8.7, 8.16), where the
+// type of what it creates or casts does not settle it. One code may serve
+// several specializations of a class (LRM 8.25), each naming a class of its own
+// there, which may have run-time classes under one and none under another, so
+// that code names a class of another unit as one its run-time class resolves,
+// by its position among those. Any other code names the run-time class meant.
+struct ResolvedDefinitionIdTag {
+  static constexpr bool kStableWithinBody = true;
+};
+using ResolvedDefinitionId = base::Id<ResolvedDefinitionIdTag>;
+
+struct ResolvedDefinition {
+  ResolvedDefinitionId position;
+
+  auto operator==(const ResolvedDefinition&) const -> bool = default;
+};
+
+using ClassReach = std::variant<ResolvedDefinition, RunTimeClassReach>;
 
 // One run-time class a structural scope loads: the class, applied to the
-// instances each reach names from the scope, in the class's order of them.
+// instances each reach names from the scope, in the class's order of them, and
+// the pattern it is made from where the class is a specialization's, which the
+// class alone does not say. Absent where an instance declares the class.
 struct ScopeRunTimeClassSlot {
   ClassId cls;
+  std::optional<RunTimeClassPattern> pattern;
   std::vector<InstanceReach> instances;
 
   auto operator==(const ScopeRunTimeClassSlot&) const -> bool = default;
@@ -122,6 +178,9 @@ struct ScopeRunTimeClassSlot {
   struct Hash {
     auto operator()(const ScopeRunTimeClassSlot& slot) const -> std::size_t {
       std::size_t seed = slot.cls.value;
+      if (slot.pattern.has_value()) {
+        base::HashField(seed, slot.pattern->specialization);
+      }
       for (const InstanceReach& instance : slot.instances) {
         base::HashCombine(seed, instance.index());
         std::visit(
@@ -229,8 +288,8 @@ struct ClassPropertyRef {
   auto operator==(const ClassPropertyRef&) const -> bool = default;
 };
 
-// A static property (LRM 8.9) of a class of instances (LRM 6.22, 8.25): the
-// property, and the run-time class keeping its cell, as the body reaches it.
+// A static property (LRM 8.9) of a class with run-time classes (LRM 6.22,
+// 8.25): the property, and the one keeping its cell, as the body reaches it.
 struct RunTimeClassStaticTarget {
   ClassStaticPropertyTarget property;
   RunTimeClassReach run_time_class;
@@ -239,10 +298,24 @@ struct RunTimeClassStaticTarget {
       -> std::strong_ordering = default;
 };
 
-// A static property is a cell of each run-time class of a class of instances,
-// and otherwise one cell the class keeps, whichever unit declares the class.
-using StaticPropertyTarget =
-    std::variant<RunTimeClassStaticTarget, ClassStaticPropertyTarget>;
+// A static property of a class of another unit the specialization the code runs
+// as settles (LRM 8.9, 8.25), by its position among those that code names.
+struct ResolvedStaticIdTag {
+  static constexpr bool kStableWithinBody = true;
+};
+using ResolvedStaticId = base::Id<ResolvedStaticIdTag>;
+
+struct ResolvedStaticTarget {
+  ResolvedStaticId position;
+
+  auto operator<=>(const ResolvedStaticTarget&) const
+      -> std::strong_ordering = default;
+};
+
+// A static property is a cell of each run-time class of its class, and one cell
+// the class keeps where it has none, whichever unit declares the class.
+using StaticPropertyTarget = std::variant<
+    RunTimeClassStaticTarget, ClassStaticPropertyTarget, ResolvedStaticTarget>;
 
 // A reference to a class static property (LRM 8.9). `target` names the
 // declaring class and the slot within its static-property arena. A static
@@ -255,11 +328,13 @@ using StaticPropertyTarget =
 // on the base's arena.
 //
 // How many such cells exist follows from how many types the class is, which is
-// what the arms of `target` tell apart. A class of no instance has one cell,
-// the program's, named by the class, whichever unit declares it. A class of
-// instances is a type for each tuple of instances its parts belong to (LRM
-// 6.22, 8.25), so each of its run-time classes keeps a cell of its own,
-// reached through the run-time class. What the cell holds is what the class's
+// what the arms of `target` tell apart. A class with no run-time class is one
+// type and has one cell, the program's, named by the class, whichever unit
+// declares it. One code may serve several specializations, and a class may be
+// a type for each tuple of instances its parts belong to (LRM 6.22, 8.25), so
+// each run-time class keeps a cell of its own, reached through it. Code several
+// specializations share names a cell of a class each of them settles by its
+// position among what they do. What the cell holds is what the class's
 // declaration states of the property.
 struct StaticPropertyRef {
   StaticPropertyTarget target;
@@ -310,8 +385,8 @@ struct NamespaceValueRef {
 // route to a cell on the design hierarchy, as a member of a namespace, whose
 // one program-global cell (LRM 26.2, 3.12.1) has no per-instance storage to
 // route to, or as a static property, a cell the class -- or each of its
-// run-time classes, where it is a type of instances -- keeps rather than any
-// object of it (LRM 8.9). One target serves every consumer of the reference --
+// run-time classes, where it has any -- keeps rather than any object of it
+// (LRM 8.9). One target serves every consumer of the reference --
 // value read, value write, and change observation -- so the name is neutral to
 // the consumer and owned by none of them. A value with no cell at all has no
 // target: a compile-time constant folds where it is used, leaving nothing to

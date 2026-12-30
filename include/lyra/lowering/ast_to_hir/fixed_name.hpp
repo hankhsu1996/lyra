@@ -16,7 +16,8 @@ namespace lyra::lowering::ast_to_hir {
 // package, the `$unit` scope, or a class -- below the innermost instance
 // around it where there is one, and whole where there is none. A scope of the
 // design hierarchy fixes nothing of its own, and neither does `$unit`, whose
-// declarations the front end names alone.
+// declarations the front end names alone, nor a class whose specializations the
+// program states, each of which states its own name.
 [[nodiscard]] auto FixedNameOf(const slang::ast::Scope& scope)
     -> hir::FixedName;
 

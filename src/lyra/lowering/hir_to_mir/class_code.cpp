@@ -1,11 +1,8 @@
 #include "lyra/lowering/hir_to_mir/class_code.hpp"
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
-#include <cstdint>
 #include <format>
-#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -16,12 +13,13 @@
 #include "lyra/base/arena.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/hir/class_decl.hpp"
+#include "lyra/hir/callee_interface.hpp"
 #include "lyra/hir/class_declaration.hpp"
 #include "lyra/hir/class_id.hpp"
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/class_registry.hpp"
 #include "lyra/hir/declared_method.hpp"
+#include "lyra/hir/instance_position.hpp"
 #include "lyra/hir/method_id.hpp"
 #include "lyra/hir/published_covergroup.hpp"
 #include "lyra/hir/static_property_id.hpp"
@@ -33,6 +31,7 @@
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/library_entry_body.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
+#include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
@@ -109,7 +108,7 @@ namespace {
 // What the code of a class's operation taking `params` and answering `result`
 // is entered with, the first of the params being its object where `on_object`
 // says it runs on one.
-auto ClassOperation(
+auto EnteredWith(
     std::span<const mir::TypeId> params, mir::TypeId result, bool on_object)
     -> mir::CallableCode {
   mir::CallableCode prototype = OperationPrototype(params, result);
@@ -119,33 +118,38 @@ auto ClassOperation(
 
 }  // namespace
 
-// What a construction of `cls` takes after the object: the formals the source
-// declared, where to report what it reads, and, for a constructor of the tool's
-// own text, where the construction was written, last.
-auto ClassConstructorPrototype(UnitLowerer& unit_lowerer, hir::ClassId cls)
-    -> mir::CallableCode {
+// After the object a construction takes the formals the source declared, where
+// to report what it reads, and, for a constructor of the tool's own text,
+// where the construction was written, last.
+auto ConstructorPrototype(
+    UnitLowerer& unit_lowerer, const hir::CalleeInterface& interface,
+    mir::TypeId object) -> mir::CallableCode {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
-  std::vector<mir::TypeId> params{
-      unit_lowerer.SelfPointerTo(unit_lowerer.ClassIdentity(cls))};
-  for (const CalleeFormal& formal : ConstructorFormalsOf(unit_lowerer, cls)) {
+  std::vector<mir::TypeId> params{object};
+  for (const CalleeFormal& formal : CalleeFormalsOf(unit_lowerer, interface)) {
     if (const std::optional<mir::TypeId> type =
             ParamTypeOf(unit, formal.type, formal.direction)) {
       params.push_back(*type);
     }
   }
   params.push_back(unit.builtins.access_report_ptr);
-  const bool track_caller = unit_lowerer.Hir()
-                                .classes.Declaration(cls)
-                                .constructor->interface.track_caller;
-  if (track_caller) {
+  if (interface.track_caller) {
     params.push_back(unit.builtins.source_location);
   }
   mir::CallableCode prototype =
-      ClassOperation(params, unit.builtins.void_type, true);
-  if (track_caller) {
+      EnteredWith(params, unit.builtins.void_type, true);
+  if (interface.track_caller) {
     prototype.caller_location = prototype.params.back();
   }
   return prototype;
+}
+
+auto ClassConstructorPrototype(UnitLowerer& unit_lowerer, hir::ClassId cls)
+    -> mir::CallableCode {
+  return ConstructorPrototype(
+      unit_lowerer,
+      unit_lowerer.Hir().classes.Declaration(cls).constructor->interface,
+      unit_lowerer.SelfPointerTo(unit_lowerer.ClassIdentity(cls)));
 }
 
 auto CallableFormOf(const hir::MethodDispatch& dispatch) -> CallableForm {
@@ -179,22 +183,22 @@ auto ClassMethodPrototype(
     case CallableForm::kInstanceMember:
       params = {object};
       break;
-    // A method of a class of instances that runs on no object is handed the
-    // run-time class it runs for; one of any other class is handed nothing.
+    // A method that runs on no object is handed the run-time class it runs for,
+    // where its class has any, and nothing otherwise.
     case CallableForm::kTypeAssociated:
-      if (unit_lowerer.Hir().classes.Declaration(cls).of_instances) {
+      if (hir::HasRunTimeClass(unit_lowerer.Hir().classes.Declaration(cls))) {
         params = {mir::RunTimeClassPointer(unit_lowerer.Unit().types)};
       }
       break;
-    case CallableForm::kRecordsDeclaringInstance:
+    case CallableForm::kRecordsDeclarer:
       throw InternalError(
-          "ClassMethodPrototype: a method of a class records a covergroup's "
-          "instance -- please report this as a bug");
+          "ClassMethodPrototype: a method of a class records what declares a "
+          "covergroup -- please report this as a bug");
   }
   for (const mir::LocalId param : taken.ParamsAfterReceiver()) {
     params.push_back(taken.locals.Get(param).type);
   }
-  mir::CallableCode prototype = ClassOperation(
+  mir::CallableCode prototype = EnteredWith(
       params, taken.result_type, form != CallableForm::kTypeAssociated);
   // The method reports where it was called exactly where its declaration
   // does, and is handed that location in the same position.
@@ -214,14 +218,14 @@ auto ClassHookPrototype(
       unit, hir::SubroutineKind::kConstraintBlock);
   switch (callback) {
     case support::LibraryCallback::kClassConstrain:
-      return ClassOperation(
+      return EnteredWith(
           std::array{object, problem}, unit.builtins.void_type, true);
     // No statement of the design makes these calls, so what fails in one is
     // reported where the call of `randomize()` was written, which they are
     // handed last.
     case support::LibraryCallback::kClassRandVariables:
     case support::LibraryCallback::kClassRandObjects: {
-      mir::CallableCode prototype = ClassOperation(
+      mir::CallableCode prototype = EnteredWith(
           std::array{object, problem, unit.builtins.source_location},
           unit.builtins.void_type, true);
       prototype.caller_location = prototype.params.back();
@@ -230,12 +234,12 @@ auto ClassHookPrototype(
     case support::LibraryCallback::kClassPreRandomize:
     case support::LibraryCallback::kClassPostRandomize:
     case support::LibraryCallback::kClassKeepSampled:
-      return ClassOperation(std::array{object}, unit.builtins.void_type, true);
+      return EnteredWith(std::array{object}, unit.builtins.void_type, true);
     // A copy is handed where the handle to the object it makes goes, a handle
     // of whatever class as the library holds one, and where the copy was
     // written, last.
     case support::LibraryCallback::kClassClone: {
-      mir::CallableCode prototype = ClassOperation(
+      mir::CallableCode prototype = EnteredWith(
           std::array{
               object,
               mir::BorrowedPointerTo(
@@ -259,52 +263,30 @@ auto ClassHookPrototype(
 
 auto RunTimeClassOperationPrototype(const mir::CompilationUnit& unit)
     -> mir::CallableCode {
-  return ClassOperation(
+  return EnteredWith(
       std::array{mir::RunTimeClassPointer(unit.types)}, unit.builtins.void_type,
       false);
 }
 
-auto ClassRunTimeClassPrototype(
-    const mir::CompilationUnit& unit, mir::TypeId self_pointer_type)
-    -> mir::CallableCode {
-  return ClassOperation(
-      std::array{self_pointer_type}, mir::RunTimeClassPointer(unit.types),
-      true);
-}
-
-auto ClassDeclaringInstanceRecorderPrototype(
+auto ClassDeclarerRecorderPrototype(
     const mir::CompilationUnit& unit, mir::TypeId self_pointer_type,
-    mir::TypeId instance) -> mir::CallableCode {
-  return ClassOperation(
-      std::array{self_pointer_type, instance}, unit.builtins.void_type, true);
+    mir::TypeId declarer) -> mir::CallableCode {
+  return EnteredWith(
+      std::array{self_pointer_type, declarer}, unit.builtins.void_type, true);
 }
 
 auto ClassCopyAssignmentPrototype(
     const mir::CompilationUnit& unit, mir::TypeId self_pointer_type)
     -> mir::CallableCode {
-  return ClassOperation(
+  return EnteredWith(
       std::array{self_pointer_type, self_pointer_type}, unit.builtins.void_type,
       true);
-}
-
-auto RunTimeClassBody(
-    const mir::CompilationUnit& unit, mir::TypeId self_pointer_type,
-    const mir::ClassFieldTarget& member) -> mir::CallableCode {
-  mir::CallableCode code = ClassRunTimeClassPrototype(unit, self_pointer_type);
-  code.body.emplace();
-  const mir::LocalId self = *code.receiver;
-  mir::Builder block(code.Body(), source::SpanId{});
-  block.AppendStmt(
-      mir::ReturnStmt{
-          .value = block.Read(BuildRunTimeClassMember(
-              unit, block, block.ReadLocal(self, self_pointer_type), member))});
-  return code;
 }
 
 auto PropertyInitializerBody(const UnitLowerer& unit_lowerer, hir::TypeId type)
     -> mir::CallableCode {
   mir::CallableCode code =
-      ClassOperation({}, unit_lowerer.TranslateType(type), false);
+      EnteredWith({}, unit_lowerer.TranslateType(type), false);
   code.body.emplace();
   mir::Builder block(code.Body(), source::SpanId{});
   block.AppendStmt(
@@ -316,12 +298,14 @@ auto PropertyInitializerBody(const UnitLowerer& unit_lowerer, hir::TypeId type)
 
 auto StaticsClassFromDeclaration(
     const UnitLowerer& unit_lowerer, hir::ClassId cls,
-    std::optional<std::string> defining_unit) -> mir::Class {
+    std::optional<std::string> defining_unit,
+    std::optional<std::string> specialization) -> mir::Class {
   const hir::ClassDeclaration& declared =
       unit_lowerer.Hir().classes.Declaration(cls);
   const mir::ClassId id = unit_lowerer.StaticsClassOf(cls);
   mir::Class stated{};
   stated.defining_unit = std::move(defining_unit);
+  stated.specialization = std::move(specialization);
   stated.identity = support::Extended(
       unit_lowerer.Hir().classes.PathOf(cls), support::StaticsStep{});
   // Each run-time class holds one object of it, or of a class extending it, and
@@ -364,8 +348,15 @@ void DefineStaticsClass(UnitLowerer& unit_lowerer, hir::ClassId cls) {
   if (unit.classes.IsDefined(id)) {
     return;
   }
-  DefineWithEmptyConstruction(
-      unit, id, StaticsClassFromDeclaration(unit_lowerer, cls, std::nullopt));
+  mir::Class stated = StaticsClassFromDeclaration(
+      unit_lowerer, cls, std::nullopt, std::nullopt);
+  for (const ClassCodeSlot& code : unit_lowerer.ClassCodeIntroducedBy(id)) {
+    unit.StateCallable(
+        code.slot, SlotPrototype(code.operation, stated.self_pointer_type));
+    stated.named_callables.push_back(
+        mir::NamedCallable{.name = code.name, .body = code.slot});
+  }
+  DefineWithEmptyConstruction(unit, id, std::move(stated));
 }
 
 void DefineOwnStaticsClass(
@@ -401,21 +392,20 @@ auto SlotPrototype(const mir::CallableCode& operation, mir::TypeId self)
 
 namespace {
 
-// The entry of `operation_of`, of the form `form`, into the code the body
-// realizing the scope `published` compiled for it: a call, on the instance
-// `instance_of` reaches from the entry's parameters, of the slot that code
-// overrides. What it accesses is what that code does, so it is a trampoline
-// into it, found where the entry is entered.
-template <typename InstanceOf>
+// The entry of `operation_of`, of the form `form`, into the code one body
+// compiled for it: a thunk calling the slot `introducer` introduced for it, on
+// the object `holder_of` reaches from the entry's parameters, whose class
+// answers the slot with that code. What it accesses is what that code does, so
+// it is a trampoline into it, found where the entry is entered.
+template <typename HolderOf>
 auto EntryThrough(
     UnitLowerer& unit_lowerer, mir::CallableId operation_of, CallableForm form,
-    mir::ClassId published, const InstanceOf& instance_of)
-    -> mir::CallableCode {
+    mir::ClassId introducer, const HolderOf& holder_of) -> mir::CallableCode {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
-  const mir::CallableCode& operation =
-      unit_lowerer.ClassCodePrototypeOf(published, operation_of);
-  const mir::CallableId slot =
-      unit_lowerer.ClassCodeSlotOf(published, operation_of);
+  const ClassCodeSlot& code =
+      unit_lowerer.ClassCodeSlotOf(introducer, operation_of);
+  const mir::CallableCode& operation = code.operation;
+  const mir::CallableId slot = code.slot;
   mir::CallableCode entry = mir::CallableCode::Defined(source::SpanId{});
   for (const mir::LocalId param : operation.params) {
     entry.params.push_back(entry.AddLocal(operation.locals.Get(param).type));
@@ -428,45 +418,37 @@ auto EntryThrough(
   }
   if (operation.TakesReceiver()) entry.receiver = entry.params.front();
   entry.result_type = operation.result_type;
+  entry.is_thunk = true;
   mir::Builder block(entry.Body(), source::SpanId{});
   const auto read = [&](mir::LocalId param) {
     return block.ReadLocal(param, entry.locals.Get(param).type);
   };
-  const mir::ExprId handed = instance_of(block, entry, read);
-  std::vector<mir::ExprId> arguments;
-  arguments.reserve(entry.params.size());
-  for (const mir::LocalId param : entry.params) {
-    if (entry.caller_location != param) {
-      arguments.push_back(read(param));
-    }
-  }
+  const mir::ExprId holder = holder_of(block, entry, read);
   const mir::ExprId call = block.Add(
       mir::MakeCallExpr(
           mir::Virtual{
               .receiver = BuildObjectDeref(
                   unit, block,
                   ObjectAs(
-                      block, handed, unit_lowerer.SelfPointerTo(published))),
+                      block, holder, unit_lowerer.SelfPointerTo(introducer))),
               .slot = mir::VirtualSlot{.introduced_by = slot}},
-          std::move(arguments), entry.result_type));
-  CompleteWith(unit, block, call, entry.result_type);
+          ArgumentsHandedOn(unit, block, entry, entry.params),
+          entry.result_type));
+  AnswerWithCall(unit, block, call, entry.result_type);
   switch (form) {
     // What a covergroup's construction is entered with is no call's to name.
-    case CallableForm::kRecordsDeclaringInstance:
+    case CallableForm::kRecordsDeclarer:
       break;
     case CallableForm::kTypeAssociated:
-    case CallableForm::kInstanceMember: {
-      const std::vector<mir::CallableId> introduced =
-          mir::IntroducedBehaviors(unit, published);
+    case CallableForm::kInstanceMember:
       unit.DefineStaticData(
           mir::CallableAccesses{.callable = operation_of},
           TrampolineSummary(
               unit,
-              LocationOf(unit, entry.Body(), handed, entry.params.front()),
-              static_cast<std::uint32_t>(std::ranges::distance(
-                  introduced.begin(), std::ranges::find(introduced, slot)))));
+              LocationOf(unit, entry.Body(), holder, entry.params.front()),
+              mir::IntroducedPosition(
+                  unit, mir::VirtualSlot{.introduced_by = slot})));
       break;
-    }
   }
   return entry;
 }
@@ -480,7 +462,7 @@ auto RecordedFor(
     CallableForm form, const mir::CallableCode& entry, const Read& read,
     const MemberOf& member_of) -> mir::ExprId {
   switch (form) {
-    case CallableForm::kRecordsDeclaringInstance:
+    case CallableForm::kRecordsDeclarer:
       return read(entry.params[1]);
     case CallableForm::kTypeAssociated:
       return read(entry.params.front());
@@ -493,50 +475,58 @@ auto RecordedFor(
 }  // namespace
 
 auto EntryOf(
-    UnitLowerer& unit_lowerer,
-    const std::optional<RunTimeClassThroughMember>& recorded,
-    mir::CallableId operation_of, CallableForm form, mir::ClassId published)
-    -> mir::CallableCode {
+    UnitLowerer& unit_lowerer, hir::ClassId cls, mir::CallableId operation_of,
+    CallableForm form) -> mir::CallableCode {
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
-  // The code is that of the first instance the run-time class is applied to.
-  // An object records the one it was made of, so a method finds its own class's
-  // at that class's super depth in it.
+  const bool of_instance =
+      unit_lowerer.Hir().classes.Declaration(cls).instance_scope.has_value();
   return EntryThrough(
-      unit_lowerer, operation_of, form, published,
+      unit_lowerer, operation_of, form, unit_lowerer.ClassCodeIntroducerOf(cls),
       [&](mir::Builder block, const mir::CallableCode& entry,
           const auto& read) {
+        // An object records the run-time class it was made of, so a method
+        // finds its own class's at that class's super depth in it.
         const mir::ExprId run_time_class =
             RecordedFor(form, entry, read, [&](mir::ExprId object) {
-              if (!recorded.has_value()) {
-                throw InternalError(
-                    "EntryOf: an object is read for the run-time class of a "
-                    "class that records none -- please report this as a bug");
-              }
+              const RunTimeClassThroughMember recorded =
+                  unit_lowerer.RunTimeClassMemberOf(cls);
               return BuildPrimarySuperOfObject(
-                  unit, block, object, recorded->member, recorded->super_depth);
+                  unit, block, object, recorded.member, recorded.super_depth);
             });
-        return BuildRunTimeClassInstance(
-            unit, block, run_time_class, hir::kDeclaringInstancePosition);
+        return of_instance
+                   ? BuildRunTimeClassInstance(
+                         unit, block, run_time_class,
+                         hir::kDeclaringInstancePosition)
+                   : BuildRunTimeClassStatics(unit, block, run_time_class);
       });
 }
 
 auto EntryOf(
-    UnitLowerer& unit_lowerer, const DeclaringInstance& instance,
-    mir::CallableId operation_of, CallableForm form, mir::ClassId published)
+    UnitLowerer& unit_lowerer, const Declarer& declarer,
+    mir::CallableId operation_of, CallableForm form, mir::ClassId introducer)
     -> mir::CallableCode {
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   const mir::ClassId id = mir::DeclaringClassOf(unit, operation_of);
   return EntryThrough(
-      unit_lowerer, operation_of, form, published,
+      unit_lowerer, operation_of, form, introducer,
       [&](mir::Builder block, const mir::CallableCode& entry,
-          const auto& read) {
-        return RecordedFor(form, entry, read, [&](mir::ExprId object) {
-          return block.Read(block.Add(
-              mir::MakeFieldAccessExpr(
-                  BuildObjectDeref(unit, block, object),
-                  mir::ClassFieldTarget{.owner = id, .slot = instance.member},
-                  instance.type)));
-        });
+          const auto& read) -> mir::ExprId {
+        const mir::ExprId recorded =
+            RecordedFor(form, entry, read, [&](mir::ExprId object) {
+              return block.Read(block.Add(
+                  mir::MakeFieldAccessExpr(
+                      BuildObjectDeref(unit, block, object),
+                      mir::ClassFieldTarget{
+                          .owner = id, .slot = declarer.member},
+                      declarer.type)));
+            });
+        switch (declarer.kind) {
+          case DeclarerKind::kInstance:
+            return recorded;
+          case DeclarerKind::kRunTimeClass:
+            return BuildRunTimeClassStatics(unit, block, recorded);
+        }
+        throw InternalError("EntryOf: unknown DeclarerKind");
       });
 }
 
@@ -546,27 +536,19 @@ auto StateClassFromDeclaration(UnitLowerer& unit_lowerer, hir::ClassId cls)
   const hir::ClassDeclaration& declared = classes.Declaration(cls);
   const mir::ClassId id = unit_lowerer.ClassIdentity(cls);
 
-  if (!declared.of_instances) {
+  if (!hir::HasRunTimeClass(declared)) {
     throw InternalError(
-        "StateClassFromDeclaration: a class stated in the body of a scope is "
-        "a type of no instance -- please report this as a bug");
+        "StateClassFromDeclaration: a class whose code is held apart from it "
+        "has no run-time class to reach that code through -- please report "
+        "this as a bug");
   }
   mir::Class stated{};
   stated.identity = classes.PathOf(cls);
   stated.self_pointer_type = unit_lowerer.SelfPointerTo(id);
   unit_lowerer.StateDeclaredLayout(cls, stated);
-  // An interface class has no object to record its run-time class in, and
-  // none of its entries runs on one (LRM 8.26).
-  const std::optional<RunTimeClassThroughMember> recorded =
-      RecordsRunTimeClass(declared)
-          ? std::optional(unit_lowerer.RunTimeClassMemberOf(cls))
-          : std::nullopt;
   stated.conforming = unit_lowerer.ConformanceOf(cls);
-  // Only a class a scope declares has code in the body realizing its scope.
   const auto entry = [&](mir::CallableId operation_of, CallableForm form) {
-    return EntryOf(
-        unit_lowerer, recorded, operation_of, form,
-        unit_lowerer.PublishedClassOf(*declared.instance_scope));
+    return EntryOf(unit_lowerer, cls, operation_of, form);
   };
 
   // Every callable the class has sits at the identity the class took for it.
@@ -601,9 +583,7 @@ auto StateClassFromDeclaration(UnitLowerer& unit_lowerer, hir::ClassId cls)
   // What `randomize()` and a shallow copy ask of the class (LRM 18.6, 8.12),
   // the form a waited evaluation calls of each function (LRM 9.4.2) and the
   // form a constant function call runs (LRM 13.4.3), what a property begins
-  // with, the run-time class an object of it was made of (LRM 6.22, 8.25),
-  // where the class declares the member recording it, and what the run does to
-  // each run-time class of it.
+  // with, and what the run does to each run-time class of it (LRM 6.22, 8.25).
   const auto define = [&](mir::CallableId callable, mir::CallableCode code) {
     unit.StateCallable(callable, std::move(code));
   };
@@ -630,21 +610,20 @@ auto StateClassFromDeclaration(UnitLowerer& unit_lowerer, hir::ClassId cls)
         initializer, PropertyInitializerBody(
                          unit_lowerer, declared.properties.Get(property).type));
   }
-  if (DeclaresRunTimeClassMember(classes, declared)) {
-    const mir::CallableId getter = unit_lowerer.RunTimeClassGetterOf(id);
-    stated.run_time_class = getter;
-    define(
-        getter,
-        RunTimeClassBody(unit, stated.self_pointer_type, recorded->member));
-  }
-  if (const std::optional<mir::CallableId> link = callables.link) {
-    stated.link = *link;
-    define_entry(*link, CallableForm::kTypeAssociated);
-  }
-  if (const std::optional<mir::CallableId> initialize = callables.initialize) {
-    stated.initialize = *initialize;
-    define_entry(*initialize, CallableForm::kTypeAssociated);
-  }
+  stated.link = callables.link;
+  stated.prepare = callables.prepare;
+  stated.initialize = callables.initialize;
+  stated.activate = callables.activate;
+  const auto define_run_time_class_entry =
+      [&](const std::optional<mir::CallableId>& callable) {
+        if (callable.has_value()) {
+          define_entry(*callable, CallableForm::kTypeAssociated);
+        }
+      };
+  define_run_time_class_entry(callables.link);
+  define_run_time_class_entry(callables.prepare);
+  define_run_time_class_entry(callables.initialize);
+  define_run_time_class_entry(callables.activate);
   if (declared.constructor.has_value()) {
     define_entry(
         unit_lowerer.ClassConstructor(id), CallableForm::kInstanceMember);
@@ -673,18 +652,16 @@ void DefineCompiledClass(
 
 void MoveCodeIntoBody(
     UnitLowerer& unit_lowerer, mir::ClassId id, CompiledClassCode compiled,
-    const WalkFrame& declaring_frame, mir::ClassId published) {
-  const mir::Class& body = *declaring_frame.current_class.cls;
-  const mir::ClassId body_id = declaring_frame.current_class.id;
+    mir::ClassId body, mir::ClassId introducer) {
   const auto move_into_body = [&](mir::CallableId operation_of,
                                   mir::CallableCode code) {
     // What every override takes was read off the class's declaration, so the
     // code this body compiled has to take and answer what that states.
-    const mir::CallableCode& operation =
-        unit_lowerer.ClassCodePrototypeOf(published, operation_of);
-    if (!SameSignature(code, operation)) {
+    const ClassCodeSlot& introduced =
+        unit_lowerer.ClassCodeSlotOf(introducer, operation_of);
+    if (!SameSignature(code, introduced.operation)) {
       const std::string code_text = SignatureText(code);
-      const std::string operation_text = SignatureText(operation);
+      const std::string operation_text = SignatureText(introduced.operation);
       throw InternalError(
           std::format(
               "MoveCodeIntoBody: the code a body compiled for callable {} of "
@@ -692,16 +669,13 @@ void MoveCodeIntoBody(
               "please report this as a bug",
               operation_of.value, id.value, code_text, operation_text));
     }
-    const mir::LocalId self = code.AddLocal(body.self_pointer_type);
+    const mir::LocalId self = code.AddLocal(unit_lowerer.SelfPointerTo(body));
     code.params.insert(code.params.begin(), self);
     code.receiver = self;
     const mir::CallableId landed = unit_lowerer.Unit().AddClassCallable(
-        body_id,
+        body,
         mir::OverridesVirtualSlot{
-            .overridden =
-                mir::VirtualSlot{
-                    .introduced_by =
-                        unit_lowerer.ClassCodeSlotOf(published, operation_of)}},
+            .overridden = mir::VirtualSlot{.introduced_by = introduced.slot}},
         std::move(code));
     if (const auto accesses = compiled.accesses.find(operation_of);
         accesses != compiled.accesses.end()) {

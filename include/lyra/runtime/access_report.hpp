@@ -131,19 +131,20 @@ class AccessReport {
   // rather than how many paths reach them. A body reading what no wait can
   // watch yet refuses a report that asks what it reads, and adds nothing to one
   // that does not. A trampoline states what the body it enters does.
-  void ReportAccesses(const abi::AccessSummary* summary, void* on);
+  void ReportAccesses(const abi::AccessSummary* summary, const void* on);
 
   // The cells the text of a body a waited evaluation runs reads, which it
   // states as it is entered, before its statements state what they reach
   // through a handle; or its refusal, where it reads what no wait can watch
   // yet. A trampoline states the cells of the body it enters.
-  void ReportCellsRead(const abi::AccessSummary* summary, void* on);
+  void ReportCellsRead(const abi::AccessSummary* summary, const void* on);
 
   // What the body `summary` states, run on `on`, uses with each function its
   // calls reach, read off the same constants with nothing run. None where one
   // of them does not state that it does nothing else, a write lands as they
   // run, or a place they name is one that tells nobody before it changes.
-  [[nodiscard]] static auto UsesOf(const abi::AccessSummary* summary, void* on)
+  [[nodiscard]] static auto UsesOf(
+      const abi::AccessSummary* summary, const void* on)
       -> std::optional<BodyUses>;
 
   // Each variable the body `summary` states, run on `on`, writes as it runs,
@@ -276,7 +277,8 @@ class AccessReport {
 
   // `ReportAccesses` of a body reached, where `in_action`, through a call in
   // the action block of an immediate assertion.
-  void ReportBody(const abi::AccessSummary* summary, void* on, bool in_action);
+  void ReportBody(
+      const abi::AccessSummary* summary, const void* on, bool in_action);
 
   // Adds to `uses` what the body `summary` run on `on` uses, each place as
   // often as it is stated, and answers whether that is all there is to running
@@ -285,7 +287,7 @@ class AccessReport {
   [[nodiscard]] static auto AddUses(
       BodyUses& uses, std::unordered_set<Visited, VisitedHash>& visited,
       std::vector<std::int64_t>& steps, const abi::AccessSummary* summary,
-      void* on) -> bool;
+      const void* on) -> bool;
 
   std::vector<Trigger> reached_;
   std::vector<IntrusiveHList<WaitMembership>*> expiries_;

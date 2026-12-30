@@ -212,6 +212,9 @@ class LirDumper {
             [](const SharedStorageReferent& r) {
               return std::format("&storage {}", r.symbol);
             },
+            [](const CreationReferent& r) {
+              return std::format("&create class {}", r.cls.value);
+            },
             [](const DestructorReferent& r) {
               return std::format("&end class {}", r.cls.value);
             },

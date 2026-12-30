@@ -20,6 +20,7 @@
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/field.hpp"
+#include "lyra/mir/object_of_body.hpp"
 #include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/record_id.hpp"
 #include "lyra/mir/static_data_key.hpp"
@@ -231,7 +232,7 @@ TEST(ReferencedDeclarationsTest, WhatIsHeldOrNamedOfAnotherUnitIsReferenced) {
                                 ExternalObjectEntryRef{
                                     .unit_name = "M",
                                     .body_name = "M",
-                                    .block = std::nullopt}},
+                                    .object = RootObject{}}},
                     .type = u.builtins.void_type})});
   });
   EXPECT_EQ(

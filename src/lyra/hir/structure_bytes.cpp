@@ -48,8 +48,10 @@ namespace {
 // of its own -- so two structures that differ anywhere differ here.
 class Writer {
  public:
-  Writer(const UnitSignature& signature, const ReferenceBytes& reference)
-      : signature_(&signature), reference_(&reference) {
+  Writer(
+      const UnitSignature& signature, const ReferenceBytes& reference,
+      const ReferenceBytes& handle)
+      : signature_(&signature), reference_(&reference), handle_(&handle) {
   }
 
   void Text(std::string_view text) {
@@ -226,7 +228,8 @@ class Writer {
             [&](const ChandleType&) { Mark('c'); },
             [&](const ClassHandleType& t) {
               Mark('C');
-              Class(t.class_id);
+              const ClassKey& key = signature_->ClassKeyOf(t.class_id);
+              Text((*handle_)(key.unit_name, key.class_path));
             },
             [&](const ImportedClassHandleType& t) {
               Mark('I');
@@ -523,7 +526,7 @@ class Writer {
         Optional(method.replaces, [&](RandomizationHook hook) { Kind(hook); });
         Optional(method.makes, [&](CovergroupId id) { Covergroup(id); });
       });
-      Number(cls.of_instances ? 1 : 0);
+      Kind(cls.run_time_classes);
       Optional(cls.instance_scope, [&](const support::DefPath& scope) {
         OwnPath(scope);
       });
@@ -625,6 +628,7 @@ class Writer {
  private:
   const UnitSignature* signature_;
   const ReferenceBytes* reference_;
+  const ReferenceBytes* handle_;
   std::string out_;
 };
 
@@ -633,16 +637,16 @@ class Writer {
 auto BlockClassBytes(
     const UnitSignature& signature, const ScopeClassSignature& scope,
     const ReferenceBytes& reference) -> std::string {
-  Writer writer(signature, reference);
+  Writer writer(signature, reference, reference);
   writer.DeclaredIn(scope.class_path);
   writer.Scope(scope);
   return writer.Take();
 }
 
 auto StructureBytes(
-    const UnitSignature& signature, const ReferenceBytes& reference)
-    -> std::string {
-  Writer writer(signature, reference);
+    const UnitSignature& signature, const ReferenceBytes& reference,
+    const ReferenceBytes& handle) -> std::string {
+  Writer writer(signature, reference, handle);
   writer.Unit();
   return writer.Take();
 }

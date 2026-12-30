@@ -25,6 +25,7 @@
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/published_covergroup.hpp"
+#include "lyra/hir/specialization_name.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/source/span_id.hpp"
@@ -323,10 +324,10 @@ struct CovergroupFormal {
 // A covergroup a class embeds (LRM 19.4) reads the embedding object's members
 // through `embedding`, the object it is made by. One extending another (LRM
 // 19.4.1) names `base`, takes its formals and items, and lists only the items
-// it declares, each naming the one it replaces. The base belongs to the
-// instance of the scope declaring the class that embeds it (LRM 6.22), which
-// need not be this covergroup's: `base_declaring_instance` is how this
-// covergroup's own declaring scope reaches it, where the base belongs to one.
+// it declares, each naming the one it replaces. What declares the base need not
+// be what declares this covergroup (LRM 6.22, 8.25): `base_declarer` is how
+// this covergroup's own declarer reaches it, where it tells the base's type
+// from others.
 struct CovergroupDecl {
   std::vector<CovergroupFormal> formals;
   std::vector<CovergroupFormal> sample_formals;
@@ -336,7 +337,7 @@ struct CovergroupDecl {
   base::Arena<Coverpoint, CoverpointId> coverpoints;
   base::Arena<Cross, CrossId> crosses;
   std::optional<CovergroupId> base;
-  std::optional<InstanceReach> base_declaring_instance;
+  std::optional<DeclarerReach> base_declarer;
   ProceduralBody body;
   base::Registry<ProceduralScopeDecl, ProceduralScopeId> procedural_scopes;
   // The name of the scope declaring the covergroup, as far as its text fixes
@@ -376,7 +377,7 @@ class CovergroupRegistry {
     if (const std::optional<CovergroupId> known = Find(key)) {
       return *known;
     }
-    if (key.unit_name == entries_.UnitName()) {
+    if (DeclaresItself(entries_.UnitName(), key)) {
       throw InternalError(
           std::format(
               "hir::CovergroupRegistry::Import: unit '{}' declares no "

@@ -51,8 +51,8 @@ using PortBindings =
 class Environment {
  public:
   // The environment of a unit no instance is an application of: a namespace,
-  // or a specialization of a generic class that is a unit of its own. Its body
-  // reaches nothing outside itself through an instance.
+  // or a free-standing specialization of a generic class. Its body reaches
+  // nothing outside itself through an instance.
   Environment() = default;
 
   // The environment of the instance whose body is `reader`.

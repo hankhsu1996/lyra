@@ -15,9 +15,9 @@
 #include "lyra/backend/cpp/target_text.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/failure_context.hpp"
+#include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/stmt.hpp"
-#include "lyra/mir/type.hpp"
 #include "lyra/source/source_manager.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
@@ -272,14 +272,10 @@ void RenderStmtInPlace(
           },
           [&](const mir::ContinueStmt&) { out += "continue;\n"; },
           [&](const mir::ReturnStmt& s) {
-            // `co_return` in a coroutine, `return` otherwise; the function's
-            // result type says which it is (LRM 13.3, 13.4.1).
+            // `co_return` in a coroutine, `return` otherwise.
             const std::string_view keyword =
-                view.Unit()
-                        .types.Get(view.Code().result_type)
-                        .Is<mir::CoroutineType>()
-                    ? "co_return"
-                    : "return";
+                mir::IsCoroutine(view.Unit(), view.Code()) ? "co_return"
+                                                           : "return";
             out += keyword;
             if (!s.value.has_value()) {
               out += ";\n";

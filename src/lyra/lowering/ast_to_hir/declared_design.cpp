@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -37,6 +38,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
+#include "lyra/hir/class_declaration.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/lowering.hpp"
 #include "lyra/hir/lowering_ref.hpp"
@@ -555,8 +557,8 @@ class IndexOrder {
   std::size_t next_ = 0;
 };
 
-// A namespace a lowering is of -- a package, a `$unit` scope or a class
-// specialization that is a unit of its own.
+// A namespace a lowering is of -- a package, a `$unit` scope or a free-standing
+// specialization of a class.
 struct NamespaceOwner {
   const slang::ast::Symbol* home;
 };
@@ -587,9 +589,9 @@ struct FrontEndForLowering {
   std::vector<const slang::ast::ClassType*> specialization_units;
   std::unique_ptr<UnitNames> unit_names;
   std::optional<LoweringFacts> facts;
-  // The parameters every object of each unit holds alike, by the unit's name,
-  // where the policy reads such a parameter as its value; and what a unit
-  // missing there reads, which holds nothing alike.
+  // The parameters every object or class specialization of each unit holds
+  // alike, by the unit's name, where the policy reads such a parameter as its
+  // value; and what a unit missing there reads, which holds nothing alike.
   std::unordered_map<std::string, ParametersHeldAlike> held_alike;
   ParametersHeldAlike nothing_held_alike;
   // The bodies the lowerings of the unit being read came out as.
@@ -621,18 +623,37 @@ struct FrontEndForLowering {
     return lowerer.TakeSignature();
   }
 
-  // The lowerer of what `owner` names: a namespace under its unit's name, or
-  // the body elaborated for an instance, named by its unit and by the
-  // hierarchical path of the instance.
+  // What the class specialization `cls` publishes, declared as a unit of its
+  // own before any is grouped, or nothing where it fails to declare, which is
+  // reported to `sink`.
+  [[nodiscard]] auto DeclaredAlone(
+      const slang::ast::ClassType& cls, diag::DiagnosticSink& sink) const
+      -> std::optional<hir::UnitSignature> {
+    UnitLowerer lowerer(
+        *facts, cls, Environment{},
+        hir::LoweringRef::OfNamespace(CompilationUnitName(cls, *unit_names)));
+    if (!lowerer.Declare(sink)) return std::nullopt;
+    return lowerer.TakeSignature();
+  }
+
+  // The lowerer of what `owner` names: a namespace under its own name, which is
+  // its unit's but for a class specialization, or the body elaborated for an
+  // instance, named by its unit and by the hierarchical path of the instance.
   [[nodiscard]] auto LowererOf(const LoweringOwner& owner) const
       -> std::unique_ptr<UnitLowerer> {
     return std::visit(
         Overloaded{
             [&](const NamespaceOwner& name_space) {
+              std::string name =
+                  CompilationUnitName(*name_space.home, *unit_names);
+              std::string unit =
+                  name_space.home->kind == slang::ast::SymbolKind::ClassType
+                      ? unit_names->UnitOfSpecialization(name)
+                      : name;
               return std::make_unique<UnitLowerer>(
                   *facts, *name_space.home, Environment{},
-                  hir::LoweringRef::OfNamespace(
-                      CompilationUnitName(*name_space.home, *unit_names)));
+                  hir::LoweringRef{
+                      .unit = std::move(unit), .lowering = std::move(name)});
             },
             [&](const InstanceOwner& lowered) {
               return std::make_unique<UnitLowerer>(
@@ -695,6 +716,11 @@ struct FrontEndForLowering {
       case support::ParameterPropagation::kWhereEveryObjectAgrees:
         for (const slang::ast::InstanceSymbol* found : lowered) {
           held_alike[unit_names->NameOf(*found)].MergeIn(*found);
+        }
+        for (const slang::ast::ClassType* spec : specialization_units) {
+          held_alike[unit_names->UnitOfSpecialization(
+                         CompilationUnitName(*spec, *unit_names))]
+              .MergeIn(*spec);
         }
         break;
     }
@@ -799,6 +825,27 @@ auto DeclaredDesign::Declare(
   reading.facts.emplace(
       policy, *reading.unit_names, reading.generates, reading.std_classes,
       reading.coverage);
+  // Those the program states the run-time classes of: what tells one from
+  // another is stated there, and the code reads it.
+  std::vector<const slang::ast::ClassType*> grouped;
+  std::ranges::copy_if(
+      reading.specialization_units, std::back_inserter(grouped),
+      [](const slang::ast::ClassType* cls) {
+        return RunTimeClassMakerOf(*cls) == hir::RunTimeClassMaker::kProgram;
+      });
+  reading.unit_names->NameSpecializationUnits(GroupSpecializations(
+      grouped, *reading.unit_names, [&](const slang::ast::ClassType& cls) {
+        return reading.DeclaredAlone(cls, sink);
+      }));
+  if (sink.HasErrors()) {
+    return std::nullopt;
+  }
+  // The lowerings of one unit stand side by side, as every unit's do.
+  std::ranges::stable_sort(
+      reading.specialization_units, {}, [&](const slang::ast::ClassType* cls) {
+        return reading.unit_names->UnitOfSpecialization(
+            CompilationUnitName(*cls, *reading.unit_names));
+      });
 
   const std::vector<LoweringOwner> owners = reading.DeclareEveryUnit(
       facts, LoweringsOfUnits(lowered, *reading.unit_names), units->signatures,

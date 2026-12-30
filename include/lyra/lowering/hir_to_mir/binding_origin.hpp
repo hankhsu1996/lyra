@@ -34,10 +34,10 @@ struct DeclaringInstanceOrigin {
   auto operator<=>(const DeclaringInstanceOrigin&) const = default;
 };
 
-// The run-time class of a class of instances (LRM 6.22, 8.25), a role-tagged
-// leading parameter of a body of the class that has no object recording it --
-// a static method, and the bodies the run completes and initializes the
-// run-time class with.
+// The run-time class a body runs as (LRM 6.22, 8.25), a role-tagged leading
+// parameter of a body of a class with run-time classes, or of a covergroup one
+// embeds (LRM 19.4), that has no object recording it -- a static method, and
+// the bodies the run brings the run-time class up with.
 struct RunTimeClassOrigin {
   auto operator<=>(const RunTimeClassOrigin&) const = default;
 };

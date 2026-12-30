@@ -72,9 +72,14 @@
 #include "lyra/hir/published_modport.hpp"
 #include "lyra/hir/published_scope.hpp"
 #include "lyra/hir/published_scope_ref.hpp"
+#include "lyra/hir/resolved_method.hpp"
+#include "lyra/hir/resolved_value_id.hpp"
+#include "lyra/hir/run_time_class_reference.hpp"
 #include "lyra/hir/scope_class.hpp"
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/signature_reads.hpp"
+#include "lyra/hir/specialization_name.hpp"
+#include "lyra/hir/stated_run_time_class.hpp"
 #include "lyra/hir/static_property_id.hpp"
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/structural_hops.hpp"
@@ -767,8 +772,8 @@ class LoweringFacts {
 class UnitLowerer {
  public:
   // The unit holding the declarations whose own source `home` is: a design
-  // element's body, a package, a `$unit` scope, or a specialization that is a
-  // unit of its own, which is lowered from the scope declaring its generic and
+  // element's body, a package, a `$unit` scope, or a free-standing
+  // specialization, which is lowered from the scope declaring its generic and
   // holds nothing of that scope but itself.
   //
   // A design element's body is one text every application of it shares, and
@@ -823,13 +828,13 @@ class UnitLowerer {
   // The unit's own scope is lowered from the instance it is named for, and
   // comes back as the implementation it is, named as `implementations` names
   // it, beside how its objects are built. A parameter `held_alike` holds is
-  // read as this instance's value of it, which every object of the unit holds;
-  // it is still declared and handed, so what the unit publishes depends on no
-  // other instance of it. A member holding what is not yet supported is
-  // reported into `sink` and the walk goes on to the next, so every such
-  // member is named; then nothing comes back. What it finds to warn of goes
-  // into `sink` too, as it is found, and so does the compiler's own failure
-  // while it lowers, after which nothing comes back either.
+  // read as this lowering's value of it, which every object or class
+  // specialization of the unit holds; it is still declared and handed, so what
+  // the unit publishes depends on no other of them. A member holding what is
+  // not yet supported is reported into `sink` and the walk goes on to the next,
+  // so every such member is named; then nothing comes back. What it finds to
+  // warn of goes into `sink` too, as it is found, and so does the compiler's
+  // own failure while it lowers, after which nothing comes back either.
   auto LowerBodies(
       const hir::UnitSignatures& signatures, Bodies& implementations,
       const ParametersHeldAlike& held_alike, diag::DiagnosticSink& sink)
@@ -906,8 +911,8 @@ class UnitLowerer {
   }
 
   // Whether this unit holds `decl`. A scope of the unit may declare what
-  // another unit holds -- a generic's specializations, each a unit of its own
-  // -- so every walk of one asks it.
+  // another unit holds -- a generic's specializations -- so every walk of one
+  // asks it.
   [[nodiscard]] auto Owns(const slang::ast::Symbol& decl) const -> bool;
 
   // The members of `scope` this unit holds. A unit whose home is not its root
@@ -930,6 +935,17 @@ class UnitLowerer {
   auto InternType(const slang::ast::Type& type, source::Span span)
       -> diag::Result<hir::TypeId>;
 
+  // The declaration of a type -- a typedef, or an enumeration, a structure or a
+  // union -- as this unit names it.
+  [[nodiscard]] auto TypeDeclarationOf(const slang::ast::Symbol& declared) const
+      -> hir::TypeDeclarationRef;
+
+  // Has the code state which specialization of its unit it is of, which it does
+  // where it names something of the program kept for that one alone.
+  void StateSpecialization() {
+    states_specialization_ = true;
+  }
+
   // Records what a declared type of this unit's own declares, as `define`
   // works it out from the unit's declaration, the first time the type is
   // named. Another unit's is what that unit published, taken when it is read,
@@ -937,7 +953,7 @@ class UnitLowerer {
   template <typename Define>
   auto DefineType(const hir::TypeDeclarationRef& declaration, Define define)
       -> diag::Result<void> {
-    if (!unit_.IsItself(declaration.unit_name) ||
+    if (!unit_.Declares(declaration) ||
         unit_.type_definitions.Find(declaration) != nullptr) {
       return {};
     }
@@ -1173,10 +1189,24 @@ class UnitLowerer {
 
   // Lowers every covergroup `scope` replicates, where a process of the scope
   // is lowered, so its expressions reach what a body of the scope reaches, and
-  // hands the scope each with its code. One holding what is not yet supported
-  // is reported, and the others are still lowered.
+  // hands the scope each with its code, those a class a namespace holds embeds
+  // among them. One holding what is not yet supported is reported, and the
+  // others are still lowered.
   auto PopulateCovergroupsReplicatedBy(const slang::ast::Scope& scope)
       -> hir::ReplicatedCovergroups;
+
+  // Lowers every covergroup `cls`, a class a namespace holds, embeds (LRM
+  // 19.4), as one more body of the class: at `class_frame`, so what its
+  // expressions leave to the class's run-time class is what the class's own
+  // bodies leave to it (LRM 8.25).
+  void PopulateCovergroupsEmbeddedIn(
+      const slang::ast::ClassType& cls, const WalkFrame& class_frame);
+
+  // Lowers each of the covergroups waiting on `home`, at `frame`, into
+  // `replicated`.
+  void PopulateCovergroupsWaitingOn(
+      const slang::ast::Scope& home, const WalkFrame& frame,
+      hir::ReplicatedCovergroups& replicated);
 
   // The classes of the coverage library this unit names, recorded once
   // anything of this unit is a covergroup or reads one's coverage (LRM 19).
@@ -1218,23 +1248,16 @@ class UnitLowerer {
   auto MakeClassMethodTarget(
       const slang::ast::ClassType& owner, const slang::ast::Symbol& member,
       source::Span span) -> diag::Result<hir::ClassMethodTarget>;
+  // The behavior a call naming the instance method `method` dispatches on (LRM
+  // 8.20), as the method that introduced it, which is `method` itself where it
+  // overrides none.
+  auto BehaviorNamedBy(
+      const slang::ast::SubroutineSymbol& method, source::Span span)
+      -> diag::Result<hir::ClassMethodTarget>;
 
   // The identity of the class the type `type` names.
   auto ResolveClassType(const slang::ast::Type& type, source::Span span)
       -> diag::Result<hir::ClassId>;
-
-  // What the class of `method` declares of it, or nothing for a method the
-  // front end supplies every class (LRM 18.6, 18.8), which no declaration
-  // lists.
-  auto DeclaredMethodOf(
-      const slang::ast::SubroutineSymbol& method, source::Span span)
-      -> diag::Result<std::optional<hir::DeclaredMethod>>;
-
-  // Whether the class method `method` is one of the class rather than of an
-  // object of it (LRM 8.10), so a call hands it no object.
-  auto IsTypeAssociatedMethod(
-      const slang::ast::SubroutineSymbol& method, source::Span span)
-      -> diag::Result<bool>;
 
   // The interface a subroutine's own declaration states: its call protocol and
   // each formal's direction and type (LRM 13.5), in this unit's types. It is
@@ -1285,6 +1308,15 @@ class UnitLowerer {
       const slang::ast::ClassType& owner,
       const slang::ast::ClassPropertySymbol& prop, source::Span span)
       -> diag::Result<hir::ClassPropertyTarget>;
+
+  // `object`, a handle a member the class `cls` declares is reached through,
+  // as a handle of `cls`: one of a class extending it is converted (LRM 8.14),
+  // as clang converts an object to the base a member belongs to. So an access
+  // relies on the class declaring the member and on nothing more of the
+  // handle's own. `this` stands as it is, being no handle anything holds.
+  [[nodiscard]] auto ObjectHavingMembersOf(
+      hir::ClassId cls, hir::ExprId object, const WalkFrame& frame,
+      source::Span span) const -> hir::ExprId;
 
   // Every member of `cls` holding a method position, in the order the class
   // places them, which every unit counts alike from the class's declaration.
@@ -1620,22 +1652,60 @@ class UnitLowerer {
       const slang::ast::Scope& scope, const WalkFrame& frame, source::Span span)
       -> diag::Result<hir::InstanceReach>;
 
-  // How a body at `frame` reaches the instance an object of `covergroup`
-  // belongs to (LRM 6.22, 19.3).
-  [[nodiscard]] auto ReachDeclaringInstance(
+  // How a body at `frame` reaches what declares `covergroup`, where that tells
+  // its type from others: the instance of the scope declaring it (LRM 6.22,
+  // 19.3), or the run-time class of the class embedding it (LRM 8.25, 19.4);
+  // nothing where the covergroup is one type for the whole program.
+  [[nodiscard]] auto ReachDeclarer(
       const slang::ast::CovergroupType& covergroup, const WalkFrame& frame,
-      source::Span span) -> diag::Result<hir::InstanceReach>;
+      source::Span span) -> diag::Result<std::optional<hir::DeclarerReach>>;
 
-  // How a body at `frame` reaches the type the run loads of `cls` for the
-  // instances its parts belong to (LRM 6.22, 8.25), for a construction, a call
-  // of a method of the class itself, a cast toward it, a static property of it,
-  // or a class declared there naming it; nothing where it is a type of no
-  // instance. A body standing in a scope of the design hierarchy names it as a
-  // run-time class that scope loads, and a body of a class of instances a
-  // namespace holds, as one that class's run-time class resolves.
+  // How a body at `frame` reaches the run-time class of `cls` (LRM 6.22, 8.25),
+  // for a construction, a call of a method of the class itself, a cast toward
+  // it, a static property of it, or a class declared there naming it; nothing
+  // where the class has none. A body of a class with run-time classes a
+  // namespace holds names it as one its own run-time class resolves. Any other
+  // names one of instances as a run-time class the scope it stands in loads,
+  // and one the program states by which it is.
   [[nodiscard]] auto RunTimeClassOf(
       const slang::ast::ClassType& cls, const WalkFrame& frame,
       source::Span span) -> diag::Result<std::optional<hir::RunTimeClassReach>>;
+
+  // How a body at `frame` names `cls` where it creates an object of it or casts
+  // to it (LRM 8.7, 8.16): as one its own run-time class resolves, where the
+  // specialization the body runs as settles it; otherwise its run-time class
+  // where it has any; and nothing where the type of what the body creates or
+  // casts says which it is.
+  [[nodiscard]] auto ClassNamedBy(
+      const slang::ast::ClassType& cls, const WalkFrame& frame,
+      source::Span span) -> diag::Result<std::optional<hir::ClassReach>>;
+
+  // `cls` where a body at `frame` leaves which class it is to the
+  // specialization the body runs as (LRM 8.25): the body is code several of
+  // them may share, and `cls` is of another unit and is none the body's own
+  // class extends, whose layout the body relies on. Nothing where the body
+  // names the class itself.
+  [[nodiscard]] auto SettledBySpecialization(
+      const slang::ast::ClassType& cls, const WalkFrame& frame,
+      source::Span span) -> diag::Result<std::optional<NamedClass>>;
+
+  // The method `method` of the class `cls`, one that runs on no object, as a
+  // body at `frame` names it: where the specialization the body runs as settles
+  // the class, by what that one method passes and awaits, and by the class
+  // itself otherwise, as it is where the callee is told what called it.
+  [[nodiscard]] auto StaticMethodOf(
+      const slang::ast::ClassType& cls, hir::MethodId method,
+      const WalkFrame& frame, source::Span span)
+      -> diag::Result<hir::StaticMethodRef>;
+
+  // The construction of an object of `cls` as a body at `frame` states it where
+  // the specialization the body runs as settles the class, reading of the class
+  // what its constructor passes. Nothing where the body names the class itself,
+  // as it does where the constructor is told what called it.
+  [[nodiscard]] auto ResolvedConstructionOf(
+      const slang::ast::ClassType& cls, const WalkFrame& frame,
+      source::Span span)
+      -> diag::Result<std::optional<hir::ResolvedConstruction>>;
 
   // What `scope` published, in this unit's own identities: asked once the walk
   // lowering the scope has given every declaration it published its identity.
@@ -1886,6 +1956,15 @@ class UnitLowerer {
   // holds alike, as far as the body phase has been told.
   [[nodiscard]] auto HeldAlike(const slang::ast::ValueSymbol& param) const
       -> bool;
+
+  // Where the code standing at `frame` reads the value parameter `param` of
+  // the specialization it runs as (LRM 8.25), or nothing where it reads the
+  // value itself: every specialization of the unit holds it alike, the code is
+  // of no specialization or `param` is not the specialization's own, or the
+  // value is an unpacked aggregate, which no specialization states as data.
+  [[nodiscard]] auto ResolvedValueOf(
+      const WalkFrame& frame, const slang::ast::ValueSymbol& param) const
+      -> std::optional<hir::ResolvedValueId>;
 
   // Where a static class property's cell lives (LRM 8.9). It belongs to the
   // type rather than to any object of it, so it is reached without a receiver,
@@ -2284,6 +2363,53 @@ class UnitLowerer {
   auto PublishScopeClass(const slang::ast::Scope& scope)
       -> diag::Result<hir::ScopeClassSignature>;
 
+  // The class `cls` of another unit as that unit published it, in the
+  // identities of `signature`, which holds it.
+  struct PublishedClass {
+    const hir::UnitSignature* signature;
+    const hir::ClassDeclaration* declaration;
+  };
+  [[nodiscard]] auto PublishedClassOf(hir::ClassId cls) const -> PublishedClass;
+
+  // The method `method` of the class `cls` of another unit, and the constructor
+  // of `cls`, among those `resolved` holds, each with what evaluates each
+  // default it has (LRM 13.5.3).
+  auto ResolveMethod(
+      ResolvedBySpecialization& resolved, const NamedClass& cls,
+      hir::MethodId method) -> hir::ResolvedMethodId;
+  auto ResolveConstructor(
+      ResolvedBySpecialization& resolved, const slang::ast::ClassType& cls,
+      const NamedClass& named, source::Span span)
+      -> diag::Result<hir::ResolvedMethodId>;
+  // The class `declaring` identifies among `cls` and what it extends, as the
+  // specialization whose class is `naming` names it.
+  auto NamedInLineage(
+      const slang::ast::ClassType& naming, const slang::ast::ClassType& cls,
+      hir::ClassId declaring, source::Span span) -> diag::Result<NamedClass>;
+  // The static property `name` of the class `cls` of another unit among those
+  // `resolved` holds.
+  auto ResolveStatic(
+      ResolvedBySpecialization& resolved, const NamedClass& cls,
+      const support::QualifiedName& name) -> hir::ResolvedStaticId;
+
+  // The name of what the program states of the run-time classes of `cls` (LRM
+  // 8.25): the one it has, where it is a type of no instance, and otherwise the
+  // pattern of those it has. Nothing where the program states none.
+  [[nodiscard]] auto StatedRunTimeClassNameOf(const slang::ast::ClassType& cls)
+      const -> std::optional<hir::StatedRunTimeClassName>;
+  // The run-time class of `cls` as the specialization whose class is `naming`,
+  // which a namespace holds, names it from its own instances (LRM 6.22, 8.25);
+  // nothing where `cls` has none.
+  [[nodiscard]] auto RunTimeClassNamedBy(
+      const slang::ast::ClassType& naming, const slang::ast::ClassType& cls,
+      source::Span span)
+      -> diag::Result<std::optional<hir::RunTimeClassReference>>;
+  // What the specialization states of each class, method and static property
+  // `resolved` holds, at its position.
+  void StateResolved(
+      const ResolvedBySpecialization& resolved,
+      hir::StatedRunTimeClass& stated) const;
+
   // A published callable as this unit's own types state it.
   auto PublishedCallableOf(const ScopePublicationRecord::Callable& callable)
       -> diag::Result<hir::SubroutinePrototype>;
@@ -2301,6 +2427,12 @@ class UnitLowerer {
 
   // Whether `scope` is the scope this unit is lowered from or sits inside it.
   [[nodiscard]] auto Holds(const slang::ast::Scope& scope) const -> bool;
+
+  // Whether the code is the same whichever specialization of its unit it is of,
+  // and so whichever class each handle it only holds is of. It is not where it
+  // states which it is, nor where it holds a value of any type, which keeps the
+  // type it was given with it (LRM 15.4.9).
+  [[nodiscard]] auto IsCodeOfAnySpecialization() const -> bool;
 
   // Whether anything builds an object of the scope this lowering is made for:
   // not of a virtual interface instance, or of one inside it.
@@ -2345,6 +2477,14 @@ class UnitLowerer {
       block_bodies_by_identity_;
   // The specialization this unit is lowered as.
   std::string lowering_;
+  // Which specialization of a generic class (LRM 8.25) this lowering is of,
+  // where its unit is of those publishing alike.
+  hir::SpecializationName specialization_;
+  // Whether the code states which specialization it is of.
+  bool states_specialization_ = false;
+  // What the program states of the run-time classes it has, filled in as the
+  // bodies of its classes are lowered and handed out with the lowering.
+  hir::StatedRunTimeClasses run_time_classes_;
 
   // What this unit publishes, built by the declaration phase and moved out
   // before any body lowers.
@@ -2401,17 +2541,20 @@ class UnitLowerer {
   // The same for each covergroup this unit's lowering has resolved.
   std::unordered_map<const slang::ast::CovergroupType*, hir::CovergroupId>
       covergroup_cache_;
-  // A covergroup whose identity is minted and whose declaration is not: its
-  // expressions name what encloses it, so it lowers with the scope
-  // replicating it.
+  // A covergroup whose identity is minted and whose declaration is not. Its
+  // expressions name what encloses it, so it waits on what it lowers with: the
+  // class embedding it where a namespace holds that class, and otherwise the
+  // scope replicating it.
   struct PendingCovergroup {
     const slang::ast::CovergroupType* covergroup = nullptr;
     hir::CovergroupId id;
     source::Span span;
-    const slang::ast::Scope* replicating_scope = nullptr;
   };
   std::unordered_map<const slang::ast::Scope*, std::vector<PendingCovergroup>>
       pending_covergroups_;
+  // Those lowered with the class embedding each, until the namespace holding
+  // the classes takes them.
+  hir::ReplicatedCovergroups embedded_covergroups_;
   std::unordered_map<const slang::ast::Scope*, std::vector<PendingClassBody>>
       pending_class_bodies_;
   ForeignImportBindings foreign_import_bindings_;

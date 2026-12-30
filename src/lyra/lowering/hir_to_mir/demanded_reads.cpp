@@ -52,6 +52,7 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/value_operations.hpp"
+#include "lyra/support/mutability.hpp"
 #include "lyra/support/read_set.hpp"
 #include "lyra/value/integral_words.hpp"
 
@@ -145,6 +146,7 @@ auto ReadsItsArgumentsAlone(const hir::SubroutineRef& callee) -> bool {
           [](const hir::StructuralSubroutineRef&) { return false; },
           [](const hir::MethodCallRef&) { return false; },
           [](const hir::StaticMethodCallRef&) { return false; },
+          [](const hir::ResolvedMethodCallRef&) { return false; },
           [](const hir::PastValueRef&) { return false; },
           [](const hir::ValueChangeRef&) { return false; },
           [](const hir::ForeignImportRef&) { return false; },
@@ -207,7 +209,8 @@ auto BuildDemandedCode(
     const std::function<diag::Result<void>(const WalkFrame&, mir::LocalId)>&
         body) -> diag::Result<mir::CallableCode> {
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
-  const mir::TypeId erased = mir::ErasedPointer(unit.types);
+  const mir::TypeId erased =
+      mir::ErasedPointer(unit.types, support::Mutability::kMutable);
   mir::CallableCode code = mir::CallableCode::Defined(root.span);
   CallableBindings bindings(unit, code);
   const mir::LocalId on = code.AddLocal(erased);
@@ -457,6 +460,7 @@ auto DemandedReads::Read(hir::ExprId expr, Position position) -> Reading {
           [&](const hir::ConversionExpr&) { return from_each_operand(); },
           [&](const hir::ConstantExpr&) { return of_a_constant; },
           [&](const hir::ElaborationConstantExpr&) { return of_a_constant; },
+          [&](const hir::ResolvedValueExpr&) { return of_a_constant; },
           [&](const hir::ValueRangeExpr&) { return from_each_operand(); },
           [&](const hir::ElementSelectExpr&) { return from_each_operand(); },
           [&](const hir::RangeSelectExpr&) { return from_each_operand(); },

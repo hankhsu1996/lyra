@@ -150,10 +150,9 @@ void Write(const CompilationUnit& unit, TypeId type, std::string& out) {
             number(std::to_underlying(t.mutability));
             of(t.referent);
           },
-          [&](const ManagedRefType& t) {
-            kind('H');
-            of(t.pointee);
-          },
+          // Which class a handle reaches is a view the code holding it has, and
+          // no part of the value.
+          [&](const ManagedRefType&) { kind('H'); },
           [&](const UnmanagedRefType& t) {
             kind('C');
             of(t.pointee);

@@ -38,7 +38,8 @@ using ProjectionKind = std::variant<
     InterfaceComponentProjection>;
 
 // One select on the way to a part: the select, the value it selects from, and
-// what it takes of that value.
+// what it takes of that value. A property is selected from the handle naming
+// the object, whatever class that handle is converted to for the property.
 struct Projection {
   ExprId select;
   ExprId from;
@@ -60,6 +61,12 @@ struct Place {
   std::vector<Projection> projections;
   std::optional<ExprId> ignored;
 };
+
+// The class handle `handle` converts from another class's, or `handle` itself
+// where it is no conversion. Both name one object: a handle is converted to a
+// class the object is of already (LRM 8.16).
+[[nodiscard]] auto HandleBeforeConversion(
+    const base::Arena<Expr, ExprId>& exprs, ExprId handle) -> ExprId;
 
 // The select `id` is, where it is one.
 [[nodiscard]] auto ProjectionOf(

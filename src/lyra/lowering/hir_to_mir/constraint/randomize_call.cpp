@@ -132,19 +132,30 @@ auto ListedDeclarationOf(const ConstraintWriter& w, hir::ExprId variable)
     }
     if (const auto* property =
             std::get_if<hir::StaticPropertyRef>(&primary->data)) {
-      const hir::ClassStaticPropertyTarget target = std::visit(
+      const auto own = [&](const hir::ClassStaticPropertyTarget& target) {
+        return declared(
+            ListedProperty{
+                .owner = target.owner,
+                .is_static = true,
+                .position = target.prop.value},
+            hir.classes.Declaration(target.owner)
+                .static_properties.Get(target.prop)
+                .random);
+      };
+      return std::visit(
           Overloaded{
-              [](const hir::RunTimeClassStaticTarget& t) { return t.property; },
-              [](const hir::ClassStaticPropertyTarget& t) { return t; }},
+              [&](const hir::RunTimeClassStaticTarget& t) {
+                return own(t.property);
+              },
+              [&](const hir::ClassStaticPropertyTarget& t) { return own(t); },
+              // Of a class the calling object's does not extend, so it is no
+              // property a class's own call may list.
+              [&](const hir::ResolvedStaticTarget& t) {
+                return declared(
+                    std::nullopt,
+                    w.Frame().ResolvedMembers().statics.Get(t.position).random);
+              }},
           property->target);
-      return declared(
-          ListedProperty{
-              .owner = target.owner,
-              .is_static = true,
-              .position = target.prop.value},
-          hir.classes.Declaration(target.owner)
-              .static_properties.Get(target.prop)
-              .random);
     }
   }
   return declared(std::nullopt, support::RandomQualifier::kNone);
@@ -604,7 +615,8 @@ auto StaticConstraintModeKey(
     std::string_view block) -> std::string {
   const hir::ClassKey& key = unit.classes.KeyOf(introducer);
   return std::format(
-      "{}::{}::{}", key.unit_name, support::DisplayOf(key.class_path), block);
+      "{}::{}::{}", unit.PublisherNameOf(key),
+      support::DisplayOf(key.class_path), block);
 }
 
 auto LowerConstraintModeSetExpr(

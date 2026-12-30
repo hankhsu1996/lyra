@@ -349,7 +349,7 @@ class ArrayMethodBodies : public OperationBodies {
   auto AnsweredLocal(mir::Builder block, mir::LocalId local, mir::TypeId type)
       -> mir::ExprId {
     if (mir::IsLaidOutContainer(Unit().types, type)) {
-      return TakenOutOf(block, local, type);
+      return block.MoveLocal(local, type);
     }
     return block.ReadLocal(local, type);
   }

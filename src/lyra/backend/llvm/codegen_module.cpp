@@ -1132,6 +1132,14 @@ auto CodeGenModule::AddressOf(const lir::Referent& referent)
           [&](const lir::SharedStorageReferent& r) -> llvm::Constant* {
             return GlobalNamed(r.symbol);
           },
+          [&](const lir::CreationReferent& r) -> llvm::Constant* {
+            llvm::Type* const object = types_.Ptr();
+            return GetOrCreateLLVMFunction(
+                lir::CreationSymbol(
+                    lir::DefinitionSymbol(*unit_, r.cls),
+                    lir::Creation::kAllocating),
+                llvm::FunctionType::get(object, {}, false));
+          },
           [&](const lir::DestructorReferent& r) -> llvm::Constant* {
             return ValueFunction(
                 lir::DestructorSymbol(

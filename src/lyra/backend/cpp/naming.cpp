@@ -204,6 +204,14 @@ void WriteOne(TargetText& out, StaticDataName name) {
       name.piece.local_id.value);
 }
 
+void WriteOne(TargetText& out, RunTimeClassName name) {
+  const std::string identifier =
+      TextOf(SourceName{.name = name.specialization});
+  Write(
+      out, kMintedPrefix, name.what, "_n", identifier.size(), "_", identifier);
+  WriteSteps(out, name.steps);
+}
+
 void WriteOne(TargetText& out, const CppName& name) {
   std::visit(
       Overloaded{
@@ -217,7 +225,8 @@ void WriteOne(TargetText& out, const CppName& name) {
           [&out](const EntryName& n) { WriteOne(out, n); },
           [&out](const DefinitionName& n) { WriteOne(out, n); },
           [&out](const AccessSummaryName& n) { WriteOne(out, n); },
-          [&out](StaticDataName n) { WriteOne(out, n); }},
+          [&out](StaticDataName n) { WriteOne(out, n); },
+          [&out](RunTimeClassName n) { WriteOne(out, n); }},
       name);
 }
 

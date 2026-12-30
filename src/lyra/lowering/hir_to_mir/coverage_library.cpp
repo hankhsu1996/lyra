@@ -1,11 +1,9 @@
 #include "lyra/lowering/hir_to_mir/coverage_library.hpp"
 
-#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
 #include <string>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -22,6 +20,22 @@
 #include "lyra/hir/type_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
+
+namespace {
+
+// The position of the property `at` of a run of `count` like ones the class
+// places from `first` on.
+auto PositionOf(std::uint32_t first, std::uint32_t count, std::uint32_t at)
+    -> std::uint32_t {
+  if (at >= count) {
+    throw InternalError(
+        "CovergroupLayout: a covergroup's class is asked for an argument or an "
+        "item it does not hold -- please report this as a bug");
+  }
+  return first + at;
+}
+
+}  // namespace
 
 CoverageLibrary::CoverageLibrary(const hir::CompilationUnit& unit)
     : unit_(&unit), members_(&*unit.coverage_library) {
@@ -83,36 +97,76 @@ auto CoverageLibrary::ConstructorParamTypes(hir::ClassId cls) const
   return types;
 }
 
-auto CovergroupLayoutOf(const hir::PublishedCovergroup& published)
-    -> CovergroupLayout {
-  CovergroupLayout layout;
-  const auto add = [&](std::string name, CovergroupPropertyRole role) {
-    layout.properties.push_back(
-        CovergroupProperty{.name = std::move(name), .role = role});
-    return static_cast<std::uint32_t>(layout.properties.size() - 1);
-  };
-  if (published.factory.has_value()) {
-    layout.embedding = add("__embedding", EmbeddingProperty{});
-  }
-  if (!published.base.has_value()) {
-    for (std::size_t i = 0; i < published.formals.size(); ++i) {
-      layout.formals.push_back(
-          add(std::format("__formal_{}", i),
-              FormalProperty{.formal = static_cast<std::uint32_t>(i)}));
-    }
-    layout.record = add("__record", RecordProperty{});
-  }
-  for (std::size_t i = 0; i < published.coverpoints.size(); ++i) {
-    layout.coverpoints.push_back(
-        add(std::format("__coverpoint_{}", i),
-            CoverpointProperty{.coverpoint = static_cast<std::uint32_t>(i)}));
-  }
-  for (std::size_t i = 0; i < published.cross_count; ++i) {
-    layout.crosses.push_back(
-        add(std::format("__cross_{}", i),
-            CrossProperty{.cross = static_cast<std::uint32_t>(i)}));
-  }
-  return layout;
+CovergroupLayout::CovergroupLayout(const hir::PublishedCovergroup& published)
+    : embeddings_(published.factory.has_value() ? 1 : 0),
+      formals_(
+          published.base.has_value()
+              ? 0
+              : static_cast<std::uint32_t>(published.formals.size())),
+      records_(published.base.has_value() ? 0 : 1),
+      coverpoints_(static_cast<std::uint32_t>(published.coverpoints.size())),
+      crosses_(published.cross_count) {
+}
+
+auto CovergroupLayout::Embedding() const -> std::optional<std::uint32_t> {
+  return embeddings_ == 0 ? std::nullopt : std::optional{0U};
+}
+
+auto CovergroupLayout::Formal(std::uint32_t formal) const -> std::uint32_t {
+  return PositionOf(embeddings_, formals_, formal);
+}
+
+auto CovergroupLayout::Record() const -> std::optional<std::uint32_t> {
+  return records_ == 0 ? std::nullopt : std::optional{embeddings_ + formals_};
+}
+
+auto CovergroupLayout::Coverpoint(std::uint32_t coverpoint) const
+    -> std::uint32_t {
+  return PositionOf(
+      embeddings_ + formals_ + records_, coverpoints_, coverpoint);
+}
+
+auto CovergroupLayout::Cross(std::uint32_t cross) const -> std::uint32_t {
+  return PositionOf(
+      embeddings_ + formals_ + records_ + coverpoints_, crosses_, cross);
+}
+
+auto CovergroupLayout::Size() const -> std::uint32_t {
+  return embeddings_ + formals_ + records_ + coverpoints_ + crosses_;
+}
+
+auto CovergroupLayout::RoleAt(std::uint32_t index) const
+    -> CovergroupPropertyRole {
+  std::uint32_t at = index;
+  if (at < embeddings_) return EmbeddingProperty{};
+  at -= embeddings_;
+  if (at < formals_) return FormalProperty{.formal = at};
+  at -= formals_;
+  if (at < records_) return RecordProperty{};
+  at -= records_;
+  if (at < coverpoints_) return CoverpointProperty{.coverpoint = at};
+  at -= coverpoints_;
+  if (at < crosses_) return CrossProperty{.cross = at};
+  throw InternalError(
+      "CovergroupLayout::RoleAt: a covergroup's class is asked for a property "
+      "past its last -- please report this as a bug");
+}
+
+auto CovergroupPropertyName(const CovergroupPropertyRole& role) -> std::string {
+  return std::visit(
+      Overloaded{
+          [](const EmbeddingProperty&) -> std::string { return "__embedding"; },
+          [](const FormalProperty& formal) {
+            return std::format("__formal_{}", formal.formal);
+          },
+          [](const RecordProperty&) -> std::string { return "__record"; },
+          [](const CoverpointProperty& point) {
+            return std::format("__coverpoint_{}", point.coverpoint);
+          },
+          [](const CrossProperty& cross) {
+            return std::format("__cross_{}", cross.cross);
+          }},
+      role);
 }
 
 auto LibraryKindOf(

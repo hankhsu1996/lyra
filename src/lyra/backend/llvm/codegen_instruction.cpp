@@ -54,6 +54,7 @@
 #include "lyra/support/mutability.hpp"
 #include "lyra/support/value_domain.hpp"
 #include "lyra/support/value_step.hpp"
+#include "lyra/value/constant_span.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/layout.hpp"
 
@@ -660,19 +661,36 @@ auto CodeGenFunction::ResolvePlaceAddress(
                   "please report this as a bug");
             },
             // An index within the array names the element that many strides
-            // past where the array starts, as C subscripts one.
+            // past where the array starts, as C subscripts one; a view holds
+            // where that is, as the library lays its own out.
             [&](const lir::IndexProjection& element)
                 -> diag::Result<llvm::Value*> {
               auto index = LowerOperand(element.index);
               if (!index) {
                 return std::unexpected(std::move(index.error()));
               }
+              CodeGenTypes& types = module_->Types();
+              const auto* view =
+                  module_->Unit().types.Get(reached).As<lir::MachineSpanType>();
+              llvm::Value* const start =
+                  view == nullptr
+                      ? address
+                      : builder_.CreateLoad(
+                            types.Ptr(),
+                            builder_.CreateConstInBoundsGEP1_64(
+                                builder_.getInt8Ty(), address,
+                                offsetof(
+                                    value::ConstantSpan<std::byte>, data)));
+              const std::size_t stride =
+                  view == nullptr ? types.LayoutOfArray(reached).stride
+                                  : value::SequenceLayoutOf(
+                                        types.LayoutOf(view->element).layout, 1)
+                                        .stride;
               return builder_.CreateInBoundsGEP(
-                  builder_.getInt8Ty(), address,
+                  builder_.getInt8Ty(), start,
                   builder_.CreateMul(
                       builder_.CreateSExtOrTrunc(*index, builder_.getInt64Ty()),
-                      builder_.getInt64(
-                          module_->Types().LayoutOfArray(reached).stride)));
+                      builder_.getInt64(stride)));
             }},
         *step);
     if (!reached_storage) {

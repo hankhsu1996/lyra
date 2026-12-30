@@ -20,6 +20,7 @@
 #include <slang/ast/Scope.h>
 #include <slang/ast/Symbol.h>
 #include <slang/ast/symbols/BlockSymbols.h>
+#include <slang/ast/symbols/ClassSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
 #include <slang/ast/symbols/ParameterSymbols.h>
 #include <slang/ast/symbols/PortSymbols.h>
@@ -293,7 +294,7 @@ class Grouping {
     // A unit is a unit of one definition: two cells of one name in two
     // libraries (LRM 33.2.1) may publish alike and are still two.
     std::string written = DefinitionNameOf(described) + "|" +
-                          hir::StructureBytes(*declared, reference);
+                          hir::StructureBytes(*declared, reference, reference);
     while (!blocks.empty()) {
       auto block = blocks.extract(blocks.begin());
       block_class_of_.insert_or_assign(
@@ -517,7 +518,106 @@ auto GroupingNames::OutsideNameOf(const slang::ast::InstanceSymbol& inst) const
   return "c:" + Hex(grouping_->UnitOf(inst));
 }
 
+// The name every specialization of the generic `cls` is one of has in common:
+// the unit declaring the generic, and the classes around it and it.
+auto GenericNameOf(const slang::ast::ClassType& cls, const InstanceNames& names)
+    -> std::string {
+  std::string name = CompilationUnitName(DeclaringCompilationUnit(cls), names);
+  name += '_';
+  for (const support::DefPathData& step : DefPathOf(cls, names).data) {
+    name += '_';
+    name += std::get<support::ClassStep>(step).name;
+  }
+  return name;
+}
+
+// Finds the unit of each specialization asked for, and of each it turns on on
+// the way.
+class SpecializationGrouping {
+ public:
+  SpecializationGrouping(
+      const std::vector<const slang::ast::ClassType*>& specializations,
+      const InstanceNames& names, const DeclareSpecialization& declare)
+      : names_(&names), declare_(&declare) {
+    for (const slang::ast::ClassType* cls : specializations) {
+      by_name_.emplace(CompilationUnitName(*cls, names), cls);
+    }
+  }
+
+  // The unit of what is named `name`: `name` itself where it is no
+  // specialization being grouped. Every specialization on a cycle of ones
+  // turning on one another is a unit of its own, as every lowering on one is.
+  auto UnitOf(const std::string& name) -> std::string {
+    const auto found = by_name_.find(name);
+    if (found == by_name_.end()) return name;
+    if (const auto kept = units_.find(name); kept != units_.end()) {
+      return kept->second;
+    }
+    if (const auto from = std::ranges::find(on_the_way_, name);
+        from != on_the_way_.end()) {
+      cyclic_.insert(from, on_the_way_.end());
+      return name;
+    }
+    on_the_way_.push_back(name);
+    std::optional<std::string> written = StructureOf(name, *found->second);
+    on_the_way_.pop_back();
+    std::string unit = name;
+    if (written.has_value() && !cyclic_.contains(name)) {
+      const std::string generic = GenericNameOf(*found->second, *names_);
+      unit = generic + "__" +
+             Hex(structures_found_.Of(generic + "|" + *std::move(written)));
+    }
+    return units_.emplace(name, std::move(unit)).first->second;
+  }
+
+  [[nodiscard]] auto TakeUnits()
+      -> std::unordered_map<std::string, std::string> {
+    return std::exchange(units_, {});
+  }
+
+ private:
+  // What the specialization named `name` publishes, or nothing where no other
+  // can share its unit, one that fails to declare among them, which stops the
+  // compile once grouping returns.
+  auto StructureOf(const std::string& name, const slang::ast::ClassType& cls)
+      -> std::optional<std::string> {
+    const std::optional<hir::UnitSignature> declared = (*declare_)(cls);
+    if (!declared.has_value()) return std::nullopt;
+    const auto within = [](std::string_view of, const support::DefPath& path) {
+      return std::format("{}|{}", of, support::DefPathIdentity(path));
+    };
+    const hir::ReferenceBytes reference = [&](const std::string& unit_name,
+                                              const support::DefPath& path) {
+      return within(unit_name == name ? "s" : "u:" + UnitOf(unit_name), path);
+    };
+    std::unordered_map<std::string, std::size_t> held;
+    const hir::ReferenceBytes handle = [&](const std::string& unit_name,
+                                           const support::DefPath& path) {
+      if (unit_name == name) return within("s", path);
+      const std::size_t next = held.size();
+      return std::format(
+          "h{}", held.try_emplace(within(unit_name, path), next).first->second);
+    };
+    return hir::StructureBytes(*declared, reference, handle);
+  }
+
+  const InstanceNames* names_;
+  const DeclareSpecialization* declare_;
+  std::unordered_map<std::string, const slang::ast::ClassType*> by_name_;
+  std::unordered_map<std::string, std::string> units_;
+  Interned structures_found_{"published structures"};
+  // The specializations whose unit is being worked out, outermost first.
+  std::vector<std::string> on_the_way_;
+  std::unordered_set<std::string> cyclic_;
+};
+
 }  // namespace
+
+auto UnitNames::UnitOfSpecialization(const std::string& specialization) const
+    -> std::string {
+  const auto unit = unit_of_specialization_.find(specialization);
+  return unit == unit_of_specialization_.end() ? specialization : unit->second;
+}
 
 auto UnitNames::ServingBodyOf(const slang::ast::InstanceBodySymbol& body) const
     -> const slang::ast::InstanceBodySymbol& {
@@ -626,6 +726,17 @@ auto GroupLowerings(
       grouping.TakeUnits(), grouping.TakeUnitNames(),
       grouping.TakeBlockClasses(), grouping.TakeServingBodies(),
       std::move(virtual_interface_instances), generates);
+}
+
+auto GroupSpecializations(
+    const std::vector<const slang::ast::ClassType*>& specializations,
+    const InstanceNames& names, const DeclareSpecialization& declare)
+    -> std::unordered_map<std::string, std::string> {
+  SpecializationGrouping grouping(specializations, names, declare);
+  for (const slang::ast::ClassType* cls : specializations) {
+    grouping.UnitOf(CompilationUnitName(*cls, names));
+  }
+  return grouping.TakeUnits();
 }
 
 }  // namespace lyra::lowering::ast_to_hir

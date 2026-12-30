@@ -1,5 +1,6 @@
 #include "lyra/compiler/design_root.hpp"
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <optional>
@@ -9,6 +10,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/overloaded.hpp"
 #include "lyra/base/work_counter.hpp"
 #include "lyra/compiler/unit_pipeline.hpp"
 #include "lyra/diag/sink.hpp"
@@ -23,8 +25,11 @@
 #include "lyra/hir/published_member.hpp"
 #include "lyra/hir/published_scope.hpp"
 #include "lyra/hir/published_target.hpp"
+#include "lyra/hir/run_time_class_reference.hpp"
 #include "lyra/hir/scope_class.hpp"
 #include "lyra/hir/scope_class_id.hpp"
+#include "lyra/hir/specialization_name.hpp"
+#include "lyra/hir/stated_run_time_class.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_definition.hpp"
@@ -66,8 +71,8 @@ void ReadTypeDefinitions(
         if (root.type_definitions.Find(declaration) != nullptr) return;
         const hir::UnitSignature& signature = signatures.Declaring(declaration);
         hir::TypeImporter importer = hir::ReaderImporter(
-            signature, root.types, root.classes, root.covergroups,
-            root.scope_classes, memos[declaration.unit_name]);
+            signature, {}, root.types, root.classes, root.covergroups,
+            root.scope_classes, memos[hir::PublisherOf(declaration)]);
         root.type_definitions.Define(
             declaration, hir::ImportTypeDefinition(
                              importer, hir::PublishedTypeDefinition(
@@ -190,6 +195,7 @@ auto BuildDesignRootHir(
   hir::Lowering lowered{
       .name = std::string{support::kDesignRootName},
       .construction = {},
+      .run_time_classes = {},
       .body =
           hir::CompilationUnit{
               std::string{support::kDesignRootName},
@@ -238,7 +244,7 @@ auto BuildDesignRootHir(
             .class_path = instance_class.class_path});
     hir::TypeImportMemo memo;
     hir::TypeImporter importer = hir::ReaderImporter(
-        signature, root.types, root.classes, root.covergroups,
+        signature, {}, root.types, root.classes, root.covergroups,
         root.scope_classes, memo);
     if (!root.scope_classes.HasSignature(scope_class)) {
       root.scope_classes.SetSignature(
@@ -345,7 +351,7 @@ auto PublishedObjectEntries(
         hir::DesignElementOf(signature);
     hir::TypeImportMemo memo;
     hir::TypeImporter importer = hir::ReaderImporter(
-        signature, into, classes, covergroups, scope_classes, memo);
+        signature, {}, into, classes, covergroups, scope_classes, memo);
     entries.emplace(
         unit, lowering::hir_to_mir::PublishedObjectEntry{
                   .handed = hir::ImportTypes(importer, element.handed)});
@@ -376,9 +382,7 @@ auto SynthesizeDesignRoot(
   source::SpanTableBuilder numbering;
   hir::Lowering root_hir = BuildDesignRootHir(tops, signatures, numbering);
   instantiations.by_lowering.emplace(
-      root_hir.name,
-      lowering::hir_to_mir::LoweringMade::Of(
-          root_hir.body, root_hir.construction, *root_hir.spans));
+      root_hir.name, lowering::hir_to_mir::LoweringMade::Of(root_hir));
   lowering::hir_to_mir::SuppliedPieces supplied =
       NumberSuppliedText(instantiations, numbering);
   hir::LoweringRef root{.unit = root_hir.body.name, .lowering = root_hir.name};
@@ -386,6 +390,47 @@ auto SynthesizeDesignRoot(
   auto object_entries = PublishedObjectEntries(
       signatures, instantiations, root_unit.types, root_unit.classes,
       root_unit.covergroups, root_unit.scope_classes);
+  // The root names the class of each run-time class it states for where its
+  // definition lies alone, so it reads nothing of what the class declares.
+  hir::StatedRunTimeClasses run_time_classes;
+  for (const auto& [_, made] : instantiations.by_lowering) {
+    run_time_classes.insert(
+        made.run_time_classes.begin(), made.run_time_classes.end());
+  }
+  const auto import_referenced =
+      [&](const std::optional<hir::RunTimeClassReference>& reference) {
+        if (!reference.has_value()) return;
+        if (const auto* loaded =
+                std::get_if<hir::RunTimeClassOnInstances>(&*reference)) {
+          root_unit.classes.Import(loaded->cls);
+        }
+      };
+  for (const auto& [_, stated] : run_time_classes) {
+    root_unit.classes.Import(stated.cls);
+    import_referenced(stated.base);
+    for (const auto* named :
+         {&stated.local_interfaces, &stated.declared, &stated.references}) {
+      std::ranges::for_each(*named, import_referenced);
+    }
+    // The run-time class of each is of the class itself.
+    for (const hir::StatedClass& named : stated.definitions) {
+      root_unit.classes.Import(named.cls);
+    }
+    for (const hir::StatedMethod& method : stated.methods) {
+      root_unit.classes.Import(method.cls);
+    }
+    for (const hir::StatedStatic& property : stated.statics) {
+      std::visit(
+          Overloaded{
+              [&](const hir::StatedStaticOfClass& named) {
+                root_unit.classes.Import(named.cls);
+              },
+              [&](const hir::StatedStaticOfRunTimeClass& kept) {
+                import_referenced(kept.run_time_class);
+              }},
+          property);
+    }
+  }
   ReadTypeDefinitions(root_unit, signatures);
   const base::WorkStage building_mir("mir");
   auto transformed = WorkOnDesignRoot(
@@ -400,6 +445,7 @@ auto SynthesizeDesignRoot(
                 .namespaces =
                     lowering::hir_to_mir::DesignNamespaces{
                         .units = signatures.NamespaceUnitNames()},
+                .run_time_classes = std::move(run_time_classes),
                 .instantiations = std::move(instantiations),
                 .supplied = std::move(supplied),
                 .root = std::move(root),

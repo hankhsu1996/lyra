@@ -13,7 +13,7 @@ namespace lyra::hir {
 // The run's registry of covergroup types and its database (LRM 19.9).
 struct CoverageRegistryMembers {
   ClassId cls;
-  ClassMethodTarget type_named;
+  ClassMethodTarget declare_type;
   ClassMethodTarget claim_database_writing;
   ClassMethodTarget write_database;
   ClassMethodTarget get_coverage;
@@ -34,7 +34,6 @@ struct CovergroupTypeMembers {
   ClassMethodTarget coverage;
   ClassMethodTarget get_item_coverage;
   ClassMethodTarget item_coverage;
-  ClassPropertyTarget declared;
   ClassPropertyTarget type_option;
   ClassPropertyTarget coverpoint_type_options;
   ClassPropertyTarget cross_type_options;

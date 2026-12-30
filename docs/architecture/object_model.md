@@ -64,8 +64,8 @@ reference -- destroys a distinction a consumer has to read.
 - Member naming: a member is named by the class that declares it and the slot that class gave it.
 - Type-associated storage and type-associated functions (static properties and static methods), and
   how many cells a static property has.
-- The run-time class: what a class that is a type of instances of the design hierarchy is, as its
-  definition applied to those instances, and what it holds.
+- The run-time class: one type among those a class's code serves -- a specialization of it, a type
+  of instances of the design hierarchy, or both -- and what it holds.
 - Runtime-tree participation as a base-lineage fact: an object that extends the runtime scope base
   is a node in the runtime object tree and participates in the elaboration lifecycle.
 - The unit-wide registry of local nominal object declarations, the single canonical local identity
@@ -163,32 +163,32 @@ reference -- destroys a distinction a consumer has to read.
    existence -- every member of every class of its lineage at the value its type starts with or,
    where its declaration gives it something no type states and code may reach before a constructor
    runs (a queue's bound, LRM 7.10.5), at the value its declaration starts it at; the object's own
-   class as what it dispatches and casts as; and, where its class is a type of instances, the
-   run-time class it is of (invariant 14) -- and runs no code of the program. Construction is the
-   class's constructor entered on that object, an ordinary body of the class that, in order, records
-   what the compiler keeps for the object of its own construction (a scope's place in the
-   hierarchy), calls its base's constructor on the same object with the arguments the class states
-   for it, gives each of its own properties its start value and then its initializer in declaration
-   order, and runs what the source wrote (LRM 8.7). A class extending an object root makes no base
-   call. Because the object is of its own class from creation on, a dispatch, a cast and a call to a
-   pure method made during construction answer for that class (LRM 8.17 NOTE 2, 8.16, 8.21), and a
-   property read before its initializer runs holds what creation gave it, one of the values LRM 8.7
-   leaves undefined. Which run-time class it is of holds from creation too, because code runs on the
-   object before a base's constructor begins -- an argument a class hands its base, which may read
-   the object (LRM 8.7's own example does), and a default -- where Java, whose class model this is,
-   forbids it, so the run-time class cannot wait for the constructor of the class, as Java's
-   enclosing instance does. A shallow copy (LRM 8.12) is created the same way and never constructed:
-   what each property holds is copied into it instead (invariant 9).
+   class as what it dispatches and casts as; and, where its class has run-time classes, the one it
+   is of (invariant 14) -- and runs no code of the program. Construction is the class's constructor
+   entered on that object, an ordinary body of the class that, in order, records what the compiler
+   keeps for the object of its own construction (a scope's place in the hierarchy), calls its base's
+   constructor on the same object with the arguments the class states for it, gives each of its own
+   properties its start value and then its initializer in declaration order, and runs what the
+   source wrote (LRM 8.7). A class extending an object root makes no base call. Because the object
+   is of its own class from creation on, a dispatch, a cast and a call to a pure method made during
+   construction answer for that class (LRM 8.17 NOTE 2, 8.16, 8.21), and a property read before its
+   initializer runs holds what creation gave it, one of the values LRM 8.7 leaves undefined. Which
+   run-time class it is of holds from creation too, because code runs on the object before a base's
+   constructor begins -- an argument a class hands its base, which may read the object (LRM 8.7's
+   own example does), and a default -- where Java, whose class model this is, forbids it, so the
+   run-time class cannot wait for the constructor of the class, as Java's enclosing instance does. A
+   shallow copy (LRM 8.12) is created the same way and never constructed: what each property holds
+   is copied into it instead (invariant 9).
 
    A `new` evaluates the arguments the source wrote, creates the object, takes the creator's
-   reference to it, records in it the run-time class it is of, where its class is a type of
-   instances, evaluates on it each argument the source left to a default, and enters the
-   constructor. A construction left partway -- its process killed, or a run-time error -- ends the
-   creator's reference and nothing else, so the object lives on while anything else refers to it
-   (LRM 8.29). An instance of the design hierarchy is created and constructed the same way; its
-   owner is unique rather than managed. The constructor is selected by the type written at the `new`
-   and is never inherited or dispatched, so it is not on the class's definition: the code that asked
-   for the object enters it, as a derived constructor enters its base's.
+   reference to it, records in it the run-time class it is of, where its class has run-time classes,
+   evaluates on it each argument the source left to a default, and enters the constructor. A
+   construction left partway -- its process killed, or a run-time error -- ends the creator's
+   reference and nothing else, so the object lives on while anything else refers to it (LRM 8.29).
+   An instance of the design hierarchy is created and constructed the same way; its owner is unique
+   rather than managed. The constructor is selected by the type written at the `new` and is never
+   inherited or dispatched, so it is not on the class's definition: the code that asked for the
+   object enters it, as a derived constructor enters its base's.
 
 7. **Override is a resolved relation, and a behavior is named by the method that introduced it.** A
    method that overrides records the behavior it overrides as a resolved reference, never a textual
@@ -221,11 +221,12 @@ reference -- destroys a distinction a consumer has to read.
    class extends, the interfaces it implements and its tables, the entry ending an object of it,
    what an instance of the design hierarchy does in each elaboration phase, what `randomize()` asks
    of an object, the shallow copy of an object, what a scope states of itself, including the DPI-C
-   exports it answers, and, for a class that is a type of instances, the body answering which
-   run-time class an object is of and the bodies linking and initializing a run-time class
-   (invariant 14). Whoever holds an object without knowing its class -- a handle's last owner, a
-   scope's parent, the solver, the library -- calls what the definition names, so no class has a
-   host-language virtual function.
+   exports it answers, and, for a class that has run-time classes, where in an object the one it is
+   of is recorded, where in the object holding a run-time class's static properties each lies, and
+   the bodies initializing and activating a run-time class, with those linking and preparing one
+   where an instance declares the class (invariant 14). Whoever holds an object without knowing its
+   class -- a handle's last owner, a scope's parent, the solver, the library -- calls what the
+   definition names, so no class has a host-language virtual function.
 
    A shallow copy (LRM 8.12) is of the class the copied object is, which only the object knows, so
    the definition names it as it names what `randomize()` asks. Each class states it in MIR as two
@@ -246,13 +247,12 @@ reference -- destroys a distinction a consumer has to read.
     a class declared here, so no unit holds the set of classes that are of a given one, and only the
     object, through its definition, can answer: the library walks the object's class, the classes it
     extends and every interface each names, and answers the handle it was handed or one naming
-    nothing. Toward a type of instances it is the object's run-time class that answers, since two
-    such types sharing one definition differ only in the instances they are applied to (invariant
-    14), and it holds every such type the object is of, so the answer is one comparison or, toward
-    an interface class, one search, with no walk. A null handle is of no class. Nothing is
-    converted, because every class an object is of starts where it does (invariant 3). An
-    enumeration is the opposite case: its members are fixed where it is declared, so the type
-    answers a cast toward it.
+    nothing. Toward a type that is a run-time class it is the object's own run-time class that
+    answers, since several such types share one definition (invariant 14), and it holds every such
+    type the object is of, so the answer is one comparison or, toward an interface class, one
+    search, with no walk. A null handle is of no class. Nothing is converted, because every class an
+    object is of starts where it does (invariant 3). An enumeration is the opposite case: its
+    members are fixed where it is declared, so the type answers a cast toward it.
 
 11. **A body entered on an object has a receiver; a type-associated function has none.** The
     receiver rule is [callable.md](callable.md) invariant 2's. What it fixes for a class is that a
@@ -271,56 +271,70 @@ reference -- destroys a distinction a consumer has to read.
 13. **Type-associated state is not an instance member, and its cells are its type's.** A static
     property and a static method belong to the type's associated namespace, shared across every
     object of the type, not to each object's field or method set. So a static property has one cell
-    per type (LRM 8.9): a class of no instance is one type and holds its cells itself, and a class
-    that is a type of instances is one type per set of instances it is applied to (LRM 6.22, 8.25),
-    each of whose cells its run-time class holds (invariant 14). The declared initializer runs once
-    per cell, before any procedure (LRM 10.5), whether or not anything names the type or makes an
-    object of it.
+    per type (LRM 8.9). Where one class's code serves several types -- a class that is a type of
+    instances is one type per set of instances it is applied to (LRM 6.22), and each specialization
+    of a generic is a type (LRM 8.25) -- the run-time class of each type holds that type's cells
+    (invariant 14); any other class is one type and holds its cells itself. The declared initializer
+    runs once per cell, before any procedure (LRM 10.5), whether or not anything names the type or
+    makes an object of it.
 
-14. **A class that is a type of instances is its definition applied to them: its run-time class.**
-    Each instance declaring a type creates a unique type (LRM 6.22), and a specialization any of
-    whose parameters is a type of instances is a type of each of them (LRM 8.25), so neither is one
-    type for the whole program, and which instances is part of which type it is. The class's
-    definition is the code every such type shares; the **run-time class** -- the definition, and the
-    instances, first the one declaring the class where an instance does, then those its parameters'
-    types belong to, each once, in the order its declaration first reaches them -- is the type: what
-    an object is of, what holds the static properties (invariant 13), and what a cast toward the
-    type compares (invariant 10). Two run-time classes are one exactly where their definitions and
-    instances are, so the run loads each once, as a JVM loads one run-time class per class file and
+14. **Where one class's code serves several types, each type is a run-time class.** Each instance
+    declaring a type creates a unique type (LRM 6.22), each specialization of a generic is a type,
+    and one any of whose parameters is a type of instances is a type of each of them (LRM 8.25). So
+    neither the class nor its code is the type. The **run-time class** is: the definition, the
+    specialization where the class is of one, and the instances, first the one declaring the class
+    where an instance does, then those its parameters' types belong to, each once, in the order its
+    declaration first reaches them. It is what an object is of, what holds the static properties
+    (invariant 13), what a cast toward the type compares (invariant 10), and where the code finds
+    what the specialization resolves for it -- the classes, methods, static properties and values
+    [`specialization_model.md`](specialization_model.md) invariant 13 names -- each at the position
+    the code states. Two run-time classes are one exactly where their definitions, specializations
+    and instances are. A class that extends or implements a class having one has one too, since an
+    object records one type and inherited code reads it.
+
+    What a specialization settles is known before the program runs, and the design's root states it
+    as constant data. A specialization of no instance is one type, stated whole but for the handle
+    to its static properties. One of instances is a type for each set of them, so the root states a
+    pattern, naming each other run-time class by the instances it takes of this one's, and the run
+    fills the pattern in, as the Swift runtime makes a generic type's metadata. A class an instance
+    declares is of no such specialization, and its own compiled code links it. The code reading a
+    run-time class cannot tell which of these made it.
+
+    Those of instances are loaded, each once, as a JVM loads one run-time class per class file and
     defining loader (JVMS 5.3). A scope loads, as it resolves, the run-time classes its bodies name
     and those of the classes it declares, each class those declare included, named or not (invariant
     13), reaching each instance-bound part through a route its unit compiles. Each one loaded is
     then linked (JVMS 5.4): it resolves the run-time classes of what it extends, of each interface
     class its declaration names, and of each class its bodies name, and fills in what it holds of
     its supertypes, once for every object of it, as a JVM's run-time class holds its own -- the
-    run-time class of each class of its lineage that is a type of instances, from the first such
-    down to itself, as HotSpot's primary supers, and of every interface class it is of, each once
-    however many ways it is reached (LRM 8.26.6.3), as its transitive interfaces. Last it is
-    initialized (JVMS 5.5), after each class it extends and each class its bodies name, so a static
-    initializer reading either reads the value written for it; a request its own initialization
-    reaches again is answered at once, as JLS 12.4.2 answers a recursive one. An object records the
-    run-time class it was made of, once, as a borrowed member set as the object is created, before
-    anything runs on it (invariant 6), a shallow copy (LRM 8.12) recording its source's; the first
-    class of its lineage that is a type of instances declares that member and the body answering it,
-    which every class extending that one has by inheritance, as it has an inherited method. A
-    class's methods reach the declaring scope's declarations through the upward search (LRM 23.9)
-    from the instance its own run-time class names, and a base's methods search outward from where
-    the base was written, so the code of each class reads its own at its depth in that list, which
-    its lineage fixes when the program is compiled. A cast toward such a type compares the one entry
-    at the type's depth, and toward an interface class searches the set. An interface class records
-    nothing, having no storage. A class or interface class another instance declares is named there
-    through a type parameter the instantiating scope binds to it (LRM 6.20.3) or through an
-    interface port bound to that instance (LRM 6.18, 25.10); through a port, a reference to it -- as
-    a base, an implemented interface, a constructed or a cast-to type -- starts at the first port,
-    in declaration order, bound to that instance, ahead of any hierarchical name that passes through
-    one of that instance's classes: a route starting there reads alike in instances whose ports are
-    bound to different instances, which is what lets them share one body (invariant 15). It is the
-    first port rather than the one the source wrote because the elaborated type keeps only the
-    instance, and two ports bound to one instance name one type of it, so either answers rightly; an
-    instance binding two ports to one instance then reads differently from one binding them to two,
-    and the two take separate bodies. A class the runtime library defines is of no instance whatever
-    it is specialized on, since its definition is compiled before any design and records nothing of
-    one.
+    run-time class of each class of its lineage that has one, from the first such down to itself, as
+    HotSpot's primary supers, and of every interface class it is of, each once however many ways it
+    is reached (LRM 8.26.6.3), as its transitive interfaces. One the program states holds the same,
+    worked out as it is stated. Last each is initialized (JVMS 5.5), after each class it extends and
+    each class its initializers use, in the order [`lifetime.md`](lifetime.md) states. An object
+    records the run-time class it was made of, once, as a borrowed member set as the object is
+    created, before anything runs on it (invariant 6), a shallow copy (LRM 8.12) recording its
+    source's; the first class of its lineage that has run-time classes declares that member, which
+    every class extending that one has by inheritance, and the definition of each says where in the
+    object it lies. A class's methods reach the declaring scope's declarations through the upward
+    search (LRM 23.9) from the instance its own run-time class names, and a base's methods search
+    outward from where the base was written, so the code of each class reads its own at its depth in
+    that list, which its lineage fixes when the program is compiled. A cast toward such a type
+    compares the one entry at the type's depth, and toward an interface class searches the set. An
+    interface class records nothing, having no storage. A class or interface class another instance
+    declares is named there through a type parameter the instantiating scope binds to it (LRM
+    6.20.3) or through an interface port bound to that instance (LRM 6.18, 25.10); through a port, a
+    reference to it -- as a base, an implemented interface, a constructed or a cast-to type --
+    starts at the first port, in declaration order, bound to that instance, ahead of any
+    hierarchical name that passes through one of that instance's classes: a route starting there
+    reads alike in instances whose ports are bound to different instances, which is what lets them
+    share one body (invariant 15). It is the first port rather than the one the source wrote because
+    the elaborated type keeps only the instance, and two ports bound to one instance name one type
+    of it, so either answers rightly; an instance binding two ports to one instance then reads
+    differently from one binding them to two, and the two take separate bodies. A class the runtime
+    library defines is of no instance whatever it is specialized on, since its definition is
+    compiled before any design and records nothing of one. A class of the coverage library has no
+    run-time class either: it keeps nothing per type, and no program names one to cast toward.
 
 15. **A class's code is the code of the body that compiled it.** The class itself -- its layout, its
     tables, one entry per operation -- is stated alike by every body naming it, from the declaration
@@ -329,10 +343,18 @@ reference -- destroys a distinction a consumer has to read.
     the scope overrides them with the code it compiled, so an operation reads the instance its
     run-time class was applied to first and dispatches on it. Two lowerings that differ only in a
     class's code are two bodies, and a body whose construction built no block holds no code of what
-    the block declares. A specialization of a generic a package or the compilation-unit scope
-    declares is a unit of its own, whatever instances its parameters' types belong to, and
-    specializations differing only in those instances are one code
-    ([specialization_model.md](specialization_model.md)).
+    the block declares. The specializations of a generic a package or the compilation-unit scope
+    declares are one class wherever they are one unit, and may be several bodies
+    ([specialization_model.md](specialization_model.md)). There the object holding a run-time
+    class's static properties is what the operations are dispatched on: the class introduces a
+    virtual method per operation, each body's own extension overrides them, and each specialization
+    makes the object of the body it came out as. So a dispatch table, a `super` call and a call from
+    outside all name the class's operation, a thunk ([`callable.md`](callable.md) invariant 4) that
+    enters the code, and only a call inside one body names that code directly. What finding the code
+    costs is the reads of the object and its run-time class it takes, each read where it is written
+    and none a call into the library. A covergroup a class embeds (LRM 19.4) is lowered with the
+    class: its code is held where the class's is, and its type is one per run-time class of it,
+    since each specialization declares a covergroup of its own.
 
 16. **Managed reachability is realized by precise tracing.** A managed object is retained while
     reachable and reclaimed by a precise tracing collector; an unreachable cycle is reclaimed, not
@@ -511,6 +533,8 @@ change, the premise is named too.
   instances. Each fails LRM 8.9 read with LRM 6.22 and 8.25: the type is one per set of instances it
   is applied to, so one cell for the program serves several types, and a specialization on types of
   two instances neither enclosing the other is a type of both, so neither instance holds it alone.
+- A static property of a specialization kept as one cell of the class its code is of. It fails LRM
+  8.25: specializations sharing that class would share the cell.
 - A type of instances identified by its definition and a single instance -- the one declaring it, or
   the first its parameters reach. It fails LRM 8.25 read with LRM 6.22, for the same specialization:
   the instances together are what tell its types apart, and a cast toward one would accept an object
@@ -608,7 +632,7 @@ creating it, emitted by the declaring unit and called by symbol from any other, 
 an object of another unit's class reads nothing of its size.
 
 A static method is an associated function under the type, invoked without an instance. A static
-property is a single cell its type owns -- for a type of instances, its run-time class -- observed
+property is a single cell its type owns -- its run-time class where it has one -- observed
 identically from every object of that type.
 
 A mental model, for a package generic specialized on a type an interface port reaches:
@@ -618,5 +642,11 @@ A mental model, for a package generic specialized on a type an interface port re
 - SV `lib::Box #(p.narrow_e)::made` <-> `self->box_narrow->statics->made`
 - SV `$cast(x, y)` toward that type <-> `IsOf(y, self->box_narrow)`
 
-Current implementation: a class that is a type of instances keeps its static properties in an object
-of a class the compiler states beside it, which its run-time class holds for the whole run.
+- SV `T made = new;` in the code of `Registry #(T)` <->
+  `made = Create(cls->resolved_definitions[0])`, where `cls` is the run-time class the code runs for
+- SV `N` there, a value parameter <-> `*cls->resolved_values[0]`
+
+Current implementation: a run-time class keeps its static properties, for the whole run, in an
+object of a class the compiler states beside the one it is a type of, which each body of a
+specialization extends to hold the code. The run owns that object, and the run-time class holds its
+address.

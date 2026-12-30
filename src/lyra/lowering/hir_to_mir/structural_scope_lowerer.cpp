@@ -106,6 +106,7 @@
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
+#include "lyra/lowering/hir_to_mir/stated_run_time_class.hpp"
 #include "lyra/lowering/hir_to_mir/statement/loops.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_bring_up.hpp"
@@ -289,7 +290,8 @@ auto BuildPublishedClass(
   for (const ExternBinding& binding : externs) {
     introduce_pure(binding.bind, binding.bind_name, binding.bind_prototype);
   }
-  for (const ClassCodeSlot& code : published.class_code) {
+  for (const ClassCodeSlot& code :
+       unit_lowerer.ClassCodeIntroducedBy(published_id)) {
     introduce_pure(
         code.slot, code.name,
         SlotPrototype(code.operation, shape.self_pointer_type));
@@ -2985,7 +2987,8 @@ auto DescribedCellOf(
 
 void AppendDesignRootProcessRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
-    mir::CallableId body, source::SpanId written_at) {
+    mir::CallableId body, std::vector<mir::ExprId> handed,
+    source::SpanId written_at) {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = activate_frame.Builder();
   const mir::LocalId root = DeclareLocal(
@@ -3017,7 +3020,7 @@ void AppendDesignRootProcessRegistration(
                        mir::MakeCallExpr(
                            mir::Direct{
                                .target = mir::CallableTarget{.callable = body}},
-                           {}, unit.builtins.coroutine_void))},
+                           std::move(handed), unit.builtins.coroutine_void))},
                   unit.builtins.void_type))});
 }
 
@@ -3659,21 +3662,23 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   // field its publication was given.
   generate_handles_ = {hir_scope.generates.size(), settled(generate_handles)};
 
-  // The covergroups this scope replicates settle their shapes against this
-  // one for the reason its classes do. One sampled where a block of the
-  // instance begins or ends waits on the event the instance keeps for its
-  // type, which those blocks trigger.
+  // The covergroups this scope declares settle their shapes against this one
+  // for the reason its classes do, and one a class embeds is lowered with that
+  // class. One sampled where a block of the instance begins or ends waits on
+  // the event the instance keeps for its type, which those blocks trigger.
   BlockEventTriggers block_events;
   for (const hir::ReplicatedCovergroup& covergroup :
        hir_scope.replicated_covergroups) {
-    CovergroupLowerer& lowerer =
-        covergroup_lowerers_.emplace_back(unit_lowerer, covergroup, this);
+    if (IsEmbeddedInAClass(unit_lowerer, covergroup.id)) continue;
+    CovergroupLowerer& lowerer = covergroup_lowerers_.emplace_back(
+        unit_lowerer, covergroup.id, covergroup.code, this);
     const auto event = covergroup_events.find(covergroup.id);
     lowerer.DeclareShape(
-        &shape, event == covergroup_events.end()
-                    ? std::nullopt
-                    : std::optional<StaticStorageHome>{
-                          InstanceFieldHome{.field = event->second}});
+        InstanceStorage{.owner = class_id_, .shape = &shape},
+        event == covergroup_events.end()
+            ? std::nullopt
+            : std::optional<StaticStorageHome>{
+                  InstanceFieldHome{.field = event->second}});
     lowerer.AddTypeBlockEvents(block_events);
   }
 
@@ -4359,7 +4364,9 @@ void StructuralScopeLowerer::BringUpDataObjects(const ScopeBodyFrames& frames) {
 // unit's cell always reaches installed storage. Which order the initializers
 // run in is not decided here: each entry claims its own bring-up and calls
 // the namespaces it reads, so calling all of them in any order runs each once
-// and runs a read namespace ahead of the one reading it.
+// and runs a read namespace ahead of the one reading it. The run-time classes
+// of the design are brought up in the same passes and claim their own in the
+// same way.
 void StructuralScopeLowerer::BringUpNamespaces(
     const ScopeBodyFrames& frames) const {
   if (!design_root_.has_value()) return;
@@ -4370,23 +4377,36 @@ void StructuralScopeLowerer::BringUpNamespaces(
     CallNamespaceUnit(
         unit, frames.ctor, name, mir::BringUpEntry::kInstallStorage);
   }
+  mir::Builder construct = frames.ctor.Builder();
+  // One made from a pattern is registered as the run loads it.
+  for (const auto& [name, _] : design_root_->run_time_classes) {
+    const auto* whole = std::get_if<hir::ProgramRunTimeClass>(&name);
+    if (whole == nullptr) continue;
+    AppendRuntimeEffectStmt(
+        unit_lowerer, construct, support::BuiltinFn::kRegisterRunTimeClass,
+        {BuildProgramRunTimeClassRead(unit, construct, *whole)});
+  }
   for (const std::string& name : namespaces) {
     CallNamespaceUnit(
         unit, frames.init, name, mir::BringUpEntry::kInitializeStorage);
   }
-  // The static properties of the types of instances, which every scope made
-  // as it resolved, follow the namespaces an initializer of theirs may read
-  // and precede the instances whose initializers may read them.
+  // The static properties of every run-time class, those the program states and
+  // those each scope loaded as it resolved, are given their values before any
+  // instance's initializer may read them. One a namespace's initializer uses
+  // has its values already, since that initializer asked for it.
   AppendRuntimeEffectStmt(
       unit_lowerer, frames.init.Builder(),
       support::BuiltinFn::kInitializeRunTimeClasses, {});
   // Activation, which runs once every initializer of the design has, arms
-  // what each namespace's code samples and starts what keeps each history
-  // it reads (LRM 16.5.1, 16.9.3).
+  // what the code of each namespace and of each run-time class samples and
+  // starts what keeps each history it reads (LRM 16.5.1, 16.9.3).
   for (const std::string& name : namespaces) {
     CallNamespaceUnit(
         unit, frames.activate, name, mir::BringUpEntry::kActivate);
   }
+  AppendRuntimeEffectStmt(
+      unit_lowerer, frames.activate.Builder(),
+      support::BuiltinFn::kActivateRunTimeClasses, {});
 }
 
 void StructuralScopeLowerer::LowerSubroutines(
@@ -4597,7 +4617,7 @@ void StructuralScopeLowerer::LoadRunTimeClasses(
     }
     const mir::ExprId loaded = BuildLoadRunTimeClass(
         unit_lowerer.Unit(), block, unit_lowerer.ClassIdentity(named.cls),
-        std::move(instances));
+        named.pattern, std::move(instances));
     block.AppendStmt(
         mir::ExprStmt{
             .expr = block.Add(
@@ -4888,7 +4908,9 @@ void StructuralScopeLowerer::PopulateBodies() {
     class_lowerer.PopulateBodies(frames.ctor, frames.Storage());
   }
   for (CovergroupLowerer& covergroup_lowerer : covergroup_lowerers_) {
-    covergroup_lowerer.PopulateBodies(frames.ctor, frames.Storage());
+    covergroup_lowerer.PopulateBodies(
+        frames.ctor, frames.Storage(),
+        CodeHolder{.body = ClassId(), .introducer = PublishedClassId()});
   }
   LowerConcurrentAssertions(frames, clocked);
 
@@ -4962,6 +4984,18 @@ void StructuralScopeLowerer::PopulateBodies() {
             unit, design_root_->root, design_root_->instantiations,
             design_root_->supplied,
             ObjectEntryTypes(unit_lowerer, design_root_->object_entries))};
+    DefineRunTimeClasses(
+        unit, design_root_->run_time_classes, design_root_->instantiations,
+        [&](const hir::ClassKey& cls) {
+          const std::optional<hir::ClassId> declared =
+              unit_lowerer.Hir().classes.Find(cls);
+          if (!declared.has_value()) {
+            throw InternalError(
+                "hir_to_mir: the design root states a run-time class of a "
+                "class it does not declare -- please report this as a bug");
+          }
+          return unit_lowerer.ClassIdentity(*declared);
+        });
   }
   unit.DefineClass(class_id_, std::move(mir_class));
 }

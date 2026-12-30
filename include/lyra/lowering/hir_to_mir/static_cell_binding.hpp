@@ -18,6 +18,7 @@
 #include "lyra/hir/process.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/type_id.hpp"
+#include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/attempts_layout.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
@@ -83,14 +84,14 @@ struct UnitCellHome {
   mir::StaticVariableId variable;
 };
 
-// A static property of a class that is a type of instances (LRM 6.22, 8.25):
-// one cell for each run-time class of it, since "each specialization of a
-// class has a separate set of static member variables" and each instance its
-// parts belong to makes the class another type. What the bodies of such a
-// class a namespace declares keep for themselves is one per run-time class as
-// well. The cells are the fields of an object the run-time class holds, of the
-// class the field names, so the home is reached through a run-time class --
-// the one a body of the class runs as, or the one a reference names.
+// A static property of a class with run-time classes (LRM 6.22, 8.25): one
+// cell for each, since "each specialization of a class has a separate set of
+// static member variables" and each instance its parts belong to makes the
+// class another type. What the bodies of such a class a namespace declares keep
+// for themselves is one per run-time class as well. The cells are the fields of
+// an object the run-time class holds, of the class the field names, so the home
+// is reached through a run-time class -- the one a body of the class runs as,
+// or the one a reference names.
 struct RunTimeClassStaticsHome {
   mir::ClassFieldTarget field;
 };
@@ -115,11 +116,11 @@ struct UnitStorage {
   base::Arena<mir::StaticVariableDecl, mir::StaticVariableId>* variables;
 };
 
-// The pool of a class of instances a namespace declares: what its bodies keep
-// is kept by each of its run-time classes, as its static properties are (LRM
-// 8.25), in the object holding those. `owner` is the class that object is made
-// as in the unit compiling the bodies, which extends the one every unit lays
-// the static properties out in by the cells only those bodies know of, and
+// The pool of a class with run-time classes a namespace declares: what its
+// bodies keep is kept by each of its run-time classes, as its static properties
+// are (LRM 8.25), in the object holding those. `owner` is the class that object
+// is made as in the unit compiling the bodies, which extends the one every unit
+// lays the static properties out in by the cells only those bodies know of, and
 // `fields` is where its fields are declared.
 struct RunTimeClassStorage {
   mir::ClassId owner;
@@ -363,12 +364,25 @@ auto BindAssertionCells(
     const StaticStorageHome& home, mir::TypeId cell_type,
     mir::EnclosingHops hops) -> mir::Expr;
 
+// The object the run-time class `run_time_class` holds its static properties
+// in, as the root every object is.
+[[nodiscard]] auto BuildRunTimeClassStatics(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    mir::ExprId run_time_class) -> mir::ExprId;
+
 // The cell `field`, of type `cell_type`, of the object the run-time class
 // `run_time_class` holds its static properties in, as a place added to `block`.
 [[nodiscard]] auto BuildRunTimeClassStaticAccess(
     const mir::CompilationUnit& unit, mir::Builder block,
     mir::ExprId run_time_class, mir::ClassFieldTarget field,
     mir::TypeId cell_type) -> mir::Expr;
+
+// The cell, of type `cell_type`, of the static property at `position` among
+// those the run-time class the body runs as resolves (LRM 8.9, 8.25), as a
+// place added to the frame's block.
+[[nodiscard]] auto BuildResolvedStaticAccess(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    hir::ResolvedStaticId position, mir::TypeId cell_type) -> mir::Expr;
 
 // A borrowed pointer to the cell of type `cell_type` at `home`, reached from
 // where `frame`'s body stands, for what holds the cell past the statement that

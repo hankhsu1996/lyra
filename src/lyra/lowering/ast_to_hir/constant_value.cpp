@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <expected>
+#include <format>
 #include <utility>
 #include <vector>
 
@@ -16,12 +17,15 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/constant_value.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/integral_constant.hpp"
 #include "lyra/hir/real_bits.hpp"
+#include "lyra/hir/stated_run_time_class.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/integral_constant.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
 #include "lyra/source/span_id.hpp"
+#include "lyra/support/float_width.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -74,6 +78,43 @@ auto SettledValueOf(const slang::ast::ValueSymbol& constant)
     return specparam->getValue();
   }
   return constant.as<slang::ast::ParameterSymbol>().getValue();
+}
+
+auto IsStatedAsData(const slang::ast::Type& type) -> bool {
+  return type.isIntegral() || type.isFloating() || type.isString();
+}
+
+auto StatedValueOf(const slang::ast::ValueSymbol& constant)
+    -> hir::StatedValue {
+  const slang::ConstantValue& value = SettledValueOf(constant);
+  if (value.isInteger()) {
+    return hir::StatedIntegral{
+        .value = LowerSVIntToIntegralConstant(value.integer()),
+        .signedness = constant.getType().isSigned()
+                          ? hir::Signedness::kSigned
+                          : hir::Signedness::kUnsigned,
+        .state_kind = constant.getType().isFourState()
+                          ? hir::IntegralStateKind::kFourState
+                          : hir::IntegralStateKind::kTwoState};
+  }
+  if (value.isReal()) {
+    return hir::StatedReal{
+        .value = hir::RealBits::Of(value.real()),
+        .width = support::FloatWidth::k64};
+  }
+  if (value.isShortReal()) {
+    return hir::StatedReal{
+        .value = hir::RealBits::Of(static_cast<double>(value.shortReal())),
+        .width = support::FloatWidth::k32};
+  }
+  if (value.isString()) {
+    return value.str();
+  }
+  throw InternalError(
+      std::format(
+          "StatedValueOf: '{}' is of a type whose value is no data -- please "
+          "report this as a bug",
+          constant.name));
 }
 
 auto ConstantNotYetSupported(const slang::ast::Type& type, source::SpanId span)

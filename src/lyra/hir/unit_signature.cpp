@@ -1,6 +1,7 @@
 #include "lyra/hir/unit_signature.hpp"
 
 #include <format>
+#include <functional>
 #include <optional>
 #include <span>
 #include <utility>
@@ -28,6 +29,7 @@
 #include "lyra/hir/published_target.hpp"
 #include "lyra/hir/scope_class.hpp"
 #include "lyra/hir/scope_class_id.hpp"
+#include "lyra/hir/specialization_name.hpp"
 #include "lyra/hir/subroutine_prototype.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_definition.hpp"
@@ -204,7 +206,8 @@ void PublishBlocksBuiltBy(UnitSignature& unit, const UnitSignature& later) {
       },
       [&](ScopeClassId id) {
         return unit.ScopeClassIdOf(later.ScopeClassKeyOf(id));
-      });
+      },
+      std::identity{});
   for (const auto& [declaration, definition] : later.type_definitions) {
     if (unit.type_definitions.Find(declaration) == nullptr) {
       unit.type_definitions.Define(
@@ -256,7 +259,8 @@ void VerifyPublishesAsItsUnit(
         },
         [&scope_classes, signature = &side](ScopeClassId id) {
           return scope_classes.Intern(signature->ScopeClassKeyOf(id));
-        });
+        },
+        std::identity{});
   };
   TypeImportMemo unit_memo;
   TypeImportMemo lowering_memo;
@@ -377,20 +381,27 @@ auto InPathOrder(UnitSignature signature) -> UnitSignature {
 }
 
 auto ReaderImporter(
-    const UnitSignature& signature, TypePool& into, ClassRegistry& classes,
-    CovergroupRegistry& covergroups, ScopeClassRegistry& scope_classes,
-    TypeImportMemo& memo) -> TypeImporter {
+    const UnitSignature& signature, const SpecializationName& reader,
+    TypePool& into, ClassRegistry& classes, CovergroupRegistry& covergroups,
+    ScopeClassRegistry& scope_classes, TypeImportMemo& memo) -> TypeImporter {
+  const auto as_read = [reader](auto key) {
+    if (key.specialization == reader) key.specialization = {};
+    return key;
+  };
   return {
       signature.types,
       into,
       memo,
-      [&](ClassId id) { return classes.Import(signature.ClassKeyOf(id)); },
-      [&](CovergroupId id) {
-        return covergroups.Import(signature.CovergroupKeyOf(id));
+      [&signature, &classes, as_read](ClassId id) {
+        return classes.Import(as_read(signature.ClassKeyOf(id)));
       },
-      [&](ScopeClassId id) {
+      [&signature, &covergroups, as_read](CovergroupId id) {
+        return covergroups.Import(as_read(signature.CovergroupKeyOf(id)));
+      },
+      [&signature, &scope_classes](ScopeClassId id) {
         return scope_classes.Import(signature.ScopeClassKeyOf(id));
-      }};
+      },
+      as_read};
 }
 
 namespace {
@@ -432,7 +443,7 @@ auto ImportClassDeclaration(
             return imported;
           }),
       .methods = ImportMethods(importer, declared.methods),
-      .of_instances = declared.of_instances,
+      .run_time_classes = declared.run_time_classes,
       .instance_scope = declared.instance_scope,
       .conforming = {}};
   for (const ClassId iface : declared.implements) {

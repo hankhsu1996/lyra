@@ -11,6 +11,15 @@
 
 namespace lyra::hir {
 
+auto HandleBeforeConversion(
+    const base::Arena<Expr, ExprId>& exprs, ExprId handle) -> ExprId {
+  while (const auto* conversion =
+             std::get_if<ConversionExpr>(&exprs.Get(handle).data)) {
+    handle = conversion->operand;
+  }
+  return handle;
+}
+
 auto ProjectionOf(const base::Arena<Expr, ExprId>& exprs, ExprId id)
     -> std::optional<Projection> {
   const ExprData& data = exprs.Get(id).data;
@@ -35,7 +44,7 @@ auto ProjectionOf(const base::Arena<Expr, ExprId>& exprs, ExprId id)
   if (const auto* e = std::get_if<ClassPropertyAccessExpr>(&data)) {
     return Projection{
         .select = id,
-        .from = e->base_value,
+        .from = HandleBeforeConversion(exprs, e->base_value),
         .kind = PropertyProjection{.property = e->target}};
   }
   if (const auto* e = std::get_if<InterfaceMemberAccessExpr>(&data)) {

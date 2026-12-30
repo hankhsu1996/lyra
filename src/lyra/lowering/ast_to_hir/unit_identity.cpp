@@ -39,7 +39,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/frontend/library_texts.hpp"
-#include "lyra/hir/type.hpp"
+#include "lyra/hir/class_declaration.hpp"
 #include "lyra/lowering/ast_to_hir/connected_interface.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 #include "lyra/lowering/ast_to_hir/library_cell.hpp"
@@ -401,6 +401,12 @@ auto UnitName(const ClassKey& key) -> std::string {
 
 namespace {
 
+// The path of `declaration` from its compilation unit down, every class on the
+// way with what its parameters were bound to.
+auto WholePathOf(
+    const slang::ast::Symbol& declaration, const InstanceNames& names)
+    -> support::DefPath;
+
 // The key of the class `cls` under `definition`, the name its declaration is
 // told from others by wherever the key is used.
 auto ClassKeyUnder(
@@ -435,7 +441,7 @@ auto ClassKeyOf(const slang::ast::ClassType& cls, const InstanceNames& names)
   // source name alone does not: SystemVerilog scopes the declaration, so
   // sibling generate blocks may each declare the same one (LRM 27.3), and so
   // may two classes (LRM 8.23).
-  const support::DefPath path = DefPathOf(cls, names);
+  const support::DefPath path = WholePathOf(cls, names);
   std::string definition;
   for (const support::DefPathData& enclosing :
        std::span{path.data}.first(path.data.size() - 1)) {
@@ -747,14 +753,29 @@ auto IsDesignElement(const slang::ast::Symbol& unit) -> bool {
   return unit.kind == slang::ast::SymbolKind::InstanceBody;
 }
 
-auto OfInstances(const slang::ast::Symbol& type) -> bool {
+auto RunTimeClassMakerOf(const slang::ast::ClassType& cls)
+    -> hir::RunTimeClassMaker {
   const auto* unit =
-      DeclaringCompilationUnit(type).as_if<slang::ast::CompilationUnitSymbol>();
+      DeclaringCompilationUnit(cls).as_if<slang::ast::CompilationUnitSymbol>();
   if (unit != nullptr &&
       frontend::LibraryTextOf(*unit) == &frontend::kCoverageLibrary) {
-    return false;
+    return hir::RunTimeClassMaker::kNone;
   }
-  return !InstanceOccurrencesOf(type).empty();
+  if (DeclaredInAnInstance(cls)) return hir::RunTimeClassMaker::kInstance;
+  const auto in_specialization = [](const slang::ast::Type* type) {
+    return InnermostSpecialization(type->getCanonicalType()) != nullptr;
+  };
+  for (const slang::ast::Type* at = &cls; at != nullptr;
+       at = at->getCanonicalType().as<slang::ast::ClassType>().getBaseClass()) {
+    if (in_specialization(at) || std::ranges::any_of(
+                                     at->getCanonicalType()
+                                         .as<slang::ast::ClassType>()
+                                         .getImplementedInterfaces(),
+                                     in_specialization)) {
+      return hir::RunTimeClassMaker::kProgram;
+    }
+  }
+  return hir::RunTimeClassMaker::kNone;
 }
 
 auto CompilationUnitName(
@@ -996,12 +1017,16 @@ auto CovergroupNameOf(const slang::ast::CovergroupType& covergroup)
       "property of its type");
 }
 
-auto DefPathOf(
-    const slang::ast::Symbol& declaration, const InstanceNames& names)
+namespace {
+
+// The path of `declaration` from its compilation unit down, each scope on the
+// way being the step `step_of` answers, or none.
+template <typename Step>
+auto PathOf(const slang::ast::Symbol& declaration, const Step& step_of)
     -> support::DefPath {
   support::DefPath path;
   for (const slang::ast::Symbol* at = &declaration; !IsCompilationUnit(*at);) {
-    if (auto step = StepOf(*at, names)) {
+    if (std::optional<support::DefPathData> step = step_of(*at)) {
       path.data.push_back(*std::move(step));
     }
     const slang::ast::Scope* holder = at->getParentScope();
@@ -1016,12 +1041,48 @@ auto DefPathOf(
   return path;
 }
 
-auto TypeDeclarationOf(
-    const slang::ast::Symbol& declared, const InstanceNames& names)
-    -> hir::TypeDeclarationRef {
-  return hir::TypeDeclarationRef{
-      .unit_name = CompilationUnitName(UnitHomeOf(declared), names),
-      .path = DefPathOf(declared, names)};
+auto WholePathOf(
+    const slang::ast::Symbol& declaration, const InstanceNames& names)
+    -> support::DefPath {
+  return PathOf(declaration, [&](const slang::ast::Symbol& at) {
+    return StepOf(at, names);
+  });
+}
+
+}  // namespace
+
+auto DefPathOf(
+    const slang::ast::Symbol& declaration, const InstanceNames& names)
+    -> support::DefPath {
+  bool unit_says_the_rest = false;
+  return PathOf(
+      declaration,
+      [&](const slang::ast::Symbol& at) -> std::optional<support::DefPathData> {
+        const auto* cls = at.as_if<slang::ast::ClassType>();
+        if (cls == nullptr) return StepOf(at, names);
+        unit_says_the_rest = unit_says_the_rest || &UnitHomeOf(*cls) == cls;
+        if (!unit_says_the_rest) return StepOf(at, names);
+        return support::ClassStep{
+            .name = std::string{cls->name}, .arguments = std::nullopt};
+      });
+}
+
+auto DeclarationNameOf(
+    const slang::ast::Symbol& declaration, const InstanceNames& names)
+    -> DeclarationName {
+  const slang::ast::Symbol& home = UnitHomeOf(declaration);
+  std::string publisher = CompilationUnitName(home, names);
+  DeclarationName name{
+      .unit_name = publisher,
+      .path = DefPathOf(declaration, names),
+      .specialization = {}};
+  if (home.kind == slang::ast::SymbolKind::ClassType) {
+    name.unit_name = names.UnitOfSpecialization(publisher);
+    if (name.unit_name != publisher) {
+      name.specialization = std::move(publisher);
+    }
+  }
+  return name;
 }
 
 }  // namespace lyra::lowering::ast_to_hir

@@ -85,6 +85,9 @@ struct RecordDecl {
   // record is declared here as that unit published it, and its methods are
   // that unit's: this unit declares each of them and defines none.
   std::optional<std::string> defining_unit;
+  // Which of the specializations sharing `defining_unit` declares it, as a
+  // class says of itself (`Class::specialization`).
+  std::optional<std::string> specialization = std::nullopt;
   support::DefPath path;
   std::variant<StructRecord, UnionRecord, TaggedUnionRecord> shape;
   RecordLayout layout = LanguageLayout{};

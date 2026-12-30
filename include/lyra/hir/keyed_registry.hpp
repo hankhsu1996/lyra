@@ -10,6 +10,7 @@
 #include "lyra/base/id_range.hpp"
 #include "lyra/base/interner.hpp"
 #include "lyra/base/registry.hpp"
+#include "lyra/hir/specialization_name.hpp"
 
 namespace lyra::hir {
 
@@ -55,7 +56,7 @@ class KeyedRegistry {
   // Whether this unit declares what `id` names, rather than reaching it in
   // another.
   [[nodiscard]] auto IsOwn(Id id) const -> bool {
-    return keys_.Get(id).unit_name == unit_name_;
+    return DeclaresItself(unit_name_, keys_.Get(id));
   }
 
   [[nodiscard]] auto UnitName() const -> const std::string& {

@@ -6,15 +6,18 @@ C++ files on the C++ backend -- is one action, named by the fingerprint of the H
 lowered from -- its code, and every declaration of another unit that HIR holds as its unit read it
 -- and of every setting that work reads, so a build after an edit lowers again only the bodies whose
 HIR or settings changed, as rustc reuses a codegen unit only where every query it read answers as
-before. Each step after that -- compiling a module or an emitted file to an object, linking the
-program a run starts -- is an action kept under the digest of everything it reads, so a body lowered
-again to the same text is not compiled again. The front end and the lowering to HIR run whole
-whenever they run, with no query memoized and no key finer than a body; a build named as an earlier
-build was -- its command line and the ports its lock records -- and to which the world outside gives
-every answer it gave that build, takes what that build made of reading the design and runs neither,
-as BuildXL takes a pip's result where its weak fingerprint and every input it observed match. The
-rules here constrain every layer regardless, because they are what keeps a query-based
-implementation of the rest possible -- a design that assumes whole-design lowering forecloses it.
+before. What tells the specializations sharing a body apart is data the design root states
+([`specialization_model.md`](specialization_model.md) invariant 13), so one more specialization
+whose code comes out alike lowers the design root again and no body it shares. Each step after that
+-- compiling a module or an emitted file to an object, linking the program a run starts -- is an
+action kept under the digest of everything it reads, so a body lowered again to the same text is not
+compiled again. The front end and the lowering to HIR run whole whenever they run, with no query
+memoized and no key finer than a body; a build named as an earlier build was -- its command line and
+the ports its lock records -- and to which the world outside gives every answer it gave that build,
+takes what that build made of reading the design and runs neither, as BuildXL takes a pip's result
+where its weak fingerprint and every input it observed match. The rules here constrain every layer
+regardless, because they are what keeps a query-based implementation of the rest possible -- a
+design that assumes whole-design lowering forecloses it.
 
 ## Purpose
 
