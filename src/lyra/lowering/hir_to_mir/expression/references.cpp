@@ -255,6 +255,13 @@ auto PublishedStorageOf(const ExprLowerer& lowerer, const hir::Expr& expr)
   return signature_of(access->scope_class).members.Get(*member).storage;
 }
 
+auto NamesConstant(const ExprLowerer& lowerer, const hir::Expr& expr) -> bool {
+  const std::optional<hir::PublishedStorage> storage =
+      PublishedStorageOf(lowerer, expr);
+  return storage.has_value() &&
+         std::holds_alternative<hir::ConstantStorage>(*storage);
+}
+
 auto LowerRoutedValueRefExpr(
     const StructuralScopeLowerer& lowerer, const WalkFrame& frame,
     const hir::RoutedValueRef& reference) -> mir::Expr {

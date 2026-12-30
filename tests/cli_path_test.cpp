@@ -6492,6 +6492,57 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
         << gated;
   }
 
+  // The same of gates shut by what is settled for good as the design is built,
+  // a genvar, a parameter, a local parameter or a bound of a part one of them
+  // places, whether it says which bit enables a gate or shuts the gate by
+  // itself.
+  const auto runs_of_settled_gates = [&](int cycles) {
+    const std::string name = std::format("settled{}", cycles);
+    WriteFile(
+        dir / (name + ".sv"),
+        std::format(
+            "module Gate #(parameter int AT = 0, parameter bit OPEN = 0)(\n"
+            "    input logic clk, input logic [7:0] en,\n"
+            "    output logic picked, shut);\n"
+            "  localparam int NEXT = AT + 1;\n"
+            "  assign picked = clk & en[AT] & en[NEXT];\n"
+            "  assign shut = clk & OPEN;\n"
+            "endmodule\n"
+            "module Test;\n"
+            "  logic clk = 0;\n"
+            "  logic [7:0] en = 0;\n"
+            "  logic picked[4], shut[4], by_genvar[4], masked[4], "
+            "branched[4], bounded[4], named[4];\n"
+            "  localparam bit OFF = 0;\n"
+            "  for (genvar i = 0; i < 4; i++) begin : g\n"
+            "    Gate #(.AT(i), .OPEN(i > 4)) gate(clk, en, picked[i], "
+            "shut[i]);\n"
+            "    assign by_genvar[i] = clk & en[i];\n"
+            "    assign masked[i] = clk && i > 4;\n"
+            "    always_comb if (i > 4) branched[i] = clk;\n"
+            "      else branched[i] = 0;\n"
+            "    assign bounded[i] = clk && $low(en[i +: 2]) > 4;\n"
+            "    assign named[i] = clk & OFF;\n"
+            "  end\n"
+            "  initial begin\n"
+            "    repeat ({}) begin #1 clk = 1; #1 clk = 0; end\n"
+            "    #1 clk = 1;\n"
+            "    #1 foreach (picked[i]) if ({{picked[i], shut[i], "
+            "by_genvar[i],\n"
+            "        masked[i], branched[i], bounded[i], named[i]}} !== 0) "
+            "$fatal(1);\n"
+            "  end\n"
+            "endmodule\n",
+            cycles));
+    const std::filesystem::path stats_file = dir / (name + ".json");
+    const auto ran = run(name + ".sv", stats_file.string());
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    return ReadJson(stats_file)["work"].value("Active executions run", -1);
+  };
+  // Two hundred changes of the clock, each made by the process driving it and
+  // handed to the ports of every gate by one more.
+  EXPECT_EQ(runs_of_settled_gates(400) - runs_of_settled_gates(300), 2 * 200);
+
   // Three waits reached by each of the ten writes.
   const std::filesystem::path bits_file = dir / "bits.json";
   const auto bits = run("bits.sv", bits_file.string());

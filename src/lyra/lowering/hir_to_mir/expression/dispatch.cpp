@@ -221,14 +221,6 @@ auto LowerHirStaticMemberAccessExprPath(
       .descent = {}};
 }
 
-// Whether `expr` names a constant a scope holds (LRM 6.20).
-auto NamesConstant(const ExprLowerer& lowerer, const hir::Expr& expr) -> bool {
-  const std::optional<hir::PublishedStorage> storage =
-      PublishedStorageOf(lowerer, expr);
-  return storage.has_value() &&
-         std::holds_alternative<hir::ConstantStorage>(*storage);
-}
-
 // Whether `expr`, read as of the Preponed region, answers with a value its
 // storage kept. A variable a body declares is automatic -- a `ref` formal among
 // them -- and keeps none, its sampled value being its current one (LRM

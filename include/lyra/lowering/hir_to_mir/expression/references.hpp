@@ -39,6 +39,13 @@ auto LowerHirPrimaryExpr(
     const ExprLowerer& lowerer, const hir::Expr& expr)
     -> std::optional<hir::PublishedStorage>;
 
+// Whether `expr` names a constant a scope holds, whose value nothing changes
+// once the design is built: a parameter, a local parameter, a specify parameter
+// (LRM 6.20) or the index a generate block was built at (LRM 27.4). What the
+// value is differs from one instance to the next.
+[[nodiscard]] auto NamesConstant(
+    const ExprLowerer& lowerer, const hir::Expr& expr) -> bool;
+
 // A value reference reaches its endpoint's observable cell as an lvalue; the
 // dispatcher dereferences it to reach the storage the cell stands for. Every
 // route funnels through the one endpoint binding, so read and write share

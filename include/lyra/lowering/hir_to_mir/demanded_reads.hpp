@@ -78,9 +78,10 @@ class DemandedReads {
       ExprLowerer& lowerer, const hir::TreeArenas& trees,
       std::vector<ListedRead> listed, std::vector<hir::PrefixCell> written);
 
-  // Whether everything `expr` reads is known: each variable it names is one
-  // the process waits on, one it writes itself, or one its body declares, and
-  // it calls no function of the source, whose reads its own text states.
+  // Whether every read of `expr` that a change may be of is known: each
+  // variable it names is one the process waits on, one it writes itself, or one
+  // its body declares, and it calls no function of the source, whose reads its
+  // own text states.
   [[nodiscard]] auto KnowsWhatIsReadBy(hir::ExprId expr) const -> bool;
 
   // Whether the value of `expr` may rest on less than all it reads.
@@ -130,6 +131,10 @@ class DemandedReads {
     // Whether it reads a variable the body declares, whose own set says what
     // that rests on.
     bool names_a_variable = false;
+    // Whether it reads a constant settled as the design is elaborated, which no
+    // change is of. A design is configured by such constants, so one may well
+    // settle an answer.
+    bool reads_a_constant = false;
     // Whether the operator at its top may leave an operand out, and whether
     // one anywhere in it may.
     bool leaves_out = false;
@@ -138,10 +143,14 @@ class DemandedReads {
     [[nodiscard]] auto ReadsAnything() const -> bool {
       return names_a_variable || !reads.IsEmpty();
     }
+    [[nodiscard]] auto IsMadeOfLiterals() const -> bool {
+      return !reads_a_constant && !ReadsAnything();
+    }
     // Takes in what was found of an operand.
     void Include(const Reading& operand) {
       reads |= operand.reads;
       names_a_variable = names_a_variable || operand.names_a_variable;
+      reads_a_constant = reads_a_constant || operand.reads_a_constant;
       leaves_out_within = leaves_out_within || operand.leaves_out_within;
     }
   };
