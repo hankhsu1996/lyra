@@ -343,6 +343,7 @@ auto WaysOfSum::AtEach(IntegerRange numbers, std::size_t& words) const
   std::size_t most_terms = 0;
   Integer listed_numbers = 0;
   Integer cost = 0;
+  const auto most_cost = static_cast<Integer>(words);
   for (const WaysByNumber::Piece& piece : each->pieces_) {
     const auto* sums = std::get_if<WaysByNumber::Polynomial>(&piece.sums);
     if (sums == nullptr) {
@@ -356,7 +357,7 @@ auto WaysOfSum::AtEach(IntegerRange numbers, std::size_t& words) const
     const bool ends = before_end(furthest + (times * end)) >= 0;
     cost += CountOf(numbers) * static_cast<Integer>(terms) * (ends ? 2 : 1);
     cost += ends ? CountOf(piece.range) * static_cast<Integer>(terms) : 0;
-    if (cost > static_cast<Integer>(words)) {
+    if (cost > most_cost) {
       return std::nullopt;
     }
     std::vector<std::uint64_t> ways(terms * width, 0);
@@ -400,7 +401,7 @@ auto WaysOfSum::AtEach(IntegerRange numbers, std::size_t& words) const
   }
   cost += (length * static_cast<Integer>(most_terms + 1)) +
           (listed_numbers * CountOf(numbers));
-  if (cost > static_cast<Integer>(words / width)) {
+  if (cost > most_cost / static_cast<Integer>(width)) {
     return std::nullopt;
   }
   words -= static_cast<std::size_t>(cost) * width;
