@@ -125,8 +125,8 @@ struct VariableUseCollector
   // LRM 9.4.2.2: an implicit list is what the statement under it reads.
   void handle(const slang::ast::TimedStatement& s) {
     if (s.timing.kind == slang::ast::TimingControlKind::ImplicitEvent) {
-      for (const AccessedPart& listed : sensitivity->AnalyzeImplicitEventList(
-               s.stmt, *containing_symbol)) {
+      for (const AccessedPart& listed :
+           sensitivity->AnalyzeImplicitEventList(s.stmt, *containing_symbol)) {
         Observe(*listed.symbol);
       }
     }
