@@ -8,6 +8,13 @@ interface Gate;
   always @(en or d) y = en & d;
 endinterface
 
+module Merge #(parameter logic [3:0] MASK = 4'd0) (
+    input logic [3:0] a, b,
+    output logic [3:0] y
+);
+  assign y = (MASK & a) | (~MASK & b);
+endmodule
+
 module Top;
   logic [1:0] mode = 2'd2;
   logic en = 1'b0;
@@ -54,6 +61,23 @@ module Top;
       if (mode[0]) nested = a;
       else nested = b;
     end
+
+  // What a genvar, a parameter and a local parameter settle is settled in each
+  // block for good (LRM 6.20, 27.4), so an input may matter in one block and
+  // never in another.
+  localparam logic [3:0] LOW = 4'b0011;
+  logic [3:0] by_index[4], by_branch[4], by_parameter[4], by_bound[4];
+  for (genvar i = 0; i < 4; i++) begin : block
+    assign by_index[i] = a & {4{b[i]}} & {4{i != 2}};
+    always_comb
+      if (i > 1) by_branch[i] = a & LOW;
+      else by_branch[i] = en ? b : 4'(i);
+    Merge #(.MASK(4'(i * 5))) merge (a, b, by_parameter[i]);
+    // The bounds are those of the part each block selects (LRM 11.5.1, 20.7).
+    assign by_bound[i] = {4{$low(a[i % 3 +: 2]) == 1}} & b;
+    logic [3:0] rewritten;
+    always @(a) rewritten = a & {4{i > 1}};
+  end
 
   // Waits for what it writes, which another process writes too.
   logic own = 1'b0;
@@ -113,6 +137,13 @@ module Top;
     One("masked", shown_masked, a & b);
     One("joined", shown_joined, a | b);
     One("fresh", shown_fresh, en === 1'b1 ? a : 4'd3);
+    for (int i = 0; i < 4; i++) begin
+      automatic logic [3:0] mask = 4'(i * 5);
+      One("by_index", by_index[i], i == 2 ? 4'd0 : a & {4{b[i]}});
+      One("by_branch", by_branch[i], i > 1 ? a & 4'b0011 : en ? b : 4'(i));
+      One("by_parameter", by_parameter[i], (mask & a) | (~mask & b));
+      One("by_bound", by_bound[i], i == 1 ? b : 4'd0);
+    end
   endtask
 
   task automatic Waver(logic [10:0] at, moved);
@@ -187,6 +218,19 @@ module Top;
     end
     own = 1'b1;
     #1 One("own", {3'd0, own}, 4'd0);
+
+    // Given 0 whatever its input is, until another writes it.
+    for (int round = 0; round < 4; round++) begin
+      for (int v = 0; v < 24; v++) #1 a = 4'(v);
+      #1 block[1].rewritten = 4'd9;
+      #1 One("rewritten by another", block[1].rewritten, 4'd9);
+      a = 4'd6;
+      #1;
+      One("rewritten", block[0].rewritten, 4'd0);
+      One("rewritten", block[1].rewritten, 4'd0);
+      One("rewritten", block[2].rewritten, 4'd6);
+      One("rewritten", block[3].rewritten, 4'd6);
+    end
 
     for (int round = 0; round < 4; round++) begin
       for (int v = 0; v < 6; v++) Through(v[0], 1'b0);

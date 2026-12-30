@@ -32,6 +32,7 @@
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/expression/references.hpp"
 #include "lyra/lowering/hir_to_mir/expression/saved_values.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
@@ -152,8 +153,8 @@ auto ReadsItsArgumentsAlone(const hir::SubroutineRef& callee) -> bool {
       callee);
 }
 
-// Whether naming `primary` reads nothing that could change: a constant, or
-// what the expression around it binds.
+// Whether naming `primary` reads nothing that could change: a literal, or what
+// the expression around it binds.
 auto NamesNoVariable(const hir::Primary& primary) -> bool {
   return std::visit(
       Overloaded{
@@ -293,7 +294,8 @@ auto DemandedReads::KnowsWhatIsReadBy(hir::ExprId expr) const -> bool {
     if (!cell.has_value()) return NamesNoVariable(primary->data);
     return std::holds_alternative<hir::ProceduralVarRef>(*cell) ||
            std::ranges::contains(listed_, *cell, &ListedRead::cell) ||
-           std::ranges::contains(written_, *cell);
+           std::ranges::contains(written_, *cell) ||
+           NamesConstant(*lowerer_, node);
   }
   bool known = true;
   ForEachOperand(expr, [&](hir::ExprId operand) {
@@ -394,6 +396,8 @@ auto DemandedReads::Read(hir::ExprId expr, Position position) -> Reading {
   const auto on_all_it_reads = [&] {
     return ReadOperands(expr, Position::kWhole);
   };
+  Reading of_a_constant;
+  of_a_constant.reads_a_constant = true;
   const Reading reading = std::visit(
       Overloaded{
           [&](const hir::PrimaryExpr&) {
@@ -403,6 +407,7 @@ auto DemandedReads::Read(hir::ExprId expr, Position position) -> Reading {
               of.reads = ReadsOf(*cell);
               of.names_a_variable =
                   std::holds_alternative<hir::ProceduralVarRef>(*cell);
+              of.reads_a_constant = NamesConstant(*lowerer_, node);
             }
             return of;
           },
@@ -420,8 +425,11 @@ auto DemandedReads::Read(hir::ExprId expr, Position position) -> Reading {
             Reading both;
             both.Include(left);
             both.Include(right);
-            both.leaves_out =
-                settles && left.ReadsAnything() && right.ReadsAnything();
+            // Nobody writes a literal that settles the answer, so beside one
+            // there is nothing to ask.
+            both.leaves_out = settles && both.ReadsAnything() &&
+                              !left.IsMadeOfLiterals() &&
+                              !right.IsMadeOfLiterals();
             both.leaves_out_within = both.leaves_out_within || both.leaves_out;
             return both;
           },
@@ -447,10 +455,8 @@ auto DemandedReads::Read(hir::ExprId expr, Position position) -> Reading {
           },
           [&](const hir::UnaryExpr&) { return from_each_operand(); },
           [&](const hir::ConversionExpr&) { return from_each_operand(); },
-          [&](const hir::ConstantExpr&) { return from_each_operand(); },
-          [&](const hir::ElaborationConstantExpr&) {
-            return from_each_operand();
-          },
+          [&](const hir::ConstantExpr&) { return of_a_constant; },
+          [&](const hir::ElaborationConstantExpr&) { return of_a_constant; },
           [&](const hir::ValueRangeExpr&) { return from_each_operand(); },
           [&](const hir::ElementSelectExpr&) { return from_each_operand(); },
           [&](const hir::RangeSelectExpr&) { return from_each_operand(); },

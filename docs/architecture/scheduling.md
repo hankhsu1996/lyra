@@ -1107,6 +1107,12 @@ assignment would find another value. It is the demanded-bits question of a compi
 asked at the values of the moment instead of over all of them. A unit writes it from its own text. A
 body that does more than assign, or in which nothing can leave a read out, has none.
 
+A parameter, a local parameter and the index of a generate block keep the value they are built with
+(LRM 6.20, 27.4), so a process never waits on one. What each settles is still asked in the instance,
+since one text stands for instances that differ in it: `clk & ENABLED` rests on the clock where
+`ENABLED` is 1 and on no input at all where it is 0. A process resting on no input, once each has
+run it for nothing, waits only to be told of a change of the variables it writes.
+
 The run leaves its wait on an input that ran the process for nothing and is not in the answer. That
 holds while what the process assigned stands, so while it is away from an input it is told of every
 change of a variable it writes, whoever makes the change -- another process, a handle, a debugger, a
