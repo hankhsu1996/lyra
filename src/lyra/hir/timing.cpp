@@ -5,6 +5,7 @@
 #include <variant>
 
 #include "lyra/base/overloaded.hpp"
+#include "lyra/hir/derived_position_id.hpp"
 #include "lyra/support/access_summary.hpp"
 #include "lyra/support/part_step.hpp"
 

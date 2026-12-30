@@ -39,6 +39,7 @@
 #include "lyra/runtime/clocked_processes.hpp"
 #include "lyra/runtime/closure.hpp"
 #include "lyra/runtime/coroutine.hpp"
+#include "lyra/runtime/demanded_waits.hpp"
 #include "lyra/runtime/design.hpp"
 #include "lyra/runtime/diagnostic.hpp"
 #include "lyra/runtime/file_table.hpp"

@@ -6,6 +6,7 @@
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/pattern.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/lowering/hir_to_mir/demanded_reads.hpp"
