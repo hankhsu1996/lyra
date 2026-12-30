@@ -430,7 +430,7 @@ auto ComputePartPositions(
   // A run of positions, kept to those from `low` up to `high` where
   // `names_a_part` holds and none otherwise, and the position the select's own
   // first lies at, inside the run or below it, which is where the part's least
-  // significant bit lies; none where the part is the whole of what the steps
+  // significant bit lies; none where no select goes on past what the steps
   // reach.
   struct KeptRun {
     Number first;
@@ -446,6 +446,20 @@ auto ComputePartPositions(
         .count = arithmetic.Select(
             kept, arithmetic.Subtract(high, low), constant(0)),
         .lowest = first};
+  };
+  // `kept`, of a value holding `extent` positions, stated as the whole of the
+  // value where it holds every one, since `a[31:0]` and a 32-bit `a` are one
+  // part and a reader is to find them one. `widest` is the most positions the
+  // selects can keep: where that is fewer than `extent`, no object's part is
+  // the whole, and none computes whether its own is.
+  const auto whole_where_all = [&](KeptRun kept, std::int64_t extent,
+                                   std::int64_t widest) {
+    if (widest >= extent) {
+      kept.count = arithmetic.Select(
+          arithmetic.Equal(kept.count, constant(extent)),
+          constant(support::kWholePartCount), kept.count);
+    }
+    return kept;
   };
   const auto finish = [&](bool inexact) {
     const Number whole =
@@ -535,18 +549,18 @@ auto ComputePartPositions(
   // the positions a number holds.
   if (rest.size() == 1 && IsSliceOfFixedCount(rest.front().kind)) {
     const Number& first = rest.front().number;
-    const Number end = arithmetic.Add(
-        first, constant(
-                   static_cast<std::int64_t>(
-                       SliceCountOf(unit, rest.front().part_type))));
+    const auto count =
+        static_cast<std::int64_t>(SliceCountOf(unit, rest.front().part_type));
+    const Number end = arithmetic.Add(first, constant(count));
     const auto* fixed = unit.types.Get(within).As<UnpackedArrayType>();
-    run = kept_run(
-        first, max(first, constant(0)),
-        min(end, constant(
-                     fixed != nullptr
-                         ? static_cast<std::int64_t>(fixed->dim.ElementCount())
-                         : std::numeric_limits<std::int64_t>::max())),
-        arithmetic.IsKnown(first));
+    const std::int64_t extent =
+        fixed != nullptr ? static_cast<std::int64_t>(fixed->dim.ElementCount())
+                         : std::numeric_limits<std::int64_t>::max();
+    run = whole_where_all(
+        kept_run(
+            first, max(first, constant(0)), min(end, constant(extent)),
+            arithmetic.IsKnown(first)),
+        extent, count);
     return finish(false);
   }
   // What is left names bits of the packed value reached, each select from the
@@ -558,20 +572,23 @@ auto ComputePartPositions(
     return finish(true);
   }
   const auto width_of = [&](TypeId type) {
-    return constant(
-        static_cast<std::int64_t>(BitWidthOf(unit, unit.types.Get(type))));
+    return static_cast<std::int64_t>(BitWidthOf(unit, unit.types.Get(type)));
   };
+  const std::int64_t extent = width_of(within);
+  std::int64_t widest = extent;
   Number first = constant(0);
   Number low = constant(0);
-  Number high = width_of(within);
+  Number high = constant(extent);
   Truth all_known = true;
   for (const NumberedSelect<Number>& select : rest) {
     all_known = arithmetic.And(all_known, arithmetic.IsKnown(select.number));
     first = arithmetic.Add(first, select.number);
     low = max(low, first);
-    high = min(high, arithmetic.Add(first, width_of(select.part_type)));
+    const std::int64_t width = width_of(select.part_type);
+    widest = std::min(widest, width);
+    high = min(high, arithmetic.Add(first, constant(width)));
   }
-  run = kept_run(first, low, high, all_known);
+  run = whole_where_all(kept_run(first, low, high, all_known), extent, widest);
   return finish(false);
 }
 

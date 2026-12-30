@@ -2405,6 +2405,31 @@ rule in an `always_comb`, and Lyra's choice in an `@*`, which keeps to 25.9. For
 is neither clause's: leaving the handle out of an `always_comb`'s list, and hearing a write of the
 member in an `@*`, are not yet implemented.
 
+#### A variable an `always_comb` reads whole and writes in part
+
+```systemverilog
+module M (input logic x);
+  logic [3:0] b;
+  logic [3:0] y, z;
+  always_comb begin
+    b[0] <= x;
+    y = b;                 // does the update of b[0] run the block again?
+    z = b[3:0];            // and for this read?
+  end
+endmodule
+```
+
+9.2.2.2.1 lists "the expansions of the longest static prefix of each net or variable identifier or
+select expression that is read", and leaves out "Any expression that is also written within the
+block". It does not say whether writing `b[0]` writes the expression `b`, or takes the one bit out
+of what `b` expands to. It matters only for an update that lands after the block has run, or for a
+write from elsewhere, such as a force.
+
+Lyra keeps a read of all of a variable unless one write is of all of it, since `b` is an expression
+the block does not write, so `y` follows `b[0]`. `b[3:0]` names the same bits as `b`, so it is the
+same read and `z` follows too, and a block writing `b[3:0]` has written `b`. A read of some of the
+bits loses those that are written.
+
 #### A place an `@*` statement writes through an assignment operator
 
 ```systemverilog

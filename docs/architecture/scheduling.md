@@ -217,8 +217,10 @@ any state, since what it waits on is the function's value (LRM 9.4.3). Read from
   nothing, which the query's lowering decides where it folds the constant.
 - **An `always_comb` or `always_latch` leaves out what its block and the functions it calls write**
   (LRM 9.2.2.2.1), where the write's part is named exactly (below) and a read of that part is taken
-  out whole or by bits. An `@*` keeps them, since another process's write of what it both writes and
-  reads changes what it computes (LRM 9.2.2.2.2).
+  out whole or by bits. A read of all of a value, by its name or by a select of every position, is
+  taken out where one write is of all of it, and stays where the writes are each of a part
+  ([language_conformance.md](language_conformance.md)). An `@*` keeps them, since another process's
+  write of what it both writes and reads changes what it computes (LRM 9.2.2.2.2).
 - **A name the text only writes is in no list, but for the actual of an `output` formal in an
   `@*`.** The target of an `=` carries nothing in. Neither does an `output` actual, which receives
   the formal's value as the call returns (LRM 10.8, 13.3), and an `always_comb` and a wait, which
@@ -340,20 +342,21 @@ MIR a variable and its steps.
 A variable keeps its waits on a tree shaped like its parts, each node made when a wait first needs
 it. A range of bits or of elements is a part as much as a member is, so a node keeps, beside the
 waits on all of its value, the waits on each range of its positions some wait reads, one set of
-waits per range. A write that changed something tells the waits on the part it reached what it did
-there, the waits on what that part lies in which element or member of theirs it went into, and the
-waits inside it whether their part changed; at each node it visits the ranges holding a position it
-moved, and waits anywhere else are not visited. The requirement is twofold: a process waiting on
-part of a variable is woken by a write exactly when the write reached some of it, which an implicit
-sensitivity is owed because its list is stated part by part (LRM 9.2.2.2.1); and a write costs what
-it wrote and the waits on what it wrote, never the other waits on the same value. A range of one
-position, which nearly every such wait reads, is kept by its position in a page of neighbouring
-positions that marks which of them a wait reads, so a write goes from each marked position it moved
-to the next and asks nothing of the rest. Longer ranges at a node are found as a split interval map
-finds them: the positions are cut into pieces at both ends of every range, and from each moved
-position the write goes to its piece, tells the ranges covering it, and goes on from the piece's
-end. A range read for the first time splits only the pieces holding its two ends, so adding it costs
-the pieces it covers.
+waits per range. A range of every position its type gives is all of the value, so a wait on
+`a[31:0]` is one on a 32-bit `a` and needs no range kept. A write that changed something tells the
+waits on the part it reached what it did there, the waits on what that part lies in which element or
+member of theirs it went into, and the waits inside it whether their part changed; at each node it
+visits the ranges holding a position it moved, and waits anywhere else are not visited. The
+requirement is twofold: a process waiting on part of a variable is woken by a write exactly when the
+write reached some of it, which an implicit sensitivity is owed because its list is stated part by
+part (LRM 9.2.2.2.1); and a write costs what it wrote and the waits on what it wrote, never the
+other waits on the same value. A range of one position, which nearly every such wait reads, is kept
+by its position in a page of neighbouring positions that marks which of them a wait reads, so a
+write goes from each marked position it moved to the next and asks nothing of the rest. Longer
+ranges at a node are found as a split interval map finds them: the positions are cut into pieces at
+both ends of every range, and from each moved position the write goes to its piece, tells the ranges
+covering it, and goes on from the piece's end. A range read for the first time splits only the
+pieces holding its two ends, so adding it costs the pieces it covers.
 
 Most waits on a range are the reactions of a design's combinational logic, which a change of the
 range queues with nothing asked and which stand there for the whole run. Once time has advanced, the

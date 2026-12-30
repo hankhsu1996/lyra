@@ -90,6 +90,7 @@ tagged_union_members: 520
 task_outputs: 512
 union_members: 256
 unread_parameter_width: 16384
+variables_read_by_a_full_select: 256
 writes_beside_a_wait: 40
 writes_of_parts: 16
 writes_under_conditions: 32
