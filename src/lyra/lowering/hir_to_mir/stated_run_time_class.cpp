@@ -107,7 +107,7 @@ class Definer {
     const auto set_references = [&](auto member, const auto& named) {
       std::vector<mir::ConstantValue> references;
       references.reserve(named.size());
-      for (const std::optional<hir::RunTimeClassReference>& of : named) {
+      for (const auto& of : named) {
         references.push_back(ReferenceTo(of));
       }
       record.Set(
