@@ -24,40 +24,30 @@ differ_and_ones:
   too much work: {32: [32]}
 differ_and_ones_and_kind:
   too much work: {32: [8]}
-differ_and_ones_and_weights:
-  too much work: {8: [8], 32: [8]}
 differ_and_product:
   uneven: {8: [8, 32]}
 differ_and_total:
   too much work: {8: [32], 32: [32]}
-differ_and_weights:
-  too much work: {8: [32], 32: [32]}
-multiple_and_weights_and_mode:
+differ_and_weights_and_kind:
   too much work: {32: [32]}
 near_and_at_least:
   uneven: {32: [32]}
 near_and_differ:
   too much work: {8: [32]}
+near_and_differ_and_weights:
+  uneven: {32: [32]}
 near_and_kind:
   uneven: {32: [32]}
 near_and_mode:
   uneven: {32: [32]}
-near_and_multiple_and_weights:
-  too much work: {32: [32]}
 near_and_ones:
   uneven: {32: [8, 32]}
-near_and_ones_and_weights:
-  too much work: {8: [8, 32]}
 near_and_product:
   uneven: {8: [8, 32]}
 near_and_total:
   uneven: {8: [8, 32], 32: [8, 32]}
-near_and_weights_and_kind:
-  too much work: {8: [32]}
 ones_and_mode:
   too much work: {32: [32]}
-ones_and_weights_and_mode:
-  too much work: {8: [8, 32], 32: [8]}
 order_and_at_least_and_kind:
   too much work: {32: [32]}
 order_and_at_least_and_mode:
@@ -66,14 +56,10 @@ order_and_differ_and_kind:
   too much work: {32: [32]}
 order_and_kind_and_mode:
   uneven: {32: [32]}
-order_and_multiple_and_weights:
-  too much work: {32: [32]}
 order_and_near_and_differ:
   too much work: {32: [32]}
 order_and_ones:
   uneven: {32: [8, 32]}
-order_and_ones_and_weights:
-  too much work: {8: [8, 32]}
 order_and_product:
   uneven: {8: [8, 32]}
 order_and_total:
@@ -97,23 +83,15 @@ total_and_kind:
 total_and_limit:
   uneven: {32: [32]}
   too much work: {8: [32]}
-total_and_multiple_and_weights:
-  too much work: {32: [32]}
 total_and_ones:
   too much work: {32: [32]}
-total_and_ones_and_weights:
-  too much work: {8: [8, 32], 32: [8]}
 total_and_product:
   uneven: {8: [8, 32]}
 unlike_and_limit_and_y_first:
   uneven: {32: [32]}
-unlike_and_multiple_and_weights:
-  too much work: {32: [32]}
 unlike_and_ones:
   too much work: {32: [32]}
 unlike_and_ones_and_kind:
   too much work: {32: [8]}
-unlike_and_ones_and_weights:
-  too much work: {8: [8, 32], 32: [8]}
 unlike_and_product:
   uneven: {8: [8, 32]}

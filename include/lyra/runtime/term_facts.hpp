@@ -1,9 +1,11 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "lyra/runtime/constraint_term.hpp"
@@ -56,6 +58,14 @@ class TermFacts {
  public:
   explicit TermFacts(ConstraintTerms& terms) : terms_(&terms) {
   }
+  // What `other` worked out of the terms `terms` was copied from.
+  TermFacts(TermFacts other, ConstraintTerms& terms)
+      : TermFacts(std::move(other)) {
+    terms_ = &terms;
+  }
+
+  // About how many bytes what was worked out takes.
+  [[nodiscard]] auto HeldBytes() const -> std::size_t;
 
   // The one value `term` reads, or none where it reads none or several.
   [[nodiscard]] auto OnlyLeafOf(TermId term) -> std::optional<LeafId>;
@@ -105,11 +115,19 @@ class TermFacts {
     ValueSet holding;
   };
 
+  // What `condition` was tried with, one for all that say the same of the one
+  // value each reads, as of the elements of an array.
+  [[nodiscard]] auto TriedOf(TermId condition) -> Tried&;
+
   ConstraintTerms* terms_;
   // By term.
   std::vector<Reads> reads_;
   std::unordered_map<std::uint32_t, std::optional<ValueSet>> holds_;
-  std::unordered_map<std::uint32_t, Tried> tried_;
+  std::vector<Tried> tried_;
+  // The place in `tried_` of each condition, by term and by what it says.
+  std::unordered_map<std::uint32_t, std::size_t> tried_of_term_;
+  std::unordered_map<NumberedTerms, std::size_t, NumberedTerms::Hash>
+      tried_of_text_;
   std::unordered_map<std::uint32_t, RelationShape> shapes_;
   std::map<std::vector<std::uint64_t>, std::uint32_t> forms_;
 };

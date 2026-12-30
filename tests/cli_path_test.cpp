@@ -7089,6 +7089,17 @@ TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
       "    ranged.a.rand_mode(0);\n"
       "    if (ranged.a.rand_mode() != 0) $fatal(1, \"mode\");\n"
       "  end\n"
+      "  class Decided;\n"
+      "    rand bit [1:0] a, b;\n"
+      "    constraint c { a dist {1 := 1, 2 := 1};"
+      " b dist {1 := 1, 2 := 1, 3 := 1}; a != b; }\n"
+      "  endclass\n"
+      "  initial begin\n"
+      "    automatic Decided decided = new;\n"
+      "    decided.srandom(1); void'(decided.randomize());\n"
+      "    decided.srandom(2); void'(decided.randomize());\n"
+      "    decided.srandom(2); void'(decided.randomize());\n"
+      "  end\n"
       "endmodule\n");
 
   const std::filesystem::path file = dir / "calls.json";
@@ -7104,7 +7115,7 @@ TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
   const nlohmann::json& calls = stats["randomize_calls"];
   // A `rand_mode()` names a random variable and draws nothing (LRM 18.8), so it
   // is no call of these.
-  EXPECT_EQ(calls.size(), 10U) << calls.dump(2);
+  EXPECT_EQ(calls.size(), 13U) << calls.dump(2);
 
   struct Expected {
     int line;
@@ -7124,7 +7135,10 @@ TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
             // Sixteen elements of eight bits, once the bits and the size they
             // follow from are held.
             {.line = 38, .calls = 1, .failed = 0, .bits = 128},
-            {.line = 45, .calls = 1, .failed = 1, .bits = 24}})) {
+            {.line = 45, .calls = 1, .failed = 1, .bits = 24},
+            {.line = 56, .calls = 1, .failed = 0, .bits = 4},
+            {.line = 57, .calls = 1, .failed = 0, .bits = 4},
+            {.line = 58, .calls = 1, .failed = 0, .bits = 4}})) {
     SCOPED_TRACE(expected.line);
     const auto at = std::ranges::find_if(calls, [&](const auto& entry) {
       return entry.value("line", 0) == expected.line;
@@ -7187,7 +7201,8 @@ TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
     // What finding took is counted where it was done, so a call that asks what
     // an earlier one did adds none. Which soft constraints are kept and which
     // items of a distribution can be picked draw no values, so they are work of
-    // the call beside what its draws needed.
+    // the call beside what its draws needed, whether or not the constraints
+    // were asked about in an earlier call that picked others.
     std::int64_t for_draws = 0;
     for (const nlohmann::json& drawn : at->at("drawn")) {
       for_draws += drawn.value("most_finding", 0);
@@ -7195,9 +7210,10 @@ TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
     const std::int64_t finding = at->value("finding", -1);
     if (expected.line == 31) {
       EXPECT_GT(finding, 0) << at->dump(2);
-    } else if (expected.line == 32 || expected.line == 19) {
+    } else if (
+        expected.line == 32 || expected.line == 19 || expected.line == 58) {
       EXPECT_EQ(finding, 0) << at->dump(2);
-    } else if (expected.line == 34) {
+    } else if (expected.line == 34 || expected.line == 57) {
       EXPECT_GT(finding, for_draws) << at->dump(2);
     }
   }

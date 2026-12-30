@@ -145,10 +145,24 @@ auto TermFacts::NumbersWhere(TermId condition)
   return holds_.emplace(condition.at, std::move(numbers)).first->second;
 }
 
+auto TermFacts::TriedOf(TermId condition) -> Tried& {
+  if (const auto known = tried_of_term_.find(condition.at);
+      known != tried_of_term_.end()) {
+    return tried_[known->second];
+  }
+  const auto [entry, added] = tried_of_text_.try_emplace(
+      terms_->Numbered(std::span(&condition, 1)), tried_.size());
+  if (added) {
+    tried_.emplace_back();
+  }
+  tried_of_term_.emplace(condition.at, entry->second);
+  return tried_[entry->second];
+}
+
 auto TermFacts::NumbersTried(
     TermId condition, LeafId leaf, const ValueSet& among) -> ValueSet {
   const std::uint32_t width = terms_->WidthOf(terms_->TermOf(leaf));
-  Tried& known = tried_[condition.at];
+  Tried& known = TriedOf(condition);
   const ValueSet open = among & known.all.Complement(width);
   std::vector<ValueRange> holding;
   for (const ValueRange& range : open.Ranges()) {
@@ -730,6 +744,35 @@ auto TermFacts::ShapeOf(TermId relation) -> const RelationShape& {
               std::move(form), static_cast<std::uint32_t>(forms_.size()))
           .first->second;
   return shapes_.emplace(relation.at, std::move(shape)).first->second;
+}
+
+auto TermFacts::HeldBytes() const -> std::size_t {
+  std::size_t bytes = reads_.capacity() * sizeof(Reads);
+  for (const auto& [condition, numbers] : holds_) {
+    bytes += sizeof(condition) + sizeof(numbers) +
+             (numbers.has_value() ? numbers->HeldBytes() : 0);
+  }
+  for (const Tried& tried : tried_) {
+    bytes += sizeof(tried) + tried.all.HeldBytes() + tried.holding.HeldBytes();
+  }
+  bytes += tried_of_term_.size() * sizeof(decltype(tried_of_term_)::value_type);
+  for (const auto& [text, place] : tried_of_text_) {
+    bytes += sizeof(text) + sizeof(place) + text.HeldBytes();
+  }
+  for (const auto& [relation, shape] : shapes_) {
+    bytes += sizeof(relation) + sizeof(shape) +
+             (shape.leaves.capacity() * sizeof(LeafId)) +
+             (shape.on_one.capacity() * sizeof(ConditionOnOne)) +
+             (shape.pairs.capacity() * sizeof(ComparedPair)) +
+             (shape.numbers.capacity() * sizeof(NamedNumber)) +
+             (shape.kept_whole.capacity() * sizeof(ConditionOnOne)) +
+             (shape.read_otherwise.capacity() * sizeof(LeafId));
+  }
+  for (const auto& [form, number] : forms_) {
+    bytes += sizeof(std::vector<std::uint64_t>) + sizeof(number) +
+             (form.capacity() * sizeof(std::uint64_t));
+  }
+  return bytes;
 }
 
 }  // namespace lyra::runtime

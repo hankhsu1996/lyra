@@ -628,10 +628,14 @@ class ConstraintProblem {
   [[nodiscard]] auto Candidates(
       std::span<const TermId> conditions, const Weighing& weighing)
       -> std::optional<std::vector<WeightedValues>>;
+  // That the subject is among an item's values, for every item of `due`.
+  [[nodiscard]] static auto ItemsOf(std::span<const Weighing> due)
+      -> std::vector<TermId>;
   // Picks one of `candidates` by weight among those the constraints leave some
-  // value of, and holds the subject to its values (LRM 18.5.3).
-  void Pick(
-      CallDraws& draws, std::vector<TermId>& conditions,
+  // value of, and holds the subject to its values (LRM 18.5.3). `held` holds
+  // the same constraints as `conditions`.
+  static void Pick(
+      CallDraws& draws, std::vector<TermId>& conditions, HeldConditions& held,
       std::vector<WeightedValues> candidates);
   // A draw of the values `leaves` take together where `conditions` hold,
   // uniform or reported as not; none where nothing makes them hold.
