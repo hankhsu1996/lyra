@@ -6,6 +6,7 @@
 #include <optional>
 #include <ostream>
 #include <random>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -64,14 +65,18 @@ class NumberSource {
 // One way of constraining variables, at any size: what a program writes, and
 // the same said again as ordinary C++, which shares nothing with the solver.
 struct RandomForm {
-  std::string_view name;
+  std::string name;
   std::vector<FormVariable> variables;
   // The constraints as SystemVerilog, over the variables, the parameters `N`
   // and `W` and the state `s`.
-  std::string_view constraints;
+  std::string constraints;
+  // The variables solved before the array `x` (LRM 18.5.9): the one value of
+  // each before every element, or each of its elements before the one at the
+  // same place. An ordering names single elements, so its text is of one size.
+  std::vector<std::string_view> solved_before_x = {};
   // Whether values meet the constraints, the soft ones that can be kept among
   // them (LRM 18.5.13).
-  bool (*legal)(const FormValues& values, const FormSize& size);
+  std::function<bool(const FormValues& values, const FormSize& size)> legal;
   // Values drawn as a person would write the draw for this form alone, each as
   // often as the standard has it, or Lyra's own rule where that leaves it to
   // the tool. It holds for two elements of 8 bits and any number of 16 to 32;
@@ -95,13 +100,28 @@ struct RandomForm {
 // and several relations over the same variables, by how they meet.
 auto RandomForms() -> std::span<const RandomForm>;
 
-// The class of a form, named `Form`, with the parameters `N` and `W`. Its
-// method `show` prints what the variables hold on one line, each value in
-// hexadecimal, after the word `drew` and the state.
-auto TextOf(const RandomForm& form) -> std::string;
+// Ordinary relations meeting over the same variables, and the form they make,
+// which is named by them. How often each value of one is due is not said, so
+// its draws are held to being legal and not to a sampler's.
+struct RandomMixture {
+  std::set<std::string> relations;
+  RandomForm form;
+};
+
+// Every mixture of up to three relations. The same values meet every relation,
+// so each mixture has an answer.
+auto RandomMixtures() -> std::vector<RandomMixture>;
+
+// The class of a form at one number of elements, named `Form` and that number,
+// with the parameter `W`. Its method `show` prints what the variables hold on
+// one line, each value in hexadecimal, after the word `drew` and the state.
+auto TextOf(const RandomForm& form, std::size_t elements) -> std::string;
 
 // How many values the form's variables hold together.
 auto ValueCountOf(const RandomForm& form, const FormSize& size) -> std::size_t;
+
+// How many bits those values have together.
+auto BitCountOf(const RandomForm& form, const FormSize& size) -> std::size_t;
 
 // `flat` as the values of each variable, being those of all of them in turn.
 auto ByVariable(

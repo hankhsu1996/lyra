@@ -24,7 +24,6 @@
 #include "conformance/framework/process.hpp"
 #include "tests/framework/cli_fixture.hpp"
 #include "tests/framework/draw_tally.hpp"
-#include "tests/framework/held_record.hpp"
 #include "tests/framework/random_form.hpp"
 #include "tests/framework/random_form_check.hpp"
 
@@ -43,7 +42,6 @@ using lyra::test::kListedWidths;
 using lyra::test::NumberSource;
 using lyra::test::RandomForm;
 using lyra::test::RandomForms;
-using lyra::test::SizeName;
 
 // A size that every value of most forms can be tried at.
 constexpr FormSize kSmall{.elements = 2, .width = 8, .state = 0};
@@ -52,7 +50,7 @@ constexpr FormSize kSmall{.elements = 2, .width = 8, .state = 0};
 constexpr std::size_t kDraws = 32768;
 
 auto NameOfForm(const testing::TestParamInfo<RandomForm>& form) -> std::string {
-  return std::string{form.param.name};
+  return form.param.name;
 }
 
 class RandomizeForm : public testing::TestWithParam<RandomForm> {};
@@ -64,29 +62,9 @@ TEST_P(RandomizeForm, IsDrawnAsPromised) {
   const FormProgram program{
       lyra::test::ResolveLyra(), *directory, form, kListedElements,
       kListedWidths};
-  std::set<std::string> not_even;
-  for (const unsigned width : kListedWidths) {
-    for (const std::size_t elements : kListedElements) {
-      const std::optional<FormFinding> miss = program.MissAt(elements, width);
-      if (!miss.has_value()) {
-        continue;
-      }
-      if (miss->miss == FormMiss::kNotEven) {
-        not_even.insert(SizeName(elements, width));
-      } else {
-        ADD_FAILURE() << SizeName(elements, width) << " " << NameOf(miss->miss)
-                      << ": " << miss->shown << "\n"
-                      << TextOf(form);
-      }
-    }
-  }
-  const auto departures = lyra::test::HoldToRecord(
-      lyra::test::SizesRecordedNotEven()[std::string{form.name}], not_even);
-  for (const std::string& size : departures.not_recorded) {
-    ADD_FAILURE() << size << " not drawn evenly:\n" << TextOf(form);
-  }
-  for (const std::string& size : departures.no_longer_found) {
-    ADD_FAILURE() << size << " drawn evenly, so it leaves the record";
+  for (const std::string& departure : program.DeparturesFrom(
+           lyra::test::SizesRecorded(lyra::test::kFormsRecord)[form.name])) {
+    ADD_FAILURE() << departure;
   }
 
   // Where the standard has some values drawn more often than others, what is
@@ -101,18 +79,26 @@ TEST_P(RandomizeForm, IsDrawnAsPromised) {
     const auto differs = program.DifferenceAt(kSmall, kDraws, reference);
     EXPECT_FALSE(differs.has_value())
         << NameOf(differs->miss) << ": " << differs->shown << "\n"
-        << TextOf(form);
+        << TextOf(form, kSmall.elements);
   }
 }
 
 INSTANTIATE_TEST_SUITE_P(
     Forms, RandomizeForm, testing::ValuesIn(RandomForms()), NameOfForm);
 
-// A line under any other name is one no form is held to.
-TEST(RandomizeFormRecord, NamesOnlyFormsThatAreDrawn) {
-  for (const auto& [name, sizes] : lyra::test::SizesRecordedNotEven()) {
+// A line under any other name, or of any other size, is one nothing is held to.
+// Which of the sizes between those asked here are asked at all is for the run
+// that asks them to hold.
+TEST(RandomizeFormRecord, NamesOnlyFormsAndSizesThatAreDrawn) {
+  const std::set<std::string> drawn =
+      lyra::test::SizeNames(lyra::test::EveryElementCount(), kListedWidths);
+  for (const auto& [name, sizes] :
+       lyra::test::SizesRecorded(lyra::test::kFormsRecord)) {
     EXPECT_TRUE(std::ranges::contains(RandomForms(), name, &RandomForm::name))
         << name;
+    for (const auto& [size, miss] : sizes) {
+      EXPECT_TRUE(drawn.contains(size)) << name << ", " << size;
+    }
   }
 }
 
@@ -319,10 +305,10 @@ TEST(RandomizeFormCheck, SeesTheTwoStatementsOfAFormDisagree) {
   };
   const std::optional<FormFinding> illegal = miss_of(lying);
   ASSERT_TRUE(illegal.has_value());
-  EXPECT_EQ(illegal->miss, lyra::test::FormMiss::kIllegal);
+  EXPECT_EQ(illegal->miss, FormMiss::kIllegal);
   const std::optional<FormFinding> failed = miss_of(none);
   ASSERT_TRUE(failed.has_value());
-  EXPECT_EQ(failed->miss, lyra::test::FormMiss::kFailedWithAnswer);
+  EXPECT_EQ(failed->miss, FormMiss::kFailedWithAnswer);
 
   // A run stopped by anything else is no answer about the constraints.
   RandomForm stopped = lying;

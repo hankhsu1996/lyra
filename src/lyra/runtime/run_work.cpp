@@ -228,11 +228,11 @@ auto RandomizeCallsText(const KeptWork& kept) -> std::string {
             "{{\"file\": {}, \"line\": {}, \"column\": {}, \"calls\": {}, "
             "\"failed\": {}, \"statements\": {}, \"most_bits_open\": {}, "
             "\"diagrams_built\": {}, \"sat_solvers_built\": {}, "
-            "\"sat_questions\": {}, \"drawn\": {}, {}}}",
+            "\"sat_questions\": {}, \"finding\": {}, \"drawn\": {}, {}}}",
             JsonString(place.file), place.line, place.column, work.calls,
             work.failed, work.statements, work.most_bits_open,
             work.diagrams_built, work.sat_solvers_built, work.sat_questions,
-            DrawnText(work), UsageText(work.usage)));
+            work.finding, DrawnText(work), UsageText(work.usage)));
   }
   return ArrayText(rows);
 }

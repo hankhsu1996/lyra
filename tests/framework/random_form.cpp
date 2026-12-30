@@ -1,6 +1,7 @@
 #include "tests/framework/random_form.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -14,6 +15,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -1310,7 +1312,9 @@ auto FormsOfSeveralRelations() -> std::vector<RandomForm> {
                  return FormValues{std::move(out)};
                }
              }
-           }},
+           },
+       // One value is at no distance from itself.
+       .possible = [](const FormSize& at) { return at.elements > 1; }},
       {.name = "differ_and_total",
        .variables = {x},
        .constraints = "unique {x};\n"
@@ -1558,6 +1562,227 @@ auto FormsOfSeveralRelations() -> std::vector<RandomForm> {
   };
 }
 
+// One relation a mixture is made of, over the array `x` and at most one
+// variable beside it.
+struct Relation {
+  std::string_view name;
+  // What it asks, as a form says it. One that only has the variable beside `x`
+  // solved first asks nothing.
+  std::string_view constraints;
+  bool (*legal)(const FormValues& values, const FormSize& size);
+  // The variable beside `x` it is over, none where it is over `x` alone.
+  std::string_view beside = {};
+
+  [[nodiscard]] auto IsOrdering() const -> bool {
+    return constraints.empty();
+  }
+};
+
+// The variables relations are over, and the place of each among them, which is
+// where a relation reads its values. A mixture has those its relations name.
+constexpr std::array<FormVariable, 4> kMixtureVariables{{
+    {.name = "x", .bits = std::nullopt},
+    {.name = "y", .bits = std::nullopt},
+    {.name = "k", .bits = 2},
+    {.name = "m", .bits = 1, .shape = Shape::kOneValue},
+}};
+constexpr std::size_t kX = 0;
+constexpr std::size_t kY = 1;
+constexpr std::size_t kKind = 2;
+constexpr std::size_t kMode = 3;
+
+// Each is met by x[i] = 4 * i + 4, y[i] = 4 and every k[i] and m being 0, so
+// all of them are together.
+auto Relations() -> std::vector<Relation> {
+  const auto asks_nothing = [](const FormValues&, const FormSize&) {
+    return true;
+  };
+  return {
+      {.name = "ranges",
+       .constraints = "foreach (x[i]) x[i] inside {[1:60], [64:200]};",
+       .legal =
+           [](const FormValues& v, const FormSize&) {
+             return std::ranges::all_of(v[kX], [](std::uint64_t x) {
+               return IsIn(x, 1, 60) || IsIn(x, 64, 200);
+             });
+           }},
+      {.name = "order",
+       .constraints = "foreach (x[i]) if (i > 0) x[i] >= x[i-1];",
+       .legal =
+           [](const FormValues& v, const FormSize&) {
+             return AllNeighbours(v[kX], std::less_equal<>());
+           }},
+      {.name = "near",
+       .constraints = "foreach (x[i]) if (i > 0)\n"
+                      "  (W + 8)'(x[i]) <= (W + 8)'(x[i-1]) + 16;",
+       .legal =
+           [](const FormValues& v, const FormSize&) {
+             return AllNeighbours(v[kX], [](std::uint64_t a, std::uint64_t b) {
+               return b <= WideNumber{a} + 16;
+             });
+           }},
+      {.name = "unlike",
+       .constraints = "foreach (x[i]) if (i > 0) x[i] != x[i-1];",
+       .legal =
+           [](const FormValues& v, const FormSize&) {
+             return AllNeighbours(v[kX], std::not_equal_to<>());
+           }},
+      {.name = "differ",
+       .constraints = "unique {x};",
+       .legal = [](const FormValues& v,
+                   const FormSize&) { return AllDiffer(v[kX]); }},
+      {.name = "total",
+       .constraints = "x.sum() with ((W + 8)'(item)) <= 100 * N;",
+       .legal =
+           [](const FormValues& v, const FormSize& at) {
+             return Sum(v[kX]) <= Product(100, at.elements);
+           }},
+      {.name = "multiple",
+       .constraints = "foreach (x[i]) x[i] % 4 == 0;",
+       .legal =
+           [](const FormValues& v, const FormSize&) {
+             return std::ranges::all_of(
+                 v[kX], [](std::uint64_t x) { return x % 4 == 0; });
+           }},
+      {.name = "ones",
+       .constraints = "foreach (x[i]) $countones(x[i]) <= 5;",
+       .legal =
+           [](const FormValues& v, const FormSize&) {
+             return std::ranges::all_of(
+                 v[kX], [](std::uint64_t x) { return std::popcount(x) <= 5; });
+           }},
+      {.name = "weights",
+       .constraints = "foreach (x[i]) x[i] dist {[0:99] :/ 3, [100:240] :/ 1};",
+       .legal = [](const FormValues& v,
+                   const FormSize&) { return std::ranges::max(v[kX]) <= 240; }},
+      {.name = "limit",
+       .constraints = "foreach (x[i]) (W + 8)'(x[i]) + y[i] <= 300;",
+       .legal =
+           [](const FormValues& v, const FormSize& at) {
+             return AllPlaces(at.elements, [&](std::size_t i) {
+               return WideNumber{v[kX][i]} + v[kY][i] <= 300;
+             });
+           },
+       .beside = "y"},
+      {.name = "at_least",
+       .constraints = "foreach (x[i]) x[i] >= (y[i] >> 1);",
+       .legal =
+           [](const FormValues& v, const FormSize& at) {
+             return AllPlaces(at.elements, [&](std::size_t i) {
+               return v[kX][i] >= v[kY][i] / 2;
+             });
+           },
+       .beside = "y"},
+      {.name = "product",
+       .constraints = "foreach (x[i]) (2 * W)'(x[i]) * y[i] <= 1000;",
+       .legal =
+           [](const FormValues& v, const FormSize& at) {
+             return AllPlaces(at.elements, [&](std::size_t i) {
+               return Product(v[kX][i], v[kY][i]) <= 1000;
+             });
+           },
+       .beside = "y"},
+      {.name = "kind",
+       .constraints = "foreach (x[i]) {\n"
+                      "  k[i] == 0 -> x[i] inside {[1:140]};\n"
+                      "  k[i] == 1 -> x[i] inside {[20:200]};\n"
+                      "  k[i] == 2 -> x[i] < 100;\n"
+                      "}",
+       .legal =
+           [](const FormValues& v, const FormSize& at) {
+             return AllPlaces(at.elements, [&](std::size_t i) {
+               const std::uint64_t x = v[kX][i];
+               switch (v[kKind][i]) {
+                 case 0:
+                   return IsIn(x, 1, 140);
+                 case 1:
+                   return IsIn(x, 20, 200);
+                 case 2:
+                   return x < 100;
+                 default:
+                   return true;
+               }
+             });
+           },
+       .beside = "k"},
+      {.name = "mode",
+       .constraints = "foreach (x[i]) m -> x[i] < 90;",
+       .legal =
+           [](const FormValues& v, const FormSize&) {
+             return v[kMode][0] == 0 || std::ranges::max(v[kX]) < 90;
+           },
+       .beside = "m"},
+      {.name = "y_first",
+       .constraints = {},
+       .legal = asks_nothing,
+       .beside = "y"},
+      {.name = "k_first",
+       .constraints = {},
+       .legal = asks_nothing,
+       .beside = "k"},
+      {.name = "m_first",
+       .constraints = {},
+       .legal = asks_nothing,
+       .beside = "m"},
+  };
+}
+
+// Whether each ordering among `relations` orders two variables another of them
+// ties: of values nothing ties, the order says nothing.
+auto OrderingsNameTiedVariables(const std::vector<Relation>& relations)
+    -> bool {
+  return std::ranges::all_of(relations, [&](const Relation& one) {
+    return !one.IsOrdering() ||
+           std::ranges::any_of(relations, [&](const Relation& other) {
+             return !other.IsOrdering() && other.beside == one.beside;
+           });
+  });
+}
+
+auto MixtureOf(const std::vector<Relation>& relations) -> RandomMixture {
+  std::set<std::string> names;
+  std::string name;
+  std::string constraints;
+  std::vector<std::string_view> solved_before_x;
+  for (const Relation& relation : relations) {
+    names.emplace(relation.name);
+    name += std::format("{}{}", name.empty() ? "" : "_and_", relation.name);
+    if (relation.IsOrdering()) {
+      solved_before_x.push_back(relation.beside);
+    } else {
+      constraints += std::format(
+          "{}{}", constraints.empty() ? "" : "\n", relation.constraints);
+    }
+  }
+  std::vector<FormVariable> variables;
+  std::vector<std::size_t> places;
+  for (std::size_t place = 0; place < kMixtureVariables.size(); ++place) {
+    const FormVariable& variable = kMixtureVariables.at(place);
+    if (place == kX ||
+        std::ranges::contains(relations, variable.name, &Relation::beside)) {
+      variables.push_back(variable);
+      places.push_back(place);
+    }
+  }
+  return {
+      .relations = std::move(names),
+      .form = {
+          .name = std::move(name),
+          .variables = std::move(variables),
+          .constraints = std::move(constraints),
+          .solved_before_x = std::move(solved_before_x),
+          .legal = [relations, places = std::move(places)](
+                       const FormValues& values, const FormSize& size) {
+            FormValues placed(kMixtureVariables.size());
+            for (std::size_t i = 0; i < places.size(); ++i) {
+              placed[places[i]] = values[i];
+            }
+            return std::ranges::all_of(relations, [&](const Relation& one) {
+              return one.legal(placed, size);
+            });
+          }}};
+}
+
 auto ElementsOf(const FormVariable& variable, const FormSize& size)
     -> std::size_t {
   return variable.shape == Shape::kOneValue ? 1 : size.elements;
@@ -1604,8 +1829,34 @@ auto RandomForms() -> std::span<const RandomForm> {
   return kForms;
 }
 
-auto TextOf(const RandomForm& form) -> std::string {
-  std::string text = "class Form #(int N = 1, int W = 8);\n  int s;\n";
+auto RandomMixtures() -> std::vector<RandomMixture> {
+  constexpr std::size_t kMostRelations = 3;
+  using Mixed = std::vector<Relation>;
+  std::vector<Mixed> all{Mixed{}};
+  for (const Relation& relation : Relations()) {
+    for (std::size_t i = 0, before = all.size(); i < before; ++i) {
+      if (all[i].size() < kMostRelations) {
+        Mixed larger = all[i];
+        larger.push_back(relation);
+        all.push_back(std::move(larger));
+      }
+    }
+  }
+  std::vector<RandomMixture> mixtures;
+  for (const Mixed& relations : all) {
+    if (!relations.empty() && OrderingsNameTiedVariables(relations)) {
+      mixtures.push_back(MixtureOf(relations));
+    }
+  }
+  return mixtures;
+}
+
+auto TextOf(const RandomForm& form, std::size_t elements) -> std::string {
+  std::string text = std::format(
+      "class Form{0} #(int W = 8);\n"
+      "  localparam int N = {0};\n"
+      "  int s;\n",
+      elements);
   std::string shown;
   for (const FormVariable& variable : form.variables) {
     text += std::format("  {}\n", DeclarationOf(variable));
@@ -1615,6 +1866,17 @@ auto TextOf(const RandomForm& form) -> std::string {
             : std::format(
                   "    for (int i = 0; i < N; i++) $write(\" %0h\", {}[i]);\n",
                   variable.name);
+  }
+  for (const std::string_view first : form.solved_before_x) {
+    const auto variable =
+        std::ranges::find(form.variables, first, &FormVariable::name);
+    text += std::format("  constraint {}_first {{\n", first);
+    for (std::size_t i = 0; i < elements; ++i) {
+      text += std::format(
+          "    solve {}{} before x[{}];\n", first,
+          variable->shape == Shape::kOneValue ? "" : std::format("[{}]", i), i);
+    }
+    text += "  }\n";
   }
   return text + std::format(
                     "  {}\n"
@@ -1636,6 +1898,14 @@ auto ValueCountOf(const RandomForm& form, const FormSize& size) -> std::size_t {
   return count;
 }
 
+auto BitCountOf(const RandomForm& form, const FormSize& size) -> std::size_t {
+  std::size_t count = 0;
+  for (const FormVariable& variable : form.variables) {
+    count += variable.bits.value_or(size.width) * ElementsOf(variable, size);
+  }
+  return count;
+}
+
 auto ByVariable(
     const RandomForm& form, const FormSize& size,
     std::span<const std::uint64_t> flat) -> FormValues {
@@ -1650,17 +1920,14 @@ auto ByVariable(
 
 auto EvenDrawOf(const RandomForm& form, const FormSize& size)
     -> std::function<FormValues(NumberSource&)> {
-  constexpr unsigned kBitsTriedAll = 26;
+  constexpr std::size_t kBitsTriedAll = 26;
   std::vector<unsigned> widths;
   FormValues values;
   for (const FormVariable& variable : form.variables) {
     widths.push_back(variable.bits.value_or(size.width));
     values.emplace_back(ElementsOf(variable, size), 0);
   }
-  unsigned bits = 0;
-  for (std::size_t v = 0; v < widths.size(); ++v) {
-    bits += widths[v] * static_cast<unsigned>(values[v].size());
-  }
+  const std::size_t bits = BitCountOf(form, size);
   if (bits > kBitsTriedAll) {
     return [&form, size, widths, values](NumberSource& from) mutable {
       while (true) {

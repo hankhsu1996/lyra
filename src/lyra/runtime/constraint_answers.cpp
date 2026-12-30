@@ -400,14 +400,21 @@ class AnswerStore {
     const std::size_t before = work.Spent();
     // A part is a question of its own, so that one that stands in many is
     // worked out once.
+    std::size_t of_parts = 0;
     const PartAnswers parts = [&](const ConditionedTerms& part,
                                   const QuestionBudget& budget) {
-      return SolutionsOf(
+      const std::size_t before_part = work.Spent();
+      auto found = SolutionsOf(
           Find({.stated = part, .ask = AskPartDistribution{budget}}, work));
+      of_parts += work.Spent() - before_part;
+      return found;
     };
     auto answer =
         std::make_shared<const Answer>(ComputeAnswer(question, parts, work));
     const std::size_t cost = work.Spent() - before;
+    if constexpr (kKeepsStatistics) {
+      TheKeptWork().Randomizing().finding += cost - of_parts;
+    }
     const std::size_t bytes = BytesOf(question) + BytesOf(*answer);
     const std::scoped_lock lock(mutex_);
     const auto [entry, added] = entries_.try_emplace(

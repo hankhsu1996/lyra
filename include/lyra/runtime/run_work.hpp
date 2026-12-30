@@ -214,6 +214,12 @@ struct RandomizeCallWork {
   std::uint64_t diagrams_built = 0;
   std::uint64_t sat_solvers_built = 0;
   std::uint64_t sat_questions = 0;
+  // The work, in visits of a term, of finding what the calls asked of their
+  // constraints: what to draw from, and what has to be known before that, such
+  // as which soft ones can be kept and which items of a distribution can still
+  // be picked. What an earlier question found is not found again, and what a
+  // call ran out of work on was never found, so neither is counted.
+  std::uint64_t finding = 0;
   // Values nothing ties together are drawn apart, so a call makes several.
   UncountedMap<DrawKind, DrawsOfAKind> drawn;
   Usage usage;

@@ -158,10 +158,11 @@ On top of the default set, what a change touches selects what else to run:
 - **What a repeated construct or a wide type leaves behind when compiled** -- `growth_tests`,
   already in the gate.
 - **Which units an edit makes again** -- `incremental_tests`, already in the gate.
-- **What a `randomize()` call draws** -- `randomize_tests` and `randomize_forms_tests`, already in
-  the gate; the nightly search dispatched on the branch looks further, at classes the gate's set
-  does not hold, and `randomize_forms_of_every_size_tests` under `--config=nightly` at every number
-  of elements a form is drawn evenly for.
+- **What a `randomize()` call draws, or what it costs** -- `randomize_tests`,
+  `randomize_forms_tests` and `randomize_mixtures_tests`, already in the gate; the nightly search
+  dispatched on the branch looks further, at classes the gate's set does not hold, and
+  `randomize_forms_of_every_size_tests` under `--config=nightly` at every number of elements up to
+  the last listed one before a form is first not drawn evenly.
 - **How long an expression the compiler follows** -- `compile_stack_tests`, already in the gate.
 - **Anything else** -- HIR, MIR, LIR, the execution backend, the runtime value library -- the
   default set is the whole answer.
@@ -291,11 +292,21 @@ form of constraint Lyra promises to draw evenly
 13 and 32 elements of 8, 16, 32 and 64 bits. Every value is held to a second statement of what is
 legal, in C++, and at the smallest size how often each is drawn is held to the list of legal ones,
 or, where a form is drawn by weights, to a sampler written for it.
-`tests/paths/llvm.randomize_forms.yaml` names the sizes not drawn evenly with a sixteenth of the
-nodes `+lyra+randomize+nodes` allows by default. The nightly `randomize_forms_of_every_size_tests`
-asks the same of every number of elements up to the last of those sizes before the first recorded,
-compares that one with a sampler written for the form, and holds what the recorded sizes do draw to
-being legal.
+`tests/paths/llvm.randomize_forms.yaml` names the sizes that fall short, and how: with no answer, or
+not drawn evenly, with a sixteenth of the nodes `+lyra+randomize+nodes` allows by default, or taking
+more work than is promised, which the run's own statistics count. What a size that is not even draws
+is still held to being legal. The nightly `randomize_forms_of_every_size_tests` asks the same of
+every number of elements up to the last of those sizes before the first with no even draw, and
+compares that one with a sampler written for the form.
+
+`randomize_mixtures_tests` holds every set of up to three ordinary relations to the same promise, at
+8 and 32 elements of 8 and 32 bits, taking the run's word that its draws are even.
+`tests/paths/llvm.randomize_mixtures.yaml` names the least sets that fall short and the sizes they
+do so at; a set that holds one of them is not asked at those sizes. So a line that goes, because
+what it named was fixed, may bring others: a larger set now asked that falls short by itself is
+recorded in its place. To add a relation, write it once in SystemVerilog and once in C++ in
+`tests/framework/random_form.cpp`, met by the values the others are met by, and record what the run
+then finds.
 
 ## How much more work a change makes
 

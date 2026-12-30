@@ -7067,6 +7067,22 @@ TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
       EXPECT_EQ(at->value("sat_solvers_built", -1), 0) << at->dump(2);
       EXPECT_EQ(at->value("sat_questions", -1), 0) << at->dump(2);
     }
+    // What finding took is counted where it was done, so a call that asks what
+    // an earlier one did adds none. Which soft constraints are kept and which
+    // items of a distribution can be picked draw no values, so they are work of
+    // the call beside what its draws needed.
+    std::int64_t for_draws = 0;
+    for (const nlohmann::json& drawn : at->at("drawn")) {
+      for_draws += drawn.value("most_finding", 0);
+    }
+    const std::int64_t finding = at->value("finding", -1);
+    if (expected.line == 31) {
+      EXPECT_GT(finding, 0) << at->dump(2);
+    } else if (expected.line == 32 || expected.line == 19) {
+      EXPECT_EQ(finding, 0) << at->dump(2);
+    } else if (expected.line == 34) {
+      EXPECT_GT(finding, for_draws) << at->dump(2);
+    }
   }
 }
 

@@ -157,7 +157,7 @@ def kinds_drawn(calls):
     print()
     print("what randomize() drew together, with the work of finding the values once and of")
     print("every draw; one with neither a draw nor a finding ran its call out of work")
-    print(f"  {'draws':>10}{'uneven':>10}{'finding':>14}{'drawing':>14}")
+    print(f"  {'draws':>10}{'uneven':>10}{'most finding':>14}{'drawing':>14}")
     for (values, operations), kind in sorted(
         kinds.items(),
         key=lambda item: item[1]["most_finding"] + item[1]["drawing"],
@@ -232,7 +232,7 @@ def owners(stats):
         print(
             f"  {'':<32}{'calls':>10}{'failed':>8}{'each took':>13}"
             f"{'of the run':>12}   each: {'bits':>6}{'stated':>8}"
-            f"{'diagrams':>10}{'solvers':>9}{'questions':>11}"
+            f"{'diagrams':>10}{'solvers':>9}{'questions':>11}{'finding':>12}"
         )
         for call in sorted(calls, key=lambda c: c["busy_ns"], reverse=True)[
             :SHOWN_OWNERS
@@ -247,6 +247,7 @@ def owners(stats):
                 f"{call['diagrams_built'] / made:>10.2f}"
                 f"{call['sat_solvers_built'] / made:>9.1f}"
                 f"{call['sat_questions'] / made:>11.1f}"
+                f"{call['finding'] / made:>12.0f}"
             )
         kinds_drawn(calls)
 
