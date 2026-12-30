@@ -430,27 +430,42 @@ void Observable::WakeReachedAlone() {
 
 // The updates are enrolled ahead of every reaction, so the walk queues them
 // first, each ahead of what the queue holds, and what is left once it meets a
-// reaction is reactions, pushed onto the queue's back one after another.
+// reaction is reactions, pushed onto the queue's back one after another. The
+// reactions that write the place and are away from some input come first too:
+// each waits for every input again, one of which may be this very place, so the
+// walk begins again after it, an update already queued staying where it is.
 void Observable::PlaceEach(IntrusiveHList<WaitMembership>& enrolled) {
   RuntimeEffects& effects = CurrentRuntime();
-  WaitMembership* const first_reaction =
-      enrolled.ForEachWhile([&](WaitMembership& membership) {
-        auto* const update = membership.observer.GetIf<Fanout>();
-        if (update == nullptr) {
-          return false;
-        }
-        if constexpr (kKeepsStatistics) {
-          ++TheKeptWork().counts.memberships_reached;
-        }
-        update->Reached(effects);
-        return true;
-      });
-  if (first_reaction == nullptr) {
+  effects.CountChangeTold();
+  const auto first_reaction = [&](IntrusiveHList<WaitMembership>& waits) {
+    return waits.ForEachWhile([&](WaitMembership& membership) {
+      auto* const update = membership.observer.GetIf<Fanout>();
+      if (update == nullptr) {
+        return false;
+      }
+      if constexpr (kKeepsStatistics) {
+        ++TheKeptWork().counts.memberships_reached;
+      }
+      update->Reached(effects);
+      return true;
+    });
+  };
+  IntrusiveHList<WaitMembership>* waits = &enrolled;
+  WaitMembership* first = first_reaction(*waits);
+  while (first != nullptr && first->reads.IsEmpty()) [[unlikely]] {
+    first->observer.GetIf<Reaction>()->WaitForEveryInput();
+    // A wait taken up again may be the first this place keeps a record for,
+    // which the list then lies in.
+    waits = &observers_.ReachedAlone();
+    first = first_reaction(*waits);
+  }
+  if (first == nullptr) {
     return;
   }
   RunQueue::BackInserter woken =
       effects.WokenQueueIn(kRegionOfReachedAlone).PlaceInOrder();
-  enrolled.ForEachFrom(*first_reaction, [&](WaitMembership& membership) {
+  waits->ForEachFrom(*first, [&](WaitMembership& membership) {
+    membership.reached_since_asked = true;
     PlaceReached(*membership.observer.GetIf<Reaction>(), woken);
   });
 }
@@ -603,6 +618,8 @@ void Observable::TellChange(
   if (IntrusiveHList<WaitMembership>& alone = observers_.ReachedAlone();
       !alone.Empty() && ReachesThePlace(written, change)) {
     PlaceEach(alone);
+  } else {
+    effects.CountChangeTold();
   }
   const EachWait tell{.effects = &effects, .accumulated = accumulated};
   // A path that ends inexactly says only that the write landed somewhere
@@ -626,6 +643,8 @@ void Observable::WakeEveryWait(RuntimeEffects& effects) {
   ObserverRecord& record = observers_.Record();
   if (!record.reached_alone.Empty()) {
     PlaceEach(record.reached_alone);
+  } else {
+    effects.CountChangeTold();
   }
   if (!record.root.whole.Empty()) {
     effects.WakeEach(record.root.whole.For(support::EventEdge::kAnyChange));
@@ -663,27 +682,20 @@ void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
   // update is told ahead of every wait it shares a list with. So are the
   // processes that wait together for an edge, which only read storage and
   // schedule updates: they then read it as it was before any process of that
-  // list writes it, where LRM 4.7 allows either.
+  // list writes it, where LRM 4.7 allows either. So is a reaction told that a
+  // variable it writes changed, which waits again on what it left then.
   const auto told_first = Overloaded{
-      [](const Reaction*) { return false; }, [](const Fanout*) { return true; },
+      [&](const Reaction*) { return membership.reads.IsEmpty(); },
+      [](const Fanout*) { return true; },
       [](const ClockedEdge*) { return true; }};
   const bool goes_first = queued.has_value() && std::visit(told_first, *queued);
   const bool of_any_change = part.path.IsWhole() && !part.run.has_value() &&
                              !support::IsAnEdge(membership.edge);
-  // The reactions reached alone are all placed in one queue, so one woken into
-  // another is told as every other wait is. An update is placed apart from
-  // them, and is among them only where the whole place is what it gives.
-  const auto placed_alone = Overloaded{
-      [](const Reaction* reaction) {
-        return reaction->RegionWokenIn() == kRegionOfReachedAlone;
-      },
-      [&](const Fanout*) { return of_any_change; },
-      [](const ClockedEdge*) { return false; }};
-  const bool reached_alone = queued.has_value() &&
-                             !ToldPerInterval(membership) &&
-                             std::visit(placed_alone, *queued);
-  // Nothing walks what is reached alone while a wait enrols, since walking it
-  // runs nothing that could enrol one, so it may move into a record here.
+  const bool reached_alone = IsReachedAlone(membership);
+  // An update is among what is reached alone only where the whole place is what
+  // it gives.
+  const bool is_a_reaction =
+      queued.has_value() && std::holds_alternative<Reaction*>(*queued);
   const auto enrolled_in = [&] -> IntrusiveHList<WaitMembership>& {
     if (reached_alone && of_any_change) {
       return observers_.ReachedAlone();
@@ -693,7 +705,7 @@ void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
       return node.whole.For(membership.edge);
     }
     std::unique_ptr<Runs>& runs =
-        reached_alone ? node.runs_reached_alone : node.runs;
+        reached_alone && is_a_reaction ? node.runs_reached_alone : node.runs;
     if (runs == nullptr) {
       runs = std::make_unique<Runs>();
     }
@@ -713,6 +725,23 @@ void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
   } else {
     waits.PushBack(membership);
   }
+}
+
+// The reactions reached alone are all placed in one queue, so one woken into
+// another is told as every other wait is.
+auto Observable::IsReachedAlone(const WaitMembership& membership) -> bool {
+  const std::optional<QueuedByReaching> queued = membership.WokenByReaching();
+  if (!queued.has_value() || ToldPerInterval(membership)) {
+    return false;
+  }
+  return std::visit(
+      Overloaded{
+          [](const Reaction* reaction) {
+            return reaction->RegionWokenIn() == kRegionOfReachedAlone;
+          },
+          [](const Fanout*) { return true; },
+          [](const ClockedEdge*) { return false; }},
+      *queued);
 }
 
 void Observable::Withdraw(

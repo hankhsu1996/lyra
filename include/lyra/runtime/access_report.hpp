@@ -146,6 +146,13 @@ class AccessReport {
   [[nodiscard]] static auto UsesOf(const abi::AccessSummary* summary, void* on)
       -> std::optional<BodyUses>;
 
+  // Each variable the body `summary` states, run on `on`, writes as it runs,
+  // once each, with nothing run. A net it gives a value is not among them.
+  // None where it writes storage that tells nobody of a change.
+  [[nodiscard]] static auto VariablesWritten(
+      const abi::AccessSummary& summary, void* on)
+      -> std::optional<std::vector<WatchedPlace>>;
+
   // Every part stated written, all of it or somewhere inside.
   [[nodiscard]] auto Written() const -> std::span<const PartOfStorage> {
     return written_;

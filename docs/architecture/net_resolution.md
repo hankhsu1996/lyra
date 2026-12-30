@@ -151,7 +151,8 @@ topology assembled as the design is built, never a list the net's unit gathers.
    position each object computes names a part.
 3. What a net shows follows every contribution change, but a change is published only when the value
    shown changes (LRM 4.3: an update event is a change in state). A contribution that moves without
-   changing the value shown wakes no observer.
+   changing the value shown wakes no observer, and a driver giving what it gave last moves no
+   contribution, so nothing is resolved again.
 4. A net is never the target of a direct or procedural write; it is only driven (LRM 6.5). This is
    carried by the net being a distinct capability type, not by a classifying flag beside a value
    type.

@@ -6426,6 +6426,72 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   EXPECT_EQ(runs_while_holding(20), kRunTwiceEach);
   EXPECT_EQ(runs_while_holding(60), kRunTwiceEach);
 
+  // What a hundred more cycles of a clock add to the run once a design of so
+  // many clock gates has settled. A gate that is shut gives 0 however its clock
+  // moves, so a cycle costs as much with any number of them. One that is open
+  // changes its output each time, so the process giving it runs each time,
+  // while its latch, holding what it is given again, does not. What gates drive
+  // may be a variable each or positions of one net.
+  constexpr std::string_view kVariableEach = "logic gated[N]";
+  constexpr std::string_view kOneNet = "wire [N-1:0] gated";
+  const auto added_by_cycles = [&](std::string_view gated, int gates, bool open,
+                                   std::string_view hints) {
+    const auto work_over = [&](int cycles) {
+      const std::string name =
+          std::format("gates{}_{}_{}", gates, open, cycles);
+      WriteFile(
+          dir / (name + ".sv"),
+          std::format(
+              "module Test;\n"
+              "  localparam N = {};\n"
+              "  logic clk = 0, en = {};\n"
+              "  {};\n"
+              "  for (genvar i = 0; i < N; i++) begin : g\n"
+              "    logic held;\n"
+              "    always_latch if (!clk) held = en;\n"
+              "    assign gated[i] = clk & held;\n"
+              "  end\n"
+              "  initial begin\n"
+              "    repeat ({}) begin #1 clk = 1; #1 clk = 0; end\n"
+              "    #1 clk = 1;\n"
+              "    #1 foreach (gated[i]) if (gated[i] !== en) $fatal(1);\n"
+              "  end\n"
+              "endmodule\n",
+              gates, open ? 1 : 0, gated, cycles));
+      const std::filesystem::path stats_file = dir / (name + ".json");
+      const auto ran =
+          run(name + ".sv", stats_file.string(),
+              std::format("--runtime-statistics {}", hints), "");
+      EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+      return ReadJson(stats_file)["work"];
+    };
+    const nlohmann::json fewer = work_over(300);
+    const nlohmann::json more = work_over(400);
+    std::map<std::string, int> added;
+    for (const std::string kind :
+         {"Active executions run", "memberships reached", "executions woken"}) {
+      added[kind] = more.value(kind, 0) - fewer.value(kind, 0);
+    }
+    return added;
+  };
+  constexpr std::string_view kWaitForEveryInput = "--process-hints=-Demanded";
+  for (const std::string_view gated : {kVariableEach, kOneNet}) {
+    const std::map<std::string, int> shut =
+        added_by_cycles(gated, 40, false, "");
+    EXPECT_EQ(shut, added_by_cycles(gated, 160, false, "")) << gated;
+    // Two hundred changes of the clock, each made by the process driving it.
+    EXPECT_EQ(shut.at("Active executions run"), 200) << gated;
+    EXPECT_EQ(
+        added_by_cycles(gated, 40, false, kWaitForEveryInput)
+            .at("Active executions run"),
+        200 * (1 + (2 * 40)))
+        << gated;
+    EXPECT_EQ(
+        added_by_cycles(gated, 40, true, "").at("Active executions run"),
+        200 * (1 + 40))
+        << gated;
+  }
+
   // Three waits reached by each of the ten writes.
   const std::filesystem::path bits_file = dir / "bits.json";
   const auto bits = run("bits.sv", bits_file.string());

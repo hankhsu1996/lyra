@@ -80,13 +80,14 @@ again allocates nothing; one handed what an evaluation reached replaces the bloc
 that watches more places than it holds. The places an awaiter enrols on point at it, so a wait is
 formed where it is held and never moves: a reaction's setup names what its stop waits on, and the
 reaction enrols itself there, holds the memberships for its whole life, though the one on a clock is
-off its list while the process waits with others, and ends them with itself. A wait on a standing
-state is reached by each change on the way there and asked whether the state holds now: a `join`
-watches each branch's termination, which a killed branch reaches as surely as one that ran out (LRM
-9.3.2), `wait fork` the process's children (LRM 9.6.1), an `await` its target's termination (LRM
-9.7). A `wait_order` is told of each trigger as it happens and counts there how far down its list
-the events have come (LRM 15.5.4): one process may trigger several of them before the waiting one
-runs again, which would then find them all triggered and no longer know in what order.
+off its list while the process waits with others and one on an input is while no change of it
+matters (both below), and ends them with itself. A wait on a standing state is reached by each
+change on the way there and asked whether the state holds now: a `join` watches each branch's
+termination, which a killed branch reaches as surely as one that ran out (LRM 9.3.2), `wait fork`
+the process's children (LRM 9.6.1), an `await` its target's termination (LRM 9.7). A `wait_order` is
+told of each trigger as it happens and counts there how far down its list the events have come (LRM
+15.5.4): one process may trigger several of them before the waiting one runs again, which would then
+find them all triggered and no longer know in what order.
 
 A procedure's timing control asks afresh at its next stop, since it waits only for what happens once
 it is reached (LRM 9.4.2); a continuous assignment or a procedural continuous assignment is
@@ -1013,11 +1014,11 @@ turn off, separated by commas, or `none` to turn off every one; each is on unles
 `OrderWakeups` is the order above, and `SkipIdleProcesses` what an edge leaves out (below). A name
 the run does not know is warned of and ignored, since a program may outlive the work its runtime
 offers. The build takes switches of the same form for what it offers, `--process-hints` for what
-each process states (`Writes`, and `Reads`, which only what an edge leaves out needs) and
-`--mir-enable-passes` for MIR's optional rewrites, and refuses a name it does not know, since the
-build is the one that knows them. A scheduled run of the whole corpus builds with both at `none`, so
-the run has nothing to rank and leaves nothing out, and holds every case of the standard to the
-answer the gate's run gives.
+each process states (`Writes`; `Reads`, which only what an edge leaves out needs; and `Demanded`,
+which only what a change leaves out does) and `--mir-enable-passes` for MIR's optional rewrites, and
+refuses a name it does not know, since the build is the one that knows them. A scheduled run of the
+whole corpus builds with both at `none`, so the run has nothing to rank and leaves nothing out, and
+holds every case of the standard to the answer the gate's run gives.
 
 ### What an edge of a clock leaves out
 
@@ -1086,6 +1087,54 @@ interrupts masked while it polls.
 `+lyra+optimize=-SkipIdleProcesses` runs every process at every edge, which is how a run shows what
 is saved. Either way the run takes an order LRM 4.7 allows, so a design whose answer that order does
 not decide answers the same, and one that is racing may answer differently.
+
+### What a change of an input leaves out
+
+A process is run for a change of an input only where the change can alter what the process leaves
+behind. `assign gated = clk & held` leaves 0 whatever the clock does while `held` is 0, and
+`always_latch if (!clk) held = en` leaves `held` alone while it is what `en` gives. A design is full
+of such processes on a clock that every gate reads, and each run of one changes nothing.
+
+What a run leaves behind is what it assigned. Where each assignment would find its value already
+there, running the body again gives the same until something the result rests on moves, and what it
+rests on follows from what the operators mean at the values there are: an operand of `&` holding 0
+in every bit settles the answer whatever the other holds (LRM 11.4.8), a `?:` rests on its condition
+and the arm taken, and an `if` with no `else` whose branch ran rests on the branch alone, since
+without the branch its assignments would be left out and they change nothing. So the compiler
+writes, beside the body, a second function that is the body with no assignment: it compares where
+the body would assign, and answers which of the inputs the result rests on, or every one where some
+assignment would find another value. It is the demanded-bits question of a compiler's optimizer,
+asked at the values of the moment instead of over all of them. A unit writes it from its own text. A
+body that does more than assign, or in which nothing can leave a read out, has none.
+
+The run leaves its wait on an input that ran the process for nothing and is not in the answer. That
+holds while what the process assigned stands, so while it is away from an input it is told of every
+change of a variable it writes, whoever makes the change -- another process, a handle, a debugger, a
+force or its release -- and then waits for every input again. No proof that a variable has one
+writer is asked for. A driver's contribution to a net is its own, so a net needs nothing told. Only
+a wait on the whole of a variable is left, since the readers of parts are laid out as a set. A name
+may come to mean another object meanwhile, as a port does while it is forced. It holds there what it
+held before, so nothing is missed, and the wait is taken up again on what the name means by then.
+Working out the order processes run in reads what each waits on, so every process waits for every
+input again first.
+
+Waiting for every input is always right, so when to ask is a question of cost alone. Asking costs
+about a run of the body, whose size it follows, so a process is asked once it has run several times
+in a row for nothing, and where that left no input, again only after twice as many. It is asked in
+two runs in a row, since a clock holds another value at the next. While it is away, each run that
+changes nothing costs the asking as well, and has to come that much less often than such runs did
+before. The runs saved are never seen, so the two are compared as rates, against the changes the
+whole design made meanwhile. Where being away does not pay, the process waits for every input again,
+and the doubling goes on. So what is spent on asking is bounded by what was being wasted, for any
+body.
+
+A program built with `--process-hints=-Demanded` states no such function, and each process waits for
+every input throughout, which is how a run shows what is saved. A run left out is one that ran as
+the input changed, between two statements of the process that changed it, which LRM 4.7 allows. So a
+design whose answer that order does not decide answers the same, and one where two processes race to
+write one variable may answer differently: after `c = ~c; z = 1;` beside
+`always @(a or c) z = a & c` with `a` at 0, `z` is 1 where the run was left out and 0 where the
+process ran afterwards.
 
 ### Which region set a thread runs in
 

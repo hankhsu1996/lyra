@@ -22,6 +22,7 @@
 #include "lyra/hir/delay3.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/expression_arenas.hpp"
 #include "lyra/hir/place.hpp"
 #include "lyra/hir/published_member.hpp"
 #include "lyra/hir/range_bounds.hpp"
@@ -34,9 +35,11 @@
 #include "lyra/lowering/hir_to_mir/class_shape.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
+#include "lyra/lowering/hir_to_mir/demanded_reads.hpp"
 #include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/net_declaration.hpp"
+#include "lyra/lowering/hir_to_mir/only_accesses_storage.hpp"
 #include "lyra/lowering/hir_to_mir/process_code.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
@@ -729,6 +732,13 @@ class ContinuousDriveLowerer {
   [[nodiscard]] auto BuildSummary(const WalkFrame& ctor_frame) const
       -> diag::Result<std::optional<mir::ConstantId>>;
 
+  // The function saying which of what the drive waits for what it gives rests
+  // on. None where that could leave nothing out, where giving it takes more
+  // than reading storage, for a delayed drive, whose value is on its way after
+  // it has run, or where the unit states no such hint.
+  [[nodiscard]] auto BuildDemanded(const WalkFrame& ctor_frame) const
+      -> diag::Result<std::optional<mir::CallableCode>>;
+
  private:
   ContinuousDriveLowerer(
       const StructuralScopeLowerer& lowerer, const ContinuousDrive& drive)
@@ -1355,6 +1365,59 @@ auto ContinuousDriveLowerer::BuildSummary(const WalkFrame& ctor_frame) const
   return InternSummary(Unit(), std::move(record).Build());
 }
 
+auto ContinuousDriveLowerer::BuildDemanded(const WalkFrame& ctor_frame) const
+    -> diag::Result<std::optional<mir::CallableCode>> {
+  UnitLowerer& unit_lowerer = lowerer_->Owner();
+  const support::ProcessHints& hints = unit_lowerer.ProcessHints();
+  const auto* source = std::get_if<hir::ExprId>(&drive_->source);
+  const hir::ExpressionArenas& code = lowerer_->HirScope().code;
+  if (source == nullptr || drive_->delay.has_value() ||
+      !hints.States(support::ProcessHint::kWrites) ||
+      !hints.States(support::ProcessHint::kDemanded) ||
+      !OnlyAccessesStorage(unit_lowerer.Hir(), code, *source)) {
+    return std::nullopt;
+  }
+  ExprLowerer expr_lowerer = lowerer_->Expressions();
+  DemandedReads reads(
+      expr_lowerer, code.Trees(), NumberedInOrder(drive_->sensitivity), {});
+  if (!reads.ListsAWhole() || !reads.KnowsWhatIsReadBy(*source) ||
+      !reads.MayLeaveAnyOut(*source)) {
+    return std::nullopt;
+  }
+  return BuildDemandedCode(
+             unit_lowerer, ctor_frame,
+             [&](const WalkFrame& frame,
+                 mir::LocalId answer) -> diag::Result<void> {
+               auto given = Evaluate(frame);
+               if (!given) return std::unexpected(std::move(given.error()));
+               auto named = drive_->destination(frame);
+               if (!named) return std::unexpected(std::move(named.error()));
+               auto shares = SharesOf(frame, *named, *given);
+               if (!shares) return std::unexpected(std::move(shares.error()));
+               for (std::size_t i = 0; i < writes_.size(); ++i) {
+                 const PlaceShare& share = (*shares)[i];
+                 std::visit(
+                     Overloaded{
+                         [&](const PlaceStore&) {
+                           ReturnUnlessHeld(
+                               Unit(), frame.Builder(),
+                               Share{
+                                   .place = share.place,
+                                   .value = share.taken.value});
+                         },
+                         // What a net shows is not what this drive gives it,
+                         // and only the drive writes its own driver.
+                         [](const PositionsDrive&) {},
+                         [](const WholeDrive&) {}},
+                     writes_[i]);
+               }
+               return reads.AddDemandedBy(frame, *source, answer);
+             })
+      .transform([](mir::CallableCode demanded) {
+        return std::optional{std::move(demanded)};
+      });
+}
+
 }  // namespace
 
 auto LowerContinuousAssign(
@@ -1413,9 +1476,12 @@ auto LowerContinuousDrive(
   if (!summary) return std::unexpected(std::move(summary.error()));
   auto body = lowering.BuildBody(ctor_frame);
   if (!body) return std::unexpected(std::move(body.error()));
+  auto demanded = lowering.BuildDemanded(ctor_frame);
+  if (!demanded) return std::unexpected(std::move(demanded.error()));
   return ProcessCode{
       .body = *std::move(body),
       .summary = *summary,
+      .demanded = *std::move(demanded),
       .activation = std::nullopt};
 }
 

@@ -501,6 +501,16 @@ class RuntimeEffects {
       const value::String& suffix, std::int64_t min_width);
   void ResetTimeFormat();
 
+  // How many times a change of some storage was told to what waits on it, so
+  // that whoever ran something between two readings that agree knows it changed
+  // nothing anything waits on.
+  [[nodiscard]] auto ChangesTold() const noexcept -> std::uint64_t {
+    return changes_told_;
+  }
+  void CountChangeTold() noexcept {
+    ++changes_told_;
+  }
+
   RuntimeEffects(const RuntimeEffects&) = delete;
   auto operator=(const RuntimeEffects&) -> RuntimeEffects& = delete;
   RuntimeEffects(RuntimeEffects&&) = delete;
@@ -511,6 +521,8 @@ class RuntimeEffects {
   ~RuntimeEffects() = default;
 
  private:
+  std::uint64_t changes_told_ = 0;
+
   void StartDetached(
       Coroutine<void> coroutine, const ExecutionContext& context);
   // Runs what occurrences woke to run at them, once no occurrence is still

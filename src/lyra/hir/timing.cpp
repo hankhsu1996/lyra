@@ -5,6 +5,7 @@
 #include <variant>
 
 #include "lyra/base/overloaded.hpp"
+#include "lyra/hir/derived_position_id.hpp"
 #include "lyra/support/access_summary.hpp"
 #include "lyra/support/part_step.hpp"
 
@@ -23,6 +24,16 @@ auto PositionsOf(const PrefixPart& part) -> PartPositions {
           },
           [](const PrefixSelect& select) { return select.positions; }},
       part);
+}
+
+auto MayBeWhole(const PrefixPart& part) -> bool {
+  const PartPositions positions = PositionsOf(part);
+  if (!positions.steps.empty() || positions.inexact) return false;
+  return std::visit(
+      Overloaded{
+          [](std::int64_t count) { return count == support::kWholePartCount; },
+          [](const DerivedPositionId&) { return true; }},
+      positions.count);
 }
 
 auto WriteOf(

@@ -20,6 +20,7 @@
 #include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/clocked_processes.hpp"
+#include "lyra/runtime/demanded_waits.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime.hpp"
@@ -31,6 +32,7 @@
 #include "lyra/runtime/value_change_wait.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/support/combinational_updates.hpp"
+#include "lyra/support/read_set.hpp"
 #include "lyra/support/scope_execution.hpp"
 #include "lyra/support/start_kind.hpp"
 
@@ -53,13 +55,31 @@ void WaitsAt(
   }
   waiting.WaitAt(construct, watched);
   runtime.MarkReactionOrderStale();
+  // The entries of a list the source writes, and of a continuous process's
+  // sensitivity, are its reads in their order; an implicit list was settled
+  // from its reads, and each entry says which it stands for.
+  const auto each_entry_is_a_read = [&] {
+    for (std::size_t i = 0; i < watched.size(); ++i) {
+      watched[i].reads = support::ReadSet::Of(i);
+    }
+  };
   switch (construct) {
     case ReactionWait::kEventControl:
+      each_entry_is_a_read();
+      waiting.MayLeaveInputs(triggers, watched);
       runtime.Clocked().Consider(waiting, triggers, watched);
       break;
-    case ReactionWait::kImplicitListPerChange:
-    case ReactionWait::kImplicitListPerInterval:
     case ReactionWait::kContinuous:
+      each_entry_is_a_read();
+      waiting.MayLeaveInputs(triggers, watched);
+      break;
+    case ReactionWait::kImplicitListPerChange:
+      for (auto&& [membership, trigger] : std::views::zip(watched, triggers)) {
+        membership.reads = trigger.reads;
+      }
+      waiting.MayLeaveInputs(triggers, watched);
+      break;
+    case ReactionWait::kImplicitListPerInterval:
       break;
   }
 }
@@ -212,7 +232,75 @@ void Reaction::WaitAt(
     watched.back().last_in_its_row = true;
     watched_ = watched.data();
   }
-  KeepWhetherPassAlone();
+  KeepWhatRunsIt();
+}
+
+void Reaction::MayLeaveInputs(
+    std::span<const Trigger> triggers, std::span<WaitMembership> watched) {
+  const abi::ProcessDefinition& process = *definition_->process;
+  if (process.demanded == nullptr || process.summary == nullptr) {
+    return;
+  }
+  const std::optional<std::vector<WatchedPlace>> written =
+      AccessReport::VariablesWritten(*process.summary, scope_);
+  if (!written.has_value()) {
+    return;
+  }
+  auto waits =
+      std::make_unique<DemandedWaits>(*this, triggers, watched, *written);
+  if (waits->MayLeaveAny()) {
+    on_demand_.Get().demanded_waits = std::move(waits);
+    KeepWhatRunsIt();
+  }
+}
+
+auto Reaction::WaitsItMayLeave() const noexcept -> DemandedWaits* {
+  const Extension* const extension = on_demand_.IfMade();
+  return extension != nullptr ? extension->demanded_waits.get() : nullptr;
+}
+
+void Reaction::WaitForEveryInput() {
+  DemandedWaits* const waits = WaitsItMayLeave();
+  if (waits == nullptr || !waits->Linked()) {
+    return;
+  }
+  waits->Unlink();
+  StartCountingWastedRuns();
+  SetRunBy(RunsBy::kItsPassThenAsked);
+  waits->WaitForEveryInput();
+}
+
+void Reaction::WaitForWhatIsDemanded(RuntimeEffects& effects) {
+  DemandedWaits& waits = *WaitsItMayLeave();
+  const bool was_away = waits.Linked();
+  const bool away = waits.WaitFor(
+      support::ReadSet::FromNumber(definition_->process->demanded(scope_)));
+  if (away == was_away) {
+    return;
+  }
+  if (away) {
+    AsRuntime(effects).AwayFromInputs().PushBack(waits);
+    waits.BeginBeingAway(WastedRuns(), effects.ChangesTold());
+    SetRunBy(RunsBy::kItsPassThenAskedWhileAway);
+  } else {
+    waits.Unlink();
+    StartCountingWastedRuns();
+    SetRunBy(RunsBy::kItsPassThenAsked);
+  }
+}
+
+void Reaction::AskAgainWhereAwayPays(RuntimeEffects& effects) {
+  DemandedWaits& waits = *WaitsItMayLeave();
+  if (waits.PaysAfterWastedRun(effects.ChangesTold())) {
+    WaitForWhatIsDemanded(effects);
+    return;
+  }
+  // The count goes on, so that leaving again waits for twice as many wasted
+  // runs as this time.
+  waits.Unlink();
+  SetRunBy(RunsBy::kItsPassThenAsked);
+  waits.WaitForEveryInput();
+  waits.BeginWaitingForEvery(WastedRuns(), effects.ChangesTold());
 }
 
 auto Reaction::Wait() const -> ReactionWait {
@@ -360,10 +448,17 @@ auto ReactionTable::Memberships(std::size_t places)
   return taken;
 }
 
-void Reaction::KeepWhetherPassAlone() {
-  SetPassesAlone(
-      progress_.SetUp() && !HasEnded() && ProcessIfMade() == nullptr &&
-      !EachEvaluationIsAnInterval());
+void Reaction::KeepWhatRunsIt() {
+  const bool is_its_pass = progress_.SetUp() && !HasEnded() &&
+                           ProcessIfMade() == nullptr &&
+                           !EachEvaluationIsAnInterval();
+  if (!is_its_pass) {
+    SetRunBy(RunsBy::kItsEntry);
+    return;
+  }
+  SetRunBy(
+      WaitsItMayLeave() == nullptr ? RunsBy::kItsPass
+                                   : RunsBy::kItsPassThenAsked);
 }
 
 void Reaction::LandUnwound(RuntimeEffects& effects, const Unwound& unwound) {
@@ -394,7 +489,7 @@ auto Reaction::RunQueued(RuntimeEffects& effects) -> bool {
       StopAtItsWait(effects);
     }
   }
-  KeepWhetherPassAlone();
+  KeepWhatRunsIt();
   return left;
 }
 
@@ -538,13 +633,14 @@ auto Reaction::MakeProcess() -> std::shared_ptr<RuntimeProcess> {
   // What holds its process may stop it or ask how it stands at any time.
   Runtime& runtime = AsRuntime(CurrentRuntime());
   runtime.Clocked().Release(runtime, *this);
+  WaitForEveryInput();
   // The process takes over the generator, drawn from or not.
   std::shared_ptr<RuntimeProcess> made =
       RuntimeProcess::Create(*this, Generator());
   Extension& extension = on_demand_.Get();
   extension.generator.reset();
   extension.process = made.get();
-  KeepWhetherPassAlone();
+  KeepWhatRunsIt();
   // From here on what it draws comes from the generator its process holds,
   // including the rest of an evaluation going on now, which holds the process
   // to its end.
@@ -597,8 +693,9 @@ void Reaction::ReleaseExecution(RuntimeEffects& effects) {
   // again to draw.
   if (Extension* const extension = on_demand_.IfMade()) {
     extension->process = nullptr;
+    extension->demanded_waits.reset();
   }
-  KeepWhetherPassAlone();
+  KeepWhatRunsIt();
   // It writes nothing more, so it orders no reaction after it.
   AsRuntime(effects).MarkReactionOrderStale();
 }

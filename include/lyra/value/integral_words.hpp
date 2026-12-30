@@ -1777,6 +1777,26 @@ constexpr void Extract(
   }
 }
 
+// The same taken into `held`, which holds a value already. Answers whether any
+// bit of it changed.
+template <
+    PlaneWord WrittenWord, std::size_t kWrittenValueWords,
+    std::size_t kWrittenUnknownWords>
+constexpr auto ExtractOver(
+    IntegralViewOf<WrittenWord, kWrittenValueWords, kWrittenUnknownWords> held,
+    AnyConstIntegralView auto src, std::int64_t start) -> bool {
+  bool changed = false;
+  for (std::size_t i = 0; i < held.value.size(); ++i) {
+    const detail::SourceWord word =
+        detail::SourceWordAt(src, start + (static_cast<std::int64_t>(i) * 64));
+    changed = detail::WriteWithinWord(
+                  held, i, word.value | ~word.inside,
+                  word.unknown | ~word.inside, ValidBitsMask(i, held.width)) ||
+              changed;
+  }
+  return changed;
+}
+
 // The positions a write of `src_width` bits at `start` lands on in a value of
 // `dst_width` bits, among the positions `within` names of it -- as a write
 // through a part of a part lands nowhere outside the outer part. None, where

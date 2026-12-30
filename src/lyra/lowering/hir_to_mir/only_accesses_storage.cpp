@@ -6,9 +6,11 @@
 
 #include "lyra/base/overloaded.hpp"
 #include "lyra/hir/array_iterator_method.hpp"
+#include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/evaluation_effect.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/expression_arenas.hpp"
 #include "lyra/hir/operands.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_scope.hpp"
@@ -101,86 +103,16 @@ auto LeavesTheArray(hir::ArrayIteratorMethod method) -> bool {
   std::unreachable();
 }
 
-class Walk {
+class ExprWalk {
  public:
-  explicit Walk(const ProcessLowerer& process)
-      : process_(&process), body_(&process.HirBody()) {
-  }
-
-  [[nodiscard]] auto Scope(hir::ProceduralScopeId id) const -> bool {
-    // An event a covergroup is sampled at as the scope is entered or left (LRM
-    // 19.3).
-    const ScopeBlockEvents& events = process_->Scopes().Get(id).block_events;
-    return events.at_begin.empty() && events.at_end.empty();
-  }
-
-  [[nodiscard]] auto Stmt(hir::StmtId id) const -> bool {
-    const hir::StmtData& data = body_->stmts.Get(id).data;
-    if (!Itself(data)) return false;
-    bool only = true;
-    hir::ForEachChildStmt(
-        data, [&](hir::StmtId child) { only = only && Stmt(child); });
-    const auto operand = [&](hir::ExprId expr) { only = only && Expr(expr); };
-    hir::ForEachExpr(data, Evaluated(operand));
-    return only;
-  }
-
- private:
-  template <typename Visit>
-  [[nodiscard]] auto Evaluated(const Visit& visit) const
-      -> hir::EvaluatedOperands<Visit> {
-    return {.trees = body_->Trees(), .visit = &visit};
-  }
-
-  // Whether the statement does nothing more, what it holds set aside.
-  [[nodiscard]] auto Itself(const hir::StmtData& data) const -> bool {
-    // A qualified statement reports each violation of its keyword (LRM 12.4.2,
-    // 12.5.3, 12.6.3).
-    return std::visit(
-        Overloaded{
-            [](const hir::EmptyStmt&) { return true; },
-            [&](const hir::VarDeclStmt& s) {
-              const std::optional<hir::ExprId>& init =
-                  body_->code.procedural_vars.Get(s.var).init;
-              return !init.has_value() || Expr(*init);
-            },
-            [](const hir::ExprStmt&) { return true; },
-            [&](const hir::BlockStmt& s) { return Scope(s.scope); },
-            [](const hir::IfStmt& s) { return !s.check.has_value(); },
-            [](const hir::CaseStmt& s) { return !s.check.has_value(); },
-            [](const hir::PatternCaseStmt& s) { return !s.check.has_value(); },
-            [](const hir::RandCaseStmt&) { return false; },
-            [](const hir::ForStmt&) { return true; },
-            [](const hir::ForeachStmt&) { return true; },
-            [](const hir::WhileStmt&) { return true; },
-            [](const hir::RepeatStmt&) { return true; },
-            [](const hir::DoWhileStmt&) { return true; },
-            [](const hir::ForeverStmt&) { return true; },
-            [](const hir::BreakStmt&) { return true; },
-            [](const hir::ContinueStmt&) { return true; },
-            [](const hir::ReturnStmt&) { return true; },
-            [](const hir::ForkStmt&) { return false; },
-            [](const hir::AssertStmt&) { return false; },
-            [](const hir::CoverStmt&) { return false; },
-            [](const hir::ConcurrentAssertStmt&) { return false; },
-            [](const hir::ConcurrentCoverStmt&) { return false; },
-            [](const hir::ExpectStmt&) { return false; },
-            [](const hir::TimedStmt&) { return false; },
-            [](const hir::DelayedAssignStmt&) { return false; },
-            [](const hir::EventTriggerStmt&) { return false; },
-            [](const hir::WaitStmt&) { return false; },
-            [](const hir::WaitOrderStmt&) { return false; },
-            [](const hir::WaitForkStmt&) { return false; },
-            [](const hir::DisableForkStmt&) { return false; },
-            [](const hir::DisableStmt&) { return false; },
-            [](const hir::ProceduralContinuousAssignStmt&) { return false; },
-            [](const hir::ProceduralContinuousEndStmt&) { return false; },
-            [](const hir::ConstraintStmt&) { return false; }},
-        data);
+  ExprWalk(
+      const hir::CompilationUnit& unit, const hir::ExpressionArenas& code,
+      const hir::TreeArenas& trees)
+      : unit_(&unit), code_(&code), trees_(trees) {
   }
 
   [[nodiscard]] auto Expr(hir::ExprId id) const -> bool {
-    const hir::Expr& expr = body_->code.exprs.Get(id);
+    const hir::Expr& expr = code_->exprs.Get(id);
     if (MayReport(expr.type) || !Itself(expr.data)) return false;
     bool only = true;
     const auto operand = [&](hir::ExprId held) { only = only && Expr(held); };
@@ -188,12 +120,19 @@ class Walk {
     return only;
   }
 
+  template <typename Visit>
+  [[nodiscard]] auto Evaluated(const Visit& visit) const
+      -> hir::EvaluatedOperands<Visit> {
+    return {.trees = trees_, .visit = &visit};
+  }
+
+ private:
   // Whether reading a value of `type` or writing one may have the tool say
   // something each time, as the standard asks where an associative array is
   // read at an index naming no entry (LRM 7.8.6) or a queue is given more than
   // it holds (LRM 7.10.5).
   [[nodiscard]] auto MayReport(hir::TypeId type) const -> bool {
-    const hir::Type& held = process_->Owner().Hir().types.Get(type);
+    const hir::Type& held = unit_->types.Get(type);
     return held.Is<hir::AssociativeArrayType>() || held.Is<hir::QueueType>();
   }
 
@@ -256,8 +195,90 @@ class Walk {
         callee);
   }
 
+  const hir::CompilationUnit* unit_;
+  const hir::ExpressionArenas* code_;
+  hir::TreeArenas trees_;
+};
+
+class Walk {
+ public:
+  explicit Walk(const ProcessLowerer& process)
+      : process_(&process),
+        body_(&process.HirBody()),
+        exprs_(process.Owner().Hir(), body_->code, body_->Trees()) {
+  }
+
+  [[nodiscard]] auto Scope(hir::ProceduralScopeId id) const -> bool {
+    // An event a covergroup is sampled at as the scope is entered or left (LRM
+    // 19.3).
+    const ScopeBlockEvents& events = process_->Scopes().Get(id).block_events;
+    return events.at_begin.empty() && events.at_end.empty();
+  }
+
+  [[nodiscard]] auto Stmt(hir::StmtId id) const -> bool {
+    const hir::StmtData& data = body_->stmts.Get(id).data;
+    if (!Itself(data)) return false;
+    bool only = true;
+    hir::ForEachChildStmt(
+        data, [&](hir::StmtId child) { only = only && Stmt(child); });
+    const auto operand = [&](hir::ExprId expr) {
+      only = only && exprs_.Expr(expr);
+    };
+    hir::ForEachExpr(data, exprs_.Evaluated(operand));
+    return only;
+  }
+
+ private:
+  // Whether the statement does nothing more, what it holds set aside.
+  [[nodiscard]] auto Itself(const hir::StmtData& data) const -> bool {
+    // A qualified statement reports each violation of its keyword (LRM 12.4.2,
+    // 12.5.3, 12.6.3).
+    return std::visit(
+        Overloaded{
+            [](const hir::EmptyStmt&) { return true; },
+            [&](const hir::VarDeclStmt& s) {
+              const std::optional<hir::ExprId>& init =
+                  body_->code.procedural_vars.Get(s.var).init;
+              return !init.has_value() || exprs_.Expr(*init);
+            },
+            [](const hir::ExprStmt&) { return true; },
+            [&](const hir::BlockStmt& s) { return Scope(s.scope); },
+            [](const hir::IfStmt& s) { return !s.check.has_value(); },
+            [](const hir::CaseStmt& s) { return !s.check.has_value(); },
+            [](const hir::PatternCaseStmt& s) { return !s.check.has_value(); },
+            [](const hir::RandCaseStmt&) { return false; },
+            [](const hir::ForStmt&) { return true; },
+            [](const hir::ForeachStmt&) { return true; },
+            [](const hir::WhileStmt&) { return true; },
+            [](const hir::RepeatStmt&) { return true; },
+            [](const hir::DoWhileStmt&) { return true; },
+            [](const hir::ForeverStmt&) { return true; },
+            [](const hir::BreakStmt&) { return true; },
+            [](const hir::ContinueStmt&) { return true; },
+            [](const hir::ReturnStmt&) { return true; },
+            [](const hir::ForkStmt&) { return false; },
+            [](const hir::AssertStmt&) { return false; },
+            [](const hir::CoverStmt&) { return false; },
+            [](const hir::ConcurrentAssertStmt&) { return false; },
+            [](const hir::ConcurrentCoverStmt&) { return false; },
+            [](const hir::ExpectStmt&) { return false; },
+            [](const hir::TimedStmt&) { return false; },
+            [](const hir::DelayedAssignStmt&) { return false; },
+            [](const hir::EventTriggerStmt&) { return false; },
+            [](const hir::WaitStmt&) { return false; },
+            [](const hir::WaitOrderStmt&) { return false; },
+            [](const hir::WaitForkStmt&) { return false; },
+            [](const hir::DisableForkStmt&) { return false; },
+            [](const hir::DisableStmt&) { return false; },
+            [](const hir::ProceduralContinuousAssignStmt&) { return false; },
+            [](const hir::ProceduralContinuousEndStmt&) { return false; },
+            [](const hir::ConstraintStmt&) { return false; }},
+        data);
+  }
+
   const ProcessLowerer* process_;
   const hir::ProceduralBody* body_;
+  ExprWalk exprs_;
 };
 
 }  // namespace
@@ -268,6 +289,12 @@ auto OnlyAccessesStorage(
   const Walk walk(process);
   return !summary.unreportable.has_value() && !summary.leaves_out_a_call &&
          walk.Scope(process.HirBody().root_scope) && walk.Stmt(from);
+}
+
+auto OnlyAccessesStorage(
+    const hir::CompilationUnit& unit, const hir::ExpressionArenas& code,
+    hir::ExprId expr) -> bool {
+  return ExprWalk(unit, code, code.Trees()).Expr(expr);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

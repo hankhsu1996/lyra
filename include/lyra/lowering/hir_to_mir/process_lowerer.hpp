@@ -28,6 +28,7 @@
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/class_shape.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
+#include "lyra/lowering/hir_to_mir/demanded_reads.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/passing.hpp"
 #include "lyra/lowering/hir_to_mir/process_code.hpp"
@@ -46,6 +47,8 @@
 #include "lyra/mir/type_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
+
+class DemandedBody;
 
 // A variable a subroutine keeps for every call, as the body a constant function
 // call runs makes it anew (LRM 13.4.3): how a reference to it names it, and its
@@ -202,6 +205,17 @@ class ProcessLowerer : public ExprLowerer {
   [[nodiscard]] auto SummaryOf(
       const hir::AccessSummary& summary, std::optional<CallableForm> form,
       bool only_accesses_storage) const -> diag::Result<mir::ConstantValue>;
+
+  // The function saying which of `listed`, what the process waits for each
+  // time it has run the statement `from` of its body, what that statement
+  // leaves behind rests on, `summary` saying what the statement accesses. None
+  // where it could leave nothing out, where the statement does more than work
+  // out what it writes, or where the unit states no such hint. Asked for
+  // before the body is lowered to run, since it declares the body's variables
+  // again as its own.
+  [[nodiscard]] auto DemandedOf(
+      std::vector<ListedRead> listed, const hir::AccessSummary& summary,
+      hir::StmtId from) const -> diag::Result<std::optional<mir::CallableCode>>;
 
   // Lowers a HIR subroutine declaration into its callable code. Binds each
   // formal where its lifetime puts it -- the parameter, a frame variable, its
@@ -456,6 +470,10 @@ class ProcessLowerer : public ExprLowerer {
   // of its formals is bound; absent where it takes none.
   std::optional<mir::LocalId> runs_on_;
   BodyWriter body_writer_;
+  // What lowers each statement in place of running it, where the body is being
+  // lowered as the question of what its result rests on; null where it is
+  // lowered to run.
+  DemandedBody* demanded_ = nullptr;
 };
 
 }  // namespace lyra::lowering::hir_to_mir

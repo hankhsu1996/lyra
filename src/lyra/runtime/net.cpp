@@ -577,27 +577,51 @@ auto NetName::Attach(NetContribution contribution) -> std::uint32_t {
   return index;
 }
 
-auto NetName::PositionsOf(std::uint32_t index) -> NetPositions& {
-  if (index >= contributions_.size()) {
-    throw InternalError("NetName: a driver names no attached contribution");
-  }
-  return contributions_[index].positions;
+namespace {
+
+// A three-state driver was attached as one that always drives.
+[[noreturn]] void ContributionHasNoEnable() {
+  throw InternalError(
+      "NetName: a three-state driver names no three-state contribution");
 }
 
-auto NetName::EnableOf(std::uint32_t index) -> NetPositions& {
-  if (index >= contributions_.size() ||
-      !contributions_[index].enable.has_value()) {
-    throw InternalError(
-        "NetName: a three-state driver names no three-state contribution");
+}  // namespace
+
+void NetName::Give(
+    RuntimeEffects& runtime, std::uint32_t index,
+    const value::ConstIntegralView& given, std::uint32_t skip) {
+  if (index >= contributions_.size()) {
+    DriverIsNotAttached();
   }
-  return *contributions_[index].enable;
+  if (value::ExtractOver(
+          contributions_[index].positions.MutableView(), given, skip)) {
+    ShowContribution(runtime, index);
+  }
 }
 
-auto NetName::FirstOf(std::uint32_t index) const -> std::uint32_t {
+void NetName::GiveThreeState(
+    RuntimeEffects& runtime, std::uint32_t index,
+    const value::ConstIntegralView& given,
+    const value::ConstIntegralView& enable, std::uint32_t skip) {
   if (index >= contributions_.size()) {
-    throw InternalError("NetName: a driver names no attached contribution");
+    DriverIsNotAttached();
   }
-  return contributions_[index].first;
+  NetContribution& contribution = contributions_[index];
+  if (!contribution.enable.has_value()) {
+    ContributionHasNoEnable();
+  }
+  const bool enable_changed =
+      value::ExtractOver(contribution.enable->MutableView(), enable, skip);
+  const bool value_changed =
+      value::ExtractOver(contribution.positions.MutableView(), given, skip);
+  if (enable_changed || value_changed) {
+    ShowContribution(runtime, index);
+  }
+}
+
+auto NetName::DrivesEveryPosition(std::uint32_t index) const -> bool {
+  const NetContribution& contribution = contributions_.at(index);
+  return contribution.first == 0 && contribution.positions.Count() == count_;
 }
 
 auto NetName::StrengthAt(std::uint32_t position, value::FourStateBit shown)
@@ -629,7 +653,7 @@ auto NetName::DecidesAlone(std::uint32_t index) const -> bool {
   return true;
 }
 
-void NetName::Gave(RuntimeEffects& runtime, std::uint32_t index) {
+void NetName::ShowContribution(RuntimeEffects& runtime, std::uint32_t index) {
   const auto [begin, end] = reaches_of_contributions_[index];
   ShowReaches(runtime, begin, end);
 }

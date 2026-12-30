@@ -24,10 +24,15 @@ enum class ProcessHint : std::uint8_t {
   // it does nothing else, which lets the run leave it alone at an edge that
   // finds none of that changed.
   kReads,
+  // Which of what the process waits for its result rests on as things stand,
+  // asked of the process once it has run, which lets the run leave it alone at
+  // a change of any other. Stated only beside what it writes, since a write by
+  // another there is what ends the answer.
+  kDemanded,
 };
 
 inline constexpr std::array kEveryProcessHint{
-    ProcessHint::kWrites, ProcessHint::kReads};
+    ProcessHint::kWrites, ProcessHint::kReads, ProcessHint::kDemanded};
 
 // What the command line names each hint.
 [[nodiscard]] inline auto NameOf(ProcessHint hint) -> std::string_view {
@@ -36,6 +41,8 @@ inline constexpr std::array kEveryProcessHint{
       return "Writes";
     case ProcessHint::kReads:
       return "Reads";
+    case ProcessHint::kDemanded:
+      return "Demanded";
   }
   throw InternalError("NameOf: unknown ProcessHint");
 }

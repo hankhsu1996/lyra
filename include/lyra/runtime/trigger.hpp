@@ -12,6 +12,7 @@
 #include "lyra/runtime/observation.hpp"
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/support/event_edge.hpp"
+#include "lyra/support/read_set.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/value_type.hpp"
 
@@ -54,6 +55,8 @@ class WatchedPlace {
   // The member the place was reached through, none where it was reached by
   // itself.
   [[nodiscard]] auto Member() const -> const ErasedReference*;
+  // The part of what occurrences are reported to that the place is.
+  [[nodiscard]] auto Path() const -> PartPath;
   // The part of what occurrences are reported to that `steps` reach from the
   // place: from the part a reference names, where it was reached through one.
   [[nodiscard]] auto PathOf(std::span<const std::int64_t> steps) const
@@ -107,6 +110,9 @@ struct Trigger {
   // The edge of the part's least significant bit that the leaf waits for, or
   // any change of the part.
   support::EventEdge edge = support::EventEdge::kAnyChange;
+  // Which reads of the process an implicit list's leaf stands for, more than
+  // one where it reads a part twice or through two names.
+  support::ReadSet reads = support::ReadSet::Every();
 
   Trigger();
   Trigger(const Trigger&);

@@ -95,6 +95,10 @@ using PrefixPart = std::variant<WholeCell, PrefixSelect>;
 // and every position of it.
 [[nodiscard]] auto PositionsOf(const PrefixPart& part) -> PartPositions;
 
+// Whether `part` is all of its cell for some object running the code, which a
+// count each object works out for itself leaves open.
+[[nodiscard]] auto MayBeWhole(const PrefixPart& part) -> bool;
+
 // The cell a static prefix starts at, fixed for as long as a wait on it lasts:
 // one elaboration sealed; or a variable the running body declares, which lives
 // as long as a call or a block and so has no place on the design hierarchy to
