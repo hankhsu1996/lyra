@@ -52,6 +52,7 @@ auto AddTimes(Integer& sum, Integer number, Integer times) -> bool {
 auto ModulusOf(std::uint32_t width) -> Integer {
   return PowerOfTwo(std::min(width, kFarthestBits + 2));
 }
+
 // The least number of `width` bits, read as two's complement or as unsigned.
 auto LeastOf(std::uint32_t width, bool is_signed) -> Integer {
   return is_signed ? -(ModulusOf(width) / 2) : 0;
@@ -79,29 +80,8 @@ auto IntegerOf(
   return fits ? std::optional(number) : std::nullopt;
 }
 
-// The numbers of `domain`, each of `width` bits, as integers.
-auto IntegersOf(const ValueSet& domain, std::uint32_t width, bool is_signed)
-    -> AsInteger {
-  const Integer modulus = PowerOfTwo(width);
-  const Integer half = modulus / 2;
-  std::vector<IntegerRange> out;
-  for (const ValueRange& range : domain.Ranges()) {
-    const Integer low = range.low;
-    const Integer high = range.high;
-    if (!is_signed || high < half) {
-      out.push_back({.low = low, .high = high});
-      continue;
-    }
-    if (low < half) {
-      out.push_back({.low = low, .high = half - 1});
-    }
-    out.push_back(
-        {.low = std::max(low, half) - modulus, .high = high - modulus});
-  }
-  return {.integers = MergedRanges(std::move(out)), .is_signed = is_signed};
-}
-
-// The same, read whichever way they lie closer together.
+// The integers the numbers of `domain`, each of `width` bits, are, read
+// whichever way they lie closer together.
 auto ClosestIntegersOf(const ValueSet& domain, std::uint32_t width)
     -> AsInteger {
   const auto spread = [](const AsInteger& read) {
@@ -134,7 +114,25 @@ auto BoundsOfAdded(const std::variant<AsInteger, AsMembership>& adds)
 // multiples of what the term's width holds.
 struct Form {
   std::map<LeafId, Integer> coefficients;
+  // How many times the one quotient of the relation counts.
+  Integer quotient = 0;
   Integer constant = 0;
+
+  auto operator==(const Form&) const -> bool = default;
+};
+// A sum of values, none of it a quotient, divided by a number above zero and
+// rounded down.
+struct Quotient {
+  Form of;
+  Integer by = 1;
+
+  auto operator==(const Quotient&) const -> bool = default;
+};
+
+// How many of so many conditions hold.
+struct CountOfHolding {
+  Form form;
+  std::size_t conditions = 0;
 };
 
 // Reads the terms of one relation as forms.
@@ -164,7 +162,8 @@ class FormReader {
 
   // Adds `times` times `b` to `a`, answering whether every number fits.
   static auto Add(Form& a, const Form& b, Integer times) -> bool {
-    bool fits = AddTimes(a.constant, b.constant, times);
+    bool fits = AddTimes(a.constant, b.constant, times) &&
+                AddTimes(a.quotient, b.quotient, times);
     for (const auto& [leaf, coefficient] : b.coefficients) {
       fits = fits && AddLeaf(a, leaf, coefficient, times);
     }
@@ -175,15 +174,70 @@ class FormReader {
   [[nodiscard]] auto RangeOf(const Form& form) const
       -> std::optional<IntegerRange> {
     IntegerRange out{.low = form.constant, .high = form.constant};
+    const auto add = [&](const IntegerRange& range, Integer times) {
+      const bool falls = times < 0;
+      return AddTimes(out.low, falls ? range.high : range.low, times) &&
+             AddTimes(out.high, falls ? range.low : range.high, times);
+    };
     for (const auto& [leaf, coefficient] : form.coefficients) {
-      const auto [low, high] = BoundsOfAdded(adds_.at(leaf));
-      const bool falls = coefficient < 0;
-      if (!AddTimes(out.low, falls ? high : low, coefficient) ||
-          !AddTimes(out.high, falls ? low : high, coefficient)) {
+      if (!add(BoundsOfAdded(adds_.at(leaf)), coefficient)) {
+        return std::nullopt;
+      }
+    }
+    if (form.quotient != 0) {
+      const auto divided = RangeOf(quotient_->of);
+      if (!divided.has_value() ||
+          !add(
+              {.low = FloorOf(divided->low, quotient_->by),
+               .high = FloorOf(divided->high, quotient_->by)},
+              form.quotient)) {
         return std::nullopt;
       }
     }
     return out;
+  }
+
+  // Has no quotient stand in `form`, a sum that has to be one of `sums`: that a
+  // number divided and rounded down is at least so many is that the number is
+  // at least as many times what it is divided by, so what is divided stands in
+  // a sum of that many times the rest. False where the quotient counts more
+  // than once, which leaves gaps between what is divided.
+  auto ClearQuotient(Form& form, std::vector<IntegerRange>& sums) const
+      -> bool {
+    if (form.quotient == 0) {
+      return true;
+    }
+    if (form.quotient != 1 && form.quotient != -1) {
+      return false;
+    }
+    const auto& [of, by] = *quotient_;
+    Form rest = std::exchange(form, of);
+    const Integer times = rest.quotient;
+    rest.quotient = 0;
+    // The constant is the sum's, whole, before it is times anything.
+    const Integer constant = std::exchange(rest.constant, 0);
+    if (!Add(form, rest, times * by)) {
+      return false;
+    }
+    for (IntegerRange& range : sums) {
+      range = Times(
+          {.low = range.low - constant, .high = range.high - constant}, times);
+      Integer low = 0;
+      Integer high = by - 1;
+      if (!AddTimes(low, range.low, by) || !AddTimes(high, range.high, by)) {
+        return false;
+      }
+      range = {.low = low, .high = high};
+    }
+    if (times < 0) {
+      std::ranges::reverse(sums);
+    }
+    const auto range = RangeOf(form);
+    if (!range.has_value()) {
+      return false;
+    }
+    sums = Intersection(sums, {*range});
+    return true;
   }
 
   // The term `id` as the very number it gives, read as two's complement or as
@@ -223,6 +277,35 @@ class FormReader {
            .width = terms_->WidthOf(terms_->TermOf(leaf)),
            .coefficient = coefficient,
            .adds = std::move(adds_.at(leaf))});
+    }
+    return out;
+  }
+
+  // How many of the conditions `terms`, each on one value, hold, those on one
+  // value being one that holds where all of them do or where any does. None
+  // where one is on more than a value.
+  auto CountHolding(std::span<const TermId> terms, bool where_all)
+      -> std::optional<CountOfHolding> {
+    std::map<LeafId, ValueSet> holding;
+    for (const TermId term : terms) {
+      const auto leaf = facts_->OnlyLeafOf(term);
+      if (!leaf.has_value()) {
+        return std::nullopt;
+      }
+      const auto& numbers = facts_->NumbersWhere(term);
+      if (!numbers.has_value()) {
+        return std::nullopt;
+      }
+      const auto [at, is_new] = holding.try_emplace(*leaf, *numbers);
+      if (!is_new) {
+        at->second = where_all ? at->second & *numbers : at->second | *numbers;
+      }
+    }
+    CountOfHolding out{.form = {}, .conditions = holding.size()};
+    for (const auto& [leaf, numbers] : holding) {
+      if (!AddMembershipTo(out.form, leaf, numbers, 1)) {
+        return std::nullopt;
+      }
     }
     return out;
   }
@@ -282,7 +365,10 @@ class FormReader {
             [&](const SelectTerm&) { return AddConditionTo(sum, next); },
             [&](const SliceTerm& of) {
               if (of.first != 0) {
-                return AddConditionTo(sum, next);
+                return width > 1 && of.first < kFarthestBits
+                           ? AddQuotientTo(
+                                 sum, of.of, PowerOfTwo(of.first), false, times)
+                           : AddConditionTo(sum, next);
               }
               // The low bits of a sum are the sum but for multiples of what
               // they hold.
@@ -307,18 +393,41 @@ class FormReader {
     if (!holding.has_value()) {
       return false;
     }
-    const ValueSet& domain = component_->DomainOf(*leaf);
+    return AddMembershipTo(sum, *leaf, *holding, times);
+  }
+
+  // Adds one, `times` times, where `leaf` is one of `numbers`.
+  auto AddMembershipTo(
+      Form& sum, LeafId leaf, const ValueSet& numbers, Integer times) -> bool {
+    const ValueSet& domain = component_->DomainOf(leaf);
     AsMembership adds{
-        .ones = domain & *holding,
-        .zeros = domain &
-                 holding->Complement(terms_->WidthOf(terms_->TermOf(*leaf)))};
+        .ones = domain & numbers,
+        .zeros =
+            domain & numbers.Complement(terms_->WidthOf(terms_->TermOf(leaf)))};
     if (adds.ones.Empty()) {
       return true;
     }
     if (adds.zeros.Empty()) {
       return AddTimes(sum.constant, 1, times);
     }
-    return Reads(*leaf, std::move(adds)) && AddLeaf(sum, *leaf, 1, times);
+    return Reads(leaf, std::move(adds)) && AddLeaf(sum, leaf, 1, times);
+  }
+
+  // Adds `of` divided by `by` and rounded down, read as two's complement or as
+  // unsigned. A relation has one quotient, since only one can be cleared of
+  // what it is divided by.
+  auto AddQuotientTo(
+      Form& sum, TermId of, Integer by, bool is_signed, Integer times) -> bool {
+    auto divided = Exactly(of, is_signed);
+    if (!divided.has_value() || divided->quotient != 0) {
+      return false;
+    }
+    Quotient quotient{.of = *std::move(divided), .by = by};
+    if (quotient_.has_value() && *quotient_ != quotient) {
+      return false;
+    }
+    quotient_ = std::move(quotient);
+    return AddTimes(sum.quotient, 1, times);
   }
 
   auto AddUnaryTo(
@@ -371,10 +480,7 @@ class FormReader {
         return false;
       }
       case BinaryOperator::kShiftLeft: {
-        const auto words = terms_->ConstantOf(of.b);
-        const auto by = words.has_value()
-                            ? IntegerOf(*words, terms_->WidthOf(of.b), false)
-                            : std::nullopt;
+        const auto by = NumberOf(of.b);
         return by.has_value() && *by < Integer{kFarthestBits} &&
                open_times(of.a, PowerOfTwo(static_cast<std::uint32_t>(*by)));
       }
@@ -387,15 +493,27 @@ class FormReader {
         return low.has_value() && Add(sum, *low, times) &&
                open_times(of.a, PowerOfTwo(below));
       }
-      case BinaryOperator::kDivide:
+      case BinaryOperator::kShiftRight:
+      case BinaryOperator::kShiftRightSigned: {
+        const auto by = NumberOf(of.b);
+        return by.has_value() && *by < Integer{kFarthestBits}
+                   ? AddQuotientTo(
+                         sum, of.a, PowerOfTwo(static_cast<std::uint32_t>(*by)),
+                         of.op == BinaryOperator::kShiftRightSigned, times)
+                   : AddConditionTo(sum, next);
+      }
+      case BinaryOperator::kDivide: {
+        const auto by = NumberOf(of.b);
+        return by.has_value() && *by > 0
+                   ? AddQuotientTo(sum, of.a, *by, false, times)
+                   : AddConditionTo(sum, next);
+      }
       case BinaryOperator::kDivideSigned:
       case BinaryOperator::kRemainder:
       case BinaryOperator::kRemainderSigned:
       case BinaryOperator::kAnd:
       case BinaryOperator::kOr:
       case BinaryOperator::kXor:
-      case BinaryOperator::kShiftRight:
-      case BinaryOperator::kShiftRightSigned:
       case BinaryOperator::kEqual:
       case BinaryOperator::kLess:
       case BinaryOperator::kLessSigned:
@@ -406,10 +524,18 @@ class FormReader {
     return false;
   }
 
+  // The number the constant `id` is, read as unsigned.
+  [[nodiscard]] auto NumberOf(TermId id) const -> std::optional<Integer> {
+    const auto words = terms_->ConstantOf(id);
+    return words.has_value() ? IntegerOf(*words, terms_->WidthOf(id), false)
+                             : std::nullopt;
+  }
+
   const ConstraintTerms* terms_;
   TermFacts* facts_;
   const Component* component_;
   std::map<LeafId, std::variant<AsInteger, AsMembership>> adds_;
+  std::optional<Quotient> quotient_;
 };
 
 // A form and what the sum it is may be.
@@ -438,23 +564,6 @@ auto Repeated(
     }
   }
   return MergedRanges(std::move(out));
-}
-
-// The rest of `within`, which `numbers` lie in.
-auto Without(std::span<const IntegerRange> numbers, const IntegerRange& within)
-    -> std::vector<IntegerRange> {
-  std::vector<IntegerRange> out;
-  Integer from = within.low;
-  for (const auto& [low, high] : numbers) {
-    if (from < low) {
-      out.push_back({.low = from, .high = low - 1});
-    }
-    from = high + 1;
-  }
-  if (from <= within.high) {
-    out.push_back({.low = from, .high = within.high});
-  }
-  return out;
 }
 
 // What the sum of a comparison's or a membership's operands must be for it to
@@ -514,6 +623,10 @@ class RelationReader {
       return Among(
           *std::move(difference), terms_->WidthOf(of.a), std::span(&kZero, 1));
     }
+    if (of.op == BinaryOperator::kLogicalAnd ||
+        of.op == BinaryOperator::kLogicalOr) {
+      return ReadJunction(of);
+    }
     const bool is_signed = of.op == BinaryOperator::kLessSigned;
     if (!is_signed && of.op != BinaryOperator::kLess) {
       return std::nullopt;
@@ -551,6 +664,36 @@ class RelationReader {
             {.low = range->low, .high = std::min<Integer>(range->high, -1)})};
   }
 
+  // Conditions on one value each, all of which have to hold or any of them, as
+  // an implication asks: all of them being true, or one at least.
+  auto ReadJunction(const BinaryTerm& of) -> std::optional<FormAmong> {
+    const bool where_all = of.op == BinaryOperator::kLogicalAnd;
+    std::vector<TermId> conditions;
+    std::vector<TermId> open{of.a, of.b};
+    while (!open.empty()) {
+      const TermId next = open.back();
+      open.pop_back();
+      const auto* joined = std::get_if<BinaryTerm>(&(*terms_)[next]);
+      if (joined != nullptr && joined->op == of.op) {
+        open.push_back(joined->a);
+        open.push_back(joined->b);
+      } else {
+        conditions.push_back(next);
+      }
+    }
+    auto holding = reader_->CountHolding(conditions, where_all);
+    if (!holding.has_value()) {
+      return std::nullopt;
+    }
+    const auto range = reader_->RangeOf(holding->form);
+    const auto all = static_cast<Integer>(holding->conditions);
+    return FormAmong{
+        .form = std::move(holding->form),
+        .sums = Within(
+            {.low = std::max(range->low, where_all ? all : 1),
+             .high = range->high})};
+  }
+
   // `range` where it holds a number.
   static auto Within(const IntegerRange& range) -> std::vector<IntegerRange> {
     return range.low <= range.high ? std::vector{range}
@@ -584,6 +727,29 @@ class RelationReader {
 
 }  // namespace
 
+auto IntegersOf(const ValueSet& numbers, std::uint32_t width, bool is_signed)
+    -> AsInteger {
+  const Integer modulus = PowerOfTwo(width);
+  const Integer half = modulus / 2;
+  std::vector<IntegerRange> out;
+  bool below_zero = false;
+  for (const ValueRange& range : numbers.Ranges()) {
+    const Integer low = range.low;
+    const Integer high = range.high;
+    if (!is_signed || high < half) {
+      out.push_back({.low = low, .high = high});
+      continue;
+    }
+    below_zero = true;
+    if (low < half) {
+      out.push_back({.low = low, .high = half - 1});
+    }
+    out.push_back(
+        {.low = std::max(low, half) - modulus, .high = high - modulus});
+  }
+  return {.integers = MergedRanges(std::move(out)), .is_signed = below_zero};
+}
+
 auto NumbersOf(std::span<const IntegerRange> integers, std::uint32_t width)
     -> ValueSet {
   std::vector<ValueRange> numbers;
@@ -607,6 +773,22 @@ auto Addend::Bounds() const -> IntegerRange {
   return Times(BoundsOfAdded(adds), coefficient);
 }
 
+auto Addend::NumberAdding(bool greatest) const -> std::uint64_t {
+  const bool of_the_greatest = greatest == (coefficient > 0);
+  return std::visit(
+      Overloaded{
+          [&](const AsInteger& of) {
+            return static_cast<std::uint64_t>(
+                       of_the_greatest ? of.integers.back().high
+                                       : of.integers.front().low) &
+                   value::LowBits(width);
+          },
+          [&](const AsMembership& of) {
+            return (of_the_greatest ? of.ones : of.zeros).Least();
+          }},
+      adds);
+}
+
 auto LinearRelationOf(
     const ConstraintTerms& terms, TermFacts& facts, const Component& component,
     TermId relation) -> std::optional<LinearRelation> {
@@ -616,6 +798,9 @@ auto LinearRelationOf(
     return std::nullopt;
   }
   auto& [form, sums] = *read;
+  if (!reader.ClearQuotient(form, sums)) {
+    return std::nullopt;
+  }
   // The greatest number that divides how much each is times, by Euclid's
   // algorithm, below zero where the first is.
   Integer divisor = 0;
@@ -692,6 +877,40 @@ auto BoundsOf(const LinearRelation& relation) -> BoundsOfSum {
     }
     out.narrowed.emplace_back(addend.leaf, std::move(numbers));
   }
+  return out;
+}
+
+auto WithoutValue(
+    const LinearRelation& a, const LinearRelation& b, LeafId taken)
+    -> std::optional<LinearRelation> {
+  // The addends are in the order of the values, so those of one value are at
+  // one place where the values are the same.
+  const auto alike = [](const Addend& of_a, const Addend& of_b) {
+    return of_a.leaf == of_b.leaf && of_a.adds == of_b.adds;
+  };
+  if (a.addends.size() != 2 || a.sums.empty() || b.sums.empty() ||
+      !std::ranges::equal(a.addends, b.addends, alike)) {
+    return std::nullopt;
+  }
+  const std::size_t goes = a.addends.front().leaf == taken ? 0 : 1;
+  const Integer times_a = b.addends[goes].coefficient;
+  const Integer times_b = -a.addends[goes].coefficient;
+  Integer coefficient = 0;
+  IntegerRange sum;
+  const auto add = [&](const LinearRelation& of, Integer times) {
+    const Integer low = of.sums.front().low;
+    const Integer high = of.sums.back().high;
+    return AddTimes(coefficient, of.addends[1 - goes].coefficient, times) &&
+           AddTimes(sum.low, times > 0 ? low : high, times) &&
+           AddTimes(sum.high, times > 0 ? high : low, times);
+  };
+  if (!add(a, times_a) || !add(b, times_b) || coefficient == 0) {
+    return std::nullopt;
+  }
+  LinearRelation out{.addends = {a.addends[1 - goes]}, .sums = {}};
+  Addend& left = out.addends.front();
+  left.coefficient = 1;
+  out.sums = Intersection({left.Bounds()}, {DividedBy(sum, coefficient)});
   return out;
 }
 

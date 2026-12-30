@@ -22,16 +22,44 @@ struct CountingBudget {
   std::size_t read = 0;
 };
 
+// A number that another one decides: where it is for zero, and how far it moves
+// for each number more.
+struct MovingNumber {
+  Integer at_zero = 0;
+  Integer slope = 0;
+
+  [[nodiscard]] auto At(Integer number) const -> Integer {
+    return at_zero + (slope * number);
+  }
+  // The least number for which it lies on the other side of `end`, itself the
+  // upper side, than for the number below; it has to move.
+  [[nodiscard]] auto Crossing(Integer end) const -> Integer {
+    return slope > 0 ? CeilingOf(end - at_zero, slope)
+                     : FloorOf(at_zero - end, -slope) + 1;
+  }
+
+  auto operator==(const MovingNumber&) const -> bool = default;
+};
+
 // How many ways the numbers in some windows have together, the windows moving
-// with a number: what a relation between two numbers leaves of the ways of one
+// with a number: what relations between two numbers leave of the ways of one
 // for each number the other is.
 struct WaysInWindows {
   struct Window {
-    // Where it lies for the number zero. Of the numbers in it those count that
-    // are whole strides of `of` above its least, its greatest one of them.
-    IntegerRange range;
+    // Its least number and its greatest, which lies no lower wherever it is
+    // asked about. Of the numbers between them those count that are whole
+    // strides of `of` above the least, the greatest one of them, so where a
+    // stride is more than one the two move alike.
+    MovingNumber low;
+    MovingNumber high;
     // How many times each of them counts.
     Natural times{1};
+
+    [[nodiscard]] auto At(Integer number) const -> IntegerRange {
+      return {.low = low.At(number), .high = high.At(number)};
+    }
+
+    auto operator==(const Window&) const -> bool = default;
   };
   // One of the numbers in the windows, and which window it was taken from.
   struct Taken {
@@ -40,10 +68,9 @@ struct WaysInWindows {
   };
 
   const WaysByNumber* of = nullptr;
-  // In increasing order of their least numbers, and of their greatest too.
+  // In increasing order of their least numbers, and of their greatest too,
+  // wherever they are asked about.
   std::vector<Window> windows;
-  // How far the windows move for each number more.
-  Integer scale = 1;
 
   [[nodiscard]] auto At(Integer number) const -> Natural;
   // No less than there are at any number.
@@ -52,11 +79,6 @@ struct WaysInWindows {
   // it has ways, of which there is one.
   [[nodiscard]] auto Draw(Integer number, DrawRng& rng) const -> Taken;
 
-  [[nodiscard]] auto WindowAt(std::size_t window, Integer number) const
-      -> IntegerRange {
-    const auto& [low, high] = windows[window].range;
-    return {.low = low + (scale * number), .high = high + (scale * number)};
-  }
   // The places, in order, of the windows that may for some of `numbers` have a
   // number `of` has ways of; every other window has none.
   [[nodiscard]] auto WindowsThatReach(IntegerRange numbers) const
@@ -75,6 +97,29 @@ struct WaysInWindows {
       std::size_t& words) const -> bool;
 };
 
+// The ways of a sum less one of its values, where that value has ways of its
+// own: at a number, over every number of `each`, its ways times those `rest`
+// has `times` it further on. Both have a stride of one.
+struct WaysOfSum {
+  const WaysByNumber* each = nullptr;
+  const WaysByNumber* rest = nullptr;
+  Integer times = 1;
+
+  // The ways of each of `numbers`; nothing where that reads more than `words`
+  // words, which is left less what was read. Where the ways of `each` are a
+  // polynomial over some of its numbers, those are added all at once from sums
+  // of what `rest` has, sums of those and so on, so that a number costs the
+  // terms of the polynomial and not the numbers it is over.
+  [[nodiscard]] auto AtEach(IntegerRange numbers, std::size_t& words) const
+      -> std::optional<std::vector<Natural>>;
+  // One of the numbers of `each` that `number` is brought on by, each as likely
+  // as it has ways, which together are `ways` and not none. Adds to `words` how
+  // many are read where the numbers are gone through.
+  [[nodiscard]] auto Draw(
+      Integer number, const Natural& ways, DrawRng& rng,
+      std::size_t& words) const -> Integer;
+};
+
 // How many ways each number has, kept by ranges of numbers: over a range the
 // ways are a polynomial of the number, so that what is kept follows how the
 // numbers are tied and not how many of them there are (a piecewise polynomial
@@ -86,18 +131,29 @@ struct WaysInWindows {
 // one a whole number of strides below it, since sums are all that is asked.
 class WaysByNumber {
  public:
-  // At each number of `numbers`, which are in increasing order, the product of
-  // what `factors` have there, one where there are none; at any other, none.
-  // Nothing where `budget` does not allow it, which is left less what it took.
+  // Some numbers, in increasing order, each of which has the product of what
+  // `factors` have there, one way where there are none.
+  struct Product {
+    std::vector<IntegerRange> numbers;
+    std::vector<const WaysInWindows*> factors;
+  };
+
+  // The ways `products` give their numbers, each product's lying past those
+  // before it; any other number has none. Nothing where `budget` does not allow
+  // it, which is left less what it took.
   [[nodiscard]] static auto Of(
-      std::span<const IntegerRange> numbers,
-      std::span<const WaysInWindows> factors, Integer stride,
-      CountingBudget& budget) -> std::optional<WaysByNumber>;
+      std::span<const Product> products, Integer stride, CountingBudget& budget)
+      -> std::optional<WaysByNumber>;
+  // The same of the ways `sum` gives each of `numbers`.
+  [[nodiscard]] static auto Of(
+      const WaysOfSum& sum, IntegerRange numbers, CountingBudget& budget)
+      -> std::optional<WaysByNumber>;
 
   [[nodiscard]] auto HeldBytes() const -> std::size_t;
 
  private:
   friend struct WaysInWindows;
+  friend struct WaysOfSum;
 
   // The ways of so few numbers beside each other are listed whatever they are,
   // since finding what polynomial they are would take as long.
@@ -166,12 +222,13 @@ class WaysByNumber {
       -> std::optional<IntegerRange>;
   // Adds what SumOver gives to `ways`, which has room for it.
   void AddOver(IntegerRange range, std::span<std::uint64_t> ways) const;
-  // Adds what SumOver gives for `range`, for it moved by `scale` and so on, all
-  // of them within `piece`, which lists its sums, to as many words of `ways`
-  // each.
+  // Adds what SumOver gives for `window` at `number`, at the next number and so
+  // on, all of them within `piece`, which lists its sums, to as many words of
+  // `ways` each.
   void AddRunOver(
-      const Piece& piece, const Listed& listed, IntegerRange range,
-      Integer scale, std::span<std::uint64_t> ways) const;
+      const Piece& piece, const Listed& listed,
+      const WaysInWindows::Window& window, Integer number,
+      std::span<std::uint64_t> ways) const;
   // About how many words SumOver reads for a range as long as `range`.
   [[nodiscard]] auto WordsReadOver(IntegerRange range) const -> std::size_t;
   // The sum up to the number `above` the least that is listed.
@@ -200,19 +257,20 @@ class WaysByNumber {
   // The piece whose formula holds at `number`, if one does.
   [[nodiscard]] auto FormulaAt(Integer number) const -> const Piece*;
 
-  // The numbers of `numbers` cut wherever another formula of what a window is
+  // The numbers of `product` cut wherever another formula of what a window is
   // of starts to hold for an edge of it. Nothing where that reads more than
   // `words`, which is left less what it read.
   static auto StretchesOf(
-      std::span<const IntegerRange> numbers,
-      std::span<const WaysInWindows> factors, Integer stride,
-      std::size_t& words) -> std::optional<std::vector<Stretch>>;
+      const Product& product, Integer stride, std::size_t& words)
+      -> std::optional<std::vector<Stretch>>;
+  // Lists `ways`, those of each of `range`.
+  void List(IntegerRange range, std::vector<Natural> ways);
   // False where that reads more than `words`, which is left less what it read.
   auto AddListed(
-      IntegerRange range, std::span<const WaysInWindows> factors,
+      IntegerRange range, std::span<const WaysInWindows* const> factors,
       std::size_t& words) -> bool;
   void AddPolynomial(
-      const Stretch& stretch, std::span<const WaysInWindows> factors);
+      const Stretch& stretch, std::span<const WaysInWindows* const> factors);
 
   Integer stride_ = 1;
   // How many words each count kept here takes.

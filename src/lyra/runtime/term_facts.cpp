@@ -72,6 +72,25 @@ auto WithBitsBelow(
   return ValueSet(std::move(out));
 }
 
+// The numbers of `width` bits whose quotient by `by`, which is not zero, is one
+// of `quotients`.
+auto WithQuotientIn(
+    const ValueSet& quotients, std::uint64_t by, std::uint32_t width)
+    -> ValueSet {
+  const std::uint64_t greatest = value::LowBits(width);
+  const ValueSet reached =
+      quotients & ValueSet::Of({.low = 0, .high = greatest / by});
+  std::vector<ValueRange> out;
+  out.reserve(reached.Ranges().size());
+  for (const ValueRange& range : reached.Ranges()) {
+    const std::uint64_t last = range.high * by;
+    out.push_back(
+        {.low = range.low * by,
+         .high = last + std::min(by - 1, greatest - last)});
+  }
+  return ValueSet(std::move(out));
+}
+
 }  // namespace
 
 auto TermFacts::ReadsOf(TermId term) -> Reads {
@@ -477,8 +496,34 @@ auto TermFacts::NumbersGiving(TermId term, const ValueSet& wanted) const
               case BinaryOperator::kLogicalAnd:
               case BinaryOperator::kLogicalOr:
                 return by_truth();
-              case BinaryOperator::kMultiply:
               case BinaryOperator::kDivide:
+                // By zero, a division gives zero whatever is divided.
+                return b.has_value() && b->front() > 0
+                           ? NumbersGiving(
+                                 of.a,
+                                 WithQuotientIn(wanted, b->front(), width))
+                           : std::nullopt;
+              case BinaryOperator::kShiftRight:
+              case BinaryOperator::kShiftRightSigned: {
+                if (!b.has_value() || b->front() >= width ||
+                    terms_->WidthOf(of.b) > kWordBits) {
+                  return std::nullopt;
+                }
+                const std::uint64_t by = std::uint64_t{1} << b->front();
+                if (of.op == BinaryOperator::kShiftRight) {
+                  return NumbersGiving(of.a, WithQuotientIn(wanted, by, width));
+                }
+                // Moved up by half of what the width holds, the numbers are in
+                // order from zero, and what they give is moved up by as much
+                // less.
+                const std::uint64_t top = std::uint64_t{1} << (width - 1);
+                return NumbersGiving(
+                    of.a,
+                    WithQuotientIn(
+                        wanted.Shifted(top >> b->front(), width), by, width)
+                        .Shifted(top, width));
+              }
+              case BinaryOperator::kMultiply:
               case BinaryOperator::kDivideSigned:
               case BinaryOperator::kRemainder:
               case BinaryOperator::kRemainderSigned:
@@ -486,8 +531,6 @@ auto TermFacts::NumbersGiving(TermId term, const ValueSet& wanted) const
               case BinaryOperator::kOr:
               case BinaryOperator::kXor:
               case BinaryOperator::kShiftLeft:
-              case BinaryOperator::kShiftRight:
-              case BinaryOperator::kShiftRightSigned:
                 return std::nullopt;
             }
             return std::nullopt;

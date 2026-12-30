@@ -675,16 +675,40 @@ a library.
   is a list of counts instead, which is cheaper there to find and to read. Only the sums the values
   drawn before can come to are counted, so numbers out of a long list cost what the list holds and
   not how far it reaches. A value the others decide, as an address is by a row and a place in it, is
-  drawn after them, since it leaves each of their numbers as many ways. A relation may lead on to
-  others by one value only, since what is past it is then a function of one number.
+  drawn after them, since it leaves each of their numbers as many ways.
+- **All that ties one pair of values ties it once.** An entry of a table holds values tied to each
+  other several ways, a size and a limit, a kind that names the set a size is from, and entries are
+  tied in turn. Over a range of numbers of the one value, what all relations of the two allow the
+  other lies in the same few windows, each edge of which moves with the number at a rate of its own,
+  so an entry is one step of the tree however many relations it holds. A quotient by a constant is
+  such an edge too, that it is at least so many being that what is divided is at least as many times
+  the divisor, and so is an implication from one value to another, which is that one at least of two
+  conditions holds. Where the other value counts more than once in a relation of the two, how many
+  of its numbers fit turns on a remainder and not on a range, and the values are counted another
+  way.
+- **Several values of one sum may each have ways of their own.** What is past one of them is taken
+  from the sum itself. For each other the ways are listed by what the values drawn after it leave,
+  which costs what the sum can come to times the terms of the value's own ways where those are a
+  polynomial, and times its numbers where they are listed. That is little for a total of sizes and
+  more than a count may take for a sum of wide values, which is then not counted so. A value is
+  drawn from such a list by the ways of the rest, kept as often as its own ways say, so a draw goes
+  through its numbers only where few would be kept.
+- **A value that need only exist is left out where one choice does for all.** Asked for with others
+  that only complete them, some values are often free of those: some number of each completes
+  whatever the asked ones may be. One such choice, searched for beside the least and the greatest
+  the asked ones add, proves it, and the relations it meets go with it. Two bounds on a pair, added
+  so that one value goes, first say what the pair leaves the other (Fourier and Motzkin; LLVM's
+  constraint elimination asks the same of a system of bounds). Where no one choice does, nothing is
+  concluded and the count goes on with them.
 - **Relations that tie many values in more than a tree may stay out of reach.** An order with a
   total over the same values, or two totals over them, would need the ways of several numbers at
-  once. Regions that lie apart in any order, and unlike values each from ranges of its own, tie each
-  value to every other, and counting the second is counting the matchings of a graph, which no
-  method is known to do cheaply (Valiant, Theoretical Computer Science 8, 1979). Numbers that lie in
-  very many ranges, as those with few bits set do, cost by the range, and a total of the bits set in
-  many wide values is over as many numbers as there are bits. Such a part is drawn evenly while a
-  diagram or checked draws reach it.
+  once. A value not asked for that is tied to its neighbours, with no one choice that does for all,
+  would need the ways of a set of its numbers. Regions that lie apart in any order, and unlike
+  values each from ranges of its own, tie each value to every other, and counting the second is
+  counting the matchings of a graph, which no method is known to do cheaply (Valiant, Theoretical
+  Computer Science 8, 1979). Numbers that lie in very many ranges, as those with few bits set do,
+  cost by the range, and a total of the bits set in many wide values is over as many numbers as
+  there are bits. Such a part is drawn evenly while a diagram or checked draws reach it.
 - **A draw is also had without counting the whole, by checking.** The relations of a part that draws
   are found to break most are counted, the others left out, and a draw from that count is kept only
   where the whole part holds, which gives every solution an equal chance still, however seldom one

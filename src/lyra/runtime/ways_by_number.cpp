@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <span>
 #include <utility>
@@ -108,6 +109,12 @@ auto GuessAt(std::span<const double> near, double length, double at) -> Guess {
   return out;
 }
 
+// What `of` has of the one number that another decides as `at` says.
+auto WaysOfNumber(const WaysByNumber* of, const MovingNumber& at)
+    -> WaysInWindows {
+  return {.of = of, .windows = {{.low = at, .high = at}}};
+}
+
 }  // namespace
 
 auto WaysInWindows::WindowsThatReach(IntegerRange numbers) const
@@ -116,14 +123,17 @@ auto WaysInWindows::WindowsThatReach(IntegerRange numbers) const
   // between them; many pieces are taken as one that reaches over them all.
   constexpr std::size_t kPiecesLookedUp = 8;
   const std::vector<WaysByNumber::Piece>& pieces = of->pieces_;
-  const IntegerRange moved = Times(numbers, scale);
   std::vector<std::size_t> out;
   auto next = windows.begin();
   const auto add = [&](Integer low, Integer high) {
     next = std::partition_point(next, windows.end(), [&](const Window& window) {
-      return window.range.high < low - moved.high;
+      return std::max(
+                 window.high.At(numbers.low), window.high.At(numbers.high)) <
+             low;
     });
-    for (; next != windows.end() && next->range.low <= high - moved.low;
+    for (; next != windows.end() &&
+           std::min(next->low.At(numbers.low), next->low.At(numbers.high)) <=
+               high;
          ++next) {
       out.push_back(static_cast<std::size_t>(next - windows.begin()));
     }
@@ -145,7 +155,7 @@ auto WaysInWindows::At(Integer number) const -> Natural {
   Natural more;
   for (const std::size_t i :
        WindowsThatReach({.low = number, .high = number})) {
-    const IntegerRange window = WindowAt(i, number);
+    const IntegerRange window = windows[i].At(number);
     if (windows[i].times == Natural{1}) {
       of->AddOver(window, once);
     } else {
@@ -187,9 +197,9 @@ auto WaysInWindows::AddEach(
     std::size_t window, IntegerRange numbers, std::span<std::uint64_t> ways,
     std::size_t& words) const -> bool {
   const std::size_t width = of->words_ + 1;
-  const std::size_t to_one = of->WordsReadOver(windows[window].range);
+  const Window& each = windows[window];
   for (Integer number = numbers.low; number <= numbers.high;) {
-    const IntegerRange here = WindowAt(window, number);
+    const IntegerRange here = each.At(number);
     // Of windows that are single numbers most may have none, and that is one
     // step to find.
     if (!of->Meets(here)) {
@@ -213,18 +223,21 @@ auto WaysInWindows::AddEach(
     if (listed == nullptr) {
       of->AddOver(here, out.first(width));
     } else {
-      const Integer room = scale > 0 ? piece->range.high - here.high
-                                     : here.low - piece->range.low;
       count = numbers.high - number + 1;
-      if (scale != 0) {
-        count = std::min(count, (room / (scale > 0 ? scale : -scale)) + 1);
+      for (const MovingNumber& edge : {each.low, each.high}) {
+        const Integer at = edge.At(number);
+        if (edge.slope > 0) {
+          count = std::min(count, ((piece->range.high - at) / edge.slope) + 1);
+        } else if (edge.slope < 0) {
+          count = std::min(count, ((at - piece->range.low) / -edge.slope) + 1);
+        }
       }
       of->AddRunOver(
-          *piece, *listed, here, scale,
+          *piece, *listed, each, number,
           out.first(static_cast<std::size_t>(count) * width));
     }
-    const std::size_t read =
-        to_one + (static_cast<std::size_t>(count) * of->words_ / 2);
+    const std::size_t read = of->WordsReadOver(here) +
+                             (static_cast<std::size_t>(count) * of->words_ / 2);
     if (read > words) {
       return false;
     }
@@ -236,48 +249,319 @@ auto WaysInWindows::AddEach(
 
 auto WaysInWindows::Most() const -> Natural {
   Natural most;
-  for (const auto& [range, times] : windows) {
+  for (const auto& [low, high, times] : windows) {
+    if (low.slope != high.slope) {
+      most = most + (times * of->Total());
+      continue;
+    }
     const Natural numbers =
-        NaturalOf(((range.high - range.low) / of->Stride()) + 1);
+        NaturalOf(((high.at_zero - low.at_zero) / of->Stride()) + 1);
     most = most + (times * std::min(of->Total(), of->Most() * numbers));
   }
   return most;
 }
 
 auto WaysInWindows::Draw(Integer number, DrawRng& rng) const -> Taken {
-  Natural rank = Natural::DrawBelow(rng, At(number));
   const auto reach = WindowsThatReach({.low = number, .high = number});
+  // What each has, counted once, and all of them together.
+  std::vector<Natural> once;
+  once.reserve(reach.size());
+  Natural all;
   for (const std::size_t i : reach) {
-    const IntegerRange window = WindowAt(i, number);
-    const bool counts_once = windows[i].times == Natural{1};
-    // What no window before the last has is one of its own.
-    if (counts_once && i == reach.back()) {
-      return {.window = i, .number = of->NumberAt(window, std::move(rank))};
-    }
-    const Natural once = of->SumOver(window);
-    const Natural ways = windows[i].times * once;
+    once.push_back(of->SumOver(windows[i].At(number)));
+    all = all + (windows[i].times * once.back());
+  }
+  Natural rank = Natural::DrawBelow(rng, all);
+  for (std::size_t at = 0; at < reach.size(); ++at) {
+    const Window& window = windows[reach[at]];
+    const Natural ways = window.times * once[at];
     if (rank < ways) {
       return {
-          .window = i,
+          .window = reach[at],
           .number = of->NumberAt(
-              window,
-              counts_once ? std::move(rank) : Natural::DrawBelow(rng, once))};
+              window.At(number), window.times == Natural{1}
+                                     ? std::move(rank)
+                                     : Natural::DrawBelow(rng, once[at]))};
     }
     rank = rank - ways;
   }
   FailNoNumber();
 }
 
+auto WaysOfSum::AtEach(IntegerRange numbers, std::size_t& words) const
+    -> std::optional<std::vector<Natural>> {
+  if (CountOf(numbers) > static_cast<Integer>(words)) {
+    return std::nullopt;
+  }
+  const auto count = static_cast<std::size_t>(CountOf(numbers));
+  if (each->pieces_.empty() || rest->pieces_.empty()) {
+    return std::vector<Natural>(count);
+  }
+  // What `rest` has is read from its far end back, the way the numbers of
+  // `each` lead on, by how far before that end a number lies.
+  const bool rises = times > 0;
+  const IntegerRange reach{
+      .low = rest->pieces_.front().range.low,
+      .high = rest->pieces_.back().range.high};
+  const auto before_end = [&](Integer number) {
+    return rises ? reach.high - number : number - reach.low;
+  };
+  const Integer apart = rises ? times : -times;
+  const Integer furthest = rises ? numbers.low : numbers.high;
+  const Integer length = std::max<Integer>(
+      before_end(furthest + (times * each->pieces_.front().range.low)) + 1, 0);
+
+  // How many times a sum counts: a polynomial's coefficient, below zero too.
+  struct Coefficient {
+    std::vector<std::uint64_t> magnitude;
+    bool negative = false;
+  };
+  const Natural most =
+      std::min(each->Total() * rest->Most(), each->Most() * rest->Total());
+  const std::size_t width = (most.BitLength() / kWordBits) + 1;
+  const std::size_t bits = width * kWordBits;
+  const auto coefficient_of = [&](Words wrapped) {
+    Coefficient out{
+        .magnitude = {wrapped.begin(), wrapped.end()},
+        .negative = (wrapped.back() >> (kWordBits - 1)) != 0};
+    if (out.negative) {
+      value::detail::SubWords(Words{}, wrapped, std::span(out.magnitude), bits);
+    }
+    while (!out.magnitude.empty() && out.magnitude.back() == 0) {
+      out.magnitude.pop_back();
+    }
+    return out;
+  };
+
+  // The ways of `each` from a number on, as what each term is times; and what
+  // takes them away again from the end of a piece on, where `rest` reaches it.
+  struct Run {
+    Integer from = 0;
+    std::vector<Coefficient> terms;
+  };
+  std::vector<Run> runs;
+  std::size_t most_terms = 0;
+  Integer listed_numbers = 0;
+  Integer cost = 0;
+  for (const WaysByNumber::Piece& piece : each->pieces_) {
+    const auto* sums = std::get_if<WaysByNumber::Polynomial>(&piece.sums);
+    if (sums == nullptr) {
+      listed_numbers += CountOf(piece.range);
+      continue;
+    }
+    // A sum's terms are the ways' and those with one more to choose.
+    const std::size_t terms = (sums->coefficients.size() / each->words_) - 1;
+    most_terms = std::max(most_terms, terms);
+    const Integer end = piece.range.high + 1;
+    const bool ends = before_end(furthest + (times * end)) >= 0;
+    cost += CountOf(numbers) * static_cast<Integer>(terms) * (ends ? 2 : 1);
+    cost += ends ? CountOf(piece.range) * static_cast<Integer>(terms) : 0;
+    if (cost > static_cast<Integer>(words)) {
+      return std::nullopt;
+    }
+    std::vector<std::uint64_t> ways(terms * width, 0);
+    const auto term = [&](std::size_t k) {
+      return std::span(ways).subspan(k * width, width);
+    };
+    for (std::size_t k = 0; k < terms; ++k) {
+      const Words held =
+          Words(sums->coefficients).subspan(k * each->words_, each->words_);
+      const bool negative = (held.back() >> (kWordBits - 1)) != 0;
+      std::ranges::fill(term(k), negative ? ~std::uint64_t{0} : 0);
+      std::ranges::copy(
+          held.first(std::min(held.size(), width)), term(k).begin());
+      if (k > 0) {
+        value::detail::SubWords(
+            Words(term(k)), Words(term(k - 1)), term(k), bits);
+      }
+    }
+    Run run{.from = piece.range.low, .terms = {}};
+    for (std::size_t k = 0; k < terms; ++k) {
+      run.terms.push_back(coefficient_of(term(k)));
+    }
+    runs.push_back(std::move(run));
+    if (!ends) {
+      continue;
+    }
+    // One number further on, a choice of so many is one of as many and one of
+    // one less.
+    for (Integer i = 0; i < CountOf(piece.range); ++i) {
+      for (std::size_t k = 0; k + 1 < terms; ++k) {
+        value::detail::AddWords(
+            Words(term(k)), Words(term(k + 1)), term(k), bits);
+      }
+    }
+    Run after{.from = end, .terms = {}};
+    for (std::size_t k = 0; k < terms; ++k) {
+      after.terms.push_back(coefficient_of(term(k)));
+      after.terms.back().negative = !after.terms.back().negative;
+    }
+    runs.push_back(std::move(after));
+  }
+  cost += (length * static_cast<Integer>(most_terms + 1)) +
+          (listed_numbers * CountOf(numbers));
+  if (cost > static_cast<Integer>(words / width)) {
+    return std::nullopt;
+  }
+  words -= static_cast<std::size_t>(cost) * width;
+
+  const auto size = static_cast<std::size_t>(length);
+  const auto stride = static_cast<std::size_t>(std::min(apart, length));
+  std::vector<std::uint64_t> ways(size * width, 0);
+  const auto at = [&](std::vector<std::uint64_t>& of, std::size_t i) {
+    return std::span(of).subspan(i * width, width);
+  };
+  const Integer reached = std::min(length, CountOf(reach));
+  if (reached > 0) {
+    const auto of_rest = WaysOfNumber(rest, {.at_zero = 0, .slope = 1})
+                             .AtEach(
+                                 rises ? IntegerRange{.low = reach.high -
+                                                             reached + 1,
+                                                      .high = reach.high}
+                                       : IntegerRange{.low = reach.low,
+                                                      .high = reach.low +
+                                                              reached - 1},
+                                 words);
+    if (!of_rest.has_value()) {
+      return std::nullopt;
+    }
+    for (std::size_t i = 0; i < of_rest->size(); ++i) {
+      const Words held =
+          (*of_rest)[rises ? of_rest->size() - 1 - i : i].Words();
+      std::ranges::copy(
+          held.first(std::min(held.size(), width)), at(ways, i).begin());
+    }
+  }
+
+  std::vector<std::uint64_t> out(count * width, 0);
+  std::vector<std::uint64_t> product(width);
+  // Adds to every number `by` times what `of` has of where `from` leads it.
+  const auto add = [&](Words by, bool negative, Integer from,
+                       std::vector<std::uint64_t>& of) {
+    if (by.empty()) {
+      return;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+      const Integer place =
+          before_end(numbers.low + static_cast<Integer>(i) + (times * from));
+      if (place < 0) {
+        continue;
+      }
+      value::detail::MulWords(
+          by, Words(at(of, static_cast<std::size_t>(place))), product, bits);
+      const auto sum = at(out, i);
+      if (negative) {
+        value::detail::SubWords(Words(sum), Words(product), sum, bits);
+      } else {
+        value::detail::AddWords(Words(sum), Words(product), sum, bits);
+      }
+    }
+  };
+  for (const WaysByNumber::Piece& piece : each->pieces_) {
+    if (std::holds_alternative<WaysByNumber::Listed>(piece.sums)) {
+      for (Integer from = piece.range.low; from <= piece.range.high; ++from) {
+        add(each->SumOver({.low = from, .high = from}).Words(), false, from,
+            ways);
+      }
+    }
+  }
+  for (std::size_t k = 0; k < most_terms; ++k) {
+    // Each number's sum is that of the one as far on as a number of `each`
+    // leads and what that one has: its own ways first, and then its sum of the
+    // order before.
+    std::vector<std::uint64_t> sums(
+        k == 0 ? ways : std::vector(ways.size(), 0UL));
+    for (std::size_t i = stride; i < size; ++i) {
+      value::detail::AddWords(
+          Words(at(sums, i)), Words(at(sums, i - stride)), at(sums, i), bits);
+      if (k > 0) {
+        value::detail::AddWords(
+            Words(at(sums, i)), Words(at(ways, i - stride)), at(sums, i), bits);
+      }
+    }
+    ways = std::move(sums);
+    for (const Run& run : runs) {
+      if (k < run.terms.size()) {
+        add(run.terms[k].magnitude, run.terms[k].negative, run.from, ways);
+      }
+    }
+  }
+  std::vector<Natural> each_number;
+  each_number.reserve(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    each_number.push_back(Natural::FromWords(at(out, i)));
+  }
+  return each_number;
+}
+
+auto WaysOfSum::Draw(
+    Integer number, const Natural& ways, DrawRng& rng, std::size_t& words) const
+    -> Integer {
+  constexpr Integer kReadAtOnce = 64;
+  constexpr std::size_t kUnbounded = std::numeric_limits<std::size_t>::max();
+  const MovingNumber led_to{.at_zero = number, .slope = times};
+  const WaysInWindows of_each = WaysOfNumber(each, {.at_zero = 0, .slope = 1});
+  const WaysInWindows of_rest = WaysOfNumber(rest, led_to);
+  const IntegerRange leads_there = DividedBy(
+      {.low = rest->pieces_.front().range.low - number,
+       .high = rest->pieces_.back().range.high - number},
+      times);
+  // Where a number led to is drawn by the ways `rest` has of it, and kept as
+  // often as the ways of the one that leads there are of the most any has, each
+  // is kept as likely as it has ways. How many are drawn on average until one
+  // is kept is known before the first, and where that is many, the numbers are
+  // gone through instead.
+  constexpr std::uint64_t kMostDrawn = 16;
+  const IntegerRange own_reach{
+      .low = std::max(each->pieces_.front().range.low, leads_there.low),
+      .high = std::min(each->pieces_.back().range.high, leads_there.high)};
+  const IntegerRange led_reach{
+      .low = led_to.At(times > 0 ? own_reach.low : own_reach.high),
+      .high = led_to.At(times > 0 ? own_reach.high : own_reach.low)};
+  const Natural together = rest->SumOver(led_reach);
+  if (together * each->Most() <= ways * Natural{kMostDrawn}) {
+    while (true) {
+      const Integer led =
+          rest->NumberAt(led_reach, Natural::DrawBelow(rng, together)) - number;
+      if (led % times == 0 &&
+          Natural::DrawBelow(rng, each->Most()) < of_each.At(led / times)) {
+        return led / times;
+      }
+    }
+  }
+  Natural rank = Natural::DrawBelow(rng, ways);
+  for (const WaysByNumber::Piece& piece : each->pieces_) {
+    const Integer last = std::min(piece.range.high, leads_there.high);
+    for (Integer from = std::max(piece.range.low, leads_there.low);
+         from <= last; from += kReadAtOnce) {
+      const IntegerRange some{
+          .low = from, .high = std::min(from + kReadAtOnce - 1, last)};
+      std::size_t left = kUnbounded;
+      const auto own = of_each.AtEach(some, left);
+      const auto further = of_rest.AtEach(some, left);
+      words += kUnbounded - left;
+      for (std::size_t i = 0; i < own->size(); ++i) {
+        const Natural both = (*own)[i] * (*further)[i];
+        if (rank < both) {
+          return from + static_cast<Integer>(i);
+        }
+        rank = rank - both;
+      }
+    }
+  }
+  FailNoNumber();
+}
+
 auto WaysByNumber::Of(
-    std::span<const IntegerRange> numbers,
-    std::span<const WaysInWindows> factors, Integer stride,
-    CountingBudget& budget) -> std::optional<WaysByNumber> {
+    std::span<const Product> products, Integer stride, CountingBudget& budget)
+    -> std::optional<WaysByNumber> {
   // About how many words finding what the factors have at one of `range` reads.
-  const auto reads_at = [&](const IntegerRange& range) {
+  const auto reads_at = [](std::span<const WaysInWindows* const> factors,
+                           const IntegerRange& range) {
     std::size_t reads = 1;
-    for (const WaysInWindows& factor : factors) {
-      for (const std::size_t i : factor.WindowsThatReach(range)) {
-        reads += factor.of->WordsReadOver(factor.windows[i].range);
+    for (const WaysInWindows* const factor : factors) {
+      for (const std::size_t i : factor->WindowsThatReach(range)) {
+        reads += factor->of->WordsReadOver(factor->windows[i].At(range.low));
       }
     }
     return reads;
@@ -294,48 +578,59 @@ auto WaysByNumber::Of(
   WaysByNumber out;
   out.stride_ = stride;
   Natural count;
-  for (const IntegerRange& range : numbers) {
-    count = count + NaturalOf(CountOf(range));
-  }
-  out.most_ = Natural{1};
-  for (const WaysInWindows& factor : factors) {
-    out.most_ = out.most_ * factor.Most();
-  }
-  const auto stretches = StretchesOf(numbers, factors, stride, budget.read);
-  if (!stretches.has_value()) {
-    return std::nullopt;
-  }
   std::size_t terms = 1;
-  for (const Stretch& stretch : *stretches) {
-    terms = std::max(terms, stretch.terms.value_or(1));
+  std::vector<std::vector<Stretch>> stretches;
+  stretches.reserve(products.size());
+  for (const Product& product : products) {
+    for (const IntegerRange& range : product.numbers) {
+      count = count + NaturalOf(CountOf(range));
+    }
+    Natural most{1};
+    for (const WaysInWindows* const factor : product.factors) {
+      most = most * factor->Most();
+    }
+    out.most_ = std::max(out.most_, most);
+    auto cut = StretchesOf(product, stride, budget.read);
+    if (!cut.has_value()) {
+      return std::nullopt;
+    }
+    for (const Stretch& stretch : *cut) {
+      terms = std::max(terms, stretch.terms.value_or(1));
+    }
+    stretches.push_back(*std::move(cut));
   }
   // A coefficient is at most as many times what the ways are as there are ways
   // to choose of its terms, and has a sign.
   out.words_ =
       ((out.most_ * count).BitLength() + terms + 2 + kWordBits - 1) / kWordBits;
-  for (const Stretch& stretch : *stretches) {
-    const Integer made = stretch.terms.has_value() ? Integer{*stretch.terms}
-                                                   : CountOf(stretch.range);
-    const Integer allowed = budget.kept;
-    if (made > allowed) {
-      return std::nullopt;
-    }
-    const auto values = static_cast<std::size_t>(made);
-    if (!spend(budget.kept, values, out.words_)) {
-      return std::nullopt;
-    }
-    if (!stretch.terms.has_value()) {
-      if (!out.AddListed(stretch.range, factors, budget.read)) {
+  for (std::size_t i = 0; i < products.size(); ++i) {
+    const std::span<const WaysInWindows* const> factors = products[i].factors;
+    for (const Stretch& stretch : stretches[i]) {
+      const Integer made = stretch.terms.has_value() ? Integer{*stretch.terms}
+                                                     : CountOf(stretch.range);
+      const Integer allowed = budget.kept;
+      if (made > allowed) {
         return std::nullopt;
       }
-      continue;
+      const auto values = static_cast<std::size_t>(made);
+      if (!spend(budget.kept, values, out.words_)) {
+        return std::nullopt;
+      }
+      if (!stretch.terms.has_value()) {
+        if (!out.AddListed(stretch.range, factors, budget.read)) {
+          return std::nullopt;
+        }
+        continue;
+      }
+      // Each difference is of two of the order before, of which there is one
+      // more.
+      if (!spend(
+              budget.read, values,
+              reads_at(factors, stretch.range) + (values * out.words_ / 2))) {
+        return std::nullopt;
+      }
+      out.AddPolynomial(stretch, factors);
     }
-    if (!spend(
-            budget.read, values,
-            reads_at(stretch.range) + (values * out.words_))) {
-      return std::nullopt;
-    }
-    out.AddPolynomial(stretch, factors);
   }
   out.most_ = std::min(out.most_, out.total_);
   out.FindFormulas();
@@ -343,49 +638,76 @@ auto WaysByNumber::Of(
   return out;
 }
 
+auto WaysByNumber::Of(
+    const WaysOfSum& sum, IntegerRange numbers, CountingBudget& budget)
+    -> std::optional<WaysByNumber> {
+  auto ways = sum.AtEach(numbers, budget.read);
+  if (!ways.has_value()) {
+    return std::nullopt;
+  }
+  WaysByNumber out;
+  Natural total;
+  for (const Natural& of_number : *ways) {
+    total = total + of_number;
+    out.most_ = std::max(out.most_, of_number);
+  }
+  out.words_ = (total.BitLength() / kWordBits) + 1;
+  if (ways->size() > budget.kept / out.words_) {
+    return std::nullopt;
+  }
+  budget.kept -= ways->size() * out.words_;
+  out.List(numbers, *std::move(ways));
+  out.FindFormulas();
+  out.FindCountsToASum();
+  return out;
+}
+
 auto WaysByNumber::StretchesOf(
-    std::span<const IntegerRange> numbers,
-    std::span<const WaysInWindows> factors, Integer stride, std::size_t& words)
+    const Product& product, Integer stride, std::size_t& words)
     -> std::optional<std::vector<Stretch>> {
+  const auto& [numbers, factors] = product;
   const auto is_listed = [](const IntegerRange& range) {
     return range.high - range.low < kNumbersListed;
   };
   const bool all_listed = std::ranges::all_of(numbers, is_listed);
   // How many ends of pieces the edges of the factors' windows may meet.
   std::size_t meetings = numbers.size();
-  for (const WaysInWindows& factor : factors) {
+  for (const WaysInWindows* const factor : factors) {
     meetings +=
-        all_listed ? 0 : factor.windows.size() * factor.of->pieces_.size();
+        all_listed ? 0 : factor->windows.size() * factor->of->pieces_.size();
   }
   if (meetings > words) {
     return std::nullopt;
   }
   words -= meetings;
 
+  // Whether where whole strides from the least of a window lie among the
+  // numbers `factor` is of stays the same as the window moves.
+  const auto moves_by_strides = [](const WaysInWindows& factor,
+                                   const WaysInWindows::Window& window) {
+    return window.low.slope % factor.of->stride_ == 0;
+  };
   std::vector<Integer> cuts;
-  for (const WaysInWindows& factor : factors) {
-    if (factor.scale == 0 || all_listed) {
-      continue;
+  const auto cut = [&](const MovingNumber& edge, Integer end) {
+    if (edge.slope != 0) {
+      cuts.push_back(edge.Crossing(end));
     }
-    // The least number whose window has `edge` on the other side of `end` than
-    // the number below it has.
-    const auto cut = [&](Integer edge, Integer end) {
-      cuts.push_back(
-          factor.scale > 0 ? CeilingOf(end - edge, factor.scale)
-                           : FloorOf(edge - end, -factor.scale) + 1);
-    };
-    const Integer apart = factor.of->stride_;
-    const bool by_strides = factor.scale % apart == 0;
-    for (const auto& [window, times] : factor.windows) {
-      if (by_strides) {
-        for (const Formula& formula : factor.of->formulas_) {
-          cut(window.low - apart, formula.from);
+  };
+  for (const WaysInWindows* const factor : factors) {
+    if (all_listed) {
+      break;
+    }
+    const Integer apart = factor->of->stride_;
+    for (const WaysInWindows::Window& window : factor->windows) {
+      if (moves_by_strides(*factor, window)) {
+        for (const Formula& formula : factor->of->formulas_) {
+          cut(window.low, formula.from + apart);
           cut(window.high, formula.from);
         }
         continue;
       }
-      for (const Piece& piece : factor.of->pieces_) {
-        for (const Integer edge : {window.low, window.high}) {
+      for (const Piece& piece : factor->of->pieces_) {
+        for (const MovingNumber& edge : {window.low, window.high}) {
           cut(edge, piece.range.low);
           cut(edge, piece.range.high + 1);
         }
@@ -400,21 +722,18 @@ auto WaysByNumber::StretchesOf(
   // from `number` on to where an edge of a window next meets an end; `windows`
   // are those that reach where it has ways.
   const auto terms_of =
-      [](const WaysInWindows& factor, Integer number,
-         std::span<const std::size_t> windows) -> std::optional<std::size_t> {
+      [&](const WaysInWindows& factor, Integer number,
+          std::span<const std::size_t> windows) -> std::optional<std::size_t> {
     std::size_t terms = 1;
     const auto terms_at = [](const Piece& piece) {
       const auto* sums = std::get_if<Polynomial>(&piece.sums);
       return sums == nullptr ? std::nullopt : std::optional(sums->near.size());
     };
     const Integer apart = factor.of->stride_;
-    const bool by_strides = factor.scale % apart == 0;
-    if (factor.scale == 0) {
-      return terms;
-    }
     for (const std::size_t i : windows) {
-      const IntegerRange window = factor.WindowAt(i, number);
-      if (!by_strides) {
+      const WaysInWindows::Window& moving = factor.windows[i];
+      const IntegerRange window = moving.At(number);
+      if (!moves_by_strides(factor, moving)) {
         // Which numbers lie whole strides above the least of the window changes
         // as it moves by less, but not how many of one piece do, which is all
         // there is to know where each has as many ways.
@@ -427,8 +746,12 @@ auto WaysByNumber::StretchesOf(
         }
         continue;
       }
-      const Piece* low = factor.of->FormulaAt(window.low - apart);
-      const Piece* high = factor.of->FormulaAt(window.high);
+      // The sum up to an edge that stays where it is is one number.
+      const auto formula_at = [&](const MovingNumber& edge, Integer at) {
+        return edge.slope == 0 ? nullptr : factor.of->FormulaAt(at);
+      };
+      const Piece* low = formula_at(moving.low, window.low - apart);
+      const Piece* high = formula_at(moving.high, window.high);
       for (const Piece* edge : {low, high}) {
         if (edge == nullptr) {
           continue;
@@ -437,8 +760,10 @@ auto WaysByNumber::StretchesOf(
         if (!here.has_value()) {
           return std::nullopt;
         }
-        // The difference of two sums of one polynomial has a term less.
-        terms = std::max(terms, low == high ? *here - 1 : *here);
+        // The difference of two sums of one polynomial, as far apart wherever
+        // they are, has a term less.
+        const bool alike = low == high && moving.low.slope == moving.high.slope;
+        terms = std::max(terms, alike ? *here - 1 : *here);
       }
     }
     return terms;
@@ -456,15 +781,16 @@ auto WaysByNumber::StretchesOf(
       const bool cut = next != cuts.end() && *next <= range.high;
       const Integer to = cut ? *next - 1 : range.high;
       std::optional<std::size_t> terms = 1;
-      for (const WaysInWindows& factor : factors) {
-        const auto windows = factor.WindowsThatReach({.low = from, .high = to});
+      for (const WaysInWindows* const factor : factors) {
+        const auto windows =
+            factor->WindowsThatReach({.low = from, .high = to});
         // Each of them has two edges to look up.
         const std::size_t read = 1 + (2 * windows.size());
         if (read > words) {
           return std::nullopt;
         }
         words -= read;
-        const auto of_factor = terms_of(factor, from, windows);
+        const auto of_factor = terms_of(*factor, from, windows);
         if (!of_factor.has_value()) {
           terms.reset();
           break;
@@ -558,15 +884,20 @@ auto WaysByNumber::WordsReadOver(IntegerRange range) const -> std::size_t {
   const auto met = static_cast<std::size_t>(std::min(
       static_cast<Integer>(pieces_.size()),
       ((range.high - range.low) / stride_) + 1));
-  return words_ * ((2 * counts_to_a_sum_) + met);
+  // The sum at an edge that lies where the sums stay what they are is one
+  // count.
+  const std::size_t edges =
+      (FormulaAt(range.low - stride_) == nullptr ? 0U : 1U) +
+      (FormulaAt(range.high) == nullptr ? 0U : 1U);
+  return words_ * ((edges * counts_to_a_sum_) + met);
 }
 
 auto WaysByNumber::AddListed(
-    IntegerRange range, std::span<const WaysInWindows> factors,
+    IntegerRange range, std::span<const WaysInWindows* const> factors,
     std::size_t& words) -> bool {
   std::vector<Natural> ways;
-  for (const WaysInWindows& factor : factors) {
-    auto of_factor = factor.AtEach(range, words);
+  for (const WaysInWindows* const factor : factors) {
+    auto of_factor = factor->AtEach(range, words);
     if (!of_factor.has_value()) {
       return false;
     }
@@ -579,6 +910,11 @@ auto WaysByNumber::AddListed(
   if (factors.empty()) {
     ways.assign(static_cast<std::size_t>(CountOf(range)), Natural{1});
   }
+  List(range, std::move(ways));
+  return true;
+}
+
+void WaysByNumber::List(IntegerRange range, std::vector<Natural> ways) {
   Listed listed;
   listed.sums.reserve(ways.size() * words_);
   const auto stride = static_cast<std::size_t>(stride_);
@@ -596,11 +932,10 @@ auto WaysByNumber::AddListed(
       {.range = range,
        .sums = std::move(listed),
        .last = std::move(ways.back())});
-  return true;
 }
 
 void WaysByNumber::AddPolynomial(
-    const Stretch& stretch, std::span<const WaysInWindows> factors) {
+    const Stretch& stretch, std::span<const WaysInWindows* const> factors) {
   const std::size_t width = words_ * kWordBits;
   std::size_t terms = *stretch.terms;
   // The ways of the first numbers, one more word for each term the sums have.
@@ -610,8 +945,8 @@ void WaysByNumber::AddPolynomial(
   };
   for (std::size_t k = 0; k < terms; ++k) {
     Natural ways{1};
-    for (const WaysInWindows& factor : factors) {
-      ways = ways * factor.At(stretch.range.low + static_cast<Integer>(k));
+    for (const WaysInWindows* const factor : factors) {
+      ways = ways * factor->At(stretch.range.low + static_cast<Integer>(k));
     }
     std::ranges::copy(ways.Words(), term(k).begin());
   }
@@ -724,11 +1059,12 @@ void WaysByNumber::AddOver(
 }
 
 void WaysByNumber::AddRunOver(
-    const Piece& piece, const Listed& listed, IntegerRange range, Integer scale,
+    const Piece& piece, const Listed& listed,
+    const WaysInWindows::Window& window, Integer number,
     std::span<std::uint64_t> ways) const {
   const std::vector<std::uint64_t> none(words_, 0);
-  Integer above = range.high - piece.range.low;
-  Integer below = range.low - stride_ - piece.range.low;
+  Integer above = window.high.At(number) - piece.range.low;
+  Integer below = window.low.At(number) - stride_ - piece.range.low;
   for (; !ways.empty(); ways = ways.subspan(words_ + 1)) {
     const Words more = SumIn(listed, above);
     const Words less = below >= 0 ? SumIn(listed, below) : Words(none);
@@ -740,8 +1076,8 @@ void WaysByNumber::AddRunOver(
       left >>= kWordBits;
     }
     ways[words_] += static_cast<std::uint64_t>(left);
-    above += scale;
-    below += scale;
+    above += window.high.slope;
+    below += window.low.slope;
   }
 }
 

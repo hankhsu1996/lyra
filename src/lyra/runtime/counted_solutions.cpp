@@ -48,8 +48,9 @@ constexpr std::uint32_t kWordBits = 64;
 // How many numbers a value may be for a condition on it alone to be tried with
 // each of them.
 constexpr std::uint64_t kMostTried = 256;
-// How many numbers are tried to find one solution before the search is left to
-// a solver, which first has to be told every gate of what the values meet.
+// How many numbers are tried to find one solution before the search is given
+// up, or left to a solver, which first has to be told every gate of what the
+// values meet.
 constexpr std::size_t kMostSearched = 64;
 // How many numbers, or sets of numbers alike, a value may be to be fixed to
 // each of them.
@@ -476,7 +477,7 @@ class SolutionDraw {
         Overloaded{
             [](const NothingDrawn&) { return true; },
             [&](const RelationTree& tree) {
-              tree.Draw(*rng_, drawn_);
+              work_->Spend(tree.Draw(*rng_, drawn_) / kWordsReadToAVisit);
               return true;
             },
             [&](const DrawnBits& bits) {
@@ -596,14 +597,14 @@ class SolutionCounter {
     if (!all.has_value()) {
       return Natural{};
     }
-    std::vector<bool> changed(all->leaves.size(), true);
     ProductOfParts product;
-    if (!Settle(*all, std::move(changed), product)) {
+    auto parts = PartsOf(*std::move(all), product);
+    if (!parts.has_value()) {
       return Natural{};
     }
     const std::size_t begun_at = SpentOfTheCall();
     Natural count{1};
-    for (Component& part : Split(*std::move(all))) {
+    for (Component& part : *parts) {
       if (AddFree(part, product)) {
         continue;
       }
@@ -1445,24 +1446,17 @@ class SolutionCounter {
   auto Narrow(
       Component& component, TermId relation, bool by_bounds,
       std::vector<bool>& changed) -> Outcome {
-    const auto keep_only = [&](LeafId leaf, const ValueSet& numbers) {
-      const std::size_t place = component.PlaceOf(leaf);
-      ValueSet& domain = component.domains[place];
-      ValueSet left = domain & numbers;
-      if (left != domain) {
-        domain = std::move(left);
-        changed[place] = true;
-      }
-      return !domain.Empty();
-    };
     if (const auto only = facts_.OnlyLeafOf(relation)) {
       if (const auto& holds = facts_.NumbersWhere(relation)) {
-        return keep_only(*only, *holds) ? Outcome::kHolds
-                                        : Outcome::kCannotHold;
+        return KeepOnly(component, *only, *holds, changed)
+                   ? Outcome::kHolds
+                   : Outcome::kCannotHold;
       }
       const ValueSet& domain = component.DomainOf(*only);
       if (domain.CountUpTo(kMostTried) <= kMostTried) {
-        return keep_only(*only, facts_.NumbersTried(relation, *only, domain))
+        return KeepOnly(
+                   component, *only,
+                   facts_.NumbersTried(relation, *only, domain), changed)
                    ? Outcome::kHolds
                    : Outcome::kCannotHold;
       }
@@ -1473,10 +1467,14 @@ class SolutionCounter {
       return Outcome::kStands;
     }
     const auto linear = LinearRelationOf(terms_, facts_, component, relation);
-    if (!linear.has_value()) {
-      return Outcome::kStands;
-    }
-    const BoundsOfSum bounds = BoundsOf(*linear);
+    return linear.has_value() ? NarrowByBounds(component, *linear, changed)
+                              : Outcome::kStands;
+  }
+
+  static auto NarrowByBounds(
+      Component& component, const LinearRelation& relation,
+      std::vector<bool>& changed) -> Outcome {
+    const BoundsOfSum bounds = BoundsOf(relation);
     if (!bounds.possible) {
       return Outcome::kCannotHold;
     }
@@ -1484,11 +1482,155 @@ class SolutionCounter {
       return Outcome::kHolds;
     }
     for (const auto& [leaf, numbers] : bounds.narrowed) {
-      if (!keep_only(leaf, numbers)) {
+      if (!KeepOnly(component, leaf, numbers, changed)) {
         return Outcome::kCannotHold;
       }
     }
     return Outcome::kStands;
+  }
+
+  // Leaves `leaf` only those of `numbers`, `changed` then naming it where that
+  // takes something from it. Answers whether it has any left.
+  static auto KeepOnly(
+      Component& component, LeafId leaf, const ValueSet& numbers,
+      std::vector<bool>& changed) -> bool {
+    const std::size_t place = component.PlaceOf(leaf);
+    ValueSet& domain = component.domains[place];
+    ValueSet left = domain & numbers;
+    if (left != domain) {
+      domain = std::move(left);
+      changed[place] = true;
+    }
+    return !domain.Empty();
+  }
+
+  // The parts of `all`, narrowed, that no relation ties to each other, without
+  // the values that need only exist and are sure to; none where a part has no
+  // solution. What is left one number, or told by another, goes to `product`.
+  auto PartsOf(Component all, ProductOfParts& product)
+      -> std::optional<std::vector<Component>> {
+    std::vector<bool> every(all.leaves.size(), true);
+    if (!Settle(all, std::move(every), product)) {
+      return std::nullopt;
+    }
+    std::vector<Component> out;
+    for (Component& part : Split(std::move(all))) {
+      const auto is_asked = [&](LeafId leaf) { return IsAsked(leaf); };
+      if (std::ranges::any_of(part.leaves, is_asked) &&
+          !std::ranges::all_of(part.leaves, is_asked)) {
+        std::vector<bool> changed(part.leaves.size(), false);
+        if (!NarrowAskedByPairs(part, changed) ||
+            !Settle(part, std::move(changed), product)) {
+          return std::nullopt;
+        }
+        LeaveOutUnasked(part);
+      }
+      std::ranges::move(Split(std::move(part)), std::back_inserter(out));
+    }
+    return out;
+  }
+
+  // Narrows each value asked for by what every two relations over it and one
+  // other that is not say of it alone: that `b` is at least half of `a` and
+  // comes to at most three hundred with it leaves `a` two hundred at most.
+  // Answers whether a solution may be left.
+  auto NarrowAskedByPairs(Component& component, std::vector<bool>& changed)
+      -> bool {
+    // By the value asked for, and then the other.
+    std::map<std::pair<LeafId, LeafId>, std::vector<LinearRelation>> of_pairs;
+    for (const TermId relation : component.relations) {
+      const std::vector<LeafId>& leaves = facts_.ShapeOf(relation).leaves;
+      if (leaves.size() != 2 ||
+          IsAsked(leaves.front()) == IsAsked(leaves.back())) {
+        continue;
+      }
+      const std::pair pair = IsAsked(leaves.front())
+                                 ? std::pair(leaves.front(), leaves.back())
+                                 : std::pair(leaves.back(), leaves.front());
+      if (auto linear = LinearRelationOf(terms_, facts_, component, relation)) {
+        of_pairs[pair].push_back(*std::move(linear));
+      }
+    }
+    for (const auto& [pair, relations] : of_pairs) {
+      for (std::size_t i = 0; i < relations.size(); ++i) {
+        for (std::size_t j = 0; j < i; ++j) {
+          ++spent_;
+          const auto alone =
+              WithoutValue(relations[i], relations[j], pair.second);
+          if (alone.has_value() && NarrowByBounds(component, *alone, changed) ==
+                                       Outcome::kCannotHold) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  // Takes the values not asked for out of `component`, with the relations that
+  // read them, where one choice of them all is found that makes those hold
+  // whatever numbers the ones asked for are. What a relation adds up is one of
+  // a range for all of those numbers where it is for the ones that add the
+  // least and the ones that add the greatest, so it is those the choice is
+  // looked for beside. Where none is found, nothing is known.
+  void LeaveOutUnasked(Component& component) {
+    const auto is_asked = [&](LeafId leaf) { return IsAsked(leaf); };
+    std::vector<TermId> kept;
+    std::vector<TermId> must_hold;
+    for (const TermId relation : component.relations) {
+      const std::vector<LeafId>& leaves = facts_.ShapeOf(relation).leaves;
+      if (std::ranges::all_of(leaves, is_asked)) {
+        kept.push_back(relation);
+        continue;
+      }
+      if (std::ranges::none_of(leaves, is_asked)) {
+        must_hold.push_back(relation);
+        continue;
+      }
+      const auto linear = LinearRelationOf(terms_, facts_, component, relation);
+      if (!linear.has_value() || linear->sums.size() != 1) {
+        return;
+      }
+      for (const bool greatest : {false, true}) {
+        LeafTerms by;
+        // One that adds nothing may be any number.
+        for (const LeafId leaf : leaves | std::views::filter(is_asked)) {
+          by.emplace(
+              leaf, terms_.Number(
+                        component.DomainOf(leaf).Least(),
+                        terms_.WidthOf(terms_.TermOf(leaf))));
+        }
+        for (const Addend& addend : linear->addends) {
+          if (IsAsked(addend.leaf)) {
+            by.insert_or_assign(
+                addend.leaf,
+                terms_.Number(addend.NumberAdding(greatest), addend.width));
+          }
+        }
+        TermId* const place = &must_hold.emplace_back(relation);
+        terms_.Substitute(std::span(&place, 1), by);
+      }
+    }
+
+    Component asked;
+    Component others;
+    for (std::size_t i = 0; i < component.leaves.size(); ++i) {
+      Component& of = IsAsked(component.leaves[i]) ? asked : others;
+      of.leaves.push_back(component.leaves[i]);
+      of.domains.push_back(component.domains[i]);
+    }
+    // A choice takes a number tried for each value, and some more where a first
+    // one does not do. Each may be fixed inside the one before.
+    std::size_t tries =
+        std::min(kMostSearched + others.leaves.size(), std::size_t{kDeepest});
+    std::vector<bool> every(others.leaves.size(), true);
+    if (!AddConjuncts(must_hold, others.relations) ||
+        !SearchChanged(std::move(others), std::move(every), tries)
+             .value_or(false)) {
+      return;
+    }
+    asked.relations = std::move(kept);
+    component = std::move(asked);
   }
 
   auto OnlySaysTwoDiffer(TermId relation) -> bool {
@@ -1575,12 +1717,12 @@ class SolutionCounter {
     const std::size_t begun_at = SpentOfTheCall();
     ProductOfParts product;
     std::vector<AnsweredPart> answered;
-    std::vector<bool> changed(all.leaves.size(), true);
-    if (!Settle(all, std::move(changed), product)) {
+    auto all_parts = PartsOf(std::move(all), product);
+    if (!all_parts.has_value()) {
       return;
     }
     KnownParts known;
-    for (Component& part : Split(std::move(all))) {
+    for (Component& part : *all_parts) {
       if (AddFree(part, product)) {
         continue;
       }
@@ -1971,6 +2113,14 @@ class SolutionCounter {
     component.domains[place] = std::move(numbers);
     std::vector<bool> changed(component.leaves.size(), false);
     changed[place] = true;
+    return SearchChanged(std::move(component), std::move(changed), tries);
+  }
+
+  // The same of `component`, whose values at the places `changed` names were
+  // just narrowed, or have relations that are new.
+  auto SearchChanged(
+      Component component, std::vector<bool> changed, std::size_t& tries)
+      -> std::optional<bool> {
     ProductOfParts nothing_asked;
     if (!Settle(component, std::move(changed), nothing_asked)) {
       return false;
