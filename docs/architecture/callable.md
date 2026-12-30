@@ -109,11 +109,12 @@ merely moved.
 5. **A completion yields one value, and awaiting is typed.** A function's return and its `output`
    and `inout` formals are the components of one completion payload: the return first, if the
    callable returns a value, then each `output` or `inout` formal in declaration order. The payload
-   is the tuple of those components, the empty tuple where there are none, and `Coroutine<T>`
-   carries it as `T`. Awaiting a `Coroutine<T>` yields a `T`, and each writeback is a projection of
-   it by position, read off the callee's declaration. Whether a backend moves the payload through a
-   slot the caller provides or through the coroutine object is its realization; such a slot is never
-   a MIR parameter, which would reintroduce an alias for what is a copy.
+   is the tuple of those components, and `Coroutine<T>` carries it as `T`. Where there are none the
+   payload is `void`, as in C++: a caller then has nothing to hold, so a call that completes with
+   nothing leaves nothing behind it. Awaiting a `Coroutine<T>` yields a `T`, and each writeback is a
+   projection of it by position, read off the callee's declaration. Whether a backend moves the
+   payload through a slot the caller provides or through the coroutine object is its realization;
+   such a slot is never a MIR parameter, which would reintroduce an alias for what is a copy.
 
 6. **Parameter direction is data flow.** An `input` is a value parameter; a `ref` / `const ref` is a
    parameter of reference type, a live alias (LRM 13.5.2); an `output` is a component of the

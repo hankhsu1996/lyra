@@ -19,13 +19,10 @@ struct Block;
 namespace lyra::lowering::hir_to_mir {
 
 // A variable of a body's own lifetime, as the source declared it: a local, a
-// formal, a function's result. Where the body can wait, any process that can
-// reach the variable may wait on it (LRM 9.4.2) -- the branches the body forks
-// and the subroutines it lends it to all can (LRM 6.21, 13.5.2) -- so it lives
-// in a cell that reports every write, as a design variable does. Where the
-// body runs as a function call, which cannot wait (LRM 13.4), or its type is
-// one no wait observes, nothing is there to be told, and it is the value
-// itself.
+// formal, a function's result. Where a process may wait on it (LRM 9.4) it
+// lives in a cell that reports every write, as a design variable does. Where
+// none may, or its type is one no wait observes, nothing is there to be told,
+// and it is the value itself.
 struct DeclaredVariable {
   mir::LocalId local;
   // The cell, or the value where nothing is told of a write to it.
@@ -38,7 +35,7 @@ struct DeclaredVariable {
 auto DeclareVariable(
     mir::CompilationUnit& unit, CallableBindings& bindings, mir::Builder block,
     BindingOriginId origin, const std::optional<std::string>& name,
-    mir::TypeId value_type, bool runs_as_function_call) -> DeclaredVariable;
+    mir::TypeId value_type, bool observed) -> DeclaredVariable;
 
 // Starts the variable at `value`. A declaration reached again begins the
 // variable afresh in the one cell, which is what initializing an installed cell

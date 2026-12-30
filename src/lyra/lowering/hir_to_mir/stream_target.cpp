@@ -182,10 +182,9 @@ auto SegmentOf(
 }
 
 auto Deliver(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame,
-    const Recipient& recipient, mir::ExprId bits, const ShareSink& sink)
-    -> diag::Result<void> {
-  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+    ExprLowerer& lowerer, const WalkFrame& frame, const Recipient& recipient,
+    mir::ExprId bits, const ShareSink& sink) -> diag::Result<void> {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   return std::visit(
       Overloaded{
@@ -196,7 +195,7 @@ auto Deliver(
                     ? BuildFromBitVec(unit, block, bits, type)
                     : BuildFromBitstream(unit, block, bits, type);
             auto shares = Shares(
-                unit_lowerer, frame, variable->target,
+                lowerer, frame, variable->target,
                 block.AsValue(unit.types, value));
             if (!shares) return std::unexpected(std::move(shares.error()));
             for (Share& share : *shares) sink(std::move(share));
@@ -204,7 +203,7 @@ auto Deliver(
           },
           [&](const StreamTarget* nested) -> diag::Result<void> {
             return DistributeStreamTarget(
-                unit_lowerer, frame, *nested, bits, recipient.span, sink);
+                lowerer, frame, *nested, bits, recipient.span, sink);
           }},
       recipient.form);
 }
@@ -216,10 +215,10 @@ auto Deliver(
 // which is why the usable bits are taken before the re-ordering rather than
 // after.
 auto DistributeFixedStream(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     std::span<const FixedSegment> segments, std::uint64_t block_bits,
     mir::ExprId source, const ShareSink& sink) -> diag::Result<void> {
-  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   std::uint64_t operands_width = 0;
   for (const FixedSegment& segment : segments) {
@@ -242,20 +241,37 @@ auto DistributeFixedStream(
       frame, BuildReorderedStream(
                  unit, block,
                  block.Add(BuildPackedBitsRead(
-                     unit_lowerer.Unit(), block, source,
-                     stream.bit_width - operands_width, stream_type)),
+                     unit, block, source, stream.bit_width - operands_width,
+                     stream_type)),
                  block_bits));
   std::uint64_t offset = operands_width;
   for (const FixedSegment& segment : segments) {
     offset -= segment.shape.width;
     const mir::ExprId bits = block.Add(BuildPackedBitsRead(
-        unit_lowerer.Unit(), block, held, offset,
+        unit, block, held, offset,
         mir::PackedVectorOf(
             unit.types, segment.shape.width, stream.state_kind)));
-    auto handed = Deliver(unit_lowerer, frame, segment.recipient, bits, sink);
+    auto handed = Deliver(lowerer, frame, segment.recipient, bits, sink);
     if (!handed) return handed;
   }
   return {};
+}
+
+// The elements the `with` range of `target` names, evaluated where `frame`
+// stands as a select of the array where it is located, so a `$` in it names the
+// last element of a queue.
+auto LowerTargetRange(
+    ExprLowerer& lowerer, const WalkFrame& frame,
+    const ArrayRangeTarget& target) -> diag::Result<StepToArrayRange> {
+  const SettledPath settled{
+      .named_in = frame.current_block,
+      .owner = target.array.owner,
+      .descent = target.array.descent};
+  const bool queue =
+      lowerer.Owner().Hir().types.Get(target.array_type).Is<hir::QueueType>();
+  return LowerArrayRangeStep(
+      lowerer, queue ? frame.WithSelectedQueue(&settled) : frame,
+      target.array_type, target.range);
 }
 
 // Where some operand's bits are the running program's (LRM 11.4.14.4), the
@@ -263,10 +279,10 @@ auto DistributeFixedStream(
 // position that moves as it goes, its share handed on before the next operand
 // is cut, so a `with` range reads what the operands before it were given.
 auto DistributeRun(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    ExprLowerer& lowerer, const WalkFrame& frame,
     std::span<const Segment> segments, std::uint64_t block_bits,
     mir::ExprId source, const ShareSink& sink) -> diag::Result<void> {
-  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const mir::TypeId count_type = unit.builtins.machine_int64;
   const auto count = [&](std::uint64_t n) {
@@ -374,11 +390,11 @@ auto DistributeRun(
               const mir::ExprId bits = EvaluatedOnce(
                   frame, BuildRunLoad(unit, block, run, at_now(), f.shape));
               move_at(count(f.shape.width));
-              return Deliver(unit_lowerer, frame, f.recipient, bits, sink);
+              return Deliver(lowerer, frame, f.recipient, bits, sink);
             },
             [&](const ArrayRangeSegment& a) -> diag::Result<void> {
               const ArrayRangeTarget& target = *a.target;
-              const auto range = target.range(frame, target.array);
+              const auto range = LowerTargetRange(lowerer, frame, target);
               if (!range) return std::unexpected(range.error());
               const mir::ExprId bits = EvaluatedOnce(
                   frame, mul(range->count, count(a.element_width)));
@@ -438,7 +454,7 @@ auto DistributeRun(
               const mir::ExprId bits = EvaluatedOnce(
                   frame, BuildRunExtract(unit, block, run, at_now(), given));
               move_at(given);
-              return Deliver(unit_lowerer, frame, r.recipient, bits, sink);
+              return Deliver(lowerer, frame, r.recipient, bits, sink);
             }},
         segments[i]);
     if (!handed) return handed;
@@ -511,27 +527,14 @@ auto LowerStreamOperand(
         "a 'with' range on a net in a stream target is not yet supported");
   }
   const mir::TypeId type = unit_lowerer.TranslateType(expr.type);
-  const hir::TypeId array_type = expr.type;
-  const hir::StreamRange range = *operand.with;
-  const bool queue =
-      unit_lowerer.Hir().types.Get(array_type).Is<hir::QueueType>();
   return StreamTargetOperand{
       .form =
           ArrayRangeTarget{
               .array = *std::move(place),
               .element =
                   *unit_lowerer.Unit().types.Get(type).ContainerElementType(),
-              .range =
-                  [&lowerer, array_type, range, queue](
-                      const WalkFrame& at, const AccessPath& array) {
-                    const SettledPath settled{
-                        .named_in = at.current_block,
-                        .owner = array.owner,
-                        .descent = array.descent};
-                    return LowerArrayRangeStep(
-                        lowerer, queue ? at.WithSelectedQueue(&settled) : at,
-                        array_type, range);
-                  }},
+              .array_type = expr.type,
+              .range = *operand.with},
       .span = expr.span};
 }
 
@@ -551,10 +554,10 @@ auto LowerStreamTarget(
 }
 
 auto DistributeStreamTarget(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame,
-    const StreamTarget& stream, mir::ExprId value, source::SpanId span,
-    const ShareSink& sink) -> diag::Result<void> {
-  mir::CompilationUnit& unit = unit_lowerer.Unit();
+    ExprLowerer& lowerer, const WalkFrame& frame, const StreamTarget& stream,
+    mir::ExprId value, source::SpanId span, const ShareSink& sink)
+    -> diag::Result<void> {
+  mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const std::vector<Segment> segments = SegmentsOf(unit, stream);
   auto source = BuildToBitstream(unit, block, value, span);
@@ -568,10 +571,10 @@ auto DistributeStreamTarget(
   if (fixed.size() == segments.size() &&
       unit.types.Get(block.Get(*source).type).IsIntegral()) {
     return DistributeFixedStream(
-        unit_lowerer, frame, fixed, stream.block_bits, *source, sink);
+        lowerer, frame, fixed, stream.block_bits, *source, sink);
   }
   return DistributeRun(
-      unit_lowerer, frame, segments, stream.block_bits, *source, sink);
+      lowerer, frame, segments, stream.block_bits, *source, sink);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

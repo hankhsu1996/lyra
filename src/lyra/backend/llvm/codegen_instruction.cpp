@@ -48,7 +48,6 @@
 #include "lyra/runtime/object_layout.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/declared_member_storage.hpp"
-#include "lyra/support/float_width.hpp"
 #include "lyra/support/integral_operation.hpp"
 #include "lyra/support/layout.hpp"
 #include "lyra/support/library_decl.hpp"
@@ -248,14 +247,22 @@ auto CodeGenFunction::LowerRvalue(
       value);
 }
 
-// Reading a place answers with the value it holds, where it lies, whatever
-// storage that is: a cell's contents are asked of the cell, and anything else
-// is its own address. A value of a type held as itself is read out of that
-// address.
 auto CodeGenFunction::LoadPlace(
     const lir::Place& place, lir::TypeId result_type)
     -> diag::Result<llvm::Value*> {
-  llvm::Type* const result = module_->Types().Map(result_type);
+  auto address = ContentsAddress(place, result_type);
+  if (!address) {
+    return address;
+  }
+  return LoadOperand(builder_, result_type, *address);
+}
+
+// What a place holds lies where its storage says, whatever storage that is: a
+// cell's contents are asked of the cell, and anything else is at the place's
+// own address.
+auto CodeGenFunction::ContentsAddress(
+    const lir::Place& place, lir::TypeId held_type)
+    -> diag::Result<llvm::Value*> {
   auto wrapper = lowering_.WrapperPlaceOf(place);
   if (!wrapper) {
     return std::unexpected(std::move(wrapper.error()));
@@ -273,13 +280,10 @@ auto CodeGenFunction::LoadPlace(
     return std::unexpected(std::move(address.error()));
   }
   if (const std::optional<support::ValueDomain> cell =
-          lowering_.PlaceValueCellDomain(place, result_type)) {
+          lowering_.PlaceValueCellDomain(place, held_type)) {
     return ValueCellContents(*cell, *address);
   }
-  if (module_->Unit().types.Get(result_type).HasAggregateEvaluationKind()) {
-    return *address;
-  }
-  return builder_.CreateLoad(result, *address);
+  return *address;
 }
 
 // A value lies at an offset in what holds it, or is reached through the
@@ -378,9 +382,29 @@ auto CodeGenFunction::LowerStore(const lir::StoreInstr& store)
     return builder_.CreateCall(
         module_->RuntimeFunction(entry.symbol, abi), *args);
   };
-  // The value, and then where the place lies, for what `at` does with both.
-  const auto at_the_place = [&](const auto& at) -> Lowered {
-    auto value = LowerOperand(store.value);
+  // A store writes into a value that is already there, so whatever names that
+  // storage goes on naming it.
+  const auto written_over = [&](llvm::Value* value,
+                                llvm::Value* address) -> Lowered {
+    if (!HasAggregateEvaluationKind(stored)) {
+      StoreInto(PlaceRef{.address = address, .type = stored}, value, builder_);
+      return nullptr;
+    }
+    auto assigned = AssignValue(stored, value, address);
+    if (!assigned) {
+      return std::unexpected(std::move(assigned.error()));
+    }
+    return nullptr;
+  };
+  // The value as an entry takes the one it stores, which follows the storage.
+  const auto lowered_for = [&](const EntryCall& entry) {
+    return LowerArgument(store.value, entry.abi.args.at(1).mode);
+  };
+  // The value `lowered` answers, and then where the place lies, for what `at`
+  // does with both.
+  const auto at_the_place = [&](const auto& lowered,
+                                const auto& at) -> Lowered {
+    auto value = lowered();
     if (!value) {
       return std::unexpected(std::move(value.error()));
     }
@@ -398,44 +422,30 @@ auto CodeGenFunction::LowerStore(const lir::StoreInstr& store)
             if (!address) {
               return std::unexpected(std::move(address.error()));
             }
-            auto value = LowerOperand(store.value);
+            auto value = lowered_for(wrapper.entry);
             if (!value) {
               return std::unexpected(std::move(value.error()));
             }
             return stored_by(wrapper.entry, *address, *value);
           },
           [&](const CellEntryStore& cell) -> Lowered {
-            return at_the_place([&](llvm::Value* value, llvm::Value* address) {
-              return stored_by(cell.entry, address, value);
-            });
+            return at_the_place(
+                [&] { return lowered_for(cell.entry); },
+                [&](llvm::Value* value, llvm::Value* address) {
+                  return stored_by(cell.entry, address, value);
+                });
           },
           [&](const CellStore& cell) -> Lowered {
             return at_the_place(
-                [&](llvm::Value* value, llvm::Value* address) -> Lowered {
-                  auto assigned = AssignValue(
-                      stored, value, HeldContentsAt(address, cell.contents));
-                  if (!assigned) {
-                    return std::unexpected(std::move(assigned.error()));
-                  }
-                  return nullptr;
+                [&] { return LowerOperand(store.value); },
+                [&](llvm::Value* value, llvm::Value* address) {
+                  return written_over(
+                      value, HeldContentsAt(address, cell.contents));
                 });
           },
-          // A store writes into a value that is already there, so whatever
-          // names that storage goes on naming it.
           [&](const AddressStore&) -> Lowered {
             return at_the_place(
-                [&](llvm::Value* value, llvm::Value* address) -> Lowered {
-                  if (!module_->Unit()
-                           .types.Get(stored)
-                           .HasAggregateEvaluationKind()) {
-                    return builder_.CreateStore(value, address);
-                  }
-                  auto written = AssignValue(stored, value, address);
-                  if (!written) {
-                    return std::unexpected(std::move(written.error()));
-                  }
-                  return nullptr;
-                });
+                [&] { return LowerOperand(store.value); }, written_over);
           }},
       *form);
 }
@@ -467,6 +477,9 @@ auto CodeGenFunction::FilledWithZeros(
 auto CodeGenFunction::LowerUse(
     const lir::UseInstr& use, const DestinationRef& destination)
     -> diag::Result<llvm::Value*> {
+  if (!HasAggregateEvaluationKind(TypeOf(destination))) {
+    return LowerOperand(use.operand);
+  }
   if (const auto* place = std::get_if<PlaceRef>(&destination);
       place != nullptr &&
       FilledWithZeros(use.operand, place->type, place->address)) {
@@ -475,10 +488,9 @@ auto CodeGenFunction::LowerUse(
   // A constant lying in storage lies nowhere until it is put there, so it is
   // made where it goes.
   if (const auto* constant = std::get_if<lir::ConstOperand>(&use.operand)) {
-    if (llvm::Value* const out = StorageOf(destination)) {
-      StoreConstant(*constant, out);
-      return out;
-    }
+    llvm::Value* const out = StorageOf(destination);
+    StoreConstant(*constant, out);
+    return out;
   }
   auto value = LowerOperand(use.operand);
   if (!value) {
@@ -488,11 +500,6 @@ auto CodeGenFunction::LowerUse(
       Overloaded{
           [&](const PendingOperand&) { return value; },
           [&](const PlaceRef& place) -> diag::Result<llvm::Value*> {
-            if (!module_->Unit()
-                     .types.Get(place.type)
-                     .HasAggregateEvaluationKind()) {
-              return value;
-            }
             auto relocated = RelocateValue(place.type, *value, place.address);
             if (!relocated) {
               return std::unexpected(std::move(relocated.error()));
@@ -720,7 +727,7 @@ auto CodeGenFunction::ArrayElementAddress(
           ? Planes{.value = position.value,
                    .unknown =
                        llvm::ConstantInt::get(position.value->getType(), 0)}
-          : LoadPosition(position);
+          : PositionPlanes(position);
   llvm::Value* const known = builder_.CreateIsNull(named.unknown);
   llvm::Value* const counted = builder_.CreateICmpULT(
       builder_.CreateZExtOrTrunc(named.value, builder_.getInt64Ty()), count);
@@ -789,9 +796,6 @@ auto CodeGenFunction::MemberStorage(
 auto CodeGenFunction::OpenedReferent(llvm::Value* reference, lir::TypeId type)
     -> llvm::Value* {
   const lir::Type& referring = module_->Unit().types.Get(type);
-  if (referring.Is<lir::UnmanagedRefType>()) {
-    return HeldAddress(reference);
-  }
   if (referring.Is<lir::ManagedRefType>()) {
     throw InternalError(
         "llvm codegen: a class handle is dereferenced by a step, where the "
@@ -964,10 +968,10 @@ auto CodeGenFunction::LowerBinary(
                 builder_.getInt8Ty(), *address, by);
           },
           [&](const IdentityOperator&) -> Lowered {
-            return LowerIdentityComparison(binary, result_type, out);
+            return LowerIdentityComparison(binary, result_type);
           },
           [&](const RealOperator&) -> Lowered {
-            return LowerRealBinary(binary, result_type, out);
+            return LowerRealBinary(binary, result_type);
           },
           [&](const IntegralOperator&) -> Lowered {
             auto lhs = LowerOperand(binary.lhs);
@@ -993,15 +997,16 @@ auto CodeGenFunction::LowerBinary(
 auto CodeGenFunction::LowerEntryBinary(
     const lir::BinaryInstr& binary, const EntryCall& entry,
     lir::TypeId result_type, llvm::Value* out) -> diag::Result<llvm::Value*> {
-  auto lhs = LowerOperand(binary.lhs);
+  auto lhs = LowerArgument(binary.lhs, entry.abi.args.at(0).mode);
   if (!lhs) {
     return std::unexpected(std::move(lhs.error()));
   }
-  auto rhs = LowerOperand(binary.rhs);
+  auto rhs = LowerArgument(binary.rhs, entry.abi.args.at(1).mode);
   if (!rhs) {
     return std::unexpected(std::move(rhs.error()));
   }
   const std::array<llvm::Value*, 2> values{*lhs, *rhs};
+  llvm::Value* const built_in = StorageForAnswer(result_type, out);
   const auto call = [&](ReturnInfo ret) -> diag::Result<llvm::CallInst*> {
     const LlvmFnAbi abi = AtMachineTypes(*module_, entry.abi, ret);
     auto args = module_->BuildCallArgs(builder_, abi, values);
@@ -1009,7 +1014,7 @@ auto CodeGenFunction::LowerEntryBinary(
       return std::unexpected(std::move(args.error()));
     }
     if (std::holds_alternative<ReturnIndirect>(ret)) {
-      args->push_back(out);
+      args->push_back(built_in);
     }
     return builder_.CreateCall(
         module_->RuntimeFunction(entry.symbol, abi), *args);
@@ -1020,9 +1025,9 @@ auto CodeGenFunction::LowerEntryBinary(
       if (!called) {
         return std::unexpected(std::move(called.error()));
       }
-      return out;
+      return LoadOperand(builder_, result_type, built_in);
     }
-    // The entry answers the scalar, which is held here as a value of the type
+    // The entry answers the scalar, which is taken here as a value of the type
     // the instruction states.
     case lir::BinaryAnswer::kOneBit: {
       const std::optional<value::IntegralShape> answer =
@@ -1036,8 +1041,8 @@ auto CodeGenFunction::LowerEntryBinary(
       if (!called) {
         return std::unexpected(std::move(called.error()));
       }
-      StoreComparisonAnswer(builder_, *called, out, *answer);
-      return out;
+      return ComparisonAnswer(
+          PlanesOfComparisonAnswer(builder_, *called, *answer), result_type);
     }
   }
   throw InternalError("llvm codegen: unknown binary answer");
@@ -1112,7 +1117,7 @@ auto CodeGenFunction::LowerMachineBinary(
 // 6.14, 25.9), which is the machine comparison of the two addresses, answered
 // as the one-bit value of the design the instruction states.
 auto CodeGenFunction::LowerIdentityComparison(
-    const lir::BinaryInstr& binary, lir::TypeId result_type, llvm::Value* out)
+    const lir::BinaryInstr& binary, lir::TypeId result_type)
     -> diag::Result<llvm::Value*> {
   auto lhs = LowerOperand(binary.lhs);
   if (!lhs) {
@@ -1122,16 +1127,13 @@ auto CodeGenFunction::LowerIdentityComparison(
   if (!rhs) {
     return std::unexpected(std::move(rhs.error()));
   }
-  llvm::Value* const left = HeldAddress(*lhs);
-  llvm::Value* const right = HeldAddress(*rhs);
-  llvm::Value* same = nullptr;
   switch (binary.op) {
     case lir::BinaryOp::kEquality:
-      same = builder_.CreateICmpEQ(left, right);
-      break;
+      return KnownComparisonAnswer(
+          builder_.CreateICmpEQ(*lhs, *rhs), result_type);
     case lir::BinaryOp::kInequality:
-      same = builder_.CreateICmpNE(left, right);
-      break;
+      return KnownComparisonAnswer(
+          builder_.CreateICmpNE(*lhs, *rhs), result_type);
     case lir::BinaryOp::kAdd:
     case lir::BinaryOp::kSub:
     case lir::BinaryOp::kMul:
@@ -1152,20 +1154,13 @@ auto CodeGenFunction::LowerIdentityComparison(
           "llvm codegen: a reference owning nothing has only its equality "
           "operators (LRM 6.14) -- please report this as a bug");
   }
-  return StoreComparison(same, result_type, out);
+  throw InternalError("llvm codegen: unknown binary operator");
 }
 
-auto CodeGenFunction::StoreComparison(
-    llvm::Value* holds, lir::TypeId result_type, llvm::Value* out)
-    -> llvm::Value* {
-  StoreComparisonAnswer(
-      builder_, builder_.CreateZExt(holds, builder_.getInt8Ty()), out,
-      module_->Types().RequiredIntegralShapeOf(result_type));
-  return out;
-}
-
-auto CodeGenFunction::HeldAddress(llvm::Value* reference) -> llvm::Value* {
-  return builder_.CreateLoad(module_->Types().Ptr(), reference);
+auto CodeGenFunction::KnownComparisonAnswer(
+    llvm::Value* holds, lir::TypeId type) -> llvm::Value* {
+  return ComparisonAnswer(
+      Planes{.value = holds, .unknown = builder_.getFalse()}, type);
 }
 
 // LRM 6.12 makes a real the IEEE 754 value of its width, so its arithmetic and
@@ -1177,7 +1172,7 @@ auto CodeGenFunction::HeldAddress(llvm::Value* reference) -> llvm::Value* {
 // and the unordered inequality true, as LRM 11.4.5 compares two reals as
 // values.
 auto CodeGenFunction::LowerRealBinary(
-    const lir::BinaryInstr& binary, lir::TypeId result_type, llvm::Value* out)
+    const lir::BinaryInstr& binary, lir::TypeId result_type)
     -> diag::Result<llvm::Value*> {
   auto lhs = LowerOperand(binary.lhs);
   if (!lhs) {
@@ -1187,25 +1182,20 @@ auto CodeGenFunction::LowerRealBinary(
   if (!rhs) {
     return std::unexpected(std::move(rhs.error()));
   }
-  const lir::TypeId operand_type = OperandType(binary.lhs);
-  llvm::Value* const left = HeldFloat(*lhs, operand_type);
-  llvm::Value* const right = HeldFloat(*rhs, operand_type);
-  const auto computed = [&](llvm::Value* value) -> llvm::Value* {
-    builder_.CreateStore(value, out);
-    return out;
-  };
+  llvm::Value* const left = *lhs;
+  llvm::Value* const right = *rhs;
   const auto compared = [&](llvm::Value* holds) -> llvm::Value* {
-    return StoreComparison(holds, result_type, out);
+    return KnownComparisonAnswer(holds, result_type);
   };
   switch (binary.op) {
     case lir::BinaryOp::kAdd:
-      return computed(builder_.CreateFAdd(left, right));
+      return builder_.CreateFAdd(left, right);
     case lir::BinaryOp::kSub:
-      return computed(builder_.CreateFSub(left, right));
+      return builder_.CreateFSub(left, right);
     case lir::BinaryOp::kMul:
-      return computed(builder_.CreateFMul(left, right));
+      return builder_.CreateFMul(left, right);
     case lir::BinaryOp::kDiv:
-      return computed(builder_.CreateFDiv(left, right));
+      return builder_.CreateFDiv(left, right);
     case lir::BinaryOp::kEquality:
       return compared(builder_.CreateFCmpOEQ(left, right));
     case lir::BinaryOp::kInequality:
@@ -1238,21 +1228,6 @@ auto CodeGenFunction::LowerRealBinary(
   throw InternalError("llvm codegen: unknown binary operator");
 }
 
-auto CodeGenFunction::HeldFloat(llvm::Value* real, lir::TypeId type)
-    -> llvm::Value* {
-  return builder_.CreateLoad(FloatOf(type), real);
-}
-
-auto CodeGenFunction::FloatOf(lir::TypeId type) -> llvm::Type* {
-  switch (module_->Unit().types.Get(type).Get<lir::RealType>().width) {
-    case support::FloatWidth::k32:
-      return builder_.getFloatTy();
-    case support::FloatWidth::k64:
-      return builder_.getDoubleTy();
-  }
-  throw InternalError("llvm codegen: unknown real width");
-}
-
 auto CodeGenFunction::LowerUnary(
     const lir::UnaryInstr& unary, lir::TypeId result_type, llvm::Value* out)
     -> diag::Result<llvm::Value*> {
@@ -1280,9 +1255,7 @@ auto CodeGenFunction::LowerUnary(
   // arrives here.
   if (module_->Unit().types.Get(operand_type).Is<lir::RealType>() &&
       unary.op == lir::UnaryOp::kMinus) {
-    builder_.CreateStore(
-        builder_.CreateFNeg(HeldFloat(*operand, operand_type)), out);
-    return out;
+    return builder_.CreateFNeg(*operand);
   }
   throw InternalError(
       "llvm codegen: a unary operator over a value no instruction computes -- "
@@ -1343,9 +1316,8 @@ auto CodeGenFunction::LowerCast(
   // A constant lies nowhere until it is put where the value read as another
   // type goes, and is the same bytes there.
   if (const auto* constant = std::get_if<lir::ConstOperand>(&cast.operand);
-      constant != nullptr &&
-      types.Get(operand_type).HasAggregateEvaluationKind() &&
-      types.Get(result_type).HasAggregateEvaluationKind()) {
+      constant != nullptr && HasAggregateEvaluationKind(operand_type) &&
+      HasAggregateEvaluationKind(result_type)) {
     llvm::Value* const out = StorageOf(destination);
     StoreConstant(*constant, out);
     return out;
@@ -1354,40 +1326,20 @@ auto CodeGenFunction::LowerCast(
   if (!operand) {
     return std::unexpected(std::move(operand.error()));
   }
-  // A reference owning nothing is held where the address it is lies, so it is
-  // read as that address and made by putting one there; whether it is true is
-  // whether the address is null (LRM 6.14).
-  if (types.Get(operand_type).Is<lir::UnmanagedRefType>() &&
-      !types.Get(result_type).Is<lir::UnmanagedRefType>()) {
-    llvm::Value* const held = HeldAddress(*operand);
-    if (types.Get(result_type).Is<lir::MachineBoolType>()) {
-      return builder_.CreateIsNotNull(held);
+  // A reference owning nothing is the address it holds, and whether it is true
+  // is whether that is null (LRM 6.14). A real is the machine float of its
+  // width (LRM 6.12), and whether it is true is whether it differs from zero,
+  // which a NaN does (LRM 12.4).
+  if (types.Get(result_type).Is<lir::MachineBoolType>()) {
+    if (types.Get(operand_type).Is<lir::UnmanagedRefType>()) {
+      return builder_.CreateIsNotNull(*operand);
     }
-    return held;
-  }
-  if (types.Get(result_type).Is<lir::UnmanagedRefType>() &&
-      !types.Get(operand_type).Is<lir::UnmanagedRefType>()) {
-    llvm::Value* const storage = StorageOf(destination);
-    builder_.CreateStore(*operand, storage);
-    return storage;
-  }
-  // A real is held where the IEEE value it is lies (LRM 6.12), so it is read
-  // as the machine float of its width and made by putting one there; whether
-  // it is true is whether it differs from zero, which a NaN does (LRM 12.4).
-  if (types.Get(operand_type).Is<lir::RealType>()) {
-    llvm::Value* const held = HeldFloat(*operand, operand_type);
-    if (types.Get(result_type).Is<lir::MachineBoolType>()) {
+    if (types.Get(operand_type).Is<lir::RealType>()) {
       return builder_.CreateFCmpUNE(
-          held, llvm::ConstantFP::getZero(held->getType()));
+          *operand, llvm::ConstantFP::getZero((*operand)->getType()));
     }
-    return held;
   }
-  if (types.Get(result_type).Is<lir::RealType>()) {
-    llvm::Value* const storage = StorageOf(destination);
-    builder_.CreateStore(*operand, storage);
-    return storage;
-  }
-  llvm::Type* target = module_->Types().Map(result_type);
+  llvm::Type* const target = module_->Types().Map(result_type);
   if ((*operand)->getType() == target) {
     return *operand;
   }
@@ -1608,34 +1560,29 @@ auto CodeGenFunction::ResolveCall(
     const lir::CallInstr& call, lir::TypeId result_type,
     llvm::function_ref<llvm::Value*()> return_slot)
     -> diag::Result<ResolvedCall> {
+  auto abi = arranger_.LlvmFnAbiOf(call, result_type);
+  if (!abi) {
+    return std::unexpected(std::move(abi.error()));
+  }
   std::vector<llvm::Value*> operands;
   operands.reserve(call.args.size());
-  for (const lir::Operand& arg : call.args) {
-    auto lowered = LowerOperand(arg);
+  for (const auto& [arg, arranged] : std::views::zip(call.args, abi->args)) {
+    auto lowered = LowerArgument(arg, arranged.mode);
     if (!lowered) {
       return std::unexpected(std::move(lowered.error()));
     }
     operands.push_back(*lowered);
-  }
-  auto abi = arranger_.LlvmFnAbiOf(call, result_type);
-  if (!abi) {
-    return std::unexpected(std::move(abi.error()));
   }
   auto args = module_->BuildCallArgs(builder_, *abi, operands);
   if (!args) {
     return std::unexpected(std::move(args.error()));
   }
   // Storage for what the callee builds goes last, whichever kind of callee it
-  // is: an entry of the library and a body of this program take it alike. An
-  // immediate is put in its storage once the callee has answered it.
-  std::optional<lir::TypeId> returned_immediate;
+  // is: an entry of the library and a body of this program take it alike.
   llvm::Value* const slot = std::visit(
       Overloaded{
           [](const ReturnDirect&) -> llvm::Value* { return nullptr; },
-          [&](const ReturnImmediate& immediate) {
-            returned_immediate = immediate.type;
-            return return_slot();
-          },
+          [](const ReturnImmediate&) -> llvm::Value* { return nullptr; },
           [&](const ReturnIndirect&) {
             llvm::Value* const built_in = return_slot();
             args->push_back(built_in);
@@ -1650,8 +1597,8 @@ auto CodeGenFunction::ResolveCall(
       .callee = *callee,
       .args = *std::move(args),
       .attributes = module_->Types().AttributesOf(*abi),
-      .return_slot = slot,
-      .returned_immediate = returned_immediate};
+      .ret = abi->ret,
+      .return_slot = slot};
 }
 
 auto CodeGenFunction::LowerOperandRefs(std::span<const lir::Operand> operands)
@@ -1761,7 +1708,10 @@ auto CodeGenFunction::LowerCall(
                     builder_.getInt64(size)));
           },
           [&](const NoElementAnswer& answer) -> Lowered {
-            return CallNoElement(answer.entry);
+            return CallNoElement(answer.entry)
+                .transform([&](llvm::Value* answered) {
+                  return LibraryAnswer(TypeOf(destination), answered);
+                });
           },
           [&](const TypeRecordAddress& record) -> Lowered {
             auto address = module_->ValueTypeRecord(record.type);
@@ -1811,7 +1761,9 @@ auto CodeGenFunction::LowerOrdinaryCall(
               // A transient answered in storage is given storage of its own,
               // as rustc gives an operand local storage for an indirect
               // return.
-              [&](const PendingOperand&) { return StorageOf(destination); },
+              [&](const PendingOperand&) {
+                return StorageForAnswer(result_type, StorageOf(destination));
+              },
               [](const PlaceRef& place) { return place.address; }},
           destination);
     });
@@ -1820,16 +1772,19 @@ auto CodeGenFunction::LowerOrdinaryCall(
     }
     llvm::Value* const answered = EmitCallOrInvoke(
         resolved->callee, resolved->args, resolved->attributes);
-    if (resolved->returned_immediate.has_value()) {
-      // An answer exists only where the call returned to.
-      llvm::IRBuilder<> at(
-          invoke_dest_.has_value() ? invoke_dest_->normal
-                                   : builder_.GetInsertBlock());
-      at.SetCurrentDebugLocation(builder_.getCurrentDebugLocation());
-      module_->Types().StoreImmediate(
-          at, *resolved->returned_immediate, answered, resolved->return_slot);
-    }
-    return resolved->return_slot != nullptr ? resolved->return_slot : answered;
+    return std::visit(
+        Overloaded{
+            [&](const ReturnDirect&) {
+              return LibraryAnswer(result_type, answered);
+            },
+            [&](const ReturnImmediate&) { return answered; },
+            // An answer going into a place was built there already.
+            [&](const ReturnIndirect&) -> llvm::Value* {
+              return std::holds_alternative<PlaceRef>(destination)
+                         ? nullptr
+                         : LoadOnReturn(result_type, resolved->return_slot);
+            }},
+        resolved->ret);
   };
   return std::visit(
       Overloaded{
@@ -1848,6 +1803,9 @@ auto CodeGenFunction::LowerOrdinaryCall(
             return nullptr;
           },
           [&](const lir::CopyValueTarget&) -> Lowered {
+            if (!HasAggregateEvaluationKind(result_type)) {
+              return LowerOperand(call.args.at(0));
+            }
             llvm::Value* const out = StorageOf(destination);
             if (FilledWithZeros(call.args.at(0), result_type, out)) {
               return out;
@@ -1859,6 +1817,9 @@ auto CodeGenFunction::LowerOrdinaryCall(
             return CopyValue(result_type, *copied, out);
           },
           [&](const lir::RelocateValueTarget&) -> Lowered {
+            if (!HasAggregateEvaluationKind(result_type)) {
+              return LowerOperand(call.args.at(0));
+            }
             llvm::Value* const out = StorageOf(destination);
             if (FilledWithZeros(call.args.at(0), result_type, out)) {
               return out;
@@ -1982,8 +1943,8 @@ auto CodeGenFunction::OuterBitRuns(std::span<const BitsPartRef> parts)
     const BitsPartRef& part = parts[i];
     llvm::Value* const slot =
         builder_.CreateConstInBoundsGEP2_64(all, storage, 0, i);
-    builder_.CreateStore(
-        part.start.value, builder_.CreateStructGEP(crossing, slot, 0));
+    llvm::Value* const start = LocationOf(part.start.type, part.start.value);
+    builder_.CreateStore(start, builder_.CreateStructGEP(crossing, slot, 0));
     llvm::Value* const width = llvm::ConstantInt::get(
         count, module_->Types().RequiredIntegralShapeOf(part.type).width);
     builder_.CreateStore(width, builder_.CreateStructGEP(crossing, slot, 1));
@@ -1999,7 +1960,7 @@ auto CodeGenFunction::LoadBits(
   const lir::TypeId whole = lir::PlaceTypeBefore(
       module_->Unit(), *fn_, place, std::ssize(holding.chain));
   // Where the value the bits lie in lies, read where it is.
-  auto at = LoadPlace(holding, whole);
+  auto at = ContentsAddress(holding, whole);
   if (!at) {
     return std::unexpected(std::move(at.error()));
   }
@@ -2007,24 +1968,28 @@ auto CodeGenFunction::LoadBits(
   if (!parts) {
     return std::unexpected(std::move(parts.error()));
   }
-  if (ReadBitsInPlace(*at, whole, *parts, result_type, out)) {
-    return out;
+  if (const std::optional<llvm::Value*> read =
+          ReadBitsInPlace(*at, whole, *parts, result_type, out)) {
+    return *read;
   }
-  // Bits past what a frame keeps are read by one call, which crosses every
-  // part but the last in a span and the last as where the bits start.
+  // Any other bits are read by one call, which crosses every part but the last
+  // in a span and the last as where the bits start, and builds the answer in
+  // storage it is handed.
   const EntryCall entry =
       lowering_.BitsLoadCallOf(whole, parts->back().start.type, result_type);
   const LlvmFnAbi abi = AtMachineTypes(
       *module_, entry.abi, ReturnDirect{.type = module_->Types().Void()});
+  llvm::Value* const built_in = StorageForAnswer(result_type, out);
   const std::array<llvm::Value*, 4> operands{
       *at, OuterBitRuns(std::span(*parts).first(parts->size() - 1)),
-      parts->back().start.value, out};
+      LocationOf(parts->back().start.type, parts->back().start.value),
+      built_in};
   auto args = module_->BuildCallArgs(builder_, abi, operands);
   if (!args) {
     return std::unexpected(std::move(args.error()));
   }
   builder_.CreateCall(module_->RuntimeFunction(entry.symbol, abi), *args);
-  return out;
+  return LoadOperand(builder_, result_type, built_in);
 }
 
 auto CodeGenFunction::StoreBits(const lir::StoreInstr& store)
@@ -2094,7 +2059,8 @@ auto CodeGenFunction::StoreBits(const lir::StoreInstr& store)
           std::array{
               *designation,
               OuterBitRuns(std::span(*parts).first(parts->size() - 1)),
-              parts->back().start.value, *written});
+              LocationOf(parts->back().start.type, parts->back().start.value),
+              LocationOf(written_type, *written)});
     };
     return std::visit(Overloaded{store_value, insert_bits}, *form)
         .transform([] -> llvm::Value* { return nullptr; });
@@ -2126,8 +2092,9 @@ auto CodeGenFunction::StoreBitsAt(
   const LlvmFnAbi abi = AtMachineTypes(
       *module_, entry.abi, ReturnDirect{.type = module_->Types().Void()});
   const std::array<llvm::Value*, 4> operands{
-      at, OuterBitRuns(parts.first(parts.size() - 1)), parts.back().start.value,
-      bits.value};
+      at, OuterBitRuns(parts.first(parts.size() - 1)),
+      LocationOf(parts.back().start.type, parts.back().start.value),
+      LocationOf(bits.type, bits.value)};
   auto args = module_->BuildCallArgs(builder_, abi, operands);
   if (!args) {
     return std::unexpected(std::move(args.error()));
@@ -2315,14 +2282,12 @@ auto CodeGenFunction::SelectorArgs(
     std::vector<LlvmArgAbi>& arranged, std::vector<llvm::Value*>& args)
     -> diag::Result<void> {
   for (std::size_t i = 0; i < operands.size(); ++i) {
-    auto lowered = LowerOperand(operands[i]);
+    auto lowered = LowerArgument(operands[i], modes[i]);
     if (!lowered) {
       return std::unexpected(std::move(lowered.error()));
     }
     arranged.push_back(
-        LlvmArgAbi{
-            .type = module_->Types().Map(OperandType(operands[i])),
-            .mode = modes[i]});
+        LlvmArgAbi{.type = (*lowered)->getType(), .mode = modes[i]});
     auto crossed = module_->BuildCallArg(builder_, modes[i], *lowered, args);
     if (!crossed) {
       return std::unexpected(std::move(crossed.error()));
@@ -2362,9 +2327,7 @@ auto CodeGenFunction::LowerDiscriminant(
     const lir::DiscriminantInstr& read, lir::TypeId result_type)
     -> diag::Result<llvm::Value*> {
   const lir::TypeId tagged = lir::PlaceType(module_->Unit(), *fn_, read.place);
-  // The union is read where it lies, which a load of a value laid out by its
-  // type answers with.
-  auto address = LoadPlace(read.place, tagged);
+  auto address = ContentsAddress(read.place, tagged);
   if (!address) {
     return std::unexpected(std::move(address.error()));
   }
@@ -2405,9 +2368,14 @@ auto CodeGenFunction::LowerOperand(const lir::Operand& operand)
             return llvm::ConstantInt::get(
                 llvm::Type::getInt64Ty(module_->Context()), measured());
           },
-          // A constant's bytes are data of the module, and a value of a type
-          // held where its bytes lie is that data's address.
+          // A constant's bytes are data of the module: an immediate is read out
+          // of them, and any other value is named by where they lie.
           [&](const lir::ConstantRef& c) -> diag::Result<llvm::Value*> {
+            const lir::ConstantDecl& stated =
+                module_->Unit().constants.Get(c.constant);
+            if (IsImmediate(stated.type)) {
+              return module_->ImmediateConstant(stated.type, stated.value);
+            }
             return module_->GetAddrOfConstant(c.constant);
           },
           // The promise is the storage the frame was identified by as it
@@ -2423,10 +2391,38 @@ auto CodeGenFunction::LowerOperand(const lir::Operand& operand)
       operand);
 }
 
-// A constant is the bytes it is laid out as, put in the frame where a value of
-// its type is held where it lies, since whoever takes the value may take it out
-// of there. A machine boolean is one byte held and one bit computed with, as
-// clang tells `emitForMemory` from a constant standing as a scalar, and the
+// An entry of the library takes a value of the design where it lies, so an
+// immediate it takes is put in storage for the call, unless it is a constant
+// the unit holds, which lies in the module's data already.
+auto CodeGenFunction::LowerArgument(
+    const lir::Operand& operand, const PassMode& mode)
+    -> diag::Result<llvm::Value*> {
+  const lir::TypeId type = OperandType(operand);
+  if (!IsImmediate(type) || std::holds_alternative<PassImmediate>(mode)) {
+    return LowerOperand(operand);
+  }
+  if (const auto* constant = std::get_if<lir::ConstantRef>(&operand)) {
+    return module_->GetAddrOfConstant(constant->constant);
+  }
+  if (const auto* constant = std::get_if<lir::ConstOperand>(&operand)) {
+    return LocationOfConstant(*constant);
+  }
+  return LowerOperand(operand).transform(
+      [&](llvm::Value* value) { return LocationOf(type, value); });
+}
+
+auto CodeGenFunction::LocationOfConstant(const lir::ConstOperand& constant)
+    -> llvm::Value* {
+  llvm::Value* const storage =
+      LifetimeEndsAfterInstr(StorageFor(constant.type));
+  StoreConstant(constant, storage);
+  return storage;
+}
+
+// A constant named by where it lies is put in the frame, since whoever takes
+// the value may take it out of there, and any other is the registers it is
+// computed with. A machine boolean is one byte held and one bit computed with,
+// as clang tells `emitForMemory` from a constant standing as a scalar, and the
 // void value has no bytes, so nothing stands for it.
 auto CodeGenFunction::LowerConstOperand(const lir::ConstOperand& constant)
     -> llvm::Value* {
@@ -2434,11 +2430,11 @@ auto CodeGenFunction::LowerConstOperand(const lir::ConstOperand& constant)
   if (type.Is<lir::VoidType>()) {
     return nullptr;
   }
-  if (type.HasAggregateEvaluationKind()) {
-    llvm::Value* const storage =
-        LifetimeEndsAfterInstr(StorageFor(constant.type));
-    StoreConstant(constant, storage);
-    return storage;
+  if (HasAggregateEvaluationKind(constant.type)) {
+    return LocationOfConstant(constant);
+  }
+  if (IsImmediate(constant.type)) {
+    return module_->ImmediateConstant(constant.type, constant.value);
   }
   llvm::Constant* const data =
       module_->ValueData(constant.type, constant.value);

@@ -73,18 +73,15 @@ class CodeGenFunction {
     llvm::FunctionCallee callee;
     std::vector<llvm::Value*> args;
     llvm::AttributeList attributes;
-    // The storage the answer lies in: handed to the callee last, which builds
-    // it there, or filled with the immediate the callee answers; nothing where
-    // its convention returns the value directly.
+    // How its answer comes back.
+    ReturnInfo ret;
+    // The storage the callee builds its answer in where that is how it comes
+    // back, and nothing otherwise.
     llvm::Value* return_slot;
-    // The type of the immediate the callee answers, none where it answers
-    // none.
-    std::optional<lir::TypeId> returned_immediate = std::nullopt;
   };
 
-  // What each of the body's parameters reads: the argument it is handed, or,
-  // for one handed an immediate, frame storage holding it, as clang gives a
-  // scalar parameter a slot of its own.
+  // The value of each of the body's parameters: the argument it is handed, or,
+  // for one handed as the fields of a structure, that structure.
   auto BindParameters() -> void;
   // Makes what is emitted next stand at `span` for a debugger, where the
   // module states lines, as clang's `ApplyDebugLocation` does.
@@ -140,11 +137,30 @@ class CodeGenFunction {
   auto FrameStorage(llvm::Type* type) -> llvm::Value*;
   // Frame storage of the size and alignment `layout` states.
   auto LaidOutStorage(support::Layout layout) -> llvm::Value*;
-  // Where a value of `type` an instruction makes is built: storage for a value
-  // lying in storage, as clang builds a class-type result through `sret`, and
-  // nothing for any other value, which the instruction answers as itself. LIR
-  // states where each is ended.
+  // Frame storage a value of `type` is laid out in.
   auto StorageFor(lir::TypeId type) -> llvm::Value*;
+  // The storage a callee builds an answer of `type` in: `out`, or, for an
+  // immediate, which is given none, storage lasting as long as the instruction,
+  // from which it is loaded once the call returned.
+  auto StorageForAnswer(lir::TypeId type, llvm::Value* out) -> llvm::Value*;
+  // Whether a value of `type` is a scalar of the design computed with in
+  // registers, which the library takes by where it lies.
+  [[nodiscard]] auto IsImmediate(lir::TypeId type) const -> bool;
+  // Whether an operand of `type` names its value by where it lies, as clang's
+  // function of this name answers; any other is the value itself.
+  [[nodiscard]] auto HasAggregateEvaluationKind(lir::TypeId type) const -> bool;
+  // The operand the value of `type` lying at `address` is, as rustc's
+  // `load_operand` makes one: that address, or the value loaded from it.
+  auto LoadOperand(
+      llvm::IRBuilderBase& at, lir::TypeId type, llvm::Value* address)
+      -> llvm::Value*;
+  // The same of what the call just made answered, read where the call returned
+  // to, since an answer exists nowhere else.
+  auto LoadOnReturn(lir::TypeId type, llvm::Value* address) -> llvm::Value*;
+  // The operand of `type` an entry of the library just called answered with by
+  // returning `answered`: where the value lies, for one held in storage, and
+  // the value itself otherwise.
+  auto LibraryAnswer(lir::TypeId type, llvm::Value* answered) -> llvm::Value*;
   // Where the bytes of frame storage come into use and go out of it, named as
   // clang names the two. Nothing is emitted where the body states no
   // lifetimes.
@@ -164,7 +180,8 @@ class CodeGenFunction {
   auto LocalStorage(lir::TypeId type) -> diag::Result<llvm::Value*>;
   // Leaves what was computed where `destination` says, as rustc's
   // `store_return`: a pending transient becomes that value, and a value not
-  // built in storage is stored into its place.
+  // built in storage is stored into its place. No `value` says that what
+  // computed it built it in that place already.
   void StoreInto(
       const DestinationRef& destination, llvm::Value* value,
       llvm::IRBuilderBase& at);
@@ -198,7 +215,9 @@ class CodeGenFunction {
       -> diag::Result<llvm::Value*>;
   auto AssignValue(lir::TypeId type, llvm::Value* value, llvm::Value* out)
       -> diag::Result<void>;
-  // Where the value `value` of `type` lies, which is what a step of it takes.
+  // Where the value `value` of `type` lies, which is what a step of it and an
+  // entry of the library take: one that is no address of itself is put in
+  // storage that lasts as long as the instruction.
   auto LocationOf(lir::TypeId type, llvm::Value* value) -> llvm::Value*;
   // The storage a place names: its type, how a member of that type is held
   // where the place lies -- nothing for the parts of an object, which its class
@@ -252,9 +271,10 @@ class CodeGenFunction {
   // `op` applied to `operands`, answering at `answer_type`: the instructions
   // it is on planes where the operation is stated that way, and a call on the
   // library's entry otherwise.
-  // An integral answer is laid out in `out`, which is what this answers with;
-  // a machine answer is the value itself. `out` may be an operand's own
-  // storage, every operand being read before anything is written.
+  // An answer lying in storage is laid out in `out`, which is what this answers
+  // with; an immediate and a machine answer are the value itself. `out` may be
+  // an operand's own storage, every operand being read before anything is
+  // written.
   auto LowerIntegral(
       support::IntegralOp op, std::span<const OperandRef> operands,
       lir::TypeId answer_type, llvm::Value* out) -> llvm::Value*;
@@ -277,13 +297,13 @@ class CodeGenFunction {
       llvm::Value* at, lir::TypeId whole, std::span<const BitsPartRef> parts,
       const OperandRef& bits) -> diag::Result<void>;
   // The bits `parts` name, outermost first, of the value of type `whole` lying
-  // at `at`, written into `out` as a value of `answer_type`, as instructions:
-  // on planes within one word, and from the words the bits span past it.
-  // Emits nothing and answers false where the bits are more than a frame keeps
-  // in a value wider than a word.
+  // at `at`, as a value of `answer_type`, built in `out` where it lies in
+  // storage, as instructions: on planes within one word, and from the words the
+  // bits span past it. Emits nothing and answers nothing of any other bits,
+  // those of a one-word value read wider than a word among them.
   auto ReadBitsInPlace(
       llvm::Value* at, lir::TypeId whole, std::span<const BitsPartRef> parts,
-      lir::TypeId answer_type, llvm::Value* out) -> bool;
+      lir::TypeId answer_type, llvm::Value* out) -> std::optional<llvm::Value*>;
   // Each operand a call states, with the type it is a value of.
   auto LowerOperandRefs(std::span<const lir::Operand> operands)
       -> diag::Result<std::vector<OperandRef>>;
@@ -385,8 +405,11 @@ class CodeGenFunction {
       const lir::DiscriminantInstr& read, lir::TypeId result_type)
       -> diag::Result<llvm::Value*>;
   // What `place` holds, as a value of `result_type` is handed on: the value
-  // itself, or the address of one laid out by its type.
+  // itself, or the address of one lying in storage.
   auto LoadPlace(const lir::Place& place, lir::TypeId result_type)
+      -> diag::Result<llvm::Value*>;
+  // Where the value of `held_type` that `place` holds lies.
+  auto ContentsAddress(const lir::Place& place, lir::TypeId held_type)
       -> diag::Result<llvm::Value*>;
   auto LowerStore(const lir::StoreInstr& store) -> diag::Result<llvm::Value*>;
   // Puts `operand` at `out` as a fill of zeros where it is a constant of no
@@ -396,10 +419,11 @@ class CodeGenFunction {
   auto LowerUse(const lir::UseInstr& use, const DestinationRef& destination)
       -> diag::Result<llvm::Value*>;
   // What a place ending in steps selecting bits holds: the bits, read from the
-  // value they lie in where it lies into `out`, as instructions where they are
-  // stated on planes or reached by words, and by the library's selection
-  // otherwise. Bits lie at no address of their own, so a read of them makes a
-  // value, as a binary operation's does, rather than naming one.
+  // value they lie in where it lies, and into `out` where a value of them lies
+  // in storage, as instructions where they are stated on planes or reached by
+  // words, and by the library's selection otherwise. Bits lie at no address of
+  // their own, so a read of them makes a value, as a binary operation's does,
+  // rather than naming one.
   auto LoadBits(
       const lir::Place& place, lir::TypeId result_type, llvm::Value* out)
       -> diag::Result<llvm::Value*>;
@@ -431,23 +455,17 @@ class CodeGenFunction {
       const lir::BinaryInstr& binary, lir::Signedness signedness)
       -> diag::Result<llvm::Value*>;
   auto LowerIdentityComparison(
-      const lir::BinaryInstr& binary, lir::TypeId result_type, llvm::Value* out)
+      const lir::BinaryInstr& binary, lir::TypeId result_type)
       -> diag::Result<llvm::Value*>;
-  auto LowerRealBinary(
-      const lir::BinaryInstr& binary, lir::TypeId result_type, llvm::Value* out)
+  auto LowerRealBinary(const lir::BinaryInstr& binary, lir::TypeId result_type)
       -> diag::Result<llvm::Value*>;
-  // The machine boolean `holds` stored in `out` as the answer of a comparison
-  // stated at `result_type`, which is integral.
-  auto StoreComparison(
-      llvm::Value* holds, lir::TypeId result_type, llvm::Value* out)
+  // The one-bit value of `type` a comparison answers, whose planes `answer`
+  // states.
+  auto ComparisonAnswer(Planes answer, lir::TypeId type) -> llvm::Value*;
+  // The same of a comparison that is always true or false, as the machine
+  // boolean `holds` says.
+  auto KnownComparisonAnswer(llvm::Value* holds, lir::TypeId type)
       -> llvm::Value*;
-  // The address a reference owning nothing holds, read where the reference
-  // lies.
-  auto HeldAddress(llvm::Value* reference) -> llvm::Value*;
-  // The machine float a real of `type` is, read where the real lies.
-  auto HeldFloat(llvm::Value* real, lir::TypeId type) -> llvm::Value*;
-  // The machine float a real of `type` is laid out as.
-  auto FloatOf(lir::TypeId type) -> llvm::Type*;
   auto LowerUnary(
       const lir::UnaryInstr& unary, lir::TypeId result_type, llvm::Value* out)
       -> diag::Result<llvm::Value*>;
@@ -458,7 +476,12 @@ class CodeGenFunction {
   // The body a table of bodies holds at `slot`.
   auto BodyAt(llvm::Value* table, std::uint64_t slot) -> llvm::Value*;
 
+  // The value `operand` names: itself, or the address of one lying in storage.
   auto LowerOperand(const lir::Operand& operand) -> diag::Result<llvm::Value*>;
+  // The same as a call hands it over where it crosses as `mode`: an immediate
+  // that does not cross in registers is handed as where it lies.
+  auto LowerArgument(const lir::Operand& operand, const PassMode& mode)
+      -> diag::Result<llvm::Value*>;
 
   // Whether this body's call protocol is the coroutine one. Such a body is
   // emitted with LLVM coroutine intrinsics and split into a resumable form by
@@ -489,7 +512,7 @@ class CodeGenFunction {
   auto AccessGranted(lir::TypeId address_type) const -> PlaceAccess;
   // The planes of `position`, which has to be stated as the position type
   // every ordinal of the layer above is brought to.
-  auto LoadPosition(const OperandRef& position) -> Planes;
+  auto PositionPlanes(const OperandRef& position) -> Planes;
   // Where the element `position` names lies in the fixed-size unpacked array
   // lying at `array`: arithmetic on where the array lies. A position naming no
   // element reaches what the array's type answers for one (LRM 7.4.5), the
@@ -506,7 +529,9 @@ class CodeGenFunction {
   auto ResolvePlaceAddress(const lir::Place& place, PlaceAccess access)
       -> diag::Result<llvm::Value*>;
   auto LowerConstOperand(const lir::ConstOperand& constant) -> llvm::Value*;
-  // The bytes of `constant`, of a type lying in storage, written at `out`.
+  // Storage holding `constant` that lasts as long as the instruction.
+  auto LocationOfConstant(const lir::ConstOperand& constant) -> llvm::Value*;
+  // The bytes of `constant`, a value of the design, written at `out`.
   void StoreConstant(const lir::ConstOperand& constant, llvm::Value* out);
   auto LowerTerminatorInto(const lir::Terminator& terminator)
       -> diag::Result<void>;
@@ -532,12 +557,11 @@ class CodeGenFunction {
       -> lir::TypeId;
   [[nodiscard]] auto DomainOf(lir::TypeId type) const
       -> diag::Result<support::ValueDomain>;
-  // The contents of the wrapper at `wrapper`, as the storage a read of them
-  // answers with.
+  // Where the contents of the wrapper at `wrapper` lie.
   auto ContentsOf(
       support::ValueDomain domain, support::LibraryDecl declared,
       llvm::Value* wrapper) -> llvm::Value*;
-  // The handle of the value the value cell at `cell` holds, which is not the
+  // Where the value the value cell at `cell` holds lies, which is not the
   // cell's own address for every domain.
   auto ValueCellContents(support::ValueDomain domain, llvm::Value* cell)
       -> llvm::Value*;

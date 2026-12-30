@@ -104,8 +104,7 @@ auto LowerSFormatSystemSubroutineCallStmt(
   // LRM 21.3.3: the formatted text reaches output_var under the LRM 5.9
   // string-literal assignment rules.
   auto stored = AppendStores(
-      process.Owner(), steps.Frame(), *out_or,
-      body.Add(*std::move(call_expr_or)));
+      process, steps.Frame(), *out_or, body.Add(*std::move(call_expr_or)));
   if (!stored) return std::unexpected(std::move(stored.error()));
   return steps.BuildStatement();
 }

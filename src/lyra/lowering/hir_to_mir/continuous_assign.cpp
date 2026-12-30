@@ -632,10 +632,10 @@ struct PlaceShare {
 // of its places, of which there are `places`, as there were when its drivers
 // attached.
 auto CutAcross(
-    UnitLowerer& owner, const WalkFrame& frame, const Lvalue& named,
+    ExprLowerer& lowerer, const WalkFrame& frame, const Lvalue& named,
     const ValueAndEnable& given, std::size_t places)
     -> diag::Result<std::vector<PlaceShare>> {
-  auto values = Shares(owner, frame, named, given.value);
+  auto values = Shares(lowerer, frame, named, given.value);
   if (!values) return std::unexpected(std::move(values.error()));
   if (values->size() != places) {
     throw InternalError(
@@ -644,7 +644,7 @@ auto CutAcross(
   }
   std::optional<std::vector<Share>> enables;
   if (given.enable.has_value()) {
-    auto cut = Shares(owner, frame, named, *given.enable);
+    auto cut = Shares(lowerer, frame, named, *given.enable);
     if (!cut) return std::unexpected(std::move(cut.error()));
     enables = *std::move(cut);
   }
@@ -1037,25 +1037,27 @@ auto ContinuousDriveLowerer::SharesOf(
     const WalkFrame& frame, const Lvalue& named,
     const ValueAndEnable& given) const
     -> diag::Result<std::vector<PlaceShare>> {
-  UnitLowerer& owner = lowerer_->Owner();
+  ExprLowerer expr_lowerer = lowerer_->Expressions();
   mir::Builder block = frame.Builder();
   // A value given alone is what its output takes too, so one cut serves every
   // place.
   if (!given.enable.has_value()) {
     return CutAcross(
-        owner, frame, named, AtTarget(block, named, given), writes_.size());
+        expr_lowerer, frame, named, AtTarget(block, named, given),
+        writes_.size());
   }
   std::vector<PlaceShare> to_positions;
   if (std::ranges::any_of(writes_, TakesPositions)) {
     auto cut = CutAcross(
-        owner, frame, named, AtTarget(block, named, given), writes_.size());
+        expr_lowerer, frame, named, AtTarget(block, named, given),
+        writes_.size());
     if (!cut) return std::unexpected(std::move(cut.error()));
     to_positions = *std::move(cut);
   }
   std::vector<PlaceShare> to_output;
   if (!std::ranges::all_of(writes_, TakesPositions)) {
     auto cut = CutAcross(
-        owner, frame, named,
+        expr_lowerer, frame, named,
         AtTarget(
             block, named,
             ValueAndEnable{

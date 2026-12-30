@@ -209,16 +209,26 @@ void StorePlanes(
     llvm::IRBuilderBase& builder, Planes planes, llvm::Value* at,
     const value::IntegralShape& shape);
 
+// The planes of `immediate`, a value of type `shape` held in registers -- one,
+// or a pair where its bits may be x or z -- each cut to the value's width, and
+// the registers holding a value of those planes, each clear above the width.
+auto PlanesOfImmediate(
+    llvm::IRBuilderBase& builder, llvm::Value* immediate,
+    const value::IntegralShape& shape) -> Planes;
+auto ImmediateOfPlanes(
+    llvm::IRBuilderBase& builder, Planes planes,
+    const value::IntegralShape& shape) -> llvm::Value*;
+
 // The 0, 1 or x a comparison answers (LRM 11.4.4, 11.4.5) as the byte a runtime
 // entry answers it in -- the value bit, and above it whether it is unknown --
-// read out of a value of the one-bit type `answer` laid out at `at`, and laid
-// out there as one. A type that holds no x holds an unknown answer as 0 (LRM
-// 6.11.2).
+// read out of a value of the one-bit type `answer` laid out at `at`, and taken
+// as the planes of one. A type that holds no x holds an unknown answer as 0
+// (LRM 6.11.2).
 auto LoadComparisonAnswer(
     llvm::IRBuilderBase& builder, llvm::Value* at,
     const value::IntegralShape& answer) -> llvm::Value*;
-void StoreComparisonAnswer(
-    llvm::IRBuilderBase& builder, llvm::Value* scalar, llvm::Value* at,
-    const value::IntegralShape& answer);
+auto PlanesOfComparisonAnswer(
+    llvm::IRBuilderBase& builder, llvm::Value* scalar,
+    const value::IntegralShape& answer) -> Planes;
 
 }  // namespace lyra::backend::llvm_backend

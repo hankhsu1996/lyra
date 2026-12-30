@@ -29,6 +29,7 @@ assertions_of_one_clock: 64
 assignments_in_a_chain: 520
 bound_instances_each_by_a_directive: 64
 call_arguments: 256
+calls_in_a_task: 64
 case_items: 256
 chain_over_wide_values: 128
 class_members_each_asked_once: 32

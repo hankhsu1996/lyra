@@ -42,17 +42,17 @@ namespace lyra::lowering::hir_to_mir {
 namespace {
 
 auto Distribute(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame, const Lvalue& lvalue,
+    ExprLowerer& lowerer, const WalkFrame& frame, const Lvalue& lvalue,
     mir::ExprId value, const ShareSink& sink) -> diag::Result<void>;
 
 // The bits of `value`, held once as a vector of the join's type, that each
 // operand takes, the first operand the most significant ones (LRM 11.4.12),
 // each brought to its operand's type.
 auto DistributePacked(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame, const Lvalue& lvalue,
+    ExprLowerer& lowerer, const WalkFrame& frame, const Lvalue& lvalue,
     const LvalueJoin& join, mir::ExprId value, const ShareSink& sink)
     -> diag::Result<void> {
-  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const mir::IntegralType whole = unit.types.Get(lvalue.type).Integral();
   const mir::ExprId held = EvaluatedOnce(
@@ -69,11 +69,11 @@ auto DistributePacked(
     const std::uint64_t width = operand_type.Integral().bit_width;
     offset -= width;
     const mir::ExprId bits = block.Add(BuildPackedBitsRead(
-        unit_lowerer.Unit(), block, held, offset,
+        unit, block, held, offset,
         mir::PackedVectorOf(unit.types, width, whole.state_kind)));
     auto taken = Distribute(
-        unit_lowerer, frame, operand,
-        ConvertToType(unit, block, bits, operand.type), sink);
+        lowerer, frame, operand, ConvertToType(unit, block, bits, operand.type),
+        sink);
     if (!taken) return taken;
   }
   return {};
@@ -104,10 +104,10 @@ auto PatternMemberStep(
 }
 
 auto DistributeUnpacked(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame, const Lvalue& lvalue,
+    ExprLowerer& lowerer, const WalkFrame& frame, const Lvalue& lvalue,
     const LvalueJoin& join, mir::ExprId value, const ShareSink& sink)
     -> diag::Result<void> {
-  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   value = AtType(unit, block, value, lvalue.type);
   // Each operand's share is taken where it lies in what is distributed; a
@@ -119,8 +119,7 @@ auto DistributeUnpacked(
   for (std::size_t i = 0; i < join.operands.size(); ++i) {
     const mir::ExprId component = block.Add(StepRead(
         unit, block, PatternMemberStep(unit, block, lvalue.type, i), held));
-    auto taken =
-        Distribute(unit_lowerer, frame, join.operands[i], component, sink);
+    auto taken = Distribute(lowerer, frame, join.operands[i], component, sink);
     if (!taken) return taken;
   }
   return {};
@@ -146,16 +145,16 @@ void DistributeSlice(
 }
 
 auto Distribute(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame, const Lvalue& lvalue,
+    ExprLowerer& lowerer, const WalkFrame& frame, const Lvalue& lvalue,
     mir::ExprId value, const ShareSink& sink) -> diag::Result<void> {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   return std::visit(
       Overloaded{
           [&](const AccessPath& place) -> diag::Result<void> {
             sink(
                 Share{
                     .place = place,
-                    .value = frame.Builder().AsValue(
-                        unit_lowerer.Unit().types, value)});
+                    .value = frame.Builder().AsValue(unit.types, value)});
             return {};
           },
           [&](const LvalueJoin& join) -> diag::Result<void> {
@@ -163,22 +162,21 @@ auto Distribute(
                 Overloaded{
                     [&](const PackedJoin&) {
                       return DistributePacked(
-                          unit_lowerer, frame, lvalue, join, value, sink);
+                          lowerer, frame, lvalue, join, value, sink);
                     },
                     [&](const UnpackedJoin&) {
                       return DistributeUnpacked(
-                          unit_lowerer, frame, lvalue, join, value, sink);
+                          lowerer, frame, lvalue, join, value, sink);
                     }},
                 join.kind);
           },
           [&](const LvalueSlice& slice) -> diag::Result<void> {
-            DistributeSlice(
-                unit_lowerer.Unit(), frame, slice, lvalue.type, value, sink);
+            DistributeSlice(unit, frame, slice, lvalue.type, value, sink);
             return {};
           },
           [&](const StreamTarget& stream) -> diag::Result<void> {
             return DistributeStreamTarget(
-                unit_lowerer, frame, stream, value, lvalue.span, sink);
+                lowerer, frame, stream, value, lvalue.span, sink);
           }},
       lvalue.form);
 }
@@ -378,10 +376,10 @@ auto PlacesWritten(
 }
 
 auto Shares(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame, const Lvalue& lvalue,
+    ExprLowerer& lowerer, const WalkFrame& frame, const Lvalue& lvalue,
     mir::ExprId value) -> diag::Result<std::vector<Share>> {
   std::vector<Share> shares;
-  auto taken = Distribute(unit_lowerer, frame, lvalue, value, [&](Share share) {
+  auto taken = Distribute(lowerer, frame, lvalue, value, [&](Share share) {
     shares.push_back(std::move(share));
   });
   if (!taken) return std::unexpected(std::move(taken.error()));
@@ -389,19 +387,20 @@ auto Shares(
 }
 
 auto AppendStores(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame, const Lvalue& lvalue,
+    ExprLowerer& lowerer, const WalkFrame& frame, const Lvalue& lvalue,
     mir::ExprId value) -> diag::Result<void> {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const auto store = [&](const Share& share) {
     block.AppendStmt(
         mir::ExprStmt{
-            .expr = block.Add(BuildStoreExpr(
-                unit_lowerer.Unit(), block, share.place, share.value))});
+            .expr = block.Add(
+                BuildStoreExpr(unit, block, share.place, share.value))});
   };
   // One place alone has no other store to be ordered against and takes the
   // value as it was named.
   if (std::holds_alternative<AccessPath>(lvalue.form)) {
-    return Distribute(unit_lowerer, frame, lvalue, value, store);
+    return Distribute(lowerer, frame, lvalue, value, store);
   }
   // What several places take is held in a local of its own before any place
   // is located, so a place written first changes nothing a later one is taken
@@ -410,9 +409,9 @@ auto AppendStores(
   const mir::ExprId held = MaterializedTemporary(frame, value);
   Lvalue located = lvalue;
   ForEachPlace(located, [&](AccessPath& place) {
-    place = Settled(unit_lowerer.Unit(), frame, std::move(place));
+    place = Settled(unit, frame, std::move(place));
   });
-  return Distribute(unit_lowerer, frame, located, held, store);
+  return Distribute(lowerer, frame, located, held, store);
 }
 
 namespace {

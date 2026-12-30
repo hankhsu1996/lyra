@@ -343,8 +343,7 @@ auto LowerMemFileSystemSubroutineCallStmt(
     const mir::LocalId loaded = DeclareLocal(step_frame, changed->incoming);
     own_code(support::BuiltinFn::kLoadWords, body.LocalPlace(loaded, mem_type));
     auto stored = AppendStores(
-        unit_lowerer, step_frame, changed->lvalue,
-        body.ReadLocal(loaded, mem_type));
+        process, step_frame, changed->lvalue, body.ReadLocal(loaded, mem_type));
     if (!stored) return std::unexpected(std::move(stored.error()));
   }
 

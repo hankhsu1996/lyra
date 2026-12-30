@@ -30,8 +30,6 @@
 #include "lyra/support/runtime_object.hpp"
 #include "lyra/support/value_domain.hpp"
 #include "lyra/value/integral.hpp"
-#include "lyra/value/integral_words.hpp"
-#include "lyra/value/scalar.hpp"
 
 namespace lyra::backend::llvm_backend {
 
@@ -356,23 +354,6 @@ auto ImplicitArgOf(const std::optional<Realization>& realization)
 
 }  // namespace
 
-auto IsImmediate(const lir::Type& type) -> bool {
-  const std::optional<lir::Holding> held = type.HeldAs();
-  if (!held.has_value()) {
-    return false;
-  }
-  const auto* scalar = std::get_if<value::Scalar>(&*held);
-  return scalar != nullptr &&
-         std::visit(
-             Overloaded{
-                 [](const value::IntegralScalar& integral) {
-                   return integral.width <= value::kWidestPrimitiveBits;
-                 },
-                 [](const value::RealScalar&) { return true; },
-                 [](const value::UnmanagedRefScalar&) { return true; }},
-             *scalar);
-}
-
 auto ArrangeBodyCall(
     const lir::TypePool& types, std::span<const StatedOperand> operands)
     -> FnAbi {
@@ -385,7 +366,7 @@ auto ArrangeBodyCall(
             .mode = std::visit(
                 Overloaded{
                     [&](const ValueOperand& value) -> PassMode {
-                      if (IsImmediate(types.Get(value.type))) {
+                      if (types.Get(value.type).IsImmediate()) {
                         return PassImmediate{.type = value.type};
                       }
                       return PassDirect{};

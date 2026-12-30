@@ -30,26 +30,27 @@
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/accesses.hpp"
 #include "lyra/lowering/ast_to_hir/inferred_clocking.hpp"
-#include "lyra/lowering/ast_to_hir/lifetime_extension.hpp"
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/lowering/ast_to_hir/statement/assertions.hpp"
 #include "lyra/lowering/ast_to_hir/statement/blocks.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/variable_uses.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
-void ProcessLowerer::AnalyzeLifetimeExtended(
+void ProcessLowerer::AnalyzeVariableUses(
     std::span<const slang::ast::VariableSymbol* const> declared_ahead,
     const slang::ast::Statement& body) {
-  lifetime_extended_ = CollectLifetimeExtendedVars(declared_ahead, body);
+  variable_uses_ = CollectVariableUses(
+      Owner().Sensitivity(), ContainingSymbol(), declared_ahead, body);
 }
 
 void ProcessLowerer::ExtendLifetimes(
     std::span<const slang::ast::VariableSymbol* const> vars) {
   for (const slang::ast::VariableSymbol* var : vars) {
-    if (!HasStaticStorage(*var)) lifetime_extended_.insert(var);
+    if (!HasStaticStorage(*var)) variable_uses_.lifetime_extended.insert(var);
   }
 }
 
@@ -74,7 +75,7 @@ auto ProcessLowerer::Run(
   const WalkFrame frame =
       parent_frame.WithProceduralBody(&body, body_owner).WithOpenScope(&root);
 
-  AnalyzeLifetimeExtended({}, proc.getBody());
+  AnalyzeVariableUses({}, proc.getBody());
   auto root_stmt_or = LowerStmt(proc.getBody(), frame);
   if (!root_stmt_or) return std::unexpected(std::move(root_stmt_or.error()));
   const hir::StmtId root_stmt = body.stmts.Add(*std::move(root_stmt_or));
@@ -160,7 +161,7 @@ auto ProcessLowerer::RunConcurrentAssertion(
 
   std::optional<hir::ConcurrentAssertion> assertion;
   if (EvaluatedInSimulation(as, Owner().AssertionPolicy())) {
-    AnalyzeLifetimeExtended({}, proc.getBody());
+    AnalyzeVariableUses({}, proc.getBody());
     const auto span = frontend::PointSpanOf(proc.location);
     auto assertion_or = LowerConcurrentAssertion(*this, frame, as, span);
     if (!assertion_or) {
@@ -198,7 +199,7 @@ auto ProcessLowerer::DeclareProceduralVar(
 void ProcessLowerer::DefineProceduralVar(
     hir::ProceduralBody& body, hir::ProceduralVarId id,
     const slang::ast::VariableSymbol& var, hir::TypeId type,
-    std::optional<hir::ExprId> init) {
+    std::optional<hir::ExprId> init) const {
   if (HasStaticStorage(var)) {
     throw InternalError(
         "ProcessLowerer::DefineProceduralVar: a static variable is a "
@@ -206,11 +207,13 @@ void ProcessLowerer::DefineProceduralVar(
         "body -- please report this as a bug");
   }
   body.code.procedural_vars.Define(
-      id, hir::ProceduralVarDecl{
-              .name = std::string{var.name},
-              .type = type,
-              .lifetime_extended = lifetime_extended_.contains(&var),
-              .init = init});
+      id,
+      hir::ProceduralVarDecl{
+          .name = std::string{var.name},
+          .type = type,
+          .lifetime_extended = variable_uses_.lifetime_extended.contains(&var),
+          .observed = variable_uses_.observed.contains(&var),
+          .init = init});
 }
 
 auto ProcessLowerer::AddProceduralVar(
@@ -232,6 +235,7 @@ auto ProcessLowerer::AddEvaluatorParameter(
               .name = std::string{var.name},
               .type = type,
               .lifetime_extended = false,
+              .observed = false,
               .init = std::nullopt});
   return id;
 }

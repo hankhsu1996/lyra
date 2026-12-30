@@ -11,7 +11,6 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
-#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/source/span_id.hpp"
@@ -25,10 +24,10 @@ namespace lyra::lowering::hir_to_mir {
 
 // The bits `value` makes as a stream, re-ordered as `stream` says and cut
 // among its operands, each share handed to `sink` before the next operand is
-// cut.
+// cut. `lowerer` lowers the code that wrote `stream`.
 [[nodiscard]] auto DistributeStreamTarget(
-    UnitLowerer& unit_lowerer, const WalkFrame& frame,
-    const StreamTarget& stream, mir::ExprId value, source::SpanId span,
-    const ShareSink& sink) -> diag::Result<void>;
+    ExprLowerer& lowerer, const WalkFrame& frame, const StreamTarget& stream,
+    mir::ExprId value, source::SpanId span, const ShareSink& sink)
+    -> diag::Result<void>;
 
 }  // namespace lyra::lowering::hir_to_mir

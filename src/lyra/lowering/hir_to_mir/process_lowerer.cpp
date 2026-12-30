@@ -500,12 +500,12 @@ auto LowerTimedAlwaysProcess(
 
 // A formal each activation makes for itself (LRM 13.3.2) that brings a value
 // in: the parameter the call hands it through, which the variable starts at.
-// Where the body runs as a function call the variable is the parameter itself.
+// Where the variable is held as the value itself it is the parameter.
 auto DeclareParameterVar(
     ProcessLowerer& process, const WalkFrame& frame, hir::ProceduralVarId var,
     const hir::ProceduralVarDecl& decl) -> mir::LocalId {
   const mir::TypeId value_type = process.Owner().TranslateType(decl.type);
-  if (frame.runs_as_function_call && !decl.lifetime_extended) {
+  if (!decl.observed && !decl.lifetime_extended) {
     const mir::LocalId parameter = frame.bindings->DeclareProcedural(
         ProceduralOrigin{.var = var}, decl.name, value_type);
     process.MapProceduralVar(var, AutomaticVarBinding{.type = value_type});

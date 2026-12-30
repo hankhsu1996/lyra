@@ -74,7 +74,10 @@ def wanted_files(paths: list[str]) -> list[str]:
     listed = run(
         "git", "ls-files", "--cached", "--others", "--exclude-standard", "--", *paths
     )
-    return [f for f in listed.splitlines() if f.endswith(SUFFIXES)]
+    # The index still lists a file the working tree has deleted.
+    return [
+        f for f in listed.splitlines() if f.endswith(SUFFIXES) and (REPO / f).exists()
+    ]
 
 
 def reports() -> dict[Path, str]:

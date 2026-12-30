@@ -181,8 +181,7 @@ auto LowerHirDynamicCastExpr(
       LowerLvalue(lowerer, lowerer.HirExprs().Get(c.destination), taken_frame);
   if (!target_or) return std::unexpected(std::move(target_or.error()));
   auto stored = AppendStores(
-      lowerer.Owner(), taken_frame, *target_or,
-      read_value(taken_frame.Builder()));
+      lowerer, taken_frame, *target_or, read_value(taken_frame.Builder()));
   if (!stored) return std::unexpected(std::move(stored.error()));
 
   body.AppendStmt(

@@ -189,8 +189,7 @@ auto LowerProceduralContinuousAssignStmt(
   auto inner_target = LowerLvalue(process, hir_target, pass.Frame());
   if (!inner_target) return std::unexpected(std::move(inner_target.error()));
   auto shares = Shares(
-      unit_lowerer, pass.Frame(), *inner_target,
-      driving.Add(*std::move(source_or)));
+      process, pass.Frame(), *inner_target, driving.Add(*std::move(source_or)));
   if (!shares) return std::unexpected(std::move(shares.error()));
   std::vector<mir::LocalId> owned;
   owned.reserve(shares->size());

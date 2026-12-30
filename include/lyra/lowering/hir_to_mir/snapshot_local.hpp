@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
@@ -17,6 +19,12 @@ namespace lyra::lowering::hir_to_mir {
 // out as `init`.
 [[nodiscard]] auto DeclareLocal(const WalkFrame& frame, mir::ExprId init)
     -> mir::LocalId;
+
+// What `call` answers, held in a local of the block `frame` is lowering, or
+// none where it answers nothing, the call then standing as a statement.
+[[nodiscard]] auto HoldAnswer(
+    const mir::CompilationUnit& unit, const WalkFrame& frame, mir::ExprId call)
+    -> std::optional<mir::LocalId>;
 
 // A local of `type`, machine data, declared in the block `frame` is lowering
 // with no value, which the code writes before it reads, as a C variable

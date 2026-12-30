@@ -369,16 +369,22 @@ class Type {
   // not itself one.
   [[nodiscard]] auto IsOwnedStorageAddress() const -> bool;
 
-  // True for an owned value that lies in storage of its own, which an operand
-  // of it names by where it lies and a step of it is taken at: every owned
-  // value but a pointer owning what it points at, which is that address
-  // itself, as a Rust `Box` is.
+  // True for an owned value the library is handed by where it lies and builds
+  // in the storage it is handed: every owned value but a pointer owning what it
+  // points at, which is that address itself, as a Rust `Box` is.
   [[nodiscard]] auto IsHeldInStorage() const -> bool;
 
-  // True for a value that lies in storage of its own, owned or not: an owned
-  // one held there, and a structure of machine data, as clang's
-  // `hasAggregateEvaluationKind` answers for any C structure. An operand of one
-  // names it by where it lies, so a body making one keeps bytes for it.
+  // True for a scalar the machine target computes with in one register or,
+  // where its bits may be x or z, in two, as rustc's `Scalar` and `ScalarPair`
+  // are and clang's scalar and complex evaluation kinds: an integral value no
+  // wider than the widest integer the target has, a real, and a reference
+  // owning nothing. An operand of one is the value itself.
+  [[nodiscard]] auto IsImmediate() const -> bool;
+
+  // True for a value an operand names by where it lies, so a body making one
+  // keeps bytes for it: an owned value of more than a register or two, and a
+  // structure of machine data, as clang's `hasAggregateEvaluationKind` answers
+  // for any C structure.
   [[nodiscard]] auto HasAggregateEvaluationKind() const -> bool;
 
   // The type of the elements this one holds a sequence of, or nothing where it

@@ -10,19 +10,18 @@
 #include "lyra/value/object_ref.hpp"
 #include "lyra/value/real.hpp"
 #include "lyra/value/string.hpp"
-#include "lyra/value/tuple.hpp"
 #include "lyra/value/unmanaged_ref.hpp"
 
 namespace lyra::runtime {
 
 // The storage families over the value types no design shapes: a string, the two
-// reals, a reference owning nothing, a class handle, and the empty product a
-// body completes with when it produces nothing. Every design holds values of
-// these same types, so a family over one is a family the library can state in
-// full, and each declaration below says the library has already compiled it: a
-// unit that uses it refers to that copy instead of compiling its own, which
-// every unit would otherwise do for every family member it touches, leaving the
-// linker to discard all but one. A value type composed from a design's own
+// reals, a reference owning nothing, and a class handle, with the coroutine of
+// a body that completes with nothing. Every design holds values of these same
+// types, so a family over one is a family the library can state in full, and
+// each declaration below says the library has already compiled it: a unit that
+// uses it refers to that copy instead of compiling its own, which every unit
+// would otherwise do for every family member it touches, leaving the linker to
+// discard all but one. A value type composed from a design's own
 // declarations -- an integral type, an array, a structure -- is not here: a
 // unit compiled with the design's types compiles the families over them itself.
 //
@@ -108,7 +107,6 @@ extern template class CompletionSlot<value::Real>;
 extern template class CompletionSlot<value::ShortReal>;
 extern template class CompletionSlot<value::UnmanagedRef>;
 extern template class CompletionSlot<value::ObjectRef>;
-extern template class CompletionSlot<value::Tuple<>>;
 
 extern template class Coroutine<void>;
 extern template class Coroutine<value::String>;
@@ -116,19 +114,15 @@ extern template class Coroutine<value::Real>;
 extern template class Coroutine<value::ShortReal>;
 extern template class Coroutine<value::UnmanagedRef>;
 extern template class Coroutine<value::ObjectRef>;
-extern template class Coroutine<value::Tuple<>>;
 
 // Enabling a task is templated on the task's family as well as the enabling
 // frame's, which the statement of a class does not reach (C++ [temp.explicit]),
 // so each pair of families on this list that a design can join is stated too.
-// A frame that enables a task completes with nothing, as a process body or a
-// fork branch does, or with its outputs, as a task does; a task with none is
-// the one whose family is the library's.
+// A frame that enables a task completes with nothing, as a process body, a
+// fork branch or a task without outputs does, or with its outputs, which only
+// a unit's own types compose; so the one pair whose families are both the
+// library's is nothing enabling nothing.
 extern template auto Coroutine<void>::promise_type::await_transform(
-    const Coroutine<value::Tuple<>>&)
-    -> Coroutine<value::Tuple<>>::EnableAwaiter;
-extern template auto Coroutine<value::Tuple<>>::promise_type::await_transform(
-    const Coroutine<value::Tuple<>>&)
-    -> Coroutine<value::Tuple<>>::EnableAwaiter;
+    const Coroutine<void>&) -> Coroutine<void>::EnableAwaiter;
 
 }  // namespace lyra::runtime

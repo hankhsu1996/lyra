@@ -17,11 +17,14 @@
 #include <variant>
 #include <vector>
 
+#include <llvm/ADT/APInt.h>
 #include <llvm/ADT/ArrayRef.h>
+#include <llvm/Analysis/ConstantFolding.h>
 #include <llvm/IR/Attributes.h>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constant.h>
 #include <llvm/IR/Constants.h>
+#include <llvm/IR/DataLayout.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/GlobalVariable.h>
@@ -371,7 +374,7 @@ auto CodeGenModule::UnitFunctionByAddress(lir::FunctionId function)
       continue;
     }
     AppendExpandedArgs(
-        builder, types_.LoadImmediate(builder, immediate->type, handed), args);
+        builder, types_.Load(builder, immediate->type, handed), args);
   }
   if (std::holds_alternative<ReturnIndirect>(entered.ret)) {
     args.push_back(entry->getArg(next));
@@ -380,7 +383,7 @@ auto CodeGenModule::UnitFunctionByAddress(lir::FunctionId function)
   call->setAttributes(types_.AttributesOf(entered));
   if (answered != nullptr) {
     llvm::Value* const out = entry->getArg(next);
-    types_.StoreImmediate(builder, answered->type, call, out);
+    types_.Store(builder, answered->type, call, out);
     builder.CreateRet(out);
   } else if (call->getType()->isVoidTy()) {
     builder.CreateRetVoid();
@@ -565,18 +568,14 @@ auto CodeGenModule::AppendTypeArg(
 auto CodeGenModule::BuildCallArg(
     llvm::IRBuilderBase& builder, const PassMode& mode, llvm::Value* value,
     std::vector<llvm::Value*>& args) -> diag::Result<void> {
+  const auto alone = [&] -> diag::Result<void> {
+    AppendExpandedArgs(builder, value, args);
+    return {};
+  };
   return std::visit(
       Overloaded{
-          [&](const PassDirect&) -> diag::Result<void> {
-            AppendExpandedArgs(builder, value, args);
-            return {};
-          },
-          [&](const PassImmediate& immediate) -> diag::Result<void> {
-            AppendExpandedArgs(
-                builder, types_.LoadImmediate(builder, immediate.type, value),
-                args);
-            return {};
-          },
+          [&](const PassDirect&) { return alone(); },
+          [&](const PassImmediate&) { return alone(); },
           [&](const PassWithExtent& with) -> diag::Result<void> {
             const value::IntegralShape shape =
                 types_.RequiredIntegralShapeOf(with.type);
@@ -1054,6 +1053,33 @@ auto CodeGenModule::ValueData(lir::TypeId type, const lir::Constant& value)
           },
           [&](const lir::ConstantPointer& c) { return AddressOf(c.to); }},
       value.value);
+}
+
+auto CodeGenModule::ImmediateConstant(
+    lir::TypeId type, const lir::Constant& value) -> llvm::Constant* {
+  llvm::Constant* const data = ValueData(type, value);
+  const llvm::DataLayout& layout = module_->getDataLayout();
+  const auto read = [&](llvm::Type* as, std::uint64_t offset) {
+    llvm::Constant* const folded = llvm::ConstantFoldLoadFromConst(
+        data, as, llvm::APInt(64, offset), layout);
+    if (folded == nullptr) {
+      throw InternalError(
+          "llvm codegen: a constant's data holds no value of its type -- "
+          "please report this as a bug");
+    }
+    return folded;
+  };
+  auto* const pair = llvm::dyn_cast<llvm::StructType>(types_.Map(type));
+  if (pair == nullptr) {
+    return read(types_.Map(type), 0);
+  }
+  std::vector<llvm::Constant*> planes;
+  for (unsigned i = 0; i < pair->getNumElements(); ++i) {
+    planes.push_back(read(
+        pair->getElementType(i),
+        layout.getStructLayout(pair)->getElementOffset(i)));
+  }
+  return llvm::ConstantStruct::get(pair, planes);
 }
 
 auto CodeGenModule::AddressData(const lir::Constant& address)

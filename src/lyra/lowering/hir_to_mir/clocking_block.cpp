@@ -21,7 +21,6 @@
 #include "lyra/hir/timing.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
-#include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
@@ -463,7 +462,6 @@ auto LowerClockingLanding(
   const std::optional<PassCommitFields>& commit =
       fields.clockvars.Get(landing.clockvar).commit;
   const std::array params{unit.builtins.longint_type};
-  const mir::TypeId completion = CompletionPayloadType(unit, {});
   // The skew is waited out from the occurrence the drive matured at, which is
   // when this goes on; a delay of none is that occurrence's own slot.
   const auto delay_amount = [&](mir::Builder body, const WalkFrame& frame,
@@ -476,7 +474,7 @@ auto LowerClockingLanding(
     return body.Add(*std::move(amount));
   };
   return ScopeCoroutine(
-      unit_lowerer, ctor_frame, output.span, params, completion,
+      unit_lowerer, ctor_frame, output.span, params, unit.builtins.void_type,
       [&](const WalkFrame& frame,
           std::span<const mir::LocalId> taken) -> diag::Result<void> {
         mir::Builder body = frame.Builder();
@@ -547,12 +545,7 @@ auto LowerClockingLanding(
           }
           body.AppendStmt(*std::move(committed));
         }
-        body.AppendStmt(
-            mir::ReturnStmt{
-                .value = body.Add(
-                    mir::Expr{
-                        .data = mir::CompositeExpr{.parts = {}},
-                        .type = completion})});
+        body.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
         return {};
       });
 }

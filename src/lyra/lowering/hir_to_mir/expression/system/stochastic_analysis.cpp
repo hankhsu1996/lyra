@@ -97,8 +97,7 @@ auto LowerStochasticAnalysisSystemSubroutineCall(
     ExprLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     const support::StochasticAnalysisSystemSubroutineInfo& info)
     -> diag::Result<mir::Expr> {
-  auto& unit_lowerer = lowerer.Owner();
-  auto& unit = unit_lowerer.Unit();
+  auto& unit = lowerer.Owner().Unit();
   const auto& hir_exprs = lowerer.HirExprs();
   const Declaration declared = DeclarationOf(unit, info.kind);
   const std::vector<hir::ExprId> operands =
@@ -143,17 +142,18 @@ auto LowerStochasticAnalysisSystemSubroutineCall(
   }
 
   auto completion = BindCompletion(
-      unit_lowerer, step_frame,
+      lowerer, step_frame,
       mir::MakeRuntimeCall(
           unit, body, mir::Direct{.target = declared.entry},
           std::move(arguments), payload),
-      payload, writebacks);
+      writebacks);
   if (!completion) return std::unexpected(std::move(completion.error()));
+  // Every one of these hands back a status, so each completes with something.
   if (!declared.result.has_value()) {
-    return steps.Build(body.ReadLocal(*completion, payload));
+    return steps.Build(body.ReadLocal(completion->Local(), payload));
   }
   return steps.Build(ProjectCompletionComponent(
-      body, *completion, payload, kCompletionResult, *declared.result));
+      body, completion->Local(), payload, kCompletionResult, *declared.result));
 }
 
 }  // namespace lyra::lowering::hir_to_mir

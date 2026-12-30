@@ -254,7 +254,7 @@ auto StepJoin(
       frame, block.Add(BuildMirBinaryExpr(
                  unit, block, StepOperator(inc.op), before,
                  One(unit, block, stepped_at), stepped_at)));
-  auto stored = AppendStores(lowerer.Owner(), frame, reached->lvalue, after);
+  auto stored = AppendStores(lowerer, frame, reached->lvalue, after);
   if (!stored) return std::unexpected(std::move(stored.error()));
   return SteppedJoin{.before = before, .after = after};
 }
@@ -303,13 +303,13 @@ auto AssignToJoin(
   }
 
   if (deferred == nullptr) {
-    auto written = AppendStores(unit_lowerer, frame, lvalue, value);
+    auto written = AppendStores(lowerer, frame, lvalue, value);
     if (!written) return std::unexpected(std::move(written.error()));
     return value;
   }
   // A nonblocking assignment writes in a later region, and every member is
   // frozen where the statement is reached (LRM 10.4.2).
-  auto shares = Shares(unit_lowerer, frame, lvalue, value);
+  auto shares = Shares(lowerer, frame, lvalue, value);
   if (!shares) return std::unexpected(std::move(shares.error()));
   auto update = BuildDeferredStores(lowerer, frame, deferred->control, *shares);
   if (!update) return std::unexpected(std::move(update.error()));

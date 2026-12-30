@@ -67,14 +67,12 @@ auto SynthesizedFunction::Finish(std::optional<mir::ExprId> result)
       PayloadOf(unit, result.transform([&](mir::ExprId e) {
         return code_.Body().exprs.Get(e).type;
       }));
-  std::vector<mir::ExprId> parts;
-  if (result.has_value()) parts.push_back(*result);
   Body().AppendStmt(
-      mir::ReturnStmt{
-          .value = Body().Add(
-              mir::Expr{
-                  .data = mir::CompositeExpr{.parts = std::move(parts)},
-                  .type = payload})});
+      mir::ReturnStmt{.value = result.transform([&](mir::ExprId e) {
+        return Body().Add(
+            mir::Expr{
+                .data = mir::CompositeExpr{.parts = {e}}, .type = payload});
+      })});
   code_.params = std::move(params_);
   code_.result_type =
       SubroutineCallType(unit, hir::SubroutineKind::kFunction, payload);

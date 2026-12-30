@@ -21,12 +21,18 @@ namespace lyra::backend::llvm_backend {
 namespace {
 
 // How an operand of a call crosses, apart from what crosses with it.
-auto DirectOperand(CodeGenTypes& types, const StatedOperand& operand)
+auto OperandAtMachineType(
+    CodeGenTypes& types, const StatedOperand& operand, const PassMode& mode)
     -> LlvmArgAbi {
   return std::visit(
       Overloaded{
           [&](const ValueOperand& value) {
-            return CallArranger::DirectValue(types, value.type);
+            return LlvmArgAbi{
+                .type = std::holds_alternative<PassImmediate>(mode)
+                            ? types.Map(value.type)
+                            : types.MapForLibrary(value.type),
+                .extension = types.ExtensionOf(value.type),
+                .mode = mode};
           },
           [&](const MachineOperand& machine) {
             switch (machine.kind) {
@@ -50,11 +56,9 @@ auto AtMachineTypes(CodeGenModule& module, FnAbi abi, ReturnInfo ret)
   std::vector<LlvmArgAbi> args;
   args.reserve(abi.args.size());
   for (const ArgAbi& arg : abi.args) {
-    LlvmArgAbi value = DirectOperand(module.Types(), arg.operand);
+    LlvmArgAbi value =
+        OperandAtMachineType(module.Types(), arg.operand, arg.mode);
     value.mode = arg.mode;
-    if (const auto* immediate = std::get_if<PassImmediate>(&arg.mode)) {
-      value.type = module.Types().ImmediateType(immediate->type);
-    }
     args.push_back(value);
   }
   return LlvmFnAbi{
@@ -74,19 +78,11 @@ auto CallArranger::Direct(llvm::Type* type) -> LlvmArgAbi {
   return LlvmArgAbi{.type = type, .mode = PassDirect{}};
 }
 
-auto CallArranger::DirectValue(CodeGenTypes& types, lir::TypeId type)
-    -> LlvmArgAbi {
-  return LlvmArgAbi{
-      .type = types.Map(type),
-      .extension = types.ExtensionOf(type),
-      .mode = PassDirect{}};
-}
-
 auto CallArranger::ReturnOfBody(CodeGenModule& module, lir::TypeId type)
     -> ReturnInfo {
   CodeGenTypes& types = module.Types();
   const lir::Type& answered = module.Unit().types.Get(type);
-  if (IsImmediate(answered)) {
+  if (answered.IsImmediate()) {
     return ReturnImmediate{.type = type};
   }
   if (answered.HasAggregateEvaluationKind()) {
@@ -116,7 +112,7 @@ auto CallArranger::ReturnOf(
     return ReturnIndirect{.returned = module_->Types().Ptr()};
   }
   return ReturnDirect{
-      .type = module_->Types().Map(result_type),
+      .type = module_->Types().MapForLibrary(result_type),
       .extension = module_->Types().ExtensionOf(result_type)};
 }
 

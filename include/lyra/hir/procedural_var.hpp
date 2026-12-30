@@ -27,6 +27,11 @@ struct ProceduralVarDecl {
   // pre-pass over the body before the decl is interned, so it is known at
   // creation rather than discovered (and back-patched) at a later reference.
   bool lifetime_extended = false;
+  // Whether a process may wait on it: a wait of the body or of a branch it
+  // forks names it (LRM 9.4), or the body lends it to a task (LRM 13.5.2).
+  // Nothing else reaches a variable of a body, so where this is false no write
+  // to it has anyone to tell.
+  bool observed = false;
   // The declaration assignment the source wrote (`int x = 3`), made on each
   // entry to the declaring scope (LRM 6.21).
   std::optional<ExprId> init = std::nullopt;

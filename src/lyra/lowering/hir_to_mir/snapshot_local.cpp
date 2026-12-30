@@ -29,6 +29,17 @@ auto DeclareLocal(const WalkFrame& frame, mir::ExprId init) -> mir::LocalId {
   return local;
 }
 
+auto HoldAnswer(
+    const mir::CompilationUnit& unit, const WalkFrame& frame, mir::ExprId call)
+    -> std::optional<mir::LocalId> {
+  mir::Builder block = frame.Builder();
+  if (block.Get(call).type == unit.builtins.void_type) {
+    block.AppendStmt(mir::ExprStmt{.expr = call});
+    return std::nullopt;
+  }
+  return DeclareLocal(frame, call);
+}
+
 auto DeclareLocalWithNoValue(const WalkFrame& frame, mir::TypeId type)
     -> mir::LocalId {
   const mir::LocalId local = frame.bindings->DeclareAnonymous(type);

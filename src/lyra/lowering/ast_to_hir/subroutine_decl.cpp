@@ -485,7 +485,7 @@ auto LowerSubroutineDeclImpl(
   if (sym.returnValVar != nullptr) {
     declared_ahead.push_back(sym.returnValVar);
   }
-  lowerer.AnalyzeLifetimeExtended(declared_ahead, sym.getBody());
+  lowerer.AnalyzeVariableUses(declared_ahead, sym.getBody());
   // A call of a task every connected module defines runs each definition as a
   // process of its own (LRM 25.7.4), on the formals of the call.
   if (sym.flags.has(slang::ast::MethodFlags::InterfaceExtern) &&

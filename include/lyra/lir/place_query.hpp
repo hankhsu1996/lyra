@@ -60,7 +60,7 @@ auto IsPlaceLocal(const Function& fn, const Operand& operand) -> bool;
 // that already exists. A load names the value its place holds, where it lies,
 // except a load of bits, which lie at no address of their own; a cast reads a
 // value as another type, and makes one only where the result lies in storage
-// and what it reads lies nowhere yet, as a machine float put where a real lies;
+// and what it reads lies nowhere yet, as a constant wider than a register is;
 // and a library entry that answers with storage it was handed names that
 // storage. Every call, build, update and operator makes a value of its own, and
 // a value moved in is one too, as far as where it goes is concerned. Where that
