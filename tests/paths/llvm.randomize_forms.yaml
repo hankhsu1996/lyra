@@ -1,19 +1,43 @@
-# At which sizes a form of constraint `randomize_forms_tests` draws from is not
-# drawn evenly with a sixteenth of the node budget a run has: under each form,
-# how many elements its arrays have, by how many bits wide they are.
+# At which sizes a form of constraint `randomize_forms_tests` draws from falls
+# short of what a `randomize()` call promises, and how: `no answer` where it runs
+# out of work before it has any, `uneven` where it answers and says it cannot
+# give each solution its chance, `too much work` where it does and takes more
+# than is promised. Under each, how many elements its arrays have, by how many
+# bits wide they are.
 #
-# A form is held to exactly what is listed for it. A size that starts to miss
-# fails the run, and so does one listed that no longer does, until it is taken
-# out.
+# A form is held to exactly what is listed for it. A size that starts to fall
+# short, or to do so in another way, fails the run, and so does one listed that
+# no longer does, until it is taken out. Sizes other than 2, 8, 13 and 32 are
+# held by `randomize_forms_of_every_size_tests`, up to the last of those four
+# before the first with no even draw, so none past it is here.
 
-bits_set_in_all: {64: [32]}
-differ_and_ranges: {8: [32], 16: [32], 32: [32], 64: [32]}
-mode_of_product: {8: [8, 13, 32], 16: [2, 8, 13, 32], 32: [2, 8, 13, 32], 64: [2, 8, 13, 32]}
-ordered_and_total: {8: [8, 13, 32], 16: [8, 13, 32], 32: [8, 13, 32], 64: [8, 13, 32]}
-product_each: {16: [2, 8, 13, 32], 32: [2, 8, 13, 32], 64: [2, 8, 13, 32]}
-product_shared: {16: [2, 8, 13, 32], 32: [2, 8, 13, 32], 64: [2, 8, 13, 32]}
-product_wide: {32: [2, 8, 13, 32], 64: [2, 8, 13, 32]}
-product_wraps: {16: [2, 8, 13, 32], 32: [2, 8, 13, 32], 64: [2, 8, 13, 32]}
-regions_apart: {8: [32], 16: [32], 32: [32], 64: [32]}
-total_and_ones: {8: [32], 16: [13, 32], 32: [13, 32], 64: [13, 32]}
-two_budgets: {8: [32], 16: [32], 32: [32], 64: [32]}
+bits_set_in_all:
+  uneven: {64: [32]}
+differ_and_ranges:
+  uneven: {8: [32], 16: [32], 32: [32], 64: [32]}
+differ_and_total:
+  too much work: {8: [24, 25, 26, 27, 28, 29, 30, 31, 32], 16: [28, 29, 30, 31, 32], 32: [28, 29, 30, 31, 32], 64: [28, 29, 30, 31, 32]}
+mode_of_product:
+  uneven: {8: [8, 13, 32], 16: [2, 8, 13, 32], 32: [2, 8, 13, 32], 64: [2, 8, 13, 32]}
+  too much work: {8: [2]}
+ordered_and_total:
+  uneven: {8: [8, 13, 32], 16: [8, 13, 32], 32: [8, 13, 32], 64: [8, 13, 32]}
+product_each:
+  no answer: {64: [13, 32]}
+  uneven: {16: [2, 8, 13, 32], 32: [2, 8, 13, 32], 64: [2, 8]}
+product_shared:
+  uneven: {16: [2, 8, 13, 32], 32: [2, 8, 13, 32], 64: [2, 8, 13, 32]}
+  too much work: {8: [18, 21, 24, 28]}
+product_wide:
+  uneven: {32: [2, 8, 13, 32], 64: [2, 8, 13, 32]}
+  too much work: {16: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]}
+product_wraps:
+  uneven: {16: [2, 8, 13, 32], 32: [2, 8, 13, 32], 64: [2, 8, 13, 32]}
+regions_apart:
+  uneven: {8: [32], 16: [32], 32: [32], 64: [32]}
+  too much work: {8: [13], 16: [13], 32: [13], 64: [13]}
+total_and_ones:
+  uneven: {8: [32], 16: [13, 32], 32: [13, 32], 64: [13, 32]}
+  too much work: {8: [10], 16: [5, 6, 7, 8], 32: [5, 6, 7, 8], 64: [5, 6, 7, 8]}
+two_budgets:
+  uneven: {8: [32], 16: [32], 32: [32], 64: [32]}

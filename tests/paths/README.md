@@ -54,10 +54,12 @@ number stands for the class only while the generator of them is unchanged (`docs
 "What `randomize()` may draw"). Its entries are what the check reports, taken from a run, and one
 defect may be many of them, so the issue is of the defect and not of a number.
 
-The sizes at which a form of constraint is not drawn evenly with the nodes it is given are in
-`<path>.randomize_forms.yaml`, by the form, the width and the number of elements. Only that is
-recorded: a value drawn that is not legal, or a call that finds none where there is one, fails the
-run whatever the size.
+The sizes at which a form of constraint falls short of what `randomize()` promises are in
+`<path>.randomize_forms.yaml`, by the form, by whether it gives no answer, is not drawn evenly or
+takes too much work, by the width and by the number of elements. `<path>.randomize_mixtures.yaml`
+holds the same of the least mixtures of ordinary relations. Only that is recorded: a value drawn
+that is not legal, or a call that says there is none where there is one, fails the run at every size
+that is asked.
 
 A case appears in at most one of the records -- refused and wrong are different outcomes and a case
 recorded twice leaves no saying which it is held to. No record is a place for a failure that is

@@ -256,9 +256,19 @@ constraint within a bound (below), so the promise says where it is met:
 - A call that cannot give every solution its chance says so once for its place in the source.
 - The forms of constraint below are drawn evenly, or by their weights, for 1 to 32 values of 8 to 64
   bits, whatever state they read, with a sixteenth of the default node budget as with all of it,
-  which leaves room for what else a call asks. The exceptions are the sizes the tests record, which
-  only grow fewer ([testing_strategy.md](testing_strategy.md)). A constraint of no listed form is
-  promised the first two and no more.
+  which leaves room for what else a call asks. What that takes is bounded too: a draw's work follows
+  the bits it draws, and finding what a call chooses from, its weights' items too, takes at most a
+  sixteenth of what one question may plan on, since a call that is right and slow stops a testbench
+  as surely as one that is not even.
+- Up to three ordinary relations over the same values, 8 or 32 of 8 or 32 bits, are promised the
+  same together, since a class is written from a few and no list of forms holds how they meet. The
+  ordinary ones are ranges, an order, a most by which each may pass the one before, unlikeness to
+  the one before or to all, a total, a multiple, a count of set bits, weights, a limit, a bound or a
+  product with a second value, what a kind of each value or a mode of them all implies, and an
+  ordering of any of those before what it is tied to.
+- The exceptions are the sizes the tests record ([testing_strategy.md](testing_strategy.md)), and at
+  such a size whatever holds a mixture recorded there. A constraint of no listed form and no such
+  mixture is promised the first two and no more.
 
 | What the listed forms relate      | How                                                                                                                                                                                                                                        |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

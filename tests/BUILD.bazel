@@ -1430,6 +1430,24 @@ cc_test(
         "paths/llvm.randomize_forms.yaml",
         "//:lyra_unstamped",
     ],
+    shard_count = 50,
+    deps = [
+        ":framework",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# Each mixture of a few ordinary relations is one program of its sizes, held as a
+# form is.
+cc_test(
+    name = "randomize_mixtures_tests",
+    size = "medium",
+    srcs = ["randomize_mixtures_test.cpp"],
+    copts = LYRA_COPTS,
+    data = [
+        "paths/llvm.randomize_mixtures.yaml",
+        "//:lyra_unstamped",
+    ],
     shard_count = 30,
     deps = [
         ":framework",
@@ -1437,9 +1455,9 @@ cc_test(
     ],
 )
 
-# The same of every number of elements up to the last listed one before the first
-# recorded, and that one held to a sampler written for the form, which takes
-# minutes a form.
+# What `randomize_forms_tests` asks, of every number of elements up to the last
+# listed one before the first uneven, and that one held to a sampler written
+# for the form, which takes minutes a form.
 cc_test(
     name = "randomize_forms_of_every_size_tests",
     size = "large",
