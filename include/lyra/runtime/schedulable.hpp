@@ -21,6 +21,18 @@ enum class SchedulableKind : std::uint8_t {
   kClockedEdge,
 };
 
+// How the engine runs one: through the entry every kind has; or, a reaction
+// whose evaluation is a call of its pass and nothing else, by making that call
+// itself -- alone, or, where the reaction can say what its result rests on,
+// asking it that after a call that changed nothing, one that had left some of
+// its inputs waiting for every one again after a call that changed something.
+enum class RunsBy : std::uint8_t {
+  kItsEntry,
+  kItsPass,
+  kItsPassThenAsked,
+  kItsPassThenAskedWhileAway,
+};
+
 // What a region's queue holds and the engine runs once it takes it off: an
 // activation, resumed where it stopped, a reaction, evaluated again from the
 // start of its body, or work of the run's own -- the carried drives' turn, the
@@ -49,11 +61,10 @@ class Schedulable : public IntrusiveListNode {
     return kind_;
   }
 
-  // Whether it is a reaction whose evaluation is a call of its pass and
-  // nothing else, which the reaction keeps as what decides it changes, so the
-  // engine asks it with no call.
-  [[nodiscard]] auto PassesAlone() const noexcept -> bool {
-    return passes_alone_;
+  // Which a reaction keeps as what decides it changes, so the engine asks it
+  // with no call.
+  [[nodiscard]] auto RunBy() const noexcept -> RunsBy {
+    return run_by_;
   }
 
   // What it runs in: its region set, its procedure, what created its thread.
@@ -95,14 +106,37 @@ class Schedulable : public IntrusiveListNode {
 
   // Held here rather than in the reaction, beside the kind, where it takes no
   // byte of its own.
-  void SetPassesAlone(bool passes_alone) noexcept {
-    passes_alone_ = passes_alone;
+  void SetRunBy(RunsBy run_by) noexcept {
+    run_by_ = run_by;
+  }
+
+  // How many times in a row a run of it changed nothing, as a reaction counts
+  // them to know when to ask what its result rests on, up to the most there is
+  // room for, past which counting one answers false. Held here for the same
+  // reason.
+  auto CountWastedRun() noexcept -> bool {
+    constexpr std::uint8_t kMost = (1U << kWastedRunBits) - 1;
+    if (wasted_runs_ == kMost) {
+      return false;
+    }
+    ++wasted_runs_;
+    return true;
+  }
+  void StartCountingWastedRuns() noexcept {
+    wasted_runs_ = 0;
+  }
+  [[nodiscard]] auto WastedRuns() const noexcept -> std::uint8_t {
+    return wasted_runs_;
   }
 
  private:
+  static constexpr int kWastedRunBits = 6;
+
   std::uint32_t rank_ = 0;
   SchedulableKind kind_;
-  bool passes_alone_ = false;
+  // The two share a byte, which is all there is room for beside the kind.
+  RunsBy run_by_ : 2 = RunsBy::kItsEntry;
+  std::uint8_t wasted_runs_ : kWastedRunBits = 0;
 };
 
 }  // namespace lyra::runtime

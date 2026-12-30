@@ -660,7 +660,7 @@ void ReactionOrder::AddCoroutine(
   stale_ = true;
 }
 
-void ReactionOrder::RankAfresh(ReactionTable& reactions) {
+void ReactionOrder::Rank(ReactionTable& reactions) {
   stale_ = false;
   if (!orders_) {
     return;

@@ -238,6 +238,11 @@ class Observable {
   // lasts as long as the run, and reaching one that has ended queues nothing.
   void Withdraw(const VariablePart& part, WaitMembership& membership);
 
+  // Whether a change places what `membership` observes in the one queue design
+  // code runs in, asking nothing of the change or of what observes.
+  [[nodiscard]] static auto IsReachedAlone(const WaitMembership& membership)
+      -> bool;
+
   // Tells the waits a write to the part at `written` reached, `change` being
   // what the write did to that part. The waits on the part itself are told the
   // change. The waits on each part holding it are told which of that part's
@@ -567,8 +572,9 @@ class Observable {
   // they are all placed into, an update at its front and the rest at its back,
   // the queue asked of the runtime once for them all. Placing one asks nothing
   // more and runs nothing of the design, so no wait enrols here or leaves while
-  // it goes.
-  static void PlaceEach(IntrusiveHList<WaitMembership>& enrolled);
+  // it goes. A reaction that left some of its waits takes them up again before
+  // any is placed.
+  void PlaceEach(IntrusiveHList<WaitMembership>& enrolled);
 
   // What a walk of the waits does with those it comes to: with a list of them,
   // and with those on runs that are reached alone.

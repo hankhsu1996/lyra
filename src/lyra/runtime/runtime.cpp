@@ -621,6 +621,7 @@ void Runtime::ReportUnsettledSlot() {
   for (const Counted& one : shown) {
     procedures.push_back(one.procedure.id);
   }
+  WaitForEveryInput();
   const std::vector<ReactionOrder::Wake> wakes =
       order_.WakesAmong(reactions_, procedures);
   const std::unordered_map<WrittenStorage, std::string> storage_names =
@@ -1083,7 +1084,9 @@ auto Runtime::AdvanceToNextSlot() -> bool {
   }
   BeginCountingEvents();
   clocked_.Settle(*this);
-  if (order_.RankIfStale(reactions_)) [[unlikely]] {
+  if (order_.IsStale()) [[unlikely]] {
+    WaitForEveryInput();
+    order_.Rank(reactions_);
     clocked_.TakeRanks();
   }
   return true;
@@ -1300,6 +1303,11 @@ void Runtime::TakeHints(
 
 void Runtime::MarkReactionOrderStale() noexcept {
   order_.MarkStale();
+}
+
+void Runtime::WaitForEveryInput() {
+  away_from_inputs_.ForEach(
+      [](DemandedWaits& waits) { waits.Waiting().WaitForEveryInput(); });
 }
 
 // What unwinds out of an evaluation of a reaction's pass alone ends that

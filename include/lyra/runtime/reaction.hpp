@@ -13,6 +13,7 @@
 #include "lyra/abi/records.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/cancellation.hpp"
+#include "lyra/runtime/demanded_waits.hpp"
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/running_state.hpp"
@@ -174,6 +175,21 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // handler lands what left the pass and nothing the stop after it raises.
   void RunPassAlone(RuntimeEffects& effects, Reaction*& evaluating);
   void LandUnwound(RuntimeEffects& effects, const Unwound& unwound);
+  // Settles which inputs it waits for from here on, its pass alone just run and
+  // `told_before` changes told when that began. One that can say what its
+  // result rests on is asked it once enough passes in a row changed nothing
+  // anything waits on. While it is away from some input it is asked after every
+  // pass that changed nothing, for as long as being away pays, and waits for
+  // every input again after any other.
+  void SettleWhatItWaitsFor(RuntimeEffects& effects, std::uint64_t told_before);
+
+  // Its wait, just begun on `triggers` with `watched`, may leave the inputs its
+  // definition says its result does not rest on, where it says that and each
+  // variable it writes tells a change of it.
+  void MayLeaveInputs(
+      std::span<const Trigger> triggers, std::span<WaitMembership> watched);
+  // Waits for every input again, where it had left some.
+  void WaitForEveryInput();
 
   // The generator it draws from, made now where it has none: its process's,
   // once that is made.
@@ -322,9 +338,9 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // What few reactions hold: the generator it draws from, made from its seed,
   // until its process is made and holds it, and that process from then on,
   // which the language asks for of few; the program whose initial procedure it
-  // is, which keeps it (LRM 24.3); and where the source writes it, where a bind
+  // is, which keeps it (LRM 24.3); where the source writes it, where a bind
   // directive wrote that apart for each object (LRM 23.11), so its definition
-  // states none.
+  // states none; and its waits as what may leave some of them, where it may.
   struct Extension {
     explicit Extension(SplitSeed seed) : generator(std::in_place, seed) {
     }
@@ -333,6 +349,7 @@ class Reaction final : public Schedulable, public ProcessExecution {
     RuntimeProcess* process = nullptr;
     ProgramThreads* program = nullptr;
     base::SourceLocation written_at;
+    std::unique_ptr<DemandedWaits> demanded_waits;
   };
 
   // The seed its generator starts from until something only an extension
@@ -417,11 +434,22 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // or being started again (LRM 4.9.1, 9.7).
   void Wake(RuntimeEffects& effects);
 
-  // Keeps whether an evaluation is a call of its pass and nothing else: its
-  // setup has run, no process keeps deferred reports for it or has to be held
-  // through the evaluation, and its updates are told as each lands rather than
-  // once an interval ends. Asked again wherever one of those changes.
-  void KeepWhetherPassAlone();
+  // Keeps how the engine runs it. An evaluation is a call of its pass and
+  // nothing else where its setup has run, no process keeps deferred reports for
+  // it or has to be held through the evaluation, and its updates are told as
+  // each lands rather than once an interval ends. Asked again wherever one of
+  // those changes, with every input waited for.
+  void KeepWhatRunsIt();
+
+  // Its waits as what may leave some of them, none where it may leave none.
+  [[nodiscard]] auto WaitsItMayLeave() const noexcept -> DemandedWaits*;
+
+  // Asks its definition what the result rests on, waits for each such input,
+  // and leaves each other one that ran it for nothing.
+  void WaitForWhatIsDemanded(RuntimeEffects& effects);
+  // Asks again after a run that changed nothing while it is away from some
+  // input, and waits for every input again where being away does not pay.
+  void AskAgainWhereAwayPays(RuntimeEffects& effects);
 
   // Calls the setup where it has not run, and then the first pass where the
   // loop runs before it stops; a pass alone otherwise. Answers whether the

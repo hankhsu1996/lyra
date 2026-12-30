@@ -1,6 +1,7 @@
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <expected>
 #include <functional>
 #include <map>
@@ -40,6 +41,9 @@
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/declared_initial_value.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
+#include "lyra/lowering/hir_to_mir/demanded_body.hpp"
+#include "lyra/lowering/hir_to_mir/demanded_reads.hpp"
+#include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
 #include "lyra/lowering/hir_to_mir/named_scope.hpp"
@@ -78,7 +82,9 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/event_edge.hpp"
 #include "lyra/support/process_hints.hpp"
+#include "lyra/support/read_set.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -162,6 +168,9 @@ auto ProcessLowerer::LowerStmt(const hir::Stmt& stmt, WalkFrame frame)
   // call's own variables past the call.
   if (frame.IsImmediateFunctionContext() && OutlivesItsCall(*hir_body_, stmt)) {
     return mir::Stmt{.data = mir::EmptyStmt{}};
+  }
+  if (demanded_ != nullptr) {
+    return mir::LoweredFrom(demanded_->LowerStmt(stmt, frame), stmt.span);
   }
   diag::Result<mir::Stmt> lowered = std::visit(
       Overloaded{
@@ -459,6 +468,82 @@ auto AccessesToldAhead(
       .transform([](mir::ConstantId record) { return std::optional{record}; });
 }
 
+// What an `always_comb` / `always_latch` waits for, numbered as the record of
+// what it accesses numbers them: the reads a change of which is told, in order.
+// One the run finds a change of by comparing is waited for whatever is
+// demanded, so it is a read of no number.
+auto ReadsOfImplicitList(const hir::AccessSummary& summary)
+    -> std::vector<ListedRead> {
+  std::vector<ListedRead> listed;
+  listed.reserve(summary.reads.size());
+  std::size_t told = 0;
+  for (const hir::StaticPrefix& read : summary.reads) {
+    const bool numbered = hir::PositionsOf(read.part).change_told;
+    listed.push_back(
+        ListedRead{
+            .cell = read.cell,
+            .read = numbered ? support::ReadSet::Of(told++)
+                             : support::ReadSet::None(),
+            .whole = numbered && hir::MayBeWhole(read.part)});
+  }
+  return listed;
+}
+
+// Whether `change` waits for any change of one variable, or of one part of it,
+// that its expression names and does nothing more with. A change of what an
+// operator makes of a variable is fewer changes than the variable has.
+auto IsOfWhatItNames(
+    const ProcessLowerer& process, const hir::ValueChange& change) -> bool {
+  if (change.edge != support::EventEdge::kAnyChange ||
+      change.cells.size() != 1) {
+    return false;
+  }
+  const auto* select =
+      std::get_if<hir::PrefixSelect>(&change.cells.front().part);
+  return select != nullptr
+             ? select->prefix == change.signal
+             : CellNamedWhole(process.HirExprs().Get(change.signal))
+                   .has_value();
+}
+
+// What the event control or implicit list `timing` waits for, in its order.
+// None where an entry waits for less than any change of what it names -- an
+// edge, a condition, a trigger of an event, a value worked out -- since which
+// changes run the statement after it then decides what that leaves behind.
+auto ReadsOfList(
+    const ProcessLowerer& process, const hir::TimingControl& timing)
+    -> std::optional<std::vector<ListedRead>> {
+  if (const auto* implicit = std::get_if<hir::ImplicitEventControl>(&timing)) {
+    return NumberedInOrder(implicit->sensitivity_list);
+  }
+  const auto* control = std::get_if<hir::EventControl>(&timing);
+  if (control == nullptr) return std::nullopt;
+  std::vector<hir::StaticPrefix> cells;
+  for (const hir::EventEntry& entry : control->entries) {
+    const auto* change = std::get_if<hir::ValueChange>(&entry.occurrence);
+    if (change == nullptr || !IsOfWhatItNames(process, *change) ||
+        entry.condition.has_value()) {
+      return std::nullopt;
+    }
+    cells.insert(cells.end(), change->cells.begin(), change->cells.end());
+  }
+  return NumberedInOrder(cells);
+}
+
+// The function saying what the result of an `always` / `always_ff` rests on,
+// where its text is a wait on a list and then what it does each time.
+auto DemandedOfTimedAlways(
+    const ProcessLowerer& process, const hir::AccessSummary& summary)
+    -> diag::Result<std::optional<mir::CallableCode>> {
+  const auto* timed = std::get_if<hir::TimedStmt>(
+      &process.HirBody().stmts.Get(process.HirRootStmt()).data);
+  if (timed == nullptr) return std::nullopt;
+  std::optional<std::vector<ListedRead>> listed =
+      ReadsOfList(process, timed->timing);
+  if (!listed.has_value()) return std::nullopt;
+  return process.DemandedOf(*std::move(listed), summary, timed->stmt);
+}
+
 // An `always_comb` / `always_latch` (LRM 9.2.2.2.1): its list is collected
 // once, ahead of the loop, from the record of what it accesses, and waited on
 // after the body each time round.
@@ -467,6 +552,9 @@ auto LowerImplicitListProcess(
     const hir::AccessSummary& summary) -> diag::Result<ProcessCode> {
   auto record = ProcessSummary(process, summary, false);
   if (!record) return std::unexpected(std::move(record.error()));
+  auto demanded = process.DemandedOf(
+      ReadsOfImplicitList(summary), summary, process.HirRootStmt());
+  if (!demanded) return std::unexpected(std::move(demanded.error()));
   auto body = LowerForeverProcess(
       process, declared_at,
       [&](const WalkFrame& entry_frame) -> diag::Result<AfterBody> {
@@ -481,6 +569,7 @@ auto LowerImplicitListProcess(
       .summary = States(process, support::ProcessHint::kWrites)
                      ? std::optional{*record}
                      : std::nullopt,
+      .demanded = *std::move(demanded),
       .activation = ActivationMember(process)};
 }
 
@@ -490,11 +579,14 @@ auto LowerTimedAlwaysProcess(
     const hir::AccessSummary& summary) -> diag::Result<ProcessCode> {
   auto told = AccessesToldAhead(process, summary);
   if (!told) return std::unexpected(std::move(told.error()));
+  auto demanded = DemandedOfTimedAlways(process, summary);
+  if (!demanded) return std::unexpected(std::move(demanded.error()));
   auto body = LowerAlwaysProcess(process, declared_at);
   if (!body) return std::unexpected(std::move(body.error()));
   return ProcessCode{
       .body = *std::move(body),
       .summary = *told,
+      .demanded = *std::move(demanded),
       .activation = ActivationMember(process)};
 }
 
@@ -571,6 +663,7 @@ auto ProcessLowerer::Run(const hir::Process& src) -> diag::Result<ProcessCode> {
             return ProcessCode{
                 .body = *std::move(body),
                 .summary = *told,
+                .demanded = std::nullopt,
                 .activation = ActivationMember(*this)};
           },
           // The final procedures are function calls one process makes in turn
@@ -583,6 +676,7 @@ auto ProcessLowerer::Run(const hir::Process& src) -> diag::Result<ProcessCode> {
             return ProcessCode{
                 .body = *std::move(body),
                 .summary = std::nullopt,
+                .demanded = std::nullopt,
                 .activation = std::nullopt};
           },
           [&](const hir::AlwaysProcess& always) {
@@ -645,6 +739,35 @@ auto ProcessLowerer::SummaryOf(
   }
   if (only_accesses_storage) record.SetOnlyAccessesStorage();
   return std::move(record).Build();
+}
+
+auto ProcessLowerer::DemandedOf(
+    std::vector<ListedRead> listed, const hir::AccessSummary& summary,
+    hir::StmtId from) const -> diag::Result<std::optional<mir::CallableCode>> {
+  // A `disable` can end a body inside a scope it can name (LRM 9.6.2), and a
+  // function of the source is not asked what its own result rests on.
+  if (!States(*this, support::ProcessHint::kWrites) ||
+      !States(*this, support::ProcessHint::kDemanded) ||
+      !summary.calls.empty() ||
+      !std::ranges::all_of(summary.writes, LandsAsTheBodyRuns) ||
+      EntersNamedScope(from) || !OnlyAccessesStorage(*this, summary, from)) {
+    return std::nullopt;
+  }
+  ProcessLowerer reading = *this;
+  std::optional<DemandedBody> body =
+      DemandedBody::Of(reading, std::move(listed), summary, from);
+  if (!body.has_value()) return std::nullopt;
+  reading.demanded_ = &*body;
+  return BuildDemandedCode(
+             Owner(),
+             InRootScope(owner_ctor_frame_)
+                 .WithSpan(hir_body_->stmts.Get(from).span),
+             [&](const WalkFrame& frame, mir::LocalId answer) {
+               return body->Append(frame, answer);
+             })
+      .transform([](mir::CallableCode code) {
+        return std::optional{std::move(code)};
+      });
 }
 
 auto ProcessLowerer::DeclareReferenceFormal(

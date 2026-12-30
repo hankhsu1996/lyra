@@ -11,11 +11,13 @@
 #include <tuple>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/abi/records.hpp"
 #include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/class_definition.hpp"
@@ -29,6 +31,7 @@
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/support/access_summary.hpp"
 #include "lyra/support/part_step.hpp"
+#include "lyra/support/read_set.hpp"
 #include "lyra/value/constant_span.hpp"
 #include "lyra/value/value_type.hpp"
 
@@ -90,11 +93,15 @@ AccessReport::~AccessReport() = default;
 // A place is watched only for being reached. The process decides by its own
 // evaluation, so nothing is asked where the change happens. An implicit list
 // wakes on any change to what it lists, a per-interval observer on the net
-// change an interval leaves of it.
+// change an interval leaves of it. A process that says which of its reads its
+// result rests on calls no function, so what it reads is all that is told, in
+// the order it states them.
 void AccessReport::Add(
     WatchedPlace place, std::span<const std::int64_t> steps, std::int64_t first,
     std::int64_t count) {
-  reached_.emplace_back(place, Observation::OnReaching(), steps, first, count);
+  const auto read = support::ReadSet::Of(reached_.size());
+  reached_.emplace_back(place, Observation::OnReaching(), steps, first, count)
+      .reads = read;
 }
 
 void AccessReport::AddCompared(
@@ -164,6 +171,7 @@ void AccessReport::SettleAsImplicitList() {
     PartPath path{};
     bool whole = false;
     std::vector<Interval> intervals;
+    support::ReadSet reads = support::ReadSet::None();
   };
   std::vector<Watched> watched;
   // A read whose part's value its leaf compares is listed as it was read: what
@@ -248,6 +256,7 @@ void AccessReport::SettleAsImplicitList() {
                              .whole = false,
                              .intervals = {}});
     }
+    at->reads |= read.reads;
     if (!read_run.has_value()) {
       at->whole = true;
     } else {
@@ -263,6 +272,7 @@ void AccessReport::SettleAsImplicitList() {
     trigger.through = place.through;
     trigger.part = VariablePart{.path = place.path, .run = run};
     trigger.observation = Observation::OnReaching();
+    trigger.reads = place.reads;
     left.push_back(std::move(trigger));
   };
   for (Watched& place : watched) {
@@ -642,6 +652,31 @@ auto AccessReport::AddUses(
     }
   }
   return true;
+}
+
+auto AccessReport::VariablesWritten(const abi::AccessSummary& summary, void* on)
+    -> std::optional<std::vector<WatchedPlace>> {
+  std::vector<WatchedPlace> variables;
+  std::vector<std::int64_t> steps;
+  for (const abi::WrittenPart& written : summary.writes.Entries()) {
+    const WatchedPlace place = OperandsOf(written.prefix, on, steps).place;
+    const bool tells = std::visit(
+        Overloaded{
+            [](std::monostate) { return false; },
+            [&](Observable*) {
+              if (!std::ranges::contains(
+                      variables, place.Word(), &WatchedPlace::Word)) {
+                variables.push_back(place);
+              }
+              return true;
+            },
+            [](ConnectableNet*) { return true; }},
+        place.WrittenTo());
+    if (!tells) {
+      return std::nullopt;
+    }
+  }
+  return variables;
 }
 
 auto AccessReport::EvaluatesAsConstant() const -> std::int64_t {

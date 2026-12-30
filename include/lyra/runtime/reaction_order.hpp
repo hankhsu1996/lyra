@@ -114,27 +114,24 @@ class ReactionOrder {
     stale_ = true;
   }
 
-  // Ranks `reactions` afresh if a coroutine that writes was added, or the
-  // order was marked stale, since they last were, by the writes of the writers
-  // that have not ended. Asked between two time slots, with no ranked reaction
-  // in a queue: ranking afresh walks every write stated and the waits it
-  // reaches, each whole once however many writes reach it, and the reactions
-  // build their waits across the passes of time zero, so each slot runs under
-  // the order the slots before it left, and time zero under none. A wait
-  // watching what an evaluation reaches (LRM 9.4.2) enrols afresh each pass, so
-  // it is ranked by what it watched when the reactions last were: a write it
-  // misses costs a run more. Answers whether it ranked them.
-  auto RankIfStale(ReactionTable& reactions) -> bool {
-    if (!stale_) [[likely]] {
-      return false;
-    }
-    RankAfresh(reactions);
-    return true;
+  // Whether a coroutine that writes was added, or the order was marked stale,
+  // since the reactions were last ranked.
+  [[nodiscard]] auto IsStale() const noexcept -> bool {
+    return stale_;
   }
 
- private:
-  void RankAfresh(ReactionTable& reactions);
+  // Ranks `reactions` afresh by the writes of the writers that have not ended.
+  // Asked where the order is stale, between two time slots, with no ranked
+  // reaction in a queue and each waiting on every place it watches: ranking
+  // walks every write stated and the waits it reaches, each whole once however
+  // many writes reach it, and the reactions build their waits across the passes
+  // of time zero, so each slot runs under the order the slots before it left,
+  // and time zero under none. A wait watching what an evaluation reaches (LRM
+  // 9.4.2) enrols afresh each pass, so it is ranked by what it watched when the
+  // reactions last were: a write it misses costs a run more.
+  void Rank(ReactionTable& reactions);
 
+ private:
   // What a writer's writes are read off: the summary its definition states,
   // read on its object.
   struct StatedWrites {

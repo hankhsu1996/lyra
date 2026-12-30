@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -33,6 +34,7 @@
 #include "lyra/runtime/closure.hpp"
 #include "lyra/runtime/command_line.hpp"
 #include "lyra/runtime/coroutine.hpp"
+#include "lyra/runtime/demanded_waits.hpp"
 #include "lyra/runtime/diagnostic.hpp"
 #include "lyra/runtime/effect_storage.hpp"
 #include "lyra/runtime/event_queue.hpp"
@@ -287,6 +289,15 @@ class Runtime final : public RuntimeEffects {
   [[nodiscard]] auto Clocked() -> ClockedProcesses& {
     return clocked_;
   }
+
+  // The waits of each reaction away from some input its result does not rest
+  // on.
+  [[nodiscard]] auto AwayFromInputs() -> IntrusiveList<DemandedWaits>& {
+    return away_from_inputs_;
+  }
+  // Has each of them wait for every input again: asked before the places each
+  // reaction waits on are read off its waits, where one it left is not found.
+  void WaitForEveryInput();
 
   // Runs `scheduled` as one execution of its region, with nothing running
   // around it, and ends the execution. A pass alone leaves itself published as
@@ -777,6 +788,7 @@ class Runtime final : public RuntimeEffects {
   // The order a pass takes the reactions woken in it in.
   ReactionOrder order_;
   ClockedProcesses clocked_;
+  IntrusiveList<DemandedWaits> away_from_inputs_;
   // What is running: what a randomization call draws from (LRM 18.13,
   // 18.14), what a DPI-C foreign call reports its scope through (LRM 35.5.3),
   // and what a stop parks. Atomic, as the current time is, because a run
@@ -1090,6 +1102,49 @@ inline void Reaction::RunPassAlone(
   }
 }
 
+// Kept in the loop of the executions, since nearly every pass ends it after a
+// compare or two, which the call would cost more than.
+[[gnu::always_inline]] inline void Reaction::SettleWhatItWaitsFor(
+    RuntimeEffects& effects, std::uint64_t told_before) {
+  // Asked only once as much was wasted as asking costs, so all of it together
+  // never costs more than the waste did. An answer holds for the values there
+  // are, and a clock among them holds another at the next run, so it is asked
+  // in two runs in a row. Where both left nothing, it is asked again only once
+  // twice as much was wasted, and at the last not before a run changes
+  // something.
+  const auto changed_nothing = [&] {
+    return disposition_ == Disposition::kBlocked &&
+           effects.ChangesTold() == told_before;
+  };
+  switch (RunBy()) {
+    [[likely]] case RunsBy::kItsPass:
+    case RunsBy::kItsEntry:
+      return;
+    case RunsBy::kItsPassThenAsked:
+      if (!changed_nothing()) {
+        StartCountingWastedRuns();
+      } else if (CountWastedRun()) {
+        const unsigned wasted = WastedRuns();
+        const unsigned first_of_two = wasted - (wasted % 2);
+        if (wasted == 1) {
+          WaitsItMayLeave()->BeginWaitingForEvery(0, effects.ChangesTold());
+        } else if (
+            wasted >= DemandedWaits::kRunsAskingCosts &&
+            std::has_single_bit(first_of_two)) {
+          WaitForWhatIsDemanded(effects);
+        }
+      }
+      return;
+    case RunsBy::kItsPassThenAskedWhileAway:
+      if (changed_nothing()) {
+        AskAgainWhereAwayPays(effects);
+      } else {
+        WaitForEveryInput();
+      }
+      return;
+  }
+}
+
 // What runs is published as each execution begins and nowhere else: an
 // evaluation of a pass alone stops nowhere, so nothing it runs needs what ran
 // before it back, and the next execution publishes its own. Whatever runs
@@ -1100,21 +1155,38 @@ inline void Reaction::RunPassAlone(
 // expiry and what it made to ask about.
 [[gnu::always_inline]] inline void Runtime::RunExecution(
     Schedulable& scheduled, Reaction*& evaluating) {
-  if (scheduled.PassesAlone()) {
+  const auto run_pass = [&] -> Reaction& {
     Reaction* const reaction = &static_cast<Reaction&>(scheduled);
     evaluation_alone_.Begin(*reaction);
     running_.store(reaction, std::memory_order_release);
     reaction->RunPassAlone(*this, evaluating);
+    return *reaction;
+  };
+  const auto let_go = [&] {
     if (evaluation_alone_.HoldsWhatItMade() || !expired_.Empty()) [[unlikely]] {
       running_.store(nullptr, std::memory_order_release);
       evaluation_alone_.LetGoOfWhatItMade();
       EndEventExecution();
     }
-  } else {
-    running_.store(nullptr, std::memory_order_release);
-    scheduled.RunQueued(*this);
-    running_.store(nullptr, std::memory_order_release);
-    EndEventExecution();
+  };
+  switch (scheduled.RunBy()) {
+    [[likely]] case RunsBy::kItsPass:
+      run_pass();
+      let_go();
+      return;
+    case RunsBy::kItsPassThenAsked:
+    case RunsBy::kItsPassThenAskedWhileAway: {
+      const std::uint64_t told_before = ChangesTold();
+      run_pass().SettleWhatItWaitsFor(*this, told_before);
+      let_go();
+      return;
+    }
+    case RunsBy::kItsEntry:
+      running_.store(nullptr, std::memory_order_release);
+      scheduled.RunQueued(*this);
+      running_.store(nullptr, std::memory_order_release);
+      EndEventExecution();
+      return;
   }
 }
 

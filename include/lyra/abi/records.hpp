@@ -789,10 +789,18 @@ struct ProcedureDescription {
 // name (LRM 9.6.2) has its activation of that body kept by each instance, and
 // states whether it has one and how far into the instance that lies. The kind
 // is held as the number a constant record writes.
+//
+// `demanded` answers, as a `support::ReadSet`, which of its reads the result
+// rests on as things stand: a change of any other has the body write again what
+// is there. It answers every read where a variable the process writes holds
+// something else than the body would write. It is entered on the object the
+// process belongs to and changes nothing. None where the process does more than
+// work out what it writes, or the build states no hint.
 struct ProcessDefinition {
   std::uint8_t kind = 0;
   std::uint8_t has_activation = 0;
   const AccessSummary* summary = nullptr;
+  std::int64_t (*demanded)(void* receiver) = nullptr;
   const base::SourceLocation::Impl* written_at = nullptr;
   const ProcedureDescription* description = nullptr;
   std::size_t activation_offset = 0;
@@ -1095,11 +1103,12 @@ constexpr void ForEachField(
 template <typename Visit>
 constexpr void ForEachField(
     const ProcessDefinition& record, const Visit& visit) {
-  const auto& [kind, has_activation, summary, written_at, description, activation_offset] =
+  const auto& [kind, has_activation, summary, demanded, written_at, description, activation_offset] =
       record;
   visit(kind);
   visit(has_activation);
   visit(summary);
+  visit(demanded);
   visit(written_at);
   visit(description);
   visit(activation_offset);

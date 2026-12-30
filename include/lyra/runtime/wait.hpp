@@ -17,6 +17,7 @@
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/support/event_edge.hpp"
+#include "lyra/support/read_set.hpp"
 #include "lyra/support/region.hpp"
 
 namespace lyra::runtime {
@@ -135,18 +136,17 @@ class WatchingAwaiter;
 
 // What is enrolled on a place to be told of what happens there: the awaiter of
 // a wait, told so that the execution parked on it may be woken; a static
-// process whose body stops only at the head of its loop, told directly, since
-// the wait it subscribed once is the only thing it ever waits on; the edge of a
-// clock many such processes wait for together, whose turn runs them; the drives
-// that give the place to others, whose update a change queues; a program, told
-// as each of its initial procedures ends, which ends the rest of its threads
-// at once once they all have (LRM 24.3); the wait of an expect statement, told
-// of each tick of its property's clocks and each change a condition tested
-// between ticks reads, which take the evaluation it waits on further and wake
-// nothing (LRM 16.17); a value dump recording the place, which wakes
-// nothing and records the change at the end of the time step (LRM 21.7.1.4); or
-// a callback foreign code placed on the place, told of each write as it lands
-// and called at the occurrence (LRM 38.36.1).
+// process whose body stops only at the head of its loop, told directly; the
+// edge of a clock many such processes wait for together, whose turn runs them;
+// the drives that give the place to others, whose update a change queues; a
+// program, told as each of its initial procedures ends, which ends the rest of
+// its threads at once once they all have (LRM 24.3); the wait of an expect
+// statement, told of each tick of its property's clocks and each change a
+// condition tested between ticks reads, which take the evaluation it waits on
+// further and wake nothing (LRM 16.17); a value dump recording the place, which
+// wakes nothing and records the change at the end of the time step (LRM
+// 21.7.1.4); or a callback foreign code placed on the place, told of each write
+// as it lands and called at the occurrence (LRM 38.36.1).
 //
 // One is held for every place every waiting process watches, so it takes one
 // word: which kind it is lies in the low bits of the pointer, which every kind,
@@ -306,7 +306,8 @@ enum class WhenReached : std::uint8_t {
 // One place an observer watches: an observable, a join, a `wait fork`
 // condition, a process's termination. It stands until its observer ends or is
 // set to watch other places, so a wait whose places are fixed enrols on each
-// once however often the execution stops there.
+// once however often the execution stops there. A reaction may leave one while
+// what happens at the place cannot matter to it.
 //
 // One stands for every place every waiting process watches, so its size is a
 // cost per place of the whole design; it is held to it below.
@@ -331,7 +332,16 @@ struct WaitMembership : IntrusiveListNode {
   // Whether it is the last of the memberships a reaction's wait holds, which
   // lie in a row, so the reaction finds where they end by it rather than by a
   // count of its own, as a C string ends at its terminator.
-  bool last_in_its_row = false;
+  bool last_in_its_row : 1 = false;
+
+  // Whether a change reached a reaction through it since the reaction was last
+  // asked what its result rests on.
+  bool reached_since_asked : 1 = false;
+
+  // Which reads of what waits it stands for, where the process says what its
+  // result rests on. One standing for none is no wait: a reaction is told
+  // through it that a variable it writes changed.
+  support::ReadSet reads = support::ReadSet::Every();
 
   // Whether being reached is all that decides here, and places what observes in
   // a queue.

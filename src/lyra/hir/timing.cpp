@@ -25,6 +25,16 @@ auto PositionsOf(const PrefixPart& part) -> PartPositions {
       part);
 }
 
+auto MayBeWhole(const PrefixPart& part) -> bool {
+  const PartPositions positions = PositionsOf(part);
+  if (!positions.steps.empty() || positions.inexact) return false;
+  return std::visit(
+      Overloaded{
+          [](std::int64_t count) { return count == support::kWholePartCount; },
+          [](const DerivedPositionId&) { return true; }},
+      positions.count);
+}
+
 auto WriteOf(
     StaticPrefix prefix, support::WriteLands lands, support::WriteReach reach)
     -> WrittenPart {

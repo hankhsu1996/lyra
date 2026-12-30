@@ -108,6 +108,11 @@ auto WatchedPlace::ReachedThrough() const -> const ErasedReference* {
   return std::bit_cast<const ErasedReference*>(word_ & ~kKindBits);
 }
 
+auto WatchedPlace::Path() const -> PartPath {
+  const ErasedReference* const reference = ReachedThrough();
+  return reference != nullptr ? reference->path : PartPath{};
+}
+
 auto WatchedPlace::PathOf(std::span<const std::int64_t> steps) const
     -> PartPath {
   const PartPath within = PartPath::FromSteps(steps);

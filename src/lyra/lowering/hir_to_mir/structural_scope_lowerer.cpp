@@ -1207,11 +1207,13 @@ auto StartedBody(
 
 // A static process on the scope's class: the body it runs, a method of the
 // class, the summary of what it accesses, from which the run reads what it
-// writes, where the run is told that ahead, and the member of the scope a
-// `disable` finds it by, where it enters what one can name (LRM 9.6.2).
+// writes, where the run is told that ahead, the method saying which of what it
+// waits for its result rests on, where it has one, and the member of the scope
+// a `disable` finds it by, where it enters what one can name (LRM 9.6.2).
 struct ProcessCallables {
   mir::CallableId body;
   std::optional<mir::ConstantId> summary;
+  std::optional<mir::CallableId> demanded;
   std::optional<mir::ClassFieldTarget> activation;
 };
 
@@ -1219,9 +1221,13 @@ struct ProcessCallables {
 auto AddProcessCallables(
     mir::CompilationUnit& unit, mir::ClassId owner, ProcessCode code)
     -> ProcessCallables {
+  const auto add = [&](mir::CallableCode method) {
+    return unit.AddClassCallable(owner, std::nullopt, std::move(method));
+  };
   return ProcessCallables{
-      .body = unit.AddClassCallable(owner, std::nullopt, std::move(code.body)),
+      .body = add(std::move(code.body)),
       .summary = code.summary,
+      .demanded = std::move(code.demanded).transform(add),
       .activation = code.activation};
 }
 
@@ -1289,14 +1295,16 @@ auto DescriptionOf(const hir::ClockingBlockDecl& clocking)
 constexpr std::string_view kClockingEvent = "clocking event";
 
 // The unit's record of a static process it starts: what kind of process it
-// is, the summary of what it accesses, the member of its object that a
-// `disable` finds it by, where the source writes it, `written_at`, unless a
-// bind directive wrote it apart for each object (LRM 23.11), and what it writes
-// it as. It is a value, which every instance starting the process shares, so
-// nothing tells one object's process from another's by it.
+// is, the summary of what it accesses, the method saying which of what it waits
+// for its result rests on, the member of its object that a `disable` finds it
+// by, where the source writes it, `written_at`, unless a bind directive wrote
+// it apart for each object (LRM 23.11), and what it writes it as. It is a
+// value, which every instance starting the process shares, so nothing tells one
+// object's process from another's by it.
 auto InternProcessDefinition(
     UnitLowerer& unit_lowerer, support::StartKind kind,
     std::optional<mir::ConstantId> summary,
+    std::optional<mir::CallableId> demanded,
     std::optional<mir::ClassFieldTarget> activation, source::SpanId written_at,
     const ProcedureDescription& described) -> mir::ConstantId {
   using Record = abi::ProcessDefinition;
@@ -1312,6 +1320,14 @@ auto InternProcessDefinition(
                                   mir::ConstantRef{.constant = *summary},
                                   unit.constants.Get(*summary).type)
                             : mir::NullConstant());
+  record.Set(
+      &Record::demanded,
+      demanded.has_value()
+          ? mir::AddressConstant(
+                mir::FunctionRef{.callable = *demanded},
+                mir::FunctionTypeOf(
+                    unit.types, unit.callables.Get(*demanded).code))
+          : mir::NullConstant());
   record.Set(
       &Record::written_at,
       mir::SuppliedPositionIndex(unit, written_at).has_value()
@@ -1356,7 +1372,8 @@ void AppendRegistration(
                        unit,
                        InternProcessDefinition(
                            unit_lowerer, kind, process.summary,
-                           process.activation, written_at, described),
+                           process.demanded, process.activation, written_at,
+                           described),
                        block),
                    BuildSourceLocationIn(unit, activate_frame, written_at),
                    StartedBody(unit_lowerer, activate_frame, process.body)},
@@ -1423,7 +1440,10 @@ void AppendProcessRegistration(
   AppendProcessRegistration(
       unit_lowerer, activate_frame,
       ProcessCallables{
-          .body = body, .summary = std::nullopt, .activation = std::nullopt},
+          .body = body,
+          .summary = std::nullopt,
+          .demanded = std::nullopt,
+          .activation = std::nullopt},
       kind, written_at, described);
 }
 
@@ -2989,7 +3009,7 @@ void AppendDesignRootProcessRegistration(
                        InternProcessDefinition(
                            unit_lowerer,
                            support::StartKind::kClockingEventEvaluator,
-                           std::nullopt, std::nullopt, written_at,
+                           std::nullopt, std::nullopt, std::nullopt, written_at,
                            Unnamed(kClockingEvent)),
                        block),
                    BuildSourceLocationIn(unit, activate_frame, written_at),

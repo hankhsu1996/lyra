@@ -602,11 +602,23 @@ class NetName {
   // positions end.
   auto Attach(NetContribution contribution) -> std::uint32_t;
 
-  // The positions the contribution `index` holds, for its driver to give into,
-  // and for a three-state driver's where it drives them.
-  [[nodiscard]] auto PositionsOf(std::uint32_t index) -> NetPositions&;
-  [[nodiscard]] auto EnableOf(std::uint32_t index) -> NetPositions&;
-  [[nodiscard]] auto FirstOf(std::uint32_t index) const -> std::uint32_t;
+  // The driver of the contribution `index` gives `given`, of which the
+  // positions from `skip` are its own, and a three-state driver gives with it
+  // where `enable` says it drives. Shows again, under every name reaching them,
+  // the positions the contribution drives: every name holds what it now shows
+  // before any wait on one is told, as one change of one net (LRM 10.11,
+  // 23.3.3.7). What a net shows follows its contributions as they stand, so a
+  // driver giving what it gave last does nothing.
+  void Give(
+      RuntimeEffects& runtime, std::uint32_t index,
+      const value::ConstIntegralView& given, std::uint32_t skip);
+  void GiveThreeState(
+      RuntimeEffects& runtime, std::uint32_t index,
+      const value::ConstIntegralView& given,
+      const value::ConstIntegralView& enable, std::uint32_t skip);
+
+  // Whether the contribution `index` is of every position this name has.
+  [[nodiscard]] auto DrivesEveryPosition(std::uint32_t index) const -> bool;
 
   // Fixes which names reach the positions this name reaches: no connection
   // joins or cuts them, and no driver attaches, from here on. Each physical
@@ -639,12 +651,6 @@ class NetName {
 
   // How many positions this name has.
   [[nodiscard]] auto Count() const -> std::uint32_t;
-
-  // Shows again, under every name reaching them, the positions the
-  // contribution `index` drives, which it has just given. Every name holds
-  // what it now shows before any wait on one is told, as one change of one net
-  // (LRM 10.11, 23.3.3.7).
-  void Gave(RuntimeEffects& runtime, std::uint32_t index);
 
   // Shows again every physical net some of `within` is, as a contribution's
   // giving is shown, once what covers them has changed.
@@ -777,6 +783,9 @@ class NetName {
   // Tells whoever waits on this name of `change`, which laying positions into
   // it made (LRM 9.4.2).
   virtual void Tell(RuntimeEffects& runtime, const Change& change) = 0;
+
+  // Shows the positions the contribution `index` drives, which has changed.
+  void ShowContribution(RuntimeEffects& runtime, std::uint32_t index);
 
   // Shows the reaches from `begin` to `end` under every name reaching them, and
   // only then tells whoever waits on any of them, as one occurrence. What each
@@ -1713,14 +1722,10 @@ class PositionalNet : public ConnectableNet {
   // Every position of the value the net shows now.
   [[nodiscard]] auto ShownPositions() const -> NetPositions {
     NetPositions shown(this->Count(), value::FourStateBit::kHighImpedance);
-    Itself().ReadPositions(Shown(), shown);
+    Itself().ReadPositions(Shown(), [&](const value::ConstIntegralView& all) {
+      value::Extract(shown.MutableView(), all, 0);
+    });
     return shown;
-  }
-
-  // The contribution `index` takes the positions of the value lying at
-  // `bytes`, of the net's own type, which its driver gives every position of.
-  void TakeIntoDriverContribution(std::uint32_t index, const void* bytes) {
-    Itself().ReadPositions(bytes, this->Name().PositionsOf(index));
   }
 
   // Settles whether one driver alone decides every position of this net, and
@@ -1735,9 +1740,8 @@ class PositionalNet : public ConnectableNet {
       if (const NetName& shown = name->ShownBy(); &shown != name) {
         showing_.ShowAnotherName(shown.ShownMember());
       }
-      one_driver_ = name->ContributionCount() == 1 && name->FirstOf(0) == 0 &&
-                    name->PositionsOf(0).Count() == this->Count() &&
-                    name->DecidesAlone(0);
+      one_driver_ = name->ContributionCount() == 1 &&
+                    name->DrivesEveryPosition(0) && name->DecidesAlone(0);
       return;
     }
     if (const ErasedReference* const shown = this->MemberShownWithoutName();
@@ -1754,8 +1758,7 @@ class PositionalNet : public ConnectableNet {
       std::uint32_t index, const value::ConstIntegralView& given,
       std::uint32_t skip) {
     if (NetName* const name = this->MadeName(); name != nullptr) {
-      value::Extract(name->PositionsOf(index).MutableView(), given, skip);
-      name->Gave(CurrentRuntime(), index);
+      name->Give(CurrentRuntime(), index, given, skip);
       return;
     }
     UntoldChange untold;
@@ -1771,22 +1774,21 @@ class PositionalNet : public ConnectableNet {
   void GiveWhole(
       RuntimeEffects& runtime, std::uint32_t index, const void* bytes) {
     if (NetName* const name = this->MadeName(); name != nullptr) {
-      TakeIntoDriverContribution(index, bytes);
-      name->Gave(runtime, index);
+      Itself().ReadPositions(bytes, [&](const value::ConstIntegralView& given) {
+        name->Give(runtime, index, given, 0);
+      });
       return;
     }
     showing_.TakeIntoOwn(runtime, bytes);
   }
 
   // The three-state driver of the contribution `index` gives `given` where
-  // `enable` says it drives; the value then reaches the net as any driver's
-  // does, and such a driver never decides its positions alone, so the net has
-  // a name.
+  // `enable` says it drives. Such a driver never decides its positions alone,
+  // so the net has a name.
   void GiveThreeState(
       std::uint32_t index, const value::ConstIntegralView& given,
       const value::ConstIntegralView& enable, std::uint32_t skip) {
-    value::Extract(this->Name().EnableOf(index).MutableView(), enable, skip);
-    Give(index, given, skip);
+    this->Name().GiveThreeState(CurrentRuntime(), index, given, enable, skip);
   }
 
   DrivenPart driven_{*this};
@@ -1869,16 +1871,14 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
         [&](const Change& change) { untold.change = change; });
   }
 
-  // Sets `into`, as many positions as the net has, to the positions of the
-  // value lying at `bytes`, of the net's own type: its bits.
-  void ReadPositions(const void* bytes, NetPositions& into) const {
+  // Answers what `read` does of every position of the value lying at `bytes`,
+  // of the net's own type: its bits.
+  template <class Read>
+  auto ReadPositions(const void* bytes, const Read& read) const {
     if constexpr (value::HeldAsWords<T>) {
-      value::Extract(
-          into.MutableView(), value::WideViewAt(bytes, count_, T::kDomain), 0);
+      return read(value::WideViewAt(bytes, count_, T::kDomain));
     } else {
-      value::Extract(
-          into.MutableView(), static_cast<const T*>(bytes)->AsWords().View(),
-          0);
+      return read(static_cast<const T*>(bytes)->AsWords().View());
     }
   }
 
@@ -1961,9 +1961,9 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
       std::int64_t level, std::int64_t generation, const void* bytes,
       base::SourceLocation at) -> bool {
     const base::SourceLocationScope bound(at);
-    NetPositions forced(this->Count(), value::FourStateBit::kHighImpedance);
-    numbering_.ToPositions(bytes, forced.MutableView());
-    return this->DriveTakeoverPositions(level, generation, forced.View());
+    return ReadPositions(bytes, [&](const value::ConstIntegralView& forced) {
+      return this->DriveTakeoverPositions(level, generation, forced);
+    });
   }
 
  private:
@@ -2008,10 +2008,13 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
     }
   }
 
-  // Sets `into`, as many positions as the net has, to the positions of the
-  // value lying at `bytes`, of the net's own type, as its type numbers them.
-  void ReadPositions(const void* bytes, NetPositions& into) const {
-    numbering_.ToPositions(bytes, into.MutableView());
+  // Answers what `read` does of every position of the value lying at `bytes`,
+  // of the net's own type, as its type numbers them.
+  template <class Read>
+  auto ReadPositions(const void* bytes, const Read& read) const {
+    NetPositions numbered(this->Count(), value::FourStateBit::kHighImpedance);
+    numbering_.ToPositions(bytes, numbered.MutableView());
+    return read(numbered.View());
   }
 
   // The net's own value where it lies, which its positions are written into.
