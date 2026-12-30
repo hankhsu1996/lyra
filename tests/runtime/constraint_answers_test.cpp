@@ -679,17 +679,163 @@ auto Ties() -> std::map<std::string, Tie> {
           return of;
         };
   };
+  const auto a_step_apart = [=](ConstraintTerms& terms, TermId a, TermId b) {
+    const TermId step = terms.Binary(
+        BinaryOperator::kSubtract, terms.ZeroExtend(b, kSumWidth),
+        terms.ZeroExtend(a, kSumWidth));
+    return terms.And(
+        at_most(terms, terms.Number(1, kSumWidth), step),
+        at_most(terms, step, terms.Number(6, kSumWidth)));
+  };
+  const auto unlike = [](ConstraintTerms& terms, TermId a, TermId b) {
+    return terms.Not(terms.Equal(a, b));
+  };
+  // The first half of the values, each beside one of the others that relations
+  // of two values tie to it alone.
+  using OfTwo = std::function<TermId(ConstraintTerms&, TermId, TermId)>;
+  const auto beside = [](ConstraintTerms& terms, TiedValues of,
+                         const std::vector<OfTwo>& each) {
+    const std::size_t entries = of.values.size() / 2;
+    for (std::size_t i = 0; i < entries; ++i) {
+      for (const OfTwo& relation : each) {
+        of.conditions.push_back(
+            relation(terms, of.values[i], of.values[entries + i]));
+      }
+    }
+    return of;
+  };
+  // Entries that `relation` holds of each and the next.
+  const auto entries = [=](const OfTwo& relation,
+                           const std::vector<OfTwo>& each) -> Tie {
+    return
+        [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+          TiedValues of = values(terms, count, width);
+          for (std::uint64_t i = 1; i < count / 2; ++i) {
+            of.conditions.push_back(
+                relation(terms, of.values[i - 1], of.values[i]));
+          }
+          return beside(terms, std::move(of), each);
+        };
+  };
+  // Entries that come to at most ten each.
+  const auto entries_of_a_total = [=](const std::vector<OfTwo>& each) -> Tie {
+    return
+        [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+          TiedValues of = values(terms, count, width);
+          of.conditions.push_back(at_most(
+              terms, sum_of(terms, std::span(of.values).first(count / 2), 0),
+              terms.Number(5 * count, kSumWidth)));
+          return beside(terms, std::move(of), each);
+        };
+  };
+  const OfTwo above_half = [=](ConstraintTerms& terms, TermId a, TermId b) {
+    return at_most(
+        terms,
+        terms.Binary(
+            BinaryOperator::kShiftRight, b, terms.Number(1, terms.WidthOf(b))),
+        a);
+  };
+  const OfTwo within_a_sum = [=](ConstraintTerms& terms, TermId a, TermId b) {
+    return at_most(
+        terms,
+        terms.Binary(
+            BinaryOperator::kAdd, terms.ZeroExtend(a, kSumWidth),
+            terms.ZeroExtend(b, kSumWidth)),
+        terms.Number(18, kSumWidth));
+  };
+  const OfTwo of_a_named_set = [=](ConstraintTerms& terms, TermId a, TermId b) {
+    const std::array sets{
+        ValueSet{{{.low = 1, .high = 5}, {.low = 8, .high = 9}}},
+        ValueSet::Of({.low = 4, .high = 12}),
+        ValueSet::Of({.low = 0, .high = 5})};
+    TermId all = terms.Bool(true);
+    for (std::size_t i = 0; i < sets.size(); ++i) {
+      all = terms.And(
+          all, terms.Or(
+                   terms.Not(terms.Equal(b, terms.Number(i, terms.WidthOf(b)))),
+                   terms.IsAmong(a, sets.at(i))));
+    }
+    return all;
+  };
+  const OfTwo from_it_to_its_double = [=](ConstraintTerms& terms, TermId a,
+                                          TermId b) {
+    return terms.And(at_most(terms, a, b), above_half(terms, a, b));
+  };
+  const OfTwo at_most_signed = [](ConstraintTerms& terms, TermId a, TermId b) {
+    return terms.Not(terms.Binary(BinaryOperator::kLessSigned, b, a));
+  };
+  const OfTwo of_a_named_set_only = [=](ConstraintTerms& terms, TermId a,
+                                        TermId b) {
+    return terms.And(
+        less(terms, b, terms.Number(3, terms.WidthOf(b))),
+        of_a_named_set(terms, a, b));
+  };
+  const OfTwo above_signed_half = [](ConstraintTerms& terms, TermId a,
+                                     TermId b) {
+    return terms.Not(terms.Binary(
+        BinaryOperator::kLessSigned, a,
+        terms.Binary(
+            BinaryOperator::kShiftRightSigned, b,
+            terms.Number(1, terms.WidthOf(b)))));
+  };
+  const OfTwo of_one_of_many_sets = [=](ConstraintTerms& terms, TermId a,
+                                        TermId b) {
+    TermId all = terms.Bool(true);
+    for (std::uint64_t i = 0; i < 16; ++i) {
+      const ValueSet set{
+          {{.low = 0, .high = i / 2}, {.low = (i / 2) + 2, .high = i + 3}}};
+      all = terms.And(
+          all, terms.Or(
+                   terms.Not(terms.Equal(b, terms.Number(i, terms.WidthOf(b)))),
+                   terms.IsAmong(a, i < 13 ? set : ValueSet::Of(i))));
+    }
+    return all;
+  };
+  const OfTwo above_third = [=](ConstraintTerms& terms, TermId a, TermId b) {
+    return at_most(
+        terms,
+        terms.Binary(
+            BinaryOperator::kDivide, b, terms.Number(3, terms.WidthOf(b))),
+        a);
+  };
+  const OfTwo up_by_a_few = [=](ConstraintTerms& terms, TermId a, TermId b) {
+    return at_most(
+        terms, terms.ZeroExtend(b, kSumWidth),
+        terms.Binary(
+            BinaryOperator::kAdd, terms.ZeroExtend(a, kSumWidth),
+            terms.Number(3, kSumWidth)));
+  };
   return {
+      {"in order each up to its double",
+       entries(at_most, {from_it_to_its_double})},
+      {"in order each of a set another must name",
+       entries(at_most, {of_a_named_set_only})},
+      {"in signed order above signed halves",
+       entries(at_most_signed, {above_signed_half})},
+      {"in signed order above signed halves within an unsigned sum",
+       entries(at_most_signed, {above_signed_half, within_a_sum})},
+      {"in order each of one of many sets another names",
+       entries(at_most, {of_one_of_many_sets})},
+      {"in order above thirds", entries(at_most, {above_third})},
+      {"up by a few above halves", entries(up_by_a_few, {above_half})},
+      {"up by a few each of a set another names",
+       entries(up_by_a_few, {of_a_named_set})},
+      {"in order above halves", entries(at_most, {above_half})},
+      {"in order above halves within a sum",
+       entries(at_most, {above_half, within_a_sum})},
+      {"in order each of a set another names",
+       entries(at_most, {of_a_named_set})},
+      {"in order above halves of a set another names",
+       entries(at_most, {above_half, of_a_named_set})},
+      {"steps apart above halves", entries(a_step_apart, {above_half})},
+      {"unlike above halves within a sum",
+       entries(unlike, {above_half, within_a_sum})},
+      {"at most a total above halves", entries_of_a_total({above_half})},
+      {"at most a total of a set another names within a sum",
+       entries_of_a_total({of_a_named_set, within_a_sum})},
       {"in order", chain(less)},
       {"in order or equal", chain(at_most)},
-      {"steps apart", chain([=](ConstraintTerms& terms, TermId a, TermId b) {
-         const TermId step = terms.Binary(
-             BinaryOperator::kSubtract, terms.ZeroExtend(b, kSumWidth),
-             terms.ZeroExtend(a, kSumWidth));
-         return terms.And(
-             at_most(terms, terms.Number(1, kSumWidth), step),
-             at_most(terms, step, terms.Number(6, kSumWidth)));
-       })},
+      {"steps apart", chain(a_step_apart)},
       {"multiples in order",
        [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
          TiedValues of = chain(less)(terms, count, width);
@@ -1148,6 +1294,118 @@ TEST(ConstraintAnswersTest, ASumOfListedNumbersIsCountedInLittleWork) {
       CountValues(terms, of.conditions, of.values, work), Natural{expected});
 }
 
+// Of entries whose sizes come to a limit, each size is as likely as the ways
+// the value it bounds and the other entries have beside it, all of them equally
+// likely: both where every size leaves that value about as many numbers and
+// where the sizes seldom drawn leave it by far the most.
+TEST(ConstraintAnswersTest, ASizeInATotalIsDrawnByWhatItLeavesTheRest) {
+  constexpr std::size_t kEntries = 32;
+  constexpr std::size_t kLimit = 10 * kEntries;
+  constexpr std::uint32_t kWidth = 8;
+  constexpr std::uint32_t kSumWidth = 16;
+  constexpr std::size_t kNumbers = std::size_t{1} << kWidth;
+  constexpr std::size_t kDraws = 4000;
+  constexpr double kLeastDue = 10;
+  struct Bounded {
+    std::string name;
+    // How many numbers the value may be beside a size.
+    std::function<std::size_t(std::size_t)> beside;
+    std::function<TermId(ConstraintTerms&, TermId, TermId)> stated;
+  };
+  const auto below = [&](ConstraintTerms& terms, TermId a, std::uint64_t b) {
+    return terms.Binary(BinaryOperator::kLess, a, terms.Number(b, kWidth));
+  };
+  const std::vector<Bounded> forms{
+      {.name = "four beside a small size and one beside any other",
+       .beside = [](std::size_t size) { return size < 10 ? 4 : 1; },
+       .stated =
+           [&](ConstraintTerms& terms, TermId size, TermId value) {
+             return terms.And(
+                 below(terms, value, 4),
+                 terms.Or(below(terms, value, 1), below(terms, size, 10)));
+           }},
+      {.name = "up to twice the size and one",
+       .beside =
+           [&](std::size_t size) { return std::min((2 * size) + 2, kNumbers); },
+       .stated =
+           [&](ConstraintTerms& terms, TermId size, TermId value) {
+             return terms.Not(terms.Binary(
+                 BinaryOperator::kLess, size,
+                 terms.Binary(
+                     BinaryOperator::kShiftRight, value,
+                     terms.Number(1, kWidth))));
+           }}};
+  for (const Bounded& form : forms) {
+    SCOPED_TRACE(form.name);
+    ConstraintTerms terms;
+    std::vector<TermId> values;
+    std::vector<TermId> conditions;
+    TermId sum = terms.Number(0, kSumWidth);
+    for (std::size_t entry = 0; entry < kEntries; ++entry) {
+      const TermId size = terms.TermOf(terms.Leaf(kWidth));
+      const TermId value = terms.TermOf(terms.Leaf(kWidth));
+      values.insert(values.end(), {size, value});
+      conditions.push_back(form.stated(terms, size, value));
+      sum = terms.Binary(
+          BinaryOperator::kAdd, sum, terms.ZeroExtend(size, kSumWidth));
+    }
+    conditions.push_back(terms.Not(terms.Binary(
+        BinaryOperator::kLess, terms.Number(kLimit, kSumWidth), sum)));
+
+    const auto beside = [&](std::size_t size) {
+      return static_cast<double>(form.beside(size));
+    };
+    // The ways of the other entries, by what their sizes come to at most.
+    std::vector<double> others(kLimit + 1, 1);
+    for (std::size_t entry = 1; entry < kEntries; ++entry) {
+      std::vector<double> with(kLimit + 1, 0);
+      for (std::size_t limit = 0; limit <= kLimit; ++limit) {
+        for (std::size_t size = 0; size < std::min(kNumbers, limit + 1);
+             ++size) {
+          with[limit] += beside(size) * others[limit - size];
+        }
+      }
+      others = std::move(with);
+    }
+    double all = 0;
+    for (std::size_t size = 0; size < kNumbers; ++size) {
+      all += beside(size) * others[kLimit - size];
+    }
+
+    RandomizeWork work = EndlessWork(kRoomy);
+    DrawRng rng{RandomSeed{27}};
+    const ValuesToDraw to_draw(terms, conditions, values, work);
+    const std::array entries{std::size_t{0}, kEntries / 2, kEntries - 1};
+    std::array<std::array<std::size_t, kNumbers>, entries.size()> seen{};
+    for (std::size_t draw = 0; draw < kDraws; ++draw) {
+      const auto drawn = to_draw.Draw(rng, work);
+      ASSERT_TRUE(drawn.has_value());
+      ASSERT_TRUE(drawn->uniform);
+      for (std::size_t i = 0; i < entries.size(); ++i) {
+        ++seen.at(i).at(drawn->values[2 * entries.at(i)].front());
+      }
+    }
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+      // The numbers due seldom, the greatest ones, are taken together.
+      std::vector<Cell> cells;
+      Cell seldom;
+      for (std::size_t size = 0; size < kNumbers; ++size) {
+        const Cell cell{
+            .expected = kDraws * beside(size) * others[kLimit - size] / all,
+            .seen = static_cast<double>(seen.at(i).at(size))};
+        if (cell.expected >= kLeastDue) {
+          cells.push_back(cell);
+        } else {
+          seldom.expected += cell.expected;
+          seldom.seen += cell.seen;
+        }
+      }
+      cells.push_back(seldom);
+      EXPECT_LT(ChiSquaredDeviate(cells), 4.0) << "entry " << entries.at(i);
+    }
+  }
+}
+
 // A value the others decide, as an address is by a row, a place in it and what
 // is taken off, leaves them as free as they were, however long a row is.
 TEST(ConstraintAnswersTest, AnAddressIsCountedAsWhatItIsMadeOf) {
@@ -1257,6 +1515,186 @@ TEST(ConstraintAnswersTest, ATreeOfWideValuesIsCountedInLittleWork) {
           held.push_back(value.front());
         }
         EXPECT_TRUE(Holds(terms, of, held, width));
+      }
+    }
+  }
+}
+
+// Values asked for beside others that need only exist: where one choice of
+// those fits every number the asked ones may be, the count is of the asked ones
+// alone, and what it takes grows as they do.
+TEST(ConstraintAnswersTest, ValuesOneChoiceFitsAreCountedWithoutThem) {
+  constexpr std::size_t kLittle = std::size_t{1} << 14U;
+  constexpr std::uint32_t kSumWidth = 80;
+  const auto at_most = [](ConstraintTerms& terms, TermId a, TermId b) {
+    return terms.Not(terms.Binary(BinaryOperator::kLess, b, a));
+  };
+  struct Entry {
+    TermId asked;
+    TermId other;
+  };
+  struct Entries {
+    // How many numbers each asked value then has.
+    std::uint64_t numbers = 0;
+    std::function<TermId(ConstraintTerms&, const Entry&)> in_each;
+    std::function<TermId(ConstraintTerms&, TermId, TermId)> in_turn;
+  };
+  // The other is no less than half of the asked one, and the two come to no
+  // more than three hundred, so that the asked one is no more than two hundred.
+  const auto between = [=](ConstraintTerms& terms, const Entry& entry) {
+    const std::uint32_t width = terms.WidthOf(entry.asked);
+    return terms.And(
+        at_most(
+            terms,
+            terms.Binary(
+                BinaryOperator::kAdd, terms.ZeroExtend(entry.asked, kSumWidth),
+                terms.ZeroExtend(entry.other, kSumWidth)),
+            terms.Number(300, kSumWidth)),
+        at_most(
+            terms,
+            terms.Binary(
+                BinaryOperator::kShiftRight, entry.asked,
+                terms.Number(1, width)),
+            entry.other));
+  };
+  // The asked one, any of four, names what the other is one of.
+  const auto of_a_named_set = [](ConstraintTerms& terms, const Entry& entry) {
+    TermId all =
+        terms.IsAmong(entry.asked, ValueSet::Of({.low = 0, .high = 3}));
+    const std::array sets{
+        ValueSet::Of({.low = 1, .high = 140}),
+        ValueSet::Of({.low = 20, .high = 200}),
+        ValueSet::Of({.low = 0, .high = 99})};
+    for (std::size_t i = 0; i < sets.size(); ++i) {
+      all = terms.And(
+          all,
+          terms.Or(
+              terms.Not(terms.Equal(
+                  entry.asked, terms.Number(i, terms.WidthOf(entry.asked)))),
+              terms.IsAmong(entry.other, sets.at(i))));
+    }
+    return all;
+  };
+  const auto unlike = [](ConstraintTerms& terms, TermId a, TermId b) {
+    return terms.Not(terms.Equal(a, b));
+  };
+  const std::map<std::string, Entries> forms{
+      {"in order", {.numbers = 201, .in_each = between, .in_turn = at_most}},
+      {"in order of a set another names",
+       {.numbers = 4, .in_each = of_a_named_set, .in_turn = at_most}},
+      {"unlike of a set another names",
+       {.numbers = 4, .in_each = of_a_named_set, .in_turn = unlike}}};
+  for (const auto& [name, form] : forms) {
+    for (const std::uint32_t width : {8U, 32U}) {
+      std::map<std::size_t, std::size_t> spent;
+      for (const std::size_t count : {0U, 1U, 4U, 16U, 32U, 256U}) {
+        SCOPED_TRACE(
+            name + ", " + std::to_string(count) + " of width " +
+            std::to_string(width));
+        ConstraintTerms terms;
+        std::vector<Entry> entries;
+        std::vector<TermId> asked;
+        std::vector<TermId> conditions;
+        Natural expected{1};
+        for (std::size_t i = 0; i < count; ++i) {
+          entries.push_back(
+              {.asked = terms.TermOf(terms.Leaf(width)),
+               .other = terms.TermOf(terms.Leaf(width))});
+          asked.push_back(entries.back().asked);
+          conditions.push_back(form.in_each(terms, entries.back()));
+          if (i > 0) {
+            conditions.push_back(
+                form.in_turn(terms, entries[i - 1].other, entries[i].other));
+          }
+          expected = expected * Natural{form.numbers};
+        }
+        RandomizeWork work = EndlessWork(count > 32 ? kRoomy : kLittle);
+        EXPECT_EQ(CountValues(terms, conditions, asked, work), expected);
+        spent.emplace(count, work.Spent());
+        DrawRng rng{RandomSeed{26}};
+        ValuesToDraw to_draw(terms, conditions, asked, work);
+        const std::size_t found = work.Spent();
+        const auto drawn = to_draw.Draw(rng, work);
+        ASSERT_TRUE(drawn.has_value());
+        EXPECT_TRUE(drawn->uniform);
+        EXPECT_LE(work.Spent() - found, 64 * count);
+      }
+      EXPECT_LT(spent.at(32), 3 * spent.at(16)) << name;
+      EXPECT_LT(spent.at(256), 16 * spent.at(32)) << name;
+    }
+  }
+}
+
+// The numbers a value may be for its quotient by a constant to be some number,
+// or on one side of it, are those the host's own arithmetic finds, and take
+// less work than trying each does.
+TEST(ConstraintAnswersTest, AConditionOnAQuotientIsReadOffItsText) {
+  constexpr std::uint32_t kWidth = 8;
+  constexpr std::uint64_t kNumbers = 256;
+  const auto as_signed = [](std::uint64_t x) {
+    return static_cast<std::int8_t>(x);
+  };
+  struct Quotient {
+    BinaryOperator op;
+    std::vector<std::uint64_t> by;
+    std::function<std::uint64_t(std::uint64_t, std::uint64_t)> of;
+  };
+  const std::vector<std::uint64_t> places{1, 3, 7};
+  const std::vector<Quotient> quotients{
+      {.op = BinaryOperator::kShiftRight,
+       .by = places,
+       .of = [](std::uint64_t x, std::uint64_t by) { return x >> by; }},
+      {.op = BinaryOperator::kShiftRightSigned,
+       .by = places,
+       .of =
+           [&](std::uint64_t x, std::uint64_t by) {
+             return static_cast<std::uint8_t>(as_signed(x) >> by);
+           }},
+      {.op = BinaryOperator::kDivide,
+       .by = {3, 10, 200},
+       .of = std::divides<>()}};
+  struct Comparison {
+    BinaryOperator op;
+    std::function<bool(std::uint64_t, std::uint64_t)> holds;
+  };
+  const std::vector<Comparison> comparisons{
+      {.op = BinaryOperator::kEqual, .holds = std::equal_to<>()},
+      {.op = BinaryOperator::kLess, .holds = std::less<>()},
+      {.op = BinaryOperator::kLessSigned,
+       .holds = [&](std::uint64_t a, std::uint64_t b) {
+         return as_signed(a) < as_signed(b);
+       }}};
+  for (const Quotient& quotient : quotients) {
+    for (const std::uint64_t by : quotient.by) {
+      for (const Comparison& comparison : comparisons) {
+        for (const std::uint64_t number : {0, 1, 5, 31, 127, 128, 250, 255}) {
+          SCOPED_TRACE(
+              std::format(
+                  "operator {} by {}, comparison {} with {}",
+                  static_cast<int>(quotient.op), by,
+                  static_cast<int>(comparison.op), number));
+          std::vector<lyra::runtime::ValueRange> found;
+          for (std::uint64_t x = 0; x < kNumbers; ++x) {
+            if (comparison.holds(quotient.of(x, by), number)) {
+              found.push_back({.low = x, .high = x});
+            }
+          }
+          const Natural expected{found.size()};
+          ConstraintTerms terms;
+          const TermId x = terms.TermOf(terms.Leaf(kWidth));
+          const TermId holds = terms.Binary(
+              comparison.op,
+              terms.Binary(quotient.op, x, terms.Number(by, kWidth)),
+              terms.Number(number, kWidth));
+          RandomizeWork work = EndlessWork(kRoomy);
+          EXPECT_EQ(
+              CountValues(terms, std::array{holds}, std::array{x}, work),
+              expected);
+          EXPECT_LT(work.Spent(), kNumbers / 2);
+          const std::array both{
+              holds, terms.IsAmong(x, ValueSet(std::move(found)))};
+          EXPECT_EQ(CountValues(terms, both, std::array{x}, work), expected);
+        }
       }
     }
   }

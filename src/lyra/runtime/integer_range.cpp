@@ -1,6 +1,7 @@
 #include "lyra/runtime/integer_range.hpp"
 
 #include <algorithm>
+#include <span>
 #include <vector>
 
 namespace lyra::runtime {
@@ -36,6 +37,22 @@ auto Intersection(
     } else {
       ++of_b;
     }
+  }
+  return out;
+}
+
+auto Without(std::span<const IntegerRange> ranges, const IntegerRange& within)
+    -> std::vector<IntegerRange> {
+  std::vector<IntegerRange> out;
+  Integer from = within.low;
+  for (const auto& [low, high] : ranges) {
+    if (from < low) {
+      out.push_back({.low = from, .high = low - 1});
+    }
+    from = high + 1;
+  }
+  if (from <= within.high) {
+    out.push_back({.low = from, .high = within.high});
   }
   return out;
 }

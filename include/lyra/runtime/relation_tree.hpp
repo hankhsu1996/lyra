@@ -20,7 +20,8 @@
 namespace lyra::runtime {
 
 // The solutions of values tied by linear relations no way around leads back
-// to: a tree, each relation joining the values it reads. Seen from one relation
+// to: a tree, each relation joining the values it reads, and all relations of
+// one pair of values joining it once. Seen from one value or one relation
 // everything past a value depends on that value alone, so how many ways there
 // are past it for each number it may be is worked out from the far ends of the
 // tree in (counting by variable elimination along a tree; Dechter, Artificial
@@ -35,11 +36,12 @@ class RelationTree {
   ~RelationTree() = default;
 
   // The solutions of `component`, told apart by the values `asked` names by
-  // their places; none where a relation is not linear, where they make no tree,
-  // where from each relation outwards some relation leads on by two values or
-  // by one that counts more than once, where a value not asked for lies between
-  // others, or where `budget`, which is left less what it took, does not allow
-  // it.
+  // their places; none where a relation is not linear, where two read a value
+  // as other integers, one as signed and one not, where they make no tree,
+  // where from wherever one starts some pair of values leads on to the one that
+  // counts more than once in a relation of theirs, where a value not asked for
+  // lies between others, or where `budget`, which is left less what it took,
+  // does not allow it.
   [[nodiscard]] static auto Of(
       const ConstraintTerms& terms, TermFacts& facts,
       const Component& component, const std::vector<bool>& asked,
@@ -49,9 +51,10 @@ class RelationTree {
     return count_;
   }
   // Adds the number of each value asked for to `drawn`, each solution as likely
-  // as any other, where there is one.
-  void Draw(
-      DrawRng& rng, std::vector<std::pair<LeafId, std::uint64_t>>& drawn) const;
+  // as any other, where there is one. Answers how many words of counts were
+  // gone through for it, none where each number was found at once.
+  auto Draw(DrawRng& rng, std::vector<std::pair<LeafId, std::uint64_t>>& drawn)
+      const -> std::size_t;
   [[nodiscard]] auto HeldBytes() const -> std::size_t;
 
  private:
@@ -61,7 +64,8 @@ class RelationTree {
 
   // How the number of a step's value is read off the number taken from its
   // windows: it is that number; it is how far on that lies, over what the value
-  // is times; or it is any of the numbers of the window it was taken from.
+  // is times; it is any of the numbers of the window it was taken from; or it
+  // is one of those that have ways of their own, and leads to the number taken.
   struct NumberItself {};
   struct DifferenceOver {
     Integer coefficient = 0;
@@ -69,15 +73,25 @@ class RelationTree {
   struct AnyOf {
     std::vector<ValueSet> numbers;
   };
-  // One value of a relation taken out of its sum, what is left of the sum
-  // choosing the windows its number is taken from.
-  struct Step {
+  // What a step has while the number that decides it is one of `numbers`.
+  struct WaysOver {
+    IntegerRange numbers;
     WaysInWindows ways;
+  };
+  // One value taken out of what ties it to those before it, the number they
+  // come to choosing the windows its own is taken from.
+  struct Step {
+    // In increasing order of the numbers, at any other of which it has none.
+    std::vector<WaysOver> ways;
     LeafId leaf;
     std::uint32_t width = 0;
-    std::variant<NumberItself, DifferenceOver, AnyOf> number;
+    std::variant<NumberItself, DifferenceOver, AnyOf, WaysOfSum> number;
     // The steps the number taken decides, whose ways are what it has.
     std::vector<std::size_t> next;
+    // Of a value of a sum that has ways of its own, the steps those are of.
+    std::vector<std::size_t> of_value;
+
+    [[nodiscard]] auto WaysAt(Integer number) const -> const WaysInWindows*;
   };
 
   Natural count_{1};

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <span>
 #include <vector>
 
 namespace lyra::runtime {
@@ -52,6 +53,12 @@ constexpr std::size_t kMostRanges = 1024;
 // order.
 [[nodiscard]] auto Intersection(
     const std::vector<IntegerRange>& a, const std::vector<IntegerRange>& b)
+    -> std::vector<IntegerRange>;
+
+// The integers of `within` in none of `ranges`, which are in increasing order
+// and lie in it.
+[[nodiscard]] auto Without(
+    std::span<const IntegerRange> ranges, const IntegerRange& within)
     -> std::vector<IntegerRange>;
 
 }  // namespace lyra::runtime
