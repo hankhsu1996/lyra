@@ -115,24 +115,43 @@ class CountedSolutions {
     const ConditionedTerms& stated, const QuestionBudget& budget,
     RandomizeWork& work) -> std::optional<Natural>;
 
-// What can hold beside the conditions, found by trying few numbers. None where
-// it takes more, which is then a question for a solver: one costs more to be
-// told a small question than the question is worth, and far less than the
-// search does past it.
+// The conditions of a question, and more of the terms it asks about taken one
+// at a time, each a condition itself. What those taken leave each value, and a
+// solution of them, are kept between questions (as a satisfiability solver
+// keeps its clauses and the last value of each variable), so asking about one
+// more costs what is tied to the values it reads and not all that is held.
+//
+// An answer is found by trying few numbers, and is none where it takes more,
+// which is then a question for a solver: one costs more to be told a small
+// question than the question is worth, and far less than the search does past
+// it.
+class SearchedConditions {
+ public:
+  SearchedConditions(const ConditionedTerms& stated, RandomizeWork& work);
+  // What `other` holds, further questions of which spend of `work`.
+  SearchedConditions(const SearchedConditions& other, RandomizeWork& work);
+  SearchedConditions(const SearchedConditions&) = delete;
+  auto operator=(const SearchedConditions&) -> SearchedConditions& = delete;
+  SearchedConditions(SearchedConditions&&) noexcept;
+  auto operator=(SearchedConditions&&) noexcept -> SearchedConditions&;
+  ~SearchedConditions();
 
-// Which of the terms asked about can be true, each alone.
-[[nodiscard]] auto PossibleBySearch(
-    const ConditionedTerms& stated, RandomizeWork& work)
-    -> std::optional<std::vector<bool>>;
+  // Whether the conditions can hold together. The questions below are asked
+  // only where they can.
+  [[nodiscard]] auto Hold() const -> std::optional<bool>;
+  // Whether the term at `asked` among those asked about can be true beside
+  // every one taken.
+  [[nodiscard]] auto Satisfiable(std::size_t asked) -> std::optional<bool>;
+  // Takes the term at `asked`, which can be true beside every one taken.
+  void Require(std::size_t asked);
+  // About how many bytes it holds.
+  [[nodiscard]] auto HeldBytes() const -> std::size_t;
 
-// Which of the terms asked about are true, each in turn where it can be beside
-// those before it that are; none where nothing makes the conditions hold.
-struct KeptConditions {
-  std::optional<std::vector<bool>> each;
+ private:
+  struct Held;
+
+  std::unique_ptr<Held> held_;
 };
-[[nodiscard]] auto KeptBySearch(
-    const ConditionedTerms& stated, RandomizeWork& work)
-    -> std::optional<KeptConditions>;
 
 // The largest number each of the terms asked about takes, each alone; none
 // where nothing makes the conditions hold. They are at most a word wide and

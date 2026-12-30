@@ -10,6 +10,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <random>
 #include <set>
@@ -22,6 +23,7 @@
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/constraint_term.hpp"
+#include "lyra/runtime/distinct_values.hpp"
 #include "lyra/runtime/natural.hpp"
 #include "lyra/runtime/randomize_work.hpp"
 #include "lyra/runtime/rng.hpp"
@@ -32,10 +34,12 @@
 namespace {
 
 using lyra::runtime::BinaryOperator;
+using lyra::runtime::CanAllDiffer;
 using lyra::runtime::ConstraintTerms;
 using lyra::runtime::CountValues;
 using lyra::runtime::DrawBelow;
 using lyra::runtime::DrawRng;
+using lyra::runtime::HeldConditions;
 using lyra::runtime::KeptAmong;
 using lyra::runtime::LargestOfEach;
 using lyra::runtime::LeafId;
@@ -47,6 +51,7 @@ using lyra::runtime::RandomizeWork;
 using lyra::runtime::RandomSeed;
 using lyra::runtime::TermId;
 using lyra::runtime::TermValue;
+using lyra::runtime::ValueRange;
 using lyra::runtime::ValueSet;
 using lyra::runtime::ValuesToDraw;
 using lyra::runtime::ValuesUpTo;
@@ -402,6 +407,40 @@ TEST(ConstraintAnswersTest, AnyMixOfRelationsIsCountedAsTryingEachValueDoes) {
     EXPECT_EQ(
         KeptAmong(terms, conditions, candidates, work),
         truths.empty() ? std::nullopt : std::optional(kept));
+    // Taken in one order, in the same again, which asks nothing new, and in
+    // others that part from it after each number of steps.
+    std::vector<std::size_t> spent;
+    for (std::size_t order = 0; order < 2 + candidates.size(); ++order) {
+      std::vector<std::size_t> places(candidates.size());
+      std::ranges::iota(places, std::size_t{0});
+      if (order >= 2) {
+        std::ranges::reverse(
+            places.begin() + static_cast<std::ptrdiff_t>(order - 2),
+            places.end());
+      }
+      const std::size_t before = work.Spent();
+      HeldConditions held(terms, conditions, candidates, work);
+      std::set<std::vector<bool>> beside = truths;
+      for (const std::size_t place : places) {
+        const auto fails = [&](const std::vector<bool>& truth) {
+          return !truth[place];
+        };
+        const bool can = !std::ranges::all_of(beside, fails);
+        // One known to hold may be taken without asking.
+        if (can && order >= 2 && place % 2 == 0) {
+          held.Require(candidates[place]);
+        } else {
+          EXPECT_EQ(held.Take(candidates[place]), can)
+              << place << " in order " << order;
+        }
+        if (can) {
+          std::erase_if(beside, fails);
+        }
+      }
+      spent.push_back(work.Spent() - before);
+    }
+    // What was worked out before spends what working it out did.
+    EXPECT_EQ(spent[0], spent[1]);
 
     std::optional<std::vector<std::uint64_t>> largest;
     for (const std::vector<TermValue>& each : values) {
@@ -2737,6 +2776,210 @@ TEST(ConstraintAnswersTest, APartWorkedOutForAnotherQuestionChangesNoDraw) {
   }
   EXPECT_NO_THROW(drawn(4, first.spent));
   EXPECT_THROW(drawn(5, first.spent - 1), lyra::SimulationError);
+}
+
+// Whether values can all differ is what trying every number for each finds,
+// whatever ranges they may be in, up to the greatest number of a word.
+TEST(ConstraintAnswersTest, ValuesDifferWhereEachHasANumberOfItsOwn) {
+  constexpr std::uint64_t kGreatest = std::numeric_limits<std::uint64_t>::max();
+  EXPECT_TRUE(CanAllDiffer({}));
+  EXPECT_FALSE(CanAllDiffer(std::array{ValueSet::Of(1), ValueSet{}}));
+  constexpr std::uint64_t kNumbers = 7;
+  int differing = 0;
+  constexpr int kProblems = 2000;
+  for (int problem = 0; problem < kProblems; ++problem) {
+    DrawRng make{RandomSeed{static_cast<std::uint32_t>(problem)}};
+    // The numbers are the least of a word or the greatest.
+    const std::uint64_t least = problem % 2 == 0 ? 0 : kGreatest - kNumbers + 1;
+    std::vector<ValueSet> domains;
+    for (std::uint64_t i = 1 + DrawBelow(make, kNumbers); i-- > 0;) {
+      std::vector<ValueRange> ranges;
+      for (std::uint64_t j = 1 + DrawBelow(make, 2); j-- > 0;) {
+        const std::uint64_t low = DrawBelow(make, kNumbers);
+        const std::uint64_t high = low + DrawBelow(make, kNumbers - low);
+        ranges.push_back({.low = least + low, .high = least + high});
+      }
+      domains.emplace_back(std::move(ranges));
+    }
+    const std::function<bool(std::size_t, std::set<std::uint64_t>)> tried =
+        [&](std::size_t value, std::set<std::uint64_t> taken) {
+          if (value == domains.size()) {
+            return true;
+          }
+          for (std::uint64_t i = 0; i < kNumbers; ++i) {
+            if (domains[value].Contains(least + i) &&
+                taken.insert(least + i).second) {
+              if (tried(value + 1, taken)) {
+                return true;
+              }
+              taken.erase(least + i);
+            }
+          }
+          return false;
+        };
+    const bool expected = tried(0, {});
+    EXPECT_EQ(CanAllDiffer(domains), expected) << "problem " << problem;
+    differing += expected ? 1 : 0;
+  }
+  // Both answers are met often.
+  EXPECT_GT(differing, kProblems / 10);
+  EXPECT_LT(differing, kProblems - (kProblems / 10));
+}
+
+// Values each in one of some ranges, picked one value at a time while the rest
+// can still be completed.
+struct RangesToPick {
+  std::uint32_t width = 32;
+  std::vector<ValueRange> ranges;
+  // What more is asked of the values.
+  std::function<void(
+      ConstraintTerms&, const std::vector<TermId>&, std::vector<TermId>&)>
+      state;
+};
+
+// Picks a range for each of `count` values, the first that can still be, and
+// answers how many values lie in each and what that spent past beginning.
+struct Picked {
+  std::vector<std::size_t> in_range;
+  std::size_t beginning = 0;
+  std::size_t picking = 0;
+};
+auto PickRanges(const RangesToPick& of, std::size_t count) -> Picked {
+  ConstraintTerms terms;
+  std::vector<TermId> x;
+  std::vector<TermId> conditions;
+  std::vector<TermId> candidates;
+  for (std::size_t i = 0; i < count; ++i) {
+    x.push_back(terms.TermOf(terms.Leaf(of.width)));
+    conditions.push_back(terms.IsAmong(x.back(), ValueSet(of.ranges)));
+    for (const ValueRange& range : of.ranges) {
+      candidates.push_back(terms.IsAmong(x.back(), ValueSet::Of(range)));
+    }
+  }
+  of.state(terms, x, conditions);
+  RandomizeWork work = EndlessWork(kRoomy);
+  HeldConditions held(terms, conditions, candidates, work);
+  Picked out{.in_range = std::vector<std::size_t>(of.ranges.size(), 0)};
+  for (std::size_t i = 0; i < count; ++i) {
+    std::size_t range = 0;
+    while (range < of.ranges.size() &&
+           !held.Take(candidates[(i * of.ranges.size()) + range])) {
+      ++range;
+    }
+    if (range == of.ranges.size()) {
+      ADD_FAILURE() << "value " << i << " of " << count << " fits no range";
+      return out;
+    }
+    ++out.in_range[range];
+    if (i == 0) {
+      out.beginning = work.Spent();
+    }
+  }
+  out.picking = work.Spent() - out.beginning;
+  return out;
+}
+
+void StateAllDiffer(
+    ConstraintTerms& terms, const std::vector<TermId>& x,
+    std::vector<TermId>& conditions) {
+  for (std::size_t i = 0; i < x.size(); ++i) {
+    for (std::size_t j = 0; j < i; ++j) {
+      conditions.push_back(terms.Not(terms.Equal(x[i], x[j])));
+    }
+  }
+}
+void StateAscending(
+    ConstraintTerms& terms, const std::vector<TermId>& x,
+    std::vector<TermId>& conditions) {
+  for (std::size_t i = 1; i < x.size(); ++i) {
+    conditions.push_back(terms.Binary(BinaryOperator::kLess, x[i - 1], x[i]));
+  }
+}
+
+// Values that all differ fill a range of few numbers and go on in the others,
+// whether or not the ranges share numbers and whatever else is asked of the
+// values. As many values as there are numbers are all placed.
+TEST(ConstraintAnswersTest, ValuesThatDifferFillShortRanges) {
+  const std::vector<ValueRange> apart{
+      {.low = 0, .high = 19}, {.low = 100, .high = 119}};
+  const std::vector<ValueRange> overlapping{
+      {.low = 0, .high = 19}, {.low = 10, .high = 29}};
+  const std::vector<ValueRange> row{
+      {.low = 0, .high = 9},
+      {.low = 5, .high = 14},
+      {.low = 10, .high = 19},
+      {.low = 15, .high = 24}};
+  EXPECT_EQ(
+      PickRanges({.ranges = apart, .state = StateAllDiffer}, 32).in_range,
+      (std::vector<std::size_t>{20, 12}));
+  EXPECT_EQ(
+      PickRanges({.ranges = apart, .state = StateAllDiffer}, 40).in_range,
+      (std::vector<std::size_t>{20, 20}));
+  EXPECT_EQ(
+      PickRanges({.ranges = overlapping, .state = StateAllDiffer}, 30).in_range,
+      (std::vector<std::size_t>{20, 10}));
+  EXPECT_EQ(
+      PickRanges({.ranges = row, .state = StateAllDiffer}, 25).in_range,
+      (std::vector<std::size_t>{10, 5, 5, 5}));
+  EXPECT_EQ(
+      PickRanges({.ranges = apart, .state = StateAscending}, 32).in_range,
+      (std::vector<std::size_t>{20, 12}));
+  const auto differ_under_a_total = [](ConstraintTerms& terms,
+                                       const std::vector<TermId>& x,
+                                       std::vector<TermId>& conditions) {
+    StateAllDiffer(terms, x, conditions);
+    TermId total = x.front();
+    for (const TermId value : std::span(x).subspan(1)) {
+      total = terms.Binary(BinaryOperator::kAdd, total, value);
+    }
+    // The twenty least numbers of the first range and six of the second.
+    conditions.push_back(
+        terms.Binary(BinaryOperator::kLess, total, terms.Number(820, 32)));
+  };
+  EXPECT_EQ(
+      PickRanges({.ranges = apart, .state = differ_under_a_total}, 26).in_range,
+      (std::vector<std::size_t>{20, 6}));
+}
+
+// Every pick goes on from what was worked out once, so all of them together
+// cost a few times that, where working it out again for each would cost it as
+// many times as there are values.
+TEST(ConstraintAnswersTest, PickingCostsAFewTimesWhatItBeginsFrom) {
+  const std::vector<ValueRange> roomy{
+      {.low = 0, .high = 999}, {.low = 5000, .high = 9999}};
+  for (const auto& state : {StateAscending, StateAllDiffer}) {
+    for (const std::size_t count : {16U, 64U}) {
+      const Picked picked =
+          PickRanges({.ranges = roomy, .state = state}, count);
+      EXPECT_LT(picked.picking, 4 * picked.beginning) << count;
+    }
+  }
+}
+
+// What one call was answered helps another that asks the same, and is never
+// taken for what the other has asked itself.
+TEST(ConstraintAnswersTest, CallsThatPickInTurnHoldTheirOwnItems) {
+  ConstraintTerms terms;
+  const TermId x = terms.TermOf(terms.Leaf(8));
+  const auto in = [&](std::uint64_t low, std::uint64_t high) {
+    return terms.IsAmong(x, ValueSet::Of({.low = low, .high = high}));
+  };
+  const TermId wide = in(0, 199);
+  const TermId narrower = in(0, 99);
+  const TermId least = in(0, 9);
+  const TermId next = in(10, 19);
+  const std::vector<TermId> candidates{wide, narrower, least, next};
+  RandomizeWork work = EndlessWork(kRoomy);
+  HeldConditions one(terms, {}, candidates, work);
+  HeldConditions other(terms, {}, candidates, work);
+  EXPECT_TRUE(one.Take(wide));
+  EXPECT_TRUE(one.Take(narrower));
+  EXPECT_TRUE(other.Take(wide));
+  EXPECT_TRUE(other.Take(narrower));
+  EXPECT_TRUE(other.Take(least));
+  EXPECT_TRUE(one.Take(least));
+  EXPECT_FALSE(one.Take(next));
+  EXPECT_FALSE(other.Take(next));
 }
 
 // Every solution of a question draws answer is given as often as any other,

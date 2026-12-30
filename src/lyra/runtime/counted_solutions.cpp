@@ -27,6 +27,7 @@
 #include "lyra/runtime/constraint_sampler.hpp"
 #include "lyra/runtime/constraint_sat.hpp"
 #include "lyra/runtime/constraint_term.hpp"
+#include "lyra/runtime/distinct_values.hpp"
 #include "lyra/runtime/equivalence_classes.hpp"
 #include "lyra/runtime/linear_relation.hpp"
 #include "lyra/runtime/natural.hpp"
@@ -48,9 +49,9 @@ constexpr std::uint32_t kWordBits = 64;
 // How many numbers a value may be for a condition on it alone to be tried with
 // each of them.
 constexpr std::uint64_t kMostTried = 256;
-// How many numbers are tried to find one solution before the search is given
-// up, or left to a solver, which first has to be told every gate of what the
-// values meet.
+// How many numbers that do not do are tried to find one solution before the
+// search is given up, or left to a solver, which first has to be told every
+// gate of what the values meet.
 constexpr std::size_t kMostSearched = 64;
 // How many numbers, or sets of numbers alike, a value may be to be fixed to
 // each of them.
@@ -563,12 +564,64 @@ class SolutionDraw {
   DrawnNumbers drawn_;
 };
 
-// Works out one problem: its solutions, to draw from, or how many there are.
+// A component that has a solution, and one of them, by the places of its
+// values, where one was found.
+struct SolvableComponent {
+  Component component;
+  std::optional<std::vector<std::uint64_t>> solution;
+};
+
+// What some conditions that can hold together leave of the values they read:
+// components no condition ties to each other. One more condition then bears on
+// those whose values it reads alone.
+struct HeldTogether {
+  std::vector<SolvableComponent> parts;
+  // The place in `parts` of the one each value is in, by its leaf.
+  std::vector<std::size_t> part_of;
+};
+
+// The parts of what is held that some conditions read, as they are where these
+// hold too.
+struct JoinedParts {
+  // Whether they can; none where more numbers would have to be tried, and the
+  // parts are then what is left if they can.
+  std::optional<bool> holds;
+  std::vector<SolvableComponent> parts;
+  // The places of the parts these are what becomes of.
+  std::vector<std::size_t> replaced;
+};
+
+// The conditions of a question held together, and the terms asked about, each a
+// condition that can be held with them.
+struct StatedTogether {
+  HeldTogether held;
+  // Whether the conditions can hold; none where more numbers would have to be
+  // tried.
+  std::optional<bool> holds;
+  std::vector<TermId> asked;
+};
+
+// Works out one problem: its solutions, to draw from, how many there are, or
+// what can hold beside its conditions.
 class SolutionCounter {
  public:
   SolutionCounter(const NumberedTerms& text, RandomizeWork& work)
       : terms_(text.list), facts_(terms_), work_(&work) {
   }
+  // One that knows of the terms what `other` does, and nothing it counted.
+  SolutionCounter(const SolutionCounter& other, RandomizeWork& work)
+      : terms_(other.terms_),
+        facts_(other.facts_, terms_),
+        work_(&work),
+        is_asked_(other.is_asked_),
+        visited_before_(terms_.Visited()),
+        spent_(terms_.Size() / kCopiesToAVisit) {
+  }
+  SolutionCounter(const SolutionCounter&) = delete;
+  auto operator=(const SolutionCounter&) -> SolutionCounter& = delete;
+  SolutionCounter(SolutionCounter&&) = delete;
+  auto operator=(SolutionCounter&&) -> SolutionCounter& = delete;
+  ~SolutionCounter() = default;
 
   // The solutions of the problem, each part of them being what `parts` answers,
   // or worked out here where there is none.
@@ -703,17 +756,19 @@ class SolutionCounter {
     }
     read.insert(read.end(), relations.begin(), relations.end());
     HeldTogether held = AnythingOf(read);
-    const std::optional<bool> holds = Require(held, relations);
+    JoinedParts joined = Joined(held, relations);
+    const std::optional<bool> holds = joined.holds;
     if (!holds.has_value()) {
       return std::nullopt;
     }
     if (!*holds) {
       return LargestNumbers{.each = std::nullopt};
     }
+    Take(held, std::move(joined));
     std::vector<std::uint64_t> each;
     each.reserve(numbers.size());
     for (const LeafId number : numbers) {
-      const Component& part = held.parts[held.part_of[number.at]];
+      const Component& part = held.parts[held.part_of[number.at]].component;
       const std::optional<std::uint64_t> largest =
           SearchLargest(part, part.PlaceOf(number));
       if (!largest.has_value()) {
@@ -724,90 +779,26 @@ class SolutionCounter {
     return LargestNumbers{.each = std::move(each)};
   }
 
-  auto Possible(std::span<const TermId> roots, std::size_t conditions)
-      -> std::optional<std::vector<bool>> {
+  auto Together(std::span<const TermId> roots, std::size_t conditions)
+      -> StatedTogether {
     const std::vector<TermId> stated = InParts(roots);
-    const auto candidates = std::span(stated).subspan(conditions);
     HeldTogether held = AnythingOf(stated);
-    const std::optional<bool> holds =
-        Require(held, std::span(stated).first(conditions));
-    if (!holds.has_value()) {
-      return std::nullopt;
-    }
-    std::vector<bool> possible(candidates.size(), false);
-    for (std::size_t i = 0; *holds && i < candidates.size(); ++i) {
-      const std::optional<bool> can =
-          Joined(held, candidates.subspan(i, 1)).holds;
-      if (!can.has_value()) {
-        return std::nullopt;
-      }
-      possible[i] = *can;
-    }
-    return possible;
+    JoinedParts joined = Joined(held, std::span(stated).first(conditions));
+    const std::optional<bool> holds = joined.holds;
+    Take(held, std::move(joined));
+    return {
+        .held = std::move(held),
+        .holds = holds,
+        .asked = {
+            stated.begin() + static_cast<std::ptrdiff_t>(conditions),
+            stated.end()}};
   }
 
-  auto Kept(std::span<const TermId> roots, std::size_t conditions)
-      -> std::optional<KeptConditions> {
-    const std::vector<TermId> stated = InParts(roots);
-    const auto ranked = std::span(stated).subspan(conditions);
-    HeldTogether held = AnythingOf(stated);
-    const std::optional<bool> holds =
-        Require(held, std::span(stated).first(conditions));
-    if (!holds.has_value()) {
-      return std::nullopt;
-    }
-    if (!*holds) {
-      return KeptConditions{.each = std::nullopt};
-    }
-    std::vector<bool> each;
-    each.reserve(ranked.size());
-    for (std::size_t i = 0; i < ranked.size(); ++i) {
-      const std::optional<bool> keeps = Require(held, ranked.subspan(i, 1));
-      if (!keeps.has_value()) {
-        return std::nullopt;
-      }
-      each.push_back(*keeps);
-    }
-    return KeptConditions{.each = std::move(each)};
-  }
-
- private:
-  // What some conditions that can hold together leave of the values they read:
-  // components no condition ties to each other, each of which has a solution.
-  // One more condition then bears on those whose values it reads alone.
-  struct HeldTogether {
-    std::vector<Component> parts;
-    // The place in `parts` of the one each value is in, by its leaf.
-    std::vector<std::size_t> part_of;
-  };
-
-  // The values `roots` read, under no condition.
-  auto AnythingOf(std::span<const TermId> roots) -> HeldTogether {
-    HeldTogether held;
-    Hold(held, Split(AnyValuesOf(roots)));
-    return held;
-  }
-
-  static void Hold(HeldTogether& held, std::vector<Component> parts) {
-    for (Component& part : parts) {
-      for (const LeafId leaf : part.leaves) {
-        if (leaf.at >= held.part_of.size()) {
-          held.part_of.resize(leaf.at + 1, 0);
-        }
-        held.part_of[leaf.at] = held.parts.size();
-      }
-      held.parts.push_back(std::move(part));
-    }
-  }
-
-  // The parts of what is held that some conditions read, as they are where
-  // these hold too.
-  struct JoinedParts {
-    // Whether they can; none where more numbers would have to be tried.
-    std::optional<bool> holds;
-    std::vector<Component> parts;
-  };
-
+  // What becomes of the parts of `held` that `conditions` read where these hold
+  // too. Whether they can is settled by the solution known of those parts where
+  // that makes them hold, or does once the values they read are moved, and only
+  // then by looking for another, so that one more condition mostly costs what
+  // reads the values it reads.
   auto Joined(const HeldTogether& held, std::span<const TermId> conditions)
       -> JoinedParts {
     const std::vector<LeafId> read = terms_.LeavesRead(conditions);
@@ -819,50 +810,253 @@ class SolutionCounter {
     std::ranges::sort(tied);
     const auto repeated = std::ranges::unique(tied);
     tied.erase(repeated.begin(), repeated.end());
-    std::vector<std::pair<LeafId, const ValueSet*>> values;
+    struct HeldValue {
+      LeafId leaf;
+      const ValueSet* numbers = nullptr;
+      std::uint64_t in_solution = 0;
+    };
+    std::vector<HeldValue> values;
     Component all;
+    bool solved = true;
     for (const std::size_t at : tied) {
-      const Component& part = held.parts[at];
+      const auto& [part, solution] = held.parts[at];
+      solved = solved && solution.has_value();
       for (std::size_t place = 0; place < part.leaves.size(); ++place) {
-        values.emplace_back(part.leaves[place], &part.domains[place]);
+        values.push_back(
+            {.leaf = part.leaves[place],
+             .numbers = &part.domains[place],
+             .in_solution = solution.has_value() ? (*solution)[place] : 0});
       }
       all.relations.insert(
           all.relations.end(), part.relations.begin(), part.relations.end());
     }
-    std::ranges::sort(
-        values, {}, [](const auto& value) { return value.first; });
-    for (const auto& [leaf, numbers] : values) {
-      all.leaves.push_back(leaf);
-      all.domains.push_back(*numbers);
+    std::ranges::sort(values, {}, &HeldValue::leaf);
+    std::vector<std::uint64_t> solution;
+    solution.reserve(values.size());
+    for (const HeldValue& value : values) {
+      all.leaves.push_back(value.leaf);
+      all.domains.push_back(*value.numbers);
+      solution.push_back(value.in_solution);
     }
+    spent_ += all.leaves.size() + all.relations.size();
     std::vector<bool> changed(all.leaves.size(), false);
     for (const LeafId leaf : read) {
       changed[all.PlaceOf(leaf)] = true;
     }
+    std::vector<TermId> held_before = all.relations;
     if (!AddConjuncts(conditions, all.relations) || !NarrowAll(all, changed)) {
-      return {.holds = false, .parts = {}};
+      return {.holds = false, .parts = {}, .replaced = {}};
     }
-    std::vector<Component> parts = Split(std::move(all));
-    for (const Component& part : parts) {
-      std::size_t tries = kMostSearched;
-      const std::optional<bool> holds =
-          part.relations.empty() ? true : Search(part, tries);
-      if (!holds.has_value() || !*holds) {
-        return {.holds = holds, .parts = {}};
+    solved =
+        solved && (Holds(conditions, all.leaves, solution) ||
+                   SolvedByMoving(all, std::move(held_before), read, solution));
+    const std::vector<LeafId> leaves = all.leaves;
+    JoinedParts out{.holds = true, .parts = {}, .replaced = std::move(tied)};
+    for (Component& part : Split(std::move(all))) {
+      SolvableComponent& of = out.parts.emplace_back();
+      if (solved) {
+        of.solution.emplace();
+        for (const LeafId leaf : part.leaves) {
+          const auto at = std::ranges::lower_bound(leaves, leaf);
+          of.solution->push_back(
+              solution[static_cast<std::size_t>(at - leaves.begin())]);
+        }
+      } else {
+        std::size_t tries = TriesFor(part);
+        NumbersFound found;
+        const std::optional<bool> holds = SearchPart(part, tries, found);
+        if (holds.has_value() && !*holds) {
+          return {.holds = false, .parts = {}, .replaced = {}};
+        }
+        if (holds.has_value()) {
+          of.solution = std::move(found).Of(part);
+        } else {
+          out.holds = std::nullopt;
+        }
       }
+      of.component = std::move(part);
     }
-    return {.holds = true, .parts = std::move(parts)};
+    return out;
   }
 
-  // Adds `conditions` to what is held where they can hold beside it, and
-  // answers whether they can; none where more numbers would have to be tried.
-  auto Require(HeldTogether& held, std::span<const TermId> conditions)
-      -> std::optional<bool> {
-    JoinedParts joined = Joined(held, conditions);
-    // Each value the parts joined held is in one of these, so nothing names
-    // those parts any more.
-    Hold(held, std::move(joined.parts));
-    return joined.holds;
+  // Makes `joined` what is held of the values it reads.
+  static void Take(HeldTogether& held, JoinedParts joined) {
+    for (const std::size_t at : joined.replaced) {
+      held.parts[at] = {};
+    }
+    for (SolvableComponent& part : joined.parts) {
+      for (const LeafId leaf : part.component.leaves) {
+        if (leaf.at >= held.part_of.size()) {
+          held.part_of.resize(leaf.at + 1, 0);
+        }
+        held.part_of[leaf.at] = held.parts.size();
+      }
+      held.parts.push_back(std::move(part));
+    }
+  }
+
+  // About how many bytes what is known of the terms takes.
+  [[nodiscard]] auto HeldBytes() const -> std::size_t {
+    return terms_.HeldBytes() + facts_.HeldBytes();
+  }
+
+ private:
+  // The numbers a search fixed values to and those it told by others, each told
+  // by one after it or by a value fixed.
+  class NumbersFound {
+   public:
+    void Fix(LeafId leaf, std::uint64_t number) {
+      product_.fixed.emplace_back(leaf, number);
+    }
+    // Where settling a component puts what it takes out of it.
+    [[nodiscard]] auto TakenOut() -> ProductOfParts& {
+      return product_;
+    }
+
+    // How much was found so far, and going back to it.
+    struct Mark {
+      std::size_t fixed = 0;
+      std::size_t told = 0;
+    };
+    [[nodiscard]] auto Now() const -> Mark {
+      return {.fixed = product_.fixed.size(), .told = product_.told.size()};
+    }
+    void BackTo(const Mark& mark) {
+      product_.fixed.resize(mark.fixed);
+      product_.told.erase(
+          product_.told.begin() + static_cast<std::ptrdiff_t>(mark.told),
+          product_.told.end());
+    }
+
+    // The number of each value of `component`, by its place, every one of which
+    // was found.
+    [[nodiscard]] auto Of(
+        const Component& component) && -> std::vector<std::uint64_t> {
+      std::vector<std::uint64_t> numbers(component.leaves.size(), 0);
+      for (const auto& [leaf, number] : product_.fixed) {
+        numbers[component.PlaceOf(leaf)] = number;
+      }
+      for (const auto& [told, width] : product_.told | std::views::reverse) {
+        numbers[component.PlaceOf(told.leaf)] =
+            (numbers[component.PlaceOf(told.from)] + told.plus) &
+            value::LowBits(width);
+      }
+      return numbers;
+    }
+
+   private:
+    ProductOfParts product_;
+  };
+
+  // The values `roots` read, under no condition, all of them asked for, so that
+  // a search says what each is.
+  auto AnythingOf(std::span<const TermId> roots) -> HeldTogether {
+    JoinedParts anything{.holds = true, .parts = {}, .replaced = {}};
+    for (Component& part : Split(AnyValuesOf(roots))) {
+      std::vector<std::uint64_t> least(part.leaves.size(), 0);
+      anything.parts.push_back(
+          {.component = std::move(part), .solution = std::move(least)});
+    }
+    is_asked_.assign(is_asked_.size(), true);
+    HeldTogether held;
+    Take(held, std::move(anything));
+    return held;
+  }
+
+  // Whether `conditions` hold where each of `leaves`, which are all they read,
+  // is the number at its place in `numbers`.
+  auto Holds(
+      std::span<const TermId> conditions, std::span<const LeafId> leaves,
+      std::span<const std::uint64_t> numbers) -> bool {
+    const auto number_of = [&](LeafId leaf) {
+      const auto at = std::ranges::lower_bound(leaves, leaf);
+      return numbers[static_cast<std::size_t>(at - leaves.begin())];
+    };
+    std::vector<TermId> others;
+    for (const TermId condition : conditions) {
+      const auto only = facts_.OnlyLeafOf(condition);
+      if (only.has_value()) {
+        if (const auto& holds = facts_.NumbersWhere(condition)) {
+          if (!holds->Contains(number_of(*only))) {
+            return false;
+          }
+          continue;
+        }
+      }
+      others.push_back(condition);
+    }
+    LeafTerms by;
+    for (const LeafId leaf : terms_.LeavesRead(others)) {
+      by.emplace(
+          leaf,
+          terms_.Number(number_of(leaf), terms_.WidthOf(terms_.TermOf(leaf))));
+    }
+    SubstituteEach(others, by);
+    return std::ranges::all_of(
+        others, [&](TermId term) { return terms_.IsHeld(term, true); });
+  }
+
+  // Whether moving `moved`, in increasing order, to other numbers they may be
+  // makes `solution`, a number for each value of `component`, one of it, which
+  // it then is. It was one before the component was narrowed, when its
+  // relations were `held_before`.
+  auto SolvedByMoving(
+      const Component& component, std::vector<TermId> held_before,
+      std::span<const LeafId> moved, std::vector<std::uint64_t>& solution)
+      -> bool {
+    std::ranges::sort(held_before, {}, &TermId::at);
+    const auto is_moved = [&](LeafId leaf) {
+      return std::ranges::binary_search(moved, leaf);
+    };
+    Component near;
+    LeafTerms by;
+    for (std::size_t place = 0; place < component.leaves.size(); ++place) {
+      const LeafId leaf = component.leaves[place];
+      const ValueSet& domain = component.domains[place];
+      if (is_moved(leaf)) {
+        near.leaves.push_back(leaf);
+        near.domains.push_back(domain);
+      } else if (domain.Contains(solution[place])) {
+        by.emplace(
+            leaf, terms_.Number(
+                      solution[place], terms_.WidthOf(terms_.TermOf(leaf))));
+      } else {
+        return false;
+      }
+    }
+    // Narrowing a value that is moved may leave of a relation only what reads
+    // others, as of an implication whose condition then holds, so a relation
+    // that is new is asked whatever it reads.
+    std::vector<TermId> beside;
+    for (const TermId relation : component.relations) {
+      if (!std::ranges::binary_search(
+              held_before, relation.at, {}, &TermId::at) ||
+          std::ranges::any_of(facts_.ShapeOf(relation).leaves, is_moved)) {
+        beside.push_back(relation);
+      }
+    }
+    SubstituteEach(beside, by);
+    std::size_t tries = kMostSearched;
+    NumbersFound found;
+    std::vector<bool> every(near.leaves.size(), true);
+    if (!AddConjuncts(beside, near.relations) ||
+        !SearchChanged(near, std::move(every), tries, found).value_or(false)) {
+      return false;
+    }
+    const std::vector<std::uint64_t> numbers = std::move(found).Of(near);
+    for (std::size_t i = 0; i < near.leaves.size(); ++i) {
+      solution[component.PlaceOf(near.leaves[i])] = numbers[i];
+    }
+    return true;
+  }
+
+  void SubstituteEach(std::vector<TermId>& terms, const LeafTerms& by) {
+    std::vector<TermId*> places;
+    places.reserve(terms.size());
+    for (TermId& term : terms) {
+      places.push_back(&term);
+    }
+    terms_.Substitute(places, by);
   }
 
   // The values and the relations of the problem, `asked` then saying what each
@@ -1372,12 +1566,7 @@ class SolutionCounter {
         product.told.emplace_back(told, width);
       }
     }
-    std::vector<TermId*> places;
-    places.reserve(others.size());
-    for (TermId& relation : others) {
-      places.push_back(&relation);
-    }
-    terms_.Substitute(places, by);
+    SubstituteEach(others, by);
     Component left;
     changed.clear();
     for (std::size_t i = 0; i < component.leaves.size(); ++i) {
@@ -1619,13 +1808,11 @@ class SolutionCounter {
       of.leaves.push_back(component.leaves[i]);
       of.domains.push_back(component.domains[i]);
     }
-    // A choice takes a number tried for each value, and some more where a first
-    // one does not do. Each may be fixed inside the one before.
-    std::size_t tries =
-        std::min(kMostSearched + others.leaves.size(), std::size_t{kDeepest});
+    std::size_t tries = TriesFor(others);
     std::vector<bool> every(others.leaves.size(), true);
+    NumbersFound found;
     if (!AddConjuncts(must_hold, others.relations) ||
-        !SearchChanged(std::move(others), std::move(every), tries)
+        !SearchChanged(std::move(others), std::move(every), tries, found)
              .value_or(false)) {
       return;
     }
@@ -2080,11 +2267,95 @@ class SolutionCounter {
     return out;
   }
 
-  // Whether `component`, whose relations each read a value left open, has a
-  // solution, found by fixing one value after another; none where more than
-  // `tries` numbers would have to be tried.
-  auto Search(const Component& component, std::size_t& tries)
+  // How many numbers are tried for a solution of `component`: one for each
+  // value, each of which may be fixed inside the one before, and some more
+  // where a first one does not do.
+  static auto TriesFor(const Component& component) -> std::size_t {
+    return std::min(
+        kMostSearched + component.leaves.size(), std::size_t{kDeepest});
+  }
+
+  // Whether the values of `component` that relations say differ can each be a
+  // number of its own, asked of groups of them all of which differ. False shows
+  // that it has no solution, which trying numbers finds only once every way to
+  // place the values has failed.
+  auto HasNumbersApart(const Component& component) -> bool {
+    const std::size_t count = component.leaves.size();
+    if (std::ranges::none_of(component.domains, [&](const ValueSet& domain) {
+          return domain.CountUpTo(count) < count;
+        })) {
+      return true;
+    }
+    std::vector<std::vector<bool>> differs(count);
+    bool any = false;
+    for (const TermId relation : component.relations) {
+      if (!OnlySaysTwoDiffer(relation)) {
+        continue;
+      }
+      any = true;
+      const ComparedPair& pair = facts_.ShapeOf(relation).pairs.front();
+      const std::size_t a = component.PlaceOf(pair.a);
+      const std::size_t b = component.PlaceOf(pair.b);
+      differs[a].resize(count, false);
+      differs[b].resize(count, false);
+      differs[a][b] = true;
+      differs[b][a] = true;
+    }
+    if (!any) {
+      return true;
+    }
+    // Two that have no number in common differ whatever is said of them.
+    const auto apart = [&](std::size_t a, std::size_t b) {
+      return differs[a][b] ||
+             (component.domains[a] & component.domains[b]).Empty();
+    };
+    std::vector<bool> grouped(count, false);
+    for (std::size_t first = 0; first < count; ++first) {
+      if (grouped[first] || differs[first].empty()) {
+        continue;
+      }
+      std::vector<std::size_t> group{first};
+      std::vector<ValueSet> domains{component.domains[first]};
+      for (std::size_t next = first + 1; next < count; ++next) {
+        if (!grouped[next] && !differs[next].empty() &&
+            std::ranges::all_of(
+                group, [&](std::size_t of) { return apart(of, next); })) {
+          group.push_back(next);
+          domains.push_back(component.domains[next]);
+          grouped[next] = true;
+        }
+      }
+      spent_ += group.size();
+      if (!CanAllDiffer(domains)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // Whether `component` has a solution, whose numbers are then added to
+  // `found`; none where more than `tries` numbers would have to be tried. Its
+  // relations each read a value left open.
+  auto SearchPart(
+      const Component& component, std::size_t& tries, NumbersFound& found)
       -> std::optional<bool> {
+    if (!component.relations.empty()) {
+      return Search(component, tries, found);
+    }
+    for (std::size_t i = 0; i < component.leaves.size(); ++i) {
+      found.Fix(component.leaves[i], component.domains[i].Least());
+    }
+    return true;
+  }
+
+  // The same of one that has relations, found by fixing one value after
+  // another.
+  auto Search(
+      const Component& component, std::size_t& tries, NumbersFound& found)
+      -> std::optional<bool> {
+    if (!HasNumbersApart(component)) {
+      return false;
+    }
     const auto fewest = std::ranges::min_element(
         component.domains, {},
         [&](const ValueSet& domain) { return domain.CountUpTo(tries); });
@@ -2096,11 +2367,13 @@ class SolutionCounter {
         return std::nullopt;
       }
       --tries;
-      const std::optional<bool> found =
-          SearchWith(component, place, ValueSet::Of(fewest->At(at)), tries);
-      if (!found.has_value() || *found) {
-        return found;
+      const NumbersFound::Mark before = found.Now();
+      const std::optional<bool> holds = SearchWith(
+          component, place, ValueSet::Of(fewest->At(at)), tries, found);
+      if (!holds.has_value() || *holds) {
+        return holds;
       }
+      found.BackTo(before);
     }
     return false;
   }
@@ -2109,29 +2382,26 @@ class SolutionCounter {
   // which are some of what it may be.
   auto SearchWith(
       Component component, std::size_t place, ValueSet numbers,
-      std::size_t& tries) -> std::optional<bool> {
+      std::size_t& tries, NumbersFound& found) -> std::optional<bool> {
     component.domains[place] = std::move(numbers);
     std::vector<bool> changed(component.leaves.size(), false);
     changed[place] = true;
-    return SearchChanged(std::move(component), std::move(changed), tries);
+    return SearchChanged(
+        std::move(component), std::move(changed), tries, found);
   }
 
   // The same of `component`, whose values at the places `changed` names were
   // just narrowed, or have relations that are new.
   auto SearchChanged(
-      Component component, std::vector<bool> changed, std::size_t& tries)
-      -> std::optional<bool> {
-    ProductOfParts nothing_asked;
-    if (!Settle(component, std::move(changed), nothing_asked)) {
+      Component component, std::vector<bool> changed, std::size_t& tries,
+      NumbersFound& found) -> std::optional<bool> {
+    if (!Settle(component, std::move(changed), found.TakenOut())) {
       return false;
     }
     for (const Component& part : Split(std::move(component))) {
-      if (part.relations.empty()) {
-        continue;
-      }
-      const std::optional<bool> found = Search(part, tries);
-      if (!found.has_value() || !*found) {
-        return found;
+      const std::optional<bool> holds = SearchPart(part, tries, found);
+      if (!holds.has_value() || !*holds) {
+        return holds;
       }
     }
     return true;
@@ -2145,11 +2415,12 @@ class SolutionCounter {
     // Whether it is the number `at` places after the least, or a greater one.
     const auto reaches = [&](std::uint64_t at) {
       std::size_t tries = kMostSearched;
+      NumbersFound found;
       return SearchWith(
           component, place,
           domain &
               ValueSet::Of({.low = domain.At(at), .high = domain.Greatest()}),
-          tries);
+          tries, found);
     };
     constexpr std::uint64_t kMostPlaces = std::uint64_t{1} << 63U;
     const std::uint64_t count = domain.CountUpTo(kMostPlaces);
@@ -2173,8 +2444,9 @@ class SolutionCounter {
 
   auto CanHold(const Component& component) -> bool {
     std::size_t tries = kMostSearched;
-    if (const std::optional<bool> found = Search(component, tries)) {
-      return *found;
+    NumbersFound found;
+    if (const std::optional<bool> holds = Search(component, tries, found)) {
+      return *holds;
     }
     const BitsOfComponent bits = BitsOfValues(component);
     ConstraintSat sat(bits.circuit, *work_);
@@ -2763,20 +3035,78 @@ auto LargestBySearch(const ConditionedTerms& stated, RandomizeWork& work)
   return found;
 }
 
-auto PossibleBySearch(const ConditionedTerms& stated, RandomizeWork& work)
-    -> std::optional<std::vector<bool>> {
-  SolutionCounter counter(stated.text, work);
-  auto found = counter.Possible(stated.text.roots, stated.conditions);
-  counter.SpendDone();
-  return found;
+struct SearchedConditions::Held {
+  SolutionCounter counter;
+  StatedTogether stated;
+  // What the last question found of the one it asked about, which taking that
+  // one begins from.
+  struct Asked {
+    std::size_t place;
+    JoinedParts joined;
+  };
+  std::optional<Asked> last;
+
+  Held(const ConditionedTerms& of, RandomizeWork& work)
+      : counter(of.text, work),
+        stated(counter.Together(of.text.roots, of.conditions)) {
+    counter.SpendDone();
+  }
+  Held(const Held& other, RandomizeWork& work)
+      : counter(other.counter, work), stated(other.stated) {
+    counter.SpendDone();
+  }
+
+  void Ask(std::size_t place) {
+    last = Asked{
+        .place = place,
+        .joined = counter.Joined(
+            stated.held, std::span(stated.asked).subspan(place, 1))};
+    counter.SpendDone();
+  }
+};
+
+SearchedConditions::SearchedConditions(
+    const ConditionedTerms& stated, RandomizeWork& work)
+    : held_(std::make_unique<Held>(stated, work)) {
+}
+SearchedConditions::SearchedConditions(
+    const SearchedConditions& other, RandomizeWork& work)
+    : held_(std::make_unique<Held>(*other.held_, work)) {
+}
+SearchedConditions::SearchedConditions(SearchedConditions&&) noexcept = default;
+auto SearchedConditions::operator=(SearchedConditions&&) noexcept
+    -> SearchedConditions& = default;
+SearchedConditions::~SearchedConditions() = default;
+
+auto SearchedConditions::Hold() const -> std::optional<bool> {
+  return held_->stated.holds;
 }
 
-auto KeptBySearch(const ConditionedTerms& stated, RandomizeWork& work)
-    -> std::optional<KeptConditions> {
-  SolutionCounter counter(stated.text, work);
-  auto found = counter.Kept(stated.text.roots, stated.conditions);
-  counter.SpendDone();
-  return found;
+auto SearchedConditions::Satisfiable(std::size_t asked) -> std::optional<bool> {
+  held_->Ask(asked);
+  return held_->last->joined.holds;
+}
+
+void SearchedConditions::Require(std::size_t asked) {
+  if (!held_->last.has_value() || held_->last->place != asked) {
+    held_->Ask(asked);
+  }
+  SolutionCounter::Take(held_->stated.held, std::move(held_->last->joined));
+  held_->last.reset();
+}
+
+auto SearchedConditions::HeldBytes() const -> std::size_t {
+  std::size_t bytes = sizeof(Held) + held_->counter.HeldBytes();
+  for (const auto& [part, solution] : held_->stated.held.parts) {
+    bytes += sizeof(SolvableComponent) +
+             (part.leaves.size() *
+              (sizeof(LeafId) + sizeof(ValueSet) + sizeof(std::uint64_t))) +
+             (part.relations.size() * sizeof(TermId));
+    for (const ValueSet& domain : part.domains) {
+      bytes += domain.HeldBytes();
+    }
+  }
+  return bytes;
 }
 
 namespace {

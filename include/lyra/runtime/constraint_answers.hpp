@@ -87,6 +87,36 @@ class ValuesToDraw {
     std::span<const TermId> ranked, RandomizeWork& work)
     -> std::optional<std::vector<bool>>;
 
+// Some conditions, and candidates taken one at a time beside them. What the
+// conditions and the first candidate taken leave is an answer like any other
+// and is worked out once, each question after it goes on from what is held
+// then, and what some call was answered after the same questions is not worked
+// out again. It lasts no longer than the call whose work it spends, nor than
+// the terms.
+class HeldConditions {
+ public:
+  HeldConditions(
+      ConstraintTerms& terms, std::span<const TermId> conditions,
+      std::vector<TermId> candidates, RandomizeWork& work);
+  HeldConditions(const HeldConditions&) = delete;
+  auto operator=(const HeldConditions&) -> HeldConditions& = delete;
+  HeldConditions(HeldConditions&&) = delete;
+  auto operator=(HeldConditions&&) -> HeldConditions& = delete;
+  ~HeldConditions();
+
+  // Takes `candidate`, one of the candidates, where it can hold beside the
+  // conditions and every one taken, and answers whether it can.
+  auto Take(TermId candidate) -> bool;
+  // Takes `candidate`, which can hold beside them where they can hold
+  // themselves.
+  void Require(TermId candidate);
+
+ private:
+  struct State;
+
+  std::unique_ptr<State> state_;
+};
+
 // The largest value each of `numbers`, at most a word wide, takes where every
 // one of `conditions` holds, read as unsigned and asked about alone; none where
 // they cannot hold together.

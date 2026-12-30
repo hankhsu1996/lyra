@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <list>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -66,12 +67,16 @@ struct AskPossible {
 struct AskKept {
   auto operator==(const AskKept&) const -> bool = default;
 };
+// What the conditions leave, to take the terms asked about one at a time from.
+struct AskHeld {
+  auto operator==(const AskHeld&) const -> bool = default;
+};
 struct AskLargest {
   auto operator==(const AskLargest&) const -> bool = default;
 };
 using Ask = std::variant<
     AskDistribution, AskPartDistribution, AskCount, AskValues, AskPossible,
-    AskKept, AskLargest>;
+    AskKept, AskHeld, AskLargest>;
 
 struct Question {
   ConditionedTerms stated;
@@ -94,7 +99,7 @@ struct Question {
               [&](const AskCount& of) { combine(of.budget); },
               [&](const AskValues& of) { base::HashCombine(seed, of.limit); },
               [](const AskPossible&) {}, [](const AskKept&) {},
-              [](const AskLargest&) {}},
+              [](const AskHeld&) {}, [](const AskLargest&) {}},
           question.ask);
       return seed;
     }
@@ -172,6 +177,175 @@ class AskedBits {
   std::vector<Bit> bits_;
 };
 
+// The bits of a question's conditions and of the terms it asks about.
+struct QuestionInBits {
+  ConstraintCircuit circuit;
+  std::vector<CircuitLiteral> conditions;
+  std::vector<CircuitBits> asked;
+
+  QuestionInBits(const ConditionedTerms& stated, RandomizeWork& work) {
+    const std::vector<CircuitBits> bits = BitsOf(stated.text.list, circuit);
+    work.Spend(circuit.CostOfMaking());
+    for (std::size_t i = 0; i < stated.text.roots.size(); ++i) {
+      const CircuitBits& root = bits[stated.text.roots[i].at];
+      if (i < stated.conditions) {
+        conditions.push_back(root.front());
+      } else {
+        asked.push_back(root);
+      }
+    }
+  }
+
+  void RequireConditions(ConstraintSat& sat) const {
+    for (const CircuitLiteral condition : conditions) {
+      sat.Require(condition);
+    }
+  }
+};
+
+// A solver over the bits of a question, told its conditions.
+struct SolverOverBits {
+  QuestionInBits bits;
+  ConstraintSat sat;
+
+  SolverOverBits(const ConditionedTerms& stated, RandomizeWork& work)
+      : bits(stated, work), sat(bits.circuit, work) {
+    bits.RequireConditions(sat);
+  }
+};
+
+// The conditions of a question, and some of the terms it asks about taken with
+// them, each a condition itself. What can hold beside them is asked of a search
+// over whole values, and what that does not settle of one solver over their
+// bits, made then, and told each condition once.
+class ConditionsTaken {
+ public:
+  ConditionsTaken(ConditionedTerms stated, RandomizeWork& work)
+      : stated_(std::make_shared<const ConditionedTerms>(std::move(stated))),
+        search_(*stated_, work),
+        work_(&work) {
+    const std::optional<bool> found = search_.Hold();
+    hold_ = found.has_value() ? *found : Solver().Satisfiable({});
+  }
+  // What `other` holds, for a call that goes on from it with work of its own. A
+  // solver `other` made is left to it.
+  ConditionsTaken(const ConditionsTaken& other, RandomizeWork& work)
+      : stated_(other.stated_),
+        search_(other.search_, work),
+        work_(&work),
+        hold_(other.hold_),
+        taken_(other.taken_) {
+  }
+
+  // Whether the conditions can hold together.
+  [[nodiscard]] auto Hold() const -> bool {
+    return hold_;
+  }
+  [[nodiscard]] auto Satisfiable(std::size_t asked) -> bool {
+    if (!hold_) {
+      return false;
+    }
+    if (const std::optional<bool> found = search_.Satisfiable(asked)) {
+      return *found;
+    }
+    ConstraintSat& solver = Solver();
+    return solver.Satisfiable(solver_->bits.asked[asked]);
+  }
+  // Takes the term at `asked` where it can hold beside every one taken, and
+  // answers whether it can.
+  auto Take(std::size_t asked) -> bool {
+    if (!Satisfiable(asked)) {
+      return false;
+    }
+    search_.Require(asked);
+    taken_.push_back(asked);
+    if (solver_ != nullptr) {
+      solver_->sat.Require(solver_->bits.asked[asked].front());
+    }
+    return true;
+  }
+
+  [[nodiscard]] auto HeldBytes() const -> std::size_t {
+    return sizeof(ConditionsTaken) + stated_->text.HeldBytes() +
+           search_.HeldBytes();
+  }
+
+ private:
+  // The solver, told everything taken.
+  [[nodiscard]] auto Solver() -> ConstraintSat& {
+    if (solver_ == nullptr) {
+      solver_ = std::make_unique<SolverOverBits>(*stated_, *work_);
+      for (const std::size_t asked : taken_) {
+        solver_->sat.Require(solver_->bits.asked[asked].front());
+      }
+    }
+    return solver_->sat;
+  }
+
+  std::shared_ptr<const ConditionedTerms> stated_;
+  SearchedConditions search_;
+  RandomizeWork* work_;
+  bool hold_ = false;
+  // The places of those taken.
+  std::vector<std::size_t> taken_;
+  std::unique_ptr<SolverOverBits> solver_;
+};
+
+// What taking one term after another was found to do, from the conditions
+// alone on: a step is one term, taken or refused, and leads to where the next
+// one begins. They are worked out as they are met (as RE2 builds the states of
+// its automaton while it matches), so what was once asked is not worked out
+// again, and how many are kept is bounded.
+class KnownSteps {
+ public:
+  using Place = std::uint32_t;
+  static constexpr Place kStart = 0;
+
+  struct Step {
+    bool taken = false;
+    // What working it out spent, which one that is known spends too.
+    std::size_t cost = 0;
+    Place next = kStart;
+  };
+
+  [[nodiscard]] auto Find(Place from, std::size_t asked) const
+      -> std::optional<Step> {
+    const std::scoped_lock lock(mutex_);
+    const auto it = steps_.find({from, asked});
+    return it != steps_.end() ? std::optional(it->second) : std::nullopt;
+  }
+
+  // Keeps what asking for `asked` was found to do, and answers where it leads;
+  // none where no more are kept.
+  auto Add(Place from, std::size_t asked, bool taken, std::size_t cost)
+      -> std::optional<Place> {
+    const std::scoped_lock lock(mutex_);
+    if (steps_.size() == kMostSteps) {
+      return std::nullopt;
+    }
+    const auto [it, added] = steps_.try_emplace(
+        std::pair{from, asked},
+        Step{
+            .taken = taken,
+            .cost = cost,
+            .next = static_cast<Place>(steps_.size() + 1)});
+    return it->second.next;
+  }
+
+  // The most it comes to hold.
+  static constexpr auto MostBytes() -> std::size_t {
+    // What a node of the map holds beside its entry.
+    constexpr std::size_t kNodeBytes = 4 * sizeof(void*);
+    return kMostSteps * (sizeof(decltype(steps_)::value_type) + kNodeBytes);
+  }
+
+ private:
+  static constexpr std::size_t kMostSteps = 512;
+
+  mutable std::mutex mutex_;
+  std::map<std::pair<Place, std::size_t>, Step> steps_;
+};
+
 struct DistributionAnswer {
   CountedSolutions solutions;
 };
@@ -187,12 +361,17 @@ struct PossibleAnswer {
 struct KeptAnswer {
   std::optional<std::vector<bool>> kept;
 };
+struct HeldAnswer {
+  std::unique_ptr<const ConditionsTaken> conditions;
+  // What the calls that went on from the conditions found.
+  std::unique_ptr<KnownSteps> steps;
+};
 struct LargestAnswer {
   std::optional<std::vector<std::uint64_t>> largest;
 };
 using Answer = std::variant<
     DistributionAnswer, CountAnswer, ValuesAnswer, PossibleAnswer, KeptAnswer,
-    LargestAnswer>;
+    HeldAnswer, LargestAnswer>;
 
 // The solutions a distribution holds, which live as long as the answer does.
 auto SolutionsOf(std::shared_ptr<const Answer> answer)
@@ -235,6 +414,9 @@ auto BytesOf(const Answer& answer) -> std::size_t {
                  [](const KeptAnswer& of) {
                    return of.kept.has_value() ? of.kept->size() / 8 : 0;
                  },
+                 [](const HeldAnswer& of) {
+                   return of.conditions->HeldBytes() + KnownSteps::MostBytes();
+                 },
                  [](const LargestAnswer& of) {
                    return of.largest.has_value()
                               ? of.largest->size() * sizeof(std::uint64_t)
@@ -247,33 +429,6 @@ auto BytesOf(const Question& question) -> std::size_t {
   return sizeof(Question) + question.stated.text.HeldBytes();
 }
 
-// The bits of a question's terms, and a search over them where its conditions
-// hold.
-struct QuestionInBits {
-  ConstraintCircuit circuit;
-  std::vector<CircuitLiteral> conditions;
-  std::vector<CircuitBits> asked;
-
-  QuestionInBits(const ConditionedTerms& stated, RandomizeWork& work) {
-    const std::vector<CircuitBits> bits = BitsOf(stated.text.list, circuit);
-    work.Spend(circuit.CostOfMaking());
-    for (std::size_t i = 0; i < stated.text.roots.size(); ++i) {
-      const CircuitBits& root = bits[stated.text.roots[i].at];
-      if (i < stated.conditions) {
-        conditions.push_back(root.front());
-      } else {
-        asked.push_back(root);
-      }
-    }
-  }
-
-  void RequireConditions(ConstraintSat& sat) const {
-    for (const CircuitLiteral condition : conditions) {
-      sat.Require(condition);
-    }
-  }
-};
-
 // The answer to `question`, each part of a distribution being what `parts`
 // answers. It follows from the text of the question alone, and so does what
 // working it out spends of `work`.
@@ -284,6 +439,7 @@ auto ComputeAnswer(
       .text = DivisionsSimplified(
           question.stated.text, question.stated.conditions, work),
       .conditions = question.stated.conditions};
+  const std::size_t asked = stated.text.roots.size() - stated.conditions;
   return std::visit(
       Overloaded{
           [&](const AskDistribution& of) -> Answer {
@@ -317,52 +473,45 @@ auto ComputeAnswer(
             return ValuesAnswer{.values = std::move(values)};
           },
           [&](const AskPossible&) -> Answer {
-            if (auto found = PossibleBySearch(stated, work)) {
-              return PossibleAnswer{.possible = *std::move(found)};
-            }
-            const QuestionInBits in_bits(stated, work);
-            ConstraintSat sat(in_bits.circuit, work);
-            in_bits.RequireConditions(sat);
+            ConditionsTaken taken(stated, work);
             std::vector<bool> possible;
-            possible.reserve(in_bits.asked.size());
-            for (const CircuitBits& candidate : in_bits.asked) {
-              possible.push_back(sat.Satisfiable(candidate));
+            possible.reserve(asked);
+            for (std::size_t i = 0; i < asked; ++i) {
+              possible.push_back(taken.Satisfiable(i));
             }
             return PossibleAnswer{.possible = std::move(possible)};
           },
           [&](const AskKept&) -> Answer {
-            if (auto found = KeptBySearch(stated, work)) {
-              return KeptAnswer{.kept = std::move(found->each)};
-            }
-            const QuestionInBits in_bits(stated, work);
-            ConstraintSat sat(in_bits.circuit, work);
-            in_bits.RequireConditions(sat);
-            if (!sat.Satisfiable({})) {
+            ConditionsTaken taken(stated, work);
+            if (!taken.Hold()) {
               return KeptAnswer{.kept = std::nullopt};
             }
             std::vector<bool> kept;
-            kept.reserve(in_bits.asked.size());
-            for (const CircuitBits& candidate : in_bits.asked) {
-              kept.push_back(sat.Satisfiable(candidate));
-              if (kept.back()) {
-                sat.Require(candidate.front());
-              }
+            kept.reserve(asked);
+            for (std::size_t i = 0; i < asked; ++i) {
+              kept.push_back(taken.Take(i));
             }
             return KeptAnswer{.kept = std::move(kept)};
+          },
+          [&](const AskHeld&) -> Answer {
+            // A solver it needed is no part of what each call goes on from.
+            return HeldAnswer{
+                .conditions = std::make_unique<const ConditionsTaken>(
+                    ConditionsTaken(stated, work), work),
+                .steps = std::make_unique<KnownSteps>()};
           },
           [&](const AskLargest&) -> Answer {
             if (auto found = LargestBySearch(stated, work)) {
               return LargestAnswer{.largest = std::move(found->each)};
             }
-            const QuestionInBits in_bits(stated, work);
-            ConstraintSat sat(in_bits.circuit, work);
-            in_bits.RequireConditions(sat);
+            SolverOverBits solver(stated, work);
+            ConstraintSat& sat = solver.sat;
             if (!sat.Satisfiable({})) {
               return LargestAnswer{.largest = std::nullopt};
             }
             std::vector<std::uint64_t> largest;
-            largest.reserve(in_bits.asked.size());
-            for (const CircuitBits& number : in_bits.asked) {
+            largest.reserve(solver.bits.asked.size());
+            for (const CircuitBits& number : solver.bits.asked) {
               // Each bit from the highest down is one where it can be beside
               // those above it.
               std::vector<CircuitLiteral> held;
@@ -380,6 +529,13 @@ auto ComputeAnswer(
             return LargestAnswer{.largest = std::move(largest)};
           }},
       question.ask);
+}
+
+// Counts `visits` of work as spent on finding what the calls asked.
+void CountFinding(std::size_t visits) {
+  if constexpr (kKeepsStatistics) {
+    TheKeptWork().Randomizing().finding += visits;
+  }
 }
 
 // The answers worked out so far, by their questions. Whether one is kept never
@@ -412,9 +568,7 @@ class AnswerStore {
     auto answer =
         std::make_shared<const Answer>(ComputeAnswer(question, parts, work));
     const std::size_t cost = work.Spent() - before;
-    if constexpr (kKeepsStatistics) {
-      TheKeptWork().Randomizing().finding += cost - of_parts;
-    }
+    CountFinding(cost - of_parts);
     const std::size_t bytes = BytesOf(question) + BytesOf(*answer);
     const std::scoped_lock lock(mutex_);
     const auto [entry, added] = entries_.try_emplace(
@@ -650,6 +804,126 @@ auto KeptAmong(
   const std::shared_ptr<const Answer> answer =
       AnswerTo(QuestionOf(terms, conditions, ranked, AskKept{}), work);
   return std::get<KeptAnswer>(*answer).kept;
+}
+
+struct HeldConditions::State {
+  ConstraintTerms* terms;
+  std::vector<TermId> conditions;
+  // In increasing order.
+  std::vector<TermId> candidates;
+  RandomizeWork* work;
+  // What the conditions and the first candidate taken leave, from then on.
+  std::shared_ptr<const Answer> answer;
+  // The places of the candidates asked for since, what they spent, and where
+  // they lead among the steps known; none past those kept.
+  std::vector<std::size_t> asked;
+  std::size_t spent = 0;
+  std::optional<KnownSteps::Place> at = KnownSteps::kStart;
+  // The conditions gone through every candidate asked for, from the first step
+  // that was not known. What this spends is counted apart, since the steps
+  // before that one are gone through again and were spent as they were asked.
+  RandomizeWork going_through;
+  std::unique_ptr<ConditionsTaken> taken;
+
+  State(
+      ConstraintTerms& of, std::span<const TermId> stated,
+      std::vector<TermId> asked_about, RandomizeWork& call)
+      : terms(&of),
+        candidates(std::move(asked_about)),
+        work(&call),
+        going_through(call.EachPlanning(call.NextQuestion())) {
+    conditions.reserve(stated.size() + 1);
+    conditions.assign(stated.begin(), stated.end());
+    std::ranges::sort(candidates, {}, &TermId::at);
+    const auto repeated = std::ranges::unique(candidates);
+    candidates.erase(repeated.begin(), repeated.end());
+  }
+
+  [[nodiscard]] auto PlaceOf(TermId candidate) const -> std::size_t {
+    return static_cast<std::size_t>(
+        std::ranges::lower_bound(candidates, candidate.at, {}, &TermId::at) -
+        candidates.begin());
+  }
+
+  // Takes the first candidate that can hold. It is asked about as one of the
+  // conditions, so that one solution is found of them all and not one of the
+  // conditions before it.
+  auto TakeFirst(TermId candidate) -> bool {
+    conditions.push_back(candidate);
+    std::shared_ptr<const Answer> found =
+        AnswerTo(QuestionOf(*terms, conditions, candidates, AskHeld{}), *work);
+    if (!std::get<HeldAnswer>(*found).conditions->Hold()) {
+      conditions.pop_back();
+      return false;
+    }
+    answer = std::move(found);
+    return true;
+  }
+
+  // Goes through `asked`, the last of which is a step not known.
+  auto WorkOut() -> KnownSteps::Step {
+    if (taken == nullptr) {
+      taken = std::make_unique<ConditionsTaken>(
+          *std::get<HeldAnswer>(*answer).conditions, going_through);
+      for (std::size_t i = 0; i + 1 < asked.size(); ++i) {
+        taken->Take(asked[i]);
+      }
+    }
+    const bool can = taken->Take(asked.back());
+    return {.taken = can, .cost = going_through.Spent() - spent};
+  }
+
+  auto Take(TermId candidate) -> bool {
+    if (answer == nullptr) {
+      return TakeFirst(candidate);
+    }
+    KnownSteps& steps = *std::get<HeldAnswer>(*answer).steps;
+    const std::size_t place = PlaceOf(candidate);
+    asked.push_back(place);
+    // Once something is held here every step is gone through here, since what
+    // is held would otherwise miss the ones only looked up.
+    std::optional<KnownSteps::Step> step;
+    if (taken == nullptr && at.has_value()) {
+      step = steps.Find(*at, place);
+    }
+    if (step.has_value()) {
+      at = step->next;
+    } else {
+      step = WorkOut();
+      CountFinding(step->cost);
+      if (at.has_value()) {
+        at = steps.Add(*at, place, step->taken, step->cost);
+      }
+    }
+    spent += step->cost;
+    work->Spend(step->cost);
+    return step->taken;
+  }
+
+  void Require(TermId candidate) {
+    if (answer == nullptr) {
+      conditions.push_back(candidate);
+    } else {
+      Take(candidate);
+    }
+  }
+};
+
+HeldConditions::HeldConditions(
+    ConstraintTerms& terms, std::span<const TermId> conditions,
+    std::vector<TermId> candidates, RandomizeWork& work)
+    : state_(
+          std::make_unique<State>(
+              terms, conditions, std::move(candidates), work)) {
+}
+HeldConditions::~HeldConditions() = default;
+
+auto HeldConditions::Take(TermId candidate) -> bool {
+  return state_->Take(candidate);
+}
+
+void HeldConditions::Require(TermId candidate) {
+  state_->Require(candidate);
 }
 
 auto LargestOfEach(

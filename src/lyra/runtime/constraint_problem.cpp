@@ -1205,19 +1205,23 @@ auto ConstraintProblem::WeighAll(
     CallDraws& draws, std::vector<TermId>& conditions,
     std::vector<Weighing> due, std::span<const LeafId> set) -> bool {
   while (!due.empty()) {
-    std::vector<Weighing> unknown;
-    for (Weighing& weighing : due) {
-      if (auto candidates = Candidates(conditions, weighing)) {
-        Pick(draws, conditions, *std::move(candidates));
-      } else {
-        unknown.push_back(std::move(weighing));
+    // An item picked can be what settles the numbers of another distribution,
+    // so they are gone through until none is.
+    HeldConditions held(terms_, conditions, ItemsOf(due), work_);
+    for (bool picked = true; picked && !due.empty();) {
+      std::vector<Weighing> unknown;
+      for (Weighing& weighing : due) {
+        if (auto candidates = Candidates(conditions, weighing)) {
+          Pick(draws, conditions, held, *std::move(candidates));
+        } else {
+          unknown.push_back(std::move(weighing));
+        }
       }
+      picked = unknown.size() < due.size();
+      due = std::move(unknown);
     }
-    // An item picked can be what settles the numbers of another distribution.
-    const bool picked = unknown.size() < due.size();
-    due = std::move(unknown);
-    if (picked) {
-      continue;
+    if (due.empty()) {
+      break;
     }
 
     // The distributions taking no item from another by what their numbers come
@@ -1271,6 +1275,22 @@ auto ConstraintProblem::WeighAll(
     }
   }
   return true;
+}
+
+auto ConstraintProblem::ItemsOf(std::span<const Weighing> due)
+    -> std::vector<TermId> {
+  std::size_t count = 0;
+  for (const Weighing& weighing : due) {
+    count += weighing.items.size();
+  }
+  std::vector<TermId> members;
+  members.reserve(count);
+  for (const Weighing& weighing : due) {
+    for (const WeighedItem& item : weighing.items) {
+      members.push_back(item.member);
+    }
+  }
+  return members;
 }
 
 auto ConstraintProblem::TakesAnItem(
@@ -1476,7 +1496,7 @@ auto ConstraintProblem::Candidates(
 }
 
 void ConstraintProblem::Pick(
-    CallDraws& draws, std::vector<TermId>& conditions,
+    CallDraws& draws, std::vector<TermId>& conditions, HeldConditions& held,
     std::vector<WeightedValues> candidates) {
   // An item the constraints leave no value of is out of the weighing. The
   // distribution is itself one of them, so they leave some value of the last
@@ -1493,8 +1513,7 @@ void ConstraintProblem::Pick(
       ++picked;
     }
     const TermId member = candidates[picked].member;
-    if (PossibleAmong(terms_, conditions, std::span(&member, 1), work_)
-            .front()) {
+    if (held.Take(member)) {
       conditions.push_back(member);
       return;
     }
@@ -1502,6 +1521,7 @@ void ConstraintProblem::Pick(
   }
   for (const WeightedValues& last : candidates) {
     conditions.push_back(last.member);
+    held.Require(last.member);
   }
 }
 

@@ -618,9 +618,22 @@ a library.
   and its answer and the work it takes follow from those alone. So what a call draws follows from
   the problem and the object's generator, never from what any call drew before (LRM 18.14), and an
   answer worked out once serves every later call that asks the same, the ones longest unasked being
-  let go past a bound on what is kept. Candidates asked about together, the items of a distribution
-  say, are first tried over whole values, a few numbers each, and those that does not settle are
-  asked of one satisfiability solver, told the conditions once.
+  let go past a bound on what is kept.
+- **Whether one more condition can hold costs what is tied to it.** The items of a distribution are
+  picked one after another, each beside those picked before it. So what the conditions leave is kept
+  between questions, what each value may be and one solution, as a satisfiability solver keeps its
+  clauses and the last value of each variable: a condition narrows the values it reads, and holds
+  where the solution makes it hold, or does once those values are moved. Only then is another
+  solution searched for, over whole values and a few numbers each, and what that does not settle is
+  asked of one satisfiability solver, told each condition once. What the conditions of a call and
+  the first item picked leave is an answer like any other, worked out once and with one solution
+  found of them all, and beside it is kept what each item asked after the same others was found to
+  do, up to a bound (as RE2 builds the states of its automaton while it matches). So a small
+  distribution, whose calls soon ask only what earlier ones did, looks its picks up, and a call
+  copies what is held only where it first asks something new. Values that must all differ run out of
+  numbers together where no one of them does alone, which trying numbers shows only after every
+  arrangement, so they are matched to the numbers they may be (as a constraint solver decides that
+  variables all differ; Regin, AAAI 1994).
 - **What no constraint ties together is a question of its own, so a call works out only the parts no
   earlier call did.** A testbench changes some state between calls, which makes a new question of
   the whole though most of what it asks is as before. So a draw first settles what the constraints
