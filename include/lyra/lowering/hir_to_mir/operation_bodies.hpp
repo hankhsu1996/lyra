@@ -607,16 +607,6 @@ class OperationBodies {
     return block.ReadLocal(Declared(code, block, type, value), type);
   }
 
-  // What the local `local` of `type` holds, moved out as its last use, as
-  // Rust's `return made;` moves: the local's end goes with the value.
-  static auto TakenOutOf(
-      mir::Builder block, mir::LocalId local, mir::TypeId type) -> mir::ExprId {
-    return block.Add(
-        mir::Expr{
-            .data = mir::MoveExpr{.operand = block.LocalPlace(local, type)},
-            .type = type});
-  }
-
   // LRM 11.4.5 `==` of two values of `part`, a member or an element, at this
   // type's equality answer type.
   auto PartEqual(

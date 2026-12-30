@@ -64,7 +64,7 @@ CodeGenFunction::CodeGenFunction(CodeGenModule& module, lir::FunctionId id)
 }
 
 auto CodeGenFunction::IsCoroutine() const -> bool {
-  return module_->Unit().types.Get(fn_->result_type).Is<lir::CoroutineType>();
+  return lir::IsCoroutine(module_->Unit(), *fn_);
 }
 
 auto CodeGenFunction::BindParameters() -> void {

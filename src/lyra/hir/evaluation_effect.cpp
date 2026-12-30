@@ -52,6 +52,7 @@ auto EffectOf(const ExprData& data) -> EvaluationEffect {
           [](const ConversionExpr&) { return kNone; },
           [](const ConstantExpr&) { return kNone; },
           [](const ElaborationConstantExpr&) { return kNone; },
+          [](const ResolvedValueExpr&) { return kNone; },
           [](const ValueRangeExpr&) { return kNone; },
           [](const InsideExpr&) { return kNone; },
           [](const ElementSelectExpr&) { return kNone; },

@@ -13,6 +13,7 @@
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/fixed_name.hpp"
 #include "lyra/hir/procedural_scope.hpp"
+#include "lyra/hir/resolved_members.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/class_id.hpp"
@@ -176,14 +177,14 @@ using StructuralBase = std::variant<
     NoScope, ScopeIsSelf, ScopeThroughRunTimeClass, ScopeThroughMember,
     ScopeThroughParameter>;
 
-// How a body of a class that is a type of instances (LRM 6.22, 8.25) holds the
-// run-time class it runs as: through the member the object records the one it
-// was made of in -- declared by the first class of its lineage that is a type
-// of instances, so an object records one whatever its class extends -- read at
-// the super depth of the body's class, its position among the classes of that
-// lineage that are types of instances, as a JVM reads a class's primary super
-// display; or as the parameter a body no object records it for is handed, a
-// binding like any other so a closure inside the body reaches it by capture.
+// How a body of a class with run-time classes (LRM 6.22, 8.25) holds the one it
+// runs as: through the member the object records the one it was made of in --
+// declared by the first class of its lineage that has any, so an object records
+// one whatever its class extends -- read at the super depth of the body's
+// class, its position among the classes of that lineage that have any, as a JVM
+// reads a class's primary super display; or as the parameter a body no object
+// records it for is handed, a binding like any other so a closure inside the
+// body reaches it by capture.
 struct RunTimeClassThroughMember {
   mir::ClassFieldTarget member;
   std::uint32_t super_depth = 0;
@@ -350,9 +351,13 @@ struct WalkFrame {
   StructuralBase structural_base;
 
   // How this body holds the run-time class it runs as, where it is a body of a
-  // class that is a type of instances; settled where its frame is built, as
-  // the structural base is. Absent in any other body.
+  // class that has any; settled where its frame is built, as the structural
+  // base is. Absent in any other body.
   std::optional<OwnRunTimeClass> own_run_time_class;
+
+  // What the class whose body this is states of each member its code names that
+  // its run-time class resolves (LRM 8.25). Null in a body of no class.
+  const hir::ResolvedMembers* resolved_members = nullptr;
 
   // The call being lowered into a body that runs after its statement, whose
   // by-value arguments that statement evaluates. Null elsewhere.
@@ -748,13 +753,31 @@ struct WalkFrame {
     return next;
   }
 
-  // Enters a body of a class that is a type of instances, stating how it holds
-  // the run-time class it runs as.
+  // Enters a body of a class with run-time classes, stating how it holds the
+  // one it runs as.
   [[nodiscard]] auto WithOwnRunTimeClass(OwnRunTimeClass held) const
       -> WalkFrame {
     WalkFrame next = *this;
     next.own_run_time_class = held;
     return next;
+  }
+
+  // Enters a body of a class whose code names `members`, which its run-time
+  // class resolves.
+  [[nodiscard]] auto WithResolvedMembers(
+      const hir::ResolvedMembers& members) const -> WalkFrame {
+    WalkFrame next = *this;
+    next.resolved_members = &members;
+    return next;
+  }
+
+  [[nodiscard]] auto ResolvedMembers() const -> const hir::ResolvedMembers& {
+    if (resolved_members == nullptr) {
+      throw InternalError(
+          "WalkFrame::ResolvedMembers: a body of no class names a member a "
+          "run-time class resolves -- please report this as a bug");
+    }
+    return *resolved_members;
   }
 };
 

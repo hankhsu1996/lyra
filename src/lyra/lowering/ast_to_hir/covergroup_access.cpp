@@ -173,17 +173,15 @@ auto MethodOf(std::string_view name) -> hir::CovergroupMethod {
 }
 
 // The covergroup's type as a use reaching it with no instance names it, which
-// reaches the instance the type belongs to, where it belongs to one (LRM 6.22).
+// reaches what declares it, where that tells the type from others (LRM 6.22,
+// 8.25).
 auto TypeReceiver(
     UnitLowerer& unit_lowerer, const slang::ast::CovergroupType& covergroup,
     const WalkFrame& frame, source::Span span)
     -> diag::Result<hir::CovergroupReceiver> {
-  if (!DeclaredInAnInstance(covergroup)) {
-    return hir::CovergroupTypeReceiver{.declaring_instance = std::nullopt};
-  }
-  auto reach = unit_lowerer.ReachDeclaringInstance(covergroup, frame, span);
-  if (!reach) return std::unexpected(std::move(reach.error()));
-  return hir::CovergroupTypeReceiver{.declaring_instance = *std::move(reach)};
+  auto declarer = unit_lowerer.ReachDeclarer(covergroup, frame, span);
+  if (!declarer) return std::unexpected(std::move(declarer.error()));
+  return hir::CovergroupTypeReceiver{.declarer = *std::move(declarer)};
 }
 
 // The instance `instance` names, as the receiver of what it is used for.
@@ -350,14 +348,15 @@ auto LowerNewCovergroup(
   if (!ref) return std::unexpected(std::move(ref.error()));
   auto type = unit_lowerer.InternExpressionType(expr, span);
   if (!type) return std::unexpected(std::move(type.error()));
+  auto declarer = unit_lowerer.ReachDeclarer(covergroup, frame, span);
+  if (!declarer) return std::unexpected(std::move(declarer.error()));
   hir::CovergroupNewExpr created{
       .covergroup = *std::move(ref),
       .arguments = std::move(arguments),
       .embedding = std::nullopt,
-      .declaring_instance = std::nullopt};
+      .declarer = *std::move(declarer)};
   // One a class embeds is made in that class's `new`, by the object being
-  // made (LRM 19.4). Either is a type of the instance replicating it, where
-  // one does (LRM 6.22).
+  // made (LRM 19.4).
   if (const auto* embedding = covergroup.getParentScope()
                                   ->asSymbol()
                                   .as_if<slang::ast::ClassType>()) {
@@ -368,12 +367,6 @@ auto LowerNewCovergroup(
     created.embedding = frame.Exprs().Add(
         hir::MakeRefExpr(
             hir::ThisHandle{}, *embedding_type, frame.InternSpan(span)));
-  }
-  if (DeclaredInAnInstance(covergroup)) {
-    auto instance =
-        unit_lowerer.ReachDeclaringInstance(covergroup, frame, span);
-    if (!instance) return std::unexpected(std::move(instance.error()));
-    created.declaring_instance = *std::move(instance);
   }
   return hir::Expr{
       .type = *type,

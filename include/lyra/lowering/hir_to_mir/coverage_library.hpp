@@ -87,26 +87,41 @@ using CovergroupPropertyRole = std::variant<
     EmbeddingProperty, FormalProperty, RecordProperty, CoverpointProperty,
     CrossProperty>;
 
-struct CovergroupProperty {
-  std::string name;
-  CovergroupPropertyRole role;
+// Where the class a covergroup is written as places each of its properties: the
+// object embedding it, its arguments, the instance's record, its coverpoints,
+// then its crosses. It is a function of what the covergroup's unit publishes of
+// it alone, so the unit declaring the covergroup and every unit naming it place
+// each property alike (LRM 26.3), and it is counts, so asking where one item
+// lies costs the same however many the covergroup declares.
+class CovergroupLayout {
+ public:
+  explicit CovergroupLayout(const hir::PublishedCovergroup& published);
+
+  // The position of each property, the embedding object's and the record's
+  // where the class holds one.
+  [[nodiscard]] auto Embedding() const -> std::optional<std::uint32_t>;
+  [[nodiscard]] auto Formal(std::uint32_t formal) const -> std::uint32_t;
+  [[nodiscard]] auto Record() const -> std::optional<std::uint32_t>;
+  [[nodiscard]] auto Coverpoint(std::uint32_t coverpoint) const
+      -> std::uint32_t;
+  [[nodiscard]] auto Cross(std::uint32_t cross) const -> std::uint32_t;
+
+  [[nodiscard]] auto Size() const -> std::uint32_t;
+  // What the property at `index`, below `Size()`, holds.
+  [[nodiscard]] auto RoleAt(std::uint32_t index) const
+      -> CovergroupPropertyRole;
+
+ private:
+  std::uint32_t embeddings_;
+  std::uint32_t formals_;
+  std::uint32_t records_;
+  std::uint32_t coverpoints_;
+  std::uint32_t crosses_;
 };
 
-// The properties of the class a covergroup is written as, in the order the
-// class places them, with where each role landed. It is a function of what the
-// covergroup's unit publishes of it alone, so the unit declaring the
-// covergroup and every unit naming it place each property alike (LRM 26.3).
-struct CovergroupLayout {
-  std::vector<CovergroupProperty> properties;
-  std::optional<std::uint32_t> embedding;
-  std::vector<std::uint32_t> formals;
-  std::optional<std::uint32_t> record;
-  std::vector<std::uint32_t> coverpoints;
-  std::vector<std::uint32_t> crosses;
-};
-
-[[nodiscard]] auto CovergroupLayoutOf(const hir::PublishedCovergroup& published)
-    -> CovergroupLayout;
+// The name the class gives a property holding `role`.
+[[nodiscard]] auto CovergroupPropertyName(const CovergroupPropertyRole& role)
+    -> std::string;
 
 // The methods of a covergroup's class another class or unit names: `sample`
 // (LRM 19.8) and the record of the object's own type, both virtual and

@@ -4,12 +4,15 @@
 #include <optional>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/param_direction.hpp"
+#include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
@@ -25,7 +28,6 @@
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
-#include "lyra/mir/class_id.hpp"
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/condition.hpp"
@@ -134,33 +136,48 @@ auto LowerHirDynamicCastExpr(
             "LowerHirDynamicCastExpr: a destination of 'dynamic_type' is "
             "answered before any value is bound");
       case hir::RunTimeCheck::kObjectIsOfTheDestinationClass: {
-        const mir::ClassId destination_class = mir::ClassOfObject(
-            unit.types, unit.types.Get(destination_type)
-                            .Get<mir::ManagedRefType>()
-                            .pointee);
-        // A class that is a type of instances is a type for each tuple of the
-        // instances its parts belong to (LRM 6.22, 8.25), as a JVM class is its
-        // name together with the loader that defined it, so an object is of
-        // this type only where it is of the run-time class the run loaded of
-        // the class for these instances: the one its creation recorded, one
-        // that one extends, or an interface class one of those names (LRM
-        // 8.26.5). Any other class is one type, which its definition is.
-        if (c.destination_run_time_class.has_value()) {
+        // `cls` is what names the class to the library.
+        const auto cast_to = [&](support::BuiltinFn cast,
+                                 std::vector<mir::ExprId> cls) {
+          std::vector<mir::ExprId> operands{source};
+          operands.insert(operands.end(), cls.begin(), cls.end());
           bind_value(body.Add(
               mir::MakeCallExpr(
-                  mir::Direct{
-                      .target = support::BuiltinFn::kDynamicCastToRunTimeClass},
-                  {source,
-                   BuildReachedRunTimeClass(
-                       lowerer, steps.Frame(), *c.destination_run_time_class)},
+                  mir::Direct{.target = cast}, std::move(operands),
                   destination_type)));
-        } else {
-          bind_value(body.Add(
-              mir::MakeCallExpr(
-                  mir::Direct{.target = support::BuiltinFn::kDynamicCast},
-                  {source, BuildDefinitionRead(unit, body, destination_class)},
-                  destination_type)));
+        };
+        // A class with run-time classes is a type for each of them (LRM 6.22,
+        // 8.25), as a JVM class is its name together with the loader that
+        // defined it, so an object is of this type only where it is of the
+        // run-time class named here: the one its creation recorded, one that
+        // one extends, or an interface class one of those names (LRM 8.26.5).
+        // Any other class is one type, which its definition is.
+        if (!c.destination_class.has_value()) {
+          cast_to(
+              support::BuiltinFn::kDynamicCast,
+              {BuildDefinitionRead(
+                  unit, body,
+                  mir::ClassOfObject(
+                      unit.types, unit.types.Get(destination_type)
+                                      .Get<mir::ManagedRefType>()
+                                      .pointee))});
+          return read_value(body);
         }
+        std::visit(
+            Overloaded{
+                [&](const hir::ResolvedDefinition& named) {
+                  cast_to(
+                      support::BuiltinFn::kDynamicCastToResolvedDefinition,
+                      OperandsNamingResolvedDefinition(
+                          unit, steps.Frame(), named));
+                },
+                [&](const hir::RunTimeClassReach& reach) {
+                  cast_to(
+                      support::BuiltinFn::kDynamicCastToRunTimeClass,
+                      {BuildReachedRunTimeClass(
+                          lowerer, steps.Frame(), reach)});
+                }},
+            *c.destination_class);
         return read_value(body);
       }
     }

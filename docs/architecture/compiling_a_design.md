@@ -47,6 +47,11 @@ Three kinds of thing, and nothing else:
 | Body              | the code: processes, subroutines, how to build its children                                                 | distinct code its lowerings come out as                 |
 | Construction data | per lowering: which body it is, which body each child and generate block is, and the table it is built with | lowerings, and the blocks they build (data, never code) |
 
+A generic class of a package divides the same way: one signature per distinct thing its
+specializations publish, one body per distinct code, and, as data the design root states, the
+run-time class of each specialization, which says which body it is and holds what its arguments
+change ([`specialization_model.md`](specialization_model.md) invariant 13).
+
 A value only statements use is handed to the object and leaves the signature alone, because a child
 instance is a member of its parent's signature -- a hierarchical name reaches into it -- so a value
 in the child's signature would be in the parent's, and in every signature above it. The parent holds

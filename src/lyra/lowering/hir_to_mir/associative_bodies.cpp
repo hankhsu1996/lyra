@@ -742,7 +742,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
           const mir::LocalId made = DeclareCopyWithBounds(
               code, block, BoundsOf(block, Read(block, p[0])), p[0]);
           block.AppendStmt(
-              mir::ReturnStmt{.value = TakenOutOf(block, made, WholeType())});
+              mir::ReturnStmt{.value = block.MoveLocal(made, WholeType())});
         });
   }
 
@@ -756,7 +756,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
               code, block, block.ReadLocal(p[1], code.locals.Get(p[1]).type),
               p[0]);
           block.AppendStmt(
-              mir::ReturnStmt{.value = TakenOutOf(block, made, WholeType())});
+              mir::ReturnStmt{.value = block.MoveLocal(made, WholeType())});
         });
   }
 

@@ -68,6 +68,7 @@ auto ClassShape::AddField(mir::TypeId type) -> mir::FieldId {
 auto ClassShape::OpenClass() const -> mir::Class {
   mir::Class cls{
       .defining_unit = std::nullopt,
+      .specialization = std::nullopt,
       .identity = identity,
       .base = base,
       .implements = implements,
@@ -87,10 +88,13 @@ auto ClassShape::OpenClass() const -> mir::Class {
       .named_callables = {},
       .library_callbacks = library_callbacks,
       .run_time_class = std::nullopt,
-      .declaring_instance_recorder = std::nullopt,
+      .statics = std::nullopt,
+      .declarer_recorder = std::nullopt,
       .copy_assignment = std::nullopt,
       .link = std::nullopt,
-      .initialize = std::nullopt};
+      .prepare = std::nullopt,
+      .initialize = std::nullopt,
+      .activate = std::nullopt};
   return cls;
 }
 

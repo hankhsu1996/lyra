@@ -99,11 +99,7 @@ auto SymbolPart::LibraryCallback(support::LibraryCallback function)
   return SymbolPart{std::format("$l{}:{}", name.size(), name)};
 }
 
-auto SymbolPart::RunTimeClass() -> SymbolPart {
-  return SymbolPart{"$x;"};
-}
-
-auto SymbolPart::DeclaringInstanceRecorder() -> SymbolPart {
+auto SymbolPart::DeclarerRecorder() -> SymbolPart {
   return SymbolPart{"$r;"};
 }
 
@@ -222,8 +218,8 @@ auto NamespaceActivateSymbol(std::string_view unit_name) -> std::string {
 
 auto ObjectEntrySymbol(
     std::string_view unit_name, std::string_view body_name,
-    std::optional<std::uint32_t> block) -> std::string {
-  if (!block.has_value()) {
+    std::optional<SymbolPart> object) -> std::string {
+  if (!object.has_value()) {
     return SymbolName(
         SymbolCategory::kObjectEntry,
         {SymbolPart::Name(unit_name), SymbolPart::Name(body_name)});
@@ -231,7 +227,7 @@ auto ObjectEntrySymbol(
   return SymbolName(
       SymbolCategory::kObjectEntry,
       {SymbolPart::Name(unit_name), SymbolPart::Name(body_name),
-       SymbolPart::Ordinal(*block)});
+       *std::move(object)});
 }
 
 auto NamespaceVariableSymbol(std::string_view unit_name, SymbolPart variable)
@@ -269,6 +265,24 @@ auto TypedefTypespecSymbol(
       SymbolCategory::kStaticData,
       {SymbolPart::Name(unit_name), SymbolPartOf(typedef_path),
        SymbolPart::Name("typespec")});
+}
+
+auto ProgramRunTimeClassSymbol(
+    std::string_view specialization, const support::DefPath& class_path)
+    -> std::string {
+  return SymbolName(
+      SymbolCategory::kStaticData,
+      {SymbolPart::Name(specialization), SymbolPartOf(class_path),
+       SymbolPart::Name("run_time_class")});
+}
+
+auto RunTimeClassPatternSymbol(
+    std::string_view specialization, const support::DefPath& class_path)
+    -> std::string {
+  return SymbolName(
+      SymbolCategory::kStaticData,
+      {SymbolPart::Name(specialization), SymbolPartOf(class_path),
+       SymbolPart::Name("run_time_class_pattern")});
 }
 
 auto NamespaceDeclarationsSymbol(std::string_view unit_name) -> std::string {

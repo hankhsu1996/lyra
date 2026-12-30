@@ -900,17 +900,11 @@ auto Runtime::Names() -> NameLookup& {
 }
 
 auto Runtime::ClaimNamespaceInitialization(std::string_view name) -> bool {
-  return namespace_seeds_.try_emplace(std::string{name}).second;
+  return initialized_namespaces_.emplace(name).second;
 }
 
 auto Runtime::NamespaceSeeds(std::string_view name) -> InitializationRng& {
-  const auto found = namespace_seeds_.find(std::string{name});
-  if (found == namespace_seeds_.end()) {
-    throw InternalError(
-        "Runtime::NamespaceSeeds: a namespace is initialized only by the call "
-        "that claimed its bring-up");
-  }
-  return found->second;
+  return namespace_seeds_.try_emplace(std::string{name}).first->second;
 }
 
 void Runtime::EnterStaticInit(

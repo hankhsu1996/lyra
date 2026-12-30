@@ -472,10 +472,13 @@ struct SliceProjection {
 };
 
 // Selects the element at the machine integer `index` of the array the
-// projection has reached, as rustc's `ProjectionElem::Index` does, where the
-// body taking the step is built so that the index lies within the array: the
-// words of a value laid out as words, and the elements a step of an array's
-// value takes one after another.
+// projection has reached, or of the one a view it has reached is of, as rustc's
+// `ProjectionElem::Index` does of an array and of a slice, where the body
+// taking the step is built so that the index lies within the array: the words
+// of a value laid out as words, the elements a step of an array's value takes
+// one after another, and the entries a record of the library holds a view of.
+// An element reached through a view is storage of what the view is of, not of
+// what holds the view.
 struct IndexProjection {
   Operand index;
 };
@@ -841,19 +844,22 @@ struct BasicBlock {
 // A callable lowered to a CFG. `locals` holds every local of the body, the
 // first `arg_count` of them its arguments in signature order, the receiver
 // `self` leading them, as rustc's MIR body lays its locals out. The first of
-// `blocks` is where the body is entered. A body whose call protocol is the
-// coroutine one carries that fact in its `result_type` (a `CoroutineType`): it
-// may hold `SuspendTerm`s and its completion is a coroutine completion, which a
-// backend realizes through the scheduling protocol rather than a single call.
+// `blocks` is where the body is entered. A callable whose call protocol is the
+// coroutine one carries that fact in its `result_type` (a `CoroutineType`).
+// Where its answer is what the execution completes with, its body may hold
+// `SuspendTerm`s and its completion is a coroutine completion, which a backend
+// realizes through the scheduling protocol rather than a single call; where its
+// answer is itself an execution, it is an ordinary body handing on one it was
+// answered.
 struct Function {
   base::Arena<LocalDecl, LocalId> locals;
   std::uint32_t arg_count = 0;
   TypeId result_type;
   // The storage the answer is put in, as rustc's return place: a place local
   // every way out initializes before it returns, whose value the caller then
-  // owns. A coroutine's answer is the value it completes with rather than its
-  // result type, and is taken by its awaiter. None where the callable answers
-  // nothing.
+  // owns. A coroutine's answer is the value it completes with rather than one
+  // of its result type, and is taken by its awaiter. None where the callable
+  // answers nothing.
   std::optional<LocalId> return_place;
   base::Arena<BasicBlock, BlockId> blocks;
   // The piece of source the body was declared at, or no span where it was

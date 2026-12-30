@@ -832,12 +832,23 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
   constexpr std::string_view kReadOffTheCore =
       "reads what a dynamic array's core publishes, which this target reads "
       "where it lies";
+  constexpr std::string_view kReadOffTheRunTimeClass =
+      "reads what a run-time class holds, which this target reads where it "
+      "lies";
   constexpr std::string_view kReadAtTheQuery =
       "is read off the array's first or last index where the query is "
       "written, so no call of it reaches this target";
   switch (fn) {
     case support::BuiltinFn::kDynamicArrayPlace:
       return NotRealized{.shape = kReadOffTheCore};
+    case support::BuiltinFn::kRunTimeClassInstance:
+    case support::BuiltinFn::kRunTimeClassResolvedClass:
+    case support::BuiltinFn::kRunTimeClassResolvedMethod:
+    case support::BuiltinFn::kRunTimeClassOfResolvedMethod:
+    case support::BuiltinFn::kRunTimeClassResolvedValue:
+    case support::BuiltinFn::kRunTimeClassPrimarySuper:
+    case support::BuiltinFn::kRunTimeClassStatics:
+      return NotRealized{.shape = kReadOffTheRunTimeClass};
     // LRM 20.7 `$low` / `$high` over an associative dimension.
     case support::BuiltinFn::kAssocMinIndex:
     case support::BuiltinFn::kAssocMaxIndex:
@@ -1468,18 +1479,23 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     // is the whole of what a symbol needs.
     case support::BuiltinFn::kObjectOf:
     case support::BuiltinFn::kSelfHandle:
+    case support::BuiltinFn::kCreateObjectOfResolvedDefinition:
+    case support::BuiltinFn::kDynamicCastToResolvedDefinition:
     case support::BuiltinFn::kDynamicCast:
     case support::BuiltinFn::kDynamicCastToRunTimeClass:
-    // The types of instances a run loads of the design's classes, and what
-    // one holds. One table serves every class, so the operation's own name is
-    // the whole of what a symbol needs.
+    // The run-time classes of the design's classes, and what one holds. One
+    // table serves every class, so the operation's own name is the whole of
+    // what a symbol needs.
     case support::BuiltinFn::kLoadRunTimeClass:
-    case support::BuiltinFn::kRunTimeClassInstance:
-    case support::BuiltinFn::kRunTimeClassResolvedClass:
-    case support::BuiltinFn::kRunTimeClassPrimarySuper:
-    case support::BuiltinFn::kRunTimeClassStatics:
+    case support::BuiltinFn::kRunTimeClassResolvedStatic:
+    case support::BuiltinFn::kInitializeResolvedStatic:
+    case support::BuiltinFn::kInitializeResolvedDefinition:
     case support::BuiltinFn::kLinkRunTimeClass:
+    case support::BuiltinFn::kRegisterRunTimeClass:
+    case support::BuiltinFn::kKeepRunTimeClassStatics:
+    case support::BuiltinFn::kInitializeRunTimeClass:
     case support::BuiltinFn::kInitializeRunTimeClasses:
+    case support::BuiltinFn::kActivateRunTimeClasses:
     // What reports a change to an object's properties, one library function
     // each for every class.
     case support::BuiltinFn::kObjectEventSource:
@@ -1706,6 +1722,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kStaticConstraintModeSet:
     case support::BuiltinFn::kStaticConstraintModeGet:
     case support::BuiltinFn::kHierarchicalPathOf:
+    case support::BuiltinFn::kNameBelowRunTimeClass:
     // An assertion's evaluations are kept as machine words and hold no value of
     // the design, so there is no representation for these to be named by (LRM
     // 16.14.1).

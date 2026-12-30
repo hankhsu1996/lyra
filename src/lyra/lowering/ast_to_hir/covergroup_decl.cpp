@@ -47,6 +47,7 @@
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/published_covergroup.hpp"
+#include "lyra/hir/specialization_name.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/subroutine_kind.hpp"
 #include "lyra/hir/subroutine_prototype.hpp"
@@ -94,12 +95,6 @@ auto BaseOf(const slang::ast::CovergroupType& covergroup)
   const slang::ast::Type* base = covergroup.getBaseGroup();
   if (base == nullptr || base->isError()) return nullptr;
   return &base->as<slang::ast::CovergroupType>();
-}
-
-// The class embedding `covergroup`, where a class declares it (LRM 19.4).
-auto EmbeddingOf(const slang::ast::CovergroupType& covergroup)
-    -> const slang::ast::ClassType* {
-  return covergroup.getParentScope()->asSymbol().as_if<slang::ast::ClassType>();
 }
 
 // The formals of a covergroup, and those of its `sample` (LRM 19.8.1), which
@@ -239,12 +234,10 @@ class DeclBuilder {
         owner_->CovergroupDeclarationOf(*base);
       }
       decl_.base = *base;
-      const slang::ast::CovergroupType& extended = *lineage[lineage.size() - 2];
-      if (DeclaredInAnInstance(extended)) {
-        auto reach = owner_->ReachDeclaringInstance(extended, frame_, span_);
-        if (!reach) return std::unexpected(std::move(reach.error()));
-        decl_.base_declaring_instance = *std::move(reach);
-      }
+      auto declarer =
+          owner_->ReachDeclarer(*lineage[lineage.size() - 2], frame_, span_);
+      if (!declarer) return std::unexpected(std::move(declarer.error()));
+      decl_.base_declarer = *std::move(declarer);
     }
     // One extending another is sampled on the event of the first of its
     // lineage (LRM 19.4.1), which that one starts.
@@ -760,6 +753,11 @@ class DeclBuilder {
 
 }  // namespace
 
+auto EmbeddingOf(const slang::ast::CovergroupType& covergroup)
+    -> const slang::ast::ClassType* {
+  return covergroup.getParentScope()->asSymbol().as_if<slang::ast::ClassType>();
+}
+
 auto LowerCovergroupDecl(
     UnitLowerer& unit_lowerer, const slang::ast::CovergroupType& covergroup,
     const WalkFrame& declaring_frame, source::Span span)
@@ -779,10 +777,12 @@ auto UnitLowerer::ResolveCovergroup(
     if (auto named = NameCoverageLibrary(span); !named) {
       return std::unexpected(std::move(named.error()));
     }
+    DeclarationName name = DeclarationNameOf(covergroup, Names());
     const hir::CovergroupId id = unit_.covergroups.Import(
         hir::CovergroupKey{
-            .unit_name = CompilationUnitName(UnitHomeOf(covergroup), Names()),
-            .path = DefPathOf(covergroup, Names())});
+            .unit_name = std::move(name.unit_name),
+            .path = std::move(name.path),
+            .specialization = std::move(name.specialization)});
     covergroup_cache_.emplace(&covergroup, id);
     return id;
   }
@@ -806,14 +806,15 @@ auto UnitLowerer::InternOwnCovergroup(
       unit_.covergroups.DeclareOwn(DefPathOf(covergroup, Names()));
   covergroup_cache_.emplace(&covergroup, id);
   // Its expressions reach what encloses it as a body of the scope replicating
-  // it does, so it lowers with that scope (LRM 6.22, 19.3).
-  const slang::ast::Scope& replicating = ReplicatingScope(covergroup);
-  pending_covergroups_[&replicating].push_back(
-      PendingCovergroup{
-          .covergroup = &covergroup,
-          .id = id,
-          .span = span,
-          .replicating_scope = &replicating});
+  // it does, so it lowers with that scope (LRM 6.22, 19.3); one a class a
+  // namespace holds embeds is one more body of that class (LRM 19.4).
+  const slang::ast::ClassType* embedding = EmbeddingOf(covergroup);
+  const slang::ast::Scope* home =
+      embedding != nullptr && !DeclaredInAnInstance(covergroup)
+          ? embedding
+          : &ReplicatingScope(covergroup);
+  pending_covergroups_[home].push_back(
+      PendingCovergroup{.covergroup = &covergroup, .id = id, .span = span});
   return id;
 }
 
@@ -823,7 +824,8 @@ auto UnitLowerer::CovergroupDeclarationOf(hir::CovergroupId covergroup)
     return unit_.covergroups.Published(covergroup);
   }
   const hir::CovergroupKey& key = unit_.covergroups.KeyOf(covergroup);
-  const hir::UnitSignature* signature = Signatures().Find(key.unit_name);
+  const std::string& publisher = hir::PublisherOf(key);
+  const hir::UnitSignature* signature = Signatures().Find(publisher);
   const hir::PublishedCovergroup* published =
       signature == nullptr ? nullptr : signature->FindCovergroup(key.path);
   if (published == nullptr) {
@@ -832,7 +834,7 @@ auto UnitLowerer::CovergroupDeclarationOf(hir::CovergroupId covergroup)
             "UnitLowerer::CovergroupDeclarationOf: '{}' published no "
             "covergroup "
             "'{}', and every covergroup a unit declares is published",
-            key.unit_name, support::DisplayOf(key.path)));
+            publisher, support::DisplayOf(key.path)));
   }
   hir::TypeImporter importer = ReadingImporter(*signature);
   hir::PublishedCovergroup record = importer.Import(*published);
@@ -949,15 +951,28 @@ auto UnitLowerer::PublishedCovergroupOf(
 
 auto UnitLowerer::PopulateCovergroupsReplicatedBy(
     const slang::ast::Scope& scope) -> hir::ReplicatedCovergroups {
-  const auto pending = pending_covergroups_.find(&scope);
-  if (pending == pending_covergroups_.end()) return {};
-  std::vector<PendingCovergroup> batch = std::move(pending->second);
+  hir::ReplicatedCovergroups replicated =
+      std::exchange(embedded_covergroups_, {});
+  PopulateCovergroupsWaitingOn(
+      scope,
+      OutermostFrame().WithDeclaringScope(DeclaringScopeChain(scope), &scope),
+      replicated);
+  return replicated;
+}
+
+void UnitLowerer::PopulateCovergroupsEmbeddedIn(
+    const slang::ast::ClassType& cls, const WalkFrame& class_frame) {
+  PopulateCovergroupsWaitingOn(cls, class_frame, embedded_covergroups_);
+}
+
+void UnitLowerer::PopulateCovergroupsWaitingOn(
+    const slang::ast::Scope& home, const WalkFrame& frame,
+    hir::ReplicatedCovergroups& replicated) {
+  const auto pending = pending_covergroups_.find(&home);
+  if (pending == pending_covergroups_.end()) return;
+  const std::vector<PendingCovergroup> batch = std::move(pending->second);
   pending_covergroups_.erase(pending);
-  hir::ReplicatedCovergroups replicated;
   for (const PendingCovergroup& covergroup : batch) {
-    const WalkFrame frame = OutermostFrame().WithDeclaringScope(
-        DeclaringScopeChain(*covergroup.replicating_scope),
-        covergroup.replicating_scope);
     auto decl = LowerCovergroupDecl(
         *this, *covergroup.covergroup, frame, covergroup.span);
     if (!decl) {
@@ -972,7 +987,6 @@ auto UnitLowerer::PopulateCovergroupsReplicatedBy(
         PublishedCovergroupOf(*covergroup.covergroup, covergroup.span);
     if (!published) Report(std::move(published.error()));
   }
-  return replicated;
 }
 
 auto UnitLowerer::FactoryTargetOf(
@@ -1116,7 +1130,7 @@ void UnitLowerer::ResolveCoverageLibrary() {
       .registry =
           {
               .cls = cls(*library.registry),
-              .type_named = method(*library.registry, "type_named"),
+              .declare_type = method(*library.registry, "declare_type"),
               .claim_database_writing =
                   method(*library.registry, "claim_database_writing"),
               .write_database = method(*library.registry, "write_database"),
@@ -1139,7 +1153,6 @@ void UnitLowerer::ResolveCoverageLibrary() {
               .get_item_coverage =
                   method(*library.group_type, "get_item_coverage"),
               .item_coverage = method(*library.group_type, "item_coverage"),
-              .declared = property(*library.group_type, "declared"),
               .type_option = property(*library.group_type, "type_option"),
               .coverpoint_type_options =
                   property(*library.group_type, "coverpoint_type_options"),

@@ -86,20 +86,22 @@ that identity is the suspect, not the analysis.
    identity; frontend identity ends at AST-to-HIR._
 2. A declaration another unit publishes -- a class, a covergroup, the class of a scope, an
    enumeration, a structure or a union -- is known across units by its stable key, the declaring
-   unit and the name it was published under, the only identity a signature carries; for a class that
-   name is its specialization's. A unit turns a key into its own typed id for the declaration once,
-   the first time the key enters it, and a key naming the unit itself -- a hierarchical name leaving
-   the instance and reaching another instance of the same module (LRM 23.6), or a signature naming
-   this unit -- lands on the unit's own declaration, so one declaration has one id in a unit. What a
-   unit knows of another unit's declaration is what that unit published, read back with every key in
-   it turned into the reader's ids, and it knows that of every class a construct of it reads rather
-   than only names; the unit's verification refuses one that does not. A namespace (LRM 26.3) is
-   such a declaration: a unit holds one entry for each namespace it names, its own included, with
-   what the namespace declares, and names a member of it by the entry and the member's position
-   there, as it names a class's member; the verification refuses a reference to an entry the unit
-   does not hold. Below this layer a name is spelling and nothing finds a declaration by it.
-   _Source-faithful consequence: SV's compilation-unit boundary is where a key becomes an id, and
-   nowhere else._
+   unit and the name it was published under, the only identity a signature carries, with which
+   specialization is meant where the unit is several
+   ([`specialization_model.md`](specialization_model.md) invariant 13). A class a specialization's
+   code relies on no declaration of is the exception that invariant states: finished HIR names it by
+   its position. A unit turns a key into its own typed id for the declaration once, the first time
+   the key enters it, and a key naming the unit itself -- a hierarchical name leaving the instance
+   and reaching another instance of the same module (LRM 23.6), or a signature naming this unit --
+   lands on the unit's own declaration, so one declaration has one id in a unit. What a unit knows
+   of another unit's declaration is what that unit published, read back with every key in it turned
+   into the reader's ids, and it knows that of every class a construct of it reads rather than only
+   names; the unit's verification refuses one that does not. A namespace (LRM 26.3) is such a
+   declaration: a unit holds one entry for each namespace it names, its own included, with what the
+   namespace declares, and names a member of it by the entry and the member's position there, as it
+   names a class's member; the verification refuses a reference to an entry the unit does not hold.
+   Below this layer a name is spelling and nothing finds a declaration by it. _Source-faithful
+   consequence: SV's compilation-unit boundary is where a key becomes an id, and nowhere else._
 3. HIR preserves LRM-level constructs without flattening them into lower-level primitives. Loops are
    loops, assertions are assertions, classes are classes; a blocking assignment that waits before it
    writes (LRM 9.4.5) is one statement and not the temporary, wait and assignment it amounts to; a

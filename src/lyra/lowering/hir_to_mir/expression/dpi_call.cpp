@@ -121,7 +121,7 @@ auto ScalarRepresentationType(
     case support::DpiScalarAbi::kString:
       return unit.builtins.machine_c_string;
     case support::DpiScalarAbi::kChandle:
-      return mir::ErasedPointer(unit.types);
+      return mir::ErasedPointer(unit.types, support::Mutability::kMutable);
     case support::DpiScalarAbi::kVoid:
       return unit.builtins.void_type;
   }
@@ -1612,7 +1612,8 @@ auto MakeForeignSignature(
       .caller_location = std::nullopt,
       .supplied_positions = std::nullopt,
       .can_unwind = true,
-      .never_inline = false};
+      .never_inline = false,
+      .is_thunk = false};
   CallableBindings bindings(unit, code);
   code.params.reserve(params.size());
   for (const auto& param : params) {

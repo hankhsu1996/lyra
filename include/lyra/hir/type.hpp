@@ -16,6 +16,7 @@
 #include "lyra/hir/covergroup_ref.hpp"
 #include "lyra/hir/integral_constant.hpp"
 #include "lyra/hir/scope_class_id.hpp"
+#include "lyra/hir/specialization_name.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/imported_library_class.hpp"
@@ -70,10 +71,12 @@ struct PackedArrayType {
 // an enumeration, a structure and a union by its declaration rather than by
 // its members (LRM 6.22.1), and a type that crosses a unit boundary is declared
 // by a unit the crossing ones already depend on (LRM 6.22), so the pair
-// identifies it from anywhere.
+// identifies it from anywhere, with whose it is where the unit is of
+// specializations.
 struct TypeDeclarationRef {
   std::string unit_name;
   support::DefPath path;
+  SpecializationName specialization = {};
 
   auto operator==(const TypeDeclarationRef&) const -> bool = default;
   auto operator<=>(const TypeDeclarationRef&) const

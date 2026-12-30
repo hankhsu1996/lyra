@@ -106,6 +106,14 @@ merely moved.
    type's meaning -- a `final` procedure that never waits is still entered through the protocol so
    the scheduler holds one shape.
 
+   A **thunk** is the one callable whose own body does not run under its protocol: an entry that
+   finds the code the design wrote and enters it with what it was handed, does nothing before or
+   after, and answers what that call answers, as clang's thunks and rustc's shims do. The call the
+   source wrote has its formals in the code reached (LRM 13.5.1), so a thunk has none of its own:
+   each value goes on under a move, as it came, and one of the coroutine protocol hands back the
+   execution that code's call answered and opens none itself. That a callable is a thunk is stated
+   on it, since a body that happens to be one call, and declares formals, looks the same.
+
 5. **A completion yields one value, and awaiting is typed.** A function's return and its `output`
    and `inout` formals are the components of one completion payload: the return first, if the
    callable returns a value, then each `output` or `inout` formal in declaration order. The payload
@@ -187,6 +195,11 @@ merely moved.
     keyword takes from the constructor it extends comes with that constructor's default (LRM 8.17),
     so the class whose constructor wrote it evaluates it, handed the formals before it there, which
     the `default` took in their order; the default is written once and lowered once, by that class.
+    An interface class's default is a constant expression evaluated in the scope of that class,
+    whatever the class of the object states (LRM 8.26.8), so the function evaluating it is one of
+    the interface class's type, entered on no object, and the call names it as it names a static
+    method: an object of an implementing class holds nothing that would say which specialization's
+    default it is.
 
 13. **A subroutine an interface leaves to a module is a callback.** An `extern` task or function of
     an interface (LRM 25.7) is published as a callable with no body, beside whether it takes one

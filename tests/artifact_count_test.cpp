@@ -1539,6 +1539,243 @@ endmodule
   EXPECT_EQ(BodiesOf(*design, "Holds"), 2U);
 }
 
+TEST(ArtifactCount, SpecializationsRunningTheSameCodeAreCompiledOnce) {
+  // Each specialization of a generic class is a type of its own with static
+  // properties of its own (LRM 8.25), and what its arguments change reaches
+  // its code as data: the class a type argument is, which a construction, a
+  // cast and a call name, and a value its code only reads.
+  const auto design = LowerDesign(R"(
+package p;
+  virtual class Base;
+    pure virtual function string kind();
+  endclass
+  class A extends Base;
+    int a;
+    virtual function string kind(); return "A"; endfunction
+  endclass
+  class B extends Base;
+    string b;
+    virtual function string kind(); return "B"; endfunction
+  endclass
+  class Registry #(type T = A, string Tname = "?");
+    static int made;
+    static function T create();
+      T t = new;
+      made++;
+      return t;
+    endfunction
+    static function bit is_one(Base x);
+      T t;
+      return $cast(t, x);
+    endfunction
+    static function string name(); return Tname; endfunction
+  endclass
+endpackage
+
+module Top;
+  import p::*;
+  initial begin
+    automatic A a = Registry #(A, "a")::create();
+    automatic B b = Registry #(B, "b")::create();
+    $display("%b%b", Registry #(A, "a")::is_one(b), Registry #(B, "b")::is_one(b));
+    $display("%s%s", Registry #(A, "a")::name(), Registry #(B, "b")::name());
+  end
+endmodule
+)");
+  ASSERT_TRUE(design.has_value());
+  EXPECT_EQ(UnitsOf(*design, "p__Registry"), 1U);
+  EXPECT_EQ(BodiesOf(*design, "p__Registry"), 1U);
+}
+
+TEST(ArtifactCount, SpecializationsEmbeddingACovergroupAreCompiledOnce) {
+  // The covergroup is a type of each specialization (LRM 6.22, 8.25), which its
+  // code reaches as every other body of the class does, so the code is one.
+  const auto design = LowerDesign(R"(
+package p;
+  class A; endclass
+  class B; endclass
+  class Holder #(type T = A, string Name = "");
+    T held;
+    int value;
+    covergroup cg(int limit);
+      option.per_instance = 1;
+      option.comment = Name;
+      low: coverpoint value { bins low = {[0:limit]}; bins past = {[$:9]}; }
+      both: cross low, value;
+    endgroup
+    function new(); cg = new(3); endfunction
+    function real covered(); return cg.get_coverage(); endfunction
+  endclass
+endpackage
+
+module Top;
+  import p::*;
+  Holder #(A, "a") a = new;
+  Holder #(B, "b") b = new;
+  initial begin
+    a.cg.sample();
+    b.cg.sample();
+    $display("%f%f", a.covered(), b.covered());
+  end
+endmodule
+)");
+  ASSERT_TRUE(design.has_value());
+  EXPECT_EQ(UnitsOf(*design, "p__Holder"), 1U);
+  EXPECT_EQ(BodiesOf(*design, "p__Holder"), 1U);
+}
+
+TEST(ArtifactCount, SpecializationsOnInstanceTypesAreCompiledOnce) {
+  // An argument that is a class a module declares makes the specialization a
+  // type of the instance declaring it (LRM 6.22, 8.25). Which run-time class
+  // its code runs as is settled elsewhere, so the code is that of the
+  // specialization on a class of no instance that has one too.
+  const auto design = LowerDesign(R"(
+package p;
+  class A #(int N = 1);
+    static int made;
+    static function int count(); return made; endfunction
+    function new(); made++; endfunction
+  endclass
+  class Holder #(type T = A #(1));
+    static int uses;
+    T held;
+    function new(); held = new; uses++; endfunction
+    static function int counts(); return T::count() * 10 + uses; endfunction
+  endclass
+endpackage
+
+module One;
+  import p::*;
+  class Local;
+    static int made;
+    static function int count(); return made; endfunction
+    function new(); made++; endfunction
+  endclass
+  Holder #(Local) held = new;
+  initial $display("%0d", Holder #(Local)::counts());
+endmodule
+
+module Two;
+  import p::*;
+  class Local;
+    static int made;
+    static function int count(); return made; endfunction
+    function new(); made++; endfunction
+  endclass
+  Holder #(Local) held = new;
+  initial $display("%0d", Holder #(Local)::counts());
+endmodule
+
+module Top;
+  import p::*;
+  One one_a ();
+  One one_b ();
+  Two two ();
+  Holder #(A #(1)) held = new;
+  initial $display("%0d", Holder #(A #(1))::counts());
+endmodule
+)");
+  ASSERT_TRUE(design.has_value());
+  EXPECT_EQ(UnitsOf(*design, "p__Holder"), 1U);
+  EXPECT_EQ(BodiesOf(*design, "p__Holder"), 1U);
+}
+
+TEST(ArtifactCount, SpecializationsCallingOneVirtualMethodAreCompiledOnce) {
+  // A call dispatches on the behavior the method belongs to (LRM 8.20), which
+  // is one behavior whichever class extending the one introducing it a handle
+  // is of, and however that class declares its override: beside other members,
+  // or answering a class extending the one the first declaration answers.
+  const auto design = LowerDesign(R"(
+package p;
+  virtual class Base;
+    pure virtual function string kind();
+    virtual function Base self(); return this; endfunction
+  endclass
+  class A extends Base;
+    int a;
+    virtual function string kind(); return "A"; endfunction
+    virtual function A self(); return this; endfunction
+  endclass
+  class B extends Base;
+    string b[$];
+    bit [6:0] c;
+    function int size(); return b.size(); endfunction
+    virtual function string kind(); return "B"; endfunction
+    virtual function B self(); return this; endfunction
+  endclass
+  class C extends A;
+    typedef enum {X, Y} E;
+    E e;
+    virtual function C self(); return this; endfunction
+    virtual function string kind(); return "C"; endfunction
+  endclass
+  class User #(type T = A);
+    T held;
+    function string kind(T x);
+      held = x;
+      return {x.kind(), held.kind()};
+    endfunction
+    function string self(T x); return x.self().kind(); endfunction
+  endclass
+endpackage
+
+module Top;
+  import p::*;
+  User #(A) a = new;
+  User #(B) b = new;
+  User #(C) c = new;
+  A x = new;
+  B y = new;
+  C z = new;
+  initial begin
+    $display("%s%s%s", a.kind(x), b.kind(y), c.kind(z));
+    $display("%s%s%s", a.self(x), b.self(y), c.self(z));
+  end
+endmodule
+)");
+  ASSERT_TRUE(design.has_value());
+  EXPECT_EQ(UnitsOf(*design, "p__User"), 1U);
+  EXPECT_EQ(BodiesOf(*design, "p__User"), 1U);
+}
+
+TEST(ArtifactCount, SpecializationsRunningDifferentCodeAreCompiledApart) {
+  // A width an argument gives a declaration is part of what the class
+  // publishes, so it decides the unit; one only a method's code relies on
+  // decides the body. Whether two arguments are one class is something the
+  // code can ask (LRM 6.23), so a specialization naming one class twice is no
+  // body of one naming two.
+  const auto design = LowerDesign(R"(
+package p;
+  class A; endclass
+  class B; endclass
+  class Declares #(int W = 1);
+    bit [W-1:0] v;
+  endclass
+  class Computes #(int W = 1);
+    static function int low(int x); bit [W-1:0] v = W'(x); return int'(v);
+    endfunction
+  endclass
+  class Compares #(type S = A, type T = A);
+    static function bit same(); return type(S) == type(T); endfunction
+  endclass
+endpackage
+
+module Top;
+  import p::*;
+  Declares #(4) narrow = new;
+  Declares #(8) wide = new;
+  initial begin
+    $display("%0d%0d", Computes #(4)::low(99), Computes #(8)::low(99));
+    $display("%b%b", Compares #(A, A)::same(), Compares #(A, B)::same());
+  end
+endmodule
+)");
+  ASSERT_TRUE(design.has_value());
+  EXPECT_EQ(UnitsOf(*design, "p__Declares"), 2U);
+  EXPECT_EQ(BodiesOf(*design, "p__Computes"), 2U);
+  EXPECT_EQ(BodiesOf(*design, "p__Compares"), 2U);
+}
+
 TEST(ArtifactCount, WhereAnUpwardNameLandsDecidesTheBodyAndNotTheUnit) {
   // A name an interface's code writes leaving the interface upward (LRM 23.8)
   // lands on whatever the instance's surroundings hold, here a module of

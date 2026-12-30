@@ -84,8 +84,8 @@ void WrapInNamespaceStaticInitExtent(
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Block extent;
   mir::Builder extent_builder(extent, source::SpanId{});
-  const mir::ExprId name =
-      extent_builder.Add(mir::MakeStringLiteral(unit, unit.name));
+  const mir::ExprId name = extent_builder.Add(
+      mir::MakeStringLiteral(unit, unit_lowerer.Hir().declared_in));
   AppendRuntimeEffectStmt(
       unit_lowerer, extent_builder,
       support::BuiltinFn::kEnterNamespaceStaticInit, {name});
@@ -258,6 +258,19 @@ auto BuildNameBelowInstanceExpr(
           {below_id}, unit.builtins.string));
 }
 
+auto BuildNameBelowRunTimeClassExpr(
+    const mir::CompilationUnit& unit, const WalkFrame& frame, std::string below)
+    -> mir::ExprId {
+  mir::Builder block = frame.Builder();
+  const mir::ExprId cls = BuildOwnRunTimeClass(frame, unit);
+  const mir::ExprId below_id =
+      BuildStringValueExpr(unit, block, std::move(below));
+  return block.Add(
+      mir::MakeCallExpr(
+          mir::Direct{.target = support::BuiltinFn::kNameBelowRunTimeClass},
+          {cls, below_id}, unit.builtins.string));
+}
+
 auto BuildHierarchicalNameExpr(
     const mir::CompilationUnit& unit, const WalkFrame& frame) -> mir::ExprId {
   if (frame.scope_name == nullptr) {
@@ -272,6 +285,9 @@ auto BuildHierarchicalNameExpr(
           },
           [&](const hir::NameBelowInstance& name) {
             return BuildNameBelowInstanceExpr(unit, frame, name.text);
+          },
+          [&](const hir::NameBelowSpecialization& name) {
+            return BuildNameBelowRunTimeClassExpr(unit, frame, name.text);
           }},
       *frame.scope_name);
 }

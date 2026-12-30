@@ -1,6 +1,8 @@
 #pragma once
 
 #include "lyra/hir/constant_value.hpp"
+#include "lyra/hir/resolved_value_id.hpp"
+#include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
@@ -18,5 +20,13 @@ namespace lyra::lowering::hir_to_mir {
 [[nodiscard]] auto LowerHirConstantValue(
     const mir::CompilationUnit& unit, mir::Builder block,
     const hir::ConstantValue& value, mir::TypeId type) -> mir::Expr;
+
+// The value at `position`, of type `type`, among those the run-time class the
+// body runs as states (LRM 8.25). It lies where that class states it, and a
+// string, which owns its storage, is made of the text stated there, as a string
+// literal is made of its own.
+[[nodiscard]] auto BuildResolvedValue(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    hir::ResolvedValueId position, mir::TypeId type) -> mir::Expr;
 
 }  // namespace lyra::lowering::hir_to_mir

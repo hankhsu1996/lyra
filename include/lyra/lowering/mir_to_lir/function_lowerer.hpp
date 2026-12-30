@@ -9,6 +9,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/component_index.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/type_id.hpp"
@@ -28,6 +29,19 @@
 #include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::mir_to_lir {
+
+// Where a run-time class holds one thing it is asked for: behind the address
+// in one of its members, or as the entry, or one part of the entry, at the
+// position asked for among those one of its members is a view of.
+struct RunTimeClassRead {
+  struct Pointed {};
+  struct Entry {
+    std::optional<base::ComponentIndex> part;
+  };
+
+  base::ComponentIndex member;
+  std::variant<Pointed, Entry> from;
+};
 
 // Lowers one MIR callable body -- a method, a class constructor, or a closure's
 // invoke -- into a LIR function. Structured control flow becomes a CFG, and
@@ -567,6 +581,12 @@ class FunctionLowerer {
   auto LowerPropertyReference(
       const mir::Block& block, const mir::CallExpr& call, mir::TypeId type)
       -> diag::Result<lir::Operand>;
+  // What `call` reads off a run-time class, loaded from where `read` says the
+  // class holds it.
+  auto LowerRunTimeClassRead(
+      const mir::Block& block, const mir::CallExpr& call,
+      const RunTimeClassRead& read, mir::TypeId type)
+      -> diag::Result<lir::Operand>;
   // The address of the object `reaches` reaches, as the library takes an
   // object -- `&*reaches` seen as the part every object starts with -- whether
   // it is a class handle, a pointer, or a write in progress into the object.
@@ -682,6 +702,11 @@ class FunctionLowerer {
   auto TakeParam(mir::LocalId param) -> lir::LocalId;
   // Binds a taken parameter's local to its argument.
   void BindParam(mir::LocalId param, lir::LocalId argument);
+  // Whether the body hands `param` on as the caller lent it, so the parameter
+  // is a name of the argument rather than storage of its own: a value lent to a
+  // thunk, which runs nothing that could change what the caller lent before the
+  // code it enters makes its own copy.
+  [[nodiscard]] auto HandsOnAsLent(mir::LocalId param) const -> bool;
   // A coroutine body stops before its first statement, so that whoever drives
   // it runs every stretch of it, the first included. Ended there, it ends its
   // parameters and nothing else, since nothing else is open yet.
@@ -709,6 +734,8 @@ class FunctionLowerer {
   std::optional<lir::BlockId> return_block_;
   // The frame slot each local lies in, from where its declaration is reached.
   std::vector<std::optional<lir::LocalId>> locals_;
+  // The argument each parameter handed on as it was lent names.
+  std::unordered_map<mir::LocalId, lir::LocalId> lent_on_;
 };
 
 }  // namespace lyra::lowering::mir_to_lir

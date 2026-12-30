@@ -410,6 +410,31 @@ void WriteNamedEntity(
                 CppClassPath(unit, mir::DeclaringClassOf(unit, r.method)),
                 "::", CppDispatchEntryName(unit, r.method));
           },
+          // `(lyra::abi::ErasedEntry)(lyra::runtime::MethodEntry<&C::f>::kCode)`.
+          [&](const mir::MethodRef& r) {
+            Write(
+                out, "(", CppType(unit, mir::ErasedFunction(unit.types)), ")(",
+                CppMethodEntry{
+                    .of = CppClassRef(unit, r.of),
+                    .method = CppMethodMemberName(r.name)},
+                ")");
+          },
+          // `C::x.value`, which needs the class defined.
+          [&](const mir::NamedStaticPropertyRef& r) {
+            Write(
+                out, CppBaseClass{.of = CppClassRef(unit, r.of)},
+                "::", CppQualifiedVariableName(r.name), ".",
+                CppNoDestructorMember());
+          },
+          [&](const mir::BringUpRef& r) {
+            Write(
+                out, "&", CppNamespaceMemberScope(r.unit_name),
+                "::", CppBringUpEntryName(r.entry));
+          },
+          // `&lyra::runtime::CreateObjectOf<C>`.
+          [&](const mir::CreationRef& r) {
+            Write(out, "&", CppObjectCreator{.of = CppClassRef(unit, r.of)});
+          },
           // `&lyra::runtime::EndObjectOf<C>`.
           [&](const mir::DestructorRef& r) {
             Write(out, "&", CppObjectEnd{.of = CppClassRef(unit, r.of)});
@@ -441,7 +466,7 @@ void WriteNamedEntity(
           [&](const mir::ExternalObjectEntryRef& r) {
             Write(
                 out, CppBodyScope(r.unit_name, r.body_name),
-                "::", CppObjectEntryName(r.block));
+                "::", CppObjectEntryName(r.object));
           }},
       target);
 }

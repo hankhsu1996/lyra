@@ -464,7 +464,7 @@ class BodyTemporaries {
       : unit_(&unit),
         code_(&code),
         given_(given),
-        completes_(unit.types.Get(code.result_type).Is<mir::CoroutineType>()),
+        completes_(mir::IsCoroutine(unit, code)),
         locals_(code.locals),
         rules_{
             .expr = [this](

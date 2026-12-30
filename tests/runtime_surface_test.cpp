@@ -214,12 +214,29 @@ auto IsTheDesignsOwn(std::string_view mangled, std::string_view demangled)
   return std::regex_search(demangled.begin(), demangled.end(), kBranchCount);
 }
 
-// What the runtime writes in its headers on purpose: the write path asks it on
-// every store, and the library's own writes fold it. A unit writing a cell of a
-// type its design shaped therefore carries these; each is a few comparisons.
-// The list is what makes that a decision rather than a drift: an entry is added
-// only with the reason it has to be read where it is used.
-constexpr std::array<std::string_view, 15> kFoldedByTheWritePath = {
+// What the runtime writes in its headers on purpose: a unit asks it on every
+// store or on every call of a method, where a call of its own would cost more
+// than the answer. A unit doing either therefore carries these; each is a few
+// comparisons or reads. The list is what makes that a decision rather than a
+// drift: an entry is added only with the reason it has to be read where it is
+// used.
+constexpr std::array<std::string_view, 22> kReadWhereUsed = {
+    // What a run-time class holds: every call of a method that specializations
+    // share finds the code through two of these, and that code reads through
+    // the rest what its own specialization names. Each is one load past
+    // another, which a call would surround with saved registers.
+    "lyra::runtime::RunTimeClassInstance(lyra::abi::RunTimeClass const*, long)",
+    "lyra::runtime::RunTimeClassResolvedClass(lyra::abi::RunTimeClass const*, "
+    "long)",
+    "lyra::runtime::RunTimeClassResolvedMethod(lyra::abi::RunTimeClass const*, "
+    "long)",
+    "lyra::runtime::RunTimeClassOfResolvedMethod(lyra::abi::RunTimeClass "
+    "const*, long)",
+    "lyra::runtime::RunTimeClassResolvedValue(lyra::abi::RunTimeClass const*, "
+    "long)",
+    "lyra::runtime::RunTimeClassPrimarySuper(lyra::abi::RunTimeClass const*, "
+    "long)",
+    "lyra::runtime::RunTimeClassStatics(lyra::abi::RunTimeClass const*)",
     // Asked by every store of a cell or a net some change of is told, whether
     // telling it takes more than placing waits in a queue; where it does not,
     // which is nearly every write, it is all the write asks beside its compare.
@@ -427,7 +444,7 @@ TEST(RuntimeSurface, AUnitCarriesNoneOfWhatTheLibraryDefines) {
     for (std::size_t at = 0; at < mangled.size(); ++at) {
       if (IsRuntimeEntity(mangled[at]) &&
           !IsTheDesignsOwn(mangled[at], demangled[at]) &&
-          !std::ranges::contains(kFoldedByTheWritePath, demangled[at])) {
+          !std::ranges::contains(kReadWhereUsed, demangled[at])) {
         carried += std::format(
             "  {}: {}\n", object.filename().string(), demangled[at]);
       }

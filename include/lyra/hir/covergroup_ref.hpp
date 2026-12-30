@@ -9,6 +9,7 @@
 
 #include "lyra/base/hash.hpp"
 #include "lyra/base/id.hpp"
+#include "lyra/hir/specialization_name.hpp"
 #include "lyra/support/def_path.hpp"
 
 namespace lyra::hir {
@@ -16,12 +17,14 @@ namespace lyra::hir {
 using CovergroupId = base::Id<struct CovergroupIdTag>;
 
 // The name every unit gives one covergroup type (LRM 19.3): the unit declaring
-// it and the covergroup's path in that unit, as a class's key is. Inside one
-// unit a covergroup is named by its `CovergroupId`, which the unit's covergroup
-// registry maps to and from this pair.
+// it, the covergroup's path in that unit, and whose it is where the unit is of
+// specializations, as a class's key is. Inside one unit a covergroup is named
+// by its `CovergroupId`, which the unit's covergroup registry maps to and from
+// this key.
 struct CovergroupKey {
   std::string unit_name;
   support::DefPath path;
+  SpecializationName specialization = {};
 
   auto operator<=>(const CovergroupKey&) const
       -> std::strong_ordering = default;

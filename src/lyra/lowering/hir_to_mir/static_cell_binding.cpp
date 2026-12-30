@@ -22,6 +22,7 @@
 #include "lyra/hir/process.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/hir/structural_scope.hpp"
+#include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/attempts_layout.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/concurrent_assertion.hpp"
@@ -140,16 +141,6 @@ void DeclareHistories(
     const diag::FailureContext at(code.exprs.Get(call).span);
     for (KeptPiece& kept :
          KeptPieces(unit_lowerer.Hir().scope_classes, code, call)) {
-      // What keeps a piece is filled at every tick of its clock by a process
-      // started where its home is brought up: an instance's, or the design
-      // root's for a namespace's. A run-time class is made as the design
-      // resolves, with nothing to start one, so a class keeping its cells
-      // there was refused before its statics are bound.
-      if (std::holds_alternative<RunTimeClassStorage>(owner)) {
-        throw InternalError(
-            "DeclareHistories: a sampled value function keeps a piece in a "
-            "run-time class's storage -- please report this as a bug");
-      }
       const mir::TypeId cell_type = SampledHistoryTypeOf(
           unit_lowerer, code.exprs.Get(kept.piece).type, kept.kept_as);
       keep(
@@ -488,14 +479,21 @@ auto BuildStaticStorageAccess(
       home);
 }
 
+auto BuildRunTimeClassStatics(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    mir::ExprId run_time_class) -> mir::ExprId {
+  return block.Add(
+      mir::MakeBuiltinCall(
+          unit, block.Body(), support::BuiltinFn::kRunTimeClassStatics,
+          std::nullopt, {run_time_class}, mir::ObjectRootPointer(unit.types)));
+}
+
 auto BuildRunTimeClassStaticAccess(
     const mir::CompilationUnit& unit, mir::Builder block,
     mir::ExprId run_time_class, mir::ClassFieldTarget field,
     mir::TypeId cell_type) -> mir::Expr {
-  const mir::ExprId held = block.Add(
-      mir::MakeBuiltinCall(
-          unit, block.Body(), support::BuiltinFn::kRunTimeClassStatics,
-          std::nullopt, {run_time_class}, mir::ObjectRootPointer(unit.types)));
+  const mir::ExprId held =
+      BuildRunTimeClassStatics(unit, block, run_time_class);
   const mir::TypeId statics_pointer = unit.types.Intern(
       mir::Type{mir::PointerType{
           .pointee =
@@ -510,6 +508,26 @@ auto BuildRunTimeClassStaticAccess(
                   .data = mir::CastExpr{.operand = held},
                   .type = statics_pointer})),
       field, cell_type);
+}
+
+auto BuildResolvedStaticAccess(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    hir::ResolvedStaticId position, mir::TypeId cell_type) -> mir::Expr {
+  mir::Builder block = frame.Builder();
+  const mir::ExprId erased = block.Add(
+      mir::MakeBuiltinCall(
+          unit, block.Body(), support::BuiltinFn::kRunTimeClassResolvedStatic,
+          std::nullopt,
+          {BuildOwnRunTimeClass(frame, unit),
+           mir::BuildMachineCount(unit, block, position.value)},
+          mir::ErasedPointer(unit.types, support::Mutability::kMutable)));
+  return mir::MakeDerefExpr(
+      block.Add(
+          mir::Expr{
+              .data = mir::CastExpr{.operand = erased},
+              .type = mir::BorrowedPointerTo(
+                  unit.types, cell_type, support::Mutability::kMutable)}),
+      cell_type);
 }
 
 auto BuildStaticStorageAddress(

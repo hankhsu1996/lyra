@@ -14,6 +14,7 @@
 #include "lyra/hir/namespace.hpp"
 #include "lyra/hir/namespace_values.hpp"
 #include "lyra/hir/signature_reads.hpp"
+#include "lyra/hir/specialization_name.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/unit_signature.hpp"
 #include "lyra/support/def_path.hpp"
@@ -25,8 +26,9 @@ namespace lyra::hir {
 // them in one place is what makes the set of facts that crossed enumerable,
 // rather than whatever the frontend's whole-design graph happened to reach.
 //
-// A unit is found by name, which is the identity a reference carries across
-// the boundary, and a namespace's values by the name of its one lowering;
+// What published something is found by name, which is the identity a reference
+// carries across the boundary: a unit's, or a specialization's where several
+// are one unit. A namespace's values are found by the name of its one lowering;
 // there is no shared table of ids to match on.
 //
 // Only the reader below reads it, and a reader records every read in the
@@ -59,11 +61,12 @@ class UnitSignatures {
   // name, as soon as it is declared, so what is held is one signature per unit
   // whatever the number of its lowerings. The first lowering of a unit
   // publishes for it, and each later one adds the blocks it built that none
-  // before it did.
+  // before it did. A specialization publishes under its own name, the types it
+  // is of being its alone.
   void RecordSignature(UnitSignature published) {
-    const auto held = by_name_.find(published.unit_name);
+    const auto held = by_name_.find(PublisherOf(published));
     if (held == by_name_.end()) {
-      std::string name = published.unit_name;
+      std::string name = PublisherOf(published);
       by_name_.emplace(std::move(name), std::move(published));
     } else {
       PublishBlocksBuiltBy(held->second, published);
@@ -75,13 +78,13 @@ class UnitSignatures {
   // lowering of every unit published for it, so an absent unit is a compiler
   // bug.
   void VerifyPublishedAlike(const UnitSignature& declared) const {
-    const UnitSignature* unit = Find(declared.unit_name);
+    const UnitSignature* unit = Find(PublisherOf(declared));
     if (unit == nullptr) {
       throw InternalError(
           std::format(
               "UnitSignatures::VerifyPublishedAlike: unit '{}' was never "
               "stated, and one of its lowerings is being lowered",
-              declared.unit_name));
+              PublisherOf(declared)));
     }
     VerifyPublishesAsItsUnit(*unit, declared);
   }
@@ -116,12 +119,12 @@ class UnitSignatures {
  private:
   friend class SignatureReader;
 
-  // What the unit named `unit_name` publishes, or nullptr when the design
-  // compiles no such unit. An absent answer means there is nothing to compile
+  // What is published under `publisher`, or nullptr when the design compiles
+  // nothing of that name. An absent answer means there is nothing to compile
   // against, which is the same answer a name the unit never published gets.
-  [[nodiscard]] auto Find(const std::string& unit_name) const
+  [[nodiscard]] auto Find(const std::string& publisher) const
       -> const UnitSignature* {
-    const auto it = by_name_.find(unit_name);
+    const auto it = by_name_.find(publisher);
     return it == by_name_.end() ? nullptr : &it->second;
   }
 
@@ -146,26 +149,29 @@ class UnitSignatures {
   // type only of a unit the design compiles, so the absence is a compiler bug.
   [[nodiscard]] auto Declaring(const TypeDeclarationRef& declaration) const
       -> const UnitSignature& {
-    const UnitSignature* signature = Find(declaration.unit_name);
+    const UnitSignature* signature = Find(PublisherOf(declaration));
     if (signature == nullptr) {
       throw InternalError(
           std::format(
               "UnitSignatures::Declaring: no signature of '{}', which declares "
               "'{}'; the design compiles every unit a type names",
-              declaration.unit_name, support::DisplayOf(declaration.path)));
+              PublisherOf(declaration), support::DisplayOf(declaration.path)));
     }
     return *signature;
   }
 
-  // The units of the design that root no object, in name order. A namespace is
-  // exactly such a unit (LRM 26.2), and a signature says which it is, so the
-  // one artifact that has to bring every namespace up reads the set off the
-  // signatures it already reads. Sorted because the set is walked to emit
-  // calls, and a design compiles to the same program each time.
+  // The units of the design that hold a namespace's storage, in name order. A
+  // namespace is a unit that roots no object (LRM 26.2), and a signature says
+  // which it is, so the one artifact that has to bring every namespace up reads
+  // the set off the signatures it already reads. A unit of specializations
+  // holds none, each keeping its own in its run-time class. Sorted because the
+  // set is walked to emit calls, and a design compiles to the same program each
+  // time.
   [[nodiscard]] auto NamespaceUnitNames() const -> std::vector<std::string> {
     std::vector<std::string> names;
     for (const auto& [name, signature] : by_name_) {
-      if (std::holds_alternative<NamespaceDeclaration>(signature.unit)) {
+      if (std::holds_alternative<NamespaceDeclaration>(signature.unit) &&
+          std::holds_alternative<std::monostate>(signature.specialization)) {
         names.push_back(name);
       }
     }
@@ -215,10 +221,10 @@ class SignatureReader {
     return {signatures, std::move(reading_unit), nullptr};
   }
 
-  [[nodiscard]] auto Find(const std::string& unit_name) const
+  [[nodiscard]] auto Find(const std::string& publisher) const
       -> const UnitSignature* {
-    ReadSignatureOf(unit_name);
-    return signatures_->Find(unit_name);
+    ReadSignatureOf(publisher);
+    return signatures_->Find(publisher);
   }
 
   [[nodiscard]] auto Instantiated(const std::string& unit_name) const
@@ -229,7 +235,7 @@ class SignatureReader {
 
   [[nodiscard]] auto Declaring(const TypeDeclarationRef& declaration) const
       -> const UnitSignature& {
-    ReadSignatureOf(declaration.unit_name);
+    ReadSignatureOf(PublisherOf(declaration));
     return signatures_->Declaring(declaration);
   }
 
@@ -253,9 +259,9 @@ class SignatureReader {
         reads_(reads) {
   }
 
-  void ReadSignatureOf(const std::string& unit_name) const {
-    if (unit_name != reading_unit_) {
-      Record(UnitSignatureRead{.unit_name = unit_name});
+  void ReadSignatureOf(const std::string& publisher) const {
+    if (publisher != reading_unit_) {
+      Record(UnitSignatureRead{.unit_name = publisher});
     }
   }
 

@@ -66,6 +66,7 @@
 #include "lyra/hir/published_scope.hpp"
 #include "lyra/hir/scope_class.hpp"
 #include "lyra/hir/scope_class_id.hpp"
+#include "lyra/hir/specialization_name.hpp"
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/structural_identity.hpp"
 #include "lyra/hir/structural_scope.hpp"
@@ -218,9 +219,28 @@ UnitLowerer::UnitLowerer(
       lowering_(std::move(names.lowering)) {
   unit_.source_name = SourceNameOf(home);
   unit_.definition = UnitDefinitionOf(home, *scope_, unit_.source_name);
+  unit_.declared_in = home.kind == slang::ast::SymbolKind::ClassType
+                          ? CompilationUnitName(scope_->asSymbol(), Names())
+                          : unit_.name;
   unit_.force_targets = facts_.ForceTargets();
   unit_.fixed_name = FixedNameOf(*scope_);
+  if (home.kind == slang::ast::SymbolKind::ClassType &&
+      unit_.name != lowering_) {
+    specialization_ = lowering_;
+    unit_.code_of = hir::OneSpecialization{.name = lowering_};
+  }
   signature_.unit_name = unit_.name;
+  signature_.specialization = specialization_;
+}
+
+auto UnitLowerer::TypeDeclarationOf(const slang::ast::Symbol& declared) const
+    -> hir::TypeDeclarationRef {
+  DeclarationName name = DeclarationNameOf(declared, Names());
+  if (name.specialization == specialization_) name.specialization = {};
+  return hir::TypeDeclarationRef{
+      .unit_name = std::move(name.unit_name),
+      .path = std::move(name.path),
+      .specialization = std::move(name.specialization)};
 }
 
 auto UnitLowerer::Owns(const slang::ast::Symbol& decl) const -> bool {
@@ -378,7 +398,7 @@ auto UnitLowerer::LowerBodies(
   // declares has to be that; grouping put it in the unit by comparing less than
   // the whole, and this is where the whole is held to it.
   signatures.VerifyPublishedAlike(signature_);
-  signatures_.emplace(signatures, unit_.name, reads_);
+  signatures_.emplace(signatures, hir::PublisherOf(signature_), reads_);
   held_alike_ = &held_alike;
   return RunPhase(sink, [&] {
     const auto in_unit = diag::FailureContext::InUnit(unit_.source_name);
@@ -389,7 +409,7 @@ auto UnitLowerer::LowerBodies(
 auto UnitLowerer::LowerOwnBodies(Bodies& implementations)
     -> std::optional<hir::Lowering> {
   if (std::holds_alternative<hir::NamespaceDeclaration>(
-          Signatures().Find(unit_.name)->unit)) {
+          Signatures().Find(hir::PublisherOf(signature_))->unit)) {
     DeclareOwnNamespace();
   }
   hir::ScopeConstruction construction;
@@ -424,6 +444,10 @@ auto UnitLowerer::LowerOwnBodies(Bodies& implementations)
   ReadPendingDeclarations();
   DescribeOwnTypedefs();
   ReadTypeDefinitions();
+  if (IsCodeOfAnySpecialization()) {
+    unit_.classes.NameByPosition();
+    unit_.code_of = hir::AnySpecialization{};
+  }
   hir::Verify(unit_, construction);
   unit_.supplied_pieces = numbering_.Table()->SuppliedPieces();
   InternedBody interned = implementations.Intern(unit_, numbering_.Table());
@@ -434,11 +458,22 @@ auto UnitLowerer::LowerOwnBodies(Bodies& implementations)
   return hir::Lowering{
       .name = std::move(lowering_),
       .construction = std::move(construction),
+      .run_time_classes = std::move(run_time_classes_),
       .body = std::move(unit_),
       .spans = numbering_.Table(),
       .reads = std::move(reads_),
       .compiles_its_body = interned.compiles_its_body,
       .fingerprint = interned.fingerprint};
+}
+
+auto UnitLowerer::IsCodeOfAnySpecialization() const -> bool {
+  if (std::holds_alternative<std::monostate>(specialization_) ||
+      states_specialization_) {
+    return false;
+  }
+  return std::ranges::none_of(unit_.types, [](const hir::Type& type) {
+    return type.Is<hir::DynamicType>();
+  });
 }
 
 auto UnitLowerer::BuildsObjects() const -> bool {

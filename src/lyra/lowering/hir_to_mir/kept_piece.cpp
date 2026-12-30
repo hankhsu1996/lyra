@@ -207,6 +207,7 @@ class OperandClassifier {
             },
             [&](const hir::MethodCallRef&) { return OfCallOver(expr); },
             [&](const hir::StaticMethodCallRef&) { return OfCallOver(expr); },
+            [&](const hir::ResolvedMethodCallRef&) { return OfCallOver(expr); },
             [&](const hir::ForeignImportRef&) { return OfCallOver(expr); },
             [&](const hir::NamespaceSubroutineRef&) {
               return OfCallOver(expr);
@@ -304,6 +305,7 @@ class OperandClassifier {
             },
             [&](const hir::ConstantExpr&) { return always; },
             [&](const hir::ElaborationConstantExpr&) { return always; },
+            [&](const hir::ResolvedValueExpr&) { return always; },
             // The callee evaluates it, as part of the call.
             [&](const hir::CalleeDefaultExpr&) { return always; },
             [&](const hir::ElementSelectExpr& select) {

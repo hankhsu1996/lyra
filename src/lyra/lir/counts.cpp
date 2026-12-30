@@ -45,7 +45,7 @@ auto CountsOf(const CompilationUnit& unit) -> std::vector<statistics::Count> {
   }
   std::uint64_t coroutines = 0;
   for (const Function& function : functions) {
-    coroutines += types.Get(function.result_type).Is<CoroutineType>() ? 1 : 0;
+    coroutines += IsCoroutine(unit, function) ? 1 : 0;
   }
   std::uint64_t cannot_unwind = 0;
   for (const FunctionId id : functions.Ids()) {

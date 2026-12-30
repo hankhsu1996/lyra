@@ -8,9 +8,8 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/hir/class_decl.hpp"
-#include "lyra/hir/expr.hpp"
-#include "lyra/hir/primary.hpp"
+#include "lyra/hir/instance_position.hpp"
+#include "lyra/hir/resolved_method.hpp"
 #include "lyra/hir/structural_hops.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
@@ -35,6 +34,7 @@
 #include "lyra/mir/field.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/object_lifetime.hpp"
+#include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
@@ -174,30 +174,46 @@ void HoldReceiverShare(
                   {body.ReadLocal(receiver, self_pointer_type)}, share_type))});
 }
 
-// Writes the instance the body recording it in a new object of a covergroup's
-// class is handed, of the type `instance`, into `member`, which the object
-// records it in.
-void RecordDeclaringInstance(
+// Writes `handed`, what declares the covergroup, into the member a new object
+// of the covergroup's class records it in, as `declarer` says.
+void RecordDeclarer(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
-    mir::TypeId instance, mir::FieldId member) {
+    const Declarer& declarer, mir::LocalId handed) {
   mir::Builder block = frame.Builder();
-  const mir::ExprId value = block.Add(
-      mir::Expr{
-          .data =
-              mir::CastExpr{
-                  .operand = BuildEnclosingScopeReceiver(
-                      frame, unit, mir::EnclosingHops{})},
-          .type = instance});
+  const mir::ExprId value = block.ReadLocal(handed, declarer.type);
   const mir::ExprId target = block.Add(
       mir::MakeFieldAccessExpr(
           BuildObjectDeref(unit, block, block.Add(MakeSelfRefExpr(frame))),
           mir::ClassFieldTarget{
-              .owner = frame.current_class.id, .slot = member},
-          instance));
+              .owner = frame.current_class.id, .slot = declarer.member},
+          declarer.type));
   block.AppendStmt(
       mir::ExprStmt{
           .expr =
               block.Add(mir::MakeAssignExpr(unit.builtins, target, value))});
+}
+
+// The parameter a body handed what declares its covergroup takes it as.
+auto OriginOf(DeclarerKind kind) -> BindingOriginId {
+  switch (kind) {
+    case DeclarerKind::kInstance:
+      return DeclaringInstanceOrigin{};
+    case DeclarerKind::kRunTimeClass:
+      return RunTimeClassOrigin{};
+  }
+  throw InternalError("OriginOf: unknown DeclarerKind");
+}
+
+// `frame` for such a body, which reaches the declarer through that parameter.
+auto ReachingThroughParameter(const WalkFrame& frame, DeclarerKind kind)
+    -> WalkFrame {
+  switch (kind) {
+    case DeclarerKind::kInstance:
+      return frame.WithStructuralBase(ScopeThroughParameter{});
+    case DeclarerKind::kRunTimeClass:
+      return frame.WithOwnRunTimeClass(RunTimeClassThroughParameter{});
+  }
+  throw InternalError("ReachingThroughParameter: unknown DeclarerKind");
 }
 
 }  // namespace
@@ -215,7 +231,7 @@ auto BindImplicitParameters(
         return Takes{.object = true, .recorded = false};
       case CallableForm::kTypeAssociated:
         return Takes{.object = false, .recorded = true};
-      case CallableForm::kRecordsDeclaringInstance:
+      case CallableForm::kRecordsDeclarer:
         return Takes{.object = true, .recorded = true};
     }
     throw InternalError("BindImplicitParameters: unknown CallableForm");
@@ -240,23 +256,22 @@ auto BindImplicitParameters(
         break;
     }
   }
-  if (takes.recorded && owner.declaring_instance.has_value()) {
-    const DeclaringInstance& instance = *owner.declaring_instance;
+  if (takes.recorded && owner.declarer.has_value()) {
+    const Declarer& declarer = *owner.declarer;
     const mir::LocalId handed =
-        bindings.Declare(DeclaringInstanceOrigin{}, instance.type);
+        bindings.Declare(OriginOf(declarer.kind), declarer.type);
     bound.params.push_back(handed);
-    bound.frame = bound.frame.WithStructuralBase(ScopeThroughParameter{});
+    bound.frame = ReachingThroughParameter(bound.frame, declarer.kind);
     if (takes.object) {
-      RecordDeclaringInstance(
-          unit_lowerer.Unit(), bound.frame, instance.type, instance.member);
+      RecordDeclarer(unit_lowerer.Unit(), bound.frame, declarer, handed);
     } else {
       bound.runs_on = handed;
     }
   }
-  // A body of a class of instances that no object records the run-time class
-  // for is handed it -- every such body of an interface class, which has no
+  // A body no object records the run-time class for is handed it, where its
+  // class has one -- every such body of an interface class, which has no
   // object -- and the instance the body counts from is reached through it.
-  if (takes.recorded && owner.of_instances) {
+  if (takes.recorded && owner.has_run_time_class) {
     const mir::LocalId handed = bindings.Declare(
         RunTimeClassOrigin{},
         mir::RunTimeClassPointer(unit_lowerer.Unit().types));
@@ -293,24 +308,26 @@ auto RestoreImplicitParameters(
       return bound;
     case CallableForm::kTypeAssociated:
       break;
-    case CallableForm::kRecordsDeclaringInstance:
+    case CallableForm::kRecordsDeclarer:
       throw InternalError(
-          "RestoreImplicitParameters: what records a covergroup's instance in "
-          "a new object is a construction, whose text nothing reads without "
-          "entering it -- please report this as a bug");
+          "RestoreImplicitParameters: what records in a new object what "
+          "declares its covergroup is a construction, whose text nothing reads "
+          "without entering it -- please report this as a bug");
   }
-  if (owner.declaring_instance.has_value() && owner.of_instances) {
+  if (owner.declarer.has_value() && owner.has_run_time_class) {
     throw InternalError(
         "RestoreImplicitParameters: a body run on no object is handed both "
-        "the instance its covergroup belongs to and its run-time class -- "
+        "what declares its covergroup and a run-time class of its own -- "
         "please report this as a bug");
   }
-  if (owner.declaring_instance.has_value()) {
-    const mir::TypeId type = owner.declaring_instance->type;
-    restore(bindings.Declare(DeclaringInstanceOrigin{}, type), type);
-    bound.frame = bound.frame.WithStructuralBase(ScopeThroughParameter{});
+  if (owner.declarer.has_value()) {
+    const Declarer& declarer = *owner.declarer;
+    restore(
+        bindings.Declare(OriginOf(declarer.kind), declarer.type),
+        declarer.type);
+    bound.frame = ReachingThroughParameter(bound.frame, declarer.kind);
   }
-  if (owner.of_instances) {
+  if (owner.has_run_time_class) {
     const mir::TypeId type =
         mir::RunTimeClassPointer(unit_lowerer.Unit().types);
     restore(bindings.Declare(RunTimeClassOrigin{}, type), type);
@@ -324,9 +341,8 @@ auto BuildOwnRunTimeClass(
     const WalkFrame& frame, const mir::CompilationUnit& unit) -> mir::ExprId {
   if (!frame.own_run_time_class.has_value()) {
     throw InternalError(
-        "BuildOwnRunTimeClass: a body of a class that is a type of no "
-        "instance has no run-time class to read -- please report this as a "
-        "bug");
+        "BuildOwnRunTimeClass: a body of a class with no run-time class reads "
+        "one -- please report this as a bug");
   }
   mir::Builder block = frame.Builder();
   return std::visit(
@@ -369,15 +385,48 @@ auto BuildPrimarySuperOfObject(
 
 auto BuildLoadRunTimeClass(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ClassId cls,
+    const std::optional<hir::RunTimeClassPattern>& pattern,
     std::vector<mir::ExprId> instances) -> mir::ExprId {
+  const mir::ExprId made_from =
+      pattern.has_value()
+          ? mir::BuildDataAddress(
+                unit,
+                mir::StaticDataAddress(
+                    unit,
+                    mir::RunTimeClassPattern{
+                        .specialization = pattern->specialization,
+                        .class_path = pattern->class_path}),
+                block)
+          : block.Add(
+                mir::Expr{
+                    .data = mir::NullLiteral{},
+                    .type = mir::BorrowedPointerTo(
+                        unit.types,
+                        mir::LibraryTypeOf(
+                            unit.types,
+                            support::LibraryDecl::kRunTimeClassPattern),
+                        support::Mutability::kReadOnly)});
   return block.Add(
       mir::MakeRuntimeCall(
           unit, block,
           mir::Direct{.target = support::BuiltinFn::kLoadRunTimeClass},
-          {BuildDefinitionRead(unit, block, cls),
+          {BuildDefinitionRead(unit, block, cls), made_from,
            mir::BuildMachineArray(
                unit, block, unit.builtins.scope_ptr, std::move(instances))},
           mir::RunTimeClassPointer(unit.types)));
+}
+
+auto BuildProgramRunTimeClassRead(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    const hir::ProgramRunTimeClass& named) -> mir::ExprId {
+  return mir::BuildDataAddress(
+      unit,
+      mir::StaticDataAddress(
+          unit,
+          mir::ProgramRunTimeClass{
+              .specialization = named.specialization,
+              .class_path = named.class_path}),
+      block);
 }
 
 auto BuildReachedRunTimeClass(
@@ -394,9 +443,26 @@ auto BuildReachedRunTimeClass(
             return BuildRunTimeClassResolvedClass(
                 unit, frame.Builder(), BuildOwnRunTimeClass(frame, unit),
                 named.reference);
+          },
+          [&](const hir::ProgramRunTimeClass& named) {
+            return BuildProgramRunTimeClassRead(unit, frame.Builder(), named);
           }},
       reach);
 }
+
+namespace {
+
+// The instance `reached` points to, handed on as the scope every instance is.
+auto AsScope(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId reached)
+    -> mir::ExprId {
+  return block.Add(
+      mir::Expr{
+          .data = mir::CastExpr{.operand = block.AsValue(unit.types, reached)},
+          .type = unit.builtins.scope_ptr});
+}
+
+}  // namespace
 
 auto BuildImplicitInstanceArgument(
     const ExprLowerer& lowerer, const WalkFrame& frame,
@@ -412,12 +478,35 @@ auto BuildImplicitInstanceArgument(
             return lowerer.EnclosingScopeLowerer().RouteEnd(frame, routed.id);
           }},
       reach);
-  return frame.Builder().Add(
-      mir::Expr{
-          .data =
-              mir::CastExpr{
-                  .operand = frame.Builder().AsValue(unit.types, reached)},
-          .type = unit.builtins.scope_ptr});
+  return AsScope(unit, frame.Builder(), reached);
+}
+
+auto BuildOwnDeclarer(
+    const mir::CompilationUnit& unit, const WalkFrame& frame, DeclarerKind kind)
+    -> mir::ExprId {
+  switch (kind) {
+    case DeclarerKind::kInstance:
+      return AsScope(
+          unit, frame.Builder(),
+          BuildEnclosingScopeReceiver(frame, unit, mir::EnclosingHops{}));
+    case DeclarerKind::kRunTimeClass:
+      return BuildOwnRunTimeClass(frame, unit);
+  }
+  throw InternalError("BuildOwnDeclarer: unknown DeclarerKind");
+}
+
+auto BuildReachedDeclarer(
+    const ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::DeclarerReach& reach) -> mir::ExprId {
+  return std::visit(
+      Overloaded{
+          [&](const hir::InstanceReach& instance) {
+            return BuildImplicitInstanceArgument(lowerer, frame, instance);
+          },
+          [&](const hir::RunTimeClassReach& cls) {
+            return BuildReachedRunTimeClass(lowerer, frame, cls);
+          }},
+      reach);
 }
 
 auto BuildRunTimeClassInstance(
@@ -441,6 +530,27 @@ auto BuildRunTimeClassResolvedClass(
           std::nullopt,
           {run_time_class,
            mir::BuildMachineCount(unit, block, reference.value)},
+          mir::RunTimeClassPointer(unit.types)));
+}
+
+auto OperandsNamingResolvedDefinition(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    const hir::ResolvedDefinition& named) -> std::vector<mir::ExprId> {
+  return {
+      BuildOwnRunTimeClass(frame, unit),
+      mir::BuildMachineCount(unit, frame.Builder(), named.position.value)};
+}
+
+auto BuildRunTimeClassOfResolvedMethod(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    hir::ResolvedMethodId method) -> mir::ExprId {
+  mir::Builder block = frame.Builder();
+  return block.Add(
+      mir::MakeBuiltinCall(
+          unit, block.Body(), support::BuiltinFn::kRunTimeClassOfResolvedMethod,
+          std::nullopt,
+          {BuildOwnRunTimeClass(frame, unit),
+           mir::BuildMachineCount(unit, block, method.value)},
           mir::RunTimeClassPointer(unit.types)));
 }
 
@@ -530,9 +640,9 @@ auto BuildEnclosingScopeReceiver(
   return nav;
 }
 
-void AppendDeclaringInstanceRecord(
+void AppendDeclarerRecord(
     const UnitLowerer& unit_lowerer, mir::Builder block, mir::ClassId cls,
-    mir::ExprId reaches, mir::ExprId instance) {
+    mir::ExprId reaches, mir::ExprId declarer) {
   block.AppendStmt(
       mir::ExprStmt{
           .expr = block.Add(
@@ -540,21 +650,19 @@ void AppendDeclaringInstanceRecord(
                   mir::Direct{
                       .target =
                           mir::CallableTarget{
-                              .callable =
-                                  unit_lowerer.DeclaringInstanceRecorderOf(
-                                      cls)},
+                              .callable = unit_lowerer.DeclarerRecorderOf(cls)},
                       .receiver = BuildObjectDeref(
                           unit_lowerer.Unit(), block, reaches)},
-                  {instance}, unit_lowerer.Unit().builtins.void_type))});
+                  {declarer}, unit_lowerer.Unit().builtins.void_type))});
 }
 
 auto BuildNewObject(
     const UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ClassId cls,
-    mir::TypeId handle, std::optional<mir::ExprId> instance,
+    mir::TypeId handle, std::optional<mir::ExprId> declarer,
     std::vector<mir::ExprId> arguments) -> mir::ExprId {
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = frame.Builder();
-  if (!instance.has_value()) {
+  if (!declarer.has_value()) {
     return block.ReadLocal(
         DeclareLocal(
             frame, block.Add(
@@ -568,8 +676,8 @@ auto BuildNewObject(
   }
   const mir::LocalId made =
       DeclareLocal(frame, block.Add(mir::MakeCreatedObjectExpr(handle)));
-  AppendDeclaringInstanceRecord(
-      unit_lowerer, block, cls, block.ReadLocal(made, handle), *instance);
+  AppendDeclarerRecord(
+      unit_lowerer, block, cls, block.ReadLocal(made, handle), *declarer);
   block.AppendStmt(
       mir::ExprStmt{
           .expr = block.Add(
@@ -626,12 +734,6 @@ auto BuildReferenceArg(
       unit.types, support::LibraryDecl::kVariableReference, pointee,
       support::Mutability::kMutable);
   return block.Add(mir::MakeCallExpr(mir::Construct{}, {cell}, ref_type));
-}
-
-auto IsThisHandle(const hir::Expr& expr) -> bool {
-  const auto* primary = std::get_if<hir::PrimaryExpr>(&expr.data);
-  return primary != nullptr &&
-         std::holds_alternative<hir::ThisHandle>(primary->data);
 }
 
 auto BuildThisHandle(const WalkFrame& frame) -> mir::Expr {

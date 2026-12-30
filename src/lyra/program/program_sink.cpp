@@ -166,17 +166,26 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_shared_pointer_deref", &lyra_rt_shared_pointer_deref);
   add("lyra_rt_object_of", &lyra_rt_object_of);
   add("lyra_rt_self_handle", &lyra_rt_self_handle);
+  add("lyra_rt_create_object_of_resolved_definition",
+      &lyra_rt_create_object_of_resolved_definition);
+  add("lyra_rt_dynamic_cast_to_resolved_definition",
+      &lyra_rt_dynamic_cast_to_resolved_definition);
   add("lyra_rt_dynamic_cast", &lyra_rt_dynamic_cast);
   add("lyra_rt_dynamic_cast_to_run_time_class",
       &lyra_rt_dynamic_cast_to_run_time_class);
   add("lyra_rt_load_run_time_class", &lyra_rt_load_run_time_class);
-  add("lyra_rt_run_time_class_instance", &lyra_rt_run_time_class_instance);
-  add("lyra_rt_run_time_class_resolved_class",
-      &lyra_rt_run_time_class_resolved_class);
-  add("lyra_rt_run_time_class_primary_super",
-      &lyra_rt_run_time_class_primary_super);
-  add("lyra_rt_run_time_class_statics", &lyra_rt_run_time_class_statics);
+  add("lyra_rt_run_time_class_resolved_static",
+      &lyra_rt_run_time_class_resolved_static);
+  add("lyra_rt_initialize_resolved_static",
+      &lyra_rt_initialize_resolved_static);
+  add("lyra_rt_initialize_resolved_definition",
+      &lyra_rt_initialize_resolved_definition);
   add("lyra_rt_link_run_time_class", &lyra_rt_link_run_time_class);
+  add("lyra_rt_register_run_time_class", &lyra_rt_register_run_time_class);
+  add("lyra_rt_activate_run_time_classes", &lyra_rt_activate_run_time_classes);
+  add("lyra_rt_keep_run_time_class_statics",
+      &lyra_rt_keep_run_time_class_statics);
+  add("lyra_rt_initialize_run_time_class", &lyra_rt_initialize_run_time_class);
   add("lyra_rt_initialize_run_time_classes",
       &lyra_rt_initialize_run_time_classes);
   add("lyra_rt_interface_table", &lyra_rt_interface_table);
@@ -406,6 +415,7 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_job_queue_examine", &lyra_rt_job_queue_examine);
   add("lyra_rt_hierarchy_segment_make", &lyra_rt_hierarchy_segment_make);
   add("lyra_rt_hierarchical_path_of", &lyra_rt_hierarchical_path_of);
+  add("lyra_rt_name_below_run_time_class", &lyra_rt_name_below_run_time_class);
   add("lyra_rt_set_scope_place", &lyra_rt_set_scope_place);
   add("lyra_rt_attach_scope", &lyra_rt_attach_scope);
   add("lyra_rt_instantiation_entry", &lyra_rt_instantiation_entry);

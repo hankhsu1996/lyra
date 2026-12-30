@@ -2306,8 +2306,8 @@ class covergroup_type;
   covergroup_instance instances[$];
   // Counts read back from a database (LRM 19.9), by item and bin name.
   longint loaded[string][string];
-  // Whether the declaration has stated its items and type options, which it
-  // does the first time the type is reached.
+  // Whether a covergroup of the run is of this type, rather than a database
+  // read back alone having named it.
   bit declared;
 
   function new(string name, covergroup_type_id id);
@@ -2594,7 +2594,7 @@ endclass
 // is held from here.
 class coverage_registry;
   static covergroup_type types[$];
-  // Each type, by the name of its declaration.
+  // Each type, by the name it is reported by and a database holds it under.
   static covergroup_type_id id_of[string];
   static string database = "coverage.xml";
   static bit any_instance;
@@ -2607,6 +2607,21 @@ class coverage_registry;
       types.push_back(made);
     end
     return type_at(id_of[name]);
+  endfunction
+
+  // The record of a type of the run whose declaration is written `name`, asked
+  // for once for each. Two types may be written alike, as a covergroup of a
+  // class specialized with a class two instances of a module each declare is, so
+  // each after the first is told apart by a count, and what a database read
+  // back under the name becomes part of the type taking it.
+  static function covergroup_type declare_type(string name);
+    string own = name;
+    covergroup_type made;
+    for (int n = 2; id_of.exists(own) && type_at(id_of[own]).declared; n++)
+      own = $sformatf("%s (%0d)", name, n);
+    made = type_named(own);
+    made.declared = 1;
+    return made;
   endfunction
 
   static function covergroup_type type_at(covergroup_type_id id);

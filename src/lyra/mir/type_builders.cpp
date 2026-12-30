@@ -209,11 +209,9 @@ auto IsErasedFunction(const TypePool& types, TypeId id) -> bool {
          types.Get(function->result).Is<VoidType>();
 }
 
-auto ErasedPointer(const TypePool& types) -> TypeId {
-  return types.Intern(
-      Type{PointerType{
-          .pointee = types.Intern(Type{VoidType{}}),
-          .ownership = PointerOwnership::kBorrowed}});
+auto ErasedPointer(const TypePool& types, support::Mutability mutability)
+    -> TypeId {
+  return BorrowedPointerTo(types, types.Intern(Type{VoidType{}}), mutability);
 }
 
 auto BorrowedPointerTo(
@@ -284,7 +282,8 @@ auto RunTimeClassPointer(const TypePool& types) -> TypeId {
   return types.Intern(
       Type{PointerType{
           .pointee = LibraryTypeOf(types, support::LibraryDecl::kRunTimeClass),
-          .ownership = PointerOwnership::kBorrowed}});
+          .ownership = PointerOwnership::kBorrowed,
+          .mutability = support::Mutability::kReadOnly}});
 }
 
 auto ConstructionTablePointer(const TypePool& types) -> TypeId {

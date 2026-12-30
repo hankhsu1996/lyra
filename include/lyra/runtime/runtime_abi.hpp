@@ -724,6 +724,17 @@ auto lyra_rt_object_of(const void* handle, const void* location) -> void*;
 // object's start.
 auto lyra_rt_self_handle(void* self, void* out) -> void*;
 
+// A handle to a new object of the class at `position` among those the bodies of
+// the run-time class at `cls` create an object of or cast to, with no
+// constructor run (LRM 8.7, 8.25); and the handle `handle` is where the object
+// it refers to is a value of that class, and one referring to no object
+// otherwise (LRM 8.16).
+auto lyra_rt_create_object_of_resolved_definition(
+    const void* cls, std::int64_t position, void* out) -> void*;
+auto lyra_rt_dynamic_cast_to_resolved_definition(
+    const void* handle, const void* cls, std::int64_t position, void* out)
+    -> void*;
+
 // The handle `handle` is where the object it refers to is an object of the
 // class whose definition is at `definition`, and one referring to no object
 // otherwise (LRM 8.16).
@@ -738,34 +749,50 @@ auto lyra_rt_dynamic_cast_to_run_time_class(
 
 // The run-time class of the class whose definition is at `definition` applied
 // to the `instances_count` instances at `instances`, loaded where the run has
-// none yet (LRM 6.22, 8.25).
+// none yet (LRM 6.22, 8.25), as the specialization whose pattern is at
+// `pattern` has it, null for a class an instance declares.
 auto lyra_rt_load_run_time_class(
-    void* runtime, const void* definition, void* instances,
-    std::uint64_t instances_count) -> void*;
+    void* runtime, const void* definition, const void* pattern, void* instances,
+    std::uint64_t instances_count) -> const void*;
 
-// The instance at `position` among those the run-time class at `cls` is
-// applied to, the run-time class at `position` among those its bodies name,
-// the run-time class of the class of its lineage at `depth`, and the object
-// holding its static properties (LRM 8.9).
-auto lyra_rt_run_time_class_instance(
+// The cell of the static property at `position` among those the run-time class
+// at `cls` resolves for its bodies (LRM 8.9).
+auto lyra_rt_run_time_class_resolved_static(
     const void* cls, std::int64_t position) noexcept -> void*;
-auto lyra_rt_run_time_class_resolved_class(
-    const void* cls, std::int64_t position) noexcept -> void*;
-auto lyra_rt_run_time_class_primary_super(
-    const void* cls, std::int64_t depth) noexcept -> void*;
-auto lyra_rt_run_time_class_statics(const void* cls) noexcept -> void*;
 
-// Links the run-time class at `cls` with what it extends, the interface
-// classes its declaration names, the run-time classes its bodies name, and the
-// object the handle at `statics` refers to, which holds its static properties.
+// Gives what declares that static property, or the run-time class of the class
+// at `position` among those the bodies create an object of, the values its
+// declarations assign (LRM 10.5), where nothing has yet.
+void lyra_rt_initialize_resolved_static(
+    void* runtime, const void* cls, std::int64_t position);
+void lyra_rt_initialize_resolved_definition(
+    void* runtime, const void* cls, std::int64_t position);
+
+// Links the run-time class at `cls` with what it extends and the interface
+// classes its declaration names.
 void lyra_rt_link_run_time_class(
-    void* cls, void* base, void* local_interfaces,
-    std::uint64_t local_interfaces_count, void* resolved_classes,
-    std::uint64_t resolved_classes_count, const void* statics);
+    const void* cls, const void* base, void* local_interfaces,
+    std::uint64_t local_interfaces_count);
 
-// Gives the static properties of every run-time class the run loaded the values
-// their declarations assign (LRM 10.5).
+// Takes the run-time class at `cls`, which the program states, among those of
+// the run, and makes its static properties, each at the value its type starts
+// with (LRM 8.9).
+void lyra_rt_register_run_time_class(void* runtime, const void* cls);
+
+// Has the run-time class at `cls` hold its static properties in the object the
+// handle at `statics` refers to (LRM 8.9), which the run keeps from then on.
+void lyra_rt_keep_run_time_class_statics(
+    void* runtime, const void* cls, const void* statics);
+
+// Gives the static properties of the run-time class at `cls`, or of every one
+// of the run, the values their declarations assign (LRM 10.5), where nothing
+// has yet.
+void lyra_rt_initialize_run_time_class(void* runtime, const void* cls);
 void lyra_rt_initialize_run_time_classes(void* runtime);
+
+// Has every run-time class of the run start keeping what its class's code
+// samples (LRM 16.5.1, 16.9.3).
+void lyra_rt_activate_run_time_classes(void* runtime);
 
 // The table of the bodies the class of the object at `object` answers what the
 // interface class whose definition is at `iface` declares itself with (LRM
@@ -1178,9 +1205,9 @@ void lyra_rt_access_report_add(
     std::int64_t first, std::int64_t count) noexcept;
 void lyra_rt_access_report_add_object(void* report, void* object);
 void lyra_rt_access_report_report_accesses(
-    void* report, const void* summary, void* on);
+    void* report, const void* summary, const void* on);
 void lyra_rt_access_report_report_cells_read(
-    void* report, const void* summary, void* on);
+    void* report, const void* summary, const void* on);
 void lyra_rt_access_report_settle_as_implicit_list(void* report);
 auto lyra_rt_access_report_evaluates_as_constant(const void* report) noexcept
     -> std::int64_t;
@@ -1448,6 +1475,8 @@ auto lyra_rt_hierarchy_segment_make(
 
 // The hierarchical name of what `below` names inside the scope (LRM 21.2.1.5;
 // the `%m` source), as a string built in storage the caller gives.
+auto lyra_rt_name_below_run_time_class(
+    const void* cls, const void* below, void* out) -> void*;
 auto lyra_rt_hierarchical_path_of(void* self, const void* below, void* out)
     -> void*;
 

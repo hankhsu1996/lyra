@@ -51,7 +51,9 @@ auto TypespecAddress(
 
 // Defines, in `unit`, the record of every typedef the unit `hir` declares
 // outside a body, whether or not anything `unit` describes names it, since a
-// data object of another unit may.
+// data object of another unit may. Where several specializations are the unit
+// (LRM 8.25) it defines none: each declares a typedef of its own, whose record
+// is a constant of whatever unit describes an object declared with it.
 void DefineDeclaredTypedefs(
     mir::CompilationUnit& unit, const hir::CompilationUnit& hir,
     const std::function<mir::TypeId(hir::TypeId)>& translate);

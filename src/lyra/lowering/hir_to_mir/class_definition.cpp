@@ -49,8 +49,10 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/field.hpp"
 #include "lyra/mir/lexical_scope_ordinal.hpp"
 #include "lyra/mir/library_record_builder.hpp"
+#include "lyra/mir/object_of_body.hpp"
 #include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/static_variable_id.hpp"
 #include "lyra/mir/type.hpp"
@@ -698,29 +700,37 @@ auto ScopeDeclarationsRecord(
 }
 
 // What a class of the design hierarchy states of its instances, as a constant
-// of the unit, and its address: what they state of themselves, what the body it
-// gives each method its scope's published class introduces accesses, then the
-// body of each of its phases.
+// of the unit, and its address: what they state of themselves, then the body of
+// each of its phases.
 auto ScopeInfoAddress(
-    const mir::CompilationUnit& unit, mir::ClassId id, const mir::Class& cls,
+    const mir::CompilationUnit& unit, const mir::Class& cls,
     const LibraryBodies& bodies) -> mir::ConstantValue {
   using abi::ScopeInfo;
   mir::LibraryRecordBuilder<ScopeInfo> info(unit);
   info.Set(
       &ScopeInfo::scope_declarations,
       ScopeDeclarationsRecord(unit, *cls.scope_declarations).Build());
-  std::vector<std::optional<mir::CallableId>> published;
-  if (const std::optional<mir::ClassId> scope_class = mir::DeclaredBase(cls)) {
-    for (const mir::CallableId method :
-         mir::IntroducedBehaviors(unit, *scope_class)) {
-      published.push_back(
-          mir::DispatchedBody(
-              unit, id, mir::VirtualSlot{.introduced_by = method}));
-    }
-  }
-  info.Set(&ScopeInfo::published_summaries, SummaryTable(unit, published));
   SetEntries(info, kScopeCallbacks, bodies);
   return AddressOf(unit, std::move(info).Intern());
+}
+
+// What the body the class `cls`, whose objects dispatch on `dispatch`, gives
+// each method that the class it extends introduces accesses, in the order that
+// class introduces them.
+auto IntroducedSummaries(
+    const mir::CompilationUnit& unit, const mir::Class& cls,
+    const std::vector<mir::DispatchedBehavior>& dispatch)
+    -> mir::ConstantValue {
+  std::vector<std::optional<mir::CallableId>> bodies;
+  if (const std::optional<mir::ClassId> base = mir::DeclaredBase(cls)) {
+    for (const mir::DispatchedBehavior& dispatched : dispatch) {
+      if (mir::DeclaringClassOf(unit, dispatched.behavior.introduced_by) ==
+          *base) {
+        bodies.push_back(dispatched.answered_by);
+      }
+    }
+  }
+  return SummaryTable(unit, bodies);
 }
 
 // What a definition record states of a definition of one form: its kind, and
@@ -935,7 +945,7 @@ class TypespecRecords {
  private:
   auto Build(hir::TypespecId id) -> mir::PointerValue {
     const auto* named = std::get_if<hir::TypedefTypespec>(&Data(id));
-    if (named == nullptr) {
+    if (named == nullptr || IsOfOneSpecialization(named->declaration)) {
       return mir::PointerValue{
           .to =
               mir::ConstantRef{
@@ -948,11 +958,22 @@ class TypespecRecords {
         .declaration = mir::TypeDeclarationRef{
             .unit_name = named->declaration.unit_name,
             .path = named->declaration.path}};
-    if (hir_->IsItself(named->declaration.unit_name) &&
+    if (hir_->Declares(named->declaration) &&
         unit_->StaticDataDefinitionOf(key) == nullptr) {
       unit_->DefineStaticData(key, Record(id));
     }
     return mir::StaticDataAddress(*unit_, key);
+  }
+
+  // Whether `declaration` is one of the specializations of a unit several are
+  // (LRM 8.25). Each declares a typedef of its own there, while the unit and
+  // the path name one for them all.
+  [[nodiscard]] auto IsOfOneSpecialization(
+      const hir::TypeDeclarationRef& declaration) const -> bool {
+    if (hir_->Declares(declaration)) {
+      return !std::holds_alternative<std::monostate>(hir_->code_of);
+    }
+    return !std::holds_alternative<std::monostate>(declaration.specialization);
   }
 
   [[nodiscard]] auto RecordType() const -> mir::TypeId {
@@ -1267,6 +1288,7 @@ auto TypespecAddress(
 void DefineDeclaredTypedefs(
     mir::CompilationUnit& unit, const hir::CompilationUnit& hir,
     const std::function<mir::TypeId(hir::TypeId)>& translate) {
+  if (!std::holds_alternative<std::monostate>(hir.code_of)) return;
   TypespecRecords records(unit, hir, translate);
   for (const hir::TypespecId typedef_typespec : hir.declared_typedefs) {
     records.Of(typedef_typespec);
@@ -1377,7 +1399,8 @@ auto ObjectEntry(
       mir::ExternalObjectEntryRef{
           .unit_name = std::string{made.unit},
           .body_name = std::string{made.body},
-          .block = built},
+          .object = built.has_value() ? mir::ObjectOfBody{*built}
+                                      : mir::ObjectOfBody{mir::RootObject{}}},
       entry);
 }
 
@@ -1775,11 +1798,10 @@ struct LineageFacts {
   bool is_interface = false;
   bool is_class_object = false;
   // The body answering each callback the library makes on an object of the
-  // class, and the one answering the run-time class an object was made of
-  // (LRM 6.22, 8.25), which the first class of a lineage recording one defines
-  // for every class extending it.
+  // class, and the field an object records the run-time class it was made of in
+  // (LRM 6.22, 8.25), where it records one.
   LibraryBodies bodies;
-  std::optional<mir::CallableId> run_time_class;
+  std::optional<mir::ClassFieldTarget> run_time_class;
   std::vector<mir::DispatchedBehavior> dispatch;
   std::vector<mir::InterfaceTable> interface_tables;
 };
@@ -1810,9 +1832,6 @@ struct EntryPrototypes {
   mir::TypeId on_object_and_problem;
   mir::TypeId on_object_problem_and_location;
   mir::TypeId on_object_copy_and_location;
-  // The body answering the run-time class an object was made of (LRM 6.22,
-  // 8.25) is handed the object and answers the run-time class.
-  mir::TypeId run_time_class_of_object;
 
   [[nodiscard]] auto Of(support::LibraryCallback callback) const
       -> mir::TypeId {
@@ -1881,7 +1900,7 @@ auto FactsOf(
   if (cls.is_interface) {
     return facts;
   }
-  facts.run_time_class = mir::RunTimeClassBodyOf(unit, id);
+  facts.run_time_class = mir::RunTimeClassFieldOf(unit, id);
   const std::optional<mir::ClassRef> root = RootOf(unit, id);
   facts.is_class_object =
       root.has_value() &&
@@ -1909,11 +1928,13 @@ auto FactsOf(
     AddBodies(facts.bodies, kClone, prototypes, nearest);
     AddBodies(facts.bodies, kKeepSampled, prototypes, own);
   }
+  const std::map<mir::CallableId, std::optional<mir::CallableId>> given =
+      mir::DispatchedBodies(unit, id);
   for (const mir::VirtualSlot& behavior : mir::DispatchTableOf(unit, id)) {
     facts.dispatch.push_back(
         mir::DispatchedBehavior{
             .behavior = behavior,
-            .answered_by = mir::DispatchedBody(unit, id, behavior)});
+            .answered_by = given.at(behavior.introduced_by)});
   }
   for (const mir::ClassId iface : mir::InterfacesOf(unit, id)) {
     mir::InterfaceTable table{.of = iface, .answered_by = {}};
@@ -1930,7 +1951,7 @@ auto FactsOf(
       }
       table.answered_by.push_back(
           answer->answered_by.and_then([&](const mir::VirtualSlot& answering) {
-            return mir::DispatchedBody(unit, id, answering);
+            return given.at(answering.introduced_by);
           }));
     }
     facts.interface_tables.push_back(std::move(table));
@@ -1940,12 +1961,10 @@ auto FactsOf(
 
 // Gives each body of `cls`, class `id`, that something reaches without knowing
 // the object's class its entry: every one taking part in dispatch, answering
-// a callback the library makes on an object, answering the run-time class the
-// object was made of, or answering, for a reader by name, the data objects it
-// finds and the blocks a disable ends, that the class defines. One answering a
-// callback is entered at that callback's prototype, the one answering the
-// run-time class at its own, and the rest at their own, handed the object as
-// the root.
+// a callback the library makes on an object, or answering, for a reader by
+// name, the data objects it finds and the blocks a disable ends, that the class
+// defines. One answering a callback is entered at that callback's prototype,
+// and the rest at their own, handed the object as the root.
 void AddEntries(
     mir::CompilationUnit& unit, mir::ClassId id, mir::Class& cls,
     const EntryPrototypes& prototypes) {
@@ -1955,8 +1974,7 @@ void AddEntries(
     const mir::CallableDecl& decl = unit.callables.Get(callable);
     const bool reached_by_definition =
         mir::VirtualDispatchOf(decl).has_value() ||
-        cls.CallbackAnsweredBy(callable).has_value() ||
-        cls.run_time_class == callable;
+        cls.CallbackAnsweredBy(callable).has_value();
     if (reached_by_definition && mir::IsDefinedHere(decl)) {
       entered.push_back(callable);
     }
@@ -1964,13 +1982,10 @@ void AddEntries(
   for (const mir::CallableId method : entered) {
     const std::optional<support::LibraryCallback> callback =
         cls.CallbackAnsweredBy(method);
-    const mir::TypeId prototype = [&] {
-      if (callback.has_value()) return prototypes.Of(*callback);
-      if (cls.run_time_class == method) {
-        return prototypes.run_time_class_of_object;
-      }
-      return EntryPrototypeOf(unit, unit.callables.Get(method).code, root);
-    }();
+    const mir::TypeId prototype =
+        callback.has_value()
+            ? prototypes.Of(*callback)
+            : EntryPrototypeOf(unit, unit.callables.Get(method).code, root);
     cls.entries.push_back(
         mir::MethodEntry{
             .method = method, .entry = EntryOf(unit, cls, method, prototype)});
@@ -2001,8 +2016,10 @@ auto DefinitionAddress(const mir::CompilationUnit& unit, mir::ClassId of)
 
 // The definition of class `id`, `cls`, from what its lineage decides.
 //
-//   {&Base::definition, &info, &class_object, &end, ConstantSpan(&rows),
-//    &methods, &run_time_class_entry, &complete, &initialize}
+//   {&Base::definition, &info, &class_object, &create, &end,
+//    ConstantSpan(&rows), &methods, ConstantSpan(&summaries),
+//    offsetof(Base, run_time_class), ConstantSpan({offsetof(Statics, count)}),
+//    &link, &prepare, &initialize, &activate}
 auto DefinitionOf(
     const mir::CompilationUnit& unit, mir::ClassId id, const mir::Class& cls,
     const LineageFacts& facts) -> mir::ConstantValue {
@@ -2014,14 +2031,20 @@ auto DefinitionOf(
       &ObjectDefinition::base,
       base.has_value() ? DefinitionAddress(unit, *base) : mir::NullConstant());
   definition.Set(
-      &ObjectDefinition::scope,
-      cls.scope_declarations.has_value()
-          ? ScopeInfoAddress(unit, id, cls, facts.bodies)
-          : mir::NullConstant());
+      &ObjectDefinition::scope, cls.scope_declarations.has_value()
+                                    ? ScopeInfoAddress(unit, cls, facts.bodies)
+                                    : mir::NullConstant());
   definition.Set(
       &ObjectDefinition::class_object,
       facts.is_class_object ? ClassObjectInfoAddress(unit, facts.bodies)
                             : mir::NullConstant());
+  definition.Set(
+      &ObjectDefinition::create,
+      facts.is_class_object && !facts.is_interface
+          ? mir::AddressConstant(
+                mir::CreationRef{.of = id},
+                definition.TypeOf(&ObjectDefinition::create))
+          : mir::NullConstant());
   definition.Set(
       &ObjectDefinition::end,
       facts.is_interface ? mir::NullConstant()
@@ -2052,19 +2075,43 @@ auto DefinitionOf(
                                mir::DispatchTableRef{.of = id},
                                definition.TypeOf(&ObjectDefinition::methods)));
   definition.Set(
-      &ObjectDefinition::run_time_class,
-      facts.run_time_class.has_value()
-          ? mir::AddressConstant(
-                mir::DispatchEntryRef{.method = *facts.run_time_class},
-                definition.TypeOf(&ObjectDefinition::run_time_class))
-          : mir::NullConstant());
+      &ObjectDefinition::summaries,
+      facts.is_interface || facts.is_class_object
+          ? SummaryTable(unit, {})
+          : IntroducedSummaries(unit, cls, facts.dispatch));
+  definition.Set(
+      &ObjectDefinition::run_time_class_offset,
+      facts.run_time_class.has_value() ? mir::ConstantValue{mir::OffsetOfValue{
+                                             .member = *facts.run_time_class}}
+                                       : mir::NumberConstant(0));
+  std::vector<mir::ConstantValue> static_properties;
+  if (cls.statics.has_value()) {
+    for (const mir::FieldId field : unit.GetClass(*cls.statics).fields.Ids()) {
+      static_properties.push_back(
+          mir::ConstantValue{mir::OffsetOfValue{
+              .member = mir::ClassFieldTarget{
+                  .owner = *cls.statics, .slot = field}}});
+    }
+  }
+  definition.Set(
+      &ObjectDefinition::static_property_offsets,
+      mir::ViewOf(
+          unit,
+          unit.types
+              .Get(
+                  definition.TypeOf(&ObjectDefinition::static_property_offsets))
+              .Get<mir::MachineSpanType>()
+              .element,
+          std::move(static_properties)));
   const auto function_or_null = [&](std::optional<mir::CallableId> callable) {
     return callable.has_value() ? Function(unit, *callable)
                                 : mir::NullConstant();
   };
   definition.Set(&ObjectDefinition::link, function_or_null(cls.link));
+  definition.Set(&ObjectDefinition::prepare, function_or_null(cls.prepare));
   definition.Set(
       &ObjectDefinition::initialize, function_or_null(cls.initialize));
+  definition.Set(&ObjectDefinition::activate, function_or_null(cls.activate));
   return std::move(definition).Build();
 }
 
@@ -2096,9 +2143,7 @@ void StateObjectDefinitions(mir::CompilationUnit& unit) {
                    unit.builtins.source_location},
               .result = unit.builtins.void_type}}),
       .on_object_copy_and_location =
-          mir::LibraryRecordMemberType(unit, &abi::ClassObjectInfo::clone),
-      .run_time_class_of_object = mir::LibraryRecordMemberType(
-          unit, &abi::ObjectDefinition::run_time_class)};
+          mir::LibraryRecordMemberType(unit, &abi::ClassObjectInfo::clone)};
   std::vector<std::optional<LineageFacts>> facts;
   std::vector<std::vector<mir::DispatchedBehavior>> declared;
   facts.reserve(unit.classes.size());

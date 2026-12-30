@@ -44,6 +44,8 @@
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/constant_value.hpp"
 #include "lyra/hir/declared_method.hpp"
+#include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_builders.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/field_id.hpp"
 #include "lyra/hir/integral_constant.hpp"
@@ -52,6 +54,8 @@
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/randomization_hook.hpp"
+#include "lyra/hir/run_time_class_reference.hpp"
+#include "lyra/hir/stated_run_time_class.hpp"
 #include "lyra/hir/static_property_id.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/hir/structural_scope.hpp"
@@ -60,6 +64,7 @@
 #include "lyra/hir/subroutine_prototype.hpp"
 #include "lyra/hir/type_definition.hpp"
 #include "lyra/hir/type_id.hpp"
+#include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/ast_to_hir/accesses.hpp"
 #include "lyra/lowering/ast_to_hir/class_methods.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
@@ -296,7 +301,7 @@ auto LowerUnpackedStruct(
     const slang::ast::UnpackedStructType& struct_type, source::Span decl_span,
     UnitLowerer& unit_lowerer) -> diag::Result<hir::UnpackedStructType> {
   hir::TypeDeclarationRef declaration =
-      TypeDeclarationOf(struct_type, unit_lowerer.Names());
+      unit_lowerer.TypeDeclarationOf(struct_type);
   auto defined = unit_lowerer.DefineType(
       declaration, [&] -> diag::Result<hir::TypeDefinition> {
         auto fields = LowerUnpackedAggregateFields(
@@ -383,7 +388,7 @@ auto LowerUnpackedUnion(
     const slang::ast::UnpackedUnionType& union_type, source::Span decl_span,
     UnitLowerer& unit_lowerer) -> diag::Result<hir::UnpackedUnionType> {
   hir::TypeDeclarationRef declaration =
-      TypeDeclarationOf(union_type, unit_lowerer.Names());
+      unit_lowerer.TypeDeclarationOf(union_type);
   auto defined = unit_lowerer.DefineType(
       declaration, [&] -> diag::Result<hir::TypeDefinition> {
         // Both the untagged overlapping-storage form (LRM 7.3) and the tagged
@@ -426,7 +431,7 @@ auto LowerEnum(
     const slang::ast::EnumType& enum_type, source::Span decl_span,
     UnitLowerer& unit_lowerer) -> diag::Result<hir::EnumType> {
   hir::TypeDeclarationRef declaration =
-      TypeDeclarationOf(enum_type, unit_lowerer.Names());
+      unit_lowerer.TypeDeclarationOf(enum_type);
   auto defined = unit_lowerer.DefineType(
       declaration, [&] -> diag::Result<hir::TypeDefinition> {
         auto base_type = unit_lowerer.InternType(enum_type.baseType, decl_span);
@@ -866,6 +871,9 @@ auto LowerConstraintBlockDecl(
   const bool is_pure = block.flags.has(slang::ast::ConstraintBlockFlags::Pure);
   const bool is_static =
       block.flags.has(slang::ast::ConstraintBlockFlags::Static);
+  // Whether a static block is on is kept for its class (LRM 18.5.10), which the
+  // code asking names.
+  if (is_static) unit_lowerer.StateSpecialization();
   std::optional<hir::StmtId> root_stmt;
   if (!is_pure) {
     auto constraints = lowerer.LowerConstraint(block.getConstraints(), frame);
@@ -1070,34 +1078,11 @@ auto UnitLowerer::MakeClassMethodTarget(
       .owner = *owner_id, .method = MethodPositionIn(owner, member)};
 }
 
-auto UnitLowerer::DeclaredMethodOf(
+auto UnitLowerer::BehaviorNamedBy(
     const slang::ast::SubroutineSymbol& method, source::Span span)
-    -> diag::Result<std::optional<hir::DeclaredMethod>> {
-  auto declaring = ResolveClass(OwningClassOf(method), span);
-  if (!declaring) return std::unexpected(std::move(declaring.error()));
-  const hir::DeclaredMethods& methods = DeclarationOf(*declaring).methods;
-  if (const std::optional<hir::MethodId> declared =
-          methods.IdOf(std::string{method.name})) {
-    return std::optional{methods.Get(*declared)};
-  }
-  return std::nullopt;
-}
-
-auto UnitLowerer::IsTypeAssociatedMethod(
-    const slang::ast::SubroutineSymbol& method, source::Span span)
-    -> diag::Result<bool> {
-  auto published = DeclaredMethodOf(method, span);
-  if (!published) return std::unexpected(std::move(published.error()));
-  if (published->has_value()) {
-    return std::visit(
-        Overloaded{
-            [](const hir::TypeAssociated&) { return true; },
-            [](const hir::NotVirtual&) { return false; },
-            [](const hir::IntroducesVirtual&) { return false; },
-            [](const hir::OverridesVirtual&) { return false; }},
-        (*published)->dispatch);
-  }
-  return method.flags.has(slang::ast::MethodFlags::Static);
+    -> diag::Result<hir::ClassMethodTarget> {
+  const slang::ast::Symbol& introducing = IntroducingOf(method);
+  return MakeClassMethodTarget(OwningClassOf(introducing), introducing, span);
 }
 
 auto UnitLowerer::ResolveClassType(
@@ -1180,6 +1165,18 @@ auto UnitLowerer::MakeClassPropertyTarget(
       .owner = *owner_id, .field = PropertyPositionOf(*owner_id, prop.name)};
 }
 
+auto UnitLowerer::ObjectHavingMembersOf(
+    hir::ClassId cls, hir::ExprId object, const WalkFrame& frame,
+    source::Span span) const -> hir::ExprId {
+  const hir::Expr& handle = frame.Exprs().Get(object);
+  const hir::TypeId declaring =
+      unit_.types.Intern(hir::Type{hir::ClassHandleType{.class_id = cls}});
+  if (handle.type == declaring || hir::IsThisHandle(handle)) return object;
+  return frame.Exprs().Add(
+      hir::MakeImplicitConversionExpr(
+          object, declaring, frame.InternSpan(span)));
+}
+
 auto UnitLowerer::ResolveClass(
     const slang::ast::ClassType& cls, source::Span span)
     -> diag::Result<hir::ClassId> {
@@ -1195,10 +1192,12 @@ auto UnitLowerer::ResolveClass(
     return it->second;
   }
   if (!Owns(cls)) {
+    DeclarationName name = DeclarationNameOf(cls, Names());
     const hir::ClassId id = unit_.classes.Import(
         hir::ClassKey{
-            .unit_name = CompilationUnitName(UnitHomeOf(cls), Names()),
-            .class_path = DefPathOf(cls, Names())});
+            .unit_name = std::move(name.unit_name),
+            .class_path = std::move(name.path),
+            .specialization = std::move(name.specialization)});
     class_cache_.emplace(&cls, id);
     return id;
   }
@@ -1602,7 +1601,7 @@ auto UnitLowerer::InternOwnClass(
       .static_properties = std::move(storage->statics),
       .constructor = *std::move(constructor),
       .methods = *std::move(declared_methods),
-      .of_instances = OfInstances(cls),
+      .run_time_classes = RunTimeClassMakerOf(cls),
       .instance_scope = DeclaredInAnInstance(cls)
                             ? std::optional{ClassPathOf(replicating)}
                             : std::nullopt,
@@ -1697,6 +1696,51 @@ void UnitLowerer::ReadPendingDeclarations() {
   }
 }
 
+namespace {
+
+// What a specialization states of the run-time classes of its class `cls`,
+// named `name`, whose bodies name `references` and whose declaration names what
+// `linkage` holds, before what it settles of the members its code names.
+auto StatedFrom(
+    std::string name, hir::ClassKey cls,
+    const hir::RunTimeClassLinkage& linkage,
+    const hir::RunTimeClassReferences& references) -> hir::StatedRunTimeClass {
+  hir::StatedRunTimeClass stated{
+      .name = std::move(name),
+      .cls = std::move(cls),
+      .base = std::nullopt,
+      .local_interfaces = {},
+      .declared = {},
+      .references = {references.begin(), references.end()},
+      .definitions = {},
+      .methods = {},
+      .statics = {},
+      .values = {}};
+  const auto reached = [&](const hir::RunTimeClassReach& reach) {
+    return std::visit(
+        Overloaded{
+            [](const hir::ProgramRunTimeClass& named)
+                -> hir::RunTimeClassReference { return named; },
+            [&](const hir::ClassRunTimeClass& named)
+                -> hir::RunTimeClassReference {
+              return stated.references[named.reference.value];
+            },
+            [](const hir::ScopeRunTimeClass&) -> hir::RunTimeClassReference {
+              throw InternalError(
+                  "AST->HIR: a class a namespace holds names a run-time class "
+                  "of a scope -- please report this as a bug");
+            }},
+        reach);
+  };
+  stated.base = linkage.base.transform(reached);
+  for (const hir::RunTimeClassReach& iface : linkage.local_interfaces) {
+    stated.local_interfaces.push_back(reached(iface));
+  }
+  return stated;
+}
+
+}  // namespace
+
 auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
     -> hir::ClassDecl {
   const slang::ast::ClassType& cls = *pending.cls;
@@ -1712,7 +1756,15 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   // A class a namespace holds stands in no scope of the design hierarchy, so
   // the run-time classes its bodies name are its own run-time class's to
   // resolve.
+  hir::RunTimeClassReferences run_time_class_references;
   hir::RunTimeClassLinkage run_time_class_linkage;
+  ResolvedBySpecialization resolved{
+      .of = &cls,
+      .definitions = {},
+      .methods = {},
+      .statics = {},
+      .values = {},
+      .relied_on = {}};
   const WalkFrame class_frame =
       OutermostFrame()
           .WithDeclaringScope(
@@ -1723,7 +1775,12 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
           .WithRunTimeClassReferences(
               IsInstanceScope(*pending.replicating_scope)
                   ? nullptr
-                  : &run_time_class_linkage.references);
+                  : &run_time_class_references)
+          .WithResolvedBySpecialization(
+              RunTimeClassMakerOf(cls) == hir::RunTimeClassMaker::kProgram &&
+                      UnitHomeOf(cls).as_if<slang::ast::ClassType>() != nullptr
+                  ? &resolved
+                  : nullptr);
 
   for (const auto* method : defined_methods) {
     auto method_decl = LowerSubroutineDecl(*this, *method, class_frame);
@@ -1882,9 +1939,9 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
       Report(std::move(entered.error()));
     }
   }
-  // So is the run-time class of each interface class of instances the
-  // declaration names, one per such name in the order the declaration's own
-  // list takes them.
+  // So is the run-time class of each interface class the declaration names that
+  // has one, one per such name in the order the declaration's own list takes
+  // them.
   for (const slang::ast::Type* iface_type : cls.getDeclaredInterfaces()) {
     auto reached = RunTimeClassOf(
         iface_type->getCanonicalType().as<slang::ast::ClassType>(), class_frame,
@@ -1965,12 +2022,43 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
     constructor.summary = AccessesOfConstruction(
         init_lowerer, init_frame, cls, constructor_sym, base_clause);
   }
+  if (!IsInstanceScope(*pending.replicating_scope)) {
+    PopulateCovergroupsEmbeddedIn(cls, class_frame);
+  }
+  // What a class a namespace holds names of other run-time classes is its
+  // specialization's and not its code's.
+  if (std::optional<hir::StatedRunTimeClassName> name =
+          StatedRunTimeClassNameOf(cls)) {
+    hir::StatedRunTimeClass stated = StatedFrom(
+        cls.getHierarchicalPath(),
+        hir::ClassKey{
+            .unit_name = unit_.name,
+            .class_path = unit_.classes.PathOf(pending.id)},
+        std::exchange(run_time_class_linkage, {}), run_time_class_references);
+    for (const slang::ast::ClassType& nested :
+         MembersOfType<slang::ast::ClassType>(cls)) {
+      auto declared = RunTimeClassNamedBy(cls, nested, span);
+      if (!declared) {
+        Report(std::move(declared.error()));
+        continue;
+      }
+      if (declared->has_value()) {
+        stated.declared.push_back(**std::move(declared));
+      }
+    }
+    StateResolved(resolved, stated);
+    for (const slang::ast::ValueSymbol* param : resolved.values) {
+      stated.values.push_back(StatedValueOf(*param));
+    }
+    run_time_classes_.emplace(*std::move(name), std::move(stated));
+  }
   return hir::ClassDecl{
       .span = pending.declared_at,
       .methods = std::move(pending.methods),
       .constructor = std::move(constructor),
       .base_call = std::move(base_call),
       .run_time_class_linkage = std::move(run_time_class_linkage),
+      .resolved = std::move(resolved.relied_on),
       .field_inits = std::move(field_inits),
       .static_init = std::move(static_init),
       .static_property_inits = std::move(static_property_inits),

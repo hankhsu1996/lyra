@@ -27,12 +27,14 @@ enum class Constness : std::uint8_t {
   kConst,
 };
 
+// What states a variable's constness, written after its type: ahead of a
+// pointer type, `const` would qualify what the pointer points at ([dcl.ptr]).
 inline void WriteConstness(TargetText& out, Constness constness) {
   switch (constness) {
     case Constness::kMutable:
       return;
     case Constness::kConst:
-      out += "const ";
+      out += " const";
       return;
   }
   throw InternalError("backend::cpp: unknown constness");
@@ -151,8 +153,8 @@ void WriteInlineStaticDataMember(
 }
 
 // The declaration of a variable of static storage duration that is not its
-// definition, written in the scope it is a member of: `static const T name;`
-// in its class, `extern const T name;` in its namespace.
+// definition, written in the scope it is a member of: `static T const name;`
+// in its class, `extern T const name;` in its namespace.
 template <typename Type, typename Name>
 void WriteStaticDeclaration(
     TargetText& out, const VariableScope& scope, Constness constness,
@@ -163,8 +165,9 @@ void WriteStaticDeclaration(
           [&](const StaticDataMemberOf&) { out += "static "; },
           [&](const NamespaceVariableOf&) { out += "extern "; }},
       scope);
+  Write(out, type);
   WriteConstness(out, constness);
-  Write(out, type, " ", name, ";\n");
+  Write(out, " ", name, ";\n");
 }
 
 // Whether a definition in a namespace is written `extern`: where it is constant
@@ -201,8 +204,8 @@ void WriteStaticDeclaration(
 }
 
 // The definition of a variable of static storage duration up to its value, as
-// `defined` says it is linked: outside its class, `const T C::name`, or in its
-// namespace, `extern const T name`.
+// `defined` says it is linked: outside its class, `T const C::name`, or in its
+// namespace, `extern T const name`.
 template <typename Type, typename Name>
 void WriteStaticDefinitionHead(
     TargetText& out, const VariableScope& scope, DefinedAs defined,
@@ -212,16 +215,17 @@ void WriteStaticDefinitionHead(
   std::visit(
       Overloaded{
           [&](const StaticDataMemberOf& of) {
+            Write(out, type);
             WriteConstness(out, constness);
-            Write(out, type, " ");
-            Write(out, of.cls, "::");
+            Write(out, " ", of.cls, "::");
           },
           [&](const NamespaceVariableOf&) {
             if (NeedsExternOnDefinition(constness, defined)) {
               out += "extern ";
             }
+            Write(out, type);
             WriteConstness(out, constness);
-            Write(out, type, " ");
+            out += " ";
           }},
       scope);
   Write(out, name);
@@ -249,13 +253,15 @@ void WriteStaticDefinition(
   out += "{};\n";
 }
 
-// A constant a function holds for itself, `static const T name = value; `,
+// A constant a function holds for itself, `static T const name = value; `,
 // written in the text of an expression, so it ends on the line it starts.
 template <typename Type, typename Name, typename WriteValue>
 void WriteStaticLocal(
     TargetText& out, const Type& type, const Name& name,
     WriteValue write_value) {
-  Write(out, "static const ", type, " ", name, " = ");
+  Write(out, "static ", type);
+  WriteConstness(out, Constness::kConst);
+  Write(out, " ", name, " = ");
   write_value(out);
   out += "; ";
 }

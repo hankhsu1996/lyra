@@ -17,8 +17,8 @@
 namespace lyra::backend::cpp {
 
 // A class some text names without needing it complete, declared together with
-// the definition its objects carry: `class sv_class_c1_D; extern const
-// ObjectDefinition sv_definition_sv_class_c1_D;`.
+// the definition its objects carry: `class sv_class_c1_D; extern
+// ObjectDefinition const sv_definition_sv_class_c1_D;`.
 struct ForwardClass {
   std::string cpp_class;
   std::string cpp_definition;
@@ -27,7 +27,7 @@ struct ForwardClass {
 };
 
 // A constant of the runtime library's type `type` that the text names by
-// itself, `extern const Typespec sv_typespec_t6_pair_t;`: the typespec of a
+// itself, `extern Typespec const sv_typespec_t6_pair_t;`: the typespec of a
 // typedef (LRM 37.25), which only the bodies building the scope declaring the
 // typedef define, so no header every body writes alike can declare it, or what
 // a namespace states of itself (LRM 37.10), of which all a call of its

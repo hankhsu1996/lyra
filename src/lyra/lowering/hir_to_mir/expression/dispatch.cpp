@@ -1,6 +1,7 @@
 #include <expected>
 #include <format>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -61,26 +62,29 @@ namespace lyra::lowering::hir_to_mir {
 namespace {
 
 // `new` allocates an object and initializes it by its constructor, to which the
-// actuals flow; the handle owns it from there. A class that is a type of
-// instances (LRM 6.22, 8.25) is made of a run-time class, which the object
-// records as it is created, before anything runs on it, and in which the code
-// of each class of its lineage finds its own. A default the call leaves to
-// the class is evaluated on the object, ahead of any of its constructors.
-// Either runs on the object between its creation and its constructor, so such
-// a construction creates the object apart from entering its constructor.
-auto LowerClassNew(
-    ExprLowerer& lowerer, const WalkFrame& frame, const hir::ClassNewExpr& n,
+// actuals flow; the handle owns it from there. An object of a class with
+// run-time classes (LRM 6.22, 8.25) is made of one, which it records as it is
+// created, before anything runs on it, and in which the code of each class of
+// its lineage finds its own. A default the call leaves to the class is
+// evaluated on the object, ahead of any of its constructors. Either runs on the
+// object between its creation and its constructor, so such a construction
+// creates the object apart from entering its constructor.
+auto LowerNamedConstruction(
+    ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::NamedConstruction& n, std::span<const hir::ExprId> arguments,
     mir::TypeId result_type) -> diag::Result<mir::Expr> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const mir::TypeId object_type = *mir::AllocatedType(unit.types, result_type);
+  const EnteredConstructor constructor =
+      ConstructorOf(unit_lowerer, n.class_id);
   if (!n.run_time_class.has_value() &&
-      !OmitsAny(lowerer.HirExprs(), n.arguments)) {
+      !OmitsAny(lowerer.HirExprs(), arguments)) {
     auto actuals = EmitConstructionActuals(
-        lowerer, frame, n.class_id, n.arguments, [] -> mir::ExprId {
+        lowerer, frame, constructor, arguments, [] -> mir::ExprId {
           throw InternalError(
-              "LowerClassNew: a construction omitting nothing evaluates "
-              "nothing on its object");
+              "LowerNamedConstruction: a construction omitting nothing "
+              "evaluates nothing on its object");
         });
     if (!actuals) return std::unexpected(std::move(actuals.error()));
     std::vector<mir::ExprId> args = *std::move(actuals);
@@ -120,7 +124,7 @@ auto LowerClassNew(
         unit, body, body.ReadLocal(*created, result_type));
   };
   auto actuals =
-      EmitConstructionActuals(lowerer, inner, n.class_id, n.arguments, object);
+      EmitConstructionActuals(lowerer, inner, constructor, arguments, object);
   if (!actuals) return std::unexpected(std::move(actuals.error()));
   std::vector<mir::ExprId> args = *std::move(actuals);
   args.push_back(BuildReportHandedOn(unit, inner));
@@ -136,6 +140,69 @@ auto LowerClassNew(
                       .receiver = BuildObjectDeref(unit, body, object())},
                   std::move(args), unit.builtins.void_type))});
   return steps.Build(body.ReadLocal(*created, result_type));
+}
+
+// The same of a class the specialization the code runs as settles (LRM 8.25),
+// of which that code knows only how it is constructed: created by the library
+// as the class the run-time class the code runs as resolves, recording which of
+// its run-time classes it is of where it has any, and entered through its
+// constructor's code, read there too, with the object held meanwhile as the
+// root every object is.
+auto LowerResolvedConstruction(
+    ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::ResolvedConstruction& n, std::span<const hir::ExprId> arguments,
+    mir::TypeId result_type) -> diag::Result<mir::Expr> {
+  UnitLowerer& unit_lowerer = lowerer.Owner();
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  BlockBuilder steps(frame);
+  const WalkFrame& inner = steps.Frame();
+  mir::Builder body = steps.Body();
+  const mir::TypeId held_as = mir::ObjectRootHandle(unit.types);
+  const mir::LocalId created = DeclareLocal(
+      inner,
+      body.Add(
+          mir::MakeCallExpr(
+              mir::Direct{
+                  .target =
+                      support::BuiltinFn::kCreateObjectOfResolvedDefinition},
+              OperandsNamingResolvedDefinition(unit, inner, n.definition),
+              held_as)));
+  const auto object = [&] {
+    return BuildObjectPointer(unit, body, body.ReadLocal(created, held_as));
+  };
+  auto actuals = EmitConstructionActuals(
+      lowerer, inner, ResolvedConstructorOf(unit_lowerer, inner, n.constructor),
+      arguments, object);
+  if (!actuals) return std::unexpected(std::move(actuals.error()));
+  std::vector<mir::ExprId> entered_with{object()};
+  entered_with.insert(entered_with.end(), actuals->begin(), actuals->end());
+  entered_with.push_back(BuildReportHandedOn(unit, inner));
+  body.AppendStmt(
+      mir::ExprStmt{
+          .expr = body.Add(
+              mir::MakeCallExpr(
+                  CodeOfResolvedConstructor(unit_lowerer, inner, n.constructor),
+                  std::move(entered_with), unit.builtins.void_type))});
+  return steps.Build(body.Add(
+      mir::Expr{
+          .data = mir::CastExpr{.operand = body.ReadLocal(created, held_as)},
+          .type = result_type}));
+}
+
+auto LowerClassNew(
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::ClassNewExpr& n,
+    mir::TypeId result_type) -> diag::Result<mir::Expr> {
+  return std::visit(
+      Overloaded{
+          [&](const hir::NamedConstruction& named) {
+            return LowerNamedConstruction(
+                lowerer, frame, named, n.arguments, result_type);
+          },
+          [&](const hir::ResolvedConstruction& resolved) {
+            return LowerResolvedConstruction(
+                lowerer, frame, resolved, n.arguments, result_type);
+          }},
+      n.construction);
 }
 
 // A shallow copy (LRM 8.12) is of the class the source's object is, which only
@@ -371,6 +438,10 @@ auto LowerAsPlaceAt(
               -> diag::Result<mir::Expr> {
             return lowerer.EnclosingScopeLowerer().ElaborationConstant(
                 frame, c.constant);
+          },
+          [&](const hir::ResolvedValueExpr& v) -> diag::Result<mir::Expr> {
+            return BuildResolvedValue(
+                lowerer.Owner().Unit(), frame, v.position, result_type);
           },
           [&](const hir::CallExpr& c) -> diag::Result<mir::Expr> {
             return LowerHirCallExpr(lowerer, frame, c, result_type);
@@ -654,6 +725,7 @@ auto LowerAccessPathAt(
           [&](const hir::ElaborationConstantExpr&) {
             return names_no_storage();
           },
+          [&](const hir::ResolvedValueExpr&) { return names_no_storage(); },
           [&](const hir::InterfaceInstanceAccessExpr&) {
             return names_no_storage();
           },

@@ -3,12 +3,14 @@
 #include <cstddef>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/arena.hpp"
+#include "lyra/base/internal_error.hpp"
 #include "lyra/base/interner.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/hir/class_registry.hpp"
 #include "lyra/hir/coverage_library.hpp"
 #include "lyra/hir/covergroup.hpp"
@@ -19,6 +21,7 @@
 #include "lyra/hir/namespace.hpp"
 #include "lyra/hir/owned_child_step.hpp"
 #include "lyra/hir/scope_class.hpp"
+#include "lyra/hir/specialization_name.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_definition.hpp"
@@ -62,10 +65,16 @@ struct CompilationUnit {
   // unit it is compiled as. Units of one definition compiled to more than one
   // unit share it.
   std::string source_name;
+  // The unit holding the scope the unit's declarations occur in: the unit
+  // itself, but for a class specialization the package or the `$unit` scope
+  // declaring the class, whose initialization RNG the class's static
+  // initializers take from (LRM 18.14.1).
+  std::string declared_in;
   // The unit's own scope's name as far as its text fixes it (LRM 21.2.1.5):
   // the package's, and nothing for a design element or `$unit`.
   FixedName fixed_name;
   UnitDefinition definition;
+  SpecializationOfCode code_of;
   // What a force takes over, as the build reads the standard, which a reader
   // reaching the design by name forces under too (LRM 38.34).
   support::ForceTargets force_targets = support::ForceTargets::kWholeVariables;
@@ -133,13 +142,36 @@ struct CompilationUnit {
   auto operator==(const CompilationUnit&) const -> bool = default;
 
   // A structural walk reads what equality compares, which is every member.
-  static constexpr std::size_t kFieldCount = 22;
+  static constexpr std::size_t kFieldCount = 24;
 
-  // Whether a reference to the unit named `unit_name` is one to this unit: a
+  // Whether the type `declaration` names is one this unit declares: a
   // hierarchical name reaching another instance of this same application names
-  // it the way a reference to any other unit does, by its name.
-  [[nodiscard]] auto IsItself(std::string_view unit_name) const -> bool {
-    return unit_name == name;
+  // the unit the way a reference to any other unit does, by its name.
+  [[nodiscard]] auto Declares(const TypeDeclarationRef& declaration) const
+      -> bool {
+    return DeclaresItself(name, declaration);
+  }
+
+  // The name that tells what `key` names from every other of the program: what
+  // publishes it, which for a declaration of this unit's own is the
+  // specialization the code states it is of, where the unit may be several.
+  template <typename Key>
+  [[nodiscard]] auto PublisherNameOf(const Key& key) const
+      -> const std::string& {
+    if (!DeclaresItself(name, key)) return PublisherOf(key);
+    return std::visit(
+        Overloaded{
+            [&](const std::monostate&) -> const std::string& { return name; },
+            [](const OneSpecialization& of) -> const std::string& {
+              return of.name;
+            },
+            [](const AnySpecialization&) -> const std::string& {
+              throw InternalError(
+                  "hir::CompilationUnit::PublisherNameOf: code any "
+                  "specialization of its unit runs is asked which it is of "
+                  "-- please report this as a bug");
+            }},
+        code_of);
   }
 
   // What the declaration an enumeration, an unpacked structure or an unpacked

@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <format>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -17,6 +19,7 @@
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/declared_method.hpp"
 #include "lyra/hir/keyed_registry.hpp"
+#include "lyra/hir/specialization_name.hpp"
 #include "lyra/support/def_path.hpp"
 
 namespace lyra::hir {
@@ -49,9 +52,9 @@ class ClassRegistry {
   auto DeclareOwn(support::DefPath path) -> ClassId {
     return entries_
         .Enter(
-            ClassKey{
+            ClassEntryName{ClassKey{
                 .unit_name = entries_.UnitName(),
-                .class_path = std::move(path)})
+                .class_path = std::move(path)}})
         .first;
   }
 
@@ -60,19 +63,54 @@ class ClassRegistry {
     if (const std::optional<ClassId> known = Find(key)) {
       return *known;
     }
-    if (key.unit_name == entries_.UnitName()) {
+    if (DeclaresItself(entries_.UnitName(), key)) {
       throw InternalError(
           std::format(
               "hir::ClassRegistry::Import: unit '{}' declares no class '{}' "
               "and a name reached one -- please report this as a bug",
               key.unit_name, support::DisplayOf(key.class_path)));
     }
-    return entries_.Enter(key).first;
+    return entries_.Enter(ClassEntryName{key}).first;
+  }
+
+  // Names by position what the unit's code is the same for whichever it is,
+  // once no more of the unit is to be lowered: each class of another unit whose
+  // declaration the unit holds nothing of, since code that read nothing of a
+  // class it reaches a handle of is code any other class would do for; and,
+  // of a class it did read, which specialization it is of, since everything
+  // read is held beside it. Every identity stays the class's own.
+  void NameByPosition() {
+    KeyedRegistry<ClassEntryName, ClassId, ClassDeclaration> named(
+        entries_.UnitName());
+    std::uint32_t held = 0;
+    std::map<std::string, SpecializationPosition> specializations;
+    const auto name_of = [&](ClassId id) -> ClassEntryName {
+      if (entries_.IsOwn(id)) return entries_.KeyOf(id);
+      if (!entries_.HasContent(id)) {
+        return ClassEntryName{HeldClass{.position = held++}};
+      }
+      ClassKey key = KeyOf(id);
+      if (const auto* specialization =
+              std::get_if<std::string>(&key.specialization)) {
+        const SpecializationPosition next{
+            .position = static_cast<std::uint32_t>(specializations.size())};
+        key.specialization =
+            specializations.try_emplace(*specialization, next).first->second;
+      }
+      return ClassEntryName{std::move(key)};
+    };
+    for (const ClassId id : entries_.Ids()) {
+      named.Enter(name_of(id));
+      if (entries_.HasContent(id)) {
+        named.SetContent(id, entries_.ContentOf(id));
+      }
+    }
+    entries_ = std::move(named);
   }
 
   // The class `key` names, where it has an identity here already.
   [[nodiscard]] auto Find(const ClassKey& key) const -> std::optional<ClassId> {
-    return entries_.Find(key);
+    return entries_.Find(ClassEntryName{key});
   }
 
   // What the class declares: for a class of this unit, computed where it is
@@ -85,8 +123,27 @@ class ClassRegistry {
     return entries_.HasContent(id);
   }
 
-  [[nodiscard]] auto KeyOf(ClassId id) const -> const ClassKey& {
+  [[nodiscard]] auto NameOf(ClassId id) const -> const ClassEntryName& {
     return entries_.KeyOf(id);
+  }
+
+  // Whether the unit states only that it holds handles to the class.
+  [[nodiscard]] auto IsOnlyHeld(ClassId id) const -> bool {
+    return std::holds_alternative<HeldClass>(NameOf(id).named);
+  }
+
+  // The key of a class the unit states more of than that.
+  [[nodiscard]] auto KeyOf(ClassId id) const -> const ClassKey& {
+    const auto* key = std::get_if<ClassKey>(&NameOf(id).named);
+    if (key == nullptr) {
+      throw InternalError(
+          std::format(
+              "hir::ClassRegistry::KeyOf: unit '{}' only holds handles to "
+              "class {} and a reader asks which it is -- please report this as "
+              "a bug",
+              entries_.UnitName(), id.value));
+    }
+    return *key;
   }
 
   [[nodiscard]] auto PathOf(ClassId id) const -> const support::DefPath& {
@@ -161,7 +218,7 @@ class ClassRegistry {
  private:
   friend struct base::FieldAccess;
 
-  KeyedRegistry<ClassKey, ClassId, ClassDeclaration> entries_;
+  KeyedRegistry<ClassEntryName, ClassId, ClassDeclaration> entries_;
 };
 
 }  // namespace lyra::hir

@@ -155,6 +155,9 @@ auto DescribeCall(const SubroutineRef& callee) -> std::string {
           [](const StaticMethodCallRef&) -> std::string {
             return "a static method call";
           },
+          [](const ResolvedMethodCallRef&) -> std::string {
+            return "a call of a static method the specialization settles";
+          },
           [](const SystemSubroutineRef&) -> std::string {
             return "a system subroutine call";
           },
@@ -211,6 +214,9 @@ auto Describe(const ExprData& data) -> std::string {
           [](const ConstantExpr&) -> std::string { return "a constant"; },
           [](const ElaborationConstantExpr&) -> std::string {
             return "an elaboration constant";
+          },
+          [](const ResolvedValueExpr&) -> std::string {
+            return "a specialization's value";
           },
           [](const ValueRangeExpr&) -> std::string { return "a value range"; },
           [](const InsideExpr&) -> std::string { return "a set membership"; },
@@ -570,7 +576,8 @@ void ForEachClassRead(const Primary& primary, const auto& read) {
                     [&](const RunTimeClassStaticTarget& t) {
                       read(t.property.owner);
                     },
-                    [&](const ClassStaticPropertyTarget& t) { read(t.owner); }},
+                    [&](const ClassStaticPropertyTarget& t) { read(t.owner); },
+                    [](const ResolvedStaticTarget&) {}},
                 r.target);
           },
           [](const RoutedValueRef&) {}, [](const RoutedViewPlaceRef&) {},
@@ -594,6 +601,7 @@ void ForEachClassRead(const SubroutineRef& callee, const auto& read) {
                 ref.callee);
           },
           [&](const StaticMethodCallRef& ref) { read(ref.callee.owner); },
+          [](const ResolvedMethodCallRef&) {},
           [](const SystemSubroutineRef&) {}, [](const BuiltinMethodRef&) {},
           [](const EnumMethodRef&) {}, [](const ArrayIteratorMethodRef&) {},
           [](const PastValueRef&) {}, [](const ValueChangeRef&) {},
@@ -606,12 +614,10 @@ void ForEachClassRead(const SubroutineRef& callee, const auto& read) {
 // what the node means. A method call reads the class declaring the method, and
 // a call of a hook a class has without declaring it reads that class, whose
 // lineage says which body runs (LRM 18.6.2); a property reads the class
-// declaring it; a construction reads the class it builds; and a cast to a class
-// of instances reads the destination's class, which says whether it is an
-// interface class (LRM 8.26.5). A handle's type only names its class.
-void ForEachClassRead(
-    const CompilationUnit& unit, const base::Arena<Expr, ExprId>& exprs,
-    const ExprData& data, const auto& read) {
+// declaring it; and a construction reads the class it builds. A handle's type
+// and a cast only name their class, and what the specialization the code runs
+// as settles is read off the class of that code.
+void ForEachClassRead(const ExprData& data, const auto& read) {
   std::visit(
       Overloaded{
           [&](const PrimaryExpr& e) { ForEachClassRead(e.data, read); },
@@ -625,6 +631,7 @@ void ForEachClassRead(
           [](const ConversionExpr&) {},
           [](const ConstantExpr&) {},
           [](const ElaborationConstantExpr&) {},
+          [](const ResolvedValueExpr&) {},
           [](const ValueRangeExpr&) {},
           [](const InsideExpr&) {},
           [](const ElementSelectExpr&) {},
@@ -640,17 +647,17 @@ void ForEachClassRead(
           [](const AssignmentPatternExpr&) {},
           [](const AssignmentPatternReplicationExpr&) {},
           [](const DynamicArrayNewExpr&) {},
-          [&](const ClassNewExpr& e) { read(e.class_id); },
+          [&](const ClassNewExpr& e) {
+            if (const auto* named =
+                    std::get_if<NamedConstruction>(&e.construction)) {
+              read(named->class_id);
+            }
+          },
           [](const CopyClassExpr&) {},
           [](const AssociativeAssignmentPatternExpr&) {},
           [](const AssignmentPatternKeyedExpr&) {},
           [](const TaggedUnionExpr&) {},
-          [&](const DynamicCastExpr& e) {
-            if (!e.destination_run_time_class.has_value()) return;
-            const auto* handle = unit.types.Get(exprs.Get(e.destination).type)
-                                     .As<ClassHandleType>();
-            if (handle != nullptr) read(handle->class_id);
-          },
+          [](const DynamicCastExpr&) {},
           [](const CovergroupNewExpr&) {},
           [](const CovergroupMethodCallExpr&) {},
           [](const CovergroupOptionsExpr&) {},
@@ -680,7 +687,7 @@ void RequireDeclaration(
 void VerifyClassReads(
     const CompilationUnit& unit, const ArenaReaches& reaches, ExprId id,
     const Expr& expr) {
-  ForEachClassRead(unit, *reaches.exprs, expr.data, [&](ClassId cls) {
+  ForEachClassRead(expr.data, [&](ClassId cls) {
     RequireDeclaration(unit, cls, [&] {
       return std::format(
           "{} (expression {}) in {}", Describe(expr.data), id.value,

@@ -314,6 +314,11 @@ class UnitLowerer {
   // the class qualifies as it does each of its bodies.
   [[nodiscard]] auto ConstructorSymbolOf(mir::ClassId cls) const -> std::string;
 
+  // The symbol the method `method` names is emitted and linked under, which its
+  // own unit makes from the same class and name.
+  [[nodiscard]] auto MethodSymbolOf(const mir::MethodRef& method) const
+      -> std::string;
+
   // The symbol a method of a record is emitted and linked under, composed from
   // the record and the operation it answers, which is how every unit reaching
   // it names it.

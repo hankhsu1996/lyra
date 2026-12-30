@@ -37,13 +37,11 @@
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/published_covergroup.hpp"
-#include "lyra/hir/structural_hops.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/subroutine_kind.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_definition.hpp"
 #include "lyra/hir/type_id.hpp"
-#include "lyra/hir/unit_definition.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
@@ -108,11 +106,40 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-auto TakesDeclaringInstance(
+auto IsEmbeddedInAClass(
     const UnitLowerer& unit_lowerer, hir::CovergroupId covergroup) -> bool {
   return unit_lowerer.Hir()
       .covergroups.Published(covergroup)
-      .instance_scope.has_value();
+      .factory.has_value();
+}
+
+auto DeclarerKindOf(
+    const UnitLowerer& unit_lowerer, hir::CovergroupId covergroup)
+    -> std::optional<DeclarerKind> {
+  const hir::PublishedCovergroup& published =
+      unit_lowerer.Hir().covergroups.Published(covergroup);
+  if (published.instance_scope.has_value()) return DeclarerKind::kInstance;
+  if (published.factory.has_value() &&
+      hir::HasRunTimeClass(
+          unit_lowerer.Hir().classes.Declaration(published.factory->owner))) {
+    return DeclarerKind::kRunTimeClass;
+  }
+  return std::nullopt;
+}
+
+auto DeclarerTypeOf(
+    const UnitLowerer& unit_lowerer, hir::CovergroupId covergroup)
+    -> std::optional<mir::TypeId> {
+  return DeclarerKindOf(unit_lowerer, covergroup)
+      .transform([&](DeclarerKind kind) {
+        switch (kind) {
+          case DeclarerKind::kInstance:
+            return unit_lowerer.Unit().builtins.scope_ptr;
+          case DeclarerKind::kRunTimeClass:
+            return mir::RunTimeClassPointer(unit_lowerer.Unit().types);
+        }
+        throw InternalError("DeclarerTypeOf: unknown DeclarerKind");
+      });
 }
 
 namespace {
@@ -174,8 +201,21 @@ auto ItemTypeOptions(
 auto TypeRecordType(UnitLowerer& unit_lowerer, const CoverageLibrary& library)
     -> mir::TypeId {
   return unit_lowerer.TranslateType(
-      library.MethodOf(library.Members().registry.type_named)
+      library.MethodOf(library.Members().registry.declare_type)
           .prototype.result_type);
+}
+
+// Whether the handle `handle` holds an object, as a condition.
+auto HoldsObject(
+    mir::CompilationUnit& unit, mir::Builder block, mir::ExprId handle)
+    -> mir::ExprId {
+  const mir::TypeId type = block.Get(handle).type;
+  return ReduceToCondition(
+      unit, block,
+      BuildEquality(
+          unit, block, support::EqualityItem::kNotEqual, handle,
+          block.Add(mir::Expr{.data = mir::NullLiteral{}, .type = type}),
+          unit.builtins.bit1));
 }
 
 auto PublishedOf(const UnitLowerer& unit_lowerer, hir::CovergroupId ref)
@@ -254,26 +294,21 @@ auto HeldItemOf(
   return std::visit(
       Overloaded{
           [&](const hir::CoverpointRef& point) {
-            CovergroupClass cls =
+            const CovergroupClass cls =
                 CovergroupClassOf(unit_lowerer, point.covergroup);
-            const std::uint32_t property =
-                cls.layout.coverpoints.at(point.coverpoint.value);
-            const hir::ClassId counted_by =
-                cls.published->coverpoints.at(point.coverpoint.value)
-                    .library_class;
             return HeldItem{
-                .owner = std::move(cls),
-                .property = property,
-                .library_class = counted_by};
+                .owner = cls,
+                .property = cls.layout.Coverpoint(point.coverpoint.value),
+                .library_class =
+                    cls.published->coverpoints.at(point.coverpoint.value)
+                        .library_class};
           },
           [&](const hir::CrossRef& cross) {
-            CovergroupClass cls =
+            const CovergroupClass cls =
                 CovergroupClassOf(unit_lowerer, cross.covergroup);
-            const std::uint32_t property =
-                cls.layout.crosses.at(cross.cross.value);
             return HeldItem{
-                .owner = std::move(cls),
-                .property = property,
+                .owner = cls,
+                .property = cls.layout.Cross(cross.cross.value),
                 .library_class = library.Members().cross.cls};
           }},
       item);
@@ -318,10 +353,9 @@ auto LineagePosition(
 // record.
 auto RecordOf(const UnitLowerer& unit_lowerer, hir::CovergroupId ref)
     -> std::pair<CovergroupClass, std::uint32_t> {
-  CovergroupClass first =
+  const CovergroupClass first =
       CovergroupClassOf(unit_lowerer, FirstOf(unit_lowerer, ref));
-  const std::uint32_t record = *first.layout.record;
-  return {std::move(first), record};
+  return {first, *first.layout.Record()};
 }
 
 // The MIR a covergroup's lowering writes, into the block one frame is writing:
@@ -594,12 +628,7 @@ void HandToRuntime(
 auto CovergroupClassOf(
     const UnitLowerer& unit_lowerer, hir::CovergroupId covergroup)
     -> CovergroupClass {
-  const hir::PublishedCovergroup& published =
-      PublishedOf(unit_lowerer, covergroup);
-  return CovergroupClass{
-      .covergroup = covergroup,
-      .published = &published,
-      .layout = CovergroupLayoutOf(published)};
+  return {covergroup, PublishedOf(unit_lowerer, covergroup)};
 }
 
 auto CovergroupPropertyTarget(
@@ -648,54 +677,52 @@ auto CovergroupPropertyType(
           [&](const CrossProperty&) {
             return HandleTo(unit_lowerer, library.cross.cls);
           }},
-      cls.layout.properties.at(index).role);
+      cls.layout.RoleAt(index));
 }
 
 namespace {
 
 // The fields of an object of the class `cls` is written as: each property
-// where the layout every unit computes places it, then the instance the class
-// belongs to (LRM 6.22) where it belongs to one.
+// where the layout every unit computes places it, then what declares the
+// covergroup where that tells its type from others.
 auto CovergroupFieldsOf(UnitLowerer& unit_lowerer, const CovergroupClass& cls)
     -> ClassFields {
   ClassFields fields{
       .properties = {},
-      .recorded = TakesDeclaringInstance(unit_lowerer, cls.covergroup)
-                      ? std::optional{unit_lowerer.Unit().builtins.scope_ptr}
-                      : std::nullopt};
-  for (std::size_t i = 0; i < cls.layout.properties.size(); ++i) {
+      .recorded = DeclarerTypeOf(unit_lowerer, cls.covergroup)};
+  for (std::uint32_t i = 0; i < cls.layout.Size(); ++i) {
     fields.properties.push_back(
         PropertyField{
-            .name = cls.layout.properties[i].name,
-            .type = CovergroupPropertyType(
-                unit_lowerer, cls, static_cast<std::uint32_t>(i))});
+            .name = CovergroupPropertyName(cls.layout.RoleAt(i)),
+            .type = CovergroupPropertyType(unit_lowerer, cls, i)});
   }
   return fields;
 }
 
 // Places the fields of an object of the class `cls` is written as in `slots`,
-// naming each property in `named`, answering the instance the class belongs
-// to and the member each object records it in, where it belongs to one.
+// naming each property in `named`, answering what declares the covergroup and
+// the member each object records it in, where that tells its type from others.
 auto LayOutCovergroupFields(
     UnitLowerer& unit_lowerer, const CovergroupClass& cls,
     base::Arena<mir::FieldDecl, mir::FieldId>& slots,
-    std::vector<mir::NamedField>& named) -> std::optional<DeclaringInstance> {
+    std::vector<mir::NamedField>& named) -> std::optional<Declarer> {
   ClassFields fields = CovergroupFieldsOf(unit_lowerer, cls);
   const std::optional<mir::TypeId> recorded = fields.recorded;
   const std::optional<mir::FieldId> member =
       LayOutClassFields(std::move(fields), slots, named);
-  return recorded.transform([&](mir::TypeId type) {
-    return DeclaringInstance{.type = type, .member = *member};
-  });
+  return DeclarerKindOf(unit_lowerer, cls.covergroup)
+      .transform([&](DeclarerKind kind) {
+        return Declarer{.kind = kind, .type = *recorded, .member = *member};
+      });
 }
 
 // What every unit states of the class `cls` is written as from what its unit
 // published alone: what it extends and the fields of an object of it,
-// answering the member that records the instance the class belongs to where
-// it belongs to one.
+// answering what declares the covergroup where that tells its type from
+// others.
 auto StateCovergroupLayout(
     UnitLowerer& unit_lowerer, const CovergroupClass& cls, mir::Class& stated)
-    -> std::optional<DeclaringInstance> {
+    -> std::optional<Declarer> {
   stated.base = cls.published->base.has_value()
                     ? mir::ClassRef{unit_lowerer.CovergroupClassIdentity(
                           *cls.published->base)}
@@ -713,9 +740,8 @@ auto PublishedCovergroupClass(
   const CovergroupClass cls = CovergroupClassOf(unit_lowerer, published);
   const hir::PublishedCovergroup& stated = *cls.published;
   const mir::ClassId id = unit_lowerer.CovergroupClassIdentity(published);
-  mir::Class declared =
-      unit_lowerer.IncompleteClass(id, key.unit_name, key.path);
-  const std::optional<DeclaringInstance> instance =
+  mir::Class declared = unit_lowerer.IncompleteClass(id, key);
+  const std::optional<Declarer> declarer =
       StateCovergroupLayout(unit_lowerer, cls, declared);
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const auto define = [&](mir::CallableOrdinal position, std::string_view name,
@@ -745,17 +771,15 @@ auto PublishedCovergroupClass(
   // Then the two methods of the class itself, which dispatch on nothing.
   define(kTypeRecord, kCovergroupTypeRecord, std::nullopt);
   define(kDeclareType, kCovergroupDeclareType, std::nullopt);
-  // Then the body recording the instance the class belongs to in a new object,
-  // which whatever creates one here and the recording of this unit's extension
-  // call.
-  if (instance.has_value()) {
-    const mir::CallableId recorder =
-        unit_lowerer.DeclaringInstanceRecorderOf(id);
+  // Then the body recording what declares the covergroup in a new object, which
+  // whatever creates one here and the recording of this unit's extension call.
+  if (declarer.has_value()) {
+    const mir::CallableId recorder = unit_lowerer.DeclarerRecorderOf(id);
     unit.StateClassCallable(
         recorder, std::nullopt,
-        ClassDeclaringInstanceRecorderPrototype(
-            unit, declared.self_pointer_type, instance->type));
-    declared.declaring_instance_recorder = recorder;
+        ClassDeclarerRecorderPrototype(
+            unit, declared.self_pointer_type, declarer->type));
+    declared.declarer_recorder = recorder;
   }
   // How its objects are built is the other unit's; what a construction of one
   // as the base of this unit's covergroup hands over is read off the prototype.
@@ -777,7 +801,8 @@ class ClassWriter {
       const StructuralScopeLowerer* declaring_scope,
       const DeclaredScopes& scopes, const StaticCellBindings& statics,
       mir::Class& cls, CompiledClassCode& compiled, mir::ClassId class_id,
-      WalkFrame owner, const std::optional<StaticStorageHome>& type_event)
+      WalkFrame owner, const std::optional<StaticStorageHome>& type_event,
+      const StaticStorageHome& type_record)
       : u_(&unit_lowerer),
         decl_(&decl),
         declaring_scope_(declaring_scope),
@@ -789,6 +814,7 @@ class ClassWriter {
         // Every body the class is written of is lowered from the covergroup.
         owner_(owner.WithSpan(decl.span)),
         type_event_(&type_event),
+        type_record_(type_record),
         library_(unit_lowerer.Hir()),
         own_(CovergroupClassOf(unit_lowerer, covergroup)),
         first_(CovergroupClassOf(
@@ -804,8 +830,8 @@ class ClassWriter {
               .name = std::string{operation.name},
               .body = Own(operation.position)});
     }
-    if (TakesDeclaringInstance(*u_, Self())) {
-      WriteDeclaringInstanceRecorder();
+    if (Shape().declarer.has_value()) {
+      WriteDeclarerRecorder();
     }
     bool refused = false;
     const auto lowered = [&](diag::Result<void> body) {
@@ -858,62 +884,65 @@ class ClassWriter {
   // A covergroup a scope of the design hierarchy declares is a type of each
   // instance of that scope (LRM 6.22, 19.3), so it is named by its
   // hierarchical name (LRM 23.6), whose part below the instance its text
-  // fixes and whose instance answers the rest at run time. One no instance
-  // holds is named by its declaration.
+  // fixes and whose instance answers the rest at run time; one a class with
+  // run-time classes embeds is a type of each of those (LRM 8.25), which
+  // answers its own. Any other is named by its declaration.
   [[nodiscard]] auto TypeName(const Writer& e) const -> mir::ExprId {
     const support::DefPath& path = own_.published->path;
     const std::string own_name =
         support::DisplayOf(support::DefPath{.data = {path.data.back()}});
-    return std::visit(
-        Overloaded{
-            [&](const hir::NameBelowInstance& below) {
-              return BuildNameBelowInstanceExpr(
-                  Unit(), e.Frame(),
-                  below.text.empty()
-                      ? own_name
-                      : std::format("{}.{}", below.text, own_name));
-            },
-            [&](const hir::WholeName&) {
-              return e.String(
-                  std::format(
-                      "{}::{}", u_->Hir().source_name,
-                      support::DisplayOf(path)));
-            }},
-        decl_->declared_in);
+    if (!Shape().declarer.has_value()) {
+      return e.String(
+          std::format(
+              "{}::{}", u_->Hir().source_name, support::DisplayOf(path)));
+    }
+    switch (Shape().declarer->kind) {
+      case DeclarerKind::kInstance: {
+        const auto* below =
+            std::get_if<hir::NameBelowInstance>(&decl_->declared_in);
+        if (below == nullptr) {
+          throw InternalError(
+              "ClassWriter::TypeName: a covergroup of an instance stands in no "
+              "scope named below it -- please report this as a bug");
+        }
+        return BuildNameBelowInstanceExpr(
+            Unit(), e.Frame(),
+            below->text.empty() ? own_name
+                                : std::format("{}.{}", below->text, own_name));
+      }
+      case DeclarerKind::kRunTimeClass:
+        return BuildNameBelowRunTimeClassExpr(
+            Unit(), e.Frame(), std::format("::{}", own_name));
+    }
+    throw InternalError("ClassWriter::TypeName: unknown DeclarerKind");
   }
 
   // The record of the instance, kept by the first class of the lineage.
   [[nodiscard]] auto Record(const Writer& e) const -> AccessPath {
-    return e.Own(first_, *first_.layout.record);
+    return e.Own(first_, *first_.layout.Record());
   }
 
   // The item `ref` names, of the running object.
   [[nodiscard]] auto Item(const Writer& e, const hir::CoverageItemRef& ref)
       const -> std::pair<AccessPath, HeldItem> {
-    HeldItem item = HeldItemOf(*u_, library_, ref);
-    AccessPath path = e.Own(item.owner, item.property);
-    return {std::move(path), std::move(item)};
+    const HeldItem item = HeldItemOf(*u_, library_, ref);
+    return {e.Own(item.owner, item.property), item};
   }
 
-  // The instance a body of the class reaches its declaring scope through, as
-  // a call of a type-associated body of a class of an instance is handed it
-  // (LRM 6.22).
-  [[nodiscard]] auto InstanceArgument(const Writer& e) const
+  // What declares the covergroup, as a call of a type-associated body of the
+  // class is handed it where that tells the type from others.
+  [[nodiscard]] auto DeclarerArgument(const Writer& e) const
       -> std::vector<mir::ExprId> {
-    if (!Shape().declaring_instance.has_value()) return {};
-    return {BuildImplicitInstanceArgument(
-        e.Body(), e.Frame(), hir::InstanceReach{hir::StructuralHops{0}})};
+    if (!Shape().declarer.has_value()) return {};
+    return {BuildOwnDeclarer(Unit(), e.Frame(), Shape().declarer->kind)};
   }
 
-  // The record of the type of the covergroup `of`, as its class answers it.
-  [[nodiscard]] auto TypeRecordOf(const Writer& e, hir::CovergroupId of) const
-      -> mir::ExprId {
-    std::vector<mir::ExprId> arguments;
-    if (TakesDeclaringInstance(*u_, of)) arguments = InstanceArgument(e);
-    const mir::DirectTarget target = TypeMethod(*u_, of, kTypeRecord);
+  // The record of the covergroup's type, as the class answers it.
+  [[nodiscard]] auto TypeRecord(const Writer& e) const -> mir::ExprId {
+    const mir::DirectTarget target = TypeMethod(*u_, Self(), kTypeRecord);
     const mir::TypeId record = TypeRecordType(*u_, library_);
     return BuildFunctionCall(
-        Unit(), e.Frame(), mir::Direct{.target = target}, std::move(arguments),
+        Unit(), e.Frame(), mir::Direct{.target = target}, DeclarerArgument(e),
         record);
   }
 
@@ -946,7 +975,8 @@ class ClassWriter {
     mir::Builder block = e.Block();
     for (std::size_t i = 0; i < decl_->formals.size(); ++i) {
       const hir::CovergroupFormal& formal = decl_->formals[i];
-      const std::uint32_t index = first_.layout.formals.at(i);
+      const std::uint32_t index =
+          first_.layout.Formal(static_cast<std::uint32_t>(i));
       const mir::TypeId value = u_->TranslateType(
           decl_->body.code.procedural_vars.Get(formal.var).type);
       if (hir::BindsByReference(formal.direction)) {
@@ -969,7 +999,7 @@ class ClassWriter {
       e.Bind(formal.var, value, e.Read(e.Own(first_, index)));
     }
     if (decl_->embedding.has_value()) {
-      const std::uint32_t index = *own_.layout.embedding;
+      const std::uint32_t index = *own_.layout.Embedding();
       const mir::TypeId type = CovergroupPropertyType(*u_, own_, index);
       const mir::ExprId embedding = e.Read(e.Own(own_, index));
       e.Bind(*decl_->embedding, type, embedding);
@@ -1536,7 +1566,7 @@ class ClassWriter {
     if (decl_->embedding.has_value()) {
       const hir::ProceduralVarId var = *decl_->embedding;
       const mir::TypeId type =
-          CovergroupPropertyType(*u_, own_, *own_.layout.embedding);
+          CovergroupPropertyType(*u_, own_, *own_.layout.Embedding());
       const mir::LocalId local = bindings.DeclareProcedural(
           ProceduralOrigin{.var = var},
           decl_->body.code.procedural_vars.Get(var).name, type);
@@ -1574,7 +1604,8 @@ class ClassWriter {
       if (auto r = ConstructBase(e, embedding, report); !r) return r;
     } else {
       for (std::size_t i = 0; i < decl_->formals.size(); ++i) {
-        const std::uint32_t index = own_.layout.formals.at(i);
+        const std::uint32_t index =
+            own_.layout.Formal(static_cast<std::uint32_t>(i));
         if (inputs[i].has_value()) {
           const AccessPath property = e.Own(own_, index);
           const mir::ExprId input =
@@ -1609,11 +1640,11 @@ class ClassWriter {
       }
       const AccessPath record = Record(e);
       const mir::TypeId record_type =
-          CovergroupPropertyType(*u_, first_, *first_.layout.record);
+          CovergroupPropertyType(*u_, first_, *first_.layout.Record());
       e.Store(record, CallVirtual(e, kMakeRecord, {}, record_type));
     }
     if (embedding.has_value()) {
-      const AccessPath property = e.Own(own_, *own_.layout.embedding);
+      const AccessPath property = e.Own(own_, *own_.layout.Embedding());
       const mir::ExprId embedded =
           block.ReadLocal(embedding->first, embedding->second);
       e.Store(property, embedded);
@@ -1633,8 +1664,7 @@ class ClassWriter {
       const hir::PublishedCoverpoint& counted_by =
           own_.published->coverpoints.at(p.value);
       hir::ClassId cls = counted_by.library_class;
-      const AccessPath property =
-          e.Own(own_, own_.layout.coverpoints.at(p.value));
+      const AccessPath property = e.Own(own_, own_.layout.Coverpoint(p.value));
       const std::uint32_t position = LineagePosition(*u_, self);
       const mir::ExprId made = NewLibraryObject(
           e, cls, {e.Read(Record(e)), e.String(point.name), e.Int(position)});
@@ -1675,7 +1705,7 @@ class ClassWriter {
       const hir::Cross& cross = decl_->crosses.Get(c);
       const hir::CrossRef self{.covergroup = Self(), .cross = c};
       hir::ClassId cls = Members().cross.cls;
-      const AccessPath property = e.Own(own_, own_.layout.crosses.at(c.value));
+      const AccessPath property = e.Own(own_, own_.layout.Cross(c.value));
       const std::uint32_t position = LineagePosition(*u_, self);
       const mir::ExprId made = NewLibraryObject(
           e, cls, {e.Read(Record(e)), e.String(cross.name), e.Int(position)});
@@ -1717,10 +1747,10 @@ class ClassWriter {
     return {};
   }
 
-  // The recording, in a new object, of the instance the class belongs to (LRM
-  // 19.3), which also hands the class of the covergroup this one extends the
-  // instance that one belongs to, reached from this one's.
-  void WriteDeclaringInstanceRecorder() const {
+  // The recording, in a new object, of what declares the covergroup, which also
+  // hands the class of the covergroup this one extends what declares that one,
+  // reached from this one's.
+  void WriteDeclarerRecorder() const {
     mir::CompilationUnit& unit = Unit();
     mir::CallableCode code = mir::CallableCode::Defined(owner_.span);
     CallableBindings bindings(unit, code);
@@ -1729,20 +1759,19 @@ class ClassWriter {
         owner_.WithBlock(&code.Body())
             .WithBindings(&bindings)
             .WithRunsAsFunctionCall(true),
-        Shape(), CallableForm::kRecordsDeclaringInstance);
-    if (const std::optional<hir::InstanceReach>& reach =
-            decl_->base_declaring_instance) {
+        Shape(), CallableForm::kRecordsDeclarer);
+    if (const std::optional<hir::DeclarerReach>& reach = decl_->base_declarer) {
       mir::Builder block = bound.frame.Builder();
-      const mir::ExprId instance =
-          BuildImplicitInstanceArgument(Lowerer(), bound.frame, *reach);
-      AppendDeclaringInstanceRecord(
+      const mir::ExprId declarer =
+          BuildReachedDeclarer(Lowerer(), bound.frame, *reach);
+      AppendDeclarerRecord(
           *u_, block, u_->CovergroupClassIdentity(*decl_->base),
-          block.Add(MakeSelfRefExpr(bound.frame)), instance);
+          block.Add(MakeSelfRefExpr(bound.frame)), declarer);
     }
     code.params = std::move(bound.params);
     code.result_type = unit.builtins.void_type;
     compiled_->callables.emplace(
-        u_->DeclaringInstanceRecorderOf(class_id_), std::move(code));
+        u_->DeclarerRecorderOf(class_id_), std::move(code));
   }
 
   // The base's part of the object constructed, with the object embedding it
@@ -1996,7 +2025,7 @@ class ClassWriter {
         auto value = at.Value(point.expression);
         if (!value) return std::unexpected(std::move(value.error()));
         at.Do(at.Call(
-            at.Read(at.Own(own_, own_.layout.coverpoints.at(p.value))),
+            at.Read(at.Own(own_, own_.layout.Coverpoint(p.value))),
             at.CoverpointClass(cls).sample, {*value}));
         return {};
       };
@@ -2012,7 +2041,7 @@ class ClassWriter {
       const auto counts = [&](const Writer& at) { counted = count(at); };
       const auto skips = [&](const Writer& at) {
         at.Do(at.Call(
-            at.Read(at.Own(own_, own_.layout.coverpoints.at(p.value))),
+            at.Read(at.Own(own_, own_.layout.Coverpoint(p.value))),
             at.Members().coverpoint.skip));
       };
       e.IfElse(*guard, counts, skips);
@@ -2033,7 +2062,7 @@ class ClassWriter {
       }
       const auto count = [&](const Writer& at) {
         at.Do(at.Call(
-            at.Read(at.Own(own_, own_.layout.crosses.at(c.value))),
+            at.Read(at.Own(own_, own_.layout.Cross(c.value))),
             at.Members().cross.sample));
       };
       if (!cross.iff.has_value()) {
@@ -2055,19 +2084,19 @@ class ClassWriter {
     ProcessLowerer lowerer = Lowerer();
     const Writer e(*u_, library_, lowerer, *decl_, function.Frame());
     const mir::TypeId record =
-        CovergroupPropertyType(*u_, first_, *first_.layout.record);
+        CovergroupPropertyType(*u_, first_, *first_.layout.Record());
     const mir::ExprId made =
-        e.Call(TypeRecordOf(e, Self()), e.Members().group_type.make_instance);
+        e.Call(TypeRecord(e), e.Members().group_type.make_instance);
     Define(
         kMakeRecord,
         function.Finish(ConvertToType(Unit(), e.Block(), made, record)));
   }
 
-  // The type's record (LRM 19.11.3), found in the run's registry by the
-  // declaration's name. The first time it is reached the declaration states
-  // its items and type options, and the run writes the database at its end
-  // (LRM 19.9): owed because the simulation is over, so held as a call run
-  // after the final procedures.
+  // The type's record (LRM 19.11.3), kept by whatever tells the type from
+  // others. The first time it is reached the run's registry makes it and the
+  // declaration states its items and type options, and the run writes the
+  // database at its end (LRM 19.9): owed because the simulation is over, so
+  // held as a call run after the final procedures.
   void WriteTypeRecord() {
     mir::CompilationUnit& unit = Unit();
     SynthesizedFunction function(
@@ -2075,22 +2104,21 @@ class ClassWriter {
     ProcessLowerer lowerer = Lowerer();
     const Writer e(*u_, library_, lowerer, *decl_, function.Frame());
     const mir::TypeId type = TypeRecordType(*u_, library_);
-    const mir::LocalId found = DeclareLocal(
-        e.Frame(),
-        e.Call(std::nullopt, e.Members().registry.type_named, {TypeName(e)}));
-    const AccessPath declared = e.LibraryProperty(
-        e.Block().ReadLocal(found, type), e.Members().group_type.declared);
+    const auto kept = [&](const Writer& at) {
+      return AccessPath{
+          .owner = at.Block().Add(BuildStaticStorageAccess(
+              unit, at.Frame(), type_record_, type, mir::EnclosingHops{})),
+          .descent = {}};
+    };
     const mir::ExprId undeclared = BuildConditionNot(
-        unit, e.Block(), ReduceToCondition(unit, e.Block(), e.Read(declared)));
+        unit, e.Block(), HoldsObject(unit, e.Block(), e.Read(kept(e))));
     mir::Block first;
     const Writer then = e.At(e.Frame().WithBlock(&first));
-    mir::Builder first_builder = then.Block();
-    const AccessPath now_declared = then.LibraryProperty(
-        first_builder.ReadLocal(found, type),
-        then.Members().group_type.declared);
-    then.Store(now_declared, then.Bit(true));
-    std::vector<mir::ExprId> arguments = InstanceArgument(then);
-    arguments.push_back(first_builder.ReadLocal(found, type));
+    const mir::ExprId made = then.Call(
+        std::nullopt, then.Members().registry.declare_type, {TypeName(then)});
+    then.Store(kept(then), made);
+    std::vector<mir::ExprId> arguments = DeclarerArgument(then);
+    arguments.push_back(then.Read(kept(then)));
     then.Do(BuildFunctionCall(
         unit, then.Frame(),
         mir::Direct{
@@ -2107,7 +2135,7 @@ class ClassWriter {
           BuildKeptClosure(unit, claimed.Block(), at_end.BuildVoid()));
     });
     e.Block().AppendIfThen(undeclared, std::move(first));
-    Define(kTypeRecord, function.Finish(e.Block().ReadLocal(found, type)));
+    Define(kTypeRecord, function.Finish(e.Read(kept(e))));
   }
 
   // What the declaration states of its type: its items, each at its place in
@@ -2124,13 +2152,11 @@ class ClassWriter {
     const mir::LocalId given = function.AddFormal(type);
     const auto record = [&] { return e.Block().ReadLocal(given, type); };
     if (decl_->base.has_value()) {
-      // The base's type belongs to the instance the base does, reached from
-      // this covergroup's (LRM 6.22).
+      // What declares the base is reached from what declares this one.
       std::vector<mir::ExprId> arguments;
-      if (const std::optional<hir::InstanceReach>& reach =
-              decl_->base_declaring_instance) {
-        arguments.push_back(
-            BuildImplicitInstanceArgument(e.Body(), e.Frame(), *reach));
+      if (const std::optional<hir::DeclarerReach>& reach =
+              decl_->base_declarer) {
+        arguments.push_back(BuildReachedDeclarer(e.Body(), e.Frame(), *reach));
       }
       arguments.push_back(record());
       e.Do(BuildFunctionCall(
@@ -2222,25 +2248,56 @@ class ClassWriter {
   mir::ClassId class_id_;
   WalkFrame owner_;
   const std::optional<StaticStorageHome>* type_event_;
+  StaticStorageHome type_record_;
   CoverageLibrary library_;
   CovergroupClass own_;
   CovergroupClass first_;
 };
 
+// `frame`, that of the class `cls` the covergroup is written as, for a body
+// run on an object, which reaches what declares the covergroup through the
+// member recording it.
+auto ReachingDeclarer(
+    const UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ClassId cls,
+    hir::CovergroupId covergroup, const std::optional<Declarer>& declarer)
+    -> WalkFrame {
+  if (!declarer.has_value()) return frame;
+  switch (declarer->kind) {
+    case DeclarerKind::kInstance:
+      return frame.WithStructuralBase(
+          ScopeThroughMember{.member = declarer->member});
+    // What is recorded is the embedding class's own, so it stands at that
+    // class's depth in its lineage.
+    case DeclarerKind::kRunTimeClass:
+      return frame.WithOwnRunTimeClass(
+          RunTimeClassThroughMember{
+              .member =
+                  mir::ClassFieldTarget{.owner = cls, .slot = declarer->member},
+              .super_depth =
+                  unit_lowerer
+                      .RunTimeClassMemberOf(
+                          PublishedOf(unit_lowerer, covergroup).factory->owner)
+                      .super_depth});
+  }
+  throw InternalError("ReachingDeclarer: unknown DeclarerKind");
+}
+
 }  // namespace
 
 CovergroupLowerer::CovergroupLowerer(
-    UnitLowerer& unit_lowerer, const hir::ReplicatedCovergroup& covergroup,
+    UnitLowerer& unit_lowerer, hir::CovergroupId covergroup,
+    const hir::CovergroupDecl& code,
     const StructuralScopeLowerer* declaring_scope)
     : unit_lowerer_(&unit_lowerer),
-      covergroup_(covergroup.id),
-      decl_(&covergroup.code),
+      covergroup_(covergroup),
+      decl_(&code),
       declaring_scope_(declaring_scope),
-      class_id_(unit_lowerer.CovergroupClassIdentity(covergroup.id)) {
+      class_id_(unit_lowerer.CovergroupClassIdentity(covergroup)) {
 }
 
 void CovergroupLowerer::DeclareShape(
-    ClassShape* declaring_shape, std::optional<StaticStorageHome> type_event) {
+    const std::optional<StaticStorageOwner>& declarer_storage,
+    std::optional<StaticStorageHome> type_event) {
   const diag::FailureContext at(decl_->span);
   UnitLowerer& unit_lowerer = *unit_lowerer_;
   mir::CompilationUnit& unit = unit_lowerer.Unit();
@@ -2254,8 +2311,8 @@ void CovergroupLowerer::DeclareShape(
                   : mir::ClassRef{mir::ClassObjectRootRef{}},
       .implements = {},
       .self_pointer_type = unit_lowerer.SelfPointerTo(class_id_),
-      .of_instances = false,
-      .declaring_instance = std::nullopt,
+      .has_run_time_class = false,
+      .declarer = std::nullopt,
       .run_time_class = std::nullopt,
       .scope_declarations = std::nullopt,
       .ctor_prefix_params = {},
@@ -2271,7 +2328,7 @@ void CovergroupLowerer::DeclareShape(
   // Each field sits where every unit naming the class places it, so a
   // property's position is its index in the layout, and a class extending this
   // one lays out its own after them.
-  shape.declaring_instance = LayOutCovergroupFields(
+  shape.declarer = LayOutCovergroupFields(
       unit_lowerer, own, shape.fields, shape.named_fields);
   // `sample` and the record of the object's type take part in dispatch; the
   // other two dispatch on nothing. The class states it once, whichever body
@@ -2286,15 +2343,16 @@ void CovergroupLowerer::DeclareShape(
     state_signature(kMakeRecord);
   }
 
-  // What the class keeps for its type goes where what replicates the
-  // covergroup's declaration puts it (LRM 6.22, 8.9): a cell of the scope's
-  // instance where a scope declares it, and the class's own otherwise.
-  const StaticStorageOwner class_storage =
-      declaring_shape != nullptr
-          ? StaticStorageOwner{InstanceStorage{
-                .owner = declaring_scope_->ClassId(), .shape = declaring_shape}}
-          : StaticStorageOwner{
-                ClassStorage{.owner = class_id_, .shape = &shape}};
+  // What the class keeps for its type goes where what tells the type from
+  // others keeps it (LRM 6.22, 8.9, 8.25), and in the class itself where
+  // nothing does.
+  const StaticStorageOwner class_storage = declarer_storage.value_or(
+      ClassStorage{.owner = class_id_, .shape = &shape});
+  // A process never waits on the record, so it is held as it is rather than in
+  // a cell that can be watched.
+  type_record_ = DeclareStaticCell(
+      class_storage,
+      TypeRecordType(unit_lowerer, CoverageLibrary(unit_lowerer.Hir())));
   if (std::holds_alternative<hir::SampledAtBlocks>(decl_->sampling) &&
       !decl_->embedding.has_value()) {
     type_event_ =
@@ -2316,7 +2374,8 @@ void CovergroupLowerer::DeclareShape(
 }
 
 void CovergroupLowerer::PopulateBodies(
-    const WalkFrame& declaring_frame, const StorageBringUp& bring_up) {
+    const WalkFrame& declaring_frame, const StorageBringUp& bring_up,
+    const std::optional<CodeHolder>& holder) {
   const diag::FailureContext at(decl_->span);
   UnitLowerer& unit_lowerer = *unit_lowerer_;
   mir::CompilationUnit& unit = unit_lowerer.Unit();
@@ -2330,11 +2389,9 @@ void CovergroupLowerer::PopulateBodies(
        .enclosing = std::nullopt,
        .published = std::nullopt},
       link);
-  owner =
-      shape.declaring_instance.has_value()
-          ? owner.WithStructuralBase(
-                ScopeThroughMember{.member = shape.declaring_instance->member})
-          : owner.WithStructuralBase(NoScope{});
+  owner = ReachingDeclarer(
+      unit_lowerer, owner.WithStructuralBase(NoScope{}), class_id_, covergroup_,
+      shape.declarer);
 
   // The event kept for the type names a synchronization object of its own from
   // before any process runs, as a declared event does (LRM 6.17), brought up
@@ -2361,15 +2418,14 @@ void CovergroupLowerer::PopulateBodies(
 
   ClassWriter writer(
       unit_lowerer, covergroup_, *decl_, declaring_scope_, scopes_, statics_,
-      cls, compiled, class_id_, owner, type_event_);
+      cls, compiled, class_id_, owner, type_event_, type_record_);
   if (!writer.Write()) return;
-  // A covergroup a design element's unit declares keeps its code in the body
-  // realizing the scope its object's instance is, and its class is stated
+  // Where the declarer holds the covergroup's code, the class itself is stated
   // alike by every body stating it.
-  if (hir::RootsAnObject(unit_lowerer.Hir().definition)) {
+  if (holder.has_value()) {
     MoveCodeIntoBody(
-        unit_lowerer, class_id_, std::move(compiled), declaring_frame,
-        declaring_scope_->PublishedClassId());
+        unit_lowerer, class_id_, std::move(compiled), holder->body,
+        holder->introducer);
     if (!unit.classes.IsDefined(class_id_)) {
       unit.DefineClass(
           class_id_,
@@ -2420,11 +2476,12 @@ auto CovergroupOperationPrototype(
   const mir::TypeId object = unit_lowerer.SelfPointerTo(
       unit_lowerer.CovergroupClassIdentity(covergroup));
   std::vector<mir::TypeId> params;
-  // The instance a type-associated body is handed, where the class belongs to
-  // one (LRM 6.22).
-  const auto instance = [&] {
-    if (TakesDeclaringInstance(unit_lowerer, covergroup)) {
-      params.push_back(unit.builtins.scope_ptr);
+  // What declares the covergroup, which a type-associated body is handed where
+  // that tells the type from others.
+  const auto declarer = [&] {
+    if (const std::optional<mir::TypeId> type =
+            DeclarerTypeOf(unit_lowerer, covergroup)) {
+      params.push_back(*type);
     }
   };
   const auto formals =
@@ -2454,13 +2511,13 @@ auto CovergroupOperationPrototype(
     return prototype;
   };
   const CoverageLibrary library(unit_lowerer.Hir());
-  const auto none = [](std::string_view declarer) -> mir::CallableCode {
+  const auto none = [](std::string_view owner) -> mir::CallableCode {
     throw InternalError(
         std::format(
             "CovergroupOperationPrototype: an operation of a covergroup's "
             "class is asked of a callable {} declares -- please report this "
             "as a bug",
-            declarer));
+            owner));
   };
   return std::visit(
       Overloaded{
@@ -2468,9 +2525,10 @@ auto CovergroupOperationPrototype(
           // report what it reads.
           [&](const mir::ConstructsClass&) {
             params.push_back(object);
-            if (own.layout.embedding.has_value()) {
-              params.push_back(CovergroupPropertyType(
-                  unit_lowerer, own, *own.layout.embedding));
+            if (const std::optional<std::uint32_t> embedding =
+                    own.layout.Embedding()) {
+              params.push_back(
+                  CovergroupPropertyType(unit_lowerer, own, *embedding));
             }
             formals(published.formals);
             params.push_back(unit.builtins.access_report_ptr);
@@ -2488,14 +2546,14 @@ auto CovergroupOperationPrototype(
                   unit_lowerer, FirstOf(unit_lowerer, covergroup));
               params.push_back(object);
               return on_object(function(CovergroupPropertyType(
-                  unit_lowerer, first, *first.layout.record)));
+                  unit_lowerer, first, *first.layout.Record())));
             }
             if (owner.ordinal == kTypeRecord) {
-              instance();
+              declarer();
               return function(TypeRecordType(unit_lowerer, library));
             }
             if (owner.ordinal == kDeclareType) {
-              instance();
+              declarer();
               params.push_back(TypeRecordType(unit_lowerer, library));
               return function(std::nullopt);
             }
@@ -2520,16 +2578,25 @@ auto StateCovergroupClassFromDeclaration(
   mir::Class stated{};
   stated.identity = published.path;
   stated.self_pointer_type = unit_lowerer.SelfPointerTo(id);
-  const std::optional<DeclaringInstance> declaring_instance =
+  const std::optional<Declarer> held_by =
       StateCovergroupLayout(unit_lowerer, own, stated);
-  if (!declaring_instance.has_value()) {
+  if (!held_by.has_value()) {
     throw InternalError(
-        "StateCovergroupClassFromDeclaration: a covergroup stated in the body "
-        "of a scope belongs to no instance -- please report this as a bug");
+        "StateCovergroupClassFromDeclaration: the code of a covergroup is held "
+        "apart from its class where nothing tells its type from others -- "
+        "please report this as a bug");
   }
-  const DeclaringInstance& instance = *declaring_instance;
-  const mir::ClassId declaring =
-      unit_lowerer.PublishedClassOf(*published.instance_scope);
+  const Declarer& declarer = *held_by;
+  const mir::ClassId introducer = [&] {
+    switch (declarer.kind) {
+      case DeclarerKind::kInstance:
+        return unit_lowerer.PublishedClassOf(*published.instance_scope);
+      case DeclarerKind::kRunTimeClass:
+        return unit_lowerer.StaticsClassOf(published.factory->owner);
+    }
+    throw InternalError(
+        "StateCovergroupClassFromDeclaration: unknown DeclarerKind");
+  }();
   // `sample` and the record of the object's type take part in dispatch along
   // the lineage (LRM 19.4.1); the two methods of the class itself do not.
   const std::array<std::optional<mir::VirtualDispatchRole>, 4> roles{
@@ -2545,19 +2612,19 @@ auto StateCovergroupClassFromDeclaration(
             .name = std::string{operation.name}, .body = callable});
     unit.StateClassCallable(
         callable, roles.at(operation.position.value),
-        EntryOf(unit_lowerer, instance, callable, operation.form, declaring));
+        EntryOf(unit_lowerer, declarer, callable, operation.form, introducer));
   }
-  const mir::CallableId recorder = unit_lowerer.DeclaringInstanceRecorderOf(id);
+  const mir::CallableId recorder = unit_lowerer.DeclarerRecorderOf(id);
   unit.StateCallable(
       recorder, EntryOf(
-                    unit_lowerer, instance, recorder,
-                    CallableForm::kRecordsDeclaringInstance, declaring));
-  stated.declaring_instance_recorder = recorder;
+                    unit_lowerer, declarer, recorder,
+                    CallableForm::kRecordsDeclarer, introducer));
+  stated.declarer_recorder = recorder;
   const mir::CallableId constructor = unit_lowerer.ClassConstructor(id);
   unit.StateCallable(
       constructor, EntryOf(
-                       unit_lowerer, instance, constructor,
-                       CallableForm::kInstanceMember, declaring));
+                       unit_lowerer, declarer, constructor,
+                       CallableForm::kInstanceMember, introducer));
   return stated;
 }
 
@@ -2572,38 +2639,6 @@ auto FactorySlot(const UnitLowerer& unit_lowerer, hir::CovergroupId first)
   }
   return unit_lowerer.VirtualSlotOf(*factory);
 }
-
-namespace {
-
-// The instance of the scope the class whose body `frame` writes belongs to,
-// handed on as the scope every instance is (LRM 6.22).
-auto DeclaringInstanceOf(mir::CompilationUnit& unit, const WalkFrame& frame)
-    -> mir::ExprId {
-  mir::Builder block = frame.Builder();
-  return block.Add(
-      mir::Expr{
-          .data =
-              mir::CastExpr{
-                  .operand = block.AsValue(
-                      unit.types, BuildEnclosingScopeReceiver(
-                                      frame, unit, mir::EnclosingHops{0}))},
-          .type = unit.builtins.scope_ptr});
-}
-
-// Whether the handle `handle` holds an object, as a condition.
-auto HoldsObject(
-    mir::CompilationUnit& unit, mir::Builder block, mir::ExprId handle)
-    -> mir::ExprId {
-  const mir::TypeId type = block.Get(handle).type;
-  return ReduceToCondition(
-      unit, block,
-      BuildEquality(
-          unit, block, support::EqualityItem::kNotEqual, handle,
-          block.Add(mir::Expr{.data = mir::NullLiteral{}, .type = type}),
-          unit.builtins.bit1));
-}
-
-}  // namespace
 
 auto LowerCovergroupFactory(
     UnitLowerer& unit_lowerer, const WalkFrame& owner, const ClassShape& shape,
@@ -2637,13 +2672,13 @@ auto LowerCovergroupFactory(
   }
   arguments.push_back(BuildReportHandedOn(unit, frame));
   const mir::TypeId made_type = CovergroupHandle(unit_lowerer, self);
+  const std::optional<mir::ExprId> declarer =
+      DeclarerKindOf(unit_lowerer, self).transform([&](DeclarerKind kind) {
+        return BuildOwnDeclarer(unit, frame, kind);
+      });
   const mir::ExprId made = BuildNewObject(
       unit_lowerer, frame, unit_lowerer.CovergroupClassIdentity(self),
-      made_type,
-      TakesDeclaringInstance(unit_lowerer, self)
-          ? std::optional{DeclaringInstanceOf(unit, frame)}
-          : std::nullopt,
-      std::move(arguments));
+      made_type, declarer, std::move(arguments));
 
   const mir::TypeId answered =
       CovergroupHandle(unit_lowerer, FirstOf(unit_lowerer, self));
@@ -2777,15 +2812,15 @@ auto BindCovergroupActuals(
   return bound;
 }
 
-// The record of `covergroup`'s type, as its class answers it, reaching the
-// instance its class belongs to as `reach` says.
+// The record of `covergroup`'s type, as its class answers it, reaching what
+// declares the covergroup as `reach` says.
 auto TypeRecordCall(
     ExprLowerer& lowerer, const WalkFrame& frame, hir::CovergroupId covergroup,
-    const std::optional<hir::InstanceReach>& reach) -> mir::ExprId {
+    const std::optional<hir::DeclarerReach>& reach) -> mir::ExprId {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   std::vector<mir::ExprId> arguments;
   if (reach.has_value()) {
-    arguments.push_back(BuildImplicitInstanceArgument(lowerer, frame, *reach));
+    arguments.push_back(BuildReachedDeclarer(lowerer, frame, *reach));
   }
   const CoverageLibrary library(unit_lowerer.Hir());
   const mir::DirectTarget target =
@@ -2940,16 +2975,15 @@ auto LowerCovergroupNewExpr(
         *std::move(actuals), result_type));
   }
   // Any other is made by its class's construction, handed the object
-  // embedding it and the arguments (LRM 19.3), after the object records the
-  // instance its class belongs to, where it belongs to one (LRM 6.22).
+  // embedding it and the arguments (LRM 19.3), after the object records what
+  // declares the covergroup, where that tells its type from others.
   BlockBuilder steps(frame);
   const WalkFrame& inner = steps.Frame();
   mir::Builder body = steps.Body();
-  const std::optional<mir::ExprId> instance =
-      created.declaring_instance.transform(
-          [&](const hir::InstanceReach& reach) {
-            return BuildImplicitInstanceArgument(lowerer, inner, reach);
-          });
+  const std::optional<mir::ExprId> declarer =
+      created.declarer.transform([&](const hir::DeclarerReach& reach) {
+        return BuildReachedDeclarer(lowerer, inner, reach);
+      });
   std::vector<mir::ExprId> arguments;
   if (created.embedding.has_value()) {
     auto embedding =
@@ -2973,7 +3007,7 @@ auto LowerCovergroupNewExpr(
   return steps.Build(BuildNewObject(
       unit_lowerer, inner,
       unit_lowerer.CovergroupClassIdentity(created.covergroup), result_type,
-      instance, std::move(arguments)));
+      declarer, std::move(arguments)));
 }
 
 auto LowerCovergroupMethodCallExpr(
@@ -3056,8 +3090,8 @@ auto LowerCovergroupMethodCallExpr(
             "'get_coverage' is a method of a covergroup's type and is reached "
             "through no instance -- please report this as a bug");
       }
-      const mir::ExprId type = TypeRecordCall(
-          lowerer, frame, call.covergroup, of_type->declaring_instance);
+      const mir::ExprId type =
+          TypeRecordCall(lowerer, frame, call.covergroup, of_type->declarer);
       if (!call.item.has_value()) {
         return library_call(
             type,
@@ -3120,7 +3154,7 @@ auto CovergroupOptionsPath(
           [&](const hir::CovergroupTypeReceiver& of_type)
               -> diag::Result<AccessPath> {
             const mir::ExprId type = TypeRecordCall(
-                lowerer, frame, options.covergroup, of_type.declaring_instance);
+                lowerer, frame, options.covergroup, of_type.declarer);
             if (!options.item.has_value()) {
               return property(type, library.Members().group_type.type_option)
                   .first;

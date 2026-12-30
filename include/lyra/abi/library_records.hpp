@@ -43,6 +43,13 @@ constexpr void ForEachLibraryRecord(const Visit& visit) {
   visit.template operator()<ReactionDefinition>(Decl::kReactionDefinition);
   visit.template operator()<ClassObjectInfo>(Decl::kClassObjectInfo);
   visit.template operator()<InterfaceRow>(Decl::kInterfaceRow);
+  visit.template operator()<ResolvedDefinition>(Decl::kResolvedDefinition);
+  visit.template operator()<ResolvedMethod>(Decl::kResolvedMethod);
+  visit.template operator()<ResolvedStatic>(Decl::kResolvedStatic);
+  visit.template operator()<RunTimeClass>(Decl::kRunTimeClass);
+  visit.template operator()<RunTimeClassReference>(
+      Decl::kRunTimeClassReference);
+  visit.template operator()<RunTimeClassPattern>(Decl::kRunTimeClassPattern);
   visit.template operator()<ConstructionTable>(Decl::kConstructionTable);
   visit.template operator()<Instantiation>(Decl::kInstantiation);
   visit.template operator()<GeneratePlaces>(Decl::kGeneratePlaces);

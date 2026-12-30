@@ -27,6 +27,7 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/constant_value.hpp"
+#include "lyra/mir/object_of_body.hpp"
 #include "lyra/mir/referenced_declarations.hpp"
 #include "lyra/mir/static_data_id.hpp"
 #include "lyra/mir/static_data_key.hpp"
@@ -110,7 +111,7 @@ auto RenderNamedConstants(
 }
 
 // Each place in the source the unit's code names, declared for the body's
-// namespace, since the body's data file defines it there: `extern const T
+// namespace, since the body's data file defines it there: `extern T const
 // sv_data_0_3;`. A datum of a callable or a class is declared with the
 // callable or the class, and a typedef's typespec and what a namespace states
 // of itself by each text naming it.
@@ -123,7 +124,10 @@ auto RenderStaticDataDeclarations(const mir::CompilationUnit& unit)
         Overloaded{
             [&](const mir::SourceLocation&) { RenderVarDecl(unit, key, text); },
             [](const mir::CallableAccesses&) {},
+            [](const mir::MethodAccesses&) {},
             [](const mir::ClassDefinition&) {},
+            [](const mir::ProgramRunTimeClass&) {},
+            [](const mir::RunTimeClassPattern&) {},
             [](const mir::TypedefTypespec&) {},
             [](const mir::NamespaceDeclarations&) {}},
         key);
@@ -144,11 +148,11 @@ void WriteRequiredIncludes(
 
 // Declares, into `file`, each thing `text` named that it needs only declared,
 // in the namespace of the unit declaring it: a class with the definition its
-// objects carry, `namespace sv_unit_P { class sv_class_c1_D; extern const
-// ObjectDefinition sv_definition_sv_class_c1_D; }`, and a constant by itself,
-// `namespace sv_unit_P { extern const Typespec sv_typespec_t6_pair_t; }`. Each
-// is spelled as that unit spells it, so the file reads nothing of that unit to
-// name it.
+// objects carry, `namespace sv_unit_P { class sv_class_c1_D; extern
+// ObjectDefinition const sv_definition_sv_class_c1_D; }`, and a constant by
+// itself, `namespace sv_unit_P { extern Typespec const
+// sv_typespec_t6_pair_t; }`. Each is spelled as that unit spells it, so the
+// file reads nothing of that unit to name it.
 void WriteForwardDeclarations(
     ProjectFile& file, const TargetText& text,
     const mir::CompilationUnit& unit) {
@@ -491,7 +495,7 @@ auto RenderHostMain(const mir::CompilationUnit& root, std::string_view notices)
   Write(
       out.text, "  return lyra::runtime::RunDesignRoot(\n      argc, argv, ",
       CppBodyScope(root.name, root.body_name),
-      "::", CppObjectEntryName(std::nullopt), ",");
+      "::", CppObjectEntryName(mir::RootObject{}), ",");
   // Every line is a literal of its own, the first written whatever follows, so
   // a text of no lines is still one literal.
   std::size_t line = 0;
@@ -511,7 +515,7 @@ auto RenderHostMain(const mir::CompilationUnit& root, std::string_view notices)
   return std::move(out).Into(std::string(kEntryFile));
 }
 
-// `namespace sv_unit_Top { namespace sv_body_Top { extern const T sv_data_0_3
+// `namespace sv_unit_Top { namespace sv_body_Top { extern T const sv_data_0_3
 // = {...}; } }`, each datum defined `extern` so the code naming it links to
 // it, its value written as any constant's is. A value is the build's own: it
 // names no constant of the unit, which only the code file defines, and nothing

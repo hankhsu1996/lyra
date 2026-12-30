@@ -18,15 +18,6 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-namespace {
-
-auto DeclarationText(std::string_view unit_name, const support::DefPath& path)
-    -> std::string {
-  return std::format("{}::{}", unit_name, support::DisplayOf(path));
-}
-
-}  // namespace
-
 auto EquivalenceIdentityOf(const UnitLowerer& unit_lowerer, hir::TypeId type)
     -> std::string {
   const hir::CompilationUnit& hir_unit = unit_lowerer.Hir();
@@ -44,6 +35,11 @@ auto EquivalenceIdentityOf(const UnitLowerer& unit_lowerer, hir::TypeId type)
                                                                     : "bit",
         translated.signedness == mir::Signedness::kSigned ? " signed" : "",
         translated.bit_width - 1);
+  };
+  // The declaration `key` names, at `path` of what publishes it.
+  const auto declared = [&](const auto& key, const support::DefPath& path) {
+    return std::format(
+        "{}::{}", hir_unit.PublisherNameOf(key), support::DisplayOf(path));
   };
   const auto of_element = [&](hir::TypeId element, std::string_view dimension) {
     return std::format(
@@ -65,16 +61,13 @@ auto EquivalenceIdentityOf(const UnitLowerer& unit_lowerer, hir::TypeId type)
           // An enumeration, a structure and a union are each equivalent only
           // to themselves (LRM 6.22.1 d, 6.22.2 b).
           [&](const hir::EnumType& t) {
-            return "enum " +
-                   DeclarationText(t.declaration.unit_name, t.declaration.path);
+            return "enum " + declared(t.declaration, t.declaration.path);
           },
           [&](const hir::UnpackedStructType& t) {
-            return "struct " +
-                   DeclarationText(t.declaration.unit_name, t.declaration.path);
+            return "struct " + declared(t.declaration, t.declaration.path);
           },
           [&](const hir::UnpackedUnionType& t) {
-            return "union " +
-                   DeclarationText(t.declaration.unit_name, t.declaration.path);
+            return "union " + declared(t.declaration, t.declaration.path);
           },
           // A fixed-size array is its element and its count, whatever range
           // gives the count (LRM 6.22.2 d); every other array its kind, its
@@ -109,7 +102,7 @@ auto EquivalenceIdentityOf(const UnitLowerer& unit_lowerer, hir::TypeId type)
           // (LRM 6.22.1 d).
           [&](const hir::ClassHandleType& t) {
             const hir::ClassKey& key = hir_unit.classes.KeyOf(t.class_id);
-            return "class " + DeclarationText(key.unit_name, key.class_path);
+            return "class " + declared(key, key.class_path);
           },
           [](const hir::ImportedClassHandleType& t) {
             return std::format(
@@ -121,7 +114,7 @@ auto EquivalenceIdentityOf(const UnitLowerer& unit_lowerer, hir::TypeId type)
           [&](const hir::CovergroupHandleType& t) {
             const hir::CovergroupKey& key =
                 hir_unit.covergroups.KeyOf(t.covergroup);
-            return "covergroup " + DeclarationText(key.unit_name, key.path);
+            return "covergroup " + declared(key, key.path);
           },
           [&](const hir::VirtualInterfaceType& t) {
             return "virtual " +

@@ -74,6 +74,7 @@
 #include "lyra/support/machine_signature.hpp"
 #include "lyra/support/movability.hpp"
 #include "lyra/support/mutability.hpp"
+#include "lyra/support/scope_kind.hpp"
 #include "lyra/support/value_operation.hpp"
 #include "lyra/value/frame_bound.hpp"
 
@@ -1690,6 +1691,10 @@ auto CodeNamed(
             return &unit.callables.Get(*entry).code;
           },
           [&](const ExternalObjectEntryRef& r) { return none(r); },
+          [&](const MethodRef& r) { return none(r); },
+          [&](const NamedStaticPropertyRef& r) { return none(r); },
+          [&](const BringUpRef& r) { return none(r); },
+          [&](const CreationRef& r) { return none(r); },
           [&](const DestructorRef& r) { return none(r); },
           [&](const DispatchTableRef& r) { return none(r); },
           [&](const InterfaceTableRef& r) { return none(r); },
@@ -1766,10 +1771,10 @@ void VerifyValuesMeetTheirTypes(
     }
   }
   if (const auto* returned = std::get_if<ReturnStmt>(&stmt.data)) {
-    const auto* coroutine =
-        unit.types.Get(code.result_type).As<CoroutineType>();
     const TypeId answered =
-        coroutine != nullptr ? coroutine->payload : code.result_type;
+        IsCoroutine(unit, code)
+            ? unit.types.Get(code.result_type).Get<CoroutineType>().payload
+            : code.result_type;
     // A body stating a result answers one on every way out of it, so a
     // return handing back nothing belongs only to a body stating none.
     if (!returned->value.has_value() && answered != unit.builtins.void_type) {
@@ -2674,8 +2679,7 @@ void VerifyFramesHoldNoLargeValue(
   }
   if (code.body.has_value()) {
     VerifyLargeValuesLieInStorage(
-        unit, *code.body, !unit.types.Get(code.result_type).Is<CoroutineType>(),
-        {}, describe);
+        unit, *code.body, !IsCoroutine(unit, code), {}, describe);
   }
 }
 
@@ -3587,7 +3591,10 @@ void VerifyCallerLocationsStated(
           Overloaded{
               [](const SourceLocation&) { return true; },
               [](const CallableAccesses&) { return false; },
+              [](const MethodAccesses&) { return false; },
               [](const ClassDefinition&) { return false; },
+              [](const ProgramRunTimeClass&) { return false; },
+              [](const RunTimeClassPattern&) { return false; },
               [](const TypedefTypespec&) { return false; },
               [](const NamespaceDeclarations&) { return false; }},
           unit.static_data.Get(datum->data));
@@ -3764,7 +3771,7 @@ void VerifyInEveryBuild(
   std::vector<LabelId> around;
   std::set<LabelId> carried;
   VerifyBreaksAndSwitches(*code.body, around, carried, describe);
-  if (!suspends || unit.types.Get(code.result_type).Is<CoroutineType>()) {
+  if (!suspends || IsCoroutine(unit, code)) {
     return;
   }
   throw InternalError(
@@ -4404,8 +4411,16 @@ void VerifyStaticDataDefined(
             [&](const CallableAccesses& of) {
               return IsDefinedHere(unit.callables.Get(of.callable));
             },
+            // Named by a unit reading nothing of the class, which is another's.
+            [](const MethodAccesses&) { return false; },
             [&](const ClassDefinition& of) {
               return !IsDefinedElsewhere(unit, of.cls);
+            },
+            [&](const ProgramRunTimeClass&) {
+              return unit.name == support::kDesignRootName;
+            },
+            [&](const RunTimeClassPattern&) {
+              return unit.name == support::kDesignRootName;
             },
             [&](const TypedefTypespec& of) {
               return !IsDefinedElsewhere(unit, of);
@@ -4433,11 +4448,12 @@ void VerifyStaticDataDefined(
 // An entry has one identity here however the name reaching it was written:
 // one this unit defines is never declared as another unit's, and one another
 // unit defines is declared once, by the unit and the name it published it
-// under. Such an entry is a declaration only -- a class states its methods'
-// names, dispatch and prototypes and what its construction takes, a subroutine
-// its signature, a record and a variable their type -- and holds nothing this
-// unit would emit, so no walk emitting definitions can emit a second one of a
-// symbol its unit already defines.
+// under, for each specialization sharing that unit it is of. Such an entry is a
+// declaration only -- a class states its methods' names, dispatch and
+// prototypes and what its construction takes, a subroutine its signature, a
+// record and a variable their type -- and holds nothing this unit would emit,
+// so no walk emitting definitions can emit a second one of a symbol its unit
+// already defines.
 void VerifyDeclaredEntries(const CompilationUnit& unit, std::string_view when) {
   const auto refuse = [&](const support::DefPath& class_path,
                           std::string_view what) {
@@ -4446,7 +4462,7 @@ void VerifyDeclaredEntries(const CompilationUnit& unit, std::string_view when) {
             "mir verify: unit '{}', {}, {} '{}' -- please report this as a bug",
             unit.name, when, what, support::DisplayOf(class_path)));
   };
-  std::vector<std::pair<std::string_view, const support::DefPath*>> declared;
+  std::vector<const Class*> declared;
   for (const ClassId id : unit.classes.Ids()) {
     const Class& cls = unit.GetClass(id);
     if (!cls.defining_unit.has_value()) continue;
@@ -4458,15 +4474,17 @@ void VerifyDeclaredEntries(const CompilationUnit& unit, std::string_view when) {
               "has no path -- please report this as a bug",
               unit.name, when, *cls.defining_unit));
     }
-    if (*cls.defining_unit == unit.name) {
+    if (*cls.defining_unit == unit.name && !cls.specialization.has_value()) {
       refuse(*class_path, "declares as another unit's its own class");
     }
-    for (const auto& [unit_name, path] : declared) {
-      if (unit_name == *cls.defining_unit && *path == *class_path) {
+    for (const Class* other : declared) {
+      if (other->defining_unit == cls.defining_unit &&
+          other->specialization == cls.specialization &&
+          other->identity == cls.identity) {
         refuse(*class_path, "declares twice the class");
       }
     }
-    declared.emplace_back(*cls.defining_unit, class_path);
+    declared.push_back(&cls);
     // What it states of the class is prototypes: a body of a method or of the
     // construction is the defining unit's.
     const auto has_body = [&](CallableId callable) {
@@ -4484,7 +4502,8 @@ void VerifyDeclaredEntries(const CompilationUnit& unit, std::string_view when) {
   for (const RecordId id : unit.records.Ids()) {
     const RecordDecl& record = unit.GetRecord(id);
     if (!record.defining_unit.has_value()) continue;
-    if (*record.defining_unit == unit.name) {
+    if (*record.defining_unit == unit.name &&
+        !record.specialization.has_value()) {
       refuse(record.path, "declares as another unit's its own record");
     }
     if (std::ranges::any_of(unit.RecordMethodsOf(id), [&](CallableId method) {
@@ -4649,7 +4668,14 @@ auto InternalNamedBy(const CompilationUnit& unit, const ReferenceTarget& target)
                     [&](const CallableAccesses& of) {
                       return InternalCallable(unit, of.callable);
                     },
+                    [&](const MethodAccesses& of) { return of_class(of.cls); },
                     [&](const ClassDefinition& of) { return of_class(of.cls); },
+                    [](const ProgramRunTimeClass&) -> Named {
+                      return std::nullopt;
+                    },
+                    [](const RunTimeClassPattern&) -> Named {
+                      return std::nullopt;
+                    },
                     [](const TypedefTypespec&) -> Named {
                       return std::nullopt;
                     },
@@ -4666,6 +4692,10 @@ auto InternalNamedBy(const CompilationUnit& unit, const ReferenceTarget& target)
           [&](const DispatchEntryRef& r) {
             return InternalCallable(unit, r.method);
           },
+          [&](const MethodRef& r) { return of_class(r.of); },
+          [&](const NamedStaticPropertyRef& r) { return of_class(r.of); },
+          [](const BringUpRef&) -> Named { return std::nullopt; },
+          [&](const CreationRef& r) { return of_class(r.of); },
           [&](const DestructorRef& r) { return of_class(r.of); },
           [&](const DispatchTableRef& r) { return of_class(r.of); },
           [&](const InterfaceTableRef& r) { return of_class(r.of); },

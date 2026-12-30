@@ -535,6 +535,7 @@ auto Operands(const ConstraintWriter& w, hir::ExprId id)
           [&](const hir::ConversionExpr&) { return evaluated(); },
           [&](const hir::ConstantExpr&) { return evaluated(); },
           [&](const hir::ElaborationConstantExpr&) { return evaluated(); },
+          [&](const hir::ResolvedValueExpr&) { return evaluated(); },
           [&](const hir::ValueRangeExpr&) { return evaluated(); },
           [&](const hir::InsideExpr&) { return evaluated(); },
           [&](const hir::ElementSelectExpr&) { return evaluated(); },

@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstdint>
+#include <map>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -9,6 +12,7 @@
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/expr.hpp"
 #include "lyra/support/library_callback.hpp"
 
 namespace lyra::mir {
@@ -30,14 +34,18 @@ namespace lyra::mir {
 // layer lays the table out. A class settles it before any body lowers, so it
 // can be asked while the class's own code is still being stated.
 [[nodiscard]] auto IntroducedBehaviors(const CompilationUnit& unit, ClassId cls)
-    -> std::vector<CallableId>;
+    -> std::span<const CallableId>;
 
-// The body an object of `cls` runs for `behavior`: the one the nearest class of
-// its lineage gives, starting at `cls` itself, or none where that class leaves
-// the behavior abstract (LRM 8.21).
-[[nodiscard]] auto DispatchedBody(
-    const CompilationUnit& unit, ClassId cls, const VirtualSlot& behavior)
-    -> std::optional<CallableId>;
+// Where `behavior` stands among those the class introducing it introduces.
+[[nodiscard]] auto IntroducedPosition(
+    const CompilationUnit& unit, const VirtualSlot& behavior) -> std::uint32_t;
+
+// The body an object of `cls` runs for each behavior of its lineage, by the
+// callable introducing it: the one the nearest class of the lineage gives,
+// starting at `cls` itself, or none where that class leaves the behavior
+// abstract (LRM 8.21).
+[[nodiscard]] auto DispatchedBodies(const CompilationUnit& unit, ClassId cls)
+    -> std::map<CallableId, std::optional<CallableId>>;
 
 // The body the nearest class of the lineage of `cls`, starting at `cls`
 // itself, answers the library's `callback` with, or none where no class
@@ -46,11 +54,11 @@ namespace lyra::mir {
     const CompilationUnit& unit, ClassId cls, support::LibraryCallback callback)
     -> std::optional<CallableId>;
 
-// The body the nearest class of the lineage of `cls`, starting at `cls`
-// itself, answers the run-time class an object was made of with, or none where
-// no class answers it.
-[[nodiscard]] auto RunTimeClassBodyOf(const CompilationUnit& unit, ClassId cls)
-    -> std::optional<CallableId>;
+// The field an object of `cls` records the run-time class it was made of in
+// (LRM 6.22, 8.25), as the class of its lineage declaring it does, or none
+// where no class of the lineage declares one.
+[[nodiscard]] auto RunTimeClassFieldOf(const CompilationUnit& unit, ClassId cls)
+    -> std::optional<ClassFieldTarget>;
 
 // Every interface an object of `cls` is also an object of (LRM 8.26),
 // each once however many ways it is reached (LRM 8.26.6.3): those of the class
@@ -65,19 +73,12 @@ namespace lyra::mir {
 [[nodiscard]] auto RequirementsOf(const CompilationUnit& unit, ClassId iface)
     -> std::vector<VirtualSlot>;
 
-// The body answering, of an object, the run-time class it was made of (LRM
-// 6.22, 8.25), which the first class of a lineage recording one declares and
-// every class extending that one enters as its own.
-struct RunTimeClassName {};
-
 // The name a method taking part in dispatch, or answering what the runtime
 // library calls on an object, is reached by in every unit naming it: the name
-// the source gave the method introducing its behavior, the library callback
-// it answers, or that it answers the object's run-time class. Every body of a
-// behavior is named alike, so each class's table names one behavior by one
-// name.
-using DispatchName =
-    std::variant<std::string_view, support::LibraryCallback, RunTimeClassName>;
+// the source gave the method introducing its behavior, or the library callback
+// it answers. Every body of a behavior is named alike, so each class's table
+// names one behavior by one name.
+using DispatchName = std::variant<std::string_view, support::LibraryCallback>;
 
 [[nodiscard]] auto DispatchNameOf(
     const CompilationUnit& unit, CallableId method) -> DispatchName;

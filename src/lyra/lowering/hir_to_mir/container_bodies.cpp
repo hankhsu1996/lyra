@@ -681,7 +681,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                     Unit().types, GetUnchecked(body, Read(body, p[0]), at));
               });
           block.AppendStmt(
-              mir::ReturnStmt{.value = TakenOutOf(block, made, WholeType())});
+              mir::ReturnStmt{.value = block.MoveLocal(made, WholeType())});
         });
   }
 
@@ -2857,8 +2857,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
       mir::CallableCode& code, mir::Builder block, const BoundsAt& bounds,
       mir::ExprId count, Value value) -> mir::ExprId {
     const auto filled = [&](const QueueKind&) {
-      return TakenOutOf(
-          block, QueueFilled(code, block, bounds, count, value), WholeType());
+      return block.MoveLocal(
+          QueueFilled(code, block, bounds, count, value), WholeType());
     };
     const auto generated_anew = [&](const DynamicArrayKind&) {
       return BuiltFromGeneration(code, block, bounds, count, value);
@@ -2890,7 +2890,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                    block.LocalPlace(made, WholeType()),
                    {DataOf(block, generated), CountNow(block, generated.count)},
                    Unit().builtins.void_type));
-    return TakenOutOf(block, made, WholeType());
+    return block.MoveLocal(made, WholeType());
   }
 
   // A generation's elements, each a copy of the one the array `from` names
@@ -3163,7 +3163,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
               body, body.LocalPlace(built, destination), index,
               element(body, index));
         });
-    return TakenOutOf(block, built, destination);
+    return block.MoveLocal(built, destination);
   }
 
   // The array the place `array` names lent to be written through.
@@ -4134,13 +4134,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
             mir::BuildMachineIntLiteral(Unit(), block, 1)));
     const auto answer = [&](mir::Builder at, mir::LocalId kept) {
       at.AppendStmt(
-          mir::ReturnStmt{
-              .value = at.Add(
-                  mir::Expr{
-                      .data =
-                          mir::MoveExpr{
-                              .operand = at.LocalPlace(kept, ElementType())},
-                      .type = ElementType()})});
+          mir::ReturnStmt{.value = at.MoveLocal(kept, ElementType())});
     };
     mir::Block leased;
     mir::Builder leased_builder = block.Into(leased);

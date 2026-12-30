@@ -273,10 +273,16 @@ auto PlaceType(
               current = projection.part;
             },
             [&](const IndexProjection&) {
-              const auto* array = unit.types.Get(current).As<ArrayType>();
+              const Type& indexed = unit.types.Get(current);
+              if (const auto* view = indexed.As<MachineSpanType>()) {
+                current = view->element;
+                return;
+              }
+              const auto* array = indexed.As<ArrayType>();
               if (array == nullptr) {
                 throw InternalError(
-                    "lir: an index step over a type that is no array");
+                    "lir: an index step over a type that is neither an array "
+                    "nor a view of one");
               }
               current = array->element;
             }},

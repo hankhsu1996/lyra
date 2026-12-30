@@ -51,6 +51,7 @@
 #include "lyra/mir/library_records.hpp"
 #include "lyra/mir/linkage.hpp"
 #include "lyra/mir/local_ref.hpp"
+#include "lyra/mir/object_of_body.hpp"
 #include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/record_id.hpp"
 #include "lyra/mir/static_data_key.hpp"
@@ -67,12 +68,23 @@ namespace lyra::lowering::mir_to_lir {
 
 namespace {
 
-// Where the block body an entry makes a block of stands among its body's, or
-// none for the entry making an object of the body itself.
-auto BlockOrdinalOf(std::optional<mir::BlockBodyOrdinal> block)
-    -> std::optional<std::uint32_t> {
-  if (!block.has_value()) return std::nullopt;
-  return block->value;
+// What `object` adds to the symbol of the entry making it, or nothing for the
+// object every instance of the unit is.
+auto ObjectSymbolPartOf(const mir::ObjectOfBody& object)
+    -> std::optional<lir::SymbolPart> {
+  return std::visit(
+      Overloaded{
+          [](const mir::RootObject&) -> std::optional<lir::SymbolPart> {
+            return std::nullopt;
+          },
+          [](mir::BlockBodyOrdinal block) -> std::optional<lir::SymbolPart> {
+            return lir::SymbolPart::Ordinal(block.value);
+          },
+          [](const mir::StaticsObject& statics)
+              -> std::optional<lir::SymbolPart> {
+            return lir::SymbolPartOf(statics.class_path);
+          }},
+      object);
 }
 
 // What a record is laid out as below MIR. An untagged union is a structure of
@@ -468,7 +480,7 @@ auto UnitLowerer::NamespaceCallableSymbolOf(mir::CallableId id) const
           // classes, so the entry is the body's.
           [&](const mir::ReachedAsObjectEntry& r) {
             return lir::ObjectEntrySymbol(
-                mir_->name, mir_->body_name, BlockOrdinalOf(r.block));
+                mir_->name, mir_->body_name, ObjectSymbolPartOf(*r.object));
           },
           // Another unit spells a body of its namespace the same way.
           [](const mir::ReachedInAnotherUnit& r) {
@@ -514,9 +526,6 @@ auto DispatchNamePart(const mir::DispatchName& name) -> lir::SymbolPart {
           [](std::string_view source) { return lir::SymbolPart::Name(source); },
           [](support::LibraryCallback function) {
             return lir::SymbolPart::LibraryCallback(function);
-          },
-          [](mir::RunTimeClassName) {
-            return lir::SymbolPart::RunTimeClass();
           }},
       name);
 }
@@ -542,8 +551,8 @@ auto UnitLowerer::ClassBodySymbolOf(mir::CallableId id) const -> std::string {
             return callable(
                 lir::SymbolPart::LibraryCallback(answered.callback));
           },
-          [&](mir::ReachedAsDeclaringInstanceRecorder) {
-            return callable(lir::SymbolPart::DeclaringInstanceRecorder());
+          [&](mir::ReachedAsDeclarerRecorder) {
+            return callable(lir::SymbolPart::DeclarerRecorder());
           },
           [&](mir::ReachedAsCopyAssignment) {
             return callable(lir::SymbolPart::CopyAssignment());
@@ -588,7 +597,7 @@ void UnitLowerer::TakeDispatchOrdinals(
   // Which behavior a callable introduces is independent of whether this
   // unit defines it: a callable may have a body and introduce nothing,
   // introduce something and have no body (LRM 8.21), both, or neither.
-  const std::vector<mir::CallableId> introduced =
+  const std::span<const mir::CallableId> introduced =
       mir::IntroducedBehaviors(*mir_, cls);
   for (std::uint32_t at = 0; at < introduced.size(); ++at) {
     ordinals.at(introduced[at].value) = lir::DispatchOrdinal{.value = at};
@@ -628,8 +637,20 @@ auto UnitLowerer::StaticDataSymbolOf(mir::StaticDataId data) const
           [&](const mir::CallableAccesses& of) {
             return lir::AccessesOfSymbol(CallableSymbolOf(of.callable));
           },
+          [&](const mir::MethodAccesses& of) {
+            return lir::AccessesOfSymbol(
+                MethodSymbolOf({.of = of.cls, .name = of.name}));
+          },
           [&](const mir::ClassDefinition& of) {
             return DefinitionSymbolOf(of.cls);
+          },
+          [](const mir::ProgramRunTimeClass& of) {
+            return lir::ProgramRunTimeClassSymbol(
+                of.specialization, of.class_path);
+          },
+          [](const mir::RunTimeClassPattern& of) {
+            return lir::RunTimeClassPatternSymbol(
+                of.specialization, of.class_path);
           },
           [](const mir::TypedefTypespec& of) {
             return lir::TypedefTypespecSymbol(
@@ -796,8 +817,15 @@ auto UnitLowerer::ReferentOf(
                 Overloaded{
                     [&](const mir::SourceLocation&) { return by_symbol(); },
                     [&](const mir::CallableAccesses&) { return by_symbol(); },
+                    [&](const mir::MethodAccesses&) { return by_symbol(); },
                     [&](const mir::ClassDefinition& of) -> lir::Referent {
                       return lir::DefinitionReferent{.cls = LirClass(of.cls)};
+                    },
+                    [&](const mir::ProgramRunTimeClass&) {
+                      return by_symbol();
+                    },
+                    [&](const mir::RunTimeClassPattern&) {
+                      return by_symbol();
                     },
                     [&](const mir::TypedefTypespec&) { return by_symbol(); },
                     [&](const mir::NamespaceDeclarations&) {
@@ -823,11 +851,29 @@ auto UnitLowerer::ReferentOf(
           [&](const mir::ExternalObjectEntryRef& e) -> lir::Referent {
             return lir::ExternalFunctionReferent{
                 .symbol = lir::ObjectEntrySymbol(
-                    e.unit_name, e.body_name, BlockOrdinalOf(e.block)),
+                    e.unit_name, e.body_name, ObjectSymbolPartOf(e.object)),
                 .prototype = TranslateType(named)};
           },
           [&](const mir::DispatchEntryRef& e) -> lir::Referent {
             return lir::ReferentOf(EntryBody(e.method, TranslateType(named)));
+          },
+          [&](const mir::MethodRef& m) -> lir::Referent {
+            return lir::ExternalFunctionReferent{
+                .symbol = MethodSymbolOf(m), .prototype = TranslateType(named)};
+          },
+          [&](const mir::NamedStaticPropertyRef& r) -> lir::Referent {
+            return lir::SharedStorageReferent{
+                .symbol = lir::StaticPropertySymbol(
+                    ClassQualifier(mir_->GetClass(r.of)), ClassPart(r.of),
+                    lir::SymbolPartOf(&r.name, 0))};
+          },
+          [&](const mir::BringUpRef& r) -> lir::Referent {
+            return lir::ExternalFunctionReferent{
+                .symbol = BringUpEntrySymbol(r.unit_name, r.entry),
+                .prototype = TranslateType(named)};
+          },
+          [&](const mir::CreationRef& c) -> lir::Referent {
+            return lir::CreationReferent{.cls = LirClass(c.of)};
           },
           [&](const mir::DestructorRef& d) -> lir::Referent {
             return lir::DestructorReferent{.cls = LirClass(d.of)};
@@ -1011,6 +1057,16 @@ auto UnitLowerer::CallTargetOf(mir::CallableId callable) const
 auto UnitLowerer::ConstructorSymbolOf(mir::ClassId cls) const -> std::string {
   return lir::ConstructorSymbol(
       ClassQualifier(mir_->GetClass(cls)), ClassPart(cls));
+}
+
+auto UnitLowerer::MethodSymbolOf(const mir::MethodRef& method) const
+    -> std::string {
+  if (!method.name.has_value()) {
+    return ConstructorSymbolOf(method.of);
+  }
+  return lir::ClassCallableSymbol(
+      ClassQualifier(mir_->GetClass(method.of)), ClassPart(method.of),
+      lir::SymbolPart::Name(*method.name));
 }
 
 auto UnitLowerer::RecordMethodSymbolOf(mir::CallableId method) const

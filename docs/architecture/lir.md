@@ -60,18 +60,19 @@ below LIR, at LIR-to-LLVM.
   the one operation that turns the path into a value the program can retain. An element or component
   step reaches a part of storage -- an array's element, a structure's member, an untagged union's
   one storage, a tagged union's member, which lies at the union's own start. An index step reaches
-  the element of an array at a machine integer the program computes, as rustc's
-  `ProjectionElem::Index` does, which the body taking the step keeps within the array. A tagged
-  union's member has no identity of its own, so nothing the program keeps is the address of one; MIR
-  states that, and an address taken here for a transient access through the step is the union's own.
-  A packed value's bits are a slice step, which only another slice step follows: a load of a place
-  ending in it reads the bits where the value lies and a store writes them there, each step bounding
-  the next, and since bits lie at no address of their own, no address is taken of such a place. Bits
-  of the value a write in progress designates are stored through the designation's dereference,
-  which names nothing else, so the write hears which bits move and wakes only what waits on them. A
-  string's character is no step; the string's own operations read and write it. A slice of an array
-  is no step either, because it is several elements rather than one storage, and storage behind an
-  indirection is reached by a dereference step.
+  the element of an array, or of the array a view is of, at a machine integer the program computes,
+  as rustc's `ProjectionElem::Index` does of an array and of a slice, which the body taking the step
+  keeps within the array. A tagged union's member has no identity of its own, so nothing the program
+  keeps is the address of one; MIR states that, and an address taken here for a transient access
+  through the step is the union's own. A packed value's bits are a slice step, which only another
+  slice step follows: a load of a place ending in it reads the bits where the value lies and a store
+  writes them there, each step bounding the next, and since bits lie at no address of their own, no
+  address is taken of such a place. Bits of the value a write in progress designates are stored
+  through the designation's dereference, which names nothing else, so the write hears which bits
+  move and wakes only what waits on them. A string's character is no step; the string's own
+  operations read and write it. A slice of an array is no step either, because it is several
+  elements rather than one storage, and storage behind an indirection is reached by a dereference
+  step.
 - When the bytes a frame keeps for a value are in use: from where a slot or a value is made, to a
   point stated on every way out of the extent it belongs to but unwinding out of the body, which
   ends every byte of the frame. So what a body keeps across a wait is what the wait stands inside,
@@ -327,7 +328,9 @@ identity is the suspect, not the analysis.
    lasts only for the call and the body runs on after it. Ending the body there ends them and
    nothing else. _Machine-execution consequence: the scheduler's boundary is visible to the
    optimizer as edges, not as a side convention only the lowering knows, and a backend reads which
-   bodies are coroutines from their result type alone._
+   bodies are coroutines from their types alone: the call protocol from the result type, and from
+   the return place whether the answer is what an execution completes with or, in a thunk
+   ([`callable.md`](callable.md) invariant 4), an execution handed on by an ordinary body._
 7. LIR carries no source-language semantics. Every node is a generic machine-execution operation; no
    SV-specific shape -- an out-of-bounds guard, an index-validity predicate, an NBA region, an event
    control -- survives, because each was lowered to generic control flow or a runtime call at
@@ -429,9 +432,8 @@ forbidden shape is the same question.
   of it -- fails invariant 7 (the wait is a runtime call) and invariant 6 (a suspension arranges
   nothing, so one suspend serves every wait).
 - **A flag on a function, a terminator or a node saying it is a coroutine** fails invariant 6's
-  reading of coroutine-ness from the result type: a flag is a second statement of one fact, and it
-  appears only where an upstream layer erased the protocol from the type, which is the defect to
-  fix.
+  reading of coroutine-ness from the types: a flag is a second statement of one fact, and it appears
+  only where an upstream layer erased the protocol from the type, which is the defect to fix.
 - **Checking at LIR that the program obeys a source language's ownership rules** -- that nothing is
   read after a move, that a borrow does not outlive its referent -- fails invariant 5: legality is
   decided where the program is still that language, and LIR's value model is value copy, a uniquely

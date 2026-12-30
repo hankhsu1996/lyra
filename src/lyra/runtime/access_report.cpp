@@ -346,9 +346,10 @@ namespace {
 
 // The address `location` names, from `on`, as a debugger reads a variable's
 // location expression: each step is taken on the address the one before it
-// reached.
-auto Locate(const abi::Location& location, void* on) -> void* {
-  void* at = nullptr;
+// reached. What lies there is storage or a run-time class, which nothing
+// writes, so nothing is written through the address.
+auto Locate(const abi::Location& location, const void* on) -> const void* {
+  const void* at = nullptr;
   switch (location.Base()) {
     case support::LocationBase::kObject:
       at = on;
@@ -363,22 +364,26 @@ auto Locate(const abi::Location& location, void* on) -> void* {
         at = value::Offset(at, static_cast<std::size_t>(op.value));
         break;
       case support::LocationOpKind::kDeref:
-        at = *static_cast<void**>(at);
+        at = *static_cast<const void* const*>(at);
         break;
       case support::LocationOpKind::kRunTimeClassStatics:
-        at = RunTimeClassStatics(static_cast<const RunTimeClass*>(at));
+        at = RunTimeClassStatics(static_cast<const abi::RunTimeClass*>(at));
         break;
       case support::LocationOpKind::kRunTimeClassInstance:
         at = RunTimeClassInstance(
-            static_cast<const RunTimeClass*>(at), op.value);
+            static_cast<const abi::RunTimeClass*>(at), op.value);
         break;
       case support::LocationOpKind::kRunTimeClassResolvedClass:
         at = RunTimeClassResolvedClass(
-            static_cast<const RunTimeClass*>(at), op.value);
+            static_cast<const abi::RunTimeClass*>(at), op.value);
+        break;
+      case support::LocationOpKind::kRunTimeClassResolvedStatic:
+        at = RunTimeClassResolvedStatic(
+            static_cast<const abi::RunTimeClass*>(at), op.value);
         break;
       case support::LocationOpKind::kRunTimeClassPrimarySuper:
         at = RunTimeClassPrimarySuper(
-            static_cast<const RunTimeClass*>(at), op.value);
+            static_cast<const abi::RunTimeClass*>(at), op.value);
         break;
     }
   }
@@ -388,7 +393,7 @@ auto Locate(const abi::Location& location, void* on) -> void* {
 // Where the report lists what a change of the part wakes, the observation of
 // each part of the body's whose value only a comparison tells changed, made
 // on the object it runs on.
-auto ObservedOn(const abi::AccessSummary& summary, void* on)
+auto ObservedOn(const abi::AccessSummary& summary, const void* on)
     -> std::vector<Observation> {
   std::vector<Observation> observations(summary.compared_reads.size);
   if (summary.observe != nullptr) {
@@ -399,7 +404,7 @@ auto ObservedOn(const abi::AccessSummary& summary, void* on)
 
 // The number `position` stands for on the object `on`: the one it states, or
 // the one that object computed as it was constructed.
-auto ValueOf(const abi::Position& position, void* on) -> std::int64_t {
+auto ValueOf(const abi::Position& position, const void* on) -> std::int64_t {
   switch (position.Kind()) {
     case support::PositionKind::kConstant:
       return position.value;
@@ -421,8 +426,8 @@ struct PrefixOperands {
 // The steps are written into `steps`, which the report keeps from one part to
 // the next, so the operands returned hold only until the next part is told.
 auto OperandsOf(
-    const abi::StaticPrefix& prefix, void* on, std::vector<std::int64_t>& steps)
-    -> PrefixOperands {
+    const abi::StaticPrefix& prefix, const void* on,
+    std::vector<std::int64_t>& steps) -> PrefixOperands {
   steps.clear();
   for (const abi::Position& step : prefix.steps.Entries()) {
     steps.push_back(ValueOf(step, on));
@@ -446,30 +451,47 @@ auto RequireSummary(const abi::AccessSummary* summary)
   return summary;
 }
 
-// The summary of what the method at `position` among those the scope class of
-// the instance `instance` introduces accesses, as the instance's class gives
-// it.
-auto PublishedSummaryOf(void* instance, std::uint32_t position)
+// The summary of what the method at `position` among those the class the class
+// of `object` extends introduces accesses, as the class of `object` gives it.
+auto IntroducedSummaryOf(const void* object, std::uint32_t position)
     -> const abi::AccessSummary* {
   return RequireSummary(
-      static_cast<const GcObject*>(instance)
-          ->definition->scope->published_summaries.Entries()[position]);
+      static_cast<const GcObject*>(object)
+          ->definition->summaries.Entries()[position]);
 }
 
-// The summary a call reaches of its callee: the callee's own, or the one the
-// class of the object it is made on states at the callee's position.
-auto CalleeOf(const abi::CallSite& callee, void* on)
-    -> const abi::AccessSummary* {
-  switch (callee.Kind()) {
+// The body a call enters: what it accesses, and what it runs on, null where
+// that is nothing.
+struct EnteredBody {
+  const abi::AccessSummary* summary = nullptr;
+  const void* on = nullptr;
+};
+
+// The body the call `call`, made by a body run on `on`, enters: the callee
+// itself, or the one the class of the object it is made on, or the run-time
+// class of the calling code, states at the callee's position.
+auto CalleeOf(const abi::CallSite& call, const void* on) -> EnteredBody {
+  const void* const at = Locate(call.on, on);
+  switch (call.Kind()) {
     case support::CalleeKind::kNamed:
-      return callee.named;
+      return {.summary = call.named, .on = at};
     case support::CalleeKind::kPublished:
-      return PublishedSummaryOf(on, callee.position);
+      return {.summary = IntroducedSummaryOf(at, call.position), .on = at};
     case support::CalleeKind::kThroughInterface:
-      return RequireSummary(
-          InterfaceRowOf(
-              static_cast<const GcObject*>(on)->definition, callee.interface)
-              .summaries.Entries()[callee.position]);
+      return {
+          .summary = RequireSummary(
+              InterfaceRowOf(
+                  static_cast<const GcObject*>(at)->definition, call.interface)
+                  .summaries.Entries()[call.position]),
+          .on = at};
+    case support::CalleeKind::kResolved: {
+      const abi::ResolvedMethod& resolved =
+          static_cast<const abi::RunTimeClass*>(at)
+              ->resolved_methods.Entries()[call.position];
+      return {
+          .summary = RequireSummary(resolved.accesses),
+          .on = resolved.run_time_class};
+    }
   }
   throw InternalError("CalleeOf: unknown callee kind");
 }
@@ -478,20 +500,21 @@ auto CalleeOf(const abi::CallSite& callee, void* on)
 // body reaches what it accesses through what the trampoline was handed, so its
 // summary is read on `on` too; the receiver only says whose class gives the
 // body.
-auto EnteredBy(const abi::Trampoline& trampoline, void* on)
+auto EnteredBy(const abi::Trampoline& trampoline, const void* on)
     -> const abi::AccessSummary* {
-  return PublishedSummaryOf(
+  return IntroducedSummaryOf(
       Locate(trampoline.receiver, on), trampoline.position);
 }
 
 }  // namespace
 
-void AccessReport::ReportAccesses(const abi::AccessSummary* summary, void* on) {
+void AccessReport::ReportAccesses(
+    const abi::AccessSummary* summary, const void* on) {
   ReportBody(summary, on, false);
 }
 
 void AccessReport::ReportBody(
-    const abi::AccessSummary* summary, void* on, bool in_action) {
+    const abi::AccessSummary* summary, const void* on, bool in_action) {
   if (summary->trampoline != nullptr) {
     ReportBody(EnteredBy(*summary->trampoline, on), on, in_action);
     return;
@@ -558,20 +581,19 @@ void AccessReport::ReportBody(
   // nothing. The body the report starts from, were it reached again, would
   // state again only what it already stated.
   for (const abi::CallSite& call : summary->calls.Entries()) {
-    void* const callee_on = Locate(call.on, on);
-    const abi::AccessSummary* callee = CalleeOf(call, callee_on);
+    const EnteredBody callee = CalleeOf(call, on);
     const Visited reached{
-        .summary = callee,
-        .on = callee_on,
+        .summary = callee.summary,
+        .on = callee.on,
         .in_action = in_action || call.in_action};
     if (visited_.insert(reached).second) {
-      ReportBody(callee, callee_on, reached.in_action);
+      ReportBody(callee.summary, callee.on, reached.in_action);
     }
   }
 }
 
 void AccessReport::ReportCellsRead(
-    const abi::AccessSummary* summary, void* on) {
+    const abi::AccessSummary* summary, const void* on) {
   if (summary->trampoline != nullptr) {
     ReportCellsRead(EnteredBy(*summary->trampoline, on), on);
     return;
@@ -590,7 +612,7 @@ void AccessReport::ReportCellsRead(
   }
 }
 
-auto AccessReport::UsesOf(const abi::AccessSummary* summary, void* on)
+auto AccessReport::UsesOf(const abi::AccessSummary* summary, const void* on)
     -> std::optional<BodyUses> {
   BodyUses uses;
   std::unordered_set<Visited, VisitedHash> visited;
@@ -607,7 +629,7 @@ auto AccessReport::UsesOf(const abi::AccessSummary* summary, void* on)
 auto AccessReport::AddUses(
     BodyUses& uses, std::unordered_set<Visited, VisitedHash>& visited,
     std::vector<std::int64_t>& steps, const abi::AccessSummary* summary,
-    void* on) -> bool {
+    const void* on) -> bool {
   if (summary->trampoline != nullptr) {
     return AddUses(
         uses, visited, steps, EnteredBy(*summary->trampoline, on), on);
@@ -644,10 +666,10 @@ auto AccessReport::AddUses(
             .part = PartAt(part.place, part.steps, part.first, part.count)});
   }
   for (const abi::CallSite& call : summary->calls.Entries()) {
-    void* const callee_on = Locate(call.on, on);
-    const abi::AccessSummary* callee = CalleeOf(call, callee_on);
-    if (visited.insert(Visited{.summary = callee, .on = callee_on}).second &&
-        !AddUses(uses, visited, steps, callee, callee_on)) {
+    const EnteredBody callee = CalleeOf(call, on);
+    if (visited.insert(Visited{.summary = callee.summary, .on = callee.on})
+            .second &&
+        !AddUses(uses, visited, steps, callee.summary, callee.on)) {
       return false;
     }
   }

@@ -67,6 +67,8 @@ MAPPERS = [
     "CppClosureQualifiedName",
     "CppClassCallableName",
     "CppFieldName",
+    "CppMethodMemberName",
+    "CppQualifiedVariableName",
     "CppBringUpEntryName",
     "CppObjectEntryName",
     "CppNamespaceCallableName",

@@ -12,6 +12,10 @@ namespace lyra::lowering::ast_to_hir {
 
 class UnitLowerer;
 
+// The class embedding `covergroup`, where a class declares it (LRM 19.4).
+[[nodiscard]] auto EmbeddingOf(const slang::ast::CovergroupType& covergroup)
+    -> const slang::ast::ClassType*;
+
 // The covergroup `covergroup` as the source declares it (LRM 19.3): its
 // formals, those of an overriding `sample`, how it is sampled, its options,
 // coverpoints and crosses, every expression it holds lowered into the

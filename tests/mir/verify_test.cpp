@@ -227,6 +227,7 @@ auto ObjectDefinitionOf(
   definition.Set(&abi::ObjectDefinition::base, NullConstant());
   definition.Set(&abi::ObjectDefinition::scope, NullConstant());
   definition.Set(&abi::ObjectDefinition::class_object, NullConstant());
+  definition.Set(&abi::ObjectDefinition::create, NullConstant());
   definition.Set(&abi::ObjectDefinition::end, NullConstant());
   definition.Set(
       &abi::ObjectDefinition::interfaces,
@@ -235,9 +236,30 @@ auto ObjectDefinitionOf(
           LibraryTypeOf(unit.types, abi::LibraryDeclOf<abi::InterfaceRow>()),
           std::move(interfaces)));
   definition.Set(&abi::ObjectDefinition::methods, NullConstant());
-  definition.Set(&abi::ObjectDefinition::run_time_class, NullConstant());
+  definition.Set(
+      &abi::ObjectDefinition::summaries,
+      ViewOf(
+          unit,
+          unit.types.Get(definition.TypeOf(&abi::ObjectDefinition::summaries))
+              .Get<MachineSpanType>()
+              .element,
+          {}));
+  definition.Set(
+      &abi::ObjectDefinition::run_time_class_offset, NumberConstant(0));
+  definition.Set(
+      &abi::ObjectDefinition::static_property_offsets,
+      ViewOf(
+          unit,
+          unit.types
+              .Get(definition.TypeOf(
+                  &abi::ObjectDefinition::static_property_offsets))
+              .Get<MachineSpanType>()
+              .element,
+          {}));
   definition.Set(&abi::ObjectDefinition::link, NullConstant());
+  definition.Set(&abi::ObjectDefinition::prepare, NullConstant());
   definition.Set(&abi::ObjectDefinition::initialize, NullConstant());
+  definition.Set(&abi::ObjectDefinition::activate, NullConstant());
   return std::move(definition).Build();
 }
 

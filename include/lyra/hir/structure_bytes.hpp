@@ -33,9 +33,12 @@ using ReferenceBytes = std::function<std::string(
 // publish alike, the same way, of what is declared outside every generate
 // block. Which blocks its own generate constructs built is no part of it
 // (LRM 27.5), and the class of a block is written only where something names
-// it, through `reference`, and not by its content.
+// it, through `reference`, and not by its content. The class a handle is of is
+// written through `handle`: every handle is alike to whoever holds one (LRM
+// 8.4), so how much of its class a structure says is the comparison's to
+// decide.
 [[nodiscard]] auto StructureBytes(
-    const UnitSignature& signature, const ReferenceBytes& reference)
-    -> std::string;
+    const UnitSignature& signature, const ReferenceBytes& reference,
+    const ReferenceBytes& handle) -> std::string;
 
 }  // namespace lyra::hir

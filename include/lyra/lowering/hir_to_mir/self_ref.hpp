@@ -4,8 +4,8 @@
 #include <optional>
 #include <vector>
 
-#include "lyra/hir/class_decl.hpp"
-#include "lyra/hir/expr.hpp"
+#include "lyra/hir/instance_position.hpp"
+#include "lyra/hir/resolved_method.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/class_shape.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -46,14 +46,14 @@ struct BoundImplicitParameters {
 // each under its own identity so a closure inside the body reaches it by
 // capture: the object for any body run on one, then what the class keeps of
 // where an object was made, for a body no object records it for. A
-// covergroup's class keeps the instance it belongs to, which a type-associated
-// body and the one recording it in a new object are handed -- the latter
-// writing it first into the member the object records it in -- and reach it
-// through; a class that is a type of instances keeps its run-time class, which
-// a type-associated body is handed and holds. Any other keeps the way `frame`
-// reaches them. A body taking an object that lives while referenced also holds
-// a share of it from where it begins (LRM 8.29), which its closures capture to
-// keep the object.
+// covergroup's class keeps what declares the covergroup, which a
+// type-associated body and the one recording it in a new object are handed --
+// the latter writing it first into the member the object records it in -- and
+// reach it through; a class with run-time classes keeps the one an object is
+// of, which a type-associated body is handed and holds. Any other keeps the way
+// `frame` reaches them. A body taking an object that lives while referenced
+// also holds a share of it from where it begins (LRM 8.29), which its closures
+// capture to keep the object.
 auto BindImplicitParameters(
     const UnitLowerer& unit_lowerer, const WalkFrame& frame,
     const ClassShape& owner, CallableForm form) -> BoundImplicitParameters;
@@ -80,11 +80,6 @@ auto RestoreImplicitParameters(
 // one place the self place is formed -- every field access, cross-unit deref,
 // closure self-capture, and runtime-effect engine handle starts from it.
 auto MakeSelfRefExpr(const WalkFrame& frame) -> mir::Expr;
-
-// Whether `expr` is `this` (LRM 8.11), the object the running body was invoked
-// on: never null, and kept alive by that invocation, so a call made on it needs
-// no handle of its own.
-auto IsThisHandle(const hir::Expr& expr) -> bool;
 
 // LRM 8.11 `this`: the handle referring to the object the body runs on. Every
 // body of a class holds a share of its object from where it begins, which is
@@ -164,7 +159,7 @@ auto BuildOwnRunTimeClass(
 // The member `member` of the object `object` points at, in which the object
 // records the run-time class it was made of (LRM 6.22, 8.25), as a place; and
 // the run-time class the code of the class at `super_depth` among the classes
-// of the object's lineage that are types of instances runs as, read off the one
+// of the object's lineage that have run-time classes runs as, read off the one
 // recorded there. Each added to `block`.
 auto BuildRunTimeClassMember(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId object,
@@ -185,17 +180,39 @@ auto BuildRunTimeClassResolvedClass(
     mir::ExprId run_time_class, hir::RunTimeClassReferenceId reference)
     -> mir::ExprId;
 
+// What the library is handed to name the class the code `frame` lowers names by
+// `named` (LRM 8.25): the run-time class the body runs as, and the class's
+// position among those it resolves. Each added to the frame's block.
+auto OperandsNamingResolvedDefinition(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    const hir::ResolvedDefinition& named) -> std::vector<mir::ExprId>;
+
+// The run-time class the static method `method`, one the run-time class the
+// body `frame` lowers runs as resolves, is entered with (LRM 8.10, 8.25),
+// added to the frame's block.
+auto BuildRunTimeClassOfResolvedMethod(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    hir::ResolvedMethodId method) -> mir::ExprId;
+
 // The run-time class of the class `cls` applied to `instances`, each the scope
-// an instance is, in the class's order of them (LRM 6.22, 8.25): the one the
-// run already loaded of that pair, or a new one the run links before anything
-// runs. Added to `block`.
+// an instance is, in the class's order of them (LRM 6.22, 8.25), and made from
+// `pattern` where the program states one: the one the run already loaded of
+// those, or a new one the run links before anything runs. Added to `block`.
 auto BuildLoadRunTimeClass(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ClassId cls,
+    const std::optional<hir::RunTimeClassPattern>& pattern,
     std::vector<mir::ExprId> instances) -> mir::ExprId;
+
+// The run-time class `named` is, which the program states before it runs
+// (LRM 8.25), as its address. Added to `block`.
+auto BuildProgramRunTimeClassRead(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    const hir::ProgramRunTimeClass& named) -> mir::ExprId;
 
 // The run-time class `reach` names from where `frame` stands: one the scope
 // the body counts from loaded as it resolved, which `lowerer` keeps a member
-// for, or one the run-time class the body runs as names.
+// for, one the run-time class the body runs as names, or one the program
+// states.
 auto BuildReachedRunTimeClass(
     const ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::RunTimeClassReach& reach) -> mir::ExprId;
@@ -208,24 +225,38 @@ auto BuildImplicitInstanceArgument(
     const ExprLowerer& lowerer, const WalkFrame& frame,
     const hir::InstanceReach& reach) -> mir::ExprId;
 
+// What declares a covergroup, reached from where `frame` stands as `reach`
+// says, and handed over as a type-associated call and a new object of the
+// covergroup's class take it.
+auto BuildReachedDeclarer(
+    const ExprLowerer& lowerer, const WalkFrame& frame,
+    const hir::DeclarerReach& reach) -> mir::ExprId;
+
+// The same for a covergroup declared where the body `frame` writes stands: the
+// instance that body counts its outward references from, or the run-time class
+// it runs as.
+auto BuildOwnDeclarer(
+    const mir::CompilationUnit& unit, const WalkFrame& frame, DeclarerKind kind)
+    -> mir::ExprId;
+
 // Appends to `block` the recording, in the new object `reaches` designates -- a
 // handle or a pointer reaching an object of the covergroup's class `cls` -- of
-// `instance`, the instance the class belongs to (LRM 19.3). It is a call of
-// the body of the class recording it, which hands the class it extends the
-// instance that one belongs to.
-void AppendDeclaringInstanceRecord(
+// `declarer`, what declares the covergroup (LRM 19.3, 19.4). It is a call of
+// the body of the class recording it, which hands the class it extends what
+// declares that one.
+void AppendDeclarerRecord(
     const UnitLowerer& unit_lowerer, mir::Builder block, mir::ClassId cls,
-    mir::ExprId reaches, mir::ExprId instance);
+    mir::ExprId reaches, mir::ExprId declarer);
 
 // A new object of the class `cls`, held by a local of the block `frame` is
 // lowering, of the handle type `handle`, its constructor entered with
-// `arguments`. Where the class is a covergroup's that belongs to an instance
-// (LRM 19.3), `instance` is that instance, recorded in the object between its
-// creation and its constructor, so nothing runs on the object before it
-// records it. Answers a read of the local.
+// `arguments`. Where the class is a covergroup's whose declarer tells its type
+// from others (LRM 6.22, 8.25), `declarer` is that, recorded in the object
+// between its creation and its constructor, so nothing runs on the object
+// before it records it. Answers a read of the local.
 auto BuildNewObject(
     const UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ClassId cls,
-    mir::TypeId handle, std::optional<mir::ExprId> instance,
+    mir::TypeId handle, std::optional<mir::ExprId> declarer,
     std::vector<mir::ExprId> arguments) -> mir::ExprId;
 
 // Builds a read of a structural var through the current body's `self`:

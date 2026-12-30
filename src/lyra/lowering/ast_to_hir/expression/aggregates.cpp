@@ -394,6 +394,32 @@ auto LowerNewArrayExpr(
   };
 }
 
+namespace {
+
+// How a `new` at `frame` names the class `cls` it constructs an object of and
+// that class's constructor (LRM 8.7).
+auto ClassConstructed(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const slang::ast::ClassType& cls, source::Span span)
+    -> diag::Result<hir::ClassConstruction> {
+  auto resolved = unit_lowerer.ResolvedConstructionOf(cls, frame, span);
+  if (!resolved) return std::unexpected(std::move(resolved.error()));
+  if (resolved->has_value()) return **resolved;
+  auto class_id = unit_lowerer.ResolveClass(cls, span);
+  if (!class_id) return std::unexpected(std::move(class_id.error()));
+  // The construction is entered as the class's declaration states it, so the
+  // declaration is read.
+  unit_lowerer.ReadDeclarationLater(*class_id);
+  auto run_time_class = unit_lowerer.RunTimeClassOf(cls, frame, span);
+  if (!run_time_class) {
+    return std::unexpected(std::move(run_time_class.error()));
+  }
+  return hir::NamedConstruction{
+      .class_id = *class_id, .run_time_class = *std::move(run_time_class)};
+}
+
+}  // namespace
+
 auto LowerNewClassExpr(
     ExprLowerer& lowerer, WalkFrame frame,
     const slang::ast::NewClassExpression& nc, source::Span span)
@@ -416,25 +442,18 @@ auto LowerNewClassExpr(
     if (!lowered) return std::unexpected(std::move(lowered.error()));
     arguments = *std::move(lowered);
   }
-  const auto& cls = nc.type->getCanonicalType().as<slang::ast::ClassType>();
-  auto class_id = unit_lowerer.ResolveClass(cls, span);
-  if (!class_id) return std::unexpected(std::move(class_id.error()));
-  // The construction is entered as the class's declaration states it, so the
-  // declaration is read.
-  unit_lowerer.ReadDeclarationLater(*class_id);
   auto type_id = unit_lowerer.InternExpressionType(nc, span);
   if (!type_id) return std::unexpected(std::move(type_id.error()));
-  auto run_time_class = unit_lowerer.RunTimeClassOf(cls, frame, span);
-  if (!run_time_class) {
-    return std::unexpected(std::move(run_time_class.error()));
-  }
+  auto construction = ClassConstructed(
+      unit_lowerer, frame,
+      nc.type->getCanonicalType().as<slang::ast::ClassType>(), span);
+  if (!construction) return std::unexpected(std::move(construction.error()));
   return hir::Expr{
       .type = *type_id,
       .data =
           hir::ClassNewExpr{
-              .class_id = *class_id,
-              .arguments = std::move(arguments),
-              .run_time_class = *std::move(run_time_class)},
+              .construction = *std::move(construction),
+              .arguments = std::move(arguments)},
       .span = frame.InternSpan(span),
   };
 }

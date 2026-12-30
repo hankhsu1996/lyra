@@ -1402,6 +1402,17 @@ enum class BuiltinFn : std::uint16_t {
   // handle refers to one without being one; a handle naming none fails the
   // design (LRM 8.4).
   kObjectOf,
+  // A handle to a new object of the class at the machine-integer position among
+  // those the bodies of the run-time class its first operand points at create
+  // an object of or cast to, with no constructor run: the `new` of code that
+  // learns only as it runs which class that is (LRM 8.7, 8.25), as Java's
+  // `Unsafe.allocateInstance` creates an object of the class it is handed.
+  kCreateObjectOfResolvedDefinition,
+  // The handle its first operand is, where the object it refers to is a value
+  // of the class at that position, its third operand, of the run-time class its
+  // second operand points at, and a handle referring to nothing otherwise: what
+  // `$cast` asks toward a class only the run knows (LRM 8.16, 8.25).
+  kDynamicCastToResolvedDefinition,
   // The handle its first operand is, where the object it refers to is an
   // object of the class whose definition its second operand points at, and a
   // handle referring to nothing otherwise: what `$cast` asks of a class handle
@@ -1410,14 +1421,16 @@ enum class BuiltinFn : std::uint16_t {
   kDynamicCast,
   // Its first operand where the object that handle refers to is a value of the
   // run-time class its second operand points at, and a handle referring to
-  // nothing otherwise: what `$cast` asks of a class handle toward a class that
-  // is a type of instances (LRM 6.22, 8.16, 8.25), compared as the type the run
-  // loaded of it rather than as the class's definition.
+  // nothing otherwise: what `$cast` asks of a class handle toward a class with
+  // run-time classes (LRM 6.22, 8.16, 8.25), compared as the one it names
+  // rather than as the class's definition.
   kDynamicCastToRunTimeClass,
   // The run-time class of the class whose definition its operand points at,
   // applied to the instances its machine array holds, loaded where the run has
-  // none yet (LRM 6.22, 8.25). A scope loads those its bodies name as it
-  // resolves, and a run-time class linking loads those it names.
+  // none yet (LRM 6.22, 8.25): as the specialization whose pattern its second
+  // operand points at has it, null for a class an instance declares. A scope
+  // loads those its bodies name as it resolves, and linking one loads those it
+  // names.
   kLoadRunTimeClass,
   // The instance at the machine-integer position among those the run-time
   // class its first operand points at is applied to.
@@ -1425,24 +1438,56 @@ enum class BuiltinFn : std::uint16_t {
   // The run-time class at the machine-integer position among those the bodies
   // of the run-time class its first operand points at name.
   kRunTimeClassResolvedClass,
+  // The code, its prototype erased, of the method at the machine-integer
+  // position among those the specialization resolves for the bodies of the
+  // run-time class its first operand points at (LRM 8.25), and the run-time
+  // class that method is entered with, where it is entered with one (LRM 8.10).
+  kRunTimeClassResolvedMethod,
+  kRunTimeClassOfResolvedMethod,
+  // The cell, its type erased, of the static property at the machine-integer
+  // position among those resolved so (LRM 8.9).
+  kRunTimeClassResolvedStatic,
+  // Gives what declares that property -- its class's run-time class, or the
+  // namespace holding a class with none -- the values its declarations assign
+  // (LRM 10.5), where nothing has yet; and does so for the run-time class of
+  // the class at the machine-integer position among those the bodies create an
+  // object of, where that has one.
+  kInitializeResolvedStatic,
+  kInitializeResolvedDefinition,
+  // The value, its type erased, at the machine-integer position among those the
+  // bodies of the run-time class its first operand points at read of it: one of
+  // a value parameter the specializations running those bodies hold apart (LRM
+  // 8.25).
+  kRunTimeClassResolvedValue,
   // The run-time class, of the class of its lineage at the machine-integer
-  // depth among those that are types of instances, of the run-time class its
-  // first operand points at: what the code of a class shared by every type of
-  // it reads, at the depth of its own class, from the type an object is of.
+  // depth among those that have run-time classes, of the run-time class its
+  // first operand points at: what the code of a class shared by every one of
+  // its run-time classes reads, at the depth of its own class, from the one an
+  // object is of.
   kRunTimeClassPrimarySuper,
   // The object holding the static properties of the run-time class its
   // operand points at (LRM 8.9), as the root every object is.
   kRunTimeClassStatics,
   // Links the run-time class its first operand points at with what it extends
-  // (a null pointer where that is a type of no instance), the interface
-  // classes its declaration names and the run-time classes its bodies name,
-  // each a machine array of run-time classes, and the object holding its
-  // static properties.
+  // (a null pointer where that has no run-time class) and the interface classes
+  // its declaration names, a machine array of run-time classes.
   kLinkRunTimeClass,
-  // Gives the static properties of every run-time class the run loaded the
-  // values their declarations assign (LRM 10.5), each after those of the
-  // classes it extends and names.
+  // Takes the run-time class its operand points at, which the program states,
+  // among those of the run, and makes its static properties, each at the value
+  // its type starts with (LRM 8.9).
+  kRegisterRunTimeClass,
+  // Has the run-time class its first operand points at hold its static
+  // properties (LRM 8.9) in the object its second names, which the run keeps
+  // from then on.
+  kKeepRunTimeClassStatics,
+  // Gives the static properties of the run-time class its operand points at the
+  // values their declarations assign (LRM 10.5), where nothing has yet.
+  kInitializeRunTimeClass,
+  // Does so for every run-time class of the run.
   kInitializeRunTimeClasses,
+  // Has every run-time class of the run start keeping what its class's code
+  // samples (LRM 16.5.1, 16.9.3).
+  kActivateRunTimeClasses,
   // A box or a borrow of a closure made one of a closure of no known type, the
   // one the type the call is at holds, as rustc's unsizing coercion makes a
   // `Box<dyn FnMut>` of a `Box<T>` and a `&dyn FnMut` of a `&T`. The closure
@@ -2194,6 +2239,10 @@ enum class BuiltinFn : std::uint16_t {
   // anything. `%m` lowering reads the result as an ordinary value-string print
   // item rather than as a context-dependent format kind.
   kHierarchicalPathOf,
+  // The same where the code runs as a class specialization (LRM 8.25): the
+  // name of the run-time class its first operand points at, with its second
+  // following it as it stands.
+  kNameBelowRunTimeClass,
 };
 
 // The two entries of the diagnostic broker a report at one severity is made

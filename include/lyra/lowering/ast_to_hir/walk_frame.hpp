@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -11,11 +12,13 @@
 #include <vector>
 
 #include "lyra/base/arena.hpp"
+#include "lyra/base/hash.hpp"
 #include "lyra/base/id.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/interner.hpp"
 #include "lyra/base/registry.hpp"
 #include "lyra/hir/assertion.hpp"
-#include "lyra/hir/class_decl.hpp"
+#include "lyra/hir/class_id.hpp"
 #include "lyra/hir/clocking_event_id.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
@@ -23,13 +26,19 @@
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
+#include "lyra/hir/resolved_members.hpp"
+#include "lyra/hir/resolved_method.hpp"
+#include "lyra/hir/resolved_value_id.hpp"
+#include "lyra/hir/run_time_class_reference.hpp"
 #include "lyra/hir/structural_hops.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/timing.hpp"
+#include "lyra/hir/value_ref.hpp"
 #include "lyra/hir/with_clause_depth.hpp"
 #include "lyra/source/span.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/source/span_table.hpp"
+#include "lyra/support/def_path.hpp"
 
 namespace slang::ast {
 class AssertionInstanceExpression;
@@ -42,6 +51,7 @@ class SignalEventControl;
 class Symbol;
 class Scope;
 class Statement;
+class ValueSymbol;
 class VariableSymbol;
 }  // namespace slang::ast
 
@@ -119,6 +129,80 @@ struct ExpansionInstance {
 struct CovergroupEmbedding {
   const slang::ast::ClassType* cls = nullptr;
   hir::ProceduralVarId object;
+};
+
+// A class a specialization names, and which of its run-time classes is meant
+// where it has any: two types may be of one class and differ in their instances
+// alone (LRM 6.22, 8.25).
+struct NamedClass {
+  hir::ClassId cls;
+  std::optional<hir::RunTimeClassReference> run_time_class;
+
+  auto operator==(const NamedClass&) const -> bool = default;
+  struct Hash {
+    auto operator()(const NamedClass& named) const -> std::size_t {
+      std::size_t seed = std::hash<hir::ClassId>{}(named.cls);
+      if (named.run_time_class.has_value()) {
+        base::HashCombine(
+            seed, hir::RunTimeClassReferenceHash{}(*named.run_time_class));
+      }
+      return seed;
+    }
+  };
+};
+
+// A method of the class `of` by the name it is declared under, or its
+// constructor where there is no name.
+struct MethodOfClass {
+  NamedClass of;
+  std::optional<std::string> name;
+
+  auto operator==(const MethodOfClass&) const -> bool = default;
+  struct Hash {
+    auto operator()(const MethodOfClass& method) const -> std::size_t {
+      std::size_t seed = NamedClass::Hash{}(method.of);
+      base::HashField(seed, method.name);
+      return seed;
+    }
+  };
+};
+
+// A static property of the class `of` by its name within it.
+struct StaticOfClass {
+  NamedClass of;
+  support::QualifiedName name;
+
+  auto operator==(const StaticOfClass&) const -> bool = default;
+  struct Hash {
+    auto operator()(const StaticOfClass& property) const -> std::size_t {
+      std::size_t seed = NamedClass::Hash{}(property.of);
+      base::HashField(seed, property.name);
+      return seed;
+    }
+  };
+};
+
+// What the code of the specialization `of` leaves to the specialization to
+// settle (LRM 8.25): of the classes of other units, each that it creates an
+// object of or casts to, each static method or constructor of one that it calls
+// and each static property of one that it names; and of the value parameters
+// the specialization declares, each that it reads whose value differs between
+// the specializations running this code. Each is held once however often it is
+// named, at the position the code names it by. `relied_on` is what the code
+// relies on of each such method and property, at the same position.
+struct ResolvedBySpecialization {
+  const slang::ast::ClassType* of = nullptr;
+  base::Interner<NamedClass, hir::ResolvedDefinitionId, NamedClass::Hash>
+      definitions;
+  base::Interner<MethodOfClass, hir::ResolvedMethodId, MethodOfClass::Hash>
+      methods;
+  base::Interner<StaticOfClass, hir::ResolvedStaticId, StaticOfClass::Hash>
+      statics;
+  base::Interner<
+      const slang::ast::ValueSymbol*, hir::ResolvedValueId,
+      std::hash<const slang::ast::ValueSymbol*>>
+      values;
+  hir::ResolvedMembers relied_on;
 };
 
 // The operand of a synchronous drive's target that names the clockvar, and what
@@ -304,11 +388,17 @@ struct WalkFrame {
   // stands for there. Owned by the caller lowering the drive; null elsewhere.
   const DrivenClockvar* driven_clockvar = nullptr;
 
-  // Where a body of a class of instances a namespace holds keeps the run-time
-  // classes it references (LRM 6.22, 8.25), which the run-time class of its
-  // own class resolves as it is linked. Null for every other body, which
-  // stands in a scope of the design hierarchy that loads them instead.
+  // Where a body of a class a namespace holds keeps the run-time classes it
+  // references (LRM 6.22, 8.25), which the run-time class of its own class
+  // resolves. Null for every other body, which stands in a scope of the design
+  // hierarchy that loads them instead.
   hir::RunTimeClassReferences* run_time_class_references = nullptr;
+
+  // Where a body of a specialization a namespace holds (LRM 8.25) keeps what it
+  // leaves to the specialization to settle, so that specializations whose code
+  // reads alike can share it. Null for every other body, which one lowering
+  // owns.
+  ResolvedBySpecialization* resolved_by_specialization = nullptr;
 
   // The lexical procedural scope whose contents are currently being walked.
   // Owned by the caller that opened it; null on a frame that is not inside a
@@ -411,6 +501,13 @@ struct WalkFrame {
       hir::RunTimeClassReferences* references) const -> WalkFrame {
     WalkFrame next = *this;
     next.run_time_class_references = references;
+    return next;
+  }
+
+  [[nodiscard]] auto WithResolvedBySpecialization(
+      ResolvedBySpecialization* resolved) const -> WalkFrame {
+    WalkFrame next = *this;
+    next.resolved_by_specialization = resolved;
     return next;
   }
 

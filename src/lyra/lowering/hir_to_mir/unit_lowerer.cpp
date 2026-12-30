@@ -13,7 +13,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -43,6 +42,7 @@
 #include "lyra/hir/randomization_hook.hpp"
 #include "lyra/hir/scope_class.hpp"
 #include "lyra/hir/scope_class_id.hpp"
+#include "lyra/hir/specialization_name.hpp"
 #include "lyra/hir/static_property_id.hpp"
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/structural_scope.hpp"
@@ -76,17 +76,17 @@
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_bring_up.hpp"
+#include "lyra/lowering/hir_to_mir/static_init_order.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/binary_op.hpp"
-#include "lyra/mir/block_body_ordinal.hpp"
 #include "lyra/mir/block_id.hpp"
-#include "lyra/mir/bring_up_entry.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/callable_id.hpp"
 #include "lyra/mir/class.hpp"
+#include "lyra/mir/class_id.hpp"
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -96,6 +96,7 @@
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/field.hpp"
 #include "lyra/mir/local.hpp"
+#include "lyra/mir/object_of_body.hpp"
 #include "lyra/mir/record_id.hpp"
 #include "lyra/mir/static_property_id.hpp"
 #include "lyra/mir/static_variable_id.hpp"
@@ -103,7 +104,6 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
-#include "lyra/mir/visit.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/library_callback.hpp"
@@ -139,51 +139,6 @@ auto BorrowedObjectHandles(const mir::TypePool& types, mir::TypeId value_type)
           .pointee = value_type,
           .ownership = mir::PointerOwnership::kBorrowed,
           .mutability = support::Mutability::kMutable}});
-}
-
-// A body is a tree of blocks -- a predicate that declares identifiers (LRM
-// 12.6.3) puts the arms it guards in one of its own -- so what the body reads
-// is the union over the whole tree, gathered here as the walk descends.
-void GatherUnitsReadBy(
-    const mir::CompilationUnit& unit, const mir::Block& body,
-    std::unordered_set<std::string>& units) {
-  mir::VisitExprs(body, [&](mir::ExprId, const mir::Expr& expr) {
-    const auto* reference = std::get_if<mir::ReferenceExpr>(&expr.data);
-    if (reference == nullptr) {
-      return;
-    }
-    if (const auto* ref =
-            std::get_if<mir::StaticVariableRef>(&reference->target)) {
-      if (const std::optional<std::string>& defining =
-              unit.static_variables.Get(ref->variable).defining_unit) {
-        units.emplace(*defining);
-      }
-    }
-    if (const auto* ref =
-            std::get_if<mir::StaticPropertyRef>(&reference->target)) {
-      if (const std::optional<std::string>& defining =
-              unit.GetClass(ref->owner).defining_unit) {
-        units.emplace(*defining);
-      }
-    }
-  });
-  for (const mir::BlockId id : body.child_scopes.Ids()) {
-    GatherUnitsReadBy(unit, body.child_scopes.Get(id), units);
-  }
-}
-
-// The other units whose namespace-owned cells `body` reads -- a variable of the
-// namespace itself, or one of its classes' type-associated cells, the two being
-// one kind of storage differing in how far the name is qualified. Each named
-// once and in name order, because what is done with the answer is emitting a
-// call per unit and a design compiles to the same program each time.
-auto UnitsReadBy(const mir::CompilationUnit& unit, const mir::Block& body)
-    -> std::vector<std::string> {
-  std::unordered_set<std::string> gathered;
-  GatherUnitsReadBy(unit, body, gathered);
-  std::vector<std::string> units(gathered.begin(), gathered.end());
-  std::ranges::sort(units);
-  return units;
 }
 
 // Brings the cells the unit's namespace owns directly up in the two bodies the
@@ -316,19 +271,15 @@ auto PopulateNamespaceOwnStorage(
   return {};
 }
 
-// A namespace's initializers run exactly once, and whichever call reaches them
-// first is the one that runs them: the design's bring-up reaches every
-// namespace, and a namespace whose own initializers read another's cells
-// reaches that one ahead of its own (LRM 26.2 / 10.5). Taking the claim before
-// descending is what makes running once true and what ends a cycle among them.
-// The order LRM 26.2 leaves open is therefore these calls executed.
-//
-// A read reaches another unit's cell, so that unit is already one this one
-// references; the call it adds here names no declaration the target did not
-// publish.
+// Has the body `code`, which gives the namespace's cells their declared values,
+// run them inside the namespace's own extent, once, after what they use. The
+// design's bring-up reaches every namespace, and whatever uses this one ahead
+// of its own initializers reaches it too (LRM 26.2 / 10.5), so whichever call
+// comes first is the one that runs them. Taking the claim before descending is
+// what makes running once true and what ends a cycle.
 void GuardNamespaceInitialization(
-    mir::CompilationUnit& unit, mir::CallableCode& code,
-    std::span<const std::string> reads) {
+    const UnitLowerer& unit_lowerer, mir::CallableCode& code) {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Block outer;
   mir::Builder outer_builder(outer, source::SpanId{});
   const mir::ExprId name =
@@ -346,19 +297,8 @@ void GuardNamespaceInitialization(
 
   mir::Block bring_up;
   mir::Builder bring_up_builder(bring_up, source::SpanId{});
-  for (const std::string& read : reads) {
-    bring_up_builder.AppendStmt(
-        mir::ExprStmt{
-            .expr = bring_up_builder.Add(
-                mir::MakeCallExpr(
-                    mir::Direct{
-                        .target =
-                            mir::ExternalBringUpTarget{
-                                .unit_name = read,
-                                .entry =
-                                    mir::BringUpEntry::kInitializeStorage}},
-                    {}, unit.builtins.void_type))});
-  }
+  AppendInitializationOfWhatIsUsed(unit_lowerer, bring_up_builder, code.Body());
+  WrapInNamespaceStaticInitExtent(unit_lowerer, code.Body());
   const mir::BlockId initializers =
       bring_up_builder.AddScope(std::move(code.Body()));
   bring_up_builder.AppendStmt(mir::BlockStmt{.scope = initializers});
@@ -376,9 +316,7 @@ void GuardNamespaceInitialization(
 // publishes all three entries. One that owns no cell publishes a body that
 // installs none, one that initializes none and one that activates none -- zero
 // declarations is a count, not another kind of unit -- so the design root calls
-// each without first finding out what this one supplied. What the value body
-// reads of other units is read off the initializers before the extent is
-// wrapped around them, and becomes calls that body makes.
+// each without first finding out what this one supplied.
 //
 // Where the unit is an object of the run (`described`), installing its
 // storage is where the design brings it up, so the install body ends handing
@@ -389,9 +327,7 @@ void PublishNamespaceStorageBringUp(
     mir::CallableCode install_code, mir::CallableCode value_code,
     mir::CallableCode activate_code,
     std::optional<mir::ScopeDeclarations> described, source::SpanId span) {
-  const std::vector<std::string> reads = UnitsReadBy(unit, value_code.Body());
-  WrapInNamespaceStaticInitExtent(unit_lowerer, value_code.Body());
-  GuardNamespaceInitialization(unit, value_code, reads);
+  GuardNamespaceInitialization(unit_lowerer, value_code);
 
   const mir::CallableId install_storage = unit.TakeNamespaceCallable();
   const mir::CallableId initialize_storage = unit.TakeNamespaceCallable();
@@ -595,104 +531,17 @@ auto UnitLowerer::SettlePublishedScope(
   }
 
   // Then one virtual method per operation of each class the unit declares in
-  // the scope, which each body realizing the scope answers with the code it
-  // compiled for it: the constructor of a class that has one, every method the
-  // declaration does not leave pure (LRM 8.21), what `randomize()` and a
-  // shallow copy ask of the class (LRM 18.6, 8.12), the form a waited
-  // evaluation calls of each function (LRM 9.4.2), the form a constant function
-  // call runs of each static method one may call (LRM 13.4.3), and the
-  // completing of each run-time class of it and the giving of its static
-  // properties their declared values (LRM 6.22, 10.5). Which there are and what
-  // each takes are read off the declarations, so a body whose construction
-  // built none of the scope states them alike.
-  std::vector<ClassCodeSlot> class_code;
-  const auto introduce = [&](const support::DefPath& path,
-                             mir::CallableId operation_of,
-                             std::string_view operation,
-                             const mir::CallableCode& code) {
-    const mir::CallableId method = unit_.TakeClassCallable(published);
-    introduce_pure(method);
-    class_code.push_back(
-        ClassCodeSlot{
-            .operation_of = operation_of,
-            .slot = method,
-            .name =
-                std::format("{} {}", support::DefPathIdentity(path), operation),
-            .operation = code});
-  };
+  // the scope, a covergroup's among them, which each body realizing the scope
+  // answers with the code it compiled for it.
   for (const hir::ClassId hir_class : InstanceClassesOf(signature.class_path)) {
-    const hir::ClassDeclaration& declared =
-        hir_->classes.Declaration(hir_class);
-    const mir::ClassId cls = ClassIdentity(hir_class);
     const support::DefPath& path = hir_->classes.PathOf(hir_class);
-    if (declared.constructor.has_value()) {
-      introduce(
-          path, ClassConstructor(cls), "new",
-          ClassConstructorPrototype(*this, hir_class));
-    }
-    for (const hir::MethodId method : declared.methods.Ids()) {
-      const hir::DeclaredMethod& m = declared.methods.Get(method);
-      if (hir::IsLeftAbstract(m.dispatch)) continue;
-      introduce(
-          path, ClassMethodCallable(cls, method), m.prototype.name,
-          ClassMethodPrototype(*this, hir_class, method));
-    }
-    const ClassCallables& callables = ClassCallablesOf(hir_class);
-    if (callables.hooks.has_value()) {
-      for (const auto& [body, callback] : callables.hooks->Callbacks()) {
-        introduce(
-            path, body,
-            std::format("hook {}", support::LibraryCallbackName(callback)),
-            ClassHookPrototype(*this, hir_class, callback));
-      }
-      introduce(
-          path, callables.hooks->copy_assignment, "copy assignment",
-          ClassCopyAssignmentPrototype(unit_, SelfPointerTo(cls)));
-    }
-    for (const auto& [method, form] : callables.reporting_forms) {
-      const std::string operation = std::format(
-          "{} reporting", declared.methods.Get(method).prototype.name);
-      const mir::CallableCode prototype =
-          ClassMethodPrototype(*this, hir_class, method);
-      introduce(path, form, operation, prototype);
-    }
-    for (const auto& [method, form] : callables.constant_forms) {
-      introduce(
-          path, form,
-          std::format(
-              "{} constant", declared.methods.Get(method).prototype.name),
-          ClassMethodPrototype(*this, hir_class, method));
-    }
-    if (callables.link.has_value()) {
-      introduce(
-          path, *callables.link, "link", RunTimeClassOperationPrototype(unit_));
-    }
-    if (callables.initialize.has_value()) {
-      introduce(
-          path, *callables.initialize, "initialize",
-          RunTimeClassOperationPrototype(unit_));
+    for (ClassOperation& operation : ClassOperationsOf(hir_class)) {
+      IntroduceClassCode(published, path, std::move(operation));
     }
   }
-  // A covergroup's class has four operations besides its constructor and the
-  // recording of its instance, each the code of the scope declaring it.
   for (const hir::CovergroupId covergroup :
        InstanceCovergroupsOf(signature.class_path)) {
-    const mir::ClassId cls = CovergroupClassIdentity(covergroup);
-    const support::DefPath& path = hir_->covergroups.PathOf(covergroup);
-    const auto operation = [&](mir::CallableId operation_of,
-                               std::string_view name) {
-      introduce(
-          path, operation_of, name,
-          CovergroupOperationPrototype(*this, covergroup, operation_of));
-    };
-    introduce(
-        path, DeclaringInstanceRecorderOf(cls), "record instance",
-        ClassDeclaringInstanceRecorderPrototype(
-            unit_, SelfPointerTo(cls), unit_.builtins.scope_ptr));
-    operation(ClassConstructor(cls), "new");
-    for (const CovergroupOperation& made : CovergroupOperations()) {
-      operation(ClassCallableAt(cls, made.position), made.name);
-    }
+    IntroduceCovergroupCode(published, covergroup);
   }
 
   std::vector<mir::FieldId> slots;
@@ -712,8 +561,7 @@ auto UnitLowerer::SettlePublishedScope(
                              .cls = published,
                              .field_types = std::move(field_types),
                              .published = PublishedLayoutAt(signature, slots)},
-                     .subroutines = std::move(subroutines),
-                     .class_code = std::move(class_code)});
+                     .subroutines = std::move(subroutines)});
   return settled.first->second.layout.published;
 }
 
@@ -761,30 +609,86 @@ auto UnitLowerer::InstanceClassesOf(const support::DefPath& scope) const
   return classes;
 }
 
+auto UnitLowerer::HoldsCodeApart(hir::ClassId cls) const -> bool {
+  return hir::HasRunTimeClass(hir_->classes.Declaration(cls)) &&
+         (hir::RootsAnObject(hir_->definition) ||
+          std::holds_alternative<hir::ClassSpecialization>(
+              hir_->definition.form));
+}
+
+auto UnitLowerer::ClassCodeIntroducerOf(hir::ClassId cls) const
+    -> mir::ClassId {
+  const std::optional<support::DefPath>& scope =
+      hir_->classes.Declaration(cls).instance_scope;
+  return scope.has_value() ? PublishedClassOf(*scope) : StaticsClassOf(cls);
+}
+
+void UnitLowerer::IntroduceClassCode(
+    mir::ClassId introducer, const support::DefPath& path,
+    ClassOperation operation) {
+  const mir::CallableId method = unit_.TakeClassCallable(introducer);
+  unit_.StateDispatchRole(method, mir::IntroducesVirtualSlot{.is_pure = true});
+  IntroducedClassCode& introduced = class_code_[introducer];
+  introduced.by_operation.emplace(operation.callable, introduced.slots.size());
+  introduced.slots.push_back(
+      ClassCodeSlot{
+          .operation_of = operation.callable,
+          .slot = method,
+          .name = std::format(
+              "{} {}", support::DefPathIdentity(path), operation.name),
+          .operation = std::move(operation.prototype)});
+}
+
+void UnitLowerer::IntroduceCovergroupCode(
+    mir::ClassId introducer, hir::CovergroupId covergroup) {
+  const mir::ClassId cls = CovergroupClassIdentity(covergroup);
+  const support::DefPath& path = hir_->covergroups.PathOf(covergroup);
+  const auto introduce = [&](mir::CallableId operation, std::string_view name,
+                             mir::CallableCode prototype) {
+    IntroduceClassCode(
+        introducer, path,
+        ClassOperation{
+            .callable = operation,
+            .name = std::string(name),
+            .prototype = std::move(prototype)});
+  };
+  introduce(
+      DeclarerRecorderOf(cls), "record declarer",
+      ClassDeclarerRecorderPrototype(
+          unit_, SelfPointerTo(cls), *DeclarerTypeOf(*this, covergroup)));
+  const auto operation = [&](mir::CallableId of, std::string_view name) {
+    introduce(of, name, CovergroupOperationPrototype(*this, covergroup, of));
+  };
+  operation(ClassConstructor(cls), "new");
+  for (const CovergroupOperation& made : CovergroupOperations()) {
+    operation(ClassCallableAt(cls, made.position), made.name);
+  }
+}
+
+auto UnitLowerer::ClassCodeIntroducedBy(mir::ClassId introducer) const
+    -> std::span<const ClassCodeSlot> {
+  const auto introduced = class_code_.find(introducer);
+  if (introduced == class_code_.end()) return {};
+  return introduced->second.slots;
+}
+
 auto UnitLowerer::ClassCodeSlotOf(
-    mir::ClassId published, mir::CallableId operation) const
-    -> mir::CallableId {
-  for (const ClassCodeSlot& code : published_scopes_.at(published).class_code) {
-    if (code.operation_of == operation) return code.slot;
+    mir::ClassId introducer, mir::CallableId operation) const
+    -> const ClassCodeSlot& {
+  if (const auto introduced = class_code_.find(introducer);
+      introduced != class_code_.end()) {
+    const IntroducedClassCode& code = introduced->second;
+    if (const auto at = code.by_operation.find(operation);
+        at != code.by_operation.end()) {
+      return code.slots.at(at->second);
+    }
   }
   throw InternalError(
       std::format(
-          "UnitLowerer::ClassCodeSlotOf: the class {} published of a scope "
-          "introduces no method for callable {} of a class the scope declares "
-          "-- please report this as a bug",
-          published.value, operation.value));
-}
-
-auto UnitLowerer::ClassCodePrototypeOf(
-    mir::ClassId published, mir::CallableId operation) const
-    -> const mir::CallableCode& {
-  for (const ClassCodeSlot& code : published_scopes_.at(published).class_code) {
-    if (code.operation_of == operation) return code.operation;
-  }
-  throw InternalError(
-      "UnitLowerer::ClassCodePrototypeOf: a scope's published class "
-      "introduces a method for every operation of each class the scope "
-      "declares -- please report this as a bug");
+          "UnitLowerer::ClassCodeSlotOf: the class {} introduces no method for "
+          "callable {}, an operation of a class whose code it answers -- "
+          "please report this as a bug",
+          introducer.value, operation.value));
 }
 
 auto UnitLowerer::ClassCallableAt(
@@ -827,7 +731,9 @@ auto UnitLowerer::TakeClassCallables(hir::ClassId cls) -> ClassCallables {
       .constant_forms = {},
       .property_initializers = {},
       .link = std::nullopt,
-      .initialize = std::nullopt};
+      .prepare = std::nullopt,
+      .initialize = std::nullopt,
+      .activate = std::nullopt};
   if (!declared.is_interface_class) {
     const auto calls_declared = [&](hir::MethodId method) {
       return ClassObjectHooks::CallsDeclared{.body = take(), .method = method};
@@ -873,13 +779,78 @@ auto UnitLowerer::TakeClassCallables(hir::ClassId cls) -> ClassCallables {
       taken.property_initializers.emplace_back(property, take());
     }
   }
-  if (declared.of_instances) {
-    taken.link = take();
-    if (RecordsRunTimeClass(declared)) {
-      taken.initialize = take();
-    }
+  switch (declared.run_time_classes) {
+    case hir::RunTimeClassMaker::kNone:
+    case hir::RunTimeClassMaker::kProgram:
+      break;
+    case hir::RunTimeClassMaker::kInstance:
+      taken.link = take();
+      taken.prepare = take();
+      break;
+  }
+  if (hir::HasRunTimeClass(declared)) {
+    taken.initialize = take();
+    if (!declared.instance_scope.has_value()) taken.activate = take();
   }
   return taken;
+}
+
+auto UnitLowerer::ClassOperationsOf(hir::ClassId hir_class)
+    -> std::vector<ClassOperation> {
+  const hir::ClassDeclaration& declared = hir_->classes.Declaration(hir_class);
+  const mir::ClassId cls = ClassIdentity(hir_class);
+  std::vector<ClassOperation> operations;
+  const auto add = [&](mir::CallableId callable, std::string name,
+                       mir::CallableCode prototype) {
+    operations.push_back(
+        ClassOperation{
+            .callable = callable,
+            .name = std::move(name),
+            .prototype = std::move(prototype)});
+  };
+  if (declared.constructor.has_value()) {
+    add(ClassConstructor(cls), "new",
+        ClassConstructorPrototype(*this, hir_class));
+  }
+  for (const hir::MethodId method : declared.methods.Ids()) {
+    const hir::DeclaredMethod& m = declared.methods.Get(method);
+    if (hir::IsLeftAbstract(m.dispatch)) continue;
+    add(ClassMethodCallable(cls, method), m.prototype.name,
+        ClassMethodPrototype(*this, hir_class, method));
+  }
+  const ClassCallables& callables = ClassCallablesOf(hir_class);
+  if (callables.hooks.has_value()) {
+    for (const auto& [body, callback] : callables.hooks->Callbacks()) {
+      add(body, std::format("hook {}", support::LibraryCallbackName(callback)),
+          ClassHookPrototype(*this, hir_class, callback));
+    }
+    add(callables.hooks->copy_assignment, "copy assignment",
+        ClassCopyAssignmentPrototype(unit_, SelfPointerTo(cls)));
+  }
+  const auto add_form = [&](hir::MethodId method, mir::CallableId form,
+                            std::string_view of) {
+    add(form,
+        std::format("{} {}", declared.methods.Get(method).prototype.name, of),
+        ClassMethodPrototype(*this, hir_class, method));
+  };
+  for (const auto& [method, form] : callables.reporting_forms) {
+    add_form(method, form, "reporting");
+  }
+  for (const auto& [method, form] : callables.constant_forms) {
+    add_form(method, form, "constant");
+  }
+  const auto add_run_time_class_operation =
+      [&](const std::optional<mir::CallableId>& callable,
+          std::string_view done) {
+        if (!callable.has_value()) return;
+        add(*callable, std::format("{} run-time class", done),
+            RunTimeClassOperationPrototype(unit_));
+      };
+  add_run_time_class_operation(callables.link, "link");
+  add_run_time_class_operation(callables.prepare, "prepare");
+  add_run_time_class_operation(callables.initialize, "initialize");
+  add_run_time_class_operation(callables.activate, "activate");
+  return operations;
 }
 
 auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
@@ -893,9 +864,12 @@ auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
   // naming the class it extends or whose behavior it overrides. Nothing here
   // reads a declaration, so no declaration has to settle before another.
   class_identities_ =
-      base::Translation<hir::ClassId, mir::ClassId>{hir_->classes.size()};
-  for (std::size_t i = 0; i < hir_->classes.size(); ++i) {
-    class_identities_.Append(unit_.DeclareClass());
+      base::Translation<hir::ClassId, std::optional<mir::ClassId>>{
+          hir_->classes.size()};
+  for (const hir::ClassId id : hir_->classes.Ids()) {
+    class_identities_.Append(
+        hir_->classes.IsOnlyHeld(id) ? std::nullopt
+                                     : std::optional{unit_.DeclareClass()});
   }
   covergroup_identities_ = base::Translation<hir::CovergroupId, mir::ClassId>{
       hir_->covergroups.size()};
@@ -905,12 +879,10 @@ auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
   // So does what a peer names of a class: each method a class declares, which
   // a class extending it overrides and a call names, and each operation of the
   // class a covergroup is written as, at the position every unit counts it at;
-  // the body answering an object's run-time class, which the definition of
-  // every class extending the one declaring it enters; the body recording in a
-  // new object of a covergroup's class the instance it belongs to, which
-  // whatever creates the object and a class extending it call; its
-  // construction; and, for a class of instances, the class its run-time classes
-  // hold its static properties in, which every body reaching one names.
+  // the body recording in a new object of a covergroup's class what declares
+  // the covergroup, which whatever creates the object and a class extending it
+  // call; its construction; and the class its run-time classes hold its static
+  // properties in, where it has any, which every body reaching one names.
   for (const hir::ClassId hir_id : hir_->classes.Ids()) {
     if (!hir_->classes.HasDeclaration(hir_id)) continue;
     const hir::ClassDeclaration& declared = hir_->classes.Declaration(hir_id);
@@ -918,10 +890,7 @@ auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
     for (std::size_t m = 0; m < declared.methods.size(); ++m) {
       unit_.TakeClassCallable(id);
     }
-    if (DeclaresRunTimeClassMember(hir_->classes, declared)) {
-      run_time_class_getters_.emplace(id, unit_.TakeClassCallable(id));
-    }
-    if (RecordsRunTimeClass(declared)) {
+    if (hir::HasRunTimeClass(declared)) {
       statics_classes_.emplace(hir_id, unit_.DeclareClass());
     }
     if (declared.constructor.has_value()) {
@@ -937,8 +906,8 @@ auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
     for (std::size_t i = 0; i < CovergroupOperations().size(); ++i) {
       unit_.TakeClassCallable(id);
     }
-    if (TakesDeclaringInstance(*this, covergroup)) {
-      declaring_instance_recorders_.emplace(id, unit_.TakeClassCallable(id));
+    if (DeclarerKindOf(*this, covergroup).has_value()) {
+      declarer_recorders_.emplace(id, unit_.TakeClassCallable(id));
     }
     unit_.TakeClassConstructor(id);
   }
@@ -986,7 +955,27 @@ auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
   }
 
   for (const hir::ClassId published : hir_->classes.ImportedIds()) {
-    DeclarePublishedClass(published);
+    if (!hir_->classes.IsOnlyHeld(published)) DeclarePublishedClass(published);
+  }
+  // What a specialization's classes do is reached through the object each
+  // run-time class holds its static properties in (LRM 8.25). A scope's
+  // published class introduces the methods for the classes it declares where
+  // its own shape is settled.
+  for (const hir::ClassId own : hir_->classes.OwnIds()) {
+    if (!HoldsCodeApart(own) ||
+        hir_->classes.Declaration(own).instance_scope.has_value()) {
+      continue;
+    }
+    for (ClassOperation& operation : ClassOperationsOf(own)) {
+      IntroduceClassCode(
+          StaticsClassOf(own), hir_->classes.PathOf(own), std::move(operation));
+    }
+    // A covergroup the class embeds is one more declaration of the class (LRM
+    // 19.4), so what it does is reached the same way.
+    for (const hir::CovergroupId embedded :
+         hir::EmbeddedCovergroupsOf(hir_->classes.Declaration(own).methods)) {
+      IntroduceCovergroupCode(StaticsClassOf(own), embedded);
+    }
   }
   // The class another unit writes for each of its covergroups this one names,
   // laid out from what it published (LRM 26.3).
@@ -997,7 +986,7 @@ auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
       continue;
     }
     const hir::CovergroupKey& key = hir_->covergroups.KeyOf(published);
-    DeclareIncompleteClass(id, key.unit_name, key.path);
+    unit_.DefineClass(id, IncompleteClass(id, key));
   }
 
   // Each scope class of another unit this unit reaches is declared before any
@@ -1009,9 +998,9 @@ auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
     if (hir_->scope_classes.HasSignature(id)) {
       DeclarePublishedScopeClass(id, hir_->scope_classes.Signature(id));
     } else if (!hir_->scope_classes.IsOwn(id)) {
-      const hir::ScopeClassKey& key = hir_->scope_classes.KeyOf(id);
-      DeclareIncompleteClass(
-          ScopeClassIdentity(id), key.unit_name, key.class_path);
+      const mir::ClassId cls = ScopeClassIdentity(id);
+      unit_.DefineClass(
+          cls, IncompleteClass(cls, hir_->scope_classes.KeyOf(id)));
     }
   }
 
@@ -1038,7 +1027,7 @@ auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
       const mir::ClassId id = ClassIdentity(own);
       mir::Class stated = StateClassFromDeclaration(*this, own);
       unit_.DefineClass(id, std::move(stated));
-      if (RecordsRunTimeClass(hir_->classes.Declaration(own))) {
+      if (hir::HasRunTimeClass(hir_->classes.Declaration(own))) {
         DefineStaticsClass(*this, own);
       }
     }
@@ -1133,18 +1122,17 @@ void UnitLowerer::PopulateModuleRoot(
   }
   if (Reported()) return;
 
-  std::map<mir::CallableId, mir::BlockBodyOrdinal> block_entries;
   for (const hir::BlockBodyId id : hir_->block_bodies.Ids()) {
-    block_entries.emplace(
+    unit_.object_entries.emplace(
         tree.blocks[id.value]->PublishBlockEntry(), BlockBodyOrdinalOf(id));
   }
   const std::span<const ConstructionValue> handed = root.ConstructionValues();
-  unit_.content = mir::RootedTree{
-      .root = *top_r,
-      .object_entry = PublishObjectEntry(
+  unit_.content = mir::RootedTree{.root = *top_r};
+  unit_.object_entries.emplace(
+      PublishObjectEntry(
           unit_, hir_->root_scope.span, *top_r, handed,
           root.ConstructionTable()),
-      .block_entries = std::move(block_entries)};
+      mir::RootObject{});
   StateDeclaredData();
 }
 
@@ -1175,14 +1163,15 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
   // (LRM 19.3). Nothing replicates one, so one sampled where a block of the
   // namespace begins or ends keeps the event that block triggers for its type
   // itself, and its shape is settled before those blocks are given what they
-  // trigger.
+  // trigger. One a class embeds is lowered with that class.
   std::deque<CovergroupLowerer> covergroup_lowerers;
   BlockEventTriggers block_events;
   for (const hir::ReplicatedCovergroup& covergroup :
        scope.replicated_covergroups) {
-    CovergroupLowerer& lowerer =
-        covergroup_lowerers.emplace_back(*this, covergroup, nullptr);
-    lowerer.DeclareShape(nullptr, std::nullopt);
+    if (IsEmbeddedInAClass(*this, covergroup.id)) continue;
+    CovergroupLowerer& lowerer = covergroup_lowerers.emplace_back(
+        *this, covergroup.id, covergroup.code, nullptr);
+    lowerer.DeclareShape(std::nullopt, std::nullopt);
     lowerer.AddTypeBlockEvents(block_events);
   }
   const DeclaredScopes package_scopes = ScopesOwningDisableTargets(
@@ -1331,7 +1320,8 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
     class_lowerer.PopulateBodies(namespace_frame, namespace_bring_up);
   }
   for (CovergroupLowerer& covergroup_lowerer : covergroup_lowerers) {
-    covergroup_lowerer.PopulateBodies(namespace_frame, namespace_bring_up);
+    covergroup_lowerer.PopulateBodies(
+        namespace_frame, namespace_bring_up, std::nullopt);
   }
 
   const SubroutineStatics kept_for_every_call(scope);
@@ -1412,7 +1402,7 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
     const mir::CallableId body = unit_.TakeNamespaceCallable();
     unit_.StateCallable(body, std::move(process.code));
     AppendDesignRootProcessRegistration(
-        *this, activate_frame, body, process.written_at);
+        *this, activate_frame, body, {}, process.written_at);
   }
   ArmSampledPlaces(own_code, activate_frame, sampled_places);
   for (mir::Stmt& fill : fills) {
@@ -1444,9 +1434,26 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
             .name = std::move(entry.linkage.foreign_name), .body = entry_id});
   }
 
-  PublishNamespaceStorageBringUp(
-      *this, unit_, std::move(install_code), std::move(value_code),
-      std::move(activate_code), std::move(described), namespace_frame.span);
+  if (std::holds_alternative<std::monostate>(hir_->code_of)) {
+    PublishNamespaceStorageBringUp(
+        *this, unit_, std::move(install_code), std::move(value_code),
+        std::move(activate_code), std::move(described), namespace_frame.span);
+  } else {
+    // Everything a specialization keeps is its run-time class's, so nothing
+    // the namespace itself would bring up is left over.
+    for (const mir::CallableCode* code :
+         {&install_code, &value_code, &activate_code}) {
+      if (!code->Body().root_stmts.empty()) {
+        throw InternalError(
+            std::format(
+                "UnitLowerer::RunNamespace: the specializations of unit '{}' "
+                "keep something their run-time classes do not -- please report "
+                "this as a bug",
+                hir_->name));
+      }
+    }
+    unit_.content = mir::SpecializationCode{};
+  }
   StateDeclaredData();
 
   return std::move(unit_);
@@ -1490,19 +1497,31 @@ auto UnitLowerer::SelfPointerTo(mir::ClassId cls) const -> mir::TypeId {
           .mutability = support::Mutability::kMutable}});
 }
 
-auto UnitLowerer::DeclareIncompleteClass(
-    mir::ClassId id, std::string unit_name, support::DefPath class_path)
-    -> void {
-  unit_.DefineClass(
-      id, IncompleteClass(id, std::move(unit_name), std::move(class_path)));
+auto UnitLowerer::IncompleteClass(
+    mir::ClassId id, const hir::ClassKey& key) const -> mir::Class {
+  mir::Class declared{};
+  declared.defining_unit = key.unit_name;
+  declared.specialization = hir::TextOf(key.specialization);
+  declared.identity = key.class_path;
+  declared.self_pointer_type = SelfPointerTo(id);
+  return declared;
 }
 
 auto UnitLowerer::IncompleteClass(
-    mir::ClassId id, std::string unit_name, support::DefPath class_path) const
-    -> mir::Class {
+    mir::ClassId id, const hir::CovergroupKey& key) const -> mir::Class {
   mir::Class declared{};
-  declared.defining_unit = std::move(unit_name);
-  declared.identity = std::move(class_path);
+  declared.defining_unit = key.unit_name;
+  declared.specialization = hir::TextOf(key.specialization);
+  declared.identity = key.path;
+  declared.self_pointer_type = SelfPointerTo(id);
+  return declared;
+}
+
+auto UnitLowerer::IncompleteClass(
+    mir::ClassId id, const hir::ScopeClassKey& key) const -> mir::Class {
+  mir::Class declared{};
+  declared.defining_unit = key.unit_name;
+  declared.identity = key.class_path;
   declared.self_pointer_type = SelfPointerTo(id);
   return declared;
 }
@@ -1513,31 +1532,23 @@ auto UnitLowerer::DeclarePublishedClass(hir::ClassId cls) -> void {
   // A class only named here -- a handle's type, never reached into -- is
   // declared with nothing of what it declares, as an incomplete type is.
   if (!hir_->classes.HasDeclaration(cls)) {
-    DeclareIncompleteClass(id, key.unit_name, key.class_path);
+    unit_.DefineClass(id, IncompleteClass(id, key));
     return;
   }
-  mir::Class declared = IncompleteClass(id, key.unit_name, key.class_path);
+  mir::Class declared = IncompleteClass(id, key);
   const hir::ClassDeclaration& published = hir_->classes.Declaration(cls);
   StateDeclaredLayout(cls, declared);
-  // The body answering an object's run-time class is the other unit's, which
-  // the definition of a class here extending this one enters as its own.
-  if (DeclaresRunTimeClassMember(hir_->classes, published)) {
-    const mir::CallableId getter = RunTimeClassGetterOf(id);
-    unit_.StateClassCallable(
-        getter, std::nullopt,
-        ClassRunTimeClassPrototype(unit_, declared.self_pointer_type));
-    declared.run_time_class = getter;
-  }
   // Each run-time class holds its static properties in an object of a class
   // the other unit defines too, laid out alike from the declaration.
-  if (RecordsRunTimeClass(published)) {
+  if (hir::HasRunTimeClass(published)) {
     unit_.DefineClass(
         StaticsClassOf(cls),
-        StaticsClassFromDeclaration(*this, cls, key.unit_name));
+        StaticsClassFromDeclaration(
+            *this, cls, declared.defining_unit, declared.specialization));
   }
-  // A class of no instance keeps its static properties itself, each at the
-  // position its declaration gives it.
-  if (!published.of_instances) {
+  // A class with no run-time class keeps its static properties itself, each at
+  // the position its declaration gives it.
+  if (!hir::HasRunTimeClass(published)) {
     for (const hir::StaticPropertyId prop : published.static_properties.Ids()) {
       const hir::DeclaredStatic& property =
           published.static_properties.Get(prop);
@@ -1667,7 +1678,7 @@ auto UnitLowerer::DeclarePublishedScopeClass(
   // introduces and leaves to the classes realizing the scope, in the order the
   // signature gives them, stated with what a call of it hands over, as the
   // unit defining it states it.
-  mir::Class declared = IncompleteClass(id, key.unit_name, key.class_path);
+  mir::Class declared = IncompleteClass(id, key);
   declared.base = mir::ClassRef{mir::ObjectTreeRootRef{}};
   std::vector<mir::FieldId> slots;
   std::vector<mir::TypeId> field_types;
@@ -1730,30 +1741,15 @@ auto UnitLowerer::ScopeClassLayoutOf(hir::ScopeClassId hir_id) const
   return it->second;
 }
 
-auto UnitLowerer::DeclaringInstanceRecorderOf(mir::ClassId cls) const
+auto UnitLowerer::DeclarerRecorderOf(mir::ClassId cls) const
     -> mir::CallableId {
-  const auto it = declaring_instance_recorders_.find(cls);
-  if (it == declaring_instance_recorders_.end()) {
+  const auto it = declarer_recorders_.find(cls);
+  if (it == declarer_recorders_.end()) {
     throw InternalError(
         std::format(
-            "UnitLowerer::DeclaringInstanceRecorderOf: class {} is no class of "
-            "a covergroup "
-            "belonging to an instance, and so took no body recording one -- "
-            "please report this as a bug",
-            cls.value));
-  }
-  return it->second;
-}
-
-auto UnitLowerer::RunTimeClassGetterOf(mir::ClassId cls) const
-    -> mir::CallableId {
-  const auto it = run_time_class_getters_.find(cls);
-  if (it == run_time_class_getters_.end()) {
-    throw InternalError(
-        std::format(
-            "UnitLowerer::RunTimeClassGetterOf: class {} declares no member "
-            "recording an object's run-time class, and so took no body "
-            "answering it -- please report this as a bug",
+            "UnitLowerer::DeclarerRecorderOf: class {} is no class of a "
+            "covergroup whose declarer tells its type from others, and so took "
+            "no body recording one -- please report this as a bug",
             cls.value));
   }
   return it->second;
@@ -1763,9 +1759,9 @@ auto UnitLowerer::StaticsClassOf(hir::ClassId cls) const -> mir::ClassId {
   const auto it = statics_classes_.find(cls);
   if (it == statics_classes_.end()) {
     throw InternalError(
-        "UnitLowerer::StaticsClassOf: only a class of instances this unit "
-        "names with its declaration holds its static properties in a class of "
-        "their own -- please report this as a bug");
+        "UnitLowerer::StaticsClassOf: only a class with run-time classes this "
+        "unit names with its declaration holds its static properties in a "
+        "class of their own -- please report this as a bug");
   }
   return it->second;
 }
@@ -1825,7 +1821,11 @@ void UnitLowerer::StateDeclaredLayout(
   for (const hir::ClassId iface : declared.implements) {
     stated.implements.push_back(ClassIdentity(iface));
   }
-  LayOutClassFields(ClassFieldsOf(cls), stated.fields, stated.named_fields);
+  stated.run_time_class =
+      LayOutClassFields(ClassFieldsOf(cls), stated.fields, stated.named_fields);
+  if (hir::HasRunTimeClass(declared)) {
+    stated.statics = StaticsClassOf(cls);
+  }
 }
 
 auto UnitLowerer::RunTimeClassMemberOf(hir::ClassId cls) const
@@ -1840,24 +1840,17 @@ auto UnitLowerer::RunTimeClassMemberOf(hir::ClassId cls) const
   }
   hir::ClassId first = cls;
   std::uint32_t super_depth = 0;
-  while (ExtendsClassOfInstances(classes, classes.Declaration(first))) {
+  while (ExtendsClassWithRunTimeClass(classes, classes.Declaration(first))) {
     first = *classes.Declaration(first).base;
     ++super_depth;
   }
-  // The member is where the first class's own layout places it.
-  base::Arena<mir::FieldDecl, mir::FieldId> slots;
-  std::vector<mir::NamedField> named;
-  const std::optional<mir::FieldId> member =
-      LayOutClassFields(ClassFieldsOf(first), slots, named);
-  if (!member.has_value()) {
-    throw InternalError(
-        "RunTimeClassMemberOf: the first class of a lineage recording a "
-        "run-time class declares no member for it -- please report this as a "
-        "bug");
-  }
+  // The first class of the lineage declares the member, after its properties.
+  const auto properties =
+      static_cast<std::uint32_t>(classes.Declaration(first).properties.size());
   return RunTimeClassThroughMember{
       .member =
-          mir::ClassFieldTarget{.owner = ClassIdentity(first), .slot = *member},
+          mir::ClassFieldTarget{
+              .owner = ClassIdentity(first), .slot = mir::FieldId{properties}},
       .super_depth = super_depth};
 }
 
@@ -1963,10 +1956,10 @@ auto UnitLowerer::TranslateClassPropertyTarget(
 
 auto UnitLowerer::TranslateStaticPropertyTarget(
     const hir::ClassStaticPropertyTarget& target) -> StaticStorageHome {
-  if (hir_->classes.Declaration(target.owner).of_instances) {
+  if (hir::HasRunTimeClass(hir_->classes.Declaration(target.owner))) {
     throw InternalError(
         "UnitLowerer::TranslateStaticPropertyTarget: a static property of a "
-        "class of instances is reached through a run-time class -- please "
+        "class with a run-time class is reached through that one -- please "
         "report this as a bug");
   }
   if (hir_->classes.IsOwn(target.owner)) {

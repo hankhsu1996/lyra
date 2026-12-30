@@ -25,6 +25,7 @@
 #include "lyra/hir/published_target.hpp"
 #include "lyra/hir/scope_class.hpp"
 #include "lyra/hir/scope_class_id.hpp"
+#include "lyra/hir/specialization_name.hpp"
 #include "lyra/hir/subroutine_prototype.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_definition.hpp"
@@ -147,8 +148,13 @@ using PublishedCovergroupId = base::Id<struct PublishedCovergroupIdTag>;
 // which is what lets every unit's be derived at once, in any order.
 //
 // A unit that publishes nothing has an empty signature rather than none.
+//
+// Specializations of a generic class that are one unit (LRM 8.25) publish alike
+// but for which types they are of, and each has a signature of its own, whose
+// declarations are named as that specialization's.
 struct UnitSignature {
   std::string unit_name;
+  SpecializationName specialization = {};
   // The types the published declarations name, held here rather than named in
   // the publishing unit's pool: a signature is read where that unit's arenas
   // are not, so an identity on one has to index storage the signature carries.
@@ -249,11 +255,12 @@ struct UnitSignature {
 // An importer taking `signature`'s types into a reader's pool `into`, naming
 // every class and covergroup the way the reader's registries do: an identity
 // on a signature indexes the lists the signature carries, so each is answered
-// again by the reader, once.
+// again by the reader, once. What a signature names of the specialization
+// `reader` is the reader's own declaration, where the reader is lowered as one.
 [[nodiscard]] auto ReaderImporter(
-    const UnitSignature& signature, TypePool& into, ClassRegistry& classes,
-    CovergroupRegistry& covergroups, ScopeClassRegistry& scope_classes,
-    TypeImportMemo& memo) -> TypeImporter;
+    const UnitSignature& signature, const SpecializationName& reader,
+    TypePool& into, ClassRegistry& classes, CovergroupRegistry& covergroups,
+    ScopeClassRegistry& scope_classes, TypeImportMemo& memo) -> TypeImporter;
 
 // What `declared` is in the context `importer` takes it into: the same
 // declaration with every type and every identity in it answered again there.

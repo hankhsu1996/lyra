@@ -84,6 +84,15 @@ struct CallableCode {
   // that seldom runs is stated so, since repeating it at each call would grow
   // every caller by steps it does not take.
   bool never_inline = false;
+  // Whether the callable is a thunk, as clang says of a function that only
+  // adjusts how another is entered and as rustc's shims are: it reaches the
+  // code the design wrote and enters it with what it was handed, does nothing
+  // before or after, and answers what that call answers. The one invocation the
+  // source wrote has its formals in that code (LRM 13.5.1), so a thunk has none
+  // of its own: each value it is handed goes on as it came, under a move. One
+  // whose result is a coroutine hands back the execution that code's call
+  // answered and is no coroutine itself.
+  bool is_thunk = false;
 
   // A code skeleton for a callable this program defines, lowered from
   // `lowered_from`: the body starts present and empty, ready for a builder to

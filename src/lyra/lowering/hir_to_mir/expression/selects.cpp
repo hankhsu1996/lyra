@@ -367,6 +367,7 @@ auto BaseStorageFoundBy(ExprLowerer& lowerer, const hir::Expr& expr)
           [](const hir::ElaborationConstantExpr&) {
             return StorageFound::kNone;
           },
+          [](const hir::ResolvedValueExpr&) { return StorageFound::kNone; },
           [](const hir::ValueRangeExpr&) { return StorageFound::kNone; },
           [](const hir::InsideExpr&) { return StorageFound::kNone; },
           [](const hir::InterfaceInstanceAccessExpr&) {

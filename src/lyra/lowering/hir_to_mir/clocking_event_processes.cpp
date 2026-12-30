@@ -20,6 +20,7 @@
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/mir/type_builders.hpp"
 #include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -49,8 +50,12 @@ ClockingEventProcesses::Process::Process(
       frame(ctor_frame.WithSpan(event_written_at)
                 .WithBindings(&bindings)
                 .WithBlock(&each_tick)) {
-  // A namespace has no object for its process to run on (LRM 26.2).
-  if (ctor_frame.current_class.cls != nullptr) {
+  // A namespace has nothing for its process to run on (LRM 26.2), and a
+  // run-time class is itself what its process is handed.
+  if (ctor_frame.own_run_time_class.has_value()) {
+    code.params = {bindings.Declare(
+        RunTimeClassOrigin{}, mir::RunTimeClassPointer(unit.types))};
+  } else if (ctor_frame.current_class.cls != nullptr) {
     code.params = {bindings.Declare(
         ReceiverOrigin{}, ctor_frame.current_class.cls->self_pointer_type)};
   }

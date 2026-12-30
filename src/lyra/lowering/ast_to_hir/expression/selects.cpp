@@ -334,7 +334,9 @@ auto LowerMemberAccessExpr(
         .type = *type_id,
         .data =
             hir::ClassPropertyAccessExpr{
-                .base_value = base_id, .target = *std::move(target)},
+                .base_value = lowerer.Owner().ObjectHavingMembersOf(
+                    target->owner, base_id, frame, span),
+                .target = *target},
         .span = frame.InternSpan(span),
     };
   }

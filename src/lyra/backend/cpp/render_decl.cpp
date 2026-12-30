@@ -348,8 +348,8 @@ void WriteOwnTable(
 // its own, then one for each interface it implements, each declared in
 // the class and defined beside its bodies with the entries the class states.
 //
-//   static const sv_table sv_methods;
-//   const C::sv_table C::sv_methods = {{&B::sv_entry_f}, &C::sv_entry_g};
+//   static sv_table const sv_methods;
+//   C::sv_table const C::sv_methods = {{&B::sv_entry_f}, &C::sv_entry_g};
 void RenderDispatchTables(
     const mir::CompilationUnit& unit, mir::ClassId id, const mir::Class& s,
     DefinedAs defined, TargetText& out, TargetText& code) {
@@ -1024,7 +1024,10 @@ auto RenderUnitDescriptions(
         Overloaded{
             [](const mir::SourceLocation&) {},
             [](const mir::CallableAccesses&) {},
+            [](const mir::MethodAccesses&) {},
             [](const mir::ClassDefinition&) {},
+            [&](const mir::ProgramRunTimeClass&) { define(); },
+            [&](const mir::RunTimeClassPattern&) { define(); },
             [&](const mir::TypedefTypespec&) { define(); },
             [&](const mir::NamespaceDeclarations&) { define(); }},
         key);

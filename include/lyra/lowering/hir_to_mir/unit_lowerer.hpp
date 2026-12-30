@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -171,10 +172,10 @@ struct PropertyField {
 // The fields of an object of a class, as the class this unit defines and every
 // unit declaring it lay them out: each property where the declaration places
 // it, then, where the class keeps one, what the object records of where it was
-// made -- the run-time class, kept by the first class of a lineage that is a
-// type of instances (LRM 6.22, 8.25), or the instance a covergroup belongs to
-// (LRM 19.3). That comes after the properties, since what another unit counts
-// a property's position out of is the properties alone.
+// made -- the run-time class, kept by the first class of a lineage that has any
+// (LRM 6.22, 8.25), or what declares a covergroup (LRM 19.3, 19.4). That comes
+// after the properties, since what another unit counts a property's position
+// out of is the properties alone.
 struct ClassFields {
   std::vector<PropertyField> properties;
   std::optional<mir::TypeId> recorded;
@@ -189,32 +190,31 @@ auto LayOutClassFields(
     std::vector<mir::NamedField>& named) -> std::optional<mir::FieldId>;
 
 // Whether an object of the class records the run-time class it was made of
-// (LRM 6.22, 8.25), whose static properties an object of the class's statics
-// class holds: an interface class of instances has run-time classes too, but
-// no object of its own to record one in and no static property (LRM 8.26).
+// (LRM 6.22, 8.25): an interface class can have run-time classes too, but no
+// object of its own to record one in (LRM 8.26).
 [[nodiscard]] inline auto RecordsRunTimeClass(
     const hir::ClassDeclaration& declared) -> bool {
-  return declared.of_instances && !declared.is_interface_class;
+  return hir::HasRunTimeClass(declared) && !declared.is_interface_class;
 }
 
-// Whether the class extends one that is a type of instances, which is then of
+// Whether the class extends one that has a run-time class, which is then of
 // the same lineage of such classes, the object recording one run-time class for
 // all of them (LRM 6.22, 8.25).
-[[nodiscard]] inline auto ExtendsClassOfInstances(
+[[nodiscard]] inline auto ExtendsClassWithRunTimeClass(
     const hir::ClassRegistry& classes, const hir::ClassDeclaration& declared)
     -> bool {
   return declared.base.has_value() &&
-         classes.Declaration(*declared.base).of_instances;
+         hir::HasRunTimeClass(classes.Declaration(*declared.base));
 }
 
 // Whether the class is the first of its lineage whose object records the
-// run-time class it was made of: it declares the member holding it, and the
-// body answering it, which every class extending it has by inheritance.
+// run-time class it was made of: it declares the member holding it, which every
+// class extending it has by inheritance.
 [[nodiscard]] inline auto DeclaresRunTimeClassMember(
     const hir::ClassRegistry& classes, const hir::ClassDeclaration& declared)
     -> bool {
   return RecordsRunTimeClass(declared) &&
-         !ExtendsClassOfInstances(classes, declared);
+         !ExtendsClassWithRunTimeClass(classes, declared);
 }
 
 // The callables a class this unit declares has beyond the methods it
@@ -227,16 +227,20 @@ auto LayOutClassFields(
 // runs of each static method one may call (LRM 13.4.3), in method order; for
 // each property that is held to a bound from the object's creation on (LRM
 // 7.10.5), in property order, what answers the value it begins with; and, for a
-// class that is a type of instances (LRM 6.22, 8.25), the two the run calls on
-// each run-time class of it -- linking it, and giving its static properties
-// their declared values (LRM 10.5), which an interface class has none of.
+// class with run-time classes (LRM 6.22, 8.25), what the run calls on each --
+// where the run loads it, linking it and making its static properties, which a
+// run-time class the program states names a function for itself; giving them
+// their declared values (LRM 10.5); and, where no instance does it for them,
+// starting to keep what its bodies sample (LRM 16.5.1, 16.9.3).
 struct ClassCallables {
   std::optional<ClassObjectHooks> hooks;
   std::vector<std::pair<hir::MethodId, mir::CallableId>> reporting_forms;
   std::vector<std::pair<hir::MethodId, mir::CallableId>> constant_forms;
   std::vector<std::pair<hir::FieldId, mir::CallableId>> property_initializers;
   std::optional<mir::CallableId> link;
+  std::optional<mir::CallableId> prepare;
   std::optional<mir::CallableId> initialize;
+  std::optional<mir::CallableId> activate;
 };
 
 // The field of a scope's published class each thing the scope published
@@ -271,15 +275,29 @@ struct PublishedSubroutine {
   mir::CallableCode prototype;
 };
 
-// The virtual method a scope's published class introduces for one operation of
-// a class the scope declares, or of the class a covergroup it declares is
-// written as (LRM 6.22, 8.25, 19.3): the operation is a callable of that
-// class, its construction among them, whose owner names the class. What the
-// operation does is the code of the body realizing the scope, so each body
+// One operation of a class whose code is held apart from the class: the
+// callable of the class it is, its construction among them, what it is called,
+// and what its code takes and answers, read off the class's declaration. A
+// method is called what the source calls it, and one the source declares no
+// method for what no identifier spells (LRM 5.6): a keyword, or words apart by
+// a space.
+struct ClassOperation {
+  mir::CallableId callable;
+  std::string name;
+  mir::CallableCode prototype;
+};
+
+// The virtual method introduced for one operation of a class whose code is held
+// apart from it, its construction among them, whose owner names the class. What
+// the operation does is the code of one body among several, so each body
 // overrides the method with the code it compiled, and the class reaches it by
-// dispatching on the instance its object belongs to. Which methods there are
-// follows from the class's declaration alone, so every body stating the class
-// states them alike.
+// dispatching on an object of that body's: for a class a scope declares, and
+// the class a covergroup it declares is written as (LRM 6.22, 19.3), the
+// instance its object belongs to, the method being one of the scope's published
+// class; for a class of a specialization (LRM 8.25), the object its run-time
+// class holds its static properties in, the method being one of that object's
+// class. Which methods there are follows from the class's declaration alone, so
+// every body stating the class states them alike.
 struct ClassCodeSlot {
   mir::CallableId operation_of;
   mir::CallableId slot;
@@ -289,8 +307,15 @@ struct ClassCodeSlot {
   // holds, so no subroutine the scope published shares it.
   std::string name;
   // What the operation's code takes and answers, read off the declaration;
-  // the method takes the scope's object, then that.
+  // the method takes the object it is dispatched on, then that.
   mir::CallableCode operation;
+};
+
+// The methods one class introduces for operations held apart, in the order it
+// introduces them, and where the one for each operation stands among them.
+struct IntroducedClassCode {
+  std::vector<ClassCodeSlot> slots;
+  std::map<mir::CallableId, std::size_t> by_operation;
 };
 
 // What the class a scope published states of one subroutine the scope leaves to
@@ -316,13 +341,10 @@ struct ExternBinding {
 // as one class -- the bodies a generate block came out as at its several
 // places (LRM 27.3) -- so what the signature fixes is held once: where it
 // placed what was published, and each subroutine it published, in the order
-// the signature gave them; then what each class the scopes declare is given
-// alike in every body stating it -- the cells of the static properties the
-// scope does not publish, and a method per operation.
+// the signature gave them.
 struct PublishedScope {
   ScopeClassLayout layout;
   base::Translation<hir::PublishedCallableId, PublishedSubroutine> subroutines;
-  std::vector<ClassCodeSlot> class_code;
 };
 
 // Lowers one HIR compilation unit into one MIR compilation unit, holding that
@@ -478,16 +500,28 @@ class UnitLowerer {
   [[nodiscard]] auto PublishedClassOf(const support::DefPath& scope) const
       -> mir::ClassId;
 
-  // The virtual method the class `published` introduces for the operation
-  // `operation`, a callable of a class its scopes declare.
-  [[nodiscard]] auto ClassCodeSlotOf(
-      mir::ClassId published, mir::CallableId operation) const
-      -> mir::CallableId;
+  // Whether the code of `cls`, a class this unit declares, is held apart from
+  // the class, which is then stated alike whichever body it is stated with: in
+  // the unit of a design element, whose bodies its instances choose among (LRM
+  // 6.22), and in the unit of a class's specializations, whose bodies their
+  // arguments do (LRM 8.25). The run-time class is what the code is found by,
+  // so a class with none holds its own, and a package is written once and has
+  // one body.
+  [[nodiscard]] auto HoldsCodeApart(hir::ClassId cls) const -> bool;
 
-  // What the code of that operation takes and answers.
-  [[nodiscard]] auto ClassCodePrototypeOf(
-      mir::ClassId published, mir::CallableId operation) const
-      -> const mir::CallableCode&;
+  // The class introducing a method for each operation of `cls`, a class this
+  // unit declares whose code is held apart from it.
+  [[nodiscard]] auto ClassCodeIntroducerOf(hir::ClassId cls) const
+      -> mir::ClassId;
+
+  // The virtual methods the class `introducer` introduces for operations of
+  // classes whose code is held apart from them, in the order it introduces
+  // them, and the one among them for the operation `operation`.
+  [[nodiscard]] auto ClassCodeIntroducedBy(mir::ClassId introducer) const
+      -> std::span<const ClassCodeSlot>;
+  [[nodiscard]] auto ClassCodeSlotOf(
+      mir::ClassId introducer, mir::CallableId operation) const
+      -> const ClassCodeSlot&;
 
   // What this unit knows of the scope class `hir_id` records: of one of its
   // own, where that scope's shape placed what was published; of another
@@ -499,13 +533,15 @@ class UnitLowerer {
 
   // What every unit states of the class `cls` from its declaration alone into
   // `stated`: whether it is an interface class, what it extends and
-  // implements, and the fields of an object of it.
+  // implements, the fields of an object of it, which of them records the
+  // object's run-time class, and the class its run-time classes keep its static
+  // properties in an object of.
   void StateDeclaredLayout(hir::ClassId cls, mir::Class& stated) const;
 
   // How an object of the class `cls`, one whose object records its run-time
   // class, keeps the run-time class the class's code runs as: the member of
-  // the first class of its lineage that is a type of instances, which lays it
-  // out after its properties, and the super depth of `cls` below that class.
+  // the first class of its lineage that has run-time classes, which lays it out
+  // after its properties, and the super depth of `cls` below that class.
   [[nodiscard]] auto RunTimeClassMemberOf(hir::ClassId cls) const
       -> RunTimeClassThroughMember;
 
@@ -515,24 +551,18 @@ class UnitLowerer {
   [[nodiscard]] auto ClassFieldsOf(hir::ClassId cls) const -> ClassFields;
 
   // The body that records, in a new object of the class `cls` a covergroup is
-  // written as, the instance the covergroup belongs to, and hands each class
-  // the class extends the instance that one belongs to, before anything else
-  // runs on the object: what creates an object of the class calls it, since
-  // every body run on the object may read it (LRM 8.17, 19.3).
-  [[nodiscard]] auto DeclaringInstanceRecorderOf(mir::ClassId cls) const
+  // written as, what declares the covergroup, and hands each class the class
+  // extends what declares that one, before anything else runs on the object:
+  // what creates an object of the class calls it, since every body run on the
+  // object may read it (LRM 8.17, 19.3).
+  [[nodiscard]] auto DeclarerRecorderOf(mir::ClassId cls) const
       -> mir::CallableId;
 
-  // The body answering, of an object of the class `cls`, the run-time class it
-  // was made of (LRM 6.22, 8.25), where `cls` declares the member recording it:
-  // every unit naming the class with its declaration names it, so the
-  // definition of a class extending `cls` enters it as its own.
-  [[nodiscard]] auto RunTimeClassGetterOf(mir::ClassId cls) const
-      -> mir::CallableId;
-
-  // The class whose object a run-time class of the class `cls`, a type of
-  // instances, holds the class's static properties in (LRM 8.25): one cell
-  // for each, at the property's position, so every unit naming the class lays
-  // it out alike from the declaration.
+  // The class whose object a run-time class of the class `cls` holds the
+  // class's static properties in (LRM 8.25): one cell for each, at the
+  // property's position, so every unit naming the class lays it out alike from
+  // the declaration. In the unit of a specialization it also introduces a
+  // method for each operation of the class.
   [[nodiscard]] auto StaticsClassOf(hir::ClassId cls) const -> mir::ClassId;
 
   // The field of that class holding the cell of `property`.
@@ -605,7 +635,13 @@ class UnitLowerer {
 
   // The class `cls` is, in MIR's terms, whichever unit defines it.
   [[nodiscard]] auto ClassIdentity(hir::ClassId cls) const -> mir::ClassId {
-    return class_identities_.Get(cls);
+    const std::optional<mir::ClassId>& identity = class_identities_.Get(cls);
+    if (!identity.has_value()) {
+      throw InternalError(
+          "UnitLowerer::ClassIdentity: the code names a class it states only "
+          "that it holds handles to -- please report this as a bug");
+    }
+    return *identity;
   }
 
   // The object type of a class, and of the class a covergroup is written as
@@ -616,12 +652,15 @@ class UnitLowerer {
   // The pointer a body of the class `cls` reaches its object through.
   auto SelfPointerTo(mir::ClassId cls) const -> mir::TypeId;
 
-  // The declaration of a class `class_path` of `unit_name` stating nothing of
-  // what it declares, as an incomplete type is, at `id`: what a class this unit
-  // only names is, and what every other declaration of another unit's class
-  // starts from.
-  auto IncompleteClass(
-      mir::ClassId id, std::string unit_name, support::DefPath class_path) const
+  // The declaration of the class `key` names stating nothing of what it
+  // declares, as an incomplete type is, at `id`: what a class this unit only
+  // names is, and what every other declaration of another unit's class starts
+  // from.
+  auto IncompleteClass(mir::ClassId id, const hir::ClassKey& key) const
+      -> mir::Class;
+  auto IncompleteClass(mir::ClassId id, const hir::CovergroupKey& key) const
+      -> mir::Class;
+  auto IncompleteClass(mir::ClassId id, const hir::ScopeClassKey& key) const
       -> mir::Class;
 
   // A property of a class as its MIR field. The properties a class of another
@@ -630,9 +669,10 @@ class UnitLowerer {
   auto TranslateClassPropertyTarget(
       const hir::ClassPropertyTarget& target) const -> mir::ClassFieldTarget;
 
-  // Where a static property of a class of no instance lies: where the class
-  // this unit declares placed its cell, and for a class of another unit, the
-  // cell the class keeps at the position its declaration gives the property.
+  // Where a static property of a class with no run-time class lies: where the
+  // class this unit declares placed its cell, and for a class of another unit,
+  // the cell the class keeps at the position its declaration gives the
+  // property.
   auto TranslateStaticPropertyTarget(
       const hir::ClassStaticPropertyTarget& target) -> StaticStorageHome;
 
@@ -867,12 +907,6 @@ class UnitLowerer {
   // of it, so what is declared includes classes this unit names nowhere.
   auto DeclarePublishedClass(hir::ClassId cls) -> void;
 
-  // A class this unit only names -- the type of a handle or an object never
-  // reached into -- declared incomplete.
-  auto DeclareIncompleteClass(
-      mir::ClassId id, std::string unit_name, support::DefPath class_path)
-      -> void;
-
   // States, for the class `published` of a scope, what each subroutine the
   // scope leaves to a connected module takes in MIR: every unit reaching the
   // scope states it alike from the signature, and the one publishing the scope
@@ -905,6 +939,32 @@ class UnitLowerer {
   // before any declaration settles. Reads nothing but the declarations, so
   // classes take theirs in any order and none waits on another.
   auto TakeClassCallables(hir::ClassId cls) -> ClassCallables;
+
+  // Every operation of `hir_class`, a class this unit declares, that has code:
+  // the constructor of a class that has one, every method the declaration does
+  // not leave pure (LRM 8.21), what `randomize()` and a shallow copy ask of the
+  // class (LRM 18.6, 8.12), the form a waited evaluation calls of each function
+  // (LRM 9.4.2), the form a constant function call runs of each static method
+  // one may call (LRM 13.4.3), and what the run does to each run-time class of
+  // it (LRM 6.22, 10.5). Linking and preparing one are left out where the code
+  // is reached through the object preparing it makes. Which there are and what
+  // each takes are read off the declaration, so every body stating the class
+  // answers alike.
+  [[nodiscard]] auto ClassOperationsOf(hir::ClassId hir_class)
+      -> std::vector<ClassOperation>;
+
+  // Has the class `introducer` introduce the method answering `operation` of
+  // the class at `path`, which each class extending `introducer` overrides with
+  // the code it holds.
+  void IntroduceClassCode(
+      mir::ClassId introducer, const support::DefPath& path,
+      ClassOperation operation);
+
+  // Has `introducer` introduce so the method answering each operation of the
+  // class `covergroup`, one whose declarer holds its code, is written as: its
+  // construction, the recording of its declarer, and the four it has besides.
+  void IntroduceCovergroupCode(
+      mir::ClassId introducer, hir::CovergroupId covergroup);
 
   // Publishes everything the unit declares before any root-scope body lowers:
   // every class identity and body, every interned type and the functions each
@@ -965,9 +1025,11 @@ class UnitLowerer {
   support::ProcessHints process_hints_;
   mir::CompilationUnit unit_;
   base::Translation<hir::TypeId, mir::TypeId> type_translations_;
-  // The class each class the unit names is, of this unit or another, and the
+  // The class each class the unit names is, of this unit or another -- nothing
+  // for one it only holds handles to, which nothing below HIR names -- and the
   // callables beyond its methods each one this unit declares takes.
-  base::Translation<hir::ClassId, mir::ClassId> class_identities_;
+  base::Translation<hir::ClassId, std::optional<mir::ClassId>>
+      class_identities_;
   std::map<hir::ClassId, ClassCallables> class_callables_;
   base::Translation<hir::ForeignImportId, mir::CallableId> foreign_imports_;
   // Each C structure the boundary has declared, by the structure it presents.
@@ -987,12 +1049,13 @@ class UnitLowerer {
   // record of it.
   std::map<hir::ScopeClassId, ScopeClassLayout> scope_layouts_;
   std::map<mir::ClassId, PublishedScope> published_scopes_;
-  // The body recording, in a new object of a covergroup's class, the instance
-  // it belongs to; the body answering an object's run-time class, of each class
-  // declaring the member recording it; and the class holding the static
-  // properties of each class of instances the unit names with its declaration.
-  std::map<mir::ClassId, mir::CallableId> declaring_instance_recorders_;
-  std::map<mir::ClassId, mir::CallableId> run_time_class_getters_;
+  // By the class introducing them, the methods that code held apart from the
+  // class it is of is reached by.
+  std::map<mir::ClassId, IntroducedClassCode> class_code_;
+  // The body recording, in a new object of a covergroup's class, what declares
+  // the covergroup; and the class holding the static properties of each class
+  // with run-time classes the unit names with its declaration.
+  std::map<mir::ClassId, mir::CallableId> declarer_recorders_;
   std::map<hir::ClassId, mir::ClassId> statics_classes_;
   std::uint32_t next_synthesized_site_ = 0;
   std::uint32_t next_unnamed_class_ = 0;

@@ -8,6 +8,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/constant_value.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/stated_run_time_class.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
@@ -41,6 +42,13 @@ auto SettledValueOf(const slang::ast::ValueSymbol& constant)
 auto MakeConstantValue(
     const slang::ConstantValue& cv, const slang::ast::Type& type,
     source::SpanId span) -> diag::Result<hir::ConstantValue>;
+
+// Whether a value of `type` is one a specialization states as data for the code
+// it shares to read: an integral value, a real or a string.
+auto IsStatedAsData(const slang::ast::Type& type) -> bool;
+
+// The value the front end settled `constant` to, of a type so stated.
+auto StatedValueOf(const slang::ast::ValueSymbol& constant) -> hir::StatedValue;
 
 // The refusal of a constant of `type`, read at `span`, whose value has no HIR
 // form.

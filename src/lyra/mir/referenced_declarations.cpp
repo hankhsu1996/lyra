@@ -244,7 +244,10 @@ class Names {
                       [&](const CallableAccesses& of) {
                         NameCallable(of.callable);
                       },
+                      [&](const MethodAccesses& of) { NameClass(of.cls); },
                       [](const ClassDefinition&) {},
+                      [](const ProgramRunTimeClass&) {},
+                      [](const RunTimeClassPattern&) {},
                       [](const TypedefTypespec&) {},
                       [](const NamespaceDeclarations&) {}},
                   unit_->static_data.Get(data.data));
@@ -263,6 +266,16 @@ class Names {
               NameCallable(function.callable);
             },
             [&](const DispatchEntryRef& entry) { NameCallable(entry.method); },
+            [&](const MethodRef& method) { NameClass(method.of); },
+            [&](const NamedStaticPropertyRef& property) {
+              NameClass(property.of);
+            },
+            [&](const BringUpRef& body) {
+              if (body.unit_name != unit_->name) {
+                Add(ReferencedNamespace{.unit_name = body.unit_name});
+              }
+            },
+            [&](const CreationRef& creation) { NameClass(creation.of); },
             [&](const DestructorRef& end) { NameClass(end.of); },
             [&](const DispatchTableRef& table) { NameClass(table.of); },
             [&](const InterfaceTableRef& table) {

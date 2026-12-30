@@ -2709,6 +2709,16 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "object_of",
           .declaration = Method{"Object"},
           .type_parameters = TypeParameters::kOne};
+    case BuiltinFn::kCreateObjectOfResolvedDefinition:
+      return {
+          .name = "create_object_of_resolved_definition",
+          .declaration = RuntimeFunction("CreateObjectOfResolvedDefinition"),
+          .takes_the_location = false};
+    case BuiltinFn::kDynamicCastToResolvedDefinition:
+      return {
+          .name = "dynamic_cast_to_resolved_definition",
+          .declaration = RuntimeFunction("DynamicCastToResolvedDefinition"),
+          .takes_the_location = false};
     case BuiltinFn::kDynamicCast:
       return {
           .name = "dynamic_cast",
@@ -2725,7 +2735,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = RuntimeFunction("LoadRunTimeClass"),
           .takes_the_runtime_handle = true,
           .takes_the_location = false,
-          .operands = {kMachine, kMachine, kElements}};
+          .operands = {kMachine, kMachine, kMachine, kElements}};
     case BuiltinFn::kRunTimeClassInstance:
       return {
           .name = "run_time_class_instance",
@@ -2736,6 +2746,44 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "run_time_class_resolved_class",
           .declaration = RuntimeFunction("RunTimeClassResolvedClass"),
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kRunTimeClassOfResolvedMethod:
+      return {
+          .name = "run_time_class_of_resolved_method",
+          .declaration = RuntimeFunction("RunTimeClassOfResolvedMethod"),
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kRunTimeClassResolvedMethod:
+      return {
+          .name = "run_time_class_resolved_method",
+          .declaration = RuntimeFunction("RunTimeClassResolvedMethod"),
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kRunTimeClassResolvedStatic:
+      return {
+          .name = "run_time_class_resolved_static",
+          .declaration = RuntimeFunction("RunTimeClassResolvedStatic"),
+          .takes_the_location = false,
+          .can_unwind = false};
+    case BuiltinFn::kInitializeResolvedStatic:
+      return {
+          .name = "initialize_resolved_static",
+          .declaration = RuntimeFunction("InitializeResolvedStatic"),
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine}};
+    case BuiltinFn::kInitializeResolvedDefinition:
+      return {
+          .name = "initialize_resolved_definition",
+          .declaration = RuntimeFunction("InitializeResolvedDefinition"),
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine}};
+    case BuiltinFn::kRunTimeClassResolvedValue:
+      return {
+          .name = "run_time_class_resolved_value",
+          .declaration = RuntimeFunction("RunTimeClassResolvedValue"),
           .takes_the_location = false,
           .can_unwind = false};
     case BuiltinFn::kRunTimeClassPrimarySuper:
@@ -2755,11 +2803,38 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "link_run_time_class",
           .declaration = RuntimeFunction("LinkRunTimeClass"),
           .takes_the_location = false,
-          .operands = {kMachine, kMachine, kElements, kElements}};
+          .operands = {kMachine, kMachine, kElements}};
+    case BuiltinFn::kRegisterRunTimeClass:
+      return {
+          .name = "register_run_time_class",
+          .declaration = RuntimeFunction("RegisterRunTimeClass"),
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false,
+          .operands = {kMachine}};
+    case BuiltinFn::kKeepRunTimeClassStatics:
+      return {
+          .name = "keep_run_time_class_statics",
+          .declaration = RuntimeFunction("KeepRunTimeClassStatics"),
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false,
+          .operands = {kMachine}};
+    case BuiltinFn::kInitializeRunTimeClass:
+      return {
+          .name = "initialize_run_time_class",
+          .declaration = RuntimeFunction("InitializeRunTimeClass"),
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false,
+          .operands = {kMachine}};
     case BuiltinFn::kInitializeRunTimeClasses:
       return {
           .name = "initialize_run_time_classes",
           .declaration = RuntimeFunction("InitializeRunTimeClasses"),
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false};
+    case BuiltinFn::kActivateRunTimeClasses:
+      return {
+          .name = "activate_run_time_classes",
+          .declaration = RuntimeFunction("ActivateRunTimeClasses"),
           .takes_the_runtime_handle = true,
           .takes_the_location = false};
     case BuiltinFn::kPtrRead:
@@ -4423,6 +4498,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "hierarchical_path_of",
           .declaration = Method{"HierarchicalPathOf"},
+          .takes_the_location = false};
+    case BuiltinFn::kNameBelowRunTimeClass:
+      return {
+          .name = "name_below_run_time_class",
+          .declaration = RuntimeFunction("NameBelowRunTimeClass"),
           .takes_the_location = false};
   }
   throw InternalError("RuntimeEntryOf: unknown BuiltinFn");

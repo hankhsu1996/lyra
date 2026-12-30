@@ -311,7 +311,8 @@ auto RebuildCode(
       .caller_location = code.caller_location,
       .supplied_positions = code.supplied_positions,
       .can_unwind = code.can_unwind,
-      .never_inline = code.never_inline};
+      .never_inline = code.never_inline,
+      .is_thunk = code.is_thunk};
 }
 
 }  // namespace lyra::mir_transform

@@ -3,24 +3,28 @@
 // specialization. The parameterized class names a type the package declares
 // after all of them. N is how many specializations there are.
 //
-// Each specialization is specialized on a class of the package, so no instance
-// replicates it and it is a unit of its own (LRM 8.25), lowered on its own and
-// holding only what it declares; that unit, the class beside it, and the
-// members a compile reads to declare and lower the two are what each step adds.
-// The unit's code is one module, and nothing in it reports a place, so it has
-// no record of where its pieces lie.
-// @each-adds: bodies 1, files, bytes, hir.lowerings 1, hir.declarations 2,
+// The parameterized class does nothing with an object of the class it is given
+// but hold it, so its code is the same whichever class that is, and every
+// specialization runs one body (LRM 8.25): a step adds no body and no module.
+// It adds the class the specialization is given, which the C++ path writes a
+// file for, and the specialization's run-time class: its record, and where the
+// handle to its static properties is kept. Each specialization is still
+// lowered, since that is what says its code is the same: its declaration is
+// worked out once to find what unit it is of, once as that unit for what names
+// it to read, and once to lower its body.
+// @each-adds: files 1 along cpp, bytes, hir.lowerings 1, hir.declarations 3,
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked,
 // @each-adds: llvm.entries walked, cpp.entries walked,
-// @each-adds: mir.classes 2, mir.constructors 2, mir.declared classes 3,
-// @each-adds: mir.referenced declarations 1, mir.callables, mir.constants,
+// @each-adds: mir.classes 1, mir.constructors 1, mir.declared classes 2,
+// @each-adds: mir.callables, mir.constants,
 // @each-adds: mir.fields, mir.static properties, mir.statements, mir.types,
-// @each-adds: lir.classes 2, lir.declared classes 3, lir.definitions 3,
+// @each-adds: mir.static data 2, mir.static variables 1,
+// @each-adds: lir.classes 1, lir.declared classes 2, lir.definitions 2,
 // @each-adds: lir.constants, lir.functions, lir.members, lir.static storage,
-// @each-adds: lir.type steps, lir.types, mir.static data 3
+// @each-adds: lir.types
 // @each-adds: design root.unit signatures 1, design root.namespace values 1,
-// @each-adds: design root.construction records 1, llvm.modules 1
+// @each-adds: design root.construction records 1
 package p;
   typedef enum state_t;
 

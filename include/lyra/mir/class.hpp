@@ -303,6 +303,12 @@ struct Class {
   // owners, which name the class, so a class still being built already
   // declares them.
   std::optional<std::string> defining_unit;
+  // Which of the specializations of a generic class sharing `defining_unit`
+  // the class is of (LRM 8.25), told apart by this unit alone. One definition
+  // serves them all, while what each declares is stated at types of its own, so
+  // this unit declares one per specialization it names, a sibling of its own
+  // among them. Absent for any other class.
+  std::optional<std::string> specialization;
   // The path another unit reaches this class by, for a class the source
   // declared (LRM 8.3) and for what a scope of the design hierarchy published,
   // which a hierarchical name reaches (LRM 23.6); for a class the lowering
@@ -376,17 +382,21 @@ struct Class {
   // it answers. A body answering one is no method of the source and takes no
   // part in dispatch; the library finds it through the class's definition.
   std::map<support::LibraryCallback, CallableId> library_callbacks;
-  // The body answering, of an object of a class that is a type of instances
-  // (LRM 6.22, 8.25), the run-time class it was made of, held by the first
-  // class of a lineage recording one, whichever unit defines it: the definition
-  // of every class extending that one enters it as its own. None for any other
-  // class.
-  std::optional<CallableId> run_time_class;
-  // The body recording in an object being created of a covergroup's class the
-  // instance the covergroup belongs to (LRM 19.3), which whatever creates the
-  // object and every class extending this one call, from any unit; none for
-  // any other class.
-  std::optional<CallableId> declaring_instance_recorder;
+  // The field an object of a class with run-time classes (LRM 6.22, 8.25)
+  // records the one it was made of in, which the first class of a lineage
+  // recording one declares and every class extending that one has by
+  // inheritance. None for any other class.
+  std::optional<FieldId> run_time_class;
+  // The class each run-time class of this one makes the object holding its
+  // static properties of (LRM 8.9), or a class extending it: a field for each,
+  // in the order this one declares them. None for a class with no run-time
+  // class, which keeps them itself.
+  std::optional<ClassId> statics;
+  // The body recording in an object being created of a covergroup's class what
+  // declares the covergroup, where that tells its type from others (LRM 6.22,
+  // 8.25, 19.3), which whatever creates the object and every class extending
+  // this one call, from any unit; none for any other class.
+  std::optional<CallableId> declarer_recorder;
   // The body assigning to an object of the class what each property holds in
   // another object of it (LRM 8.12), as C++'s implicit copy assignment assigns
   // each member, after the one of the class extended assigns that class's own.
@@ -395,14 +405,20 @@ struct Class {
   // for an interface class, which has no object (LRM 8.26), and for a class no
   // source text declares.
   std::optional<CallableId> copy_assignment;
-  // The bodies the run calls on each run-time class of a class of instances:
-  // one linking it, once the run has loaded it, with the run-time classes it
-  // resolves and the object keeping its static properties, and one giving those
-  // the values their declarations assign (LRM 10.5). None for a class of no
-  // instance and for a class another unit defines; an interface class keeps
-  // no property and has only the first.
+  // The bodies the run calls on each run-time class of the class: one linking
+  // it, once the run has loaded it, with the run-time classes it resolves; one
+  // making its static properties at the value each type starts with; one giving
+  // those the values their declarations assign (LRM 10.5); and one starting to
+  // keep what the class's code samples (LRM 16.5.1, 16.9.3), where a run-time
+  // class keeps it. None for a class with no run-time class and for a class
+  // another unit defines. A run-time class the program states whole is never
+  // linked, and itself names what makes its static properties
+  // (`CompilationUnit::object_entries`), so its class has neither of the first
+  // two.
   std::optional<CallableId> link;
+  std::optional<CallableId> prepare;
   std::optional<CallableId> initialize;
+  std::optional<CallableId> activate;
 
   // The callable this class answers the library's `callback` with, or nothing
   // where the class gives it none of its own.

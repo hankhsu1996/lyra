@@ -10,6 +10,7 @@
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/type_declaration_ref.hpp"
 #include "lyra/source/span_id.hpp"
+#include "lyra/support/def_path.hpp"
 
 namespace lyra::mir {
 
@@ -32,6 +33,15 @@ struct CallableAccesses {
   auto operator==(const CallableAccesses&) const -> bool = default;
 };
 
+// The same record of the method `name` of the class `cls`, which another unit
+// declares, named without reading what that class declares.
+struct MethodAccesses {
+  ClassId cls;
+  std::string name;
+
+  auto operator==(const MethodAccesses&) const -> bool = default;
+};
+
 // The definition every object of the class `cls` points at, which the runtime
 // library reads to answer what cannot be asked where the asker is compiled. The
 // unit defining the class defines it.
@@ -39,6 +49,30 @@ struct ClassDefinition {
   ClassId cls;
 
   auto operator==(const ClassDefinition&) const -> bool = default;
+};
+
+// The run-time class of the class at `class_path` in the specialization named
+// `specialization`, which is a type of no instance (LRM 8.25), so one type for
+// the whole program: what an object of it is of, and what the code its
+// specializations share reads of the one it runs for. The class alone does not
+// name it, being one for every specialization its code serves. The design root
+// defines it, since only the whole design says which those are.
+struct ProgramRunTimeClass {
+  std::string specialization;
+  support::DefPath class_path;
+
+  auto operator==(const ProgramRunTimeClass&) const -> bool = default;
+};
+
+// What the program states of the run-time classes of the class at `class_path`
+// in the specialization named `specialization`, a type of instances (LRM 6.22,
+// 8.25), which the run makes one from for each tuple of them. The design root
+// defines it, as it does the run-time class of one of no instance.
+struct RunTimeClassPattern {
+  std::string specialization;
+  support::DefPath class_path;
+
+  auto operator==(const RunTimeClassPattern&) const -> bool = default;
 };
 
 // The typespec the typedef `declaration` declares (LRM 37.25), which is an
@@ -70,7 +104,8 @@ struct NamespaceDeclarations {
 // the key says who defines it and what library record it is. Code declares it
 // as a C++ object is declared `extern`.
 using StaticDataKey = std::variant<
-    SourceLocation, CallableAccesses, ClassDefinition, TypedefTypespec,
+    SourceLocation, CallableAccesses, MethodAccesses, ClassDefinition,
+    ProgramRunTimeClass, RunTimeClassPattern, TypedefTypespec,
     NamespaceDeclarations>;
 
 struct StaticDataKeyHash {
@@ -86,8 +121,20 @@ struct StaticDataKeyHash {
             [&](const CallableAccesses& of) {
               base::HashField(seed, of.callable.value);
             },
+            [&](const MethodAccesses& of) {
+              base::HashField(seed, of.cls.value);
+              base::HashField(seed, of.name);
+            },
             [&](const ClassDefinition& of) {
               base::HashField(seed, of.cls.value);
+            },
+            [&](const ProgramRunTimeClass& of) {
+              base::HashField(seed, of.specialization);
+              base::HashField(seed, of.class_path);
+            },
+            [&](const RunTimeClassPattern& of) {
+              base::HashField(seed, of.specialization);
+              base::HashField(seed, of.class_path);
             },
             [&](const TypedefTypespec& of) {
               base::HashField(seed, of.declaration.unit_name);

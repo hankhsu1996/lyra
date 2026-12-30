@@ -814,6 +814,28 @@ void DeclareClass(
   out.DeclareForward(CppForwardDeclarationOf(unit, id));
 }
 
+// Makes the text `out` have the class `ref` complete. A class with a path is
+// defined in a file of the unit defining it, which the text includes; one no
+// other unit names is defined in the unit's code file, ahead of every body and
+// every class deriving from it; the library's roots are defined by the
+// library.
+void RequireCompleteClass(TargetText& out, const CppClassRef& ref) {
+  const mir::CompilationUnit& unit = ref.Unit();
+  std::visit(
+      Overloaded{
+          [&](const mir::ClassId& id) {
+            const mir::Class& cls = unit.GetClass(id);
+            if (const support::DefPath* path = support::PathOf(cls.identity)) {
+              out.Require(ClassDefinitionFileOf(
+                  mir::DefiningUnitOf(unit, cls.defining_unit), *path));
+            }
+          },
+          [](const mir::ObjectTreeRootRef&) {},
+          [](const mir::ClassObjectRootRef&) {},
+          [](const mir::ObjectRootRef&) {}},
+      ref.Ref());
+}
+
 }  // namespace
 
 void WriteOne(TargetText& out, const CppUnconstructedObject& creation) {
@@ -849,6 +871,10 @@ void WriteOne(TargetText& out, const CppObjectCreation& creation) {
       "pointer or a class handle -- please report this as a bug");
 }
 
+void WriteOne(TargetText& out, const CppObjectCreator& creator) {
+  Write(out, "lyra::runtime::CreateObjectOf<", creator.of, ">");
+}
+
 void WriteOne(TargetText& out, const CppObjectEnd& end) {
   Write(out, "lyra::runtime::EndObjectOf<", end.of, ">");
 }
@@ -866,8 +892,18 @@ void WriteOne(TargetText& out, const CppStaticDatumRef& datum) {
       Overloaded{
           [](const mir::SourceLocation&) {},
           [](const mir::CallableAccesses&) {},
+          // A member of its class, which naming one needs defined.
+          [&](const mir::MethodAccesses& of) {
+            RequireCompleteClass(out, CppClassRef(*datum.unit, of.cls));
+          },
           [&](const mir::ClassDefinition& of) {
             DeclareClass(out, *datum.unit, of.cls);
+          },
+          [&](const mir::ProgramRunTimeClass& of) {
+            out.DeclareForward(CppForwardDeclarationOf(*datum.unit, of));
+          },
+          [&](const mir::RunTimeClassPattern& of) {
+            out.DeclareForward(CppForwardDeclarationOf(*datum.unit, of));
           },
           [&](const mir::TypedefTypespec& of) {
             out.DeclareForward(CppForwardDeclarationOf(*datum.unit, of));
@@ -1010,28 +1046,6 @@ void WriteOne(TargetText& out, const CppClassRef& ref) {
 
 namespace {
 
-// Makes the text `out` have the class `ref` complete. A class with a path is
-// defined in a file of the unit defining it, which the text includes; one no
-// other unit names is defined in the unit's code file, ahead of every body and
-// every class deriving from it; the library's roots are defined by the
-// library.
-void RequireCompleteClass(TargetText& out, const CppClassRef& ref) {
-  const mir::CompilationUnit& unit = ref.Unit();
-  std::visit(
-      Overloaded{
-          [&](const mir::ClassId& id) {
-            const mir::Class& cls = unit.GetClass(id);
-            if (const support::DefPath* path = support::PathOf(cls.identity)) {
-              out.Require(ClassDefinitionFileOf(
-                  mir::DefiningUnitOf(unit, cls.defining_unit), *path));
-            }
-          },
-          [](const mir::ObjectTreeRootRef&) {},
-          [](const mir::ClassObjectRootRef&) {},
-          [](const mir::ObjectRootRef&) {}},
-      ref.Ref());
-}
-
 // The class a pointer of the type `type` points at, where it points at one.
 auto ClassPointedAt(const CppType& type) -> std::optional<CppClassRef> {
   const mir::TypePool& types = type.Unit().types;
@@ -1056,6 +1070,12 @@ void WriteOne(TargetText& out, const CppCastType& cast) {
     }
   }
   Write(out, cast.to);
+}
+
+void WriteOne(TargetText& out, const CppMethodEntry& entry) {
+  Write(
+      out, "lyra::runtime::MethodEntry<&", CppBaseClass{.of = entry.of},
+      "::", entry.method, ">::kCode");
 }
 
 void WriteOne(TargetText& out, const CppDispatchTableOf& table) {

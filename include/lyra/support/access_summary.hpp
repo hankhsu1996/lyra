@@ -28,14 +28,16 @@ enum class LocationBase : std::uint8_t { kObject, kAddress };
 // (`DW_OP_deref`), or to what the library keeps for the run-time class (LRM
 // 6.22, 8.25) the address is -- the object holding its static properties, the
 // instance at a position among those it is applied to, the run-time class at
-// a position among those its bodies name, or the one of the class of its
-// lineage at a depth.
+// a position among those its bodies name, the cell of the static property at a
+// position among those of the classes with none they name, or the run-time
+// class of the class of its lineage at a depth.
 enum class LocationOpKind : std::uint8_t {
   kOffset,
   kDeref,
   kRunTimeClassStatics,
   kRunTimeClassInstance,
   kRunTimeClassResolvedClass,
+  kRunTimeClassResolvedStatic,
   kRunTimeClassPrimarySuper,
 };
 
@@ -47,7 +49,14 @@ enum class PositionKind : std::uint8_t { kConstant, kField };
 // How a call names what its callee accesses: outright, or, where which body
 // runs is the object's to say, by the callee's position among the methods the
 // scope class of the instance it is called on introduces, or among the methods
-// of an interface class the object's class implements.
-enum class CalleeKind : std::uint8_t { kNamed, kPublished, kThroughInterface };
+// of an interface class the object's class implements; or, where the calling
+// code's run-time class says which, by its position among the methods that
+// resolves.
+enum class CalleeKind : std::uint8_t {
+  kNamed,
+  kPublished,
+  kThroughInterface,
+  kResolved
+};
 
 }  // namespace lyra::support

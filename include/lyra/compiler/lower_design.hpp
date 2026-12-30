@@ -165,8 +165,7 @@ auto LowerToSemantic(
             .made =
                 [&] {
                   const base::WorkStage reading_hir("hir");
-                  return lowering::hir_to_mir::LoweringMade::Of(
-                      lowered.body, lowered.construction, *lowered.spans);
+                  return lowering::hir_to_mir::LoweringMade::Of(lowered);
                 }(),
             .produced = std::nullopt};
         if (!lowered.compiles_its_body) return out;

@@ -198,10 +198,7 @@ auto BuildAssociativeConstruction(
                     unit.builtins.void_type)
                     .value())});
   }
-  return block.Add(
-      mir::Expr{
-          .data = mir::MoveExpr{.operand = block.LocalPlace(made, assoc_type)},
-          .type = assoc_type});
+  return block.MoveLocal(made, assoc_type);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

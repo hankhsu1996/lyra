@@ -123,9 +123,21 @@ auto StaticDataTypeOf(const CompilationUnit& unit, const StaticDataKey& key)
             return LibraryTypeOf(
                 unit.types, support::LibraryDecl::kAccessSummary);
           },
+          [&](const MethodAccesses&) {
+            return LibraryTypeOf(
+                unit.types, support::LibraryDecl::kAccessSummary);
+          },
           [&](const ClassDefinition&) {
             return LibraryTypeOf(
                 unit.types, support::LibraryDecl::kObjectDefinition);
+          },
+          [&](const ProgramRunTimeClass&) {
+            return LibraryTypeOf(
+                unit.types, support::LibraryDecl::kRunTimeClass);
+          },
+          [&](const RunTimeClassPattern&) {
+            return LibraryTypeOf(
+                unit.types, support::LibraryDecl::kRunTimeClassPattern);
           },
           [&](const TypedefTypespec&) {
             return LibraryTypeOf(unit.types, support::LibraryDecl::kTypespec);
@@ -168,8 +180,10 @@ auto SourceLocationPieces(const CompilationUnit& unit)
     std::visit(
         Overloaded{
             [&](const SourceLocation& at) { pieces.push_back(at.piece); },
-            [](const CallableAccesses&) {}, [](const ClassDefinition&) {},
-            [](const TypedefTypespec&) {}, [](const NamespaceDeclarations&) {}},
+            [](const CallableAccesses&) {}, [](const MethodAccesses&) {},
+            [](const ClassDefinition&) {}, [](const ProgramRunTimeClass&) {},
+            [](const RunTimeClassPattern&) {}, [](const TypedefTypespec&) {},
+            [](const NamespaceDeclarations&) {}},
         unit.static_data.Get(id));
   }
   return pieces;

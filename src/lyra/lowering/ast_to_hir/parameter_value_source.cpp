@@ -79,10 +79,9 @@ auto ParameterDeclarationsOf(const slang::ast::InstanceBodySymbol& body)
   return out;
 }
 
-// Whether `param` is declared in a class or in one of its methods. A class's
-// code is no body of the unit's objects, so it holds the parameter's value as
-// the constant this elaboration settled rather than one an object is built
-// with.
+// Whether `param` is declared in a class or in one of its methods. Its value is
+// of the class's type (LRM 8.25), so no object of the design hierarchy is built
+// with it.
 auto DeclaredInAClass(const slang::ast::ValueSymbol& param) -> bool {
   for (const slang::ast::Scope* level = param.getParentScope();
        level != nullptr; level = level->asSymbol().getParentScope()) {
@@ -279,9 +278,7 @@ auto ParametersOfInstance::ValueSourceOf(
 // Every copy of a declaration is merged in, since the front end makes a loop's
 // index anew in each block it builds (LRM 27.4), each holding the value of
 // that block. The copies are read off the body the instance is read through,
-// which the front end shares only between instances given the same values. A
-// value with no compiled form cannot be compared as one, so it is merged in as
-// differing.
+// which the front end shares only between instances given the same values.
 void ParametersHeldAlike::MergeIn(const slang::ast::InstanceSymbol& inst) {
   const ParametersOfInstance parameters = ParametersOf(inst);
   VisitDeclaredConstants(
@@ -293,13 +290,25 @@ void ParametersHeldAlike::MergeIn(const slang::ast::InstanceSymbol& inst) {
           case ParameterValueSource::kComputedAtConstruction:
             break;
         }
-        auto value = MakeConstantValue(
-            SettledValueOf(param), param.getType(), source::SpanId{});
-        std::optional<hir::ConstantValue> held =
-            value ? std::optional{*std::move(value)} : std::nullopt;
-        const auto [kept, first] = values_.try_emplace(param.location, held);
-        if (!first && kept->second != held) kept->second = std::nullopt;
+        MergeInValueOf(param);
       });
+}
+
+void ParametersHeldAlike::MergeIn(const slang::ast::ClassType& specialization) {
+  VisitDeclaredConstants(
+      specialization,
+      [&](const slang::ast::ValueSymbol& param) { MergeInValueOf(param); });
+}
+
+// A value with no compiled form cannot be compared as one, so it is merged in
+// as differing.
+void ParametersHeldAlike::MergeInValueOf(const slang::ast::ValueSymbol& param) {
+  auto value = MakeConstantValue(
+      SettledValueOf(param), param.getType(), source::SpanId{});
+  std::optional<hir::ConstantValue> held =
+      value ? std::optional{*std::move(value)} : std::nullopt;
+  const auto [kept, first] = values_.try_emplace(param.location, held);
+  if (!first && kept->second != held) kept->second = std::nullopt;
 }
 
 auto ParametersHeldAlike::HoldsAlike(const slang::ast::ValueSymbol& param) const

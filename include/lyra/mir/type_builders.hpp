@@ -120,8 +120,10 @@ auto IsErasedFunction(const TypePool& types, TypeId id) -> bool;
 // same reason -- it is what both sides of a boundary that carries addresses
 // without types write, so what one side erases and the other reads back cannot
 // drift apart. Reading it as something takes a conversion, which is the step
-// that says what was assumed.
-auto ErasedPointer(const TypePool& types) -> TypeId;
+// that says what was assumed. `mutability` says whether what is there may be
+// written through it, which holds whatever it is.
+auto ErasedPointer(const TypePool& types, support::Mutability mutability)
+    -> TypeId;
 
 // An address of `pointee` owning nothing, through which it is read, or also
 // written where `mutability` says, as Rust's `&T` and `&mut T` are.

@@ -19,6 +19,7 @@
 #include "lyra/hir/array_iterator_method.hpp"
 #include "lyra/hir/assertion.hpp"
 #include "lyra/hir/binary_op.hpp"
+#include "lyra/hir/callee_interface.hpp"
 #include "lyra/hir/case_keyword.hpp"
 #include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/class_declaration.hpp"
@@ -44,6 +45,7 @@
 #include "lyra/hir/foreign_import_id.hpp"
 #include "lyra/hir/gate_instance.hpp"
 #include "lyra/hir/inc_dec_op.hpp"
+#include "lyra/hir/instance_position.hpp"
 #include "lyra/hir/integral_constant.hpp"
 #include "lyra/hir/interface_member_access.hpp"
 #include "lyra/hir/lowering.hpp"
@@ -65,9 +67,13 @@
 #include "lyra/hir/randomization_hook.hpp"
 #include "lyra/hir/range_bounds.hpp"
 #include "lyra/hir/real_bits.hpp"
+#include "lyra/hir/resolved_method.hpp"
+#include "lyra/hir/run_time_class_reference.hpp"
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/scope_construction.hpp"
 #include "lyra/hir/signature_reads.hpp"
+#include "lyra/hir/specialization_name.hpp"
+#include "lyra/hir/stated_run_time_class.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/structural_hops.hpp"
@@ -257,10 +263,21 @@ auto FormatPackedArray(const PackedArrayType& p) -> std::string {
       FormatTypeId(p.element_type), FormatSignedness(p.signedness));
 }
 
+// The unit `key` names something of, with which of its specializations it means
+// where it says so.
+template <typename Key>
+auto FormatUnitOf(const Key& key) -> std::string {
+  const std::optional<std::string> specialization = TextOf(key.specialization);
+  return specialization.has_value()
+             ? std::format("{} as {}", key.unit_name, *specialization)
+             : key.unit_name;
+}
+
 auto FormatTypeDeclaration(const TypeDeclarationRef& declaration)
     -> std::string {
   return std::format(
-      "{}::{}", declaration.unit_name, support::DisplayOf(declaration.path));
+      "{}::{}", FormatUnitOf(declaration),
+      support::DisplayOf(declaration.path));
 }
 
 auto FormatType(const Type& t) -> std::string {
@@ -519,8 +536,79 @@ auto FormatRunTimeClass(const RunTimeClassReach& reach) -> std::string {
           [](const ClassRunTimeClass& r) {
             return std::format(
                 "RunTimeClassReference[{}] of class", r.reference.value);
+          },
+          [](const ProgramRunTimeClass& r) {
+            return std::format(
+                "RunTimeClass of {} in \"{}\"",
+                support::DisplayOf(r.class_path), r.specialization);
           }},
       reach);
+}
+
+auto FormatRunTimeClass(const RunTimeClassPattern& pattern) -> std::string {
+  return std::format(
+      "RunTimeClassPattern of {} in \"{}\"",
+      support::DisplayOf(pattern.class_path), pattern.specialization);
+}
+
+auto FormatRunTimeClass(const RunTimeClassReference& reference) -> std::string {
+  return std::visit(
+      Overloaded{
+          [](const RunTimeClassOnInstances& of) {
+            std::string positions;
+            for (const InstancePosition position : of.positions) {
+              positions += std::format(
+                  "{}{}", positions.empty() ? "" : ", ", position.value);
+            }
+            const std::string made_from =
+                of.pattern.has_value()
+                    ? FormatRunTimeClass(*of.pattern)
+                    : std::format(
+                          R"(RunTimeClass of {} in "{}")",
+                          support::DisplayOf(of.cls.class_path),
+                          FormatUnitOf(of.cls));
+            return std::format("{} on instances ({})", made_from, positions);
+          },
+          [](const ProgramRunTimeClass& of) {
+            return FormatRunTimeClass(RunTimeClassReach{of});
+          }},
+      reference);
+}
+
+// The run-time class a specialization settles a name to be of, where it is of
+// one.
+auto FormatNamedRunTimeClass(const std::optional<RunTimeClassReference>& named)
+    -> std::string {
+  if (!named.has_value()) return {};
+  return std::format(", {}", FormatRunTimeClass(*named));
+}
+
+auto FormatLead(ResolvedMethodLead lead) -> std::string_view {
+  switch (lead) {
+    case ResolvedMethodLead::kObject:
+      return " on the object being built";
+    case ResolvedMethodLead::kRunTimeClass:
+      return " for its run-time class";
+    case ResolvedMethodLead::kNone:
+      return "";
+  }
+  throw InternalError("FormatLead: unknown ResolvedMethodLead");
+}
+
+// The class an expression names, where its type does not settle it, after a
+// space.
+auto FormatClassReach(const std::optional<ClassReach>& reach) -> std::string {
+  if (!reach.has_value()) return {};
+  return std::visit(
+      Overloaded{
+          [](const ResolvedDefinition& r) {
+            return std::format(
+                " class=ResolvedDefinition[{}]", r.position.value);
+          },
+          [](const RunTimeClassReach& r) {
+            return std::format(" class={}", FormatRunTimeClass(r));
+          }},
+      *reach);
 }
 
 auto FormatStaticPropertyTarget(const StaticPropertyTarget& target)
@@ -534,6 +622,9 @@ auto FormatStaticPropertyTarget(const StaticPropertyTarget& target)
           },
           [&](const ClassStaticPropertyTarget& t) -> std::string {
             return std::format("{}.{}", FormatClassId(t.owner), t.prop.value);
+          },
+          [&](const ResolvedStaticTarget& t) -> std::string {
+            return std::format("ResolvedStatic[{}]", t.position.value);
           }},
       target);
 }
@@ -657,6 +748,95 @@ class HirDumper {
     Indent();
     DumpConstruction(lowered.construction);
     Dedent();
+    for (const auto& [name, stated] : lowered.run_time_classes) {
+      Line(
+          std::format(
+              "{}:", std::visit(
+                         Overloaded{
+                             [](const ProgramRunTimeClass& of) {
+                               return FormatRunTimeClass(RunTimeClassReach{of});
+                             },
+                             [](const RunTimeClassPattern& of) {
+                               return FormatRunTimeClass(of);
+                             }},
+                         name)));
+      Indent();
+      Line(std::format("Name: {}", stated.name));
+      if (stated.base.has_value()) {
+        Line(std::format("Base: {}", FormatRunTimeClass(*stated.base)));
+      }
+      for (const RunTimeClassReference& iface : stated.local_interfaces) {
+        Line(std::format("Interface: {}", FormatRunTimeClass(iface)));
+      }
+      for (const RunTimeClassReference& nested : stated.declared) {
+        Line(std::format("Declares: {}", FormatRunTimeClass(nested)));
+      }
+      for (std::size_t i = 0; i < stated.references.size(); ++i) {
+        Line(
+            std::format(
+                "RunTimeClassReference[{}]: {}", i,
+                FormatRunTimeClass(stated.references[i])));
+      }
+      for (std::size_t i = 0; i < stated.definitions.size(); ++i) {
+        const StatedClass& named = stated.definitions[i];
+        Line(
+            std::format(
+                R"(ResolvedDefinition[{}]: {} in "{}"{})", i,
+                support::DisplayOf(named.cls.class_path),
+                FormatUnitOf(named.cls),
+                FormatNamedRunTimeClass(named.run_time_class)));
+      }
+      for (std::size_t i = 0; i < stated.methods.size(); ++i) {
+        const StatedMethod& method = stated.methods[i];
+        Line(
+            std::format(
+                R"(ResolvedMethod[{}]: {} of {} in "{}"{})", i,
+                method.name.value_or("new"),
+                support::DisplayOf(method.cls.class_path),
+                FormatUnitOf(method.cls),
+                FormatNamedRunTimeClass(method.run_time_class)));
+      }
+      for (std::size_t i = 0; i < stated.statics.size(); ++i) {
+        Line(
+            std::format(
+                "ResolvedStatic[{}]: {}", i,
+                std::visit(
+                    Overloaded{
+                        [](const StatedStaticOfClass& property) {
+                          return std::format(
+                              R"({} of {} in "{}")",
+                              support::DisplayOf(property.name),
+                              support::DisplayOf(property.cls.class_path),
+                              FormatUnitOf(property.cls));
+                        },
+                        [](const StatedStaticOfRunTimeClass& property) {
+                          return std::format(
+                              "StaticProperty[{}] of {}",
+                              property.property.value,
+                              FormatRunTimeClass(property.run_time_class));
+                        }},
+                    stated.statics[i])));
+      }
+      for (std::size_t i = 0; i < stated.values.size(); ++i) {
+        Line(
+            std::format(
+                "ResolvedValue[{}]: {}", i,
+                FormatConstantValue(
+                    std::visit(
+                        Overloaded{
+                            [](const StatedIntegral& integral) {
+                              return ConstantValue{.data = integral.value};
+                            },
+                            [](const StatedReal& real) {
+                              return ConstantValue{.data = real.value};
+                            },
+                            [](const std::string& text) {
+                              return ConstantValue{.data = text};
+                            }},
+                        stated.values[i]))));
+      }
+      Dedent();
+    }
     Line("Reads:");
     Indent();
     for (const ReadOfAnotherUnit& read : lowered.reads) {
@@ -1446,6 +1626,41 @@ class HirDumper {
     throw InternalError("HirDumper::FormatArrayIteratorMethod: unknown method");
   }
 
+  [[nodiscard]] static auto FormatStaticMethodCall(const StaticMethodCallRef& s)
+      -> std::string {
+    return std::format(
+        "StaticMethod target={} {}", FormatClassMethod(s.callee),
+        FormatRunTimeClassOf(s.run_time_class));
+  }
+
+  [[nodiscard]] static auto FormatResolvedMethodCall(
+      const ResolvedMethodCallRef& s) -> std::string {
+    return std::format("ResolvedMethod[{}]", s.method.value);
+  }
+
+  // The method evaluating each default the call omits, at the default's own
+  // position (LRM 8.26.8).
+  [[nodiscard]] static auto FormatInterfaceDefaults(const MethodCallRef& m)
+      -> std::string {
+    std::string text;
+    for (std::size_t i = 0; i < m.interface_defaults.size(); ++i) {
+      const std::optional<StaticMethodRef>& evaluator = m.interface_defaults[i];
+      if (!evaluator.has_value()) continue;
+      text += std::format(
+          " default[{}]={{{}}}", i,
+          std::visit(
+              Overloaded{
+                  [](const StaticMethodCallRef& s) {
+                    return FormatStaticMethodCall(s);
+                  },
+                  [](const ResolvedMethodCallRef& s) {
+                    return FormatResolvedMethodCall(s);
+                  }},
+              *evaluator));
+    }
+    return text;
+  }
+
   [[nodiscard]] auto FormatSubroutineRef(const SubroutineRef& callee) const
       -> std::string {
     return std::visit(
@@ -1459,14 +1674,15 @@ class HirDumper {
             },
             [](const MethodCallRef& m) -> std::string {
               return std::format(
-                  "Method target={} recv=Expr[{}] mode={}",
+                  "Method target={} recv=Expr[{}] mode={}{}",
                   FormatInstanceMethodCallee(m.callee), m.receiver.value,
-                  FormatInvocationMode(m.mode));
+                  FormatInvocationMode(m.mode), FormatInterfaceDefaults(m));
             },
             [](const StaticMethodCallRef& s) -> std::string {
-              return std::format(
-                  "StaticMethod target={} {}", FormatClassMethod(s.callee),
-                  FormatRunTimeClassOf(s.run_time_class));
+              return FormatStaticMethodCall(s);
+            },
+            [](const ResolvedMethodCallRef& s) -> std::string {
+              return FormatResolvedMethodCall(s);
             },
             [](const SystemSubroutineRef& s) -> std::string {
               const auto& desc = support::LookupSystemSubroutine(s.id);
@@ -1823,6 +2039,9 @@ class HirDumper {
               return std::format(
                   "ElaborationConstantExpr constant={}", c.constant.value);
             },
+            [](const ResolvedValueExpr& v) -> std::string {
+              return std::format("ResolvedValue[{}]", v.position.value);
+            },
             [&](const ValueRangeExpr& r) -> std::string {
               return std::format(
                   "ValueRangeExpr {}", FormatValueRangeForm(r.form));
@@ -1981,10 +2200,22 @@ class HirDumper {
                 if (i != 0) args += ", ";
                 args += std::format("Expr[{}]", n.arguments[i].value);
               }
-              return std::format(
-                  "ClassNewExpr class={} args=[{}] {}",
-                  FormatClassId(n.class_id), args,
-                  FormatRunTimeClassOf(n.run_time_class));
+              return std::visit(
+                  Overloaded{
+                      [&](const NamedConstruction& of) {
+                        return std::format(
+                            "ClassNewExpr class={} args=[{}] {}",
+                            FormatClassId(of.class_id), args,
+                            FormatRunTimeClassOf(of.run_time_class));
+                      },
+                      [&](const ResolvedConstruction& of) {
+                        return std::format(
+                            "ClassNewExpr class=ResolvedDefinition[{}] "
+                            "constructor=ResolvedMethod[{}] args=[{}]",
+                            of.definition.position.value, of.constructor.value,
+                            args);
+                      }},
+                  n.construction);
             },
             [](const CopyClassExpr& n) -> std::string {
               return std::format(
@@ -2021,10 +2252,10 @@ class HirDumper {
             [](const DynamicCastExpr& c) -> std::string {
               return std::format(
                   "DynamicCastExpr destination=Expr[{}] source=Expr[{}] "
-                  "validity={} {}",
+                  "validity={}{}",
                   c.destination.value, c.source.value,
                   FormatAssignmentValidity(c.validity),
-                  FormatRunTimeClassOf(c.destination_run_time_class));
+                  FormatClassReach(c.destination_class));
             },
             [&](const CovergroupNewExpr& n) -> std::string {
               std::string args;
@@ -2039,7 +2270,7 @@ class HirDumper {
               return std::format(
                   "CovergroupNewExpr covergroup={} args=[{}]{} {}",
                   FormatCovergroupId(n.covergroup), args, embedding,
-                  FormatDeclaringInstance(n.declaring_instance));
+                  FormatDeclarer(n.declarer));
             },
             [&](const CovergroupMethodCallExpr& c) -> std::string {
               std::string args;
@@ -2128,6 +2359,19 @@ class HirDumper {
     unit_ = &u;
     Line(std::format("CompilationUnit \"{}\"", u.name));
     Indent();
+    std::visit(
+        Overloaded{
+            [](const std::monostate&) {},
+            [&](const OneSpecialization& of) {
+              Line(std::format("CodeOf: \"{}\"", of.name));
+            },
+            [&](const AnySpecialization&) {
+              Line("CodeOf: any specialization");
+            }},
+        u.code_of);
+    if (u.declared_in != u.name) {
+      Line(std::format("DeclaredIn: \"{}\"", u.declared_in));
+    }
 
     Line("Types:");
     Indent();
@@ -2187,11 +2431,15 @@ class HirDumper {
       Line("Classes:");
       Indent();
       for (const ClassId id : u.classes.Ids()) {
+        if (u.classes.IsOnlyHeld(id)) {
+          Line(std::format("{} <only held>", FormatClassId(id)));
+          continue;
+        }
         if (!u.classes.IsOwn(id)) {
           Line(
               std::format(
                   "{} of {} \"{}\"", FormatClassId(id),
-                  u.classes.KeyOf(id).unit_name,
+                  FormatUnitOf(u.classes.KeyOf(id)),
                   support::DisplayOf(u.classes.PathOf(id))));
           continue;
         }
@@ -2220,7 +2468,7 @@ class HirDumper {
           Line(
               std::format(
                   "{} of {} \"{}\"", FormatCovergroupId(id),
-                  u.covergroups.KeyOf(id).unit_name,
+                  FormatUnitOf(u.covergroups.KeyOf(id)),
                   support::DisplayOf(u.covergroups.PathOf(id))));
           continue;
         }
@@ -2454,7 +2702,7 @@ class HirDumper {
       Line(
           std::format(
               "Extends: {} {}", FormatCovergroupId(*c.base),
-              FormatDeclaringInstance(c.base_declaring_instance)));
+              FormatDeclarer(c.base_declarer)));
     }
     std::visit(
         Overloaded{
@@ -2528,8 +2776,15 @@ class HirDumper {
         declared.is_interface_class ? "interface class" : "class";
     Line(std::format("{} {} \"{}\"", FormatClassId(id), kind, name));
     Indent();
-    if (declared.of_instances) {
-      Line("Of instances");
+    switch (declared.run_time_classes) {
+      case RunTimeClassMaker::kNone:
+        break;
+      case RunTimeClassMaker::kProgram:
+        Line("Run-time classes: stated by the program");
+        break;
+      case RunTimeClassMaker::kInstance:
+        Line("Run-time class: one for each instance declaring it");
+        break;
     }
     if (declared.instance_scope.has_value()) {
       Line(
@@ -2595,26 +2850,50 @@ class HirDumper {
           std::format(
               "Interface run-time class: {}", FormatRunTimeClass(iface)));
     }
-    for (const RunTimeClassReferenceId id : linkage.references.Ids()) {
-      const RunTimeClassReference& referenced = linkage.references.Get(id);
-      std::string positions;
-      for (const InstancePosition position : referenced.positions) {
-        positions +=
-            std::format("{}{}", positions.empty() ? "" : ", ", position.value);
+    for (const ResolvedStaticId id : c.resolved.statics.Ids()) {
+      const DeclaredStatic& resolved = c.resolved.statics.Get(id);
+      Line(
+          std::format(
+              "ResolvedStatic[{}]: \"{}\" type={}", id.value,
+              support::DisplayOf(resolved.name), FormatTypeId(resolved.type)));
+    }
+    for (const ResolvedMethodId id : c.resolved.methods.Ids()) {
+      const ResolvedMethod& resolved = c.resolved.methods.Get(id);
+      const CalleeInterface& interface = resolved.prototype.interface;
+      std::string formals;
+      for (std::size_t i = 0; i < interface.params.size(); ++i) {
+        const CalleeParam& param = interface.params[i];
+        formals += std::format(
+            "{}{} {}", i == 0 ? "" : ", ",
+            FormatParamDirection(param.direction), FormatTypeId(param.type));
+        if (resolved.defaults[i].has_value()) {
+          formals += std::format(
+              " default=ResolvedMethod[{}]", resolved.defaults[i]->value);
+        }
       }
       Line(
           std::format(
-              "RunTimeClassReference[{}]: {} on instances ({})", id.value,
-              FormatClassId(referenced.cls), positions));
+              "ResolvedMethod[{}]: {} \"{}\"({}) -> {}{}", id.value,
+              SubroutineKindName(interface.kind), resolved.prototype.name,
+              formals, FormatTypeId(resolved.prototype.result_type),
+              FormatLead(resolved.lead)));
     }
     Dedent();
     own_scope_ = outer;
   }
 
-  static auto FormatDeclaringInstance(const std::optional<InstanceReach>& reach)
+  static auto FormatDeclarer(const std::optional<DeclarerReach>& reach)
       -> std::string {
-    if (!reach.has_value()) return "declaring_instance=none";
-    return std::format("declaring_instance={}", FormatInstanceReach(*reach));
+    if (!reach.has_value()) return "declarer=none";
+    return std::visit(
+        Overloaded{
+            [](const InstanceReach& instance) {
+              return std::format("declarer={}", FormatInstanceReach(instance));
+            },
+            [](const RunTimeClassReach& cls) {
+              return std::format("declarer={}", FormatRunTimeClass(cls));
+            }},
+        *reach);
   }
 
   static auto FormatRunTimeClassOf(
@@ -2634,8 +2913,7 @@ class HirDumper {
               return std::format("instance=Expr[{}]", r.instance.value);
             },
             [](const CovergroupTypeReceiver& r) {
-              return std::format(
-                  "type {}", FormatDeclaringInstance(r.declaring_instance));
+              return std::format("type {}", FormatDeclarer(r.declarer));
             }},
         receiver);
     if (item.has_value()) {
@@ -3047,7 +3325,9 @@ class HirDumper {
       Line(
           std::format(
               "RunTimeClass[{}]: {} on instances ({})", id.value,
-              FormatClassId(slot.cls), instances));
+              slot.pattern.has_value() ? FormatRunTimeClass(*slot.pattern)
+                                       : FormatClassId(slot.cls),
+              instances));
     }
     for (const PortConnectionId id : s.port_connections.Ids()) {
       const auto& pc = s.port_connections.Get(id);

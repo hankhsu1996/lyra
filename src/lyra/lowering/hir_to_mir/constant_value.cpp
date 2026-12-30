@@ -13,8 +13,11 @@
 #include "lyra/hir/constant_value.hpp"
 #include "lyra/hir/integral_constant.hpp"
 #include "lyra/hir/real_bits.hpp"
+#include "lyra/hir/resolved_value_id.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
 #include "lyra/lowering/hir_to_mir/real_literal.hpp"
+#include "lyra/lowering/hir_to_mir/self_ref.hpp"
+#include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_value.hpp"
@@ -22,7 +25,10 @@
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/mutability.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -154,6 +160,34 @@ auto LowerHirConstantValue(
             return LowerAggregate(unit, block, parts, type);
           }},
       value.data);
+}
+
+auto BuildResolvedValue(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    hir::ResolvedValueId position, mir::TypeId type) -> mir::Expr {
+  mir::Builder block = frame.Builder();
+  const mir::ExprId erased = block.Add(
+      mir::MakeBuiltinCall(
+          unit, block.Body(), support::BuiltinFn::kRunTimeClassResolvedValue,
+          std::nullopt,
+          {BuildOwnRunTimeClass(frame, unit),
+           mir::BuildMachineCount(unit, block, position.value)},
+          mir::ErasedPointer(unit.types, support::Mutability::kReadOnly)));
+  const auto stated_as = [&](mir::TypeId held) {
+    return mir::MakeDerefExpr(
+        block.Add(
+            mir::Expr{
+                .data = mir::CastExpr{.operand = erased},
+                .type = mir::BorrowedPointerTo(
+                    unit.types, held, support::Mutability::kReadOnly)}),
+        held);
+  };
+  if (type != unit.builtins.string) {
+    return stated_as(type);
+  }
+  const mir::ExprId text = block.Read(block.Add(
+      stated_as(unit.types.Intern(mir::Type{mir::MachineCStringType{}}))));
+  return mir::MakeCallExpr(mir::Construct{}, {text}, type);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

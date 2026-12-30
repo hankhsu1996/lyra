@@ -205,6 +205,18 @@ auto AdoptObject(GcObject* object) -> value::ObjectRef {
   return held;
 }
 
+auto CreateObjectOfClass(const abi::ObjectDefinition* definition)
+    -> value::ObjectRef {
+  if (definition->create == nullptr) {
+    throw InternalError(
+        "CreateObjectOfClass: an object is created of a class whose definition "
+        "states no creation -- please report this as a bug");
+  }
+  GcObject* created = definition->create();
+  created->definition = definition;
+  return AdoptObject(created);
+}
+
 auto SelfHandle(GcObject* self) -> value::ObjectRef {
   return RefToObject(self->shared_from_this());
 }

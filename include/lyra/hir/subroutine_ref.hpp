@@ -17,6 +17,7 @@
 #include "lyra/hir/published_callable.hpp"
 #include "lyra/hir/published_modport.hpp"
 #include "lyra/hir/randomization_hook.hpp"
+#include "lyra/hir/resolved_method.hpp"
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/structural_hops.hpp"
 #include "lyra/hir/subroutine_id.hpp"
@@ -66,16 +67,58 @@ struct BuiltinHookCallee {
   auto operator==(const BuiltinHookCallee&) const -> bool = default;
 };
 
+// Calls a static class method (LRM 8.10), which runs on no object, so the
+// reference holds none.
+// Under inheritance, `Derived::inherited_static()` still names the base -- the
+// method lives on the base's arena -- mirroring the owner-qualified rule for
+// inherited instance access.
+// `run_time_class` is how this body reaches the run-time class the method runs
+// for, where its class has any (LRM 6.22, 8.25): what the class keeps for
+// itself is that one's, so a receiver-less method is handed it, since it has no
+// object to reach one through. Present exactly where the class has run-time
+// classes, which is the class's own declaration to say.
+struct StaticMethodCallRef {
+  ClassMethodTarget callee;
+  std::optional<RunTimeClassReach> run_time_class;
+
+  auto operator==(const StaticMethodCallRef&) const -> bool = default;
+};
+
+// Calls a static method of a class of another unit that the specialization the
+// code runs as settles (LRM 8.10, 8.25), by its position among the methods its
+// class resolves.
+struct ResolvedMethodCallRef {
+  ResolvedMethodId method;
+
+  auto operator==(const ResolvedMethodCallRef&) const -> bool = default;
+};
+
+// How code names a method of a class that runs on no object.
+using StaticMethodRef =
+    std::variant<StaticMethodCallRef, ResolvedMethodCallRef>;
+
 // The method an instance-method call names: one a class declares, or a hook a
-// class has without declaring it.
+// class has without declaring it. A call that dispatches names the behavior it
+// dispatches on, as the method that introduced it (LRM 8.20): that is all the
+// call relies on, whichever override the class of the handle declares, as
+// Roslyn has a C# `callvirt` name the least overridden method. One leaving a
+// formal to its default names the method the source does, whose default it is
+// (LRM 13.5.3).
 using InstanceMethodCallee = std::variant<ClassMethodTarget, BuiltinHookCallee>;
 
 // Calls an instance method (LRM 8.6) on the object `receiver` evaluates to; a
 // call naming no object runs on `this` (LRM 8.11).
+//
+// A formal the call omits has its default evaluated on that object too, except
+// that an interface class's is a constant of the interface class (LRM 8.26.8),
+// which an object of a class implementing it says nothing of.
+// `interface_defaults` names the method evaluating each such one the call
+// omits, at the position of its formal, and is empty where there is none.
 struct MethodCallRef {
   ExprId receiver;
   InstanceMethodCallee callee;
   InvocationMode mode{};
+  std::vector<std::optional<StaticMethodRef>> interface_defaults;
 
   auto operator==(const MethodCallRef&) const -> bool = default;
 };
@@ -256,26 +299,9 @@ struct ForeignImportRef {
   auto operator==(const ForeignImportRef&) const -> bool = default;
 };
 
-// Calls a static class method (LRM 8.10), which runs on no object, so the
-// reference holds none.
-// Under inheritance, `Derived::inherited_static()` still names the base -- the
-// method lives on the base's arena -- mirroring the owner-qualified rule for
-// inherited instance access.
-// `run_time_class` is how this body reaches the type the class is where it is
-// a type of instances (LRM 6.22, 8.25): what it keeps for itself is that
-// type's, so a receiver-less method reaching any of it is handed the type,
-// since it has no object to reach one through. Present exactly where the class
-// is such a type, which is the class's own declaration to say.
-struct StaticMethodCallRef {
-  ClassMethodTarget callee;
-  std::optional<RunTimeClassReach> run_time_class;
-
-  auto operator==(const StaticMethodCallRef&) const -> bool = default;
-};
-
 using SubroutineRef = std::variant<
     StructuralSubroutineRef, MethodCallRef, StaticMethodCallRef,
-    SystemSubroutineRef, BuiltinMethodRef, EnumMethodRef,
+    ResolvedMethodCallRef, SystemSubroutineRef, BuiltinMethodRef, EnumMethodRef,
     ArrayIteratorMethodRef, PastValueRef, ValueChangeRef, ForeignImportRef,
     NamespaceSubroutineRef, PublishedScopeMethodRef>;
 

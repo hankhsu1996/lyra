@@ -43,6 +43,12 @@ struct SharedStorageReferent {
   std::string symbol;
 };
 
+// What creates an object of the class `cls`, of this unit or another, whole in
+// storage of its own.
+struct CreationReferent {
+  ClassId cls;
+};
+
 // What ends an object of the class `cls`, of this unit or another: each
 // member, then the storage the object was created in.
 struct DestructorReferent {
@@ -73,8 +79,9 @@ struct TextReferent {
 // one set an operand and a constant's pointer both point into.
 using Referent = std::variant<
     FunctionReferent, ExternalFunctionReferent, ConstantReferent,
-    DefinitionReferent, SharedStorageReferent, DestructorReferent,
-    DispatchTableReferent, InterfaceTableReferent, TextReferent>;
+    DefinitionReferent, SharedStorageReferent, CreationReferent,
+    DestructorReferent, DispatchTableReferent, InterfaceTableReferent,
+    TextReferent>;
 
 // The body a slot of a table holds: code of this unit or of another.
 using TableBody = std::variant<FunctionReferent, ExternalFunctionReferent>;

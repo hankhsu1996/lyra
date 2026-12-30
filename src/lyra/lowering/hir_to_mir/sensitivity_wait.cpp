@@ -552,7 +552,8 @@ void StateBodyAccesses(
     const mir::CompilationUnit& unit, mir::Builder block, mir::LocalId report,
     support::BuiltinFn entry, mir::ExprId summary,
     std::optional<mir::ExprId> on) {
-  const mir::TypeId erased = mir::ErasedPointer(unit.types);
+  const mir::TypeId erased =
+      mir::ErasedPointer(unit.types, support::Mutability::kReadOnly);
   ActOnReport(
       unit, block, report, entry,
       {summary,

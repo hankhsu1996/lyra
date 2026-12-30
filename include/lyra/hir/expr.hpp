@@ -21,6 +21,8 @@
 #include "lyra/hir/pattern.hpp"
 #include "lyra/hir/primary.hpp"
 #include "lyra/hir/range_bounds.hpp"
+#include "lyra/hir/resolved_method.hpp"
+#include "lyra/hir/resolved_value_id.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/hir/type_id.hpp"
@@ -142,6 +144,16 @@ struct ElaborationConstantExpr {
   ElaborationConstantId constant;
 
   auto operator==(const ElaborationConstantExpr&) const -> bool = default;
+};
+
+// A value parameter the code of a class reads (LRM 6.20.2, 8.25), which the
+// specializations that code serves hold different values of: the code reads it
+// of the specialization it runs as, whose value of it the specialization
+// states. One they all hold alike is a `ConstantExpr`.
+struct ResolvedValueExpr {
+  ResolvedValueId position;
+
+  auto operator==(const ResolvedValueExpr&) const -> bool = default;
 };
 
 // An argument a call to a user subroutine omits, at the position it stands in:
@@ -372,22 +384,41 @@ struct DynamicArrayNewExpr {
   auto operator==(const DynamicArrayNewExpr&) const -> bool = default;
 };
 
-// LRM 8.5 class object construction `new`. Allocates a new object of the named
-// class and runs its constructor, yielding a handle. `Expr::type` is the class
-// handle type. `arguments` are the constructor actuals (LRM 8.7), empty for
-// the default `new`.
+// A class a construction names itself, whose declaration states how it is
+// constructed.
 //
-// `run_time_class` is how this body reaches the type the object is of where
-// the class is a type of instances (LRM 6.22, 8.25) -- one declared in a
-// structural scope, or a specialization on a type one declares -- which the
-// object records as it is created, before anything runs on it. Which instances
-// those are is known only where the construction is written, which is why it
-// travels on the expression; it is present exactly where the class is such a
-// type, which is the class's own declaration to say.
-struct ClassNewExpr {
+// `run_time_class` is how this body reaches the run-time class the object is
+// of, where the class has any (LRM 6.22, 8.25), which the object records as it
+// is created, before anything runs on it. Which one that is is known only where
+// the construction is written, which is why it travels on the expression; it is
+// present exactly where the class has run-time classes, which is the class's
+// own declaration to say.
+struct NamedConstruction {
   ClassId class_id;
-  std::vector<ExprId> arguments;
   std::optional<RunTimeClassReach> run_time_class;
+
+  auto operator==(const NamedConstruction&) const -> bool = default;
+};
+
+// A class of another unit the specialization the code runs as settles (LRM
+// 8.25), and its constructor, each by its position among what the class of
+// that code resolves.
+struct ResolvedConstruction {
+  ResolvedDefinition definition;
+  ResolvedMethodId constructor;
+
+  auto operator==(const ResolvedConstruction&) const -> bool = default;
+};
+
+using ClassConstruction = std::variant<NamedConstruction, ResolvedConstruction>;
+
+// LRM 8.5 class object construction `new`. Allocates a new object of the class
+// `construction` names and runs its constructor, yielding a handle.
+// `Expr::type` is the class handle type. `arguments` are the constructor
+// actuals (LRM 8.7), empty for the default `new`.
+struct ClassNewExpr {
+  ClassConstruction construction;
+  std::vector<ExprId> arguments;
 
   auto operator==(const ClassNewExpr&) const -> bool = default;
 };
@@ -404,23 +435,22 @@ struct CopyClassExpr {
 
 // LRM 19.3 `new` of a covergroup: an instance made from `arguments`, one per
 // formal of the covergroup. One a class embeds (LRM 19.4) is made by an object
-// of that class, `embedding`; one a structural scope declares is a type of
-// that scope's instance (LRM 6.22), reached as `declaring_instance`. A
-// covergroup takes no type parameters (LRM 19.3), so that instance is the
-// whole of which type it is.
+// of that class, `embedding`. A covergroup takes no type parameters (LRM 19.3),
+// so what declares it, reached as `declarer`, is the whole of which type it is;
+// there is none where its declaration is one type for the whole program.
 struct CovergroupNewExpr {
   CovergroupId covergroup;
   std::vector<ExprId> arguments;
   std::optional<ExprId> embedding;
-  std::optional<InstanceReach> declaring_instance;
+  std::optional<DeclarerReach> declarer;
 
   auto operator==(const CovergroupNewExpr&) const -> bool = default;
 };
 
 // What a covergroup's method or option is reached through (LRM 19.8, 19.10):
-// an instance, or the covergroup's type, which reaches the instance of the
-// scope the type belongs to, where it belongs to one, as a static method's
-// call does (LRM 6.22).
+// an instance, or the covergroup's type, which reaches what declares it, where
+// that tells the type from others, as a static method's call does (LRM 6.22,
+// 8.25).
 struct CovergroupInstanceReceiver {
   ExprId instance;
 
@@ -428,7 +458,7 @@ struct CovergroupInstanceReceiver {
 };
 
 struct CovergroupTypeReceiver {
-  std::optional<InstanceReach> declaring_instance;
+  std::optional<DeclarerReach> declarer;
 
   auto operator==(const CovergroupTypeReceiver&) const -> bool = default;
 };
@@ -533,16 +563,16 @@ using AssignmentValidity = std::variant<NoAssignmentAllowed, AssignmentAllowed>;
 // front end's to decide, and a run-time check standing where the types already
 // make the assignment invalid answers a question that was settled.
 //
-// `destination_run_time_class` is present where the destination is a class or
-// an interface class that is a type of instances (LRM 6.22, 8.25): an object is
-// of it only where it is of the type the run made of it for those instances,
-// which this reaches from where the cast stands, as a `new` written there
-// reaches the type of the object it makes.
+// `destination_class` is present where the cast asks whether the object is of
+// a class the destination's type does not settle: one with run-time classes
+// (LRM 6.22, 8.25), of which an object is only where it is of the one named
+// here, as a `new` written there makes an object of that one; or a class that
+// each specialization the code serves names one of its own.
 struct DynamicCastExpr {
   ExprId destination;
   ExprId source;
   AssignmentValidity validity;
-  std::optional<RunTimeClassReach> destination_run_time_class;
+  std::optional<ClassReach> destination_class;
 
   auto operator==(const DynamicCastExpr&) const -> bool = default;
 };
@@ -722,9 +752,9 @@ struct ConstraintModeGetExpr {
 using ExprData = std::variant<
     PrimaryExpr, UnaryExpr, BinaryExpr, ConditionalExpr, AssignExpr, IncDecExpr,
     CallExpr, CalleeDefaultExpr, ConversionExpr, ConstantExpr,
-    ElaborationConstantExpr, ValueRangeExpr, InsideExpr, ElementSelectExpr,
-    RangeSelectExpr, MemberAccessExpr, ClassPropertyAccessExpr,
-    StaticMemberAccessExpr, InterfaceMemberAccessExpr,
+    ElaborationConstantExpr, ResolvedValueExpr, ValueRangeExpr, InsideExpr,
+    ElementSelectExpr, RangeSelectExpr, MemberAccessExpr,
+    ClassPropertyAccessExpr, StaticMemberAccessExpr, InterfaceMemberAccessExpr,
     InterfaceInstanceAccessExpr, ConcatExpr, StreamingConcatExpr,
     ReplicationExpr, AssignmentPatternExpr, AssignmentPatternReplicationExpr,
     DynamicArrayNewExpr, ClassNewExpr, CopyClassExpr,
@@ -741,5 +771,14 @@ struct Expr {
 
   auto operator==(const Expr&) const -> bool = default;
 };
+
+// Whether `expr` is `this` (LRM 8.11), the object the running body was invoked
+// on: never null, and kept alive by that invocation, so what is done to it
+// needs no handle of its own.
+[[nodiscard]] inline auto IsThisHandle(const Expr& expr) -> bool {
+  const auto* primary = std::get_if<PrimaryExpr>(&expr.data);
+  return primary != nullptr &&
+         std::holds_alternative<ThisHandle>(primary->data);
+}
 
 }  // namespace lyra::hir

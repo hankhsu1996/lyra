@@ -30,10 +30,10 @@ namespace lyra::lowering::ast_to_hir {
 // answers with a `diag::Result<void>` and the walk stops at its first failure;
 // one that cannot answers with nothing, and so does the walk.
 //
-// A specialization is often a unit of its own, so a walk over what one unit
-// holds leaves out every specialization another holds, whole: reading one only
-// to pass it over would cost each unit every specialization its scope's
-// generics have.
+// Another unit than the one declaring its generic often holds a
+// specialization, so a walk over what one unit holds leaves out every
+// specialization another holds, whole: reading one only to pass it over would
+// cost each unit every specialization its scope's generics have.
 //
 // The front end lists a generic's specializations in no order a second
 // compilation repeats, so they are visited in the order of what `name_of`

@@ -4,9 +4,11 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <variant>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/hir/compilation_unit.hpp"
+#include "lyra/hir/specialization_name.hpp"
 #include "lyra/hir/structural_identity.hpp"
 #include "lyra/source/span_table.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
@@ -20,8 +22,14 @@ auto Bodies::Intern(
     unit_ = lowered.name;
     by_name_.clear();
   }
-  const stable_hash::Fingerprint named = hir::NameOf(lowered);
   const stable_hash::Fingerprint identity = hir::IdentityOf(lowered);
+  // What the code of any specialization read of the classes its arguments name
+  // is no part of its name, since it states no argument, and may differ between
+  // two of them, so its body is named by that too.
+  const stable_hash::Fingerprint named =
+      std::holds_alternative<hir::AnySpecialization>(lowered.code_of)
+          ? identity
+          : hir::NameOf(lowered);
   std::string name = std::format(
       "{}#{}", lowered.name, stable_hash::HexOf(named).substr(0, kNameDigits));
   if (const auto held = by_name_.find(name); held != by_name_.end()) {

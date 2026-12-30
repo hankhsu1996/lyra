@@ -117,12 +117,13 @@ existing for the whole run and initialized once. Lyra takes the lifetime the fro
 which makes a bare declaration in a module's procedure static, and reads back no intent the front
 end discarded.
 
-| The declaration sits in               | Replicated by                          | The cell is                            |
-| ------------------------------------- | -------------------------------------- | -------------------------------------- |
-| the design hierarchy                  | the instance                           | a variable of that instance's scope    |
-| a class that is a type of instances   | each set of instances it is applied to | one per run-time class, which holds it |
-| a class that is a type of no instance | nothing                                | one cell the class keeps               |
-| a package (LRM 26.2)                  | nothing                                | one cell of the package                |
+| The declaration sits in             | Replicated by                          | The cell is                            |
+| ----------------------------------- | -------------------------------------- | -------------------------------------- |
+| the design hierarchy                | the instance                           | a variable of that instance's scope    |
+| a class that is a type of instances | each set of instances it is applied to | one per run-time class, which holds it |
+| a specialization of no instance     | nothing                                | one its run-time class holds           |
+| any other class                     | nothing                                | one cell the class keeps               |
+| a package (LRM 26.2)                | nothing                                | one cell of the package                |
 
 A class object replicates nothing of the kind. A class method is automatic (LRM 8.6), and a static
 it declares is "roughly equivalent to C static variables declared within a function" (LRM 6.21): one
@@ -130,9 +131,11 @@ cell for every object and every call. What does replicate a class is the instanc
 an instance with a type declared inside it has a type of its own (LRM 6.22), and a specialization on
 a type of an instance is a type of each instance its parameters' types belong to (LRM 8.25), which
 may be several, none enclosing another. So the second row's cell is the type's, held by its run-time
-class ([`object_model.md`](object_model.md) invariant 14), and never any one instance's. The same
-rule places all static state of a body, a `disable` target among it
-([`nonlocal_control_flow.md`](nonlocal_control_flow.md)).
+class ([`object_model.md`](object_model.md) invariant 14), and never any one instance's. The third
+row is one type for the whole program, but its code may serve other specializations too, so its cell
+is reached the same way, through a run-time class the program states; a class that extends or
+implements such a specialization is one with it here. The same rule places all static state of a
+body, a `disable` target among it ([`nonlocal_control_flow.md`](nonlocal_control_flow.md)).
 
 A static a subroutine declares, the formals and result of a static subroutine (LRM 13.3.1, 13.4.1),
 and a class's static property are entries of whatever keeps the subroutine or the class, named by
@@ -148,17 +151,20 @@ to walk, so C++'s dynamic initialization is too: what remains is Go's package in
 phases over every unit before the program starts. A type of instances is loaded as the scopes naming
 or declaring it resolve, its cells take their defaults as the run links it once every scope has, and
 its initializers run where the design's root places them, after every namespace's and before any
-instance's, and each type's after those of the types it extends and its bodies name
-([`elaboration_lifecycle.md`](elaboration_lifecycle.md)). Waiting for a type the bodies name is not
-yet implemented where they name it directly rather than through a type only the run knows: the two
-are then initialized in the order the run made them. The standard orders no static initializer
-against another, so that order is Lyra's, and it is the one under which an initializer reading a
-package's variable, one reading a static property its class inherits or another class's, and an
-instance's variable reading a class's static property each see the value its declaration assigns --
-as a JVM initializes a class's superclass before the class (JVMS 5.5) and a class before the code
-reading its static field runs. Where two types name each other, the one the run comes to first goes
-after the other, whose initializers read its properties at their defaults, as a recursive request
-returns at once under JLS 12.4.2.
+instance's ([`elaboration_lifecycle.md`](elaboration_lifecycle.md)). Whatever owns the storage, a
+namespace or a type, its initializers run after those of each owner whose storage they read, which
+its own code asks for first and which run once however many ask. A type of instances also goes after
+each class it extends, and after each whose static method its initializers call or which they
+construct an object of, since the code entered may read that class's storage: the uses a JVM
+initializes a class ahead of (JVMS 5.5). Only what the initializers themselves use counts. A type
+some other body of the class names is not waited for, since waiting for it would put a type after
+one that uses it, and neither is one reached only from inside a function an initializer calls. The
+standard orders no static initializer against another, so that order is Lyra's, and it is the one
+under which an initializer reading a package's variable, one reading a static property its class
+inherits or another class's, and an instance's variable reading a class's static property each see
+the value its declaration assigns. Where the initializers of two owners use each other, the one the
+run comes to first goes after the other, whose initializers read its storage at its defaults, as a
+recursive request returns at once under JLS 12.4.2.
 
 ## What a call's binding keeps
 

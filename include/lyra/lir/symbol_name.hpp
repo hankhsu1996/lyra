@@ -53,10 +53,9 @@ enum class SymbolCategory : std::uint8_t {
 
 // One component of a symbol: a name the source wrote, an ordinal the compiler
 // counted, a callback of the runtime library a class answers, the body
-// answering an object's run-time class, the one recording, in a new object of
-// a covergroup's class, the instance it belongs to, or the class's copy
-// assignment, a type spelled by its structure, or the steps of the path that
-// tells a declaration from the others of its unit.
+// recording, in a new object of a covergroup's class, what declares the
+// covergroup, a class's copy assignment, a type spelled by its structure, or
+// the steps of the path that tells a declaration from the others of its unit.
 // Each self-delimits and says which kind it is, so a sequence of them composes
 // to one string no other sequence composes to: a block and a class carrying one
 // label are different parts, and a method the source named after a library
@@ -65,8 +64,7 @@ struct SymbolPart {
   static auto Name(std::string_view name) -> SymbolPart;
   static auto Ordinal(std::uint32_t value) -> SymbolPart;
   static auto LibraryCallback(support::LibraryCallback function) -> SymbolPart;
-  static auto RunTimeClass() -> SymbolPart;
-  static auto DeclaringInstanceRecorder() -> SymbolPart;
+  static auto DeclarerRecorder() -> SymbolPart;
   static auto CopyAssignment() -> SymbolPart;
 
   std::string encoded;
@@ -115,10 +113,10 @@ auto SymbolName(
 // unit qualifies it; a member's name is unique only inside its class, so the
 // class qualifies that. Every part is a name where the source declared one, the
 // role of a body the lowering synthesized that another unit calls -- the
-// library callback it answers, answering an object's run-time class or
-// recording the instance its class belongs to -- and a position otherwise: a
-// scope of the design hierarchy is a class the lowering built, and any other
-// synthesized body is reached by no call site outside its unit.
+// library callback it answers, assigning a copy, or recording what declares a
+// covergroup -- and a position otherwise: a scope of the design hierarchy is a
+// class the lowering built, and any other synthesized body is reached by no
+// call site outside its unit.
 auto ConstructorSymbol(std::string_view unit_name, SymbolPart cls)
     -> std::string;
 auto ClassDefinitionSymbol(std::string_view unit_name, SymbolPart cls)
@@ -162,11 +160,11 @@ auto NamespaceStorageInstallSymbol(std::string_view unit_name) -> std::string;
 auto NamespaceStorageInitializeSymbol(std::string_view unit_name)
     -> std::string;
 auto NamespaceActivateSymbol(std::string_view unit_name) -> std::string;
-// The entry making an object of a body, or a block of the block body standing
-// at `block` among the body's.
+// The entry making an object of a body: the one every instance of the unit is,
+// or the one `object` names among the body's.
 auto ObjectEntrySymbol(
     std::string_view unit_name, std::string_view body_name,
-    std::optional<std::uint32_t> block) -> std::string;
+    std::optional<SymbolPart> object) -> std::string;
 // A unit's own storage. A package variable answers to the identifier the source
 // declared, which is what another unit reaches it by; a cell the compiler adds
 // answers to none, and takes its position instead.
@@ -200,6 +198,19 @@ auto AccessesOfSymbol(std::string_view callable) -> std::string;
 // reaches the one the declaring unit defines.
 auto TypedefTypespecSymbol(
     std::string_view unit_name, const support::DefPath& typedef_path)
+    -> std::string;
+
+// The static datum holding the run-time class of the class at `class_path` in
+// the specialization named `specialization` (LRM 8.25), named by the two alone,
+// so every unit naming it reaches the one the design root defines.
+auto ProgramRunTimeClassSymbol(
+    std::string_view specialization, const support::DefPath& class_path)
+    -> std::string;
+
+// The static datum holding what the program states of the run-time classes of
+// that class where it is a type of instances, named and defined the same way.
+auto RunTimeClassPatternSymbol(
+    std::string_view specialization, const support::DefPath& class_path)
     -> std::string;
 
 // The static datum holding what the package or the compilation unit's scope

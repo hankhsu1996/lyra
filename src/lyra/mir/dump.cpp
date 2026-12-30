@@ -16,6 +16,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/mir/binary_op.hpp"
+#include "lyra/mir/block_body_ordinal.hpp"
 #include "lyra/mir/bring_up_entry.hpp"
 #include "lyra/mir/callable.hpp"
 #include "lyra/mir/callable_code.hpp"
@@ -37,6 +38,7 @@
 #include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/local_ref.hpp"
+#include "lyra/mir/object_of_body.hpp"
 #include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/record_id.hpp"
 #include "lyra/mir/static_data_id.hpp"
@@ -105,6 +107,20 @@ auto FormatExprList(std::span<const ExprId> ids) -> std::string {
   return text;
 }
 
+auto FormatObjectOfBody(const ObjectOfBody& object) -> std::string {
+  return std::visit(
+      Overloaded{
+          [](const RootObject&) { return std::string{}; },
+          [](BlockBodyOrdinal block) {
+            return std::format(" block={}", block.value);
+          },
+          [](const StaticsObject& statics) {
+            return std::format(
+                " statics={}", support::DisplayOf(statics.class_path));
+          }},
+      object);
+}
+
 auto FormatClass(ClassId cls) -> std::string {
   return std::format("Class[{}]", cls.value);
 }
@@ -154,6 +170,15 @@ class MirDumper {
     if (std::holds_alternative<UninstantiatedScope>(unit.content)) {
       Line("Uninstantiated: no instance is of it");
     }
+    if (std::holds_alternative<SpecializationCode>(unit.content)) {
+      Line("SpecializationCode");
+    }
+    for (const auto& [entry, object] : unit.object_entries) {
+      Line(
+          std::format(
+              "ObjectEntry:{} <- {}", FormatObjectOfBody(object),
+              FormatCallable(entry)));
+    }
     Line("Types:");
     Indent();
     for (const TypeId id : unit.types.Ids()) {
@@ -189,8 +214,22 @@ class MirDumper {
                 return std::format(
                     "accesses of {}", FormatCallable(of.callable));
               },
+              [this](const MethodAccesses& of) {
+                return std::format(
+                    "accesses of {}::{}", FormatClassRef(of.cls), of.name);
+              },
               [this](const ClassDefinition& of) {
                 return std::format("definition of {}", FormatClassRef(of.cls));
+              },
+              [](const ProgramRunTimeClass& of) {
+                return std::format(
+                    "run-time class of {}::{}", of.specialization,
+                    support::DisplayOf(of.class_path));
+              },
+              [](const RunTimeClassPattern& of) {
+                return std::format(
+                    "run-time class pattern of {}::{}", of.specialization,
+                    support::DisplayOf(of.class_path));
               },
               [](const TypedefTypespec& of) {
                 return std::format(
@@ -352,9 +391,12 @@ class MirDumper {
             [this](const ClassId& id) -> std::string {
               const Class& cls = unit_->GetClass(id);
               return std::format(
-                  "Class[#{}]{}{}", id.value, FormatClassName(cls.identity),
+                  "Class[#{}]{}{}{}", id.value, FormatClassName(cls.identity),
                   cls.defining_unit.has_value()
                       ? std::format(" of {}", *cls.defining_unit)
+                      : std::string{},
+                  cls.specialization.has_value()
+                      ? std::format(" as {}", *cls.specialization)
                       : std::string{});
             },
             [](const ObjectTreeRootRef&) -> std::string {
@@ -735,6 +777,25 @@ class MirDumper {
               return std::format(
                   "DispatchEntryRef method={}", FormatCallable(r.method));
             },
+            [this](const MethodRef& r) -> std::string {
+              return std::format(
+                  "MethodRef of={} {}", FormatClassRef(r.of),
+                  r.name.has_value() ? std::format("method={}", *r.name)
+                                     : std::string{"constructor"});
+            },
+            [this](const NamedStaticPropertyRef& r) -> std::string {
+              return std::format(
+                  "NamedStaticPropertyRef of={} property={}",
+                  FormatClassRef(r.of), support::DisplayOf(r.name));
+            },
+            [](const BringUpRef& r) -> std::string {
+              return std::format(
+                  "BringUpRef {}::{}", r.unit_name,
+                  FormatBringUpEntry(r.entry));
+            },
+            [this](const CreationRef& r) -> std::string {
+              return std::format("CreationRef of={}", FormatClassRef(r.of));
+            },
             [this](const DestructorRef& r) -> std::string {
               return std::format("DestructorRef of={}", FormatClassRef(r.of));
             },
@@ -750,9 +811,7 @@ class MirDumper {
             [](const ExternalObjectEntryRef& r) -> std::string {
               return std::format(
                   "ExternalObjectEntryRef external={} body={}{}", r.unit_name,
-                  r.body_name,
-                  r.block.has_value() ? std::format(" block={}", r.block->value)
-                                      : std::string{});
+                  r.body_name, FormatObjectOfBody(r.object));
             }},
         target);
   }
@@ -1017,11 +1076,18 @@ class MirDumper {
         Line(std::format("{}: Callable[{}]", role, callable->value));
       }
     };
-    body("RunTimeClass", s.run_time_class);
-    body("DeclaringInstanceRecorder", s.declaring_instance_recorder);
+    if (s.run_time_class.has_value()) {
+      Line(std::format("RunTimeClass: Field[{}]", s.run_time_class->value));
+    }
+    if (s.statics.has_value()) {
+      Line(std::format("Statics: Class[{}]", s.statics->value));
+    }
+    body("DeclarerRecorder", s.declarer_recorder);
     body("CopyAssignment", s.copy_assignment);
     body("Link", s.link);
+    body("Prepare", s.prepare);
     body("Initialize", s.initialize);
+    body("Activate", s.activate);
     if (s.scope_declarations.has_value()) {
       DumpScopeDeclarations(*s.scope_declarations);
     }
@@ -1402,6 +1468,9 @@ class MirDumper {
     }
     if (code.never_inline) {
       Line("NeverInline");
+    }
+    if (code.is_thunk) {
+      Line("Thunk");
     }
   }
 
