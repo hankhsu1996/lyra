@@ -34,6 +34,8 @@ namespace lyra::runtime {
 
 namespace {
 
+constexpr std::uint32_t kWordBits = 64;
+
 auto Magnitude(Integer number) -> Integer {
   return number < 0 ? -number : number;
 }
@@ -138,18 +140,6 @@ auto ProgressionsOf(std::vector<IntegerRange> ranges) -> Progressions {
   return out;
 }
 
-// From the least of `ranges`, which are in increasing order, to the greatest.
-auto Bounds(std::span<const IntegerRange> ranges) -> IntegerRange {
-  return {.low = ranges.front().low, .high = ranges.back().high};
-}
-
-// Whether `number` is in one of `ranges`, which are in increasing order.
-auto Holds(std::span<const IntegerRange> ranges, Integer number) -> bool {
-  const auto range =
-      std::ranges::lower_bound(ranges, number, {}, &IntegerRange::high);
-  return range != ranges.end() && range->low <= number;
-}
-
 // The ranges `cuts` leave, each starting at one and ending before the next.
 auto RangesBetween(std::vector<Integer> cuts) -> std::vector<IntegerRange> {
   std::ranges::sort(cuts);
@@ -226,6 +216,35 @@ class RelationTree::Builder {
     }
   }
 
+  // The values of one sum, all asked for.
+  Builder(
+      std::span<const Summand> values, std::vector<IntegerRange> sums,
+      CountingBudget& budget)
+      : budget_(&budget) {
+    values_.reserve(values.size());
+    Relation sum{.addends = {}, .sums = std::move(sums)};
+    for (const auto& [leaf, numbers, coefficient] : values) {
+      const bool is_added = coefficient != 0;
+      if (is_added) {
+        sum.addends.push_back(
+            {.value = values_.size(),
+             .coefficient = coefficient,
+             .among = std::nullopt});
+      }
+      values_.push_back(
+          {.leaf = leaf,
+           .width = kWordBits,
+           .asked = true,
+           .numbers = numbers,
+           .is_signed = false,
+           .integers = IntegersOf(numbers, kWordBits, false).integers,
+           .ties = is_added ? std::vector<std::size_t>{0}
+                            : std::vector<std::size_t>{},
+           .differs = false});
+    }
+    ties_.emplace_back().relations.push_back(std::move(sum));
+  }
+
   // Takes in what every relation says, `differing` being what they say of
   // values that differ; false where they are not what a tree is made of.
   auto Read(
@@ -239,7 +258,11 @@ class RelationTree::Builder {
       read_so = read_so.value_or(is_signed);
       return *read_so == is_signed;
     };
-    for (const TermId term : differing.others) {
+    for (std::size_t i = 0; i < component.relations.size(); ++i) {
+      if (differing.only_differ[i]) {
+        continue;
+      }
+      const TermId term = component.relations[i];
       auto linear = LinearRelationOf(terms, facts, component, term);
       if (!linear.has_value()) {
         auto read = ProductRelationOf(terms, facts, component, term);
@@ -1534,8 +1557,12 @@ auto RelationTree::Of(
   // before what the relations say is read.
   std::set<std::vector<LeafId>> read_together;
   std::size_t ties = 0;
-  for (const TermId relation : differing.others) {
-    const std::vector<LeafId>& leaves = facts.ShapeOf(relation).leaves;
+  for (std::size_t i = 0; i < component.relations.size(); ++i) {
+    if (differing.only_differ[i]) {
+      continue;
+    }
+    const std::vector<LeafId>& leaves =
+        facts.ShapeOf(component.relations[i]).leaves;
     if (read_together.insert(leaves).second) {
       ties += leaves.size() - 1;
     }
@@ -1546,6 +1573,16 @@ auto RelationTree::Of(
   Builder builder(terms, component, asked, budget);
   if (!builder.Read(terms, facts, component, differing) ||
       !builder.LeaveAsked()) {
+    return std::nullopt;
+  }
+  return std::move(builder).Build();
+}
+
+auto RelationTree::OfSum(
+    std::span<const Summand> values, std::vector<IntegerRange> sums,
+    CountingBudget& budget) -> std::optional<RelationTree> {
+  Builder builder(values, std::move(sums), budget);
+  if (!builder.LeaveAsked()) {
     return std::nullopt;
   }
   return std::move(builder).Build();

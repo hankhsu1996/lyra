@@ -733,21 +733,33 @@ a library.
   so that one value goes, first say what the pair leaves the other (Fourier and Motzkin; LLVM's
   constraint elimination asks the same of a system of bounds). Where no one choice does, nothing is
   concluded and the count goes on with them.
-- **Relations that tie many values in more than a tree may stay out of reach.** An order with a
-  total over the same values, or two totals over them, would need the ways of several numbers at
-  once. A value not asked for that is tied to its neighbours, with no one choice that does for all,
-  would need the ways of a set of its numbers. Regions that lie apart in any order, and unlike
-  values each from ranges of its own, tie each value to every other, and counting the second is
-  counting the matchings of a graph, which no method is known to do cheaply (Valiant, Theoretical
-  Computer Science 8, 1979). Numbers that lie in very many ranges, as those with few bits set do,
-  cost by the range, and a total of the bits set in many wide values is over as many numbers as
-  there are bits. Such a part is drawn evenly while a diagram or checked draws reach it.
+- **Values each tied to one before them by how far apart they lie, and all of them by a total, are
+  counted over those distances.** The least distance is a number, and what a value lies further is a
+  slack that may be anything in its range (as linear programming makes an inequality an equation),
+  so an order with a total over the same values is one total over slacks, each counting as often as
+  the values past it do. Values that must all differ and that the total adds alike are drawn in
+  rising order, each at least one more than the last, and then put in any order. A slack says
+  nothing of which numbers a value may be, so a draw that gives one another is not kept.
+- **Relations that tie many values in more than a tree may stay out of reach.** Two totals over the
+  same values would need the ways of several numbers at once. A value not asked for that is tied to
+  its neighbours, with no one choice that does for all, would need the ways of a set of its numbers.
+  Regions that lie apart in any order, and unlike values each from ranges of its own, tie each value
+  to every other, and counting the second is counting the matchings of a graph, which no method is
+  known to do cheaply (Valiant, Theoretical Computer Science 8, 1979). Numbers that lie in very many
+  ranges, as those with few bits set do, cost by the range, and a total of the bits set in many wide
+  values is over as many numbers as there are bits. Such a part is drawn evenly while a diagram or
+  checked draws reach it.
 - **A draw is also had without counting the whole, by checking.** The relations of a part that draws
   are found to break most are counted, the others left out, and a draw from that count is kept only
   where the whole part holds, which gives every solution an equal chance still, however seldom one
-  is kept. Of two that every draw breaks, the one with fewer solutions is counted, since draws do
-  not tell them apart and its draws keep the other more often. So it is with values that must all
-  differ and what else ties those to each other, which only cost too much counted together.
+  is kept. Where too few are kept, draws do not tell which it is best to count, so those of one kind
+  are tried together -- that values differ, what else ties two, what ties more -- and the kind that
+  leaves the least work, how many solutions there are times what a draw of one takes, is counted.
+  Finding which to count takes no more work than finding some tens of solutions would without. Draws
+  answer the part where several are kept, each for no more on average than the budget allows, or
+  than a cost that follows how many bits one gives where that is more; a single one kept is often
+  luck, and is taken only where it took a small share of that, or where no larger budget is left to
+  try.
 - **A part whose relations make a tree is counted over it before anything else is tried.** Whether
   they do is read off the relations, and what the count costs follows them and not how many numbers
   the values may be. It may take a share of the budget, which leaves the other ways theirs.
@@ -758,11 +770,11 @@ a library.
   once and hardly ever drawn. So neither is given more than some times what the other has just
   failed within, and a new answer costs some times what the cheaper way needs (as CaDiCaL takes
   turns between its two ways of searching, by the work each does). Checking goes first, within less
-  than a count is worth trying in. A turn ends in an answer as soon as one draw is kept, and how
-  often draws would be kept is not estimated: the few draws made to choose the relations keep none
-  in most parts that checking answers well. What later draws of the same question pay is bounded by
-  that turn too, on average about what finding the one that was kept took, where draws read off a
-  count are nearly free. Failing both, the part is drawn over its bits.
+  than a count is worth trying in. The few draws made to choose the relations keep none in many
+  parts that checking answers well, so more are made before a turn of checking is given up. What
+  later draws of the same question pay is bounded by that turn too, on average about what finding
+  those that were kept took, where draws read off a count are nearly free. Failing both, the part is
+  drawn over its bits.
 - **Where no way of giving every solution an equal chance is within reach, a call gives a solution
   all the same and says so.** Counting solutions is harder than finding one, so there are
   constraints a call solves and cannot weigh, and a testbench is served better by values that meet

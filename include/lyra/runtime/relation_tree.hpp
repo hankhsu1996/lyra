@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
+#include <span>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -54,6 +55,19 @@ class RelationTree {
   [[nodiscard]] static auto Of(
       const ConstraintTerms& terms, TermFacts& facts,
       const Component& component, const std::vector<bool>& asked,
+      CountingBudget& budget) -> std::optional<RelationTree>;
+
+  // A value of 64 bits and what it is times in a sum, zero where it stands in
+  // none.
+  struct Summand {
+    LeafId leaf;
+    ValueSet numbers;
+    Integer coefficient = 0;
+  };
+  // The numbers of `values` that make the sum of them one of `sums`; none where
+  // `budget` does not allow counting them.
+  [[nodiscard]] static auto OfSum(
+      std::span<const Summand> values, std::vector<IntegerRange> sums,
       CountingBudget& budget) -> std::optional<RelationTree>;
 
   [[nodiscard]] auto Count() const -> const Natural& {

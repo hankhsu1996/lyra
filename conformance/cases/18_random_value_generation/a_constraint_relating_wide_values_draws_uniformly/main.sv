@@ -3,9 +3,9 @@
 // class below allows a small set of combinations of wide values that one
 // constraint ties together -- a comparison, a sum, a chain of comparisons, a
 // set of values that differ pairwise, a value equal to a sum of two others, a
-// product of two -- and the draws are counted per part of that set, each part's
-// count checked against its share of the set with a margin of about six
-// standard deviations.
+// product of two, a chain with a sum over it -- and the draws are counted per
+// part of that set, each part's count checked against its share of the set with
+// a margin of about six standard deviations.
 module Top;
   // y <= x with x in [1:2]: five pairs, (1,0) (1,1) (2,0) (2,1) (2,2).
   class Below;
@@ -81,6 +81,18 @@ module Top;
     }
   endclass
 
+  // least <= middle <= most adding up to 12: 19 triples, 7 with least == 0.
+  class Shares;
+    rand bit [31:0] least;
+    rand bit [31:0] middle;
+    rand bit [31:0] most;
+    constraint c {
+      least <= middle;
+      middle <= most;
+      40'(least) + middle + most == 12;
+    }
+  endclass
+
   // Counts within six standard deviations of n * part / whole.
   function automatic bit near(int count, int n, int part, int whole);
     real p = real'(part) / whole;
@@ -98,6 +110,7 @@ module Top;
   int low_index;
   int high_base;
   int narrowest;
+  int least_zero;
 
   initial begin
     Below below;
@@ -106,12 +119,14 @@ module Top;
     Distinct distinct;
     Address address;
     Area area;
+    Shares shares;
     below = new;
     sum = new;
     chain = new;
     distinct = new;
     address = new;
     area = new;
+    shares = new;
     for (int n = 0; n < 2000; n++) begin
       calls += below.randomize();
       pairs[(below.x == 1 ? 0 : 2) + below.y]++;
@@ -138,11 +153,16 @@ module Top;
       if (area.width == 0 || area.height == 0 || 64'(area.width) * area.height > 16)
         failures++;
       if (area.width == 1) narrowest++;
+      calls += shares.randomize();
+      if (!(shares.least <= shares.middle && shares.middle <= shares.most)
+          || 40'(shares.least) + shares.middle + shares.most != 12)
+        failures++;
+      if (shares.least == 0) least_zero++;
     end
   end
 
   final begin
-    if (calls !== 12000) $fatal(1, "%0d of 12000 calls succeeded", calls);
+    if (calls !== 14000) $fatal(1, "%0d of 14000 calls succeeded", calls);
     if (failures !== 0) $fatal(1, "%0d draws broke their constraints", failures);
     foreach (pairs[i])
       if (!near(pairs[i], 2000, 1, 5)) $fatal(1, "the pairs below x were drawn %p", pairs);
@@ -157,6 +177,8 @@ module Top;
       $fatal(1, "base[31] was drawn %0d times in 2000", high_base);
     if (!near(narrowest, 2000, 16, 50))
       $fatal(1, "width == 1 was drawn %0d times in 2000", narrowest);
+    if (!near(least_zero, 2000, 7, 19))
+      $fatal(1, "least == 0 was drawn %0d times in 2000", least_zero);
     $display("All checks passed");
   end
 endmodule

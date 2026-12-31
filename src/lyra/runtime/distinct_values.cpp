@@ -124,13 +124,16 @@ auto DifferingValuesOf(TermFacts& facts, const Component& component)
   std::vector<std::vector<std::size_t>> sets_of(count);
   std::vector<std::vector<bool>> differs(count);
   struct OfTwo {
-    TermId relation;
+    std::size_t relation = 0;
     std::size_t a = 0;
     std::size_t b = 0;
   };
   std::vector<OfTwo> of_two;
-  for (const TermId relation : component.relations) {
+  out.only_differ.assign(component.relations.size(), false);
+  for (std::size_t i = 0; i < component.relations.size(); ++i) {
+    const TermId relation = component.relations[i];
     if (const auto* leaves = facts.OnlySaysAllDiffer(relation)) {
+      out.only_differ[i] = true;
       std::vector<std::size_t>& set = out.sets.emplace_back();
       for (const LeafId leaf : *leaves) {
         set.push_back(component.PlaceOf(leaf));
@@ -144,9 +147,7 @@ auto DifferingValuesOf(TermFacts& facts, const Component& component)
       differs[b].resize(count, false);
       differs[a][b] = true;
       differs[b][a] = true;
-      of_two.push_back({.relation = relation, .a = a, .b = b});
-    } else {
-      out.others.push_back(relation);
+      of_two.push_back({.relation = i, .a = a, .b = b});
     }
   }
 
@@ -178,10 +179,8 @@ auto DifferingValuesOf(TermFacts& facts, const Component& component)
     }
   }
   for (const auto& [relation, a, b] : of_two) {
-    if (std::ranges::find_first_of(sets_of[a], sets_of[b]) ==
-        sets_of[a].end()) {
-      out.others.push_back(relation);
-    }
+    out.only_differ[relation] =
+        std::ranges::find_first_of(sets_of[a], sets_of[b]) != sets_of[a].end();
   }
   return out;
 }

@@ -890,17 +890,15 @@ auto LinearRelationOf(
   if (!reader.ClearQuotient(form, sums) || form.product != 0) {
     return std::nullopt;
   }
-  // The greatest number that divides how much each is times, by Euclid's
-  // algorithm, below zero where the first is.
+  // The greatest number that divides how much each is times, below zero where
+  // the first is.
   Integer divisor = 0;
   for (const auto& [leaf, coefficient] : form.coefficients) {
-    for (Integer rest = coefficient; rest != 0;) {
-      rest = std::exchange(divisor, rest) % rest;
-    }
+    divisor = CommonDivisor(divisor, coefficient);
   }
   if (divisor == 0) {
     divisor = 1;
-  } else if ((divisor < 0) != (form.coefficients.begin()->second < 0)) {
+  } else if (form.coefficients.begin()->second < 0) {
     divisor = -divisor;
   }
   LinearRelation out{.addends = std::move(reader).AddendsOf(form), .sums = {}};
