@@ -1,6 +1,8 @@
 #include "lyra/runtime/var.hpp"
 
+#include <array>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -399,13 +401,14 @@ void ReplacePartAt(
       });
 }
 
-void ReplaceBitsAt(
+}  // namespace
+
+void ReplaceAnyBits(
     VariableCell& variable, const PartPath& path, const value::ValueType& type,
-    void* part, std::int64_t first, const void* bits,
-    value::IntegralShape shape) {
+    void* part, std::int64_t first, value::ConstIntegralView bits) {
   const value::IntegralShape whole = type.AsIntegral()->Shape();
   const value::BitPositions reached{
-      .lsb = static_cast<std::uint64_t>(first), .width = shape.width};
+      .lsb = static_cast<std::uint64_t>(first), .width = bits.width};
   value::VisitMutableLaidOut(part, whole, [&](auto live) {
     // What an interval keeps of bits is read where they lie as words, so a
     // value laid out as a smaller integer is kept whole.
@@ -418,10 +421,7 @@ void ReplaceBitsAt(
       accumulated = variable.BeforeModify(path, OriginalOf(type, part));
     }
     const auto insert = [&] {
-      value::VisitLaidOut(
-          bits, shape, [&](value::AnyConstIntegralView auto read) {
-            value::InsertWithin(live, read, first, reached);
-          });
+      value::InsertWithin(live, bits, first, reached);
     };
     if (!variable.HasEnrolled()) {
       insert();
@@ -433,7 +433,103 @@ void ReplaceBitsAt(
   });
 }
 
-}  // namespace
+template <class Layout>
+void ReplaceNarrowBits(
+    VariableCell& variable, const PartPath& path, const value::ValueType& type,
+    void* part, std::int64_t first, PlaneWords bits, std::uint64_t width) {
+  using Word = Layout::Word;
+  constexpr bool kFourState = Layout::kDomain == value::StateDomain::kFourState;
+  const value::BitPositions reached{
+      .lsb = static_cast<std::uint64_t>(first), .width = width};
+  const value::WordRun words = value::WordsHolding(reached);
+  // Bits over two words, and what a sampling or an interval keeps of them, are
+  // rare, and are left to the code for any bits.
+  const bool in_one_word = Layout::kWords == 1 || words.end - words.first == 1;
+  if (!in_one_word || variable.KeepsOriginals()) [[unlikely]] {
+    const std::array given{bits.value, bits.unknown};
+    ReplaceAnyBits(
+        variable, path, type, part, first,
+        value::ViewOfWords(
+            given.data(), value::IntegralShape{
+                              .width = width,
+                              .signedness = value::Signedness::kUnsigned,
+                              .domain = value::StateDomain::kFourState}));
+    return;
+  }
+  variable.BeforeActedOn();
+
+  const std::size_t plane =
+      Layout::kWords == 1
+          ? 1
+          : value::WordCountForBits(type.AsIntegral()->Shape().width);
+  const std::span<Word> planes(
+      static_cast<Word*>(part), kFourState ? 2 * plane : plane);
+  Word& value = planes[words.first];
+  const std::uint64_t at = reached.lsb % 64U;
+  const std::uint64_t mask = value::LowBits(width) << at;
+  const auto replaced = [&](std::uint64_t was, std::uint64_t by) {
+    return (was & ~mask) | (by << at);
+  };
+  PlaneWords was{.value = value};
+  PlaneWords is{.value = replaced(was.value, bits.value)};
+  value = static_cast<Word>(is.value);
+  if constexpr (kFourState) {
+    Word& unknown = planes[plane + words.first];
+    was.unknown = unknown;
+    is.unknown = replaced(was.unknown, bits.unknown);
+    unknown = static_cast<Word>(is.unknown);
+  }
+
+  if (!variable.HasObserverRecord()) {
+    if (!variable.Quiet()) {
+      variable.WakeReachedAlone();
+    }
+    return;
+  }
+  CurrentRuntime().WakeParkedOn(
+      variable, path, Change::InWord(words.first, was, is, reached));
+}
+
+template void ReplaceNarrowBits<
+    IntegralLayout<std::uint8_t, 1, value::StateDomain::kTwoState>>(
+    VariableCell&, const PartPath&, const value::ValueType&, void*,
+    std::int64_t, PlaneWords, std::uint64_t);
+template void ReplaceNarrowBits<
+    IntegralLayout<std::uint16_t, 1, value::StateDomain::kTwoState>>(
+    VariableCell&, const PartPath&, const value::ValueType&, void*,
+    std::int64_t, PlaneWords, std::uint64_t);
+template void ReplaceNarrowBits<
+    IntegralLayout<std::uint32_t, 1, value::StateDomain::kTwoState>>(
+    VariableCell&, const PartPath&, const value::ValueType&, void*,
+    std::int64_t, PlaneWords, std::uint64_t);
+template void ReplaceNarrowBits<
+    IntegralLayout<std::uint64_t, 1, value::StateDomain::kTwoState>>(
+    VariableCell&, const PartPath&, const value::ValueType&, void*,
+    std::int64_t, PlaneWords, std::uint64_t);
+template void ReplaceNarrowBits<IntegralLayout<
+    std::uint64_t, std::dynamic_extent, value::StateDomain::kTwoState>>(
+    VariableCell&, const PartPath&, const value::ValueType&, void*,
+    std::int64_t, PlaneWords, std::uint64_t);
+template void ReplaceNarrowBits<
+    IntegralLayout<std::uint8_t, 1, value::StateDomain::kFourState>>(
+    VariableCell&, const PartPath&, const value::ValueType&, void*,
+    std::int64_t, PlaneWords, std::uint64_t);
+template void ReplaceNarrowBits<
+    IntegralLayout<std::uint16_t, 1, value::StateDomain::kFourState>>(
+    VariableCell&, const PartPath&, const value::ValueType&, void*,
+    std::int64_t, PlaneWords, std::uint64_t);
+template void ReplaceNarrowBits<
+    IntegralLayout<std::uint32_t, 1, value::StateDomain::kFourState>>(
+    VariableCell&, const PartPath&, const value::ValueType&, void*,
+    std::int64_t, PlaneWords, std::uint64_t);
+template void ReplaceNarrowBits<
+    IntegralLayout<std::uint64_t, 1, value::StateDomain::kFourState>>(
+    VariableCell&, const PartPath&, const value::ValueType&, void*,
+    std::int64_t, PlaneWords, std::uint64_t);
+template void ReplaceNarrowBits<IntegralLayout<
+    std::uint64_t, std::dynamic_extent, value::StateDomain::kFourState>>(
+    VariableCell&, const PartPath&, const value::ValueType&, void*,
+    std::int64_t, PlaneWords, std::uint64_t);
 
 void VariableCell::ReplacePart(
     const value::ValueType& type, void* part, const void* value,
@@ -441,29 +537,11 @@ void VariableCell::ReplacePart(
   ReplacePartAt(*this, PartPath::FromSteps(steps), type, part, value);
 }
 
-void VariableCell::ReplaceBits(
-    const value::ValueType& type, void* part, std::int64_t first,
-    const void* bits, value::IntegralShape shape,
-    std::span<const std::int64_t> steps) {
-  ReplaceBitsAt(
-      *this, PartPath::FromSteps(steps), type, part, first, bits, shape);
-}
-
 void ErasedReference::ReplacePart(
     const value::ValueType& type, void* part, const void* value,
     std::span<const std::int64_t> steps) const {
   ReplacePartAt(
-      *std::get<HeldByVariable>(holder).cell,
-      path.Join(PartPath::FromSteps(steps)), type, part, value);
-}
-
-void ErasedReference::ReplaceBits(
-    const value::ValueType& type, void* part, std::int64_t first,
-    const void* bits, value::IntegralShape shape,
-    std::span<const std::int64_t> steps) const {
-  ReplaceBitsAt(
-      *std::get<HeldByVariable>(holder).cell,
-      path.Join(PartPath::FromSteps(steps)), type, part, first, bits, shape);
+      Variable(), path.Join(PartPath::FromSteps(steps)), type, part, value);
 }
 
 void KeepSampledProperty(

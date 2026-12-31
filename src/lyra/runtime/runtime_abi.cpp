@@ -1420,6 +1420,52 @@ using Logic64 = value::LogicVector<64>;
 using BitWide = value::WideBitVector;
 using LogicWide = value::WideLogicVector;
 
+// How the words of such a value lie.
+using BitWideLayout = IntegralLayout<
+    std::uint64_t, std::dynamic_extent, value::StateDomain::kTwoState>;
+using LogicWideLayout = IntegralLayout<
+    std::uint64_t, std::dynamic_extent, value::StateDomain::kFourState>;
+
+// The path of the part the steps at `steps` lead to.
+auto PathAt(const void* steps, std::uint64_t steps_count) -> PartPath {
+  return PartPath::FromSteps(
+      std::span(static_cast<const std::int64_t*>(steps), steps_count));
+}
+
+// The bits at `bits` put in the part of `variable` at `path`, which lies at
+// `part`. Part of each entry it serves, so that where an entry's code is folded
+// into a body that knows how many bits there are, only the reading of that many
+// is left.
+template <class Layout>
+[[gnu::always_inline]] inline void ReplaceBitsAt(
+    VariableCell& variable, const PartPath& path, void* part,
+    std::int64_t first, const void* bits, std::int64_t bits_width,
+    bool bits_are_four_state, const void* value_type) {
+  const value::ValueType& type = TypeAt(value_type);
+  const value::IntegralShape shape = BitsShape(bits_width, bits_are_four_state);
+  if constexpr (Layout::kWords != 1) {
+    if (value::WordCountForBits(shape.width) != 1) {
+      ReplaceAnyBits(
+          variable, path, type, part, first,
+          value::ViewOfWords(static_cast<const std::uint64_t*>(bits), shape));
+      return;
+    }
+  }
+  ReplaceNarrowBits<Layout>(
+      variable, path, type, part, first,
+      value::VisitLaidOut(
+          bits, shape,
+          [](value::AnyConstIntegralView auto read) {
+            return PlaneWordsAt(read, 0);
+          }),
+      shape.width);
+}
+
+// A variable, behind the address the ABI carries its cell as.
+auto VariableCellAt(void* cell) -> VariableCell& {
+  return *static_cast<VariableCell*>(cell);
+}
+
 // A history of one layout, behind the address the ABI carries it as.
 template <BitAddressed T>
 auto HistoryAt(void* history) -> SampledHistory<T>& {
@@ -1625,6 +1671,7 @@ using lyra::runtime::Bit64;
 using lyra::runtime::Bit8;
 using lyra::runtime::BitsAt;
 using lyra::runtime::BitWide;
+using lyra::runtime::BitWideLayout;
 using lyra::runtime::BlockEntry;
 using lyra::runtime::BlockTable;
 using lyra::runtime::BuildAt;
@@ -1701,6 +1748,7 @@ using lyra::runtime::HierarchySegment;
 using lyra::runtime::HistoryAt;
 using lyra::runtime::InstantiationEntry;
 using lyra::runtime::InstantiationTable;
+using lyra::runtime::IntegralLayoutOf;
 using lyra::runtime::IntegralTypeAt;
 using lyra::runtime::IntOf;
 using lyra::runtime::JoinAwaiter;
@@ -1716,6 +1764,7 @@ using lyra::runtime::Logic32;
 using lyra::runtime::Logic64;
 using lyra::runtime::Logic8;
 using lyra::runtime::LogicWide;
+using lyra::runtime::LogicWideLayout;
 using lyra::runtime::LoopBlocks;
 using lyra::runtime::MakeForeignExecution;
 using lyra::runtime::MakeSharedCell;
@@ -1733,6 +1782,7 @@ using lyra::runtime::OpenWrite;
 using lyra::runtime::OwnedLaidOutCopy;
 using lyra::runtime::ParkAt;
 using lyra::runtime::PartNetDriverAt;
+using lyra::runtime::PathAt;
 using lyra::runtime::PerIntervalAwaiter;
 using lyra::runtime::PositionNamedAt;
 using lyra::runtime::ProcessAwait;
@@ -1771,6 +1821,7 @@ using lyra::runtime::RefReportsTo;
 using lyra::runtime::RefSampledBytes;
 using lyra::runtime::RefSampledGet;
 using lyra::runtime::RefSet;
+using lyra::runtime::ReplaceBitsAt;
 using lyra::runtime::ResolvedNet;
 using lyra::runtime::ResumeInRegionAfter;
 using lyra::runtime::ResumeInRegionAfterReal;
@@ -1812,6 +1863,7 @@ using lyra::runtime::ValueCellAt;
 using lyra::runtime::ValueCellFor;
 using lyra::runtime::Var;
 using lyra::runtime::VariableAt;
+using lyra::runtime::VariableCellAt;
 using lyra::runtime::VariableOf;
 using lyra::runtime::VariableTakenOver;
 using lyra::runtime::VectorPropagationDelay;
@@ -4679,7 +4731,7 @@ auto lyra_rt_may_merge_writes(const void* cell) noexcept -> bool {
 void lyra_rt_cell_replace_part(
     void* cell, void* part, const void* value, const void* steps,
     std::uint64_t steps_count, const void* value_type) {
-  static_cast<lyra::runtime::VariableCell*>(cell)->ReplacePart(
+  VariableCellAt(cell).ReplacePart(
       lyra::runtime::TypeAt(value_type), part, value,
       std::span(static_cast<const std::int64_t*>(steps), steps_count));
 }
@@ -4692,24 +4744,176 @@ void lyra_rt_ref_replace_part(
       std::span(static_cast<const std::int64_t*>(steps), steps_count));
 }
 
-void lyra_rt_cell_replace_bits(
+void lyra_rt_bit8_cell_replace_bits(
     void* cell, void* part, std::int64_t first, const void* bits,
     std::int64_t bits_width, bool bits_are_four_state, const void* steps,
     std::uint64_t steps_count, const void* value_type) {
-  static_cast<lyra::runtime::VariableCell*>(cell)->ReplaceBits(
-      lyra::runtime::TypeAt(value_type), part, first, bits,
-      lyra::runtime::BitsShape(bits_width, bits_are_four_state),
-      std::span(static_cast<const std::int64_t*>(steps), steps_count));
+  ReplaceBitsAt<IntegralLayoutOf<Bit8>>(
+      VariableCellAt(cell), PathAt(steps, steps_count), part, first, bits,
+      bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_bit16_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<IntegralLayoutOf<Bit16>>(
+      VariableCellAt(cell), PathAt(steps, steps_count), part, first, bits,
+      bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_bit32_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<IntegralLayoutOf<Bit32>>(
+      VariableCellAt(cell), PathAt(steps, steps_count), part, first, bits,
+      bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_bit64_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<IntegralLayoutOf<Bit64>>(
+      VariableCellAt(cell), PathAt(steps, steps_count), part, first, bits,
+      bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_bit_wide_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<BitWideLayout>(
+      VariableCellAt(cell), PathAt(steps, steps_count), part, first, bits,
+      bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_logic8_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<IntegralLayoutOf<Logic8>>(
+      VariableCellAt(cell), PathAt(steps, steps_count), part, first, bits,
+      bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_logic16_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<IntegralLayoutOf<Logic16>>(
+      VariableCellAt(cell), PathAt(steps, steps_count), part, first, bits,
+      bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_logic32_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<IntegralLayoutOf<Logic32>>(
+      VariableCellAt(cell), PathAt(steps, steps_count), part, first, bits,
+      bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_logic64_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<IntegralLayoutOf<Logic64>>(
+      VariableCellAt(cell), PathAt(steps, steps_count), part, first, bits,
+      bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_logic_wide_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<LogicWideLayout>(
+      VariableCellAt(cell), PathAt(steps, steps_count), part, first, bits,
+      bits_width, bits_are_four_state, value_type);
 }
 
-void lyra_rt_ref_replace_bits(
+void lyra_rt_bit8_ref_replace_bits(
     const void* reference, void* part, std::int64_t first, const void* bits,
     std::int64_t bits_width, bool bits_are_four_state, const void* steps,
     std::uint64_t steps_count, const void* value_type) {
-  ErasedAt(reference).ReplaceBits(
-      lyra::runtime::TypeAt(value_type), part, first, bits,
-      lyra::runtime::BitsShape(bits_width, bits_are_four_state),
-      std::span(static_cast<const std::int64_t*>(steps), steps_count));
+  ReplaceBitsAt<IntegralLayoutOf<Bit8>>(
+      ErasedAt(reference).Variable(),
+      ErasedAt(reference).path.Join(PathAt(steps, steps_count)), part, first,
+      bits, bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_bit16_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<IntegralLayoutOf<Bit16>>(
+      ErasedAt(reference).Variable(),
+      ErasedAt(reference).path.Join(PathAt(steps, steps_count)), part, first,
+      bits, bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_bit32_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<IntegralLayoutOf<Bit32>>(
+      ErasedAt(reference).Variable(),
+      ErasedAt(reference).path.Join(PathAt(steps, steps_count)), part, first,
+      bits, bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_bit64_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<IntegralLayoutOf<Bit64>>(
+      ErasedAt(reference).Variable(),
+      ErasedAt(reference).path.Join(PathAt(steps, steps_count)), part, first,
+      bits, bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_bit_wide_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<BitWideLayout>(
+      ErasedAt(reference).Variable(),
+      ErasedAt(reference).path.Join(PathAt(steps, steps_count)), part, first,
+      bits, bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_logic8_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<IntegralLayoutOf<Logic8>>(
+      ErasedAt(reference).Variable(),
+      ErasedAt(reference).path.Join(PathAt(steps, steps_count)), part, first,
+      bits, bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_logic16_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<IntegralLayoutOf<Logic16>>(
+      ErasedAt(reference).Variable(),
+      ErasedAt(reference).path.Join(PathAt(steps, steps_count)), part, first,
+      bits, bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_logic32_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<IntegralLayoutOf<Logic32>>(
+      ErasedAt(reference).Variable(),
+      ErasedAt(reference).path.Join(PathAt(steps, steps_count)), part, first,
+      bits, bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_logic64_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<IntegralLayoutOf<Logic64>>(
+      ErasedAt(reference).Variable(),
+      ErasedAt(reference).path.Join(PathAt(steps, steps_count)), part, first,
+      bits, bits_width, bits_are_four_state, value_type);
+}
+void lyra_rt_logic_wide_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type) {
+  ReplaceBitsAt<LogicWideLayout>(
+      ErasedAt(reference).Variable(),
+      ErasedAt(reference).path.Join(PathAt(steps, steps_count)), part, first,
+      bits, bits_width, bits_are_four_state, value_type);
 }
 
 auto lyra_rt_string_cell_refer(void* cell, void* out) -> void* {

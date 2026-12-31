@@ -34,6 +34,10 @@ namespace lyra::mir_transform {
 // no storage of its own, so a process that waits beside its writes keeps
 // nothing for them.
 //
+// A write of an integral part, whole or some bits of it, replaces the bits it
+// gives a value from the first of them, `variable.replace_bits(&part, first, v,
+// steps)`, so what it costs is the words those lie in.
+//
 // A write of the value a part already holds is no event for anything waiting on
 // the variable (LRM 4.3), so the second compares before the write is opened,
 // which is all such a write then costs. It compares where that is the whole of

@@ -523,6 +523,17 @@ auto DeclaredRealizations() -> Realizations {
         builtin(RuntimeSymbol(domain, fn), fn, ToldOf(domain, fn));
       });
     };
+    const auto through_wrappers = [&](std::span<const ThroughWrapper> each) {
+      for (const ThroughWrapper& one : each) {
+        for (const support::ValueDomain domain : domains) {
+          if (one.realized.domains.Holds(domain)) {
+            builtin(
+                RuntimeSymbol(domain, one.wrapper, fn), fn,
+                ToldOf(domain, one.wrapper, fn));
+          }
+        }
+      }
+    };
     std::visit(
         Overloaded{
             [&](const NamedAlone&) {
@@ -535,15 +546,10 @@ auto DeclaredRealizations() -> Realizations {
               per_domain(named.realized);
             },
             [&](const NamedByWrapper& named) {
-              for (const ThroughWrapper& one : named.realized) {
-                for (const support::ValueDomain domain : domains) {
-                  if (one.realized.domains.Holds(domain)) {
-                    builtin(
-                        RuntimeSymbol(domain, one.wrapper, fn), fn,
-                        ToldOf(domain, one.wrapper, fn));
-                  }
-                }
-              }
+              through_wrappers(named.realized);
+            },
+            [&](const NamedByWrapperAndPart& named) {
+              through_wrappers(named.realized);
             },
             [&](const NamedByWrapperKind& named) {
               for (const support::LibraryDecl wrapper : named.wrappers) {
@@ -769,12 +775,16 @@ TEST(EntryPrototypeTest, EveryRealizationThroughATypeIsOfAnOperationItDefines) {
             support::DeclarationOf(wrapper).name);
       }
     };
+    const auto check_each = [&](std::span<const ThroughWrapper> each) {
+      for (const ThroughWrapper& one : each) {
+        check(one.wrapper);
+      }
+    };
     std::visit(
         Overloaded{
-            [&](const NamedByWrapper& named) {
-              for (const ThroughWrapper& one : named.realized) {
-                check(one.wrapper);
-              }
+            [&](const NamedByWrapper& named) { check_each(named.realized); },
+            [&](const NamedByWrapperAndPart& named) {
+              check_each(named.realized);
             },
             [&](const NamedByWrapperKind& named) {
               std::ranges::for_each(named.wrappers, check);

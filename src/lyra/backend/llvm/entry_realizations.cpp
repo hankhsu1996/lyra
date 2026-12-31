@@ -241,6 +241,15 @@ constexpr std::array kTakeoversBegun{
 // storage lent for it.
 constexpr std::array kHoldersOfReplacedParts{
     support::LibraryDecl::kCell, support::LibraryDecl::kVariableReference};
+// Bits are replaced a word of the part at a time, so what a word of it is, and
+// whether it holds x and z, is the realization's own.
+constexpr std::array kReplacedBits{
+    ThroughWrapper{
+        .wrapper = support::LibraryDecl::kCell,
+        .realized = {.domains = kIntegral, .told = ToldNothing{}}},
+    ThroughWrapper{
+        .wrapper = support::LibraryDecl::kVariableReference,
+        .realized = {.domains = kIntegral, .told = ToldNothing{}}}};
 // A variable's cell is installed with its declaration's value. A cell of words
 // was told its width where it was built, and one of a value laid out by its
 // type that type.
@@ -544,6 +553,7 @@ auto PerDomain(const EntryNaming& naming) -> std::span<const RealizedFor> {
           [](const NamedAlone&) -> Realized { return {}; },
           [](const NamedByWrapper&) -> Realized { return {}; },
           [](const NamedByWrapperKind&) -> Realized { return {}; },
+          [](const NamedByWrapperAndPart&) -> Realized { return {}; },
           [](const NamedByWrapperAndSource&) -> Realized { return {}; },
           [](const NamedByConversion&) -> Realized { return {}; },
           [](const OverIntegralValues&) -> Realized { return {}; },
@@ -559,6 +569,9 @@ auto ThroughWrappers(const EntryNaming& naming)
   return std::visit(
       Overloaded{
           [](const NamedByWrapper& named) -> Realized {
+            return named.realized;
+          },
+          [](const NamedByWrapperAndPart& named) -> Realized {
             return named.realized;
           },
           [](const NamedAlone&) -> Realized { return {}; },
@@ -585,6 +598,7 @@ auto FromWrappers(const EntryNaming& naming) -> std::span<const FromWrapper> {
           [](const NamedByResult&) -> Realized { return {}; },
           [](const NamedByWrapper&) -> Realized { return {}; },
           [](const NamedByWrapperKind&) -> Realized { return {}; },
+          [](const NamedByWrapperAndPart&) -> Realized { return {}; },
           [](const NamedByStorageDomain&) -> Realized { return {}; },
           [](const NamedByConversion&) -> Realized { return {}; },
           [](const OverIntegralValues&) -> Realized { return {}; },
@@ -604,6 +618,7 @@ auto Conversions(const EntryNaming& naming) -> std::span<const Conversion> {
           [](const NamedByResult&) -> Realized { return {}; },
           [](const NamedByWrapper&) -> Realized { return {}; },
           [](const NamedByWrapperKind&) -> Realized { return {}; },
+          [](const NamedByWrapperAndPart&) -> Realized { return {}; },
           [](const NamedByWrapperAndSource&) -> Realized { return {}; },
           [](const NamedByStorageDomain&) -> Realized { return {}; },
           [](const OverIntegralValues&) -> Realized { return {}; },
@@ -1114,8 +1129,9 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     // Replacing a part tells whoever watches the variable, so what reaches the
     // variable names the entry, and the part's type is told beside it.
     case support::BuiltinFn::kReplacePart:
-    case support::BuiltinFn::kReplaceBits:
       return NamedByWrapperKind{.wrappers = kHoldersOfReplacedParts};
+    case support::BuiltinFn::kReplaceBits:
+      return NamedByWrapperAndPart{.realized = kReplacedBits};
     case support::BuiltinFn::kSetWithEnable:
       return NamedByWrapper{.realized = kThreeStateSets};
     // A driver of the whole of a net carrying an object of the net's type is

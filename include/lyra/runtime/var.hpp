@@ -125,6 +125,56 @@ void WriteBits(
   }
 }
 
+// How an integral value lies in storage: the integer a word of each plane is
+// held in, how many words a plane is -- `std::dynamic_extent` where the value's
+// type says it as the program runs -- and whether it can hold x or z.
+template <
+    value::PlaneWord WordArg, std::size_t kWordsArg,
+    value::StateDomain kDomainArg>
+struct IntegralLayout {
+  using Word = WordArg;
+  static constexpr std::size_t kWords = kWordsArg;
+  static constexpr value::StateDomain kDomain = kDomainArg;
+};
+template <value::IntegralValue T>
+using IntegralLayoutOf = IntegralLayout<
+    typename T::Word, T::kWords == 1 ? 1 : std::dynamic_extent, T::kDomain>;
+
+class VariableCell;
+
+// The bits from `first` of the integral value lying at `part`, laid out as
+// `Layout`, replaced by the low `width` ones of `bits`, at most a word of them
+// and all in the part. The part is the one of `variable` at `path`, over which
+// nothing was ever taken, and does not hold those bits already (LRM 4.3). Where
+// the part can hold no x or z, the bits hold none either, an assignment having
+// made each a 0 (LRM 6.11.2). Compiled in the library, once for each layout.
+template <class Layout>
+void ReplaceNarrowBits(
+    VariableCell& variable, const PartPath& path, const value::ValueType& type,
+    void* part, std::int64_t first, PlaneWords bits, std::uint64_t width);
+
+// The same of any number of bits, wherever they lie, and whatever is kept of
+// what they held.
+void ReplaceAnyBits(
+    VariableCell& variable, const PartPath& path, const value::ValueType& type,
+    void* part, std::int64_t first, value::ConstIntegralView bits);
+
+// The same of a part and by bits whose types are known where this is compiled.
+template <value::IntegralValue Part, value::IntegralValue Bits>
+  requires(Part::kFourState || !Bits::kFourState)
+void ReplaceTypedBits(
+    VariableCell& variable, const PartPath& path, Part* part,
+    std::int64_t first, const Bits& bits) {
+  const value::ValueType& type = value::TypeOfPart<Part>();
+  if constexpr (Bits::kWords == 1) {
+    ReplaceNarrowBits<IntegralLayoutOf<Part>>(
+        variable, path, type, part, first, PlaneWordsAt(bits.View(), 0),
+        Bits::kWidth);
+  } else {
+    ReplaceAnyBits(variable, path, type, part, first, bits.View().AsDynamic());
+  }
+}
+
 // The ordinal a position names an element at (LRM 7.4.5), whether it arrives
 // as the position or as the ordinal read out of one.
 [[nodiscard]] inline auto OrdinalOf(const value::Position& key)
@@ -292,20 +342,14 @@ class VariableCell : public Observable {
     ReplacePart(value::TypeOfPart<Part>(), part, &value, steps);
   }
 
-  // The same of the bits from `first` of the integral value of `type` lying at
-  // `part`, as many as the value of `shape` at `bits` has and all of them in
-  // the part, which costs the words they lie in whatever the part's width.
-  void ReplaceBits(
-      const value::ValueType& type, void* part, std::int64_t first,
-      const void* bits, value::IntegralShape shape,
-      std::span<const std::int64_t> steps);
+  // The same of the bits from `first` of the integral value lying at `part`, as
+  // many as `bits` has and all of them in the part, which costs the words they
+  // lie in whatever the part's width.
   template <value::IntegralValue Part, value::IntegralValue Bits>
   void ReplaceBits(
       Part* part, std::int64_t first, const Bits& bits,
       std::span<const std::int64_t> steps) {
-    ReplaceBits(
-        value::TypeOfPart<Part>(), part, first, &bits, value::kShapeOf<Bits>,
-        steps);
+    ReplaceTypedBits(*this, PartPath::FromSteps(steps), part, first, bits);
   }
 
  protected:
@@ -1127,15 +1171,16 @@ struct ErasedReference {
   // by whether the value changed.
   [[nodiscard]] auto UnoverriddenContents() const noexcept -> void*;
 
-  // Replaces a part of what the reference names, or bits of one, as the
-  // variable holding it replaces one of its own. Only a variable nothing ever
-  // took over is asked it.
+  // The variable holding the storage, asked only where one does.
+  [[nodiscard]] auto Variable() const -> VariableCell& {
+    return *std::get<HeldByVariable>(holder).cell;
+  }
+
+  // Replaces a part of what the reference names, as the variable holding it
+  // replaces one of its own. Only a variable nothing ever took over is asked
+  // it.
   void ReplacePart(
       const value::ValueType& type, void* part, const void* value,
-      std::span<const std::int64_t> steps) const;
-  void ReplaceBits(
-      const value::ValueType& type, void* part, std::int64_t first,
-      const void* bits, value::IntegralShape shape,
       std::span<const std::int64_t> steps) const;
 
   // Begins a write of part of what the reference names, as what holds the
@@ -1634,9 +1679,9 @@ class VariableRef {
   void ReplaceBits(
       Part* part, std::int64_t first, const Bits& bits,
       std::span<const std::int64_t> steps) const {
-    erased_.ReplaceBits(
-        value::TypeOfPart<Part>(), part, first, &bits, value::kShapeOf<Bits>,
-        steps);
+    ReplaceTypedBits(
+        erased_.Variable(), erased_.path.Join(PartPath::FromSteps(steps)), part,
+        first, bits);
   }
   [[nodiscard]] auto Destination() const -> WriteDestination {
     return DestinationThrough<T>(erased_, OriginalOf(Storage()));

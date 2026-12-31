@@ -422,10 +422,12 @@ is known to be told. A write that gives a value to a part of a watched variable 
 where the part lies, which costs what storing the value would, and an equal one ends there with no
 write opened. One that changes the part, or that cannot say what the part will hold until it is
 made, asks what observes the variable before it modifies the part, since what a sampled read or a
-per-interval observer is answered from has to be kept first. The test of the word stands where the
-write is made, so each target has the library's answer to it written there rather than called: the
-C++ backend by the library's own templates, the execution backend by the library's entries, which an
-optimized build with the library's bodies in reach inlines.
+per-interval observer is answered from has to be kept first. Bits that change in an integral part
+are read and stored in the words they lie in, and what is told of the change is what those words
+held before and after, so a write of bits costs its words whatever the part's width. The test of the
+word stands where the write is made, so each target has the library's answer to it written there
+rather than called: the C++ backend by the library's own templates, the execution backend by the
+library's entries, which an optimized build with the library's bodies in reach inlines.
 
 The update stands first in the list, as it runs first, so the walk places it ahead in the queue,
 then links the reactions it wakes onto the back one after another and closes the queue once, at its

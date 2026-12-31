@@ -1471,13 +1471,15 @@ class ComparedWrite {
 
     const mir::ExprId variable = Current().rebuild.Expr(variable_);
     const mir::TypeId part = PartType();
+    // An integral part written whole is the write of every bit of it.
+    const bool writes_bits = unit_->types.Get(part).IsIntegral();
     std::vector<mir::ExprId> arguments;
     arguments.push_back(block.Add(
         mir::MakeAddressOfExpr(
             block.Add(PlaceAt(*unit_, block, place_)),
             mir::BorrowedPointerTo(
                 unit_->types, part, support::Mutability::kMutable))));
-    if (!starts_.empty()) {
+    if (writes_bits) {
       arguments.push_back(FirstBit());
     }
     arguments.push_back(mir::Borrow(*unit_, block, Value(block, local)));
@@ -1487,9 +1489,9 @@ class ComparedWrite {
             .expr = block.Add(
                 mir::MakeCallExpr(
                     mir::Direct{
-                        .target = starts_.empty()
-                                      ? support::BuiltinFn::kReplacePart
-                                      : support::BuiltinFn::kReplaceBits,
+                        .target = writes_bits
+                                      ? support::BuiltinFn::kReplaceBits
+                                      : support::BuiltinFn::kReplacePart,
                         .receiver = variable,
                         .type_arguments = {part}},
                     std::move(arguments), unit_->builtins.void_type))});
@@ -1558,8 +1560,11 @@ class ComparedWrite {
   }
 
   // Where the bits start in the part, a run within a run starting where the
-  // starts of both add up to.
+  // starts of both add up to, and the whole of the part at its first bit.
   auto FirstBit() -> mir::ExprId {
+    if (starts_.empty()) {
+      return mir::BuildMachineIntLiteral(*unit_, Builder(), 0);
+    }
     mir::ExprId first = Number(starts_[0].node, starts_[0].held);
     for (std::size_t at = 1; at < starts_.size(); ++at) {
       const mir::ExprId within = Number(starts_[at].node, starts_[at].held);

@@ -795,8 +795,29 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_may_merge_writes", &lyra_rt_may_merge_writes);
   add("lyra_rt_cell_replace_part", &lyra_rt_cell_replace_part);
   add("lyra_rt_ref_replace_part", &lyra_rt_ref_replace_part);
-  add("lyra_rt_cell_replace_bits", &lyra_rt_cell_replace_bits);
-  add("lyra_rt_ref_replace_bits", &lyra_rt_ref_replace_bits);
+  add("lyra_rt_bit8_cell_replace_bits", &lyra_rt_bit8_cell_replace_bits);
+  add("lyra_rt_bit16_cell_replace_bits", &lyra_rt_bit16_cell_replace_bits);
+  add("lyra_rt_bit32_cell_replace_bits", &lyra_rt_bit32_cell_replace_bits);
+  add("lyra_rt_bit64_cell_replace_bits", &lyra_rt_bit64_cell_replace_bits);
+  add("lyra_rt_bit_wide_cell_replace_bits",
+      &lyra_rt_bit_wide_cell_replace_bits);
+  add("lyra_rt_logic8_cell_replace_bits", &lyra_rt_logic8_cell_replace_bits);
+  add("lyra_rt_logic16_cell_replace_bits", &lyra_rt_logic16_cell_replace_bits);
+  add("lyra_rt_logic32_cell_replace_bits", &lyra_rt_logic32_cell_replace_bits);
+  add("lyra_rt_logic64_cell_replace_bits", &lyra_rt_logic64_cell_replace_bits);
+  add("lyra_rt_logic_wide_cell_replace_bits",
+      &lyra_rt_logic_wide_cell_replace_bits);
+  add("lyra_rt_bit8_ref_replace_bits", &lyra_rt_bit8_ref_replace_bits);
+  add("lyra_rt_bit16_ref_replace_bits", &lyra_rt_bit16_ref_replace_bits);
+  add("lyra_rt_bit32_ref_replace_bits", &lyra_rt_bit32_ref_replace_bits);
+  add("lyra_rt_bit64_ref_replace_bits", &lyra_rt_bit64_ref_replace_bits);
+  add("lyra_rt_bit_wide_ref_replace_bits", &lyra_rt_bit_wide_ref_replace_bits);
+  add("lyra_rt_logic8_ref_replace_bits", &lyra_rt_logic8_ref_replace_bits);
+  add("lyra_rt_logic16_ref_replace_bits", &lyra_rt_logic16_ref_replace_bits);
+  add("lyra_rt_logic32_ref_replace_bits", &lyra_rt_logic32_ref_replace_bits);
+  add("lyra_rt_logic64_ref_replace_bits", &lyra_rt_logic64_ref_replace_bits);
+  add("lyra_rt_logic_wide_ref_replace_bits",
+      &lyra_rt_logic_wide_ref_replace_bits);
   add("lyra_rt_string_cell_refer", &lyra_rt_string_cell_refer);
   add("lyra_rt_real_cell_refer", &lyra_rt_real_cell_refer);
   add("lyra_rt_shortreal_cell_refer", &lyra_rt_shortreal_cell_refer);
