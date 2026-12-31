@@ -10,6 +10,7 @@
 #include <llvm/ADT/STLFunctionalExtras.h>
 #include <llvm/IR/IRBuilder.h>
 
+#include "lyra/backend/llvm/operand_value.hpp"
 #include "lyra/support/integral_operation.hpp"
 #include "lyra/value/frame_bound.hpp"
 #include "lyra/value/integral.hpp"
@@ -213,11 +214,11 @@ void StorePlanes(
 // or a pair where its bits may be x or z -- each cut to the value's width, and
 // the registers holding a value of those planes, each clear above the width.
 auto PlanesOfImmediate(
-    llvm::IRBuilderBase& builder, llvm::Value* immediate,
+    llvm::IRBuilderBase& builder, const OperandValue& immediate,
     const value::IntegralShape& shape) -> Planes;
 auto ImmediateOfPlanes(
     llvm::IRBuilderBase& builder, Planes planes,
-    const value::IntegralShape& shape) -> llvm::Value*;
+    const value::IntegralShape& shape) -> OperandValue;
 
 // The 0, 1 or x a comparison answers (LRM 11.4.4, 11.4.5) as the byte a runtime
 // entry answers it in -- the value bit, and above it whether it is unknown --

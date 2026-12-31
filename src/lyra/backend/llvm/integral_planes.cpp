@@ -9,6 +9,7 @@
 #include <optional>
 #include <span>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <llvm/ADT/APInt.h>
@@ -19,6 +20,7 @@
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/InstrTypes.h>
 #include <llvm/IR/Instruction.h>
+#include <llvm/IR/Instructions.h>
 #include <llvm/IR/Intrinsics.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Type.h>
@@ -26,7 +28,9 @@
 #include <llvm/Support/Casting.h>
 
 #include "lyra/backend/llvm/emit_block.hpp"
+#include "lyra/backend/llvm/operand_value.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/support/integral_operation.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_words.hpp"
@@ -36,13 +40,6 @@ namespace lyra::backend::llvm_backend {
 namespace {
 
 using support::IntegralOp;
-
-// An operand read as a truth value (LRM 11.4.7): whether a bit of it is
-// definitely 1, and whether, none being so, an x or z leaves that open.
-struct Truth {
-  llvm::Value* nonzero;
-  llvm::Value* unknown;
-};
 
 // The position an index names (LRM 11.5.1, 7.4.5) as a 64-bit number, and
 // whether it names one at all: an index holding x or z, or a magnitude past
@@ -64,6 +61,10 @@ auto IsClear(const llvm::Value* plane) -> bool {
 auto IsFull(const llvm::Value* plane) -> bool {
   const auto* constant = llvm::dyn_cast<llvm::Constant>(plane);
   return constant != nullptr && constant->isAllOnesValue();
+}
+
+auto IsOneBit(const llvm::Value* plane) -> bool {
+  return plane->getType()->isIntegerTy(1);
 }
 
 auto Clear(llvm::Type* type) -> llvm::Value* {
@@ -88,12 +89,31 @@ class PlaneArithmetic {
   explicit PlaneArithmetic(llvm::IRBuilderBase& builder) : b_(&builder) {
   }
 
+  // Whether a bit of `plane` is set, whether none is, and whether two planes
+  // are alike. Over one bit each is the bit or logic on it, as clang takes a
+  // boolean and its complement, since LLVM's fast instruction selection takes
+  // no comparison of single bits.
   [[nodiscard]] auto AnySet(llvm::Value* plane) const -> llvm::Value* {
-    return b_->CreateIsNotNull(plane);
+    return IsOneBit(plane) ? plane : b_->CreateIsNotNull(plane);
+  }
+
+  [[nodiscard]] auto NoneSet(llvm::Value* plane) const -> llvm::Value* {
+    return IsOneBit(plane) ? Not(plane) : b_->CreateIsNull(plane);
+  }
+
+  [[nodiscard]] auto Alike(llvm::Value* a, llvm::Value* b) const
+      -> llvm::Value* {
+    return IsOneBit(a) ? Not(Xor(a, b)) : b_->CreateICmpEQ(a, b);
   }
 
   [[nodiscard]] auto Not(llvm::Value* plane) const -> llvm::Value* {
     return b_->CreateNot(plane);
+  }
+
+  // The value plane as a type with no x holds it: every x or z as 0 (LRM
+  // 6.11.2).
+  [[nodiscard]] auto KnownBits(Planes a) const -> llvm::Value* {
+    return And(a.value, Not(a.unknown));
   }
 
   // A predicate's answer held by a type that has no x: x is 0 there (LRM
@@ -141,7 +161,7 @@ class PlaneArithmetic {
       bool holds_unknown) const -> Planes {
     llvm::Type* const type = a.value->getType();
     llvm::Value* const any_unknown = AnySet(Or(a.unknown, b.unknown));
-    llvm::Value* const by_zero = b_->CreateIsNull(b.value);
+    llvm::Value* const by_zero = NoneSet(b.value);
     llvm::Value* const no_answer = Or(any_unknown, by_zero);
     llvm::Value* a_negative = b_->getFalse();
     llvm::Value* b_negative = b_->getFalse();
@@ -173,7 +193,8 @@ class PlaneArithmetic {
 
   // LRM 11.4.8 Tables 11-11 to 11-15, per position, z reading as x. A
   // position of an `&` is 0 where either operand is known 0, and otherwise x
-  // where either is unknown; an `|` likewise around a known 1.
+  // where either is unknown; one of an `|` is x where either is unknown and
+  // the other is not a known 1.
   [[nodiscard]] auto BitwiseAnd(Planes a, Planes b) const -> Planes {
     llvm::Value* const a_maybe_one = Or(a.value, a.unknown);
     llvm::Value* const b_maybe_one = Or(b.value, b.unknown);
@@ -183,15 +204,17 @@ class PlaneArithmetic {
   }
 
   [[nodiscard]] auto BitwiseOr(Planes a, Planes b) const -> Planes {
-    llvm::Value* const either = Or(a.unknown, b.unknown);
-    llvm::Value* unknown = either;
-    if (!IsClear(either)) {
-      llvm::Value* const a_one = And(a.value, Not(a.unknown));
-      llvm::Value* const b_one = And(b.value, Not(b.unknown));
-      unknown = And(either, Not(Or(a_one, b_one)));
-    }
+    const auto unknown_beside = [this](Planes operand, Planes other) {
+      if (IsClear(operand.unknown)) {
+        return operand.unknown;
+      }
+      return And(operand.unknown, Or(Not(other.value), other.unknown));
+    };
+    llvm::Value* const a_maybe_one = Or(a.value, a.unknown);
+    llvm::Value* const b_maybe_one = Or(b.value, b.unknown);
     return Planes{
-        .value = Or(Or(a.value, b.value), either), .unknown = unknown};
+        .value = Or(a_maybe_one, b_maybe_one),
+        .unknown = Or(unknown_beside(a, b), unknown_beside(b, a))};
   }
 
   [[nodiscard]] auto BitwiseXor(Planes a, Planes b) const -> Planes {
@@ -210,20 +233,21 @@ class PlaneArithmetic {
     return Planes{.value = Or(Not(a.value), a.unknown), .unknown = a.unknown};
   }
 
-  // LRM 11.4.7 logical negation of one scalar: an x stays x.
-  [[nodiscard]] auto Inverted(Planes bit) const -> Planes {
-    return Planes{
-        .value = Or(Not(bit.value), bit.unknown), .unknown = bit.unknown};
-  }
-
   // LRM 11.4.5 logical equality: a position both operands know and disagree on
   // settles them unequal, and only agreement everywhere both are known leaves
-  // the answer to the unknown bits.
+  // the answer to the unknown bits. Of single bits it is their `~^`.
   [[nodiscard]] auto Equality(Planes a, Planes b) const -> Planes {
+    if (IsOneBit(a.value)) {
+      return BitwiseXnor(a, b);
+    }
     llvm::Value* const unknown = Or(a.unknown, b.unknown);
     llvm::Value* const differ = Xor(a.value, b.value);
-    llvm::Value* const agree = b_->CreateIsNull(And(differ, Not(unknown)));
+    llvm::Value* const agree = NoneSet(And(differ, Not(unknown)));
     return Planes{.value = agree, .unknown = And(agree, AnySet(unknown))};
+  }
+
+  [[nodiscard]] auto Inequality(Planes a, Planes b) const -> Planes {
+    return IsOneBit(a.value) ? BitwiseXor(a, b) : BitwiseNot(Equality(a, b));
   }
 
   // LRM 11.4.4: a relation with an x or z anywhere in either operand is x.
@@ -237,8 +261,8 @@ class PlaneArithmetic {
 
   // LRM 11.4.5 case equality: both planes identical.
   [[nodiscard]] auto CaseEquality(Planes a, Planes b) const -> llvm::Value* {
-    llvm::Value* const values_equal = b_->CreateICmpEQ(a.value, b.value);
-    llvm::Value* const unknowns_equal = b_->CreateICmpEQ(a.unknown, b.unknown);
+    llvm::Value* const values_equal = Alike(a.value, b.value);
+    llvm::Value* const unknowns_equal = Alike(a.unknown, b.unknown);
     return And(values_equal, unknowns_equal);
   }
 
@@ -248,7 +272,7 @@ class PlaneArithmetic {
     llvm::Value* const compared = Not(b.unknown);
     llvm::Value* const differ = Xor(a.value, b.value);
     llvm::Value* const agree =
-        b_->CreateIsNull(And(And(differ, Not(a.unknown)), compared));
+        NoneSet(And(And(differ, Not(a.unknown)), compared));
     return Planes{
         .value = agree,
         .unknown = And(agree, AnySet(And(a.unknown, compared)))};
@@ -263,51 +287,34 @@ class PlaneArithmetic {
     llvm::Value* const values_differ = Xor(a.value, b.value);
     llvm::Value* const unknowns_differ = Xor(a.unknown, b.unknown);
     llvm::Value* const differ = Or(values_differ, unknowns_differ);
-    return b_->CreateIsNull(And(differ, Not(wildcard)));
+    return NoneSet(And(differ, Not(wildcard)));
   }
 
   // LRM 12.5.1 `casex`: x or z on either side is a wildcard.
   [[nodiscard]] auto CasexMatch(Planes a, Planes b) const -> llvm::Value* {
     llvm::Value* const differ = Xor(a.value, b.value);
-    return b_->CreateIsNull(And(differ, Not(Or(a.unknown, b.unknown))));
+    return NoneSet(And(differ, Not(Or(a.unknown, b.unknown))));
   }
 
-  // LRM 11.4.7: a definitively-one bit settles the value as nonzero however
-  // many unknown bits sit beside it.
-  [[nodiscard]] auto TruthOf(Planes a) const -> Truth {
-    llvm::Value* const nonzero = AnySet(And(a.value, Not(a.unknown)));
-    llvm::Value* const not_nonzero = Not(nonzero);
-    return Truth{
-        .nonzero = nonzero, .unknown = And(not_nonzero, AnySet(a.unknown))};
+  // LRM 12.4: only a value with a bit that is definitely 1 holds as a
+  // condition.
+  [[nodiscard]] auto IsTrue(Planes a) const -> llvm::Value* {
+    return AnySet(KnownBits(a));
   }
 
-  // LRM 11.4.7: the answer is unknown only where an operand's truth is and
-  // the other operand does not settle it.
-  [[nodiscard]] auto LogicalAnd(Truth a, Truth b) const -> Planes {
-    llvm::Value* const one = And(a.nonzero, b.nonzero);
-    llvm::Value* const a_not_zero = Or(a.nonzero, a.unknown);
-    llvm::Value* const b_not_zero = Or(b.nonzero, b.unknown);
-    llvm::Value* const not_zero = And(a_not_zero, b_not_zero);
-    return Planes{.value = not_zero, .unknown = And(not_zero, Not(one))};
-  }
-
-  [[nodiscard]] auto LogicalOr(Truth a, Truth b) const -> Planes {
-    llvm::Value* const one = Or(a.nonzero, b.nonzero);
-    llvm::Value* const a_not_zero = Or(a.nonzero, a.unknown);
-    llvm::Value* const b_not_zero = Or(b.nonzero, b.unknown);
-    llvm::Value* const not_zero = Or(a_not_zero, b_not_zero);
-    return Planes{.value = not_zero, .unknown = And(not_zero, Not(one))};
-  }
-
-  [[nodiscard]] auto LogicalNot(Truth a) const -> Planes {
-    return Planes{.value = Not(a.nonzero), .unknown = a.unknown};
-  }
-
-  [[nodiscard]] auto LogicalEquivalence(Truth a, Truth b) const -> Planes {
-    llvm::Value* const unknown = Or(a.unknown, b.unknown);
+  // The truth of a value (LRM 11.4.7) as one bit, x where no bit is
+  // definitely 1 and an x or z leaves it open, so a logical operator is the
+  // bitwise one of its operands' truths. A single bit is its own truth.
+  [[nodiscard]] auto TruthOf(Planes a) const -> Planes {
+    if (IsOneBit(a.value)) {
+      return a;
+    }
+    llvm::Value* const maybe_true = AnySet(Or(a.value, a.unknown));
+    if (IsClear(a.unknown)) {
+      return Known(maybe_true);
+    }
     return Planes{
-        .value = Or(unknown, b_->CreateICmpEQ(a.nonzero, b.nonzero)),
-        .unknown = unknown};
+        .value = maybe_true, .unknown = And(maybe_true, Not(IsTrue(a)))};
   }
 
   // LRM 11.4.9: a known 0 settles an and-reduction and a known 1 an
@@ -317,7 +324,7 @@ class PlaneArithmetic {
     llvm::Value* const known = Not(a.unknown);
     llvm::Value* const any_unknown = AnySet(a.unknown);
     const auto and_bit = [&] {
-      llvm::Value* const no_zero = b_->CreateIsNull(And(Not(a.value), known));
+      llvm::Value* const no_zero = NoneSet(And(Not(a.value), known));
       return Planes{.value = no_zero, .unknown = And(no_zero, any_unknown)};
     };
     const auto or_bit = [&] {
@@ -340,11 +347,11 @@ class PlaneArithmetic {
       case value::ReductionOp::kXor:
         return xor_bit();
       case value::ReductionOp::kNand:
-        return Inverted(and_bit());
+        return BitwiseNot(and_bit());
       case value::ReductionOp::kNor:
-        return Inverted(or_bit());
+        return BitwiseNot(or_bit());
       case value::ReductionOp::kXnor:
-        return Inverted(xor_bit());
+        return BitwiseNot(xor_bit());
     }
     throw InternalError("llvm codegen: unknown reduction");
   }
@@ -434,7 +441,7 @@ class PlaneArithmetic {
     llvm::Value* const at = is_signed
                                 ? b_->CreateSExtOrTrunc(index.value, word)
                                 : b_->CreateZExtOrTrunc(index.value, word);
-    llvm::Value* named = b_->CreateIsNull(index.unknown);
+    llvm::Value* named = NoneSet(index.unknown);
     // An index wider than the number names a position only where the number
     // holds all of it.
     if (shape.width > 64) {
@@ -581,14 +588,12 @@ class PlaneArithmetic {
   // and every other position is x -- 0 in a type that holds none.
   [[nodiscard]] auto MergeConditional(
       Planes a, Planes b, bool holds_unknown) const -> Planes {
-    llvm::Value* const values_agree = Not(Xor(a.value, b.value));
-    llvm::Value* const both_known = Not(Or(a.unknown, b.unknown));
-    llvm::Value* const agreed = And(values_agree, both_known);
-    llvm::Value* const kept = And(a.value, agreed);
+    llvm::Value* const unsettled =
+        Or(Xor(a.value, b.value), Or(a.unknown, b.unknown));
     if (!holds_unknown) {
-      return Known(kept);
+      return Known(And(a.value, Not(unsettled)));
     }
-    return Planes{.value = Or(kept, Not(agreed)), .unknown = Not(agreed)};
+    return Planes{.value = Or(a.value, unsettled), .unknown = unsettled};
   }
 
  private:
@@ -601,12 +606,6 @@ class PlaneArithmetic {
     return llvm::ConstantInt::get(
         type,
         llvm::APInt::getLowBitsSet(type->getIntegerBitWidth(), Bits(count)));
-  }
-
-  // The value plane as a type with no x holds it: every x or z as 0 (LRM
-  // 6.11.2).
-  [[nodiscard]] auto KnownBits(Planes a) const -> llvm::Value* {
-    return And(a.value, Not(a.unknown));
   }
 
   [[nodiscard]] auto And(llvm::Value* a, llvm::Value* b) const -> llvm::Value* {
@@ -663,21 +662,19 @@ class PlaneArithmetic {
       return plane;
     }
     llvm::Type* const type = plane->getType();
-    const auto within = [&](llvm::Value* by) {
+    const auto moved = [&](llvm::Instruction::BinaryOps op, llvm::Value* by) {
       llvm::Value* const fits =
           b_->CreateICmpULT(by, b_->getInt64(type->getIntegerBitWidth()));
-      llvm::Value* const amount = b_->CreateSelect(fits, by, b_->getInt64(0));
-      return b_->CreateZExtOrTrunc(amount, type);
+      llvm::Value* const amount =
+          b_->CreateZExtOrTrunc(Select(fits, by, b_->getInt64(0)), type);
+      return IsClear(amount) ? plane : b_->CreateBinOp(op, plane, amount);
     };
-    llvm::Value* const forward =
-        b_->CreateBinOp(toward, plane, within(position.at));
+    llvm::Value* const forward = moved(toward, position.at);
     if (!position.can_be_negative) {
       return forward;
     }
     llvm::Value* const ahead = b_->CreateICmpSGE(position.at, b_->getInt64(0));
-    llvm::Value* const backward =
-        b_->CreateBinOp(back, plane, within(b_->CreateNeg(position.at)));
-    return b_->CreateSelect(ahead, forward, backward);
+    return Select(ahead, forward, moved(back, b_->CreateNeg(position.at)));
   }
 
   llvm::IRBuilderBase* b_;
@@ -1036,7 +1033,7 @@ auto LowerOnPlanes(
     case IntegralOp::kEqual:
       return answer_bit(binary(&PlaneArithmetic::Equality));
     case IntegralOp::kNotEqual:
-      return answer_bit(words.Inverted(binary(&PlaneArithmetic::Equality)));
+      return answer_bit(binary(&PlaneArithmetic::Inequality));
     case IntegralOp::kLess:
       return relation(llvm::CmpInst::ICMP_SLT, llvm::CmpInst::ICMP_ULT);
     case IntegralOp::kLessEqual:
@@ -1054,26 +1051,24 @@ auto LowerOnPlanes(
     case IntegralOp::kCasexMatch:
       return Known(binary(&PlaneArithmetic::CasexMatch));
     case IntegralOp::kLogicalAnd: {
-      const Truth lhs = words.TruthOf(load(0));
-      const Truth rhs = words.TruthOf(load(1));
-      return answer_bit(words.LogicalAnd(lhs, rhs));
+      const Planes lhs = words.TruthOf(load(0));
+      const Planes rhs = words.TruthOf(load(1));
+      return answer_bit(words.BitwiseAnd(lhs, rhs));
     }
     case IntegralOp::kLogicalOr: {
-      const Truth lhs = words.TruthOf(load(0));
-      const Truth rhs = words.TruthOf(load(1));
-      return answer_bit(words.LogicalOr(lhs, rhs));
+      const Planes lhs = words.TruthOf(load(0));
+      const Planes rhs = words.TruthOf(load(1));
+      return answer_bit(words.BitwiseOr(lhs, rhs));
     }
     case IntegralOp::kLogicalNot:
-      return answer_bit(words.LogicalNot(words.TruthOf(load(0))));
+      return answer_bit(words.BitwiseNot(words.TruthOf(load(0))));
     case IntegralOp::kLogicalEquivalence: {
-      const Truth lhs = words.TruthOf(load(0));
-      const Truth rhs = words.TruthOf(load(1));
-      return answer_bit(words.LogicalEquivalence(lhs, rhs));
+      const Planes lhs = words.TruthOf(load(0));
+      const Planes rhs = words.TruthOf(load(1));
+      return answer_bit(words.BitwiseXnor(lhs, rhs));
     }
-    // LRM 12.4: only a value with a bit that is definitely 1 holds as a
-    // condition.
     case IntegralOp::kIsTrue:
-      return words.TruthOf(load(0)).nonzero;
+      return words.IsTrue(load(0));
     case IntegralOp::kReductionAnd:
       return reduced(value::ReductionOp::kAnd);
     case IntegralOp::kReductionOr:
@@ -1199,13 +1194,11 @@ auto LowerOnPlanes(
     case IntegralOp::kCountBits: {
       const Planes a = load(0);
       const Planes control = load(1);
-      const auto names = [&](llvm::Value* positions) {
-        return builder.CreateICmpNE(positions, Clear(positions->getType()));
-      };
       const auto counted_where = [&](llvm::Value* control_positions,
                                      llvm::Value* positions) {
         return builder.CreateSelect(
-            names(control_positions), positions, Clear(positions->getType()));
+            words.AnySet(control_positions), positions,
+            Clear(positions->getType()));
       };
       llvm::Value* const v = a.value;
       llvm::Value* const u = a.unknown;
@@ -1236,8 +1229,7 @@ auto LowerOnPlanes(
     // 0, and 0 answering 0.
     case IntegralOp::kCeilLog2: {
       const Planes a = load(0);
-      llvm::Value* const known =
-          builder.CreateAnd(a.value, builder.CreateNot(a.unknown));
+      llvm::Value* const known = words.KnownBits(a);
       llvm::Type* const number = builder.getInt64Ty();
       llvm::Value* const leading = builder.CreateZExtOrTrunc(
           builder.CreateBinaryIntrinsic(
@@ -1488,24 +1480,33 @@ void RequireWidthOf(const value::IntegralShape& shape, Planes planes) {
 
 }  // namespace
 
+// A plane is widened where one operation makes it and cut where the next reads
+// it, so one widened from the width asked for is the plane it was, as clang
+// takes a boolean back out of the integer it was just widened to.
 auto PlanesOfImmediate(
-    llvm::IRBuilderBase& builder, llvm::Value* immediate,
+    llvm::IRBuilderBase& builder, const OperandValue& immediate,
     const value::IntegralShape& shape) -> Planes {
   llvm::Type* const exact =
       builder.getIntNTy(static_cast<unsigned>(shape.width));
-  if (!shape.IsFourState()) {
-    return Known(builder.CreateTrunc(immediate, exact));
-  }
-  llvm::Value* const value = builder.CreateExtractValue(immediate, {0});
-  llvm::Value* const unknown = builder.CreateExtractValue(immediate, {1});
-  return Planes{
-      .value = builder.CreateTrunc(value, exact),
-      .unknown = builder.CreateTrunc(unknown, exact)};
+  const auto cut = [&](llvm::Value* plane) {
+    const auto* widened = llvm::dyn_cast<llvm::ZExtInst>(plane);
+    return widened != nullptr && widened->getSrcTy() == exact
+               ? widened->getOperand(0)
+               : builder.CreateTrunc(plane, exact);
+  };
+  return std::visit(
+      Overloaded{
+          [&](llvm::Value* value) { return Known(cut(value)); },
+          [&](const ScalarPair& planes) {
+            return Planes{
+                .value = cut(planes.first), .unknown = cut(planes.second)};
+          }},
+      immediate);
 }
 
 auto ImmediateOfPlanes(
     llvm::IRBuilderBase& builder, Planes planes,
-    const value::IntegralShape& shape) -> llvm::Value* {
+    const value::IntegralShape& shape) -> OperandValue {
   RequireWidthOf(shape, planes);
   llvm::Type* const unit = builder.getIntNTy(
       static_cast<unsigned>(8 * value::PlaneBytesFor(shape.width)));
@@ -1513,11 +1514,8 @@ auto ImmediateOfPlanes(
   if (!shape.IsFourState()) {
     return value;
   }
-  llvm::Value* const unknown = builder.CreateZExt(planes.unknown, unit);
-  llvm::Value* const pair =
-      llvm::PoisonValue::get(llvm::StructType::get(unit, unit));
-  return builder.CreateInsertValue(
-      builder.CreateInsertValue(pair, value, {0}), unknown, {1});
+  return ScalarPair{
+      .first = value, .second = builder.CreateZExt(planes.unknown, unit)};
 }
 
 void StorePlanes(

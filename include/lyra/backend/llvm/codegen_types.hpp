@@ -14,6 +14,7 @@
 #include <llvm/Support/Alignment.h>
 
 #include "lyra/backend/llvm/machine_signature.hpp"
+#include "lyra/backend/llvm/operand_value.hpp"
 #include "lyra/lir/type_id.hpp"
 #include "lyra/support/float_width.hpp"
 #include "lyra/support/layout.hpp"
@@ -89,13 +90,14 @@ class CodeGenTypes {
   // every declaration, placing every closure's before any body asks.
   explicit CodeGenTypes(CodeGenModule& module);
 
-  // The type a value of `id` is computed with and crosses a call of the program
-  // at, as rustc's `immediate_llvm_type` answers one: a register's; a structure
-  // of two for an integral value whose bits may be x or z, its value plane and
-  // its unknown plane, and for a view; and an address for one an operand names
-  // by where it lies. A value of any but the last lies in storage as the bytes
-  // of this type, an integral plane being as wide here as it is there, so
-  // reading one takes no instruction beside the load.
+  // The type standing for what a value of `id` is computed with, and the one a
+  // function of the program answers one at, as rustc's `immediate_llvm_type`
+  // answers one: a register's; a structure of the two registers of a value held
+  // in a pair of them, an integral value whose bits may be x or z or a view;
+  // and an address for one an operand names by where it lies. A value of any
+  // but the last lies in storage as the bytes of this type, an integral plane
+  // being as wide here as it is there, so reading one takes no instruction
+  // beside the loads.
   auto Map(lir::TypeId id) -> llvm::Type*;
   // The type a value of `type` crosses to and from the library at: an address,
   // where the value lies, for one held in storage, and the one it is computed
@@ -105,9 +107,9 @@ class CodeGenTypes {
   // The value of `type` lying at `at`, and one put there, for a type whose
   // operands are not named by where they lie.
   auto Load(llvm::IRBuilderBase& builder, lir::TypeId type, llvm::Value* at)
-      -> llvm::Value*;
+      -> OperandValue;
   void Store(
-      llvm::IRBuilderBase& builder, lir::TypeId type, llvm::Value* value,
+      llvm::IRBuilderBase& builder, lir::TypeId type, const OperandValue& value,
       llvm::Value* at);
 
   // The machine type a callee a call crosses to as `abi` arranges is declared

@@ -22,6 +22,7 @@
 #include "lyra/backend/llvm/integral_planes.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
 #include "lyra/backend/llvm/machine_signature.hpp"
+#include "lyra/backend/llvm/operand_value.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/lir/operator.hpp"
@@ -62,20 +63,20 @@ class CodeGenFunction::IntegralEmitter {
 
   auto Lower(
       IntegralOp op, std::span<const OperandRef> operands,
-      lir::TypeId answer_type, llvm::Value* out) -> llvm::Value*;
+      lir::TypeId answer_type, llvm::Value* out) -> OperandValue;
   auto StoreBitsInPlace(
       llvm::Value* at, lir::TypeId whole, std::span<const BitsPartRef> parts,
       OperandRef bits) -> bool;
   auto ReadBitsInPlace(
       llvm::Value* at, lir::TypeId whole, std::span<const BitsPartRef> parts,
-      lir::TypeId answer_type, llvm::Value* out) -> std::optional<llvm::Value*>;
+      lir::TypeId answer_type, llvm::Value* out) -> std::optional<OperandValue>;
   // The planes of `operand`, an integral value: read off the registers it is,
   // or loaded from where it lies.
   auto PlanesOf(const OperandRef& operand) -> Planes;
   // The value of `type` whose planes `answer` states: the registers it is, or
   // laid out in `out`, which is what this then answers with.
   auto ValueOf(Planes answer, lir::TypeId type, llvm::Value* out)
-      -> llvm::Value*;
+      -> OperandValue;
 
  private:
   // The types `op` applied to `operands` and answering at `answer_type` is
@@ -201,7 +202,7 @@ auto CodeGenFunction::IntegralEmitter::ResolveEntryCall(
               const OperandRef& stated = operands[operand.operand];
               return function_->IsImmediate(stated.type)
                          ? function_->LocationOf(stated.type, stated.value)
-                         : stated.value;
+                         : ScalarOf(stated.value);
             },
             [&](const runtime::AnswerStorageArgument&) { return out; },
             [&](const runtime::OperandTypeArgument& told) {
@@ -239,12 +240,14 @@ auto CodeGenFunction::IntegralEmitter::ResolveEntryCall(
 
 auto CodeGenFunction::IntegralEmitter::Lower(
     IntegralOp op, std::span<const OperandRef> operands,
-    lir::TypeId answer_type, llvm::Value* out) -> llvm::Value* {
+    lir::TypeId answer_type, llvm::Value* out) -> OperandValue {
   const IntegralShapes shapes = ShapesOf(op, operands, answer_type);
   const auto planes = [&](std::size_t index) {
     return PlanesOf(operands[index]);
   };
-  const auto machine = [&](std::size_t index) { return operands[index].value; };
+  const auto machine = [&](std::size_t index) {
+    return ScalarOf(operands[index].value);
+  };
   std::optional<WordsLyingAt> lying;
   const auto words = [&](std::size_t index) -> const ValueWords& {
     return lying.emplace(
@@ -261,7 +264,7 @@ auto CodeGenFunction::IntegralEmitter::Lower(
             [&](const Planes& answer) {
               return ValueOf(answer, answer_type, out);
             },
-            [](llvm::Value* answer) { return answer; }},
+            [](llvm::Value* answer) -> OperandValue { return answer; }},
         *on_planes);
   }
   llvm::Value* const built_in = function_->StorageForAnswer(answer_type, out);
@@ -280,11 +283,11 @@ auto CodeGenFunction::IntegralEmitter::PlanesOf(const OperandRef& operand)
       module_->Types().RequiredIntegralShapeOf(operand.type);
   return function_->IsImmediate(operand.type)
              ? PlanesOfImmediate(*builder_, operand.value, shape)
-             : LoadPlanes(*builder_, operand.value, shape);
+             : LoadPlanes(*builder_, ScalarOf(operand.value), shape);
 }
 
 auto CodeGenFunction::IntegralEmitter::ValueOf(
-    Planes answer, lir::TypeId type, llvm::Value* out) -> llvm::Value* {
+    Planes answer, lir::TypeId type, llvm::Value* out) -> OperandValue {
   const value::IntegralShape shape =
       module_->Types().RequiredIntegralShapeOf(type);
   if (function_->IsImmediate(type)) {
@@ -362,7 +365,7 @@ auto CodeGenFunction::IntegralEmitter::WithBitsWritten(
 
 auto CodeGenFunction::IntegralEmitter::ReadBitsInPlace(
     llvm::Value* at, lir::TypeId whole, std::span<const BitsPartRef> parts,
-    lir::TypeId answer_type, llvm::Value* out) -> std::optional<llvm::Value*> {
+    lir::TypeId answer_type, llvm::Value* out) -> std::optional<OperandValue> {
   const value::IntegralShape lying =
       module_->Types().RequiredIntegralShapeOf(whole);
   const value::IntegralShape answer =
@@ -492,7 +495,7 @@ auto CodeGenFunction::PositionPlanes(const OperandRef& position) -> Planes {
 }
 
 auto CodeGenFunction::ComparisonAnswer(Planes answer, lir::TypeId type)
-    -> llvm::Value* {
+    -> OperandValue {
   return ImmediateOfPlanes(
       builder_, answer, module_->Types().RequiredIntegralShapeOf(type));
 }
@@ -505,14 +508,14 @@ auto CodeGenFunction::StoreBitsInPlace(
 
 auto CodeGenFunction::ReadBitsInPlace(
     llvm::Value* at, lir::TypeId whole, std::span<const BitsPartRef> parts,
-    lir::TypeId answer_type, llvm::Value* out) -> std::optional<llvm::Value*> {
+    lir::TypeId answer_type, llvm::Value* out) -> std::optional<OperandValue> {
   return IntegralEmitter(*this).ReadBitsInPlace(
       at, whole, parts, answer_type, out);
 }
 
 auto CodeGenFunction::LowerIntegral(
     IntegralOp op, std::span<const OperandRef> operands,
-    lir::TypeId answer_type, llvm::Value* out) -> llvm::Value* {
+    lir::TypeId answer_type, llvm::Value* out) -> OperandValue {
   return IntegralEmitter(*this).Lower(op, operands, answer_type, out);
 }
 

@@ -30,6 +30,7 @@
 #include "lyra/backend/llvm/codegen_value_type.hpp"
 #include "lyra/backend/llvm/emit_block.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
+#include "lyra/backend/llvm/operand_value.hpp"
 #include "lyra/backend/llvm/runtime_entry.hpp"
 #include "lyra/backend/llvm/target_lowering.hpp"
 #include "lyra/base/internal_error.hpp"
@@ -68,21 +69,18 @@ auto CodeGenFunction::IsCoroutine() const -> bool {
 }
 
 auto CodeGenFunction::BindParameters() -> void {
-  // A parameter whose value is a structure is handed as its fields, so an
+  // A parameter held in two registers is handed as two arguments, so an
   // argument's place is counted over the ones before it.
   unsigned next = 0;
   for (const lir::LocalId arg : fn_->Args()) {
     llvm::Type* const type = module_->Types().Map(fn_->locals.Get(arg).type);
-    auto* const fields = llvm::dyn_cast<llvm::StructType>(type);
-    if (fields == nullptr) {
-      values_.emplace(arg, value_->getArg(next++));
-      continue;
+    llvm::Value* const first = value_->getArg(next++);
+    if (type->isStructTy()) {
+      values_.emplace(
+          arg, ScalarPair{.first = first, .second = value_->getArg(next++)});
+    } else {
+      values_.emplace(arg, first);
     }
-    llvm::Value* value = llvm::PoisonValue::get(fields);
-    for (unsigned i = 0; i < fields->getNumElements(); ++i) {
-      value = builder_.CreateInsertValue(value, value_->getArg(next++), {i});
-    }
-    values_.emplace(arg, value);
   }
 }
 
@@ -255,28 +253,36 @@ auto CodeGenFunction::HasAggregateEvaluationKind(lir::TypeId type) const
   return module_->Unit().types.Get(type).HasAggregateEvaluationKind();
 }
 
-auto CodeGenFunction::LoadOperand(
-    llvm::IRBuilderBase& at, lir::TypeId type, llvm::Value* address)
-    -> llvm::Value* {
+auto CodeGenFunction::LoadOperand(lir::TypeId type, llvm::Value* address)
+    -> OperandValue {
   return HasAggregateEvaluationKind(type)
-             ? address
-             : module_->Types().Load(at, type, address);
+             ? OperandValue(address)
+             : module_->Types().Load(builder_, type, address);
+}
+
+auto CodeGenFunction::BlockReturnedTo() -> llvm::BasicBlock* {
+  return invoke_dest_.has_value() ? invoke_dest_->normal
+                                  : builder_.GetInsertBlock();
 }
 
 auto CodeGenFunction::LoadOnReturn(lir::TypeId type, llvm::Value* address)
-    -> llvm::Value* {
-  llvm::IRBuilder<> at(
-      invoke_dest_.has_value() ? invoke_dest_->normal
-                               : builder_.GetInsertBlock());
-  at.SetCurrentDebugLocation(builder_.getCurrentDebugLocation());
-  return LoadOperand(at, type, address);
+    -> OperandValue {
+  const llvm::IRBuilderBase::InsertPointGuard restored(builder_);
+  builder_.SetInsertPoint(BlockReturnedTo());
+  return LoadOperand(type, address);
+}
+
+auto CodeGenFunction::ReturnedValue(llvm::Value* answered) -> OperandValue {
+  const llvm::IRBuilderBase::InsertPointGuard restored(builder_);
+  builder_.SetInsertPoint(BlockReturnedTo());
+  return FromScalarOrPackedPair(builder_, answered);
 }
 
 auto CodeGenFunction::LibraryAnswer(lir::TypeId type, llvm::Value* answered)
-    -> llvm::Value* {
+    -> OperandValue {
   return module_->Unit().types.Get(type).IsHeldInStorage()
              ? LoadOnReturn(type, answered)
-             : answered;
+             : ReturnedValue(answered);
 }
 
 void CodeGenFunction::EmitLifetimeStart(llvm::Value* storage) {
@@ -376,12 +382,13 @@ auto CodeGenFunction::StorageOf(const DestinationRef& destination) const
 }
 
 void CodeGenFunction::StoreInto(
-    const DestinationRef& destination, llvm::Value* value,
+    const DestinationRef& destination, const OperandValue& value,
     llvm::IRBuilderBase& at) {
   std::visit(
       Overloaded{
           [&](const PendingOperand& pending) {
-            if (pending.storage != nullptr && value != pending.storage) {
+            if (pending.storage != nullptr &&
+                ScalarOf(value) != pending.storage) {
               throw InternalError(
                   "llvm codegen: a value LIR says is built in bytes of its own "
                   "lies elsewhere -- please report this as a bug");
@@ -390,7 +397,7 @@ void CodeGenFunction::StoreInto(
           },
           // What lies in storage of its own was built where the place is.
           [&](const PlaceRef& place) {
-            if (value == nullptr || HasAggregateEvaluationKind(place.type)) {
+            if (IsIgnored(value) || HasAggregateEvaluationKind(place.type)) {
               return;
             }
             module_->Types().Store(at, place.type, value, place.address);
@@ -428,7 +435,7 @@ auto CodeGenFunction::BuildInto(
   return out;
 }
 
-auto CodeGenFunction::EndValue(lir::TypeId type, llvm::Value* value)
+auto CodeGenFunction::EndValue(lir::TypeId type, const OperandValue& value)
     -> diag::Result<void> {
   const std::array<llvm::Value*, 1> args{LocationOf(type, value)};
   return module_->EmitStep(builder_, type, support::ValueStep::kEnd, args);
@@ -465,10 +472,10 @@ auto CodeGenFunction::AssignValue(
   return module_->EmitStep(builder_, type, support::ValueStep::kAssign, args);
 }
 
-auto CodeGenFunction::LocationOf(lir::TypeId type, llvm::Value* value)
+auto CodeGenFunction::LocationOf(lir::TypeId type, const OperandValue& value)
     -> llvm::Value* {
   if (HasAggregateEvaluationKind(type)) {
-    return value;
+    return ScalarOf(value);
   }
   llvm::Value* const storage = LifetimeEndsAfterInstr(StorageFor(type));
   module_->Types().Store(builder_, type, value, storage);
@@ -496,7 +503,7 @@ auto CodeGenFunction::ComponentAddress(
 
 void CodeGenFunction::LowerStorage(const lir::StorageInstr& storage) {
   llvm::Value* const slot = fn_->locals.Get(storage.of).NamesStorage()
-                                ? values_.at(storage.of)
+                                ? ScalarOf(values_.at(storage.of))
                                 : transient_storage_.at(storage.of);
   switch (storage.op) {
     case lir::StorageInstr::Op::kLive:
@@ -568,7 +575,7 @@ auto CodeGenFunction::LowerEndStorage(const lir::EndStorageInstr& ended)
 // every object begins with keeps it.
 auto CodeGenFunction::LowerSetObjectClass(const lir::SetObjectClassInstr& set)
     -> diag::Result<llvm::Value*> {
-  auto object = LowerOperand(set.object);
+  auto object = LowerScalarOperand(set.object);
   if (!object) {
     return std::unexpected(std::move(object.error()));
   }
@@ -726,8 +733,10 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
             }
             // An answer named by where it lies is in the storage the caller
             // gave already, which the body answers with as an entry does.
-            builder_.CreateRet(LoadOperand(
-                builder_, fn_->result_type, values_.at(*fn_->return_place)));
+            builder_.CreateRet(ScalarOrPackedPair(
+                builder_, LoadOperand(
+                              fn_->result_type,
+                              ScalarOf(values_.at(*fn_->return_place)))));
             return {};
           },
           [&](const lir::BranchTerm& br) -> diag::Result<void> {
@@ -735,7 +744,7 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
             return {};
           },
           [&](const lir::CondBranchTerm& br) -> diag::Result<void> {
-            auto condition = LowerOperand(br.condition);
+            auto condition = LowerScalarOperand(br.condition);
             if (!condition) {
               return std::unexpected(std::move(condition.error()));
             }
@@ -744,7 +753,7 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
             return {};
           },
           [&](const lir::SwitchTerm& s) -> diag::Result<void> {
-            auto discriminant = LowerOperand(s.discriminant);
+            auto discriminant = LowerScalarOperand(s.discriminant);
             if (!discriminant) {
               return std::unexpected(std::move(discriminant.error()));
             }
@@ -773,7 +782,7 @@ auto CodeGenFunction::LowerTerminatorInto(const lir::Terminator& terminator)
             return {};
           },
           [&](const lir::DepartTerm& depart) -> diag::Result<void> {
-            auto departure = LowerOperand(depart.departure);
+            auto departure = LowerScalarOperand(depart.departure);
             if (!departure) {
               return std::unexpected(std::move(departure.error()));
             }
