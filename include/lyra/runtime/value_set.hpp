@@ -15,7 +15,7 @@ struct ValueRange {
   std::uint64_t low = 0;
   std::uint64_t high = 0;
 
-  auto operator==(const ValueRange&) const -> bool = default;
+  auto operator<=>(const ValueRange&) const = default;
 };
 
 // Adds `number` to `ranges`, in the last of them where it is the next number
@@ -86,6 +86,8 @@ class ValueSet {
   friend auto operator|(const ValueSet& a, const ValueSet& b) -> ValueSet;
   friend auto operator&(const ValueSet& a, const ValueSet& b) -> ValueSet;
   friend auto operator==(const ValueSet&, const ValueSet&) -> bool = default;
+  // An order of the sets themselves, by which they are looked up.
+  friend auto operator<=>(const ValueSet&, const ValueSet&) = default;
 
   [[nodiscard]] auto HeldBytes() const -> std::size_t {
     return ranges_.capacity() * sizeof(ValueRange);

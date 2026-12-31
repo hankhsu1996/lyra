@@ -670,19 +670,19 @@ a library.
   is narrowed by what is asked of it alone and by the bounds of the sums it stands in; a value the
   others give is taken out (a definition; Lagniez, Lonca and Marquis, IJCAI 2016); and what no
   constraint ties together is counted apart and multiplied. What is left of a part is counted by the
-  method its form admits: linear relations that tie the values in a tree (a sum, an order, a chain
-  of either) by how many ways each number of a value can be completed, a condition whose decision
-  diagram is small by the diagram, whether anything completes it by a search that ends at the first
-  answer, and any other by fixing one value to each number it may be, which leaves a simpler part,
-  and adding the counts up (search with component analysis and caching; Bayardo and Pehoushek, AAAI
-  2000; Sang et al., SAT 2004). Numbers nothing tells apart are counted once, and a part is known
-  again under other names of its values, which is what keeps "all differ" and a table read at a
-  chosen position small (symmetric components; van Bremen et al., AAAI 2021). Where values are only
-  compared, fixing goes before a diagram, because a diagram keeps apart every set of numbers already
-  taken. Everything a count does is taken from what it is given, as work and never as time, so a
-  count that is given up is given up on every machine alike. The count is kept as it was found and a
-  draw reads it down without working anything out (Sharma et al., LPAR-22, 2018), so neither what a
-  draw costs nor whether it stops depends on what was asked before.
+  method its form admits: relations that tie the values in a tree (a sum, an order, a product of
+  two, a chain of any) by how many ways each number of a value can be completed, a condition whose
+  decision diagram is small by the diagram, whether anything completes it by a search that ends at
+  the first answer, and any other by fixing one value to each number it may be, which leaves a
+  simpler part, and adding the counts up (search with component analysis and caching; Bayardo and
+  Pehoushek, AAAI 2000; Sang et al., SAT 2004). Numbers nothing tells apart are counted once, and a
+  part is known again under other names of its values, which is what keeps "all differ" and a table
+  read at a chosen position small (symmetric components; van Bremen et al., AAAI 2021). Where values
+  are only compared, fixing goes before a diagram, because a diagram keeps apart every set of
+  numbers already taken. Everything a count does is taken from what it is given, as work and never
+  as time, so a count that is given up is given up on every machine alike. The count is kept as it
+  was found and a draw reads it down without working anything out (Sharma et al., LPAR-22, 2018), so
+  neither what a draw costs nor whether it stops depends on what was asked before.
 - **What counting a tree of relations costs follows how the values are tied, not how many numbers
   each may be.** Over a range of numbers the ways are a polynomial of the number, so a range is kept
   as one, and a relation gives each number of the next value a sum over a range of the last (a
@@ -690,8 +690,23 @@ a library.
   Verdoolaege et al., Algorithmica 48, 2007). A range of few numbers beside its polynomial's terms
   is a list of counts instead, which is cheaper there to find and to read. Only the sums the values
   drawn before can come to are counted, so numbers out of a long list cost what the list holds and
-  not how far it reaches. A value the others decide, as an address is by a row and a place in it, is
-  drawn after them, since it leaves each of their numbers as many ways.
+  not how far it reaches. Each range is kept with how many ways the numbers below it have together,
+  so a sum over many ranges costs its two ends. A value the others decide, as an address is by a row
+  and a place in it, is drawn after them, since it leaves each of their numbers as many ways.
+- **Values that must all differ are one relation of them all, and counted over the numbers.** The
+  source says it once of a whole set, so it is stated so, as SMT-LIB's `distinct` and a constraint
+  solver's all-different are, and pairs are written out only where bits are needed. A member a
+  condition leaves out is given a number none of the others can be. Relations of two values each
+  that say it of every pair of some values are read as the same thing, so what counting them costs
+  does not turn on how it is written. Two values with no number in common differ whatever is said of
+  them, so a set falls apart where its values' numbers do. Values meet only in the numbers they
+  take, and what one of them leads to depends on its own number alone, so a tree of relations hangs
+  from the set as from one value, and all that is counted of numbers that lead to as many ways is
+  how many of them values of each kind take. That costs by the kinds of value, two being of one kind
+  where each number has the same ways for both, and by the numbers themselves where what a value
+  leads to changes from each to the next. Many unlike kinds stay out of reach, and so do wide values
+  whose every number leads to as many ways of its own. Where the relations put the values of a set
+  in a line, each no less than the last, to differ is to be more, and the set is that line.
 - **All that ties one pair of values ties it once.** An entry of a table holds values tied to each
   other several ways, a size and a limit, a kind that names the set a size is from, and entries are
   tied in turn. Over a range of numbers of the one value, what all relations of the two allow the
@@ -699,9 +714,11 @@ a library.
   so an entry is one step of the tree however many relations it holds. A quotient by a constant is
   such an edge too, that it is at least so many being that what is divided is at least as many times
   the divisor, and so is an implication from one value to another, which is that one at least of two
-  conditions holds. Where the other value counts more than once in a relation of the two, how many
-  of its numbers fit turns on a remainder and not on a range, and the values are counted another
-  way.
+  conditions holds. A product of two values within limits leaves one of them the same numbers over
+  whole ranges of the other, those over which the limit divided by it is the same, and those are at
+  most about twice the root of the limit, so it is an edge that does not move within a range. Where
+  the other value counts more than once in a relation of the two, how many of its numbers fit turns
+  on a remainder and not on a range, and the values are counted another way.
 - **Several values of one sum may each have ways of their own.** What is past one of them is taken
   from the sum itself. For each other the ways are listed by what the values drawn after it leave,
   which costs what the sum can come to times the terms of the value's own ways where those are a
@@ -729,19 +746,23 @@ a library.
   are found to break most are counted, the others left out, and a draw from that count is kept only
   where the whole part holds, which gives every solution an equal chance still, however seldom one
   is kept. Of two that every draw breaks, the one with fewer solutions is counted, since draws do
-  not tell them apart and its draws keep the other more often.
-- **Counting and checking take turns, each within little work and then within geometrically more.**
-  Either may cost any number of times what the other does, and nothing short of trying tells which:
-  a handful of tied values can take a count hundreds of times the work that a few checked draws do,
-  and values that must all differ are counted at once and hardly ever drawn. So neither is given
-  more than some times what the other has just failed within, and a new answer costs some times what
-  the cheaper way needs (as CaDiCaL takes turns between its two ways of searching, by the work each
-  does). Checking goes first, within less than a count is worth trying in. A turn ends in an answer
-  as soon as one draw is kept, and how often draws would be kept is not estimated: the few draws
-  made to choose the relations keep none in most parts that checking answers well. What later draws
-  of the same question pay is bounded by that turn too, on average about what finding the one that
-  was kept took, where draws read off a count are nearly free. Failing both, the part is drawn over
-  its bits.
+  not tell them apart and its draws keep the other more often. So it is with values that must all
+  differ and what else ties those to each other, which only cost too much counted together.
+- **A part whose relations make a tree is counted over it before anything else is tried.** Whether
+  they do is read off the relations, and what the count costs follows them and not how many numbers
+  the values may be. It may take a share of the budget, which leaves the other ways theirs.
+- **Any other part is counted and checked in turns, each within little work and then within
+  geometrically more.** Either may cost any number of times what the other does, and nothing short
+  of trying tells which: a handful of tied values can take a count hundreds of times the work that a
+  few checked draws do, and values each pair of which is tied some way of its own can be counted at
+  once and hardly ever drawn. So neither is given more than some times what the other has just
+  failed within, and a new answer costs some times what the cheaper way needs (as CaDiCaL takes
+  turns between its two ways of searching, by the work each does). Checking goes first, within less
+  than a count is worth trying in. A turn ends in an answer as soon as one draw is kept, and how
+  often draws would be kept is not estimated: the few draws made to choose the relations keep none
+  in most parts that checking answers well. What later draws of the same question pay is bounded by
+  that turn too, on average about what finding the one that was kept took, where draws read off a
+  count are nearly free. Failing both, the part is drawn over its bits.
 - **Where no way of giving every solution an equal chance is within reach, a call gives a solution
   all the same and says so.** Counting solutions is harder than finding one, so there are
   constraints a call solves and cannot weigh, and a testbench is served better by values that meet

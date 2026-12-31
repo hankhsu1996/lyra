@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <gtest/gtest.h>
+#include <initializer_list>
 #include <limits>
 #include <span>
 #include <string>
@@ -12,10 +13,14 @@
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/simulation_error.hpp"
+#include "lyra/base/source_location.hpp"
 #include "lyra/runtime/constraint_bits.hpp"
 #include "lyra/runtime/constraint_circuit.hpp"
+#include "lyra/runtime/randomize_work.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/value_set.hpp"
+#include "tests/base/written_at.hpp"
 
 namespace {
 
@@ -30,6 +35,7 @@ using lyra::runtime::DrawRng;
 using lyra::runtime::LeafId;
 using lyra::runtime::LeafTerms;
 using lyra::runtime::NumberedTerms;
+using lyra::runtime::RandomizeWork;
 using lyra::runtime::RandomSeed;
 using lyra::runtime::TermId;
 using lyra::runtime::ValueRange;
@@ -114,6 +120,11 @@ TEST(ConstraintTermTest, WordsAndBitsAgreeOnEveryOperation) {
     }
     truths.push_back(terms.AnyBit(a));
     truths.push_back(terms.HoldsPosition(size, 5));
+    truths.push_back(terms.AllDifferent(std::array{a, b}));
+    truths.push_back(
+        terms.AllDifferent(std::array{a, terms.Number(1, width), b}));
+    truths.push_back(terms.AllDifferent(
+        std::array{terms.Binary(BinaryOperator::kAnd, a, b), a, b}));
     if (width <= 64) {
       const std::uint64_t greatest = ~std::uint64_t{0} >> (64 - width);
       truths.push_back(terms.IsAmong(
@@ -138,7 +149,8 @@ TEST(ConstraintTermTest, WordsAndBitsAgreeOnEveryOperation) {
 
     const NumberedTerms numbered = terms.Numbered(made);
     ConstraintCircuit circuit;
-    const std::vector<CircuitBits> bits = BitsOf(numbered.list, circuit);
+    RandomizeWork work({}, std::numeric_limits<std::size_t>::max());
+    const std::vector<CircuitBits> bits = BitsOf(numbered.list, circuit, work);
     CircuitBits every_bit;
     for (const TermId root : numbered.roots) {
       const CircuitBits& of = bits[root.at];
@@ -180,6 +192,26 @@ TEST(ConstraintTermTest, WordsAndBitsAgreeOnEveryOperation) {
       ASSERT_EQ(next, expected.size());
     }
   }
+}
+
+// A circuit stops being made once the work it costs is gone, within one term
+// that many pairs of values make as well as between terms.
+TEST(ConstraintTermTest, BitsPastWhatMayBeSpentAreNotMade) {
+  constexpr std::size_t kLimit = 100'000;
+  ConstraintTerms terms;
+  std::vector<TermId> values;
+  for (int i = 0; i < 500; ++i) {
+    values.push_back(terms.TermOf(terms.Leaf(64)));
+  }
+  const NumberedTerms numbered =
+      terms.Numbered(std::vector{terms.AllDifferent(values)});
+  ConstraintCircuit circuit;
+  RandomizeWork work({}, kLimit);
+  const lyra::base::SourceLocationScope written(lyra::test::kWrittenAt);
+  EXPECT_THROW(
+      static_cast<void>(BitsOf(numbered.list, circuit, work)),
+      lyra::SimulationError);
+  EXPECT_LT(circuit.CostOfMaking(), 2 * kLimit);
 }
 
 // A term over a value nothing holds is no constant whatever arithmetic says of
@@ -371,6 +403,68 @@ TEST(ConstraintTermTest, OneOfSomeNumbersIsHeldWhereTheValueIs) {
       again.IsAmong(
           again.TermOf(LeafId{0}), ValueSet::Of({.low = 3, .high = 6})),
       numbered(6).roots.front());
+}
+
+// That values all differ is one statement over all of them, held where two of
+// them are held as the same number and where every one is held.
+TEST(ConstraintTermTest, ThatValuesAllDifferIsOneStatement) {
+  constexpr std::uint32_t kWidth = 8;
+  ConstraintTerms terms;
+  const auto number = [&](std::uint64_t value) {
+    return terms.Number(value, kWidth);
+  };
+  const std::array leaves{
+      terms.Leaf(kWidth), terms.Leaf(kWidth), terms.Leaf(kWidth)};
+  std::array<TermId, 3> x{};
+  std::ranges::transform(
+      leaves, x.begin(), [&](LeafId leaf) { return terms.TermOf(leaf); });
+  const std::size_t before = terms.Size();
+  const TermId differ = terms.AllDifferent(x);
+  EXPECT_EQ(terms.Size(), before + 1);
+  EXPECT_EQ(terms.AllDifferent(x), differ);
+  EXPECT_EQ(
+      terms.LeavesRead(std::array{differ}),
+      std::vector(leaves.begin(), leaves.end()));
+
+  // Fewer than two have nothing to differ from.
+  EXPECT_TRUE(terms.IsHeld(terms.AllDifferent({}), true));
+  EXPECT_TRUE(terms.IsHeld(terms.AllDifferent(std::array{x[0]}), true));
+  // Two that differ are two that are not equal.
+  EXPECT_EQ(
+      terms.AllDifferent(std::array{x[0], x[1]}),
+      terms.Not(terms.Equal(x[0], x[1])));
+
+  const auto with = [&](std::initializer_list<std::uint64_t> held) {
+    LeafTerms by;
+    std::size_t at = 0;
+    for (const std::uint64_t value : held) {
+      by.emplace(leaves.at(at++), number(value));
+    }
+    TermId out = differ;
+    const std::array places{&out};
+    terms.Substitute(places, by);
+    return out;
+  };
+  EXPECT_FALSE(terms.ConstantOf(with({4})).has_value());
+  EXPECT_FALSE(terms.ConstantOf(with({4, 5})).has_value());
+  EXPECT_TRUE(terms.IsHeld(with({4, 4}), false));
+  EXPECT_TRUE(terms.IsHeld(with({4, 5, 6}), true));
+  EXPECT_TRUE(terms.IsHeld(with({4, 5, 4}), false));
+
+  // The terms of a numbering are the ones it lists, and numberings differ
+  // where the values named do.
+  const NumberedTerms numbered = terms.Numbered(std::array{differ});
+  ConstraintTerms again(numbered.list);
+  EXPECT_EQ(
+      again.AllDifferent(
+          std::array{
+              again.TermOf(LeafId{0}), again.TermOf(LeafId{1}),
+              again.TermOf(LeafId{2})}),
+      numbered.roots.front());
+  const NumberedTerms of_five = terms.Numbered(std::array{with({5})});
+  const NumberedTerms of_six = terms.Numbered(std::array{with({6})});
+  EXPECT_NE(of_five, of_six);
+  EXPECT_NE(NumberedTerms::Hash{}(of_five), NumberedTerms::Hash{}(of_six));
 }
 
 // Two statements alike are numbered alike, whatever else is stated around each

@@ -76,8 +76,9 @@ struct WaysInWindows {
   // No less than there are at any number.
   [[nodiscard]] auto Most() const -> Natural;
   // A number taken from the windows as they lie for `number`, each as likely as
-  // it has ways, of which there is one.
-  [[nodiscard]] auto Draw(Integer number, DrawRng& rng) const -> Taken;
+  // it has ways, which together are `ways` and not none.
+  [[nodiscard]] auto Draw(
+      Integer number, const Natural& ways, DrawRng& rng) const -> Taken;
 
   // The places, in order, of the windows that may for some of `numbers` have a
   // number `of` has ways of; every other window has none.
@@ -90,6 +91,10 @@ struct WaysInWindows {
       -> std::optional<std::vector<Natural>>;
 
  private:
+  // Calls `visit` with the place of each window that WindowsThatReach gives, in
+  // order, until it answers false.
+  template <class Visit>
+  void ForEachThatReaches(IntegerRange numbers, const Visit& visit) const;
   // Adds what one window has at each of `numbers`, once, to as many words of
   // `ways` each; false where `words` does not allow it.
   auto AddEach(
@@ -195,6 +200,11 @@ class WaysByNumber {
     std::variant<Listed, Polynomial> sums;
     // The sum at the greatest number.
     Natural last;
+    // The ways of every number below the range together. Where the stride is
+    // one, sums go on from a piece to the next by it, so that a range of
+    // numbers costs its two ends; a longer stride has as many sums to go on
+    // from as numbers in it.
+    Natural before;
   };
   // From a number on, up to where the next one starts, the sum up to a number
   // is what a piece has it, by its place, and what lies below the piece; or
@@ -215,6 +225,10 @@ class WaysByNumber {
   [[nodiscard]] auto PiecesFrom(Integer number) const -> std::span<const Piece>;
   // The piece `number` lies in, if it lies in one.
   [[nodiscard]] auto PieceWith(Integer number) const -> const Piece*;
+  // The pieces that hold some of the numbers from the least of `range` to its
+  // greatest.
+  [[nodiscard]] auto PiecesOver(IntegerRange range) const
+      -> std::span<const Piece>;
   // Whether a piece has some of `range`.
   [[nodiscard]] auto Meets(IntegerRange range) const -> bool;
   // The part of `range` that lies in `piece`, a stride apart as it is there.
@@ -222,6 +236,10 @@ class WaysByNumber {
       -> std::optional<IntegerRange>;
   // Adds what SumOver gives to `ways`, which has room for it.
   void AddOver(IntegerRange range, std::span<std::uint64_t> ways) const;
+  // The same of what `piece` has of `range`.
+  void AddOver(
+      const Piece& piece, IntegerRange range,
+      std::span<std::uint64_t> ways) const;
   // Adds what SumOver gives for `window` at `number`, at the next number and so
   // on, all of them within `piece`, which lists its sums, to as many words of
   // `ways` each.
@@ -234,13 +252,24 @@ class WaysByNumber {
   // The sum up to the number `above` the least that is listed.
   [[nodiscard]] auto SumIn(const Listed& listed, Integer above) const
       -> std::span<const std::uint64_t>;
+  // How many strides go into `distance`, which most often need no division.
+  [[nodiscard]] auto StridesIn(Integer distance) const -> Integer {
+    return stride_ == 1 ? distance : distance / stride_;
+  }
+  // The ways of every number up to `number` together, for a stride of one.
+  [[nodiscard]] auto SumUpTo(Integer number) const -> Natural;
   // The sum up to `number`, one of `piece`.
   [[nodiscard]] auto SumTo(const Piece& piece, Integer number) const -> Natural;
   // The sum of those a stride and more below `number`.
   [[nodiscard]] auto SumBelow(const Piece& piece, Integer number) const
       -> Natural;
+  // What `sums` is at so many strides.
   [[nodiscard]] auto Evaluate(const Polynomial& sums, Integer strides) const
       -> Natural;
+  // The same where every count is one word, which most draws read, so it holds
+  // no memory of its own; none where the choices of the strides do not fit two.
+  [[nodiscard]] static auto EvaluateInWord(
+      const Polynomial& sums, Integer strides) -> std::optional<std::uint64_t>;
   // The least of the numbers of `range`, which lie in `piece`, whose sum is
   // more than `rank`.
   [[nodiscard]] auto FirstPast(

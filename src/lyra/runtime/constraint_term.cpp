@@ -64,8 +64,20 @@ auto HashOf(const WideTerm& wide) -> std::size_t {
             base::HashCombine(seed, of.of.at);
             base::HashCombine(seed, of.words);
             base::HashCombine(seed, of.ranges);
+          },
+          [&](const AllDifferentTerm& of) {
+            base::HashCombine(seed, of.operands);
+            base::HashCombine(seed, of.count);
           }},
       wide.term);
+  return seed;
+}
+
+auto HashOfOperands(std::span<const TermId> operands) -> std::size_t {
+  std::size_t seed = operands.size();
+  for (const TermId operand : operands) {
+    base::HashCombine(seed, operand.at);
+  }
   return seed;
 }
 
@@ -251,6 +263,7 @@ auto NumberedTerms::Hash::operator()(const NumberedTerms& numbered) const
   for (const std::uint64_t word : numbered.list.words) {
     base::HashCombine(seed, word);
   }
+  base::HashCombine(seed, HashOfOperands(numbered.list.operands));
   for (const TermId root : numbered.roots) {
     base::HashCombine(seed, root.at);
   }
@@ -288,12 +301,14 @@ ConstraintTerms::ConstraintTerms(TermList list) : list_(std::move(list)) {
     const TermId id{at};
     // Entering a term may move the list, so what is entered is read first.
     const WideTerm wide = list_[id];
-    // What names numbers is looked for by the numbers, wherever their words
-    // are.
+    // What names numbers, or any number of terms, is looked for by those,
+    // wherever the list has them.
     if (const auto constant = list_.ConstantOf(wide)) {
       Enter(HashOfWords(*constant, wide.width), id);
     } else if (const auto* among = std::get_if<AmongTerm>(&wide.term)) {
       Enter(HashOfRanges(among->of, list_.RangeWordsOf(*among)), id);
+    } else if (const auto* differ = std::get_if<AllDifferentTerm>(&wide.term)) {
+      Enter(HashOfOperands(list_.OperandsOf(*differ)), id);
     } else {
       Enter(HashOf(wide), id);
     }
@@ -581,6 +596,54 @@ auto ConstraintTerms::IsAmong(TermId of, const ValueSet& numbers) -> TermId {
   return Add(hash, {.term = among, .width = 1});
 }
 
+auto ConstraintTerms::AllDifferent(std::span<const TermId> of) -> TermId {
+  if (of.size() < 2) {
+    return Bool(true);
+  }
+  for (const TermId operand : of) {
+    RequireOneWidth(WidthOf(of.front()), WidthOf(operand));
+  }
+  if (of.size() == 2) {
+    return Not(Equal(of[0], of[1]));
+  }
+  // One number is one term, so numbers that are the same stand twice.
+  std::vector<TermId> in_order(of.begin(), of.end());
+  std::ranges::sort(in_order, {}, &TermId::at);
+  std::optional<TermId> twice;
+  for (std::size_t i = 1; i < in_order.size(); ++i) {
+    if (in_order[i] != in_order[i - 1]) {
+      continue;
+    }
+    twice = in_order[i];
+    if (ConstantOf(*twice).has_value()) {
+      return Bool(false);
+    }
+  }
+  // False whatever the value is, but a term over a value nothing holds is no
+  // constant.
+  if (twice.has_value()) {
+    return Not(Equal(*twice, *twice));
+  }
+  if (std::ranges::all_of(of, [&](TermId operand) {
+        return ConstantOf(operand).has_value();
+      })) {
+    return Bool(true);
+  }
+  const std::size_t hash = HashOfOperands(of);
+  if (const auto found = Find(hash, [&](TermId id) {
+        const auto* differ = std::get_if<AllDifferentTerm>(&list_[id].term);
+        return differ != nullptr &&
+               std::ranges::equal(list_.OperandsOf(*differ), of);
+      })) {
+    return *found;
+  }
+  const AllDifferentTerm differ{
+      .operands = static_cast<std::uint32_t>(list_.operands.size()),
+      .count = static_cast<std::uint32_t>(of.size())};
+  list_.operands.insert(list_.operands.end(), of.begin(), of.end());
+  return Add(hash, {.term = differ, .width = 1});
+}
+
 auto ConstraintTerms::NumbersOf(const AmongTerm& term) const -> ValueSet {
   const std::span<const std::uint64_t> bounds = list_.RangeWordsOf(term);
   std::vector<ValueRange> ranges;
@@ -725,7 +788,7 @@ void ConstraintTerms::Walk(
       const std::size_t below = open.size();
       if (through_positions ||
           !std::holds_alternative<HoldsPositionTerm>(list_[id].term)) {
-        VisitOperands(list_[id].term, [&](TermId operand) {
+        VisitOperands(id, [&](TermId operand) {
           if (records_[operand.at].finished_by != walk_) {
             open.push_back(operand);
           }
@@ -748,6 +811,7 @@ auto ConstraintTerms::LeavesMet(
     std::span<const TermId> roots, bool through_positions)
     -> std::vector<LeafId> {
   std::vector<LeafId> leaves;
+  leaves.reserve(roots.size());
   Walk(roots, through_positions, [&](TermId id) {
     if (const auto* leaf = std::get_if<LeafTerm>(&list_[id].term)) {
       leaves.push_back(leaf->leaf);
@@ -809,7 +873,7 @@ auto ConstraintTerms::EdgesRead(std::span<const TermId> roots)
         joined != nullptr && joined->op == BinaryOperator::kConcatenate) {
       return;
     }
-    VisitOperands(term, read_as_itself);
+    VisitOperands(id, read_as_itself);
   });
   std::ranges::sort(read, {}, &LeafEdges::leaf);
   std::ranges::sort(edges);
@@ -862,6 +926,14 @@ auto ConstraintTerms::Restated(const WideTerm& term) -> TermId {
           },
           [&](const AmongTerm& of) {
             return IsAmong(made(of.of), NumbersOf(of));
+          },
+          [&](const AllDifferentTerm& of) {
+            std::vector<TermId> operands;
+            operands.reserve(of.count);
+            for (const TermId operand : OperandsOf(of)) {
+              operands.push_back(made(operand));
+            }
+            return AllDifferent(operands);
           }},
       term.term);
 }
@@ -871,7 +943,7 @@ void ConstraintTerms::Restate(std::span<const TermId> roots, const By& by) {
   Walk(roots, true, [&](TermId id) {
     const WideTerm wide = list_[id];
     bool same = true;
-    VisitOperands(wide.term, [&](TermId operand) {
+    VisitOperands(id, [&](TermId operand) {
       same = same && records_[operand.at].made == operand;
     });
     const TermId made = by(id, same ? id : Restated(wide));
@@ -963,6 +1035,16 @@ auto ConstraintTerms::Numbered(std::span<const TermId> roots) -> NumberedTerms {
               numbered.list.words.insert(
                   numbered.list.words.end(), bounds.begin(), bounds.end());
               return among;
+            },
+            [&](const AllDifferentTerm& of) -> Term {
+              std::vector<TermId>& operands = numbered.list.operands;
+              const AllDifferentTerm differ{
+                  .operands = static_cast<std::uint32_t>(operands.size()),
+                  .count = of.count};
+              for (const TermId operand : OperandsOf(of)) {
+                operands.push_back(made(operand));
+              }
+              return differ;
             }},
         wide.term);
     records_[id.at].made =

@@ -184,8 +184,8 @@ struct QuestionInBits {
   std::vector<CircuitBits> asked;
 
   QuestionInBits(const ConditionedTerms& stated, RandomizeWork& work) {
-    const std::vector<CircuitBits> bits = BitsOf(stated.text.list, circuit);
-    work.Spend(circuit.CostOfMaking());
+    const std::vector<CircuitBits> bits =
+        BitsOf(stated.text.list, circuit, work);
     for (std::size_t i = 0; i < stated.text.roots.size(); ++i) {
       const CircuitBits& root = bits[stated.text.roots[i].at];
       if (i < stated.conditions) {
@@ -699,7 +699,7 @@ auto KindOf(const ConditionedTerms& stated) -> DrawKind {
   for (const WideTerm& wide : list.terms) {
     const auto count = [&](std::string_view name) {
       bool of_constant = false;
-      VisitOperands(wide.term, [&](TermId read) {
+      list.VisitOperands(wide.term, [&](TermId read) {
         of_constant = of_constant || list.ConstantOf(read).has_value();
       });
       ++kind.operations[{.name = name, .of_constant = of_constant}];
@@ -712,7 +712,8 @@ auto KindOf(const ConditionedTerms& stated) -> DrawKind {
             [&](const SelectTerm&) { count("select"); },
             [&](const SliceTerm&) { count("slice"); },
             [&](const HoldsPositionTerm&) { count("holds a position"); },
-            [&](const AmongTerm&) { count("is among numbers"); }},
+            [&](const AmongTerm&) { count("is among numbers"); },
+            [&](const AllDifferentTerm&) { count("all differ"); }},
         wide.term);
   }
   return kind;

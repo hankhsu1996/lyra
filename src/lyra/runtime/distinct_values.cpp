@@ -8,6 +8,9 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/runtime/constraint_component.hpp"
+#include "lyra/runtime/constraint_term.hpp"
+#include "lyra/runtime/term_facts.hpp"
 #include "lyra/runtime/value_set.hpp"
 
 namespace lyra::runtime {
@@ -110,6 +113,77 @@ auto CanAllDiffer(std::span<const ValueSet> domains) -> bool {
     }
   }
   return true;
+}
+
+auto DifferingValuesOf(TermFacts& facts, const Component& component)
+    -> DifferingValues {
+  const std::size_t count = component.leaves.size();
+  DifferingValues out;
+  // By value, the sets it is in, and the values a relation of two says it
+  // differs from.
+  std::vector<std::vector<std::size_t>> sets_of(count);
+  std::vector<std::vector<bool>> differs(count);
+  struct OfTwo {
+    TermId relation;
+    std::size_t a = 0;
+    std::size_t b = 0;
+  };
+  std::vector<OfTwo> of_two;
+  for (const TermId relation : component.relations) {
+    if (const auto* leaves = facts.OnlySaysAllDiffer(relation)) {
+      std::vector<std::size_t>& set = out.sets.emplace_back();
+      for (const LeafId leaf : *leaves) {
+        set.push_back(component.PlaceOf(leaf));
+        sets_of[set.back()].push_back(out.sets.size() - 1);
+      }
+    } else if (facts.OnlySaysTwoDiffer(relation)) {
+      const ComparedPair& pair = facts.ShapeOf(relation).pairs.front();
+      const std::size_t a = component.PlaceOf(pair.a);
+      const std::size_t b = component.PlaceOf(pair.b);
+      differs[a].resize(count, false);
+      differs[b].resize(count, false);
+      differs[a][b] = true;
+      differs[b][a] = true;
+      of_two.push_back({.relation = relation, .a = a, .b = b});
+    } else {
+      out.others.push_back(relation);
+    }
+  }
+
+  // Two that have no number in common differ whatever is said of them.
+  const auto apart = [&](std::size_t a, std::size_t b) {
+    return differs[a][b] ||
+           (component.domains[a] & component.domains[b]).Empty();
+  };
+  const auto may_join = [&](std::size_t value) {
+    return sets_of[value].empty() && !differs[value].empty();
+  };
+  for (std::size_t first = 0; first < count; ++first) {
+    if (!may_join(first)) {
+      continue;
+    }
+    std::vector<std::size_t> set{first};
+    for (std::size_t next = first + 1; next < count; ++next) {
+      if (may_join(next) && std::ranges::all_of(set, [&](std::size_t of) {
+            return apart(of, next);
+          })) {
+        set.push_back(next);
+      }
+    }
+    if (set.size() > 2) {
+      for (const std::size_t value : set) {
+        sets_of[value].push_back(out.sets.size());
+      }
+      out.sets.push_back(std::move(set));
+    }
+  }
+  for (const auto& [relation, a, b] : of_two) {
+    if (std::ranges::find_first_of(sets_of[a], sets_of[b]) ==
+        sets_of[a].end()) {
+      out.others.push_back(relation);
+    }
+  }
+  return out;
 }
 
 }  // namespace lyra::runtime

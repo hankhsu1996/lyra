@@ -16,16 +16,24 @@
 #include "lyra/runtime/term_facts.hpp"
 #include "lyra/runtime/value_set.hpp"
 #include "lyra/runtime/ways_by_number.hpp"
+#include "lyra/runtime/ways_to_differ.hpp"
 
 namespace lyra::runtime {
 
-// The solutions of values tied by linear relations no way around leads back
-// to: a tree, each relation joining the values it reads, and all relations of
-// one pair of values joining it once. Seen from one value or one relation
-// everything past a value depends on that value alone, so how many ways there
-// are past it for each number it may be is worked out from the far ends of the
-// tree in (counting by variable elimination along a tree; Dechter, Artificial
-// Intelligence 113, 1999), and a solution is drawn from the near end out.
+// The solutions of values tied by sums and by products of two of them, no way
+// around leading back: a tree, each relation joining the values it reads, and
+// all relations of one pair of values joining it once. Seen from one value or
+// one relation everything past a value depends on that value alone, so how many
+// ways there are past it for each number it may be is worked out from the far
+// ends of the tree in (counting by variable elimination along a tree; Dechter,
+// Artificial Intelligence 113, 1999), and a solution is drawn from the near end
+// out.
+//
+// That some values all differ ties them too, and the tree is seen from there:
+// what each leads to depends on its own number, so its numbers have those ways
+// and the values are counted over the numbers. Where the relations put those
+// values in a line, each no less than the last, differing is being more, and
+// that is what they are taken to say.
 class RelationTree {
  public:
   // Its steps point into what it holds, which a move leaves in place.
@@ -36,12 +44,13 @@ class RelationTree {
   ~RelationTree() = default;
 
   // The solutions of `component`, told apart by the values `asked` names by
-  // their places; none where a relation is not linear, where two read a value
-  // as other integers, one as signed and one not, where they make no tree,
-  // where from wherever one starts some pair of values leads on to the one that
-  // counts more than once in a relation of theirs, where a value not asked for
-  // lies between others, or where `budget`, which is left less what it took,
-  // does not allow it.
+  // their places; none where a relation is neither of a sum nor of a product of
+  // two values alone, where two read a value as other integers, one as signed
+  // and one not, where they make no tree, where from wherever one starts some
+  // pair of values leads on to the one that counts more than once in a relation
+  // of theirs, where a value not asked for lies between others or among some
+  // that must all differ, where two such sets of values lie in no line, or
+  // where `budget`, which is left less what it took, does not allow it.
   [[nodiscard]] static auto Of(
       const ConstraintTerms& terms, TermFacts& facts,
       const Component& component, const std::vector<bool>& asked,
@@ -94,12 +103,32 @@ class RelationTree {
     [[nodiscard]] auto WaysAt(Integer number) const -> const WaysInWindows*;
   };
 
+  // Values that must all differ, drawn together and before all they lead to.
+  struct Differing {
+    struct Value {
+      LeafId leaf;
+      std::uint32_t width = 0;
+      // How the steps read its number.
+      bool is_signed = false;
+      // The steps its number decides, whose ways are what that has.
+      std::vector<std::size_t> next;
+    };
+    WaysToDiffer ways;
+    std::vector<Value> values;
+  };
+
   Natural count_{1};
   // What the steps take their numbers from, at places that stay.
   std::deque<WaysByNumber> functions_;
   std::vector<Step> steps_;
-  // The first step of each tree, which the number zero decides.
-  std::vector<std::size_t> roots_;
+  // The first step of a tree, which the number zero decides, and what it has
+  // there, which every draw asks.
+  struct Root {
+    std::size_t step = 0;
+    Natural ways;
+  };
+  std::vector<Root> roots_;
+  std::optional<Differing> differing_;
   // The values no relation ties to another.
   std::vector<std::pair<LeafId, ValueSet>> free_;
 };

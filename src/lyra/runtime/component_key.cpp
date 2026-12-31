@@ -119,6 +119,11 @@ auto SortingOf(TermFacts& facts, const Component& component) -> Sorting {
     for (const ComparedPair& pair : shape.pairs) {
       compared.Join(place_of(pair.a), place_of(pair.b));
     }
+    for (const std::vector<LeafId>& leaves : shape.all_different) {
+      for (const LeafId leaf : leaves) {
+        compared.Join(place_of(leaves.front()), place_of(leaf));
+      }
+    }
     for (const LeafId leaf : shape.read_otherwise) {
       read_otherwise.push_back(place_of(leaf));
     }

@@ -900,6 +900,7 @@ cc_test(
     srcs = ["runtime/constraint_term_test.cpp"],
     copts = LYRA_COPTS,
     deps = [
+        ":written_at",
         "//:runtime",
         "@googletest//:gtest_main",
     ],
@@ -912,6 +913,26 @@ cc_test(
     deps = [
         ":framework",
         ":written_at",
+        "//:runtime",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "runtime_ways_by_number_test",
+    srcs = ["runtime/ways_by_number_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        "//:runtime",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "runtime_ways_to_differ_test",
+    srcs = ["runtime/ways_to_differ_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
         "//:runtime",
         "@googletest//:gtest_main",
     ],

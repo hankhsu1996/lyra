@@ -970,6 +970,362 @@ auto Ties() -> std::map<std::string, Tie> {
   };
 }
 
+// Values that must all differ, said at once or pair by pair, and what else ties
+// them.
+auto TiesOfUnlike() -> std::map<std::string, Tie> {
+  using OfTwo = std::function<TermId(ConstraintTerms&, TermId, TermId)>;
+  const auto values = [](ConstraintTerms& terms, std::uint64_t count,
+                         std::uint32_t width) {
+    TiedValues of;
+    for (std::uint64_t i = 0; i < count; ++i) {
+      of.values.push_back(terms.TermOf(terms.Leaf(width)));
+    }
+    return of;
+  };
+  // Values all of which differ, the ones side by side from every `step`th on in
+  // `relation`.
+  const auto in_line = [=](const OfTwo& relation, std::uint64_t step) -> Tie {
+    return
+        [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+          TiedValues of = values(terms, count, width);
+          for (std::uint64_t i = 1; i < count; ++i) {
+            if (i % step != 0) {
+              of.conditions.push_back(
+                  relation(terms, of.values[i - 1], of.values[i]));
+            }
+          }
+          of.conditions.push_back(terms.AllDifferent(of.values));
+          return of;
+        };
+  };
+  // Three in four of the values all differ, and each of the others is in
+  // `relation` to one of them.
+  const auto beside = [=](const OfTwo& relation) -> Tie {
+    return
+        [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+          TiedValues of = values(terms, count, width);
+          const std::uint64_t differing = count - (count / 4);
+          of.conditions.push_back(
+              terms.AllDifferent(std::span(of.values).first(differing)));
+          for (std::uint64_t i = differing; i < count; ++i) {
+            of.conditions.push_back(
+                relation(terms, of.values[i - differing], of.values[i]));
+          }
+          return of;
+        };
+  };
+  const OfTwo at_most = [](ConstraintTerms& terms, TermId a, TermId b) {
+    return terms.Not(terms.Binary(BinaryOperator::kLess, b, a));
+  };
+  const OfTwo at_most_signed = [](ConstraintTerms& terms, TermId a, TermId b) {
+    return terms.Not(terms.Binary(BinaryOperator::kLessSigned, b, a));
+  };
+  const OfTwo at_least = [=](ConstraintTerms& terms, TermId a, TermId b) {
+    return at_most(terms, b, a);
+  };
+  const auto above_by = [](ConstraintTerms& terms, TermId a, std::uint64_t by) {
+    const std::uint32_t width = terms.WidthOf(a) + 1;
+    return terms.Binary(
+        BinaryOperator::kAdd, terms.ZeroExtend(a, width),
+        terms.Number(by, width));
+  };
+  const OfTwo a_step_above = [=](ConstraintTerms& terms, TermId a, TermId b) {
+    return at_most(
+        terms, above_by(terms, a, 3),
+        terms.ZeroExtend(b, terms.WidthOf(b) + 1));
+  };
+  const OfTwo at_most_a_few_above = [=](ConstraintTerms& terms, TermId a,
+                                        TermId b) {
+    return at_most(
+        terms, terms.ZeroExtend(b, terms.WidthOf(b) + 1),
+        above_by(terms, a, 3));
+  };
+  const OfTwo one_is_small = [](ConstraintTerms& terms, TermId a, TermId b) {
+    const auto small = [&](TermId of) {
+      return terms.Binary(
+          BinaryOperator::kLess, of, terms.Number(5, terms.WidthOf(of)));
+    };
+    return terms.Or(small(a), small(b));
+  };
+  return {
+      {"all unlike",
+       [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+         TiedValues of = values(terms, count, width);
+         of.conditions.push_back(terms.AllDifferent(of.values));
+         return of;
+       }},
+      {"each two unlike",
+       [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+         TiedValues of = values(terms, count, width);
+         for (std::uint64_t i = 0; i < count; ++i) {
+           for (std::uint64_t j = 0; j < i; ++j) {
+             of.conditions.push_back(
+                 terms.Not(terms.Equal(of.values[i], of.values[j])));
+           }
+         }
+         return of;
+       }},
+      {"all unlike in order or equal", in_line(at_most, ~std::uint64_t{0})},
+      {"all unlike in signed order or equal",
+       in_line(at_most_signed, ~std::uint64_t{0})},
+      {"all unlike in falling order or equal",
+       in_line(at_least, ~std::uint64_t{0})},
+      {"all unlike in two lines", in_line(at_most, 2)},
+      {"all unlike each a step above the last",
+       in_line(a_step_above, ~std::uint64_t{0})},
+      {"all unlike each at most a few above the last",
+       in_line(at_most_a_few_above, ~std::uint64_t{0})},
+      // The first is read as unsigned and the others as signed, so a number
+      // may be two integers.
+      {"all unlike in falling order read either way",
+       [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+         TiedValues of = values(terms, count, width);
+         const auto whole = [&](std::uint64_t i) {
+           return i == 0 ? terms.ZeroExtend(of.values[i], 2 * width)
+                         : terms.SignExtend(of.values[i], 2 * width);
+         };
+         for (std::uint64_t i = 1; i < count; ++i) {
+           of.conditions.push_back(
+               at_most_signed(terms, whole(i), whole(i - 1)));
+         }
+         of.conditions.push_back(terms.AllDifferent(of.values));
+         return of;
+       }},
+      // The second is the same integer read as unsigned, as the first is, and
+      // as signed, as the rest are, so each two side by side are read alike and
+      // the first and the last are not.
+      {"all unlike in falling order read either way by their neighbors",
+       [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+         TiedValues of = values(terms, count, width);
+         of.conditions.push_back(terms.Binary(
+             BinaryOperator::kLess, of.values[1],
+             terms.Number(std::uint64_t{1} << (width - 1), width)));
+         of.conditions.push_back(at_least(terms, of.values[0], of.values[1]));
+         for (std::uint64_t i = 2; i < count; ++i) {
+           of.conditions.push_back(
+               at_most_signed(terms, of.values[i], of.values[i - 1]));
+         }
+         of.conditions.push_back(terms.AllDifferent(of.values));
+         return of;
+       }},
+      {"all unlike the first the least",
+       [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+         TiedValues of = values(terms, count, width);
+         for (std::uint64_t i = 1; i < count; ++i) {
+           of.conditions.push_back(
+               at_most(terms, of.values.front(), of.values[i]));
+         }
+         of.conditions.push_back(terms.AllDifferent(of.values));
+         return of;
+       }},
+      // The values of one half of the numbers differ from those of the other
+      // whatever is said of them.
+      {"all unlike in order in either half",
+       [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+         TiedValues of = values(terms, count, width);
+         const TermId middle =
+             terms.Number(std::uint64_t{1} << (width - 1), width);
+         for (std::uint64_t i = 0; i < count; ++i) {
+           const TermId low =
+               terms.Binary(BinaryOperator::kLess, of.values[i], middle);
+           of.conditions.push_back(i % 2 == 0 ? low : terms.Not(low));
+           if (i >= 2) {
+             of.conditions.push_back(
+                 at_most(terms, of.values[i - 2], of.values[i]));
+           }
+         }
+         of.conditions.push_back(terms.AllDifferent(of.values));
+         return of;
+       }},
+      {"unlike and at most others", beside(at_most)},
+      {"unlike and at most others as signed", beside(at_most_signed)},
+      {"unlike and small where others are not", beside(one_is_small)},
+  };
+}
+
+// Values the products of which with one another are some numbers, and what else
+// ties them.
+auto TiesOfProducts() -> std::map<std::string, Tie> {
+  using OfTwo = std::function<TermId(ConstraintTerms&, TermId, TermId)>;
+  using OfOne = std::function<TermId(ConstraintTerms&, TermId)>;
+  // The number `number` is in the bits `of` has.
+  const auto number = [](ConstraintTerms& terms, std::int64_t number,
+                         TermId of) {
+    const std::uint32_t width = terms.WidthOf(of);
+    return terms.Number(
+        static_cast<std::uint64_t>(number) &
+            (~std::uint64_t{0} >> (64 - width)),
+        width);
+  };
+  const auto values = [](ConstraintTerms& terms, std::uint64_t count,
+                         std::uint32_t width) {
+    TiedValues of;
+    for (std::uint64_t i = 0; i < count; ++i) {
+      of.values.push_back(terms.TermOf(terms.Leaf(width)));
+    }
+    return of;
+  };
+  const OfTwo at_most = [](ConstraintTerms& terms, TermId a, TermId b) {
+    return terms.Not(terms.Binary(BinaryOperator::kLess, b, a));
+  };
+  const OfTwo unlike = [](ConstraintTerms& terms, TermId a, TermId b) {
+    return terms.Not(terms.Equal(a, b));
+  };
+  const OfTwo at_most_signed = [](ConstraintTerms& terms, TermId a, TermId b) {
+    return terms.Not(terms.Binary(BinaryOperator::kLessSigned, b, a));
+  };
+  const OfOne whole = [](ConstraintTerms& terms, TermId of) {
+    return terms.ZeroExtend(of, 2 * terms.WidthOf(of));
+  };
+  const OfOne whole_signed = [](ConstraintTerms& terms, TermId of) {
+    return terms.SignExtend(of, 2 * terms.WidthOf(of));
+  };
+  const OfOne as_it_is = [](ConstraintTerms&, TermId of) { return of; };
+  const OfTwo near = [=](ConstraintTerms& terms, TermId a, TermId b) {
+    const TermId apart = terms.Binary(
+        BinaryOperator::kSubtract, whole(terms, a), whole(terms, b));
+    return at_most(
+        terms,
+        terms.Binary(BinaryOperator::kAdd, apart, number(terms, 2, apart)),
+        number(terms, 4, apart));
+  };
+  // The product of two values, each made wider as `widen` does and moved up by
+  // `more`, being as `relation` asks.
+  const auto product = [=](const OfOne& widen, std::int64_t more,
+                           const OfOne& relation) -> OfTwo {
+    return [=](ConstraintTerms& terms, TermId a, TermId b) {
+      const auto factor = [&](TermId of) {
+        const TermId wide = widen(terms, of);
+        return terms.Binary(
+            BinaryOperator::kAdd, wide, number(terms, more, wide));
+      };
+      return relation(
+          terms, terms.Binary(BinaryOperator::kMultiply, factor(a), factor(b)));
+    };
+  };
+  const auto up_to = [=](std::int64_t limit) -> OfOne {
+    return [=](ConstraintTerms& terms, TermId of) {
+      return at_most(terms, of, number(terms, limit, of));
+    };
+  };
+  const auto from = [=](std::int64_t limit) -> OfOne {
+    return [=](ConstraintTerms& terms, TermId of) {
+      return at_most(terms, number(terms, limit, of), of);
+    };
+  };
+  const auto among = [](const ValueSet& numbers) -> OfOne {
+    return [=](ConstraintTerms& terms, TermId of) {
+      return terms.IsAmong(of, numbers);
+    };
+  };
+  const OfOne above_signed = [=](ConstraintTerms& terms, TermId of) {
+    return terms.Binary(BinaryOperator::kLessSigned, number(terms, -6, of), of);
+  };
+  const OfTwo limited = product(whole, 0, up_to(20));
+  const OfTwo within_a_sum = [=](ConstraintTerms& terms, TermId a, TermId b) {
+    const TermId sum =
+        terms.Binary(BinaryOperator::kAdd, whole(terms, a), whole(terms, b));
+    return at_most(terms, sum, number(terms, 12, sum));
+  };
+  // The first half of the values in `line` each to the next, and each of them
+  // in every one of `each` to one of the others.
+  const auto entries = [=](const OfTwo& line,
+                           const std::vector<OfTwo>& each) -> Tie {
+    return [=](ConstraintTerms& terms, std::uint64_t count,
+               std::uint32_t width) {
+      TiedValues of = values(terms, count, width);
+      for (std::uint64_t i = 0; i < count / 2; ++i) {
+        if (i > 0) {
+          of.conditions.push_back(line(terms, of.values[i - 1], of.values[i]));
+        }
+        for (const OfTwo& relation : each) {
+          of.conditions.push_back(
+              relation(terms, of.values[i], of.values[(count / 2) + i]));
+        }
+      }
+      return of;
+    };
+  };
+  return {
+      {"products at most a limit in order", entries(at_most, {limited})},
+      {"products at most a limit near each other", entries(near, {limited})},
+      {"products at most a limit unlike the last", entries(unlike, {limited})},
+      {"products at most a limit in a chain", entries(limited, {limited})},
+      {"products at least a limit in order",
+       entries(at_most, {product(whole, 0, from(20))})},
+      {"products between limits in order",
+       entries(
+           at_most,
+           {product(whole, 0, from(7)), product(whole, 0, up_to(30))})},
+      {"products that are a number in order",
+       entries(at_most, {product(whole, 0, among(ValueSet::Of(12)))})},
+      {"products that are zero in order",
+       entries(at_most, {product(whole, 0, among(ValueSet::Of(0)))})},
+      {"products of some numbers in order",
+       entries(
+           at_most, {product(
+                        whole, 0,
+                        among(
+                            ValueSet{
+                                {{.low = 0, .high = 0},
+                                 {.low = 5, .high = 9},
+                                 {.low = 24, .high = 40}}}))})},
+      {"products of factors moved up in order",
+       entries(at_most, {product(whole, 3, up_to(40))})},
+      {"products of factors moved down in order",
+       entries(at_most, {product(whole, -5, up_to(40))})},
+      {"products of signed factors in order",
+       entries(at_most_signed, {product(whole_signed, 0, above_signed)})},
+      {"products of signed factors moved up in order",
+       entries(at_most_signed, {product(whole_signed, 2, above_signed)})},
+      {"products of signed factors in unsigned order",
+       entries(at_most, {product(whole_signed, 0, above_signed)})},
+      {"products that wrap in order",
+       entries(at_most, {product(as_it_is, 0, up_to(3))})},
+      {"products that wrap of factors moved up in order",
+       entries(at_most, {product(as_it_is, 5, from(9))})},
+      {"products at most a limit and sums in order",
+       entries(at_most, {limited, within_a_sum})},
+      {"products with one factor at most a limit",
+       [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+         TiedValues of = values(terms, count, width);
+         for (std::uint64_t i = 1; i < count; ++i) {
+           of.conditions.push_back(
+               limited(terms, of.values.front(), of.values[i]));
+         }
+         return of;
+       }},
+      {"products at most a limit of parts of a total",
+       [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+         constexpr std::uint32_t kSumWidth = 80;
+         TiedValues of = values(terms, count, width);
+         TermId sum = terms.Number(0, kSumWidth);
+         for (std::uint64_t i = 0; i < count / 2; ++i) {
+           sum = terms.Binary(
+               BinaryOperator::kAdd, sum,
+               terms.ZeroExtend(of.values[i], kSumWidth));
+           of.conditions.push_back(
+               limited(terms, of.values[i], of.values[(count / 2) + i]));
+         }
+         of.conditions.push_back(
+             at_most(terms, sum, terms.Number(5 * count, kSumWidth)));
+         return of;
+       }},
+      {"products at most a limit of factors all unlike",
+       [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+         TiedValues of = values(terms, count, width);
+         const std::uint64_t differing = count - (count / 4);
+         of.conditions.push_back(
+             terms.AllDifferent(std::span(of.values).first(differing)));
+         for (std::uint64_t i = differing; i < count; ++i) {
+           of.conditions.push_back(
+               limited(terms, of.values[i - differing], of.values[i]));
+         }
+         return of;
+       }},
+  };
+}
+
 // Whether every condition on the values holds where each is what `held` gives.
 auto Holds(
     ConstraintTerms& terms, const TiedValues& of,
@@ -996,7 +1352,10 @@ TEST(ConstraintAnswersTest, ValuesTiedByATreeAreCountedAsTryingEachDoes) {
   constexpr std::uint64_t kCount = 4;
   constexpr std::uint32_t kWidth = 4;
   constexpr std::uint64_t kAssignments = std::uint64_t{1} << (kCount * kWidth);
-  for (const auto& [name, tie] : Ties()) {
+  std::map<std::string, Tie> ties = Ties();
+  ties.merge(TiesOfUnlike());
+  ties.merge(TiesOfProducts());
+  for (const auto& [name, tie] : ties) {
     ConstraintTerms terms;
     const TiedValues of = tie(terms, kCount, kWidth);
     std::vector<std::vector<std::uint64_t>> legal;
@@ -1043,8 +1402,10 @@ TEST(ConstraintAnswersTest, ValuesTiedByATreeAreCountedAsTryingEachDoes) {
 }
 
 // The same of values tied at random: a few of up to four bits, read as signed
-// or not, each of a set of its own, in sums of any multiples of them that wrap
-// or do not, compared in any way with a number.
+// or not, each of a set of its own, in sums of any multiples of them or in
+// products of two such sums, that wrap or do not, compared in any way with a
+// number, and in half of the problems some of them, all of one width then,
+// having to differ.
 TEST(ConstraintAnswersTest, ValuesTiedAtRandomAreCountedAsTryingEachDoes) {
   constexpr int kProblems = 400;
   DrawRng choice{RandomSeed{23}};
@@ -1071,10 +1432,11 @@ TEST(ConstraintAnswersTest, ValuesTiedAtRandomAreCountedAsTryingEachDoes) {
     std::vector<TermId> conditions;
     // Whether each condition holds of a number for each value.
     std::vector<std::function<bool(std::span<const std::uint64_t>)>> holds;
+    const bool some_differ = problem % 2 != 0;
     const auto add_value = [&] {
       Value value{
           .term = {},
-          .width = 1 + static_cast<std::uint32_t>(below(4)),
+          .width = some_differ ? 3 : 1 + static_cast<std::uint32_t>(below(4)),
           .is_signed = below(2) == 0,
           .numbers = {}};
       value.term = terms.TermOf(terms.Leaf(value.width));
@@ -1090,14 +1452,18 @@ TEST(ConstraintAnswersTest, ValuesTiedAtRandomAreCountedAsTryingEachDoes) {
       values.push_back(std::move(value));
     };
     add_value();
-    for (std::uint64_t relations = 1 + below(3); relations > 0; --relations) {
+    for (std::uint64_t relations = 1 + below(some_differ ? 2 : 3);
+         relations > 0; --relations) {
       std::vector<std::size_t> read{below(values.size())};
       for (std::uint64_t more = 1 + below(2); more > 0; --more) {
         read.push_back(values.size());
         add_value();
       }
       const auto width = 4 + static_cast<std::uint32_t>(below(6));
-      TermId sum = terms.Number(0, width);
+      const bool multiplied = read.size() == 2 && below(2) == 0;
+      const std::uint64_t moved =
+          multiplied ? low_bits(below(9) - 4, width) : 0;
+      TermId sum = terms.Number(multiplied ? 1 : 0, width);
       std::vector<std::uint64_t> times;
       for (const std::size_t i : read) {
         times.push_back(low_bits(below(3) == 0 ? below(9) - 4 : 1, width));
@@ -1107,11 +1473,15 @@ TEST(ConstraintAnswersTest, ValuesTiedAtRandomAreCountedAsTryingEachDoes) {
           whole = values[i].is_signed ? terms.SignExtend(term, width)
                                       : terms.ZeroExtend(term, width);
         }
-        sum = terms.Binary(
-            BinaryOperator::kAdd, sum,
-            terms.Binary(
-                BinaryOperator::kMultiply, whole,
-                terms.Number(times.back(), width)));
+        const TermId added = terms.Binary(
+            BinaryOperator::kMultiply, whole,
+            terms.Number(times.back(), width));
+        sum = multiplied ? terms.Binary(
+                               BinaryOperator::kMultiply, sum,
+                               terms.Binary(
+                                   BinaryOperator::kAdd, added,
+                                   terms.Number(moved, width)))
+                         : terms.Binary(BinaryOperator::kAdd, sum, added);
       }
       const std::uint64_t to = low_bits(below(28) - 6, width);
       const TermId bound = terms.Number(to, width);
@@ -1122,12 +1492,14 @@ TEST(ConstraintAnswersTest, ValuesTiedAtRandomAreCountedAsTryingEachDoes) {
       const std::size_t which = below(comparisons.size());
       conditions.push_back(comparisons.at(which));
       holds.emplace_back([=, &values](std::span<const std::uint64_t> held) {
-        std::uint64_t of = 0;
+        std::uint64_t of = multiplied ? 1 : 0;
         for (std::size_t i = 0; i < read.size(); ++i) {
           const Value& value = values[read[i]];
           const std::uint64_t number = held[read[i]];
-          of += times[i] *
-                (value.is_signed ? as_signed(number, value.width) : number);
+          const std::uint64_t added =
+              times[i] *
+              (value.is_signed ? as_signed(number, value.width) : number);
+          of = multiplied ? of * (added + moved) : of + added;
         }
         of = low_bits(of, width);
         const std::array results{
@@ -1135,6 +1507,24 @@ TEST(ConstraintAnswersTest, ValuesTiedAtRandomAreCountedAsTryingEachDoes) {
             static_cast<std::int64_t>(as_signed(of, width)) <
                 static_cast<std::int64_t>(as_signed(to, width))};
         return results.at(which);
+      });
+    }
+    if (some_differ) {
+      add_value();
+      std::vector<TermId> differing;
+      std::vector<std::size_t> places;
+      for (std::size_t i = 0; i < values.size(); ++i) {
+        if (below(4) != 0) {
+          differing.push_back(values[i].term);
+          places.push_back(i);
+        }
+      }
+      conditions.push_back(terms.AllDifferent(differing));
+      holds.emplace_back([=](std::span<const std::uint64_t> held) {
+        std::set<std::uint64_t> taken;
+        return std::ranges::all_of(places, [&](std::size_t place) {
+          return taken.insert(held[place]).second;
+        });
       });
     }
     std::vector<TermId> asked;
@@ -1545,6 +1935,116 @@ TEST(ConstraintAnswersTest, ATreeOfWideValuesIsCountedInLittleWork) {
         EXPECT_EQ(*count * orders, expected);
       }
       DrawRng rng{RandomSeed{22}};
+      for (int i = 0; i < 5; ++i) {
+        const auto drawn =
+            DrawUniformly(terms, of.conditions, of.values, work, rng);
+        ASSERT_TRUE(drawn.has_value());
+        std::vector<std::uint64_t> held;
+        for (const TermValue& value : *drawn) {
+          held.push_back(value.front());
+        }
+        EXPECT_TRUE(Holds(terms, of, held, width));
+      }
+    }
+  }
+}
+
+// Values that all differ are counted over the numbers they may be, so many of
+// them cost no more than few do, and what ties one of them to another value
+// costs what it would alone.
+TEST(ConstraintAnswersTest, ManyUnlikeValuesAreCountedInLittleWork) {
+  constexpr std::size_t kLittle = std::size_t{1} << 14U;
+  struct Asked {
+    std::string name;
+    std::uint64_t count = 0;
+    std::uint32_t width = 0;
+    // As many ways as to take each value in turn out of all the numbers.
+    bool in_turn = false;
+  };
+  const std::vector<Asked> problems{
+      {.name = "all unlike", .count = 32, .width = 8, .in_turn = true},
+      {.name = "all unlike", .count = 200, .width = 8, .in_turn = true},
+      {.name = "all unlike", .count = 256, .width = 8, .in_turn = true},
+      {.name = "all unlike", .count = 200, .width = 64, .in_turn = true},
+      {.name = "each two unlike", .count = 64, .width = 8, .in_turn = true},
+      {.name = "all unlike in order or equal", .count = 200, .width = 8},
+      {.name = "all unlike in signed order or equal", .count = 32, .width = 32},
+      {.name = "all unlike in falling order or equal",
+       .count = 32,
+       .width = 32},
+      {.name = "all unlike in order in either half", .count = 32, .width = 32},
+      {.name = "unlike and at most others", .count = 32, .width = 8},
+      {.name = "unlike and at most others as signed", .count = 32, .width = 8},
+      {.name = "unlike and small where others are not",
+       .count = 64,
+       .width = 32}};
+  const std::map<std::string, Tie> ties = TiesOfUnlike();
+  for (const Asked& asked : problems) {
+    SCOPED_TRACE(
+        std::format("{}, {} of {} bits", asked.name, asked.count, asked.width));
+    ConstraintTerms terms;
+    const TiedValues of = ties.at(asked.name)(terms, asked.count, asked.width);
+    RandomizeWork work = EndlessWork(kLittle);
+    const auto count = CountValues(terms, of.conditions, of.values, work);
+    if (!count.has_value()) {
+      ADD_FAILURE() << "not counted";
+      continue;
+    }
+    if (asked.in_turn) {
+      Natural expected{1};
+      for (std::uint64_t i = 0; i < asked.count; ++i) {
+        expected =
+            expected * (Natural{1}.ShiftedLeft(asked.width) - Natural{i});
+      }
+      EXPECT_EQ(*count, expected);
+    }
+    DrawRng rng{RandomSeed{22}};
+    for (int i = 0; i < 5; ++i) {
+      const auto drawn =
+          DrawUniformly(terms, of.conditions, of.values, work, rng);
+      ASSERT_TRUE(drawn.has_value());
+      std::vector<std::uint64_t> held;
+      for (const TermValue& value : *drawn) {
+        held.push_back(value.front());
+      }
+      EXPECT_TRUE(Holds(terms, of, held, asked.width));
+    }
+  }
+}
+
+// A product with a limit leaves the other factor the same numbers over whole
+// ranges of one, so what ties many such pairs costs a step for each range and
+// not one for each number.
+TEST(ConstraintAnswersTest, ManyProductsAreCountedInLittleWork) {
+  constexpr std::size_t kLittle = std::size_t{1} << 14U;
+  struct Size {
+    std::uint64_t count = 0;
+    std::uint32_t width = 0;
+    std::size_t nodes = 0;
+  };
+  const std::vector<Size> any{
+      {.count = 32, .width = 8, .nodes = kLittle},
+      {.count = 64, .width = 8, .nodes = kLittle},
+      {.count = 32, .width = 32, .nodes = kLittle}};
+  // A product that wraps is one of as many ranges as it may wrap times.
+  const std::vector<Size> of_few_bits{
+      {.count = 32, .width = 8, .nodes = kRoomy}};
+  std::map<std::string, Tie> ties = TiesOfProducts();
+  // No tree reads one value two ways.
+  ties.erase("products of signed factors in unsigned order");
+  for (const auto& [name, tie] : ties) {
+    for (const auto& [count, width, nodes] :
+         name.contains("wrap") ? of_few_bits : any) {
+      SCOPED_TRACE(std::format("{}, {} of {} bits", name, count, width));
+      ConstraintTerms terms;
+      const TiedValues of = tie(terms, count, width);
+      RandomizeWork work = EndlessWork(nodes);
+      const auto ways = CountValues(terms, of.conditions, of.values, work);
+      if (!ways.has_value()) {
+        ADD_FAILURE() << "not counted";
+        continue;
+      }
+      DrawRng rng{RandomSeed{26}};
       for (int i = 0; i < 5; ++i) {
         const auto drawn =
             DrawUniformly(terms, of.conditions, of.values, work, rng);

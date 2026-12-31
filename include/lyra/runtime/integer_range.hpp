@@ -49,6 +49,12 @@ constexpr std::size_t kMostRanges = 1024;
 [[nodiscard]] auto MergedRanges(std::vector<IntegerRange> ranges)
     -> std::vector<IntegerRange>;
 
+// The integers that times `by`, which is not zero, are in some range of `sums`
+// less `added`.
+[[nodiscard]] auto QuotientsOf(
+    std::span<const IntegerRange> sums, Integer added, Integer by)
+    -> std::vector<IntegerRange>;
+
 // The integers in some range of `a` and in some of `b`, each in increasing
 // order.
 [[nodiscard]] auto Intersection(
