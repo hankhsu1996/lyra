@@ -369,16 +369,17 @@ and the table is the run's summary: the real designs whole, and of the corpus th
 every case below them, collapsed. Nothing is posted on the pull request, since a comment there
 notifies its author of every merge's numbers, and a notification that comes with most merges buries
 the ones a person has to answer. A branch expected to move one is counted before it merges by
-dispatching the workflow on it, and the same dispatch compares any revision with another, its parent
-by default. What is counted is head's, in the forms head reads -- its corpus, its list of designs,
-and each design declared from its pin of the suite in the project file it reads -- since that is
-what the compiler is handed, and base is handed the same. Only what counts it, `tools/bench`, is the
-commit the workflow runs from, as rustc-perf's collector is kept apart from the compiler it
-measures. So two old revisions are counted and split by stage as a merge is today, and a branch that
-changes how things are counted is dispatched from itself. A stage whose function an old head
-predates is listed as not counted on head, as it would be on a merge, though there it says only that
-the compiler is older than the table. A head whose cases or declarations are in a form the runner no
-longer reads, or that refuses an option the runner passes, cannot be counted at all.
+dispatching the workflow on it, against the commit where it left `main`. A dispatch that names two
+commits compares those. What is counted is head's, in the forms head reads -- its corpus, its list
+of designs, and each design declared from its pin of the suite in the project file it reads -- since
+that is what the compiler is handed, and base is handed the same. Only what counts it,
+`tools/bench`, is the commit the workflow runs from, as rustc-perf's collector is kept apart from
+the compiler it measures. So two old revisions are counted and split by stage as a merge is today,
+and a branch that changes how things are counted is dispatched from itself. A stage whose function
+an old head predates is listed as not counted on head, as it would be on a merge, though there it
+says only that the compiler is older than the table. A head whose cases or declarations are in a
+form the runner no longer reads, or that refuses an option the runner passes, cannot be counted at
+all.
 
 The job goes red only where counting itself broke: a job that counted nothing, or a note that could
 not be kept. What a count says never fails it. A count that rose is a statement about the change,
