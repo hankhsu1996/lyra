@@ -182,7 +182,8 @@ class OnlyBits {
                          : std::nullopt;
             },
             [](const HoldsPositionTerm&) -> Place { return 0; },
-            [](const AmongTerm&) -> Place { return 0; }},
+            [](const AmongTerm&) -> Place { return 0; },
+            [](const AllDifferentTerm&) -> Place { return 0; }},
         wide.term);
   }
 

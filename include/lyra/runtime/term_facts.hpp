@@ -42,6 +42,9 @@ struct RelationShape {
   // The widest parts of it that are conditions on one value.
   std::vector<ConditionOnOne> on_one;
   std::vector<ComparedPair> pairs;
+  // The values each part of it that says so says all differ, in increasing
+  // order.
+  std::vector<std::vector<LeafId>> all_different;
   // The same for relations equal but for `numbers`.
   std::uint32_t form = 0;
   std::vector<NamedNumber> numbers;
@@ -70,6 +73,12 @@ class TermFacts {
   // The one value `term` reads, or none where it reads none or several.
   [[nodiscard]] auto OnlyLeafOf(TermId term) -> std::optional<LeafId>;
   [[nodiscard]] auto ShapeOf(TermId relation) -> const RelationShape&;
+  // Whether the one pair `relation` compares differs, and nothing more.
+  [[nodiscard]] auto OnlySaysTwoDiffer(TermId relation) -> bool;
+  // The values `relation` says all differ, in increasing order, or none where
+  // it is not that alone.
+  [[nodiscard]] auto OnlySaysAllDiffer(TermId relation)
+      -> const std::vector<LeafId>*;
 
   // The numbers its only value may be for the single bit `condition` to be
   // true, or none where its text does not tell without trying them.

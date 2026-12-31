@@ -19,6 +19,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/constraint_component.hpp"
 #include "lyra/runtime/constraint_term.hpp"
+#include "lyra/runtime/distinct_values.hpp"
 #include "lyra/runtime/integer_range.hpp"
 #include "lyra/runtime/linear_relation.hpp"
 #include "lyra/runtime/natural.hpp"
@@ -26,6 +27,7 @@
 #include "lyra/runtime/term_facts.hpp"
 #include "lyra/runtime/value_set.hpp"
 #include "lyra/runtime/ways_by_number.hpp"
+#include "lyra/runtime/ways_to_differ.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::runtime {
@@ -148,20 +150,6 @@ auto Holds(std::span<const IntegerRange> ranges, Integer number) -> bool {
   return range != ranges.end() && range->low <= number;
 }
 
-// The integers that times `by` are one of `sums` less `added`.
-auto QuotientsOf(std::span<const IntegerRange> sums, Integer added, Integer by)
-    -> std::vector<IntegerRange> {
-  std::vector<IntegerRange> out;
-  for (const IntegerRange& sum : sums) {
-    const IntegerRange divided =
-        DividedBy({.low = sum.low - added, .high = sum.high - added}, by);
-    if (divided.low <= divided.high) {
-      out.push_back(divided);
-    }
-  }
-  return MergedRanges(std::move(out));
-}
-
 // The ranges `cuts` leave, each starting at one and ending before the next.
 auto RangesBetween(std::vector<Integer> cuts) -> std::vector<IntegerRange> {
   std::ranges::sort(cuts);
@@ -233,20 +221,48 @@ class RelationTree::Builder {
            .numbers = component.domains[i],
            .is_signed = std::nullopt,
            .integers = {},
-           .ties = {}});
+           .ties = {},
+           .differs = false});
     }
   }
 
-  // Takes in what every relation says; false where they are not what a tree is
-  // made of.
+  // Takes in what every relation says, `differing` being what they say of
+  // values that differ; false where they are not what a tree is made of.
   auto Read(
       const ConstraintTerms& terms, TermFacts& facts,
-      const Component& component) -> bool {
-    std::map<std::vector<std::size_t>, std::vector<Relation>> of_values;
-    for (const TermId term : component.relations) {
+      const Component& component, const DifferingValues& differing) -> bool {
+    TiesByValues of_values;
+    // Whether every relation that adds the value at `place` or multiplies it
+    // reads it so.
+    const auto reads_as = [&](std::size_t place, bool is_signed) {
+      std::optional<bool>& read_so = values_[place].is_signed;
+      read_so = read_so.value_or(is_signed);
+      return *read_so == is_signed;
+    };
+    for (const TermId term : differing.others) {
       auto linear = LinearRelationOf(terms, facts, component, term);
       if (!linear.has_value()) {
-        return false;
+        auto read = ProductRelationOf(terms, facts, component, term);
+        if (!read.has_value()) {
+          return false;
+        }
+        const std::size_t a = component.PlaceOf(read->a.leaf);
+        const std::size_t b = component.PlaceOf(read->b.leaf);
+        if (!reads_as(a, read->a.is_signed) ||
+            !reads_as(b, read->b.is_signed)) {
+          return false;
+        }
+        of_values[{a, b}].products.push_back(
+            {.factors =
+                 {{{.value = a,
+                    .coefficient = read->a.coefficient,
+                    .among = std::nullopt},
+                   {.value = b,
+                    .coefficient = read->b.coefficient,
+                    .among = std::nullopt}}},
+             .constants = {read->a.constant, read->b.constant},
+             .products = std::move(read->products)});
+        continue;
       }
       Relation relation{.addends = {}, .sums = std::move(linear->sums)};
       std::vector<std::size_t> places;
@@ -258,28 +274,36 @@ class RelationTree::Builder {
             .among = std::nullopt};
         if (auto* membership = std::get_if<AsMembership>(&addend.adds)) {
           read.among = std::move(membership->ones);
-        } else {
-          const bool is_signed = std::get<AsInteger>(addend.adds).is_signed;
-          std::optional<bool>& read_so = values_[place].is_signed;
-          if (read_so.value_or(is_signed) != is_signed) {
-            return false;
-          }
-          read_so = is_signed;
+        } else if (!reads_as(
+                       place, std::get<AsInteger>(addend.adds).is_signed)) {
+          return false;
         }
         places.push_back(place);
         relation.addends.push_back(std::move(read));
       }
-      AddTo(of_values[std::move(places)], std::move(relation));
+      AddTo(of_values[std::move(places)].relations, std::move(relation));
     }
     for (Value& value : values_) {
       value.integers = IntegersAs(value, value.numbers);
     }
-    for (auto& [places, relations] : of_values) {
-      if (places.size() == 2) {
-        ties_.push_back({.relations = std::move(relations)});
+    for (const std::vector<std::size_t>& set : differing.sets) {
+      if (OrderStrictly(set, of_values)) {
         continue;
       }
-      for (Relation& relation : relations) {
+      if (!differing_.empty()) {
+        return false;
+      }
+      differing_ = set;
+      for (const std::size_t place : set) {
+        values_[place].differs = true;
+      }
+    }
+    for (auto& [places, tie] : of_values) {
+      if (places.size() == 2) {
+        ties_.push_back(std::move(tie));
+        continue;
+      }
+      for (Relation& relation : tie.relations) {
         ties_.emplace_back().relations.push_back(std::move(relation));
       }
     }
@@ -297,7 +321,8 @@ class RelationTree::Builder {
   auto LeaveAsked() -> bool {
     std::vector<std::size_t> open;
     const auto see = [&](std::size_t value) {
-      if (!values_[value].asked && values_[value].ties.size() == 1) {
+      const Value& of = values_[value];
+      if (!of.asked && !of.differs && of.ties.size() == 1) {
         open.push_back(value);
       }
     };
@@ -341,7 +366,7 @@ class RelationTree::Builder {
       }
     }
     return !possible_ || std::ranges::all_of(values_, [](const Value& value) {
-      return value.asked || value.ties.empty();
+      return value.asked || (value.ties.empty() && !value.differs);
     });
   }
 
@@ -352,33 +377,28 @@ class RelationTree::Builder {
       return std::move(out_);
     }
     for (const Value& value : values_) {
-      if (value.asked && value.ties.empty()) {
+      if (value.asked && !value.differs && value.ties.empty()) {
         out_.count_ = out_.count_ * value.numbers.Count();
         out_.free_.emplace_back(value.leaf, value.numbers);
       }
     }
     steps_of_.resize(values_.size());
     std::vector<bool> built(ties_.size(), false);
+    if (!differing_.empty() && !AddDiffering(built)) {
+      return std::nullopt;
+    }
     for (std::size_t i = 0; i < ties_.size(); ++i) {
       if (built[i] || ties_[i].Terms().empty()) {
         continue;
       }
       const auto tied = TiedTo(i, built);
       const auto layout = tied.has_value() ? BestLayoutOf(*tied) : std::nullopt;
-      if (!layout.has_value()) {
+      if (!layout.has_value() || !AddTies(*layout)) {
         return std::nullopt;
-      }
-      for (const Placed& placed : layout->placed | std::views::reverse) {
-        if (!(IsPair(ties_[placed.tie]) ? AddPair(placed) : AddSum(placed))) {
-          return std::nullopt;
-        }
       }
       if (layout->root.has_value() && !AddRoot(*layout->root)) {
         return std::nullopt;
       }
-      const WaysInWindows* const ways =
-          out_.steps_[out_.roots_.back()].WaysAt(0);
-      out_.count_ = out_.count_ * (ways == nullptr ? Natural{} : ways->At(0));
     }
     return std::move(out_);
   }
@@ -397,6 +417,8 @@ class RelationTree::Builder {
     std::vector<IntegerRange> integers;
     // What ties it to others, by their places.
     std::vector<std::size_t> ties;
+    // Whether it is one of those that must all differ.
+    bool differs = false;
   };
   // A value of a sum, by its place, and what it is times: it adds its number,
   // or one where that is among some.
@@ -411,14 +433,26 @@ class RelationTree::Builder {
     std::vector<Term> addends;
     std::vector<IntegerRange> sums;
   };
+  // Two sums of a value and a constant each, and what their product may be.
+  struct Product {
+    std::array<Term, 2> factors;
+    std::array<Integer, 2> constants{};
+    std::vector<IntegerRange> products;
+  };
   // What ties some values: one relation, or all those of the same two.
   struct Tie {
     std::vector<Relation> relations;
+    // Only of two values.
+    std::vector<Product> products;
 
-    // The values, as its first relation adds them; none where it is settled.
+    // The values, as the first of its relations reads them; none where it is
+    // settled.
     [[nodiscard]] auto Terms() const -> std::span<const Term> {
-      return relations.empty() ? std::span<const Term>{}
-                               : std::span(relations.front().addends);
+      if (!relations.empty()) {
+        return relations.front().addends;
+      }
+      return products.empty() ? std::span<const Term>{}
+                              : std::span(products.front().factors);
     }
     // The other one of two values.
     [[nodiscard]] auto OtherThan(std::size_t value) const -> std::size_t {
@@ -427,6 +461,8 @@ class RelationTree::Builder {
                                           : terms.front().value;
     }
   };
+  // The ties by the places of the values each is of.
+  using TiesByValues = std::map<std::vector<std::size_t>, Tie>;
   // A tie and the value it is reached by from the root, none where it is that.
   struct Placed {
     std::size_t tie = 0;
@@ -509,14 +545,15 @@ class RelationTree::Builder {
   }
   // Whether something else ties it too.
   [[nodiscard]] auto LeadsOn(const Term& term) const -> bool {
-    return values_[term.value].ties.size() > 1;
+    const Value& value = values_[term.value];
+    return value.ties.size() > 1 || value.differs;
   }
-  // Whether two values are tied by more than the sum of one relation tells:
-  // several of them, or one that asks of a value others go on from only whether
-  // it is among some numbers.
+  // Whether two values are tied by more than one sum tells: several of them, a
+  // product, or one that asks of a value others go on from only whether it is
+  // among some numbers.
   [[nodiscard]] auto IsPair(const Tie& tie) const -> bool {
     return tie.Terms().size() == 2 &&
-           (tie.relations.size() > 1 ||
+           (tie.relations.size() > 1 || !tie.products.empty() ||
             std::ranges::any_of(tie.Terms(), [&](const Term& term) {
               return term.among.has_value() && LeadsOn(term);
             }));
@@ -534,6 +571,81 @@ class RelationTree::Builder {
       same->sums = Intersection(same->sums, relation.sums);
       possible_ = possible_ && !same->sums.empty();
     }
+  }
+
+  // Whether any two of the values `set`, all of one width, are the same integer
+  // wherever they are the same number: all of them read as unsigned, or all as
+  // signed, a value of neither sign's own numbers being both.
+  [[nodiscard]] auto ReadAlike(std::span<const std::size_t> set) const -> bool {
+    const Integer half = Integer{1} << (values_[set.front()].width - 1);
+    const auto bounds = set | std::views::transform([&](std::size_t place) {
+                          return Bounds(values_[place].integers);
+                        });
+    return std::ranges::all_of(
+               bounds, [](const IntegerRange& of) { return of.low >= 0; }) ||
+           std::ranges::all_of(
+               bounds, [&](const IntegerRange& of) { return of.high < half; });
+  }
+
+  // Has the values `set` be more from each to the next where relations of two
+  // in `of_values` put all of them in one line, each no less than the last:
+  // there, to differ is to be more. False where there is no such line.
+  auto OrderStrictly(std::span<const std::size_t> set, TiesByValues& of_values)
+      -> bool {
+    std::map<std::size_t, std::size_t> next;
+    std::set<std::size_t> after_another;
+    std::vector<Relation*> orders;
+    for (auto& [places, tie] : of_values) {
+      if (places.size() != 2 ||
+          !std::ranges::all_of(places, [&](std::size_t place) {
+            return std::ranges::binary_search(set, place);
+          })) {
+        continue;
+      }
+      const auto order =
+          std::ranges::find_if(tie.relations, [&](const Relation& relation) {
+            const Term& a = relation.addends.front();
+            const Term& b = relation.addends.back();
+            return !a.among.has_value() && !b.among.has_value() &&
+                   a.coefficient == 1 && b.coefficient == -1 &&
+                   !relation.sums.empty() &&
+                   (relation.sums.back().high <= 0 ||
+                    relation.sums.front().low >= 0);
+          });
+      if (order == tie.relations.end()) {
+        return false;
+      }
+      const bool rises = order->sums.back().high <= 0;
+      const std::size_t less = rises ? places.front() : places.back();
+      const std::size_t more = rises ? places.back() : places.front();
+      if (!next.emplace(less, more).second ||
+          !after_another.insert(more).second) {
+        return false;
+      }
+      orders.push_back(&*order);
+    }
+    if (orders.size() + 1 != set.size() || !ReadAlike(set)) {
+      return false;
+    }
+    // One more value than orders, each having at most one before it: the line
+    // is all of them where it goes on from the first through each.
+    std::size_t at = *std::ranges::find_if(
+        set, [&](std::size_t place) { return !after_another.contains(place); });
+    for (std::size_t i = 0; i < orders.size(); ++i) {
+      const auto on = next.find(at);
+      if (on == next.end()) {
+        return false;
+      }
+      at = on->second;
+    }
+    for (Relation* const order : orders) {
+      const IntegerRange whole = Bounds(order->sums);
+      order->sums = Intersection(
+          order->sums, {{.low = whole.low, .high = -1},
+                        {.low = 1, .high = std::max<Integer>(whole.high, 1)}});
+      possible_ = possible_ && !order->sums.empty();
+    }
+    return true;
   }
 
   // Leaves the value at `place` only those of `numbers`.
@@ -577,7 +689,7 @@ class RelationTree::Builder {
     for (const WindowsOver& over : *left) {
       possible.push_back(over.numbers);
     }
-    ties_[at].relations.clear();
+    ties_[at] = {};
     std::erase(values_[other].ties, at);
     KeepOnly(
         other, NumbersOf(
@@ -805,6 +917,78 @@ class RelationTree::Builder {
     }
     return {std::move(moving)};
   }
+  // The same of a product; none where the budget does not allow it. What one
+  // factor leaves the other is what the product may be divided by it and
+  // rounded, which is the same over whole ranges of a factor: as many as the
+  // quotients are, or as the numbers of the factor where those are fewer, so
+  // no more than about twice the square root of what is divided.
+  [[nodiscard]] auto AllowedBy(
+      const Product& product, std::size_t from, std::size_t to) const
+      -> std::optional<std::vector<Allowed>> {
+    const std::size_t of = product.factors.front().value == from ? 0 : 1;
+    const auto factor_at = [&](std::size_t at) -> MovingNumber {
+      return {
+          .at_zero = product.constants.at(at),
+          .slope = product.factors.at(at).coefficient};
+    };
+    const MovingNumber factor = factor_at(of);
+    const MovingNumber other = factor_at(1 - of);
+    const IntegerRange whole = Bounds(values_[from].integers);
+    const IntegerRange reach = Bounds(values_[to].integers);
+    const auto largest = [](const MovingNumber& number,
+                            const IntegerRange& over) {
+      return std::max(
+          Magnitude(number.At(over.low)), Magnitude(number.At(over.high)));
+    };
+    const Integer largest_factor = largest(factor, whole);
+    const Integer largest_other = largest(other, reach);
+
+    std::vector<Integer> cuts{whole.low, whole.high + 1};
+    for (const IntegerRange& range : product.products) {
+      // Rounded up is one more than one less divided and rounded down, and
+      // below zero it is the other way around.
+      for (const Integer divided :
+           {range.low > 0 ? range.low - 1 : -range.low,
+            range.high < 0 ? -range.high - 1 : range.high}) {
+        // Quotients past what the other factor can be allow it the same: any
+        // number it is or none, as a factor of zero does.
+        Integer size = (divided / (largest_other + 1)) + 1;
+        while (size <= largest_factor) {
+          if (!Spend(1)) {
+            return std::nullopt;
+          }
+          // Where the factor starts or ceases to be `size` or more away from
+          // zero, above it or below.
+          for (const Integer end : {size, 1 - size}) {
+            const Integer at = factor.Crossing(end);
+            if (whole.low < at && at <= whole.high) {
+              cuts.push_back(at);
+            }
+          }
+          if (size > divided) {
+            break;
+          }
+          size = (divided / (divided / size)) + 1;
+        }
+      }
+    }
+    std::vector<Allowed> out;
+    for (const IntegerRange& numbers : RangesBetween(std::move(cuts))) {
+      if (!Spend(1 + product.products.size())) {
+        return std::nullopt;
+      }
+      const Integer by = factor.At(numbers.low);
+      std::vector<IntegerRange> allowed;
+      if (by != 0) {
+        allowed = QuotientsOf(
+            QuotientsOf(product.products, 0, by), other.at_zero, other.slope);
+      } else if (Holds(product.products, 0)) {
+        allowed = {reach};
+      }
+      out.push_back({.where = {numbers}, .windows = WindowsOf(allowed)});
+    }
+    return out;
+  }
 
   // Where `to` may lie among `integers` for each number of `from`, by ranges of
   // those numbers over which the same windows say it, those that leave it
@@ -823,6 +1007,13 @@ class RelationTree::Builder {
         {{.where = {whole}, .windows = WindowsOf(integers)}}};
     for (const Relation& relation : tie.relations) {
       each.push_back(AllowedBy(relation, from, to));
+    }
+    for (const Product& product : tie.products) {
+      auto allowed = AllowedBy(product, from, to);
+      if (!allowed.has_value()) {
+        return std::nullopt;
+      }
+      each.push_back(*std::move(allowed));
     }
 
     std::vector<Integer> cuts{whole.low, whole.high + 1};
@@ -868,19 +1059,33 @@ class RelationTree::Builder {
       }
     }
 
+    // What each allows, by the greatest number of each range that allows it.
+    struct AllowedOver {
+      Integer low = 0;
+      const std::vector<Window>* windows = nullptr;
+    };
+    std::vector<std::map<Integer, AllowedOver>> by_number;
+    for (const std::vector<Allowed>& by_one : each | std::views::drop(1)) {
+      auto& ranges = by_number.emplace_back();
+      for (const Allowed& allowed : by_one) {
+        for (const auto& [low, high] : allowed.where) {
+          ranges.emplace(
+              high, AllowedOver{.low = low, .windows = &allowed.windows});
+        }
+      }
+    }
     std::vector<WindowsOver> out;
     for (const IntegerRange& numbers : RangesBetween(std::move(cuts))) {
       std::vector<Window> windows = each.front().front().windows;
-      for (const std::vector<Allowed>& by_one : each | std::views::drop(1)) {
+      for (const auto& ranges : by_number) {
         if (!Spend(1 + windows.size())) {
           return std::nullopt;
         }
-        const auto allowed = std::ranges::find_if(
-            by_one,
-            [&](const Allowed& one) { return Holds(one.where, numbers.low); });
-        windows = allowed == by_one.end()
-                      ? std::vector<Window>{}
-                      : Intersection(windows, allowed->windows, numbers.low);
+        const auto allowed = ranges.lower_bound(numbers.low);
+        windows =
+            allowed == ranges.end() || allowed->second.low > numbers.low
+                ? std::vector<Window>{}
+                : Intersection(windows, *allowed->second.windows, numbers.low);
       }
       if (windows.empty()) {
         continue;
@@ -895,12 +1100,12 @@ class RelationTree::Builder {
     return out;
   }
 
-  // What has at each of `numbers` the product of what the steps `next` have
-  // there; none where the budget does not allow it.
-  auto AddFunction(
+  // Those of `numbers` for which every one of the steps `next` has ways, by
+  // what each has there.
+  [[nodiscard]] auto ProductsOf(
       const std::vector<IntegerRange>& numbers,
-      std::span<const std::size_t> next, Integer stride)
-      -> const WaysByNumber* {
+      std::span<const std::size_t> next) const
+      -> std::vector<WaysByNumber::Product> {
     const IntegerRange whole = Bounds(numbers);
     std::vector<Integer> cuts{whole.low, whole.high + 1};
     for (const std::size_t step : next) {
@@ -924,7 +1129,15 @@ class RelationTree::Builder {
         products.push_back(std::move(product));
       }
     }
-    return Keep(WaysByNumber::Of(products, stride, *budget_));
+    return products;
+  }
+  // What has at each of `numbers` the product of what the steps `next` have
+  // there; none where the budget does not allow it.
+  auto AddFunction(
+      const std::vector<IntegerRange>& numbers,
+      std::span<const std::size_t> next, Integer stride)
+      -> const WaysByNumber* {
+    return Keep(WaysByNumber::Of(ProductsOf(numbers, next), stride, *budget_));
   }
   auto Keep(std::optional<WaysByNumber> function) -> const WaysByNumber* {
     if (!function.has_value()) {
@@ -963,6 +1176,110 @@ class RelationTree::Builder {
     return AddStep(std::move(step));
   }
 
+  // Adds the steps that draw what the ties of `layout` lead to, from the far
+  // ends in; false where the budget does not allow it.
+  auto AddTies(const Layout& layout) -> bool {
+    return std::ranges::all_of(
+        layout.placed | std::views::reverse, [&](const Placed& placed) {
+          return IsPair(ties_[placed.tie]) ? AddPair(placed) : AddSum(placed);
+        });
+  }
+
+  // Adds the values that must all differ, each with the steps it leads to,
+  // whose ties are marked in `built`; false where two of them lead to each
+  // other, or the budget does not allow it.
+  auto AddDiffering(std::vector<bool>& built) -> bool {
+    std::vector<WaysToDiffer::NumbersByWays> each;
+    std::vector<Differing::Value> values;
+    for (const std::size_t place : differing_) {
+      const Value& value = values_[place];
+      if (!value.ties.empty()) {
+        if (built[value.ties.front()] ||
+            !TiedTo(value.ties.front(), built).has_value()) {
+          return false;
+        }
+        Layout start{.placed = {}, .root = place};
+        AddTiesOf(place, std::nullopt, start.placed);
+        const auto layout = LayoutFrom(
+            std::move(start), std::numeric_limits<std::size_t>::max());
+        if (!layout.has_value() || !AddTies(*layout)) {
+          return false;
+        }
+      }
+      auto numbers = NumbersByWaysOf(place);
+      if (!numbers.has_value()) {
+        return false;
+      }
+      each.push_back(*std::move(numbers));
+      values.push_back(
+          {.leaf = value.leaf,
+           .width = value.width,
+           .is_signed = value.is_signed.value_or(false),
+           .next = steps_of_[place]});
+    }
+    auto ways = WaysToDiffer::Of(each, *budget_);
+    if (!ways.has_value()) {
+      return false;
+    }
+    out_.count_ = out_.count_ * ways->Count();
+    out_.differing_ =
+        Differing{.ways = *std::move(ways), .values = std::move(values)};
+    return true;
+  }
+
+  // The numbers of the value at `place` by the ways all it leads to has for
+  // each; none where the budget does not allow it. Where what it leads to has
+  // the same windows for a range of them, one of the range is asked about.
+  [[nodiscard]] auto NumbersByWaysOf(std::size_t place) const
+      -> std::optional<WaysToDiffer::NumbersByWays> {
+    const Value& value = values_[place];
+    std::map<Natural, std::vector<IntegerRange>> by_ways;
+    for (const WaysByNumber::Product& product :
+         ProductsOf(value.integers, steps_of_[place])) {
+      std::size_t words = 1;
+      bool alike = true;
+      for (const WaysInWindows* const factor : product.factors) {
+        words += 1 + factor->Most().Words().size();
+        alike = alike &&
+                std::ranges::all_of(factor->windows, [](const Window& window) {
+                  return window.low.slope == 0 && window.high.slope == 0;
+                });
+      }
+      for (const IntegerRange& range : product.numbers) {
+        const Integer count = alike ? 1 : range.high - range.low + 1;
+        const Integer allowed = budget_->read / words;
+        if (count > allowed ||
+            !Spend(static_cast<std::size_t>(count) * words)) {
+          return std::nullopt;
+        }
+        std::vector<Natural> ways(static_cast<std::size_t>(count), Natural{1});
+        for (const WaysInWindows* const factor : product.factors) {
+          const auto of_factor = factor->AtEach(
+              {.low = range.low, .high = range.low + count - 1}, budget_->read);
+          if (!of_factor.has_value()) {
+            return std::nullopt;
+          }
+          std::ranges::transform(
+              ways, *of_factor, ways.begin(), std::multiplies{});
+        }
+        for (Integer i = 0; i < count; ++i) {
+          const Natural& of_number = ways[static_cast<std::size_t>(i)];
+          if (!of_number.IsZero()) {
+            by_ways[of_number].push_back(
+                alike ? range
+                      : IntegerRange{
+                            .low = range.low + i, .high = range.low + i});
+          }
+        }
+      }
+    }
+    WaysToDiffer::NumbersByWays out;
+    for (const auto& [ways, integers] : by_ways) {
+      out.emplace(ways, NumbersOf(integers, value.width));
+    }
+    return out;
+  }
+
   // Adds the step that draws the value every other is reached from.
   auto AddRoot(std::size_t place) -> bool {
     std::array windows{WindowsOver{
@@ -970,9 +1287,17 @@ class RelationTree::Builder {
         .windows = {WindowOf(Bounds(values_[place].integers), 0)}}};
     const auto step = AddStepOf(place, windows);
     if (step.has_value()) {
-      out_.roots_.push_back(*step);
+      BeginTreeAt(*step);
     }
     return step.has_value();
+  }
+
+  // Makes `step`, which is whole, the first of a tree.
+  void BeginTreeAt(std::size_t step) {
+    const WaysInWindows* const at_zero = out_.steps_[step].WaysAt(0);
+    Natural ways = at_zero == nullptr ? Natural{} : at_zero->At(0);
+    out_.count_ = out_.count_ * ways;
+    out_.roots_.push_back({.step = step, .ways = std::move(ways)});
   }
 
   // Adds the step that draws one of two values, the other one deciding it.
@@ -1127,8 +1452,11 @@ class RelationTree::Builder {
       window.low.slope *= slope;
       window.high.slope *= slope;
     }
-    (from == nullptr ? out_.roots_ : steps_of_[from->value])
-        .push_back(last.front());
+    if (from == nullptr) {
+      BeginTreeAt(last.front());
+    } else {
+      steps_of_[from->value].push_back(last.front());
+    }
     return true;
   }
 
@@ -1179,6 +1507,8 @@ class RelationTree::Builder {
   bool possible_ = true;
   std::vector<Value> values_;
   std::vector<Tie> ties_;
+  // The places of the values that must all differ and lie in no line.
+  std::vector<std::size_t> differing_;
   CountingBudget* budget_;
   // By value, the first step of each tie reached by it.
   std::vector<std::vector<std::size_t>> steps_of_;
@@ -1198,12 +1528,13 @@ auto RelationTree::Of(
     const ConstraintTerms& terms, TermFacts& facts, const Component& component,
     const std::vector<bool>& asked, CountingBudget& budget)
     -> std::optional<RelationTree> {
+  const DifferingValues differing = DifferingValuesOf(facts, component);
   // Values several relations tie are a tree only where each relation of other
   // values than those before ties one part to the rest, which their names tell
   // before what the relations say is read.
   std::set<std::vector<LeafId>> read_together;
   std::size_t ties = 0;
-  for (const TermId relation : component.relations) {
+  for (const TermId relation : differing.others) {
     const std::vector<LeafId>& leaves = facts.ShapeOf(relation).leaves;
     if (read_together.insert(leaves).second) {
       ties += leaves.size() - 1;
@@ -1213,7 +1544,8 @@ auto RelationTree::Of(
     }
   }
   Builder builder(terms, component, asked, budget);
-  if (!builder.Read(terms, facts, component) || !builder.LeaveAsked()) {
+  if (!builder.Read(terms, facts, component, differing) ||
+      !builder.LeaveAsked()) {
     return std::nullopt;
   }
   return std::move(builder).Build();
@@ -1228,15 +1560,9 @@ auto RelationTree::Draw(
   }
   // The steps still to take and the number that decides each.
   std::vector<std::pair<std::size_t, Integer>> open;
-  for (const std::size_t root : roots_) {
-    open.emplace_back(root, 0);
-  }
-  while (!open.empty()) {
-    const auto [at, by] = open.back();
-    open.pop_back();
-    const Step& step = steps_[at];
-    const WaysInWindows& ways = *step.WaysAt(by);
-    const auto taken = ways.Draw(by, rng);
+  const auto take = [&](const Step& step, Integer by, const WaysInWindows& from,
+                        const Natural& ways) {
+    const auto taken = from.Draw(by, ways, rng);
     Integer leads_to = taken.number;
     const std::uint64_t number = std::visit(
         Overloaded{
@@ -1244,14 +1570,13 @@ auto RelationTree::Draw(
               return static_cast<std::uint64_t>(taken.number);
             },
             [&](const DifferenceOver& of) {
-              const Integer moved = ways.windows[taken.window].low.slope * by;
+              const Integer moved = from.windows[taken.window].low.slope * by;
               return static_cast<std::uint64_t>(
                   (taken.number - moved) / of.coefficient);
             },
             [&](const AnyOf& of) { return of.numbers[taken.window].Draw(rng); },
             [&](const WaysOfSum& of) {
-              const Integer own =
-                  of.Draw(taken.number, ways.At(by), rng, words);
+              const Integer own = of.Draw(taken.number, ways, rng, words);
               for (const std::size_t next : step.of_value) {
                 open.emplace_back(next, own);
               }
@@ -1263,12 +1588,41 @@ auto RelationTree::Draw(
     for (const std::size_t next : step.next) {
       open.emplace_back(next, leads_to);
     }
+  };
+  for (const Root& root : roots_) {
+    const Step& step = steps_[root.step];
+    take(step, 0, *step.WaysAt(0), root.ways);
+  }
+  if (differing_.has_value()) {
+    const std::vector<std::uint64_t> numbers =
+        differing_->ways.Draw(rng, words);
+    for (std::size_t i = 0; i < numbers.size(); ++i) {
+      const Differing::Value& value = differing_->values[i];
+      drawn.emplace_back(value.leaf, numbers[i]);
+      const Integer integer =
+          IntegersOf(ValueSet::Of(numbers[i]), value.width, value.is_signed)
+              .integers.front()
+              .low;
+      for (const std::size_t next : value.next) {
+        open.emplace_back(next, integer);
+      }
+    }
+  }
+  while (!open.empty()) {
+    const auto [at, by] = open.back();
+    open.pop_back();
+    const Step& step = steps_[at];
+    const WaysInWindows& from = *step.WaysAt(by);
+    take(step, by, from, from.At(by));
   }
   return words;
 }
 
 auto RelationTree::HeldBytes() const -> std::size_t {
-  std::size_t bytes = count_.HeldBytes() + (roots_.size() * sizeof(roots_[0]));
+  std::size_t bytes = count_.HeldBytes();
+  for (const Root& root : roots_) {
+    bytes += sizeof(Root) + root.ways.HeldBytes();
+  }
   for (const WaysByNumber& function : functions_) {
     bytes += sizeof(WaysByNumber) + function.HeldBytes();
   }
@@ -1282,6 +1636,12 @@ auto RelationTree::HeldBytes() const -> std::size_t {
       for (const ValueSet& numbers : sets->numbers) {
         bytes += sizeof(ValueSet) + numbers.HeldBytes();
       }
+    }
+  }
+  if (differing_.has_value()) {
+    bytes += differing_->ways.HeldBytes();
+    for (const Differing::Value& value : differing_->values) {
+      bytes += sizeof(value) + (value.next.size() * sizeof(std::size_t));
     }
   }
   for (const auto& [leaf, numbers] : free_) {

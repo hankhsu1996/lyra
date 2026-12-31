@@ -45,15 +45,16 @@ using PartAnswers = std::function<std::shared_ptr<const CountedSolutions>(
 // What each value may be is narrowed by what is asked of it alone and by the
 // bounds of the sums it stands in, and what no relation ties is answered apart.
 // Of what is left tied there are two ways to give every solution an equal
-// chance. One counts them all, over whole values: linear relations that tie the
-// values in a tree by how many ways each number of a value can be completed, a
-// condition whose decision diagram is small by the diagram, and any other by
-// fixing one value to each number it may be, which leaves it simpler, and
-// adding the counts up (search with component analysis and caching; Bayardo
-// and Pehoushek, AAAI 2000; Sang et al., SAT 2004). Numbers
-// nothing tells apart are counted once, and so is a component met again under
-// other numbers. The other counts the solutions of some of the relations, and
-// keeps a draw of those only where the rest hold too.
+// chance. One counts them all, over whole values: relations that tie the values
+// in a tree, be they sums, products of two or that some all differ, by how many
+// ways each number of a value can be completed, a condition whose decision
+// diagram is small by the diagram, and any other by fixing one value to each
+// number it may be, which leaves it simpler, and adding the counts up (search
+// with component analysis and caching; Bayardo and Pehoushek, AAAI 2000; Sang
+// et al., SAT 2004). Numbers nothing tells apart are counted once, and so is a
+// component met again under other numbers. The other counts the solutions of
+// some of the relations, and keeps a draw of those only where the rest hold
+// too.
 //
 // Which way is cheap shows only by trying, and either may cost any number of
 // times what the other does. So they take turns, each within little work and

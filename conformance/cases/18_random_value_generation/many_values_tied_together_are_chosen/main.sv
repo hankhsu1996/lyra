@@ -3,8 +3,10 @@
 // 18.6.3), however many it ties at once: shares adding up to a total beside
 // values that all differ (LRM 18.5.4), counted loops whose steps divide the way
 // they go, entries that each take what a table holds for them and stand in
-// order, a value taken from a list the call itself chooses (LRM 11.4.13), and a
-// product of two values and a third adding up to a number. Values chosen before
+// order, a value taken from a list the call itself chooses (LRM 11.4.13), a
+// product of two values and a third adding up to a number, and most of the
+// numbers a width holds each taken once beside products with a limit and values
+// that differ in rising order. Values chosen before
 // another take each value that one can be chosen beside (LRM 18.5.9).
 module Top;
   class Shares;
@@ -128,6 +130,35 @@ module Top;
     endfunction
   endclass
 
+  class Placed;
+    rand bit [7:0] name[200];
+    rand bit [15:0] width[32], height[32];
+    rand bit [6:0] start[40];
+    constraint apart {
+      unique {name};
+      unique {width};
+      foreach (width[i]) 32'(width[i]) * height[i] <= 100_000;
+      unique {start};
+      foreach (start[i]) if (i > 0) start[i] >= start[i-1];
+    }
+
+    function void check();
+      bit [255:0] taken = 0;
+      foreach (name[i]) begin
+        if (taken[name[i]]) $fatal(1, "two of 200 names are %0d", name[i]);
+        taken[name[i]] = 1;
+      end
+      foreach (width[i]) begin
+        if (32'(width[i]) * height[i] > 100_000)
+          $fatal(1, "a place is %0d by %0d", width[i], height[i]);
+        foreach (width[j]) if (j < i && width[i] == width[j])
+          $fatal(1, "two places are %0d wide", width[i]);
+      end
+      foreach (start[i]) if (i > 0 && start[i] <= start[i-1])
+        $fatal(1, "%0d starts after %0d", start[i], start[i-1]);
+    endfunction
+  endclass
+
   class Ordered;
     rand bit [31:0] x, y;
     rand bit [1:0] low;
@@ -151,6 +182,7 @@ module Top;
     automatic Table entries = new;
     automatic Chosen chosen = new;
     automatic Scaled scaled = new;
+    automatic Placed placed = new;
     repeat (10) begin
       shares.total = 10000;
       if (!shares.randomize()) $fatal(1, "no shares of 10000");
@@ -169,6 +201,8 @@ module Top;
       chosen.check();
       if (!scaled.randomize()) $fatal(1, "no product and rest");
       scaled.check();
+      if (!placed.randomize()) $fatal(1, "no places");
+      placed.check();
     end
     // Each is the number about one call in four.
     repeat (200) begin

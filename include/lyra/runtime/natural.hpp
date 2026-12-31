@@ -47,12 +47,38 @@ class Natural {
   // The low `count` bits, least significant first, taken off the number.
   [[nodiscard]] auto TakeLowBits(std::uint32_t count) -> std::vector<bool>;
 
-  friend auto operator+(const Natural& a, const Natural& b) -> Natural;
+  // Of numbers of one word each of these is a few instructions where it is
+  // asked, as LLVM's `APInt` keeps its one-word operations.
+  friend auto operator+(const Natural& a, const Natural& b) -> Natural {
+    const auto* const x = std::get_if<std::uint64_t>(&a.held_);
+    const auto* const y = std::get_if<std::uint64_t>(&b.held_);
+    std::uint64_t sum = 0;
+    return x != nullptr && y != nullptr && !__builtin_add_overflow(*x, *y, &sum)
+               ? Natural{sum}
+               : Sum(a, b);
+  }
   // `a` less `b`, where `b` is no larger.
-  friend auto operator-(const Natural& a, const Natural& b) -> Natural;
-  friend auto operator*(const Natural& a, const Natural& b) -> Natural;
+  friend auto operator-(const Natural& a, const Natural& b) -> Natural {
+    const auto* const x = std::get_if<std::uint64_t>(&a.held_);
+    const auto* const y = std::get_if<std::uint64_t>(&b.held_);
+    return x != nullptr && y != nullptr && *y <= *x ? Natural{*x - *y}
+                                                    : Difference(a, b);
+  }
+  friend auto operator*(const Natural& a, const Natural& b) -> Natural {
+    const auto* const x = std::get_if<std::uint64_t>(&a.held_);
+    const auto* const y = std::get_if<std::uint64_t>(&b.held_);
+    std::uint64_t product = 0;
+    return x != nullptr && y != nullptr &&
+                   !__builtin_mul_overflow(*x, *y, &product)
+               ? Natural{product}
+               : Product(a, b);
+  }
   friend auto operator<=>(const Natural& a, const Natural& b)
-      -> std::strong_ordering;
+      -> std::strong_ordering {
+    const auto* const x = std::get_if<std::uint64_t>(&a.held_);
+    const auto* const y = std::get_if<std::uint64_t>(&b.held_);
+    return x != nullptr && y != nullptr ? *x <=> *y : Compare(a, b);
+  }
   friend auto operator==(const Natural& a, const Natural& b) -> bool = default;
 
   // A number drawn uniformly below `bound`, which is not zero.
@@ -62,6 +88,12 @@ class Natural {
  private:
   // The number of `words`, whose top ones may be zero.
   static auto Of(std::vector<std::uint64_t> words) -> Natural;
+  // The operations on numbers of any length.
+  static auto Sum(const Natural& a, const Natural& b) -> Natural;
+  static auto Difference(const Natural& a, const Natural& b) -> Natural;
+  static auto Product(const Natural& a, const Natural& b) -> Natural;
+  static auto Compare(const Natural& a, const Natural& b)
+      -> std::strong_ordering;
 
   // A number of one word is held here itself, since most counts are of few
   // values and one is made for each value drawn. The words of a longer one,

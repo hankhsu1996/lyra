@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -1003,21 +1004,40 @@ void ConstraintProblem::State(const TellUniqueRequire& told) {
     Unstated(*error);
     return;
   }
-  const TermId holds = Truth(told.guard);
-  for (std::size_t i = 0; i < members.size(); ++i) {
-    for (std::size_t j = i + 1; j < members.size(); ++j) {
-      const TermId both =
-          terms_.And(Truth(members[i].present), Truth(members[j].present));
-      const TermId same =
-          terms_.Equal(Value(members[i].value), Value(members[j].value));
-      hard_.push_back(
-          Hard{
-              .asks =
-                  {.condition = terms_.Or(
-                       terms_.Not(terms_.And(holds, both)), terms_.Not(same))},
-              .from_program = true});
+  std::vector<TermId> differ;
+  std::vector<TermId> present;
+  for (const UniqueMember& member : members) {
+    const TermId is_there = Truth(member.present);
+    if (!terms_.IsHeld(is_there, false)) {
+      differ.push_back(Value(member.value));
+      present.push_back(is_there);
     }
   }
+  // One that may not be there stands for a number of its own while it is not,
+  // which no member has: above the numbers of all of them, by its place.
+  if (std::ranges::any_of(present, [&](TermId is_there) {
+        return !terms_.IsHeld(is_there, true);
+      })) {
+    const auto places = static_cast<std::uint32_t>(differ.size());
+    const std::uint32_t width =
+        std::max<std::uint32_t>(
+            terms_.WidthOf(differ.front()), std::bit_width(places)) +
+        1;
+    for (std::uint32_t place = 0; place < places; ++place) {
+      const TermId own = terms_.Concatenate(
+          terms_.Bool(true),
+          terms_.ZeroExtend(
+              terms_.Number(place, std::bit_width(places)), width - 1));
+      differ[place] = terms_.Select(
+          present[place], terms_.ZeroExtend(differ[place], width), own);
+    }
+  }
+  hard_.push_back(
+      Hard{
+          .asks =
+              {.condition = terms_.Or(
+                   terms_.Not(Truth(told.guard)), terms_.AllDifferent(differ))},
+          .from_program = true});
 }
 
 // A guard with no value fails the call (LRM 18.5.12); every other question only

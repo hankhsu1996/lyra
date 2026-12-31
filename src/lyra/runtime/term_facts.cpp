@@ -101,7 +101,7 @@ auto TermFacts::ReadsOf(TermId term) -> Reads {
     if (const auto* leaf = std::get_if<LeafTerm>(&(*terms_)[next])) {
       reads = {.how_many = Reads::HowMany::kOne, .leaf = leaf->leaf};
     }
-    VisitOperands((*terms_)[next], [&](TermId operand) {
+    terms_->VisitOperands(next, [&](TermId operand) {
       const Reads& of = reads_[operand.at];
       switch (of.how_many) {
         case Reads::HowMany::kNone:
@@ -331,6 +331,29 @@ auto TermFacts::NumbersHolding(TermId condition) const
           },
           [&](const AmongTerm& of) {
             return NumbersGiving(of.of, terms_->NumbersOf(of));
+          },
+          [&](const AllDifferentTerm& of) -> std::optional<ValueSet> {
+            // Held numbers differ, or it would be held itself, so all that is
+            // left is that the one term that is not held is none of them.
+            const std::uint32_t width =
+                terms_->WidthOf(terms_->OperandsOf(of).front());
+            if (width > kWordBits) {
+              return std::nullopt;
+            }
+            std::optional<TermId> open;
+            std::vector<ValueRange> held;
+            for (const TermId operand : terms_->OperandsOf(of)) {
+              if (const auto number = terms_->ConstantOf(operand)) {
+                held.push_back(
+                    {.low = number->front(), .high = number->front()});
+              } else if (open.has_value()) {
+                return std::nullopt;
+              } else {
+                open = operand;
+              }
+            }
+            return NumbersGiving(
+                *open, ValueSet(std::move(held)).Complement(width));
           }},
       (*terms_)[condition]);
 }
@@ -575,7 +598,8 @@ auto TermFacts::NumbersGiving(TermId term, const ValueSet& wanted) const
             return NumbersGiving(of.of, ValueSet(std::move(out)));
           },
           [&](const HoldsPositionTerm&) { return by_truth(); },
-          [&](const AmongTerm&) { return by_truth(); }},
+          [&](const AmongTerm&) { return by_truth(); },
+          [&](const AllDifferentTerm&) { return by_truth(); }},
       (*terms_)[term]);
 }
 
@@ -610,9 +634,17 @@ class TermFacts::ShapeReader {
       shape_->pairs.push_back(*pair);
       return true;
     }
+    if (auto leaves = DifferingLeavesOf(term); !leaves.empty()) {
+      Write(kAllDifferent, {leaves.size()});
+      for (const LeafId leaf : leaves) {
+        form_.push_back(leaf.at);
+      }
+      shape_->all_different.push_back(std::move(leaves));
+      return true;
+    }
     WriteOperation(term);
     bool short_enough = true;
-    VisitOperands((*terms_)[term], [&](TermId operand) {
+    terms_->VisitOperands(term, [&](TermId operand) {
       short_enough = short_enough && Read(operand);
     });
     return short_enough;
@@ -634,7 +666,8 @@ class TermFacts::ShapeReader {
   static constexpr std::uint64_t kNumberExcluded = 2;
   static constexpr std::uint64_t kConditionKept = 3;
   static constexpr std::uint64_t kPair = 4;
-  static constexpr std::uint64_t kOperation = 5;
+  static constexpr std::uint64_t kAllDifferent = 5;
+  static constexpr std::uint64_t kOperation = 6;
 
   void Write(std::uint64_t mark, std::initializer_list<std::uint64_t> numbers) {
     form_.push_back(mark);
@@ -684,6 +717,26 @@ class TermFacts::ShapeReader {
         .b = std::max(a->leaf, b->leaf)};
   }
 
+  // The values `term` says all differ, in increasing order; none where it says
+  // something else, or says it of more than values themselves.
+  [[nodiscard]] auto DifferingLeavesOf(TermId term) const
+      -> std::vector<LeafId> {
+    const auto* all = std::get_if<AllDifferentTerm>(&(*terms_)[term]);
+    if (all == nullptr) {
+      return {};
+    }
+    std::vector<LeafId> leaves;
+    for (const TermId operand : terms_->OperandsOf(*all)) {
+      const auto* leaf = std::get_if<LeafTerm>(&(*terms_)[operand]);
+      if (leaf == nullptr) {
+        return {};
+      }
+      leaves.push_back(leaf->leaf);
+    }
+    std::ranges::sort(leaves);
+    return leaves;
+  }
+
   void WriteOperation(TermId term) {
     const Term& of = (*terms_)[term];
     Write(kOperation, {of.index(), terms_->WidthOf(term)});
@@ -708,7 +761,8 @@ class TermFacts::ShapeReader {
                 form_.push_back(range.low);
                 form_.push_back(range.high);
               }
-            }},
+            },
+            [&](const AllDifferentTerm& all) { form_.push_back(all.count); }},
         of);
   }
 
@@ -733,6 +787,7 @@ auto TermFacts::ShapeOf(TermId relation) -> const RelationShape& {
         .leaves = shape.leaves,
         .on_one = {},
         .pairs = {},
+        .all_different = {},
         .form = 0,
         .numbers = {},
         .kept_whole = {},
@@ -744,6 +799,24 @@ auto TermFacts::ShapeOf(TermId relation) -> const RelationShape& {
               std::move(form), static_cast<std::uint32_t>(forms_.size()))
           .first->second;
   return shapes_.emplace(relation.at, std::move(shape)).first->second;
+}
+
+auto TermFacts::OnlySaysTwoDiffer(TermId relation) -> bool {
+  const auto* negated = std::get_if<UnaryTerm>(&(*terms_)[relation]);
+  if (negated == nullptr || negated->op != UnaryOperator::kNot) {
+    return false;
+  }
+  const std::vector<ComparedPair>& pairs = ShapeOf(relation).pairs;
+  return pairs.size() == 1 && pairs.front().comparison == negated->a;
+}
+
+auto TermFacts::OnlySaysAllDiffer(TermId relation)
+    -> const std::vector<LeafId>* {
+  if (!std::holds_alternative<AllDifferentTerm>((*terms_)[relation])) {
+    return nullptr;
+  }
+  const std::vector<std::vector<LeafId>>& all = ShapeOf(relation).all_different;
+  return all.empty() ? nullptr : &all.front();
 }
 
 auto TermFacts::HeldBytes() const -> std::size_t {
@@ -767,6 +840,10 @@ auto TermFacts::HeldBytes() const -> std::size_t {
              (shape.numbers.capacity() * sizeof(NamedNumber)) +
              (shape.kept_whole.capacity() * sizeof(ConditionOnOne)) +
              (shape.read_otherwise.capacity() * sizeof(LeafId));
+    for (const std::vector<LeafId>& leaves : shape.all_different) {
+      bytes +=
+          sizeof(std::vector<LeafId>) + (leaves.capacity() * sizeof(LeafId));
+    }
   }
   for (const auto& [form, number] : forms_) {
     bytes += sizeof(std::vector<std::uint64_t>) + sizeof(number) +

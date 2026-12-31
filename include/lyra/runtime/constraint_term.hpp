@@ -129,9 +129,18 @@ struct AmongTerm {
 
   auto operator==(const AmongTerm&) const -> bool = default;
 };
+// One bit: whether no two of some terms, all of one width, are the same number
+// (as SMT-LIB's `distinct` is one relation over any number of terms). They are
+// `count` of the list's operands from `operands` on.
+struct AllDifferentTerm {
+  std::uint32_t operands = 0;
+  std::uint32_t count = 0;
+
+  auto operator==(const AllDifferentTerm&) const -> bool = default;
+};
 using Term = std::variant<
     ConstantTerm, LeafTerm, UnaryTerm, BinaryTerm, SelectTerm, SliceTerm,
-    HoldsPositionTerm, AmongTerm>;
+    HoldsPositionTerm, AmongTerm, AllDifferentTerm>;
 
 struct WideTerm {
   Term term;
@@ -140,33 +149,13 @@ struct WideTerm {
   auto operator==(const WideTerm&) const -> bool = default;
 };
 
-// Calls `visit` on each term `term` reads, in the order it names them.
-template <class Visit>
-void VisitOperands(const Term& term, const Visit& visit) {
-  std::visit(
-      Overloaded{
-          [](const ConstantTerm&) {}, [](const LeafTerm&) {},
-          [&](const UnaryTerm& of) { visit(of.a); },
-          [&](const BinaryTerm& of) {
-            visit(of.a);
-            visit(of.b);
-          },
-          [&](const SelectTerm& of) {
-            visit(of.condition);
-            visit(of.then_term);
-            visit(of.else_term);
-          },
-          [&](const SliceTerm& of) { visit(of.of); },
-          [&](const HoldsPositionTerm& of) { visit(of.size); },
-          [&](const AmongTerm& of) { visit(of.of); }},
-      term);
-}
-
-// Terms, each after those it reads, and the words of the numbers they name, the
-// least significant word of each first.
+// Terms, each after those it reads, the words of the numbers they name, the
+// least significant word of each first, and the terms read by those that read
+// any number of them.
 struct TermList {
   std::vector<WideTerm> terms;
   std::vector<std::uint64_t> words;
+  std::vector<TermId> operands;
 
   [[nodiscard]] auto operator[](TermId id) const -> const WideTerm& {
     return terms[id.at];
@@ -185,6 +174,38 @@ struct TermList {
       -> std::span<const std::uint64_t> {
     return std::span(words).subspan(term.words, 2 * std::size_t{term.ranges});
   }
+  // The terms `term`, one of these, says all differ.
+  [[nodiscard]] auto OperandsOf(const AllDifferentTerm& term) const
+      -> std::span<const TermId> {
+    return std::span(operands).subspan(term.operands, term.count);
+  }
+  // Calls `visit` on each term `term`, one of these, reads, in the order it
+  // names them.
+  template <class Visit>
+  void VisitOperands(const Term& term, const Visit& visit) const {
+    std::visit(
+        Overloaded{
+            [](const ConstantTerm&) {}, [](const LeafTerm&) {},
+            [&](const UnaryTerm& of) { visit(of.a); },
+            [&](const BinaryTerm& of) {
+              visit(of.a);
+              visit(of.b);
+            },
+            [&](const SelectTerm& of) {
+              visit(of.condition);
+              visit(of.then_term);
+              visit(of.else_term);
+            },
+            [&](const SliceTerm& of) { visit(of.of); },
+            [&](const HoldsPositionTerm& of) { visit(of.size); },
+            [&](const AmongTerm& of) { visit(of.of); },
+            [&](const AllDifferentTerm& of) {
+              for (const TermId operand : OperandsOf(of)) {
+                visit(operand);
+              }
+            }},
+        term);
+  }
 
   auto operator==(const TermList&) const -> bool = default;
 };
@@ -201,7 +222,7 @@ struct NumberedTerms {
   [[nodiscard]] auto HeldBytes() const -> std::size_t {
     return (list.terms.size() * sizeof(WideTerm)) +
            (list.words.size() * sizeof(std::uint64_t)) +
-           (roots.size() * sizeof(TermId));
+           ((list.operands.size() + roots.size()) * sizeof(TermId));
   }
 
   auto operator==(const NumberedTerms&) const -> bool = default;
@@ -279,6 +300,10 @@ class ConstraintTerms {
   // Whether `of`, at most a word wide, is one of `numbers`: a comparison where
   // that is one number.
   [[nodiscard]] auto IsAmong(TermId of, const ValueSet& numbers) -> TermId;
+  // Whether no two of `of`, all of one width, are the same number: the
+  // complement of a comparison where they are two, and true where they are
+  // fewer.
+  [[nodiscard]] auto AllDifferent(std::span<const TermId> of) -> TermId;
   // `condition` with every run of ORs in it that compares a value with several
   // numbers asking once whether the value is one of them (as LLVM gathers such
   // a run into the cases of one switch, SimplifyCFG's
@@ -297,7 +322,7 @@ class ConstraintTerms {
   [[nodiscard]] auto HeldBytes() const -> std::size_t {
     return (list_.terms.size() * (sizeof(WideTerm) + sizeof(TermRecord))) +
            (list_.words.size() * sizeof(std::uint64_t)) +
-           (leaves_.size() * sizeof(TermId)) +
+           ((list_.operands.size() + leaves_.size()) * sizeof(TermId)) +
            (table_.size() * sizeof(std::uint32_t));
   }
   // How many terms every reading of what others read has visited so far: what
@@ -314,6 +339,17 @@ class ConstraintTerms {
   }
   // The numbers `term`, one of these, asks about.
   [[nodiscard]] auto NumbersOf(const AmongTerm& term) const -> ValueSet;
+  // The terms `term`, one of these, says all differ, until another is made.
+  [[nodiscard]] auto OperandsOf(const AllDifferentTerm& term) const
+      -> std::span<const TermId> {
+    return list_.OperandsOf(term);
+  }
+  // Calls `visit`, which makes no term, on each term `id` reads, in the order
+  // it names them.
+  template <class Visit>
+  void VisitOperands(TermId id, const Visit& visit) const {
+    list_.VisitOperands(list_[id].term, visit);
+  }
   // Whether the single bit `id` is a constant of the truth `truth`.
   [[nodiscard]] auto IsHeld(TermId id, bool truth) const -> bool;
 

@@ -1,6 +1,7 @@
 #include "lyra/runtime/linear_relation.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -114,8 +115,10 @@ auto BoundsOfAdded(const std::variant<AsInteger, AsMembership>& adds)
 // multiples of what the term's width holds.
 struct Form {
   std::map<LeafId, Integer> coefficients;
-  // How many times the one quotient of the relation counts.
+  // How many times the one quotient of the relation counts, and the one
+  // product.
   Integer quotient = 0;
+  Integer product = 0;
   Integer constant = 0;
 
   auto operator==(const Form&) const -> bool = default;
@@ -127,6 +130,13 @@ struct Quotient {
   Integer by = 1;
 
   auto operator==(const Quotient&) const -> bool = default;
+};
+// A sum of one value times a sum of another, that of the lesser value first.
+struct Product {
+  Form a;
+  Form b;
+
+  auto operator==(const Product&) const -> bool = default;
 };
 
 // How many of so many conditions hold.
@@ -163,7 +173,8 @@ class FormReader {
   // Adds `times` times `b` to `a`, answering whether every number fits.
   static auto Add(Form& a, const Form& b, Integer times) -> bool {
     bool fits = AddTimes(a.constant, b.constant, times) &&
-                AddTimes(a.quotient, b.quotient, times);
+                AddTimes(a.quotient, b.quotient, times) &&
+                AddTimes(a.product, b.product, times);
     for (const auto& [leaf, coefficient] : b.coefficients) {
       fits = fits && AddLeaf(a, leaf, coefficient, times);
     }
@@ -191,6 +202,12 @@ class FormReader {
               {.low = FloorOf(divided->low, quotient_->by),
                .high = FloorOf(divided->high, quotient_->by)},
               form.quotient)) {
+        return std::nullopt;
+      }
+    }
+    if (form.product != 0) {
+      const auto multiplied = RangeOf(*product_);
+      if (!multiplied.has_value() || !add(*multiplied, form.product)) {
         return std::nullopt;
       }
     }
@@ -267,6 +284,20 @@ class FormReader {
     return Fits(form->constant) ? std::move(form) : std::nullopt;
   }
 
+  // The factors of the product some sum has.
+  [[nodiscard]] auto FactorsRead() const
+      -> std::pair<ProductRelation::Factor, ProductRelation::Factor> {
+    const auto factor = [&](const Form& form) -> ProductRelation::Factor {
+      const auto [leaf, coefficient] = *form.coefficients.begin();
+      return {
+          .leaf = leaf,
+          .is_signed = std::get<AsInteger>(adds_.at(leaf)).is_signed,
+          .coefficient = coefficient,
+          .constant = form.constant};
+    };
+    return {factor(product_->a), factor(product_->b)};
+  }
+
   // The addends of the one form left once everything is read.
   auto AddendsOf(const Form& form) && -> std::vector<Addend> {
     std::vector<Addend> out;
@@ -316,6 +347,26 @@ class FormReader {
     TermId term;
     Integer times;
   };
+
+  // The least and the greatest `product` can be, which are where each of its
+  // sums is one or the other.
+  [[nodiscard]] auto RangeOf(const Product& product) const
+      -> std::optional<IntegerRange> {
+    const auto a = RangeOf(product.a);
+    const auto b = RangeOf(product.b);
+    if (!a.has_value() || !b.has_value()) {
+      return std::nullopt;
+    }
+    std::array<Integer, 4> ends{};
+    if (!AddTimes(ends[0], a->low, b->low) ||
+        !AddTimes(ends[1], a->low, b->high) ||
+        !AddTimes(ends[2], a->high, b->low) ||
+        !AddTimes(ends[3], a->high, b->high)) {
+      return std::nullopt;
+    }
+    const auto [low, high] = std::ranges::minmax(ends);
+    return IntegerRange{.low = low, .high = high};
+  }
 
   static auto AddLeaf(
       Form& sum, LeafId leaf, Integer coefficient, Integer times) -> bool {
@@ -376,7 +427,8 @@ class FormReader {
               return true;
             },
             [&](const HoldsPositionTerm&) { return AddConditionTo(sum, next); },
-            [&](const AmongTerm&) { return AddConditionTo(sum, next); }},
+            [&](const AmongTerm&) { return AddConditionTo(sum, next); },
+            [&](const AllDifferentTerm&) { return AddConditionTo(sum, next); }},
         (*terms_)[id]);
   }
 
@@ -430,6 +482,41 @@ class FormReader {
     return AddTimes(sum.quotient, 1, times);
   }
 
+  // Adds the product of `a` and `b`, each a sum of one value's number and a
+  // constant, the values two. A relation has one product, as it has one
+  // quotient. Either sum may be off by whole multiples of what the product's
+  // width holds, which leaves the product off by such too.
+  auto AddProductTo(Form& sum, TermId a, TermId b, Integer times) -> bool {
+    const auto factor = [&](TermId id) {
+      auto of = FormOf(id);
+      return of.has_value() && of->coefficients.size() == 1 &&
+                     of->quotient == 0 && of->product == 0 &&
+                     std::holds_alternative<AsInteger>(
+                         adds_.at(of->coefficients.begin()->first))
+                 ? std::move(of)
+                 : std::nullopt;
+    };
+    auto of_a = factor(a);
+    auto of_b = of_a.has_value() ? factor(b) : std::nullopt;
+    if (!of_b.has_value()) {
+      return false;
+    }
+    const LeafId leaf_of_a = of_a->coefficients.begin()->first;
+    const LeafId leaf_of_b = of_b->coefficients.begin()->first;
+    if (leaf_of_a == leaf_of_b) {
+      return false;
+    }
+    if (leaf_of_b < leaf_of_a) {
+      std::swap(of_a, of_b);
+    }
+    Product product{.a = *std::move(of_a), .b = *std::move(of_b)};
+    if (product_.has_value() && *product_ != product) {
+      return false;
+    }
+    product_ = std::move(product);
+    return AddTimes(sum.product, 1, times);
+  }
+
   auto AddUnaryTo(
       Form& sum, Counted next, const UnaryTerm& of, std::vector<Counted>& open)
       -> bool {
@@ -477,7 +564,7 @@ class FormReader {
             return factor.has_value() && open_times(number, *factor);
           }
         }
-        return false;
+        return AddProductTo(sum, of.a, of.b, times);
       }
       case BinaryOperator::kShiftLeft: {
         const auto by = NumberOf(of.b);
@@ -536,6 +623,7 @@ class FormReader {
   const Component* component_;
   std::map<LeafId, std::variant<AsInteger, AsMembership>> adds_;
   std::optional<Quotient> quotient_;
+  std::optional<Product> product_;
 };
 
 // A form and what the sum it is may be.
@@ -583,6 +671,7 @@ class RelationReader {
             [&](const SelectTerm&) { return none(); },
             [&](const SliceTerm&) { return none(); },
             [&](const HoldsPositionTerm&) { return none(); },
+            [&](const AllDifferentTerm&) { return none(); },
             [&](const UnaryTerm& of) { return ReadUnary(of); },
             [&](const BinaryTerm& of) { return ReadBinary(of); },
             [&](const AmongTerm& of) {
@@ -798,7 +887,7 @@ auto LinearRelationOf(
     return std::nullopt;
   }
   auto& [form, sums] = *read;
-  if (!reader.ClearQuotient(form, sums)) {
+  if (!reader.ClearQuotient(form, sums) || form.product != 0) {
     return std::nullopt;
   }
   // The greatest number that divides how much each is times, by Euclid's
@@ -818,16 +907,28 @@ auto LinearRelationOf(
   for (Addend& addend : out.addends) {
     addend.coefficient /= divisor;
   }
-  for (const IntegerRange& range : sums) {
-    const IntegerRange divided = DividedBy(
-        {.low = range.low - form.constant, .high = range.high - form.constant},
-        divisor);
-    if (divided.low <= divided.high) {
-      out.sums.push_back(divided);
-    }
-  }
-  out.sums = MergedRanges(std::move(out.sums));
+  out.sums = QuotientsOf(sums, form.constant, divisor);
   return out;
+}
+
+auto ProductRelationOf(
+    const ConstraintTerms& terms, TermFacts& facts, const Component& component,
+    TermId relation) -> std::optional<ProductRelation> {
+  FormReader reader(terms, facts, component);
+  auto read = RelationReader(terms, reader).Read(relation);
+  if (!read.has_value()) {
+    return std::nullopt;
+  }
+  auto& [form, sums] = *read;
+  if (!reader.ClearQuotient(form, sums) || form.product == 0 ||
+      !form.coefficients.empty()) {
+    return std::nullopt;
+  }
+  const auto [a, b] = reader.FactorsRead();
+  return ProductRelation{
+      .a = a,
+      .b = b,
+      .products = QuotientsOf(sums, form.constant, form.product)};
 }
 
 auto BoundsOf(const LinearRelation& relation) -> BoundsOfSum {

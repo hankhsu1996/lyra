@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace lyra::runtime {
@@ -18,6 +19,19 @@ auto MergedRanges(std::vector<IntegerRange> ranges)
     }
   }
   return out;
+}
+
+auto QuotientsOf(std::span<const IntegerRange> sums, Integer added, Integer by)
+    -> std::vector<IntegerRange> {
+  std::vector<IntegerRange> out;
+  for (const IntegerRange& sum : sums) {
+    const IntegerRange divided =
+        DividedBy({.low = sum.low - added, .high = sum.high - added}, by);
+    if (divided.low <= divided.high) {
+      out.push_back(divided);
+    }
+  }
+  return MergedRanges(std::move(out));
 }
 
 auto Intersection(

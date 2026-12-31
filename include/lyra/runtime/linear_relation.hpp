@@ -78,6 +78,32 @@ struct LinearRelation {
     const ConstraintTerms& terms, TermFacts& facts, const Component& component,
     TermId relation) -> std::optional<LinearRelation>;
 
+// A relation over two bit vectors that is, wherever each is one it may be, what
+// the exact product of two integers must be, each so many times one of the
+// values and a number more: where the arithmetic it is written in wraps, the
+// product may be each number that wraps to one allowed.
+struct ProductRelation {
+  struct Factor {
+    LeafId leaf;
+    // How the value is read, as `AsInteger` has it.
+    bool is_signed = false;
+    // Never zero.
+    Integer coefficient = 0;
+    Integer constant = 0;
+  };
+  // In increasing order of the values.
+  Factor a;
+  Factor b;
+  // What the product may be, in increasing order.
+  std::vector<IntegerRange> products;
+};
+
+// The relation `relation` of `component` as one of a product, or none where it
+// is not one or its numbers are too large to be sure.
+[[nodiscard]] auto ProductRelationOf(
+    const ConstraintTerms& terms, TermFacts& facts, const Component& component,
+    TermId relation) -> std::optional<ProductRelation>;
+
 // What the bounds of a linear relation's sum say.
 struct BoundsOfSum {
   // Whether some and whether all of what the addends may be makes it hold, as

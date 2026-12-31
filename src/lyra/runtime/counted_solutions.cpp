@@ -72,14 +72,19 @@ constexpr std::size_t kCopiesToAVisit = 8;
 constexpr std::size_t kBytesToAVisit = 32;
 constexpr std::size_t kWordsReadToAVisit = 32;
 
-// A part of the problem is answered within a small budget first and within one
-// some times as large each time that does not do, by a count and then by draws
-// that are checked, so that what it costs follows the cheaper of the two and
-// not the largest budget. Checks are tried once before the first count, within
-// little: a budget too small for a count of most problems is already enough for
-// draws of many. The diagram tried of a whole component may have as many nodes
-// as the budget names, and one tried once values are fixed few enough to try
-// often.
+// A part of the problem whose values its relations tie as a tree is counted
+// over that, tried first since what the tree costs follows how the values are
+// tied and not how many numbers they may be. One part in this many of the
+// budget is the most it may take before other ways are tried.
+constexpr std::size_t kShareToTree = 4;
+
+// Any other part is answered within a small budget first and within one some
+// times as large each time that does not do, by a count and then by draws that
+// are checked, so that what it costs follows the cheaper of the two and not the
+// largest budget. Checks are tried once before the first count, within little:
+// a budget too small for a count of most problems is already enough for draws
+// of many. The diagram tried of a whole component may have as many nodes as the
+// budget names, and one tried once values are fixed few enough to try often.
 constexpr std::size_t kNodesBeforeCounting = std::size_t{1} << 11U;
 constexpr std::size_t kFirstNodes = std::size_t{1} << 14U;
 constexpr std::size_t kTimesMoreNodes = 4;
@@ -1106,6 +1111,7 @@ class SolutionCounter {
   auto AnyValuesOf(std::span<const TermId> roots) -> Component {
     Component all;
     all.leaves = terms_.LeavesRead(roots);
+    all.domains.reserve(all.leaves.size());
     is_asked_.resize(terms_.Size(), false);
     for (const LeafId leaf : all.leaves) {
       all.domains.push_back(ValueSet::All(terms_.WidthOf(terms_.TermOf(leaf))));
@@ -1402,6 +1408,9 @@ class SolutionCounter {
       bool holds;
     };
     std::vector<Stated> open;
+    // Most that are taken apart are two.
+    open.reserve(stated.size() + 1);
+    relations.reserve(relations.size() + stated.size());
     for (const TermId term : stated | std::views::reverse) {
       open.push_back({.term = term, .holds = true});
     }
@@ -1428,9 +1437,55 @@ class SolutionCounter {
         open.push_back({.term = a, .holds = holds});
         continue;
       }
+      const std::vector<TermId> differ =
+          holds ? PartsOfAllDifferent(term) : std::vector<TermId>{};
+      if (!differ.empty()) {
+        for (const TermId part : differ) {
+          open.push_back({.term = part, .holds = true});
+        }
+        continue;
+      }
       relations.push_back(holds ? term : terms_.Not(term));
     }
     return true;
+  }
+
+  // What `term`, where it says that terms some of which are held all differ, is
+  // the conjunction of: that each of the others is none of those numbers, and
+  // that the others all differ. None where it says something else.
+  auto PartsOfAllDifferent(TermId term) -> std::vector<TermId> {
+    const auto* all = std::get_if<AllDifferentTerm>(&terms_[term]);
+    if (all == nullptr) {
+      return {};
+    }
+    std::vector<TermId> held;
+    std::vector<TermId> open;
+    for (const TermId operand : terms_.OperandsOf(*all)) {
+      (terms_.ConstantOf(operand).has_value() ? held : open).push_back(operand);
+    }
+    if (held.empty()) {
+      return {};
+    }
+    std::vector<TermId> parts{terms_.AllDifferent(open)};
+    const std::uint32_t width = terms_.WidthOf(held.front());
+    if (width > kWordBits) {
+      for (const TermId of : open) {
+        for (const TermId number : held) {
+          parts.push_back(terms_.Not(EqualByParts(of, number)));
+        }
+      }
+      return parts;
+    }
+    std::vector<ValueRange> numbers;
+    for (const TermId of : held) {
+      const std::uint64_t number = terms_.ConstantOf(of)->front();
+      numbers.push_back({.low = number, .high = number});
+    }
+    const ValueSet left = ValueSet(std::move(numbers)).Complement(width);
+    for (const TermId of : open) {
+      parts.push_back(terms_.IsAmong(of, left));
+    }
+    return parts;
   }
 
   [[nodiscard]] auto IsAsked(LeafId leaf) const -> bool {
@@ -1588,6 +1643,62 @@ class SolutionCounter {
     return true;
   }
 
+  // Restates each of `relations` that says values all differ by the parts of
+  // them whose numbers meet, straight or through others: two that have no
+  // number in common differ whatever is said of them.
+  void KeepDifferingThatMeet(
+      const Component& component, std::vector<TermId>& relations) {
+    std::vector<TermId> parts;
+    std::erase_if(relations, [&](TermId relation) {
+      const auto* leaves = facts_.OnlySaysAllDiffer(relation);
+      return leaves != nullptr && AddPartsThatMeet(component, *leaves, parts);
+    });
+    std::ranges::copy(parts, std::back_inserter(relations));
+  }
+
+  // Adds to `parts` that `leaves` differ, asked of each part of them that meets
+  // by itself. Answers false, adding nothing, where all of them meet.
+  auto AddPartsThatMeet(
+      const Component& component, const std::vector<LeafId>& leaves,
+      std::vector<TermId>& parts) -> bool {
+    struct Held {
+      ValueRange numbers;
+      std::uint32_t by = 0;
+    };
+    std::vector<Held> ranges;
+    for (std::uint32_t i = 0; i < leaves.size(); ++i) {
+      for (const ValueRange& range : component.DomainOf(leaves[i]).Ranges()) {
+        ranges.push_back({.numbers = range, .by = i});
+      }
+    }
+    std::ranges::sort(
+        ranges, {}, [](const Held& held) { return held.numbers.low; });
+    EquivalenceClasses meeting(static_cast<std::uint32_t>(leaves.size()));
+    // Of the ranges gone through, the one that goes on the furthest.
+    Held furthest = ranges.front();
+    for (const Held& held : ranges) {
+      if (held.numbers.low <= furthest.numbers.high) {
+        meeting.Join(held.by, furthest.by);
+      }
+      if (held.numbers.high > furthest.numbers.high) {
+        furthest = held;
+      }
+    }
+    std::map<std::uint32_t, std::vector<TermId>> meet;
+    for (std::uint32_t i = 0; i < leaves.size(); ++i) {
+      meet[meeting.LeaderOf(i)].push_back(terms_.TermOf(leaves[i]));
+    }
+    if (meet.size() == 1) {
+      return false;
+    }
+    for (const std::vector<TermId>& part : meet | std::views::values) {
+      if (part.size() > 1) {
+        parts.push_back(terms_.AllDifferent(part));
+      }
+    }
+    return true;
+  }
+
   // Narrows the values of `component` until nothing asked of one alone and no
   // bound of a sum takes anything from one, leaving `changed` naming none.
   // Answers whether a solution may be left.
@@ -1595,6 +1706,7 @@ class SolutionCounter {
     for (int round = 0; std::ranges::contains(changed, true); ++round) {
       std::vector<TermId> kept;
       std::vector<TermId> affected;
+      affected.reserve(component.relations.size());
       for (const TermId relation : component.relations) {
         const bool reads_changed = std::ranges::any_of(
             facts_.ShapeOf(relation).leaves,
@@ -1605,6 +1717,7 @@ class SolutionCounter {
       if (!AddConjuncts(Restated(component, affected, changed), restated)) {
         return false;
       }
+      KeepDifferingThatMeet(component, restated);
       std::ranges::sort(restated, {}, &TermId::at);
       const auto repeated = std::ranges::unique(restated);
       restated.erase(repeated.begin(), repeated.end());
@@ -1650,9 +1763,10 @@ class SolutionCounter {
                    : Outcome::kCannotHold;
       }
     }
-    // While each of two values may be several numbers, that they differ takes
-    // none from either.
-    if (!by_bounds || OnlySaysTwoDiffer(relation)) {
+    // While each of some values may be several numbers, that they differ takes
+    // none from any.
+    if (!by_bounds || facts_.OnlySaysTwoDiffer(relation) ||
+        std::holds_alternative<AllDifferentTerm>(terms_[relation])) {
       return Outcome::kStands;
     }
     const auto linear = LinearRelationOf(terms_, facts_, component, relation);
@@ -1818,13 +1932,6 @@ class SolutionCounter {
     }
     asked.relations = std::move(kept);
     component = std::move(asked);
-  }
-
-  auto OnlySaysTwoDiffer(TermId relation) -> bool {
-    const auto* negated = std::get_if<UnaryTerm>(&terms_[relation]);
-    const std::vector<ComparedPair>& pairs = facts_.ShapeOf(relation).pairs;
-    return negated != nullptr && negated->op == UnaryOperator::kNot &&
-           pairs.size() == 1 && pairs.front().comparison == negated->a;
   }
 
   // `component` as components no relation ties to each other, by their least
@@ -2003,6 +2110,10 @@ class SolutionCounter {
   // the budget of the question allows. What a way that does not answer it made
   // is let go of, since what is left here is kept with the answer.
   auto DistributionOf(const Component& part) -> DrawablePart {
+    BeginWithin(budget_.nodes / kShareToTree);
+    if (auto tree = TreeOf(part, AskedOf(part))) {
+      return {.node = Add(*std::move(tree)), .named = std::nullopt};
+    }
     BitsOfComponent bits = BitsOfValues(part);
     const std::size_t first = components_.size();
     if (auto checked = DrawnAndChecked(
@@ -2109,14 +2220,20 @@ class SolutionCounter {
     return static_cast<NodeIndex>(components_.size() - 1);
   }
 
-  // The solutions of a component; none where counting them costs too much.
-  auto CountComponent(const Component& component, Progress so_far)
-      -> std::optional<DrawablePart> {
+  // Whether each value of `component` is asked for.
+  auto AskedOf(const Component& component) -> std::vector<bool> {
     std::vector<bool> asked;
     asked.reserve(component.leaves.size());
     for (const LeafId leaf : component.leaves) {
       asked.push_back(IsAsked(leaf));
     }
+    return asked;
+  }
+
+  // The solutions of a component; none where counting them costs too much.
+  auto CountComponent(const Component& component, Progress so_far)
+      -> std::optional<DrawablePart> {
+    const std::vector<bool> asked = AskedOf(component);
     ComponentKey key = KeyOf(facts_, component, asked);
     if (const auto known = known_.find(key.words); known != known_.end()) {
       const NodeIndex node = known->second;
@@ -2242,7 +2359,7 @@ class SolutionCounter {
     BitsOfComponent out;
     const NumberedTerms numbered = terms_.Numbered(roots);
     const std::vector<CircuitBits> bits =
-        BitsOf(numbered.list, out.circuit, written);
+        BitsOf(numbered.list, out.circuit, written, *work_);
     const auto bits_of = [&](std::size_t root) -> const CircuitBits& {
       return bits[numbered.roots[root].at];
     };
@@ -2263,7 +2380,6 @@ class SolutionCounter {
       out.conditions.push_back(bits_of(i).front());
       out.condition = out.circuit.And(out.condition, out.conditions.back());
     }
-    spent_ += out.circuit.CostOfMaking();
     return out;
   }
 
@@ -2286,51 +2402,16 @@ class SolutionCounter {
         })) {
       return true;
     }
-    std::vector<std::vector<bool>> differs(count);
-    bool any = false;
-    for (const TermId relation : component.relations) {
-      if (!OnlySaysTwoDiffer(relation)) {
-        continue;
-      }
-      any = true;
-      const ComparedPair& pair = facts_.ShapeOf(relation).pairs.front();
-      const std::size_t a = component.PlaceOf(pair.a);
-      const std::size_t b = component.PlaceOf(pair.b);
-      differs[a].resize(count, false);
-      differs[b].resize(count, false);
-      differs[a][b] = true;
-      differs[b][a] = true;
-    }
-    if (!any) {
-      return true;
-    }
-    // Two that have no number in common differ whatever is said of them.
-    const auto apart = [&](std::size_t a, std::size_t b) {
-      return differs[a][b] ||
-             (component.domains[a] & component.domains[b]).Empty();
-    };
-    std::vector<bool> grouped(count, false);
-    for (std::size_t first = 0; first < count; ++first) {
-      if (grouped[first] || differs[first].empty()) {
-        continue;
-      }
-      std::vector<std::size_t> group{first};
-      std::vector<ValueSet> domains{component.domains[first]};
-      for (std::size_t next = first + 1; next < count; ++next) {
-        if (!grouped[next] && !differs[next].empty() &&
-            std::ranges::all_of(
-                group, [&](std::size_t of) { return apart(of, next); })) {
-          group.push_back(next);
-          domains.push_back(component.domains[next]);
-          grouped[next] = true;
-        }
-      }
-      spent_ += group.size();
-      if (!CanAllDiffer(domains)) {
-        return false;
-      }
-    }
-    return true;
+    const DifferingValues differing = DifferingValuesOf(facts_, component);
+    return std::ranges::all_of(
+        differing.sets, [&](const std::vector<std::size_t>& set) {
+          std::vector<ValueSet> domains;
+          for (const std::size_t place : set) {
+            domains.push_back(component.domains[place]);
+          }
+          spent_ += set.size();
+          return CanAllDiffer(domains);
+        });
   }
 
   // Whether `component` has a solution, whose numbers are then added to
@@ -2529,6 +2610,7 @@ class SolutionCounter {
     if (!covering.has_value()) {
       return std::nullopt;
     }
+    CountDifferingOrTied(component, budget.nodes, counted, refused, *covering);
     DrawRng rng{RandomSeed{1}};
     ChecksMade checks;
     const auto check_one = [&] {
@@ -2669,6 +2751,62 @@ class SolutionCounter {
       counted = *std::move(other);
       which = std::move(instead);
     }
+  }
+
+  // Counts, beside the relations `which` names, whose solutions `counted` are,
+  // either that values all differ or what else ties two of those to each other,
+  // whichever leaves fewer solutions, and refuses the rest of the two. Counting
+  // both together is what costs too much, and no draw tells which to count.
+  void CountDifferingOrTied(
+      const Component& component, std::size_t nodes, std::vector<bool>& which,
+      std::vector<bool>& refused, CountedProduct& counted) {
+    const DifferingValues differing = DifferingValuesOf(facts_, component);
+    std::vector<std::vector<std::size_t>> sets_of(component.leaves.size());
+    for (std::size_t set = 0; set < differing.sets.size(); ++set) {
+      for (const std::size_t place : differing.sets[set]) {
+        sets_of[place].push_back(set);
+      }
+    }
+    const auto ties_two = [&](TermId relation) {
+      std::vector<std::size_t> sets;
+      for (const LeafId leaf : facts_.ShapeOf(relation).leaves) {
+        std::ranges::copy(
+            sets_of[component.PlaceOf(leaf)], std::back_inserter(sets));
+      }
+      std::ranges::sort(sets);
+      return std::ranges::adjacent_find(sets) != sets.end();
+    };
+    std::vector<bool> with_differing = which;
+    std::vector<bool> with_tied = which;
+    std::unordered_set<std::uint32_t> others;
+    for (const TermId relation : differing.others) {
+      others.insert(relation.at);
+    }
+    for (std::size_t i = 0; i < which.size(); ++i) {
+      const TermId relation = component.relations[i];
+      if (!others.contains(relation.at)) {
+        with_differing[i] = true;
+      } else if (ties_two(relation)) {
+        with_tied[i] = true;
+      }
+    }
+    if (with_differing == which || with_tied == which) {
+      return;
+    }
+    auto by_differing = CountSome(component, with_differing, nodes);
+    auto by_tied = CountSome(component, with_tied, nodes);
+    if (!by_differing.has_value() && !by_tied.has_value()) {
+      return;
+    }
+    const bool takes_tied =
+        by_tied.has_value() &&
+        (!by_differing.has_value() || by_tied->count < by_differing->count);
+    const std::vector<bool>& left = takes_tied ? with_differing : with_tied;
+    for (std::size_t i = 0; i < which.size(); ++i) {
+      refused[i] = left[i] && !which[i];
+    }
+    counted = *std::move(takes_tied ? by_tied : by_differing);
+    which = std::move(takes_tied ? with_tied : with_differing);
   }
 
   // The relations neither counted nor refused that draws broke at least half as

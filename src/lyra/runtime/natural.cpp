@@ -5,7 +5,6 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <span>
 #include <utility>
@@ -128,14 +127,9 @@ auto Natural::TakeLowBits(std::uint32_t count) -> std::vector<bool> {
   return out;
 }
 
-auto operator+(const Natural& a, const Natural& b) -> Natural {
+auto Natural::Sum(const Natural& a, const Natural& b) -> Natural {
   const std::span<const std::uint64_t> x = a.Words();
   const std::span<const std::uint64_t> y = b.Words();
-  if (const auto p = AsOneWord(x), q = AsOneWord(y);
-      p.has_value() && q.has_value() &&
-      *p <= std::numeric_limits<std::uint64_t>::max() - *q) {
-    return Natural{*p + *q};
-  }
   std::vector<std::uint64_t> out(std::max(x.size(), y.size()) + 1, 0);
   std::uint64_t carry = 0;
   for (std::size_t i = 0; i + 1 < out.size(); ++i) {
@@ -148,15 +142,12 @@ auto operator+(const Natural& a, const Natural& b) -> Natural {
   return Natural::Of(std::move(out));
 }
 
-auto operator-(const Natural& a, const Natural& b) -> Natural {
+auto Natural::Difference(const Natural& a, const Natural& b) -> Natural {
   if (a < b) {
     FailBelowZero();
   }
   const std::span<const std::uint64_t> x = a.Words();
   const std::span<const std::uint64_t> y = b.Words();
-  if (const auto p = AsOneWord(x)) {
-    return Natural{*p - WordAt(y, 0)};
-  }
   std::vector<std::uint64_t> out(x.size(), 0);
   std::uint64_t borrow = 0;
   for (std::size_t i = 0; i < out.size(); ++i) {
@@ -167,16 +158,9 @@ auto operator-(const Natural& a, const Natural& b) -> Natural {
   return Natural::Of(std::move(out));
 }
 
-auto operator*(const Natural& a, const Natural& b) -> Natural {
+auto Natural::Product(const Natural& a, const Natural& b) -> Natural {
   const std::span<const std::uint64_t> x = a.Words();
   const std::span<const std::uint64_t> y = b.Words();
-  if (const auto p = AsOneWord(x), q = AsOneWord(y);
-      p.has_value() && q.has_value()) {
-    std::uint64_t product = 0;
-    if (!__builtin_mul_overflow(*p, *q, &product)) {
-      return Natural{product};
-    }
-  }
   // Long multiplication over half words, whose products fit a word.
   const auto halves = [](std::span<const std::uint64_t> words) {
     std::vector<std::uint64_t> out;
@@ -207,7 +191,8 @@ auto operator*(const Natural& a, const Natural& b) -> Natural {
   return Natural::Of(std::move(out));
 }
 
-auto operator<=>(const Natural& a, const Natural& b) -> std::strong_ordering {
+auto Natural::Compare(const Natural& a, const Natural& b)
+    -> std::strong_ordering {
   const std::span<const std::uint64_t> x = a.Words();
   const std::span<const std::uint64_t> y = b.Words();
   if (x.size() != y.size()) {

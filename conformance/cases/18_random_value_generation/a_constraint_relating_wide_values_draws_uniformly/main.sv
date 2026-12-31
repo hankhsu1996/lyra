@@ -2,10 +2,10 @@
 // often (LRM 18.5.9), however wide the variables a constraint relates. Each
 // class below allows a small set of combinations of wide values that one
 // constraint ties together -- a comparison, a sum, a chain of comparisons, a
-// set of values that differ pairwise, a value equal to a sum of two others --
-// and the draws are counted per part of
-// that set, each part's count checked against its share of the set with a
-// margin of about six standard deviations.
+// set of values that differ pairwise, a value equal to a sum of two others, a
+// product of two -- and the draws are counted per part of that set, each part's
+// count checked against its share of the set with a margin of about six
+// standard deviations.
 module Top;
   // y <= x with x in [1:2]: five pairs, (1,0) (1,1) (2,0) (2,1) (2,2).
   class Below;
@@ -70,6 +70,17 @@ module Top;
     }
   endclass
 
+  // width * height <= 16 with neither 0: 50 pairs, 16 with width == 1.
+  class Area;
+    rand bit [31:0] width;
+    rand bit [31:0] height;
+    constraint c {
+      width > 0;
+      height > 0;
+      64'(width) * height <= 16;
+    }
+  endclass
+
   // Counts within six standard deviations of n * part / whole.
   function automatic bit near(int count, int n, int part, int whole);
     real p = real'(part) / whole;
@@ -86,6 +97,7 @@ module Top;
   int pick_zero;
   int low_index;
   int high_base;
+  int narrowest;
 
   initial begin
     Below below;
@@ -93,11 +105,13 @@ module Top;
     Chain chain;
     Distinct distinct;
     Address address;
+    Area area;
     below = new;
     sum = new;
     chain = new;
     distinct = new;
     address = new;
+    area = new;
     for (int n = 0; n < 2000; n++) begin
       calls += below.randomize();
       pairs[(below.x == 1 ? 0 : 2) + below.y]++;
@@ -120,11 +134,15 @@ module Top;
         failures++;
       if (address.index < 32) low_index++;
       if (address.base[31]) high_base++;
+      calls += area.randomize();
+      if (area.width == 0 || area.height == 0 || 64'(area.width) * area.height > 16)
+        failures++;
+      if (area.width == 1) narrowest++;
     end
   end
 
   final begin
-    if (calls !== 10000) $fatal(1, "%0d of 10000 calls succeeded", calls);
+    if (calls !== 12000) $fatal(1, "%0d of 12000 calls succeeded", calls);
     if (failures !== 0) $fatal(1, "%0d draws broke their constraints", failures);
     foreach (pairs[i])
       if (!near(pairs[i], 2000, 1, 5)) $fatal(1, "the pairs below x were drawn %p", pairs);
@@ -137,6 +155,8 @@ module Top;
       $fatal(1, "index < 32 was drawn %0d times in 2000", low_index);
     if (!near(high_base, 2000, 1, 2))
       $fatal(1, "base[31] was drawn %0d times in 2000", high_base);
+    if (!near(narrowest, 2000, 16, 50))
+      $fatal(1, "width == 1 was drawn %0d times in 2000", narrowest);
     $display("All checks passed");
   end
 endmodule

@@ -8,7 +8,10 @@
 #include <gtest/gtest.h>
 #include <limits>
 #include <optional>
+#include <set>
 #include <tuple>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "lyra/base/simulation_error.hpp"
@@ -38,6 +41,7 @@ using lyra::runtime::BitRun;
 using lyra::runtime::ConstraintProblem;
 using lyra::runtime::DrawRng;
 using lyra::runtime::ErasedReference;
+using lyra::runtime::Place;
 using lyra::runtime::RandomizeCall;
 using lyra::runtime::RandomizeWork;
 using lyra::runtime::RandomPart;
@@ -46,6 +50,10 @@ using lyra::runtime::RandomVariablePath;
 using lyra::runtime::StatedTexts;
 using lyra::runtime::TellChosenBits;
 using lyra::runtime::TellHeld;
+using lyra::runtime::TellUniqueMember;
+using lyra::runtime::TellUniqueRequire;
+using lyra::runtime::TellUniqueSet;
+using lyra::runtime::TellVariable;
 using lyra::runtime::Told;
 using lyra::value::BitVector;
 using lyra::value::IntegralValueType;
@@ -649,6 +657,171 @@ TEST(RandomizeCallTest, AUniqueSetDiffersPairwise) {
     EXPECT_NE(values[0].ToInt64(), values[2].ToInt64());
     EXPECT_NE(values[1].ToInt64(), values[2].ToInt64());
   }
+}
+
+// LRM 18.5.4: the members there are differ pairwise where the guard holds, and
+// one that is not there may be anything. Every legal combination is drawn and
+// no other, where there are more members than numbers, where one is held, and
+// where one is never there.
+TEST(RandomizeCallTest, OnlyTheMembersOfAUniqueSetThereAreDiffer) {
+  // Each member's number, whether each is there, and the guard.
+  using Drawn = std::vector<std::int64_t>;
+  struct Asked {
+    std::size_t members = 0;
+    // Where they are held: the first member, whether the last is there, and the
+    // guard.
+    std::optional<std::int64_t> first;
+    std::optional<std::int64_t> last_there;
+    std::optional<std::int64_t> guard;
+  };
+  const auto agree = []<std::size_t kWidth>(
+                         std::integral_constant<std::size_t, kWidth>,
+                         const Asked& asked) {
+    const std::size_t n = asked.members;
+    const std::int64_t numbers = std::int64_t{1} << kWidth;
+    std::set<Drawn> legal;
+    const std::function<void(const Drawn&)> add = [&](const Drawn& so_far) {
+      const std::size_t at = so_far.size();
+      if (at == (2 * n) + 1) {
+        for (std::size_t i = 0; i < n; ++i) {
+          for (std::size_t j = 0; j < i; ++j) {
+            if (so_far.back() == 1 && so_far[n + i] == 1 &&
+                so_far[n + j] == 1 && so_far[i] == so_far[j]) {
+              return;
+            }
+          }
+        }
+        legal.insert(so_far);
+        return;
+      }
+      std::optional<std::int64_t> held;
+      if (at == 0) {
+        held = asked.first;
+      } else if (at + 1 == 2 * n) {
+        held = asked.last_there;
+      } else if (at == 2 * n) {
+        held = asked.guard;
+      }
+      for (std::int64_t i = 0; i < (at < n ? numbers : 2); ++i) {
+        if (held.value_or(i) == i) {
+          Drawn more = so_far;
+          more.push_back(i);
+          add(more);
+        }
+      }
+    };
+    add({});
+    DrawRng rng{RandomSeed{22}};
+    std::set<Drawn> seen;
+    // One of them is missed by a chance of e^-30.
+    for (std::size_t draw = 0; draw < 30 * legal.size(); ++draw) {
+      std::vector<BitVector<kWidth>> values(n);
+      std::vector<BitVector<1>> there(n);
+      BitVector<1> guard = BitVector<1>::FromInt(0);
+      RandomizeCall problem(
+          TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
+      const auto term_of = [&]<class T>(
+                               T& storage, std::optional<std::int64_t> held) {
+        if (!held.has_value()) {
+          return TermOf(problem, storage, kRand);
+        }
+        storage = T::FromInt(*held);
+        return problem.Constant(&storage, TypeOf<T>());
+      };
+      const std::int64_t set = problem.UniqueSet();
+      for (std::size_t i = 0; i < n; ++i) {
+        const std::int64_t value =
+            term_of(values[i], i == 0 ? asked.first : std::nullopt);
+        const std::int64_t present =
+            term_of(there[i], i + 1 == n ? asked.last_there : std::nullopt);
+        problem.UniqueMember(set, value, present);
+      }
+      problem.UniqueRequire(set, term_of(guard, asked.guard));
+      ASSERT_TRUE(Answers(problem));
+      problem.Commit();
+      Drawn drawn;
+      for (const BitVector<kWidth>& value : values) {
+        drawn.push_back(value.ToInt64());
+      }
+      for (const BitVector<1>& one : there) {
+        drawn.push_back(one.ToInt64());
+      }
+      drawn.push_back(guard.ToInt64());
+      EXPECT_TRUE(legal.contains(drawn));
+      seen.insert(std::move(drawn));
+    }
+    EXPECT_EQ(seen.size(), legal.size());
+  };
+  const std::integral_constant<std::size_t, 1> one_bit;
+  const std::integral_constant<std::size_t, 2> two_bits;
+  agree(one_bit, {.members = 4, .first = {}, .last_there = {}, .guard = {}});
+  agree(two_bits, {.members = 3, .first = {}, .last_there = {}, .guard = 1});
+  agree(two_bits, {.members = 3, .first = 2, .last_there = {}, .guard = 1});
+  agree(two_bits, {.members = 3, .first = 1, .last_there = 0, .guard = {}});
+  agree(two_bits, {.members = 3, .first = {}, .last_there = 0, .guard = 0});
+}
+
+// Members of more than a word differ where any bit of them does.
+TEST(RandomizeCallTest, MembersOfAUniqueSetMayBeWiderThanAWord) {
+  using Wide = BitVector<100>;
+  DrawRng rng{RandomSeed{23}};
+  int alike_and_not_there = 0;
+  for (int i = 0; i < 300; ++i) {
+    std::array<Wide, 3> values{};
+    BitVector<1> there = BitVector<1>::FromInt(0);
+    Wide none = Wide::FromInt(0);
+    RandomizeCall problem(
+        TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
+    const std::int64_t set = problem.UniqueSet();
+    const std::int64_t last_there = TermOf(problem, there, kRand);
+    const std::int64_t zero = problem.Constant(&none, TypeOf<Wide>());
+    for (Wide& value : values) {
+      const std::int64_t term = TermOf(problem, value, kRand);
+      problem.UniqueMember(
+          set, term, &value == &values.back() ? last_there : Always(problem));
+      // One bit at either end is all there is to choose.
+      problem.Require(problem.Equal(
+          BitsFrom(problem, term, 1, 98), BitsFrom(problem, zero, 1, 98)));
+    }
+    problem.UniqueRequire(set, Always(problem));
+    ASSERT_TRUE(Answers(problem));
+    problem.Commit();
+    EXPECT_TRUE((values[0] != values[1]).IsTruthy());
+    const bool alike = (values[0] == values[2]).IsTruthy() ||
+                       (values[1] == values[2]).IsTruthy();
+    EXPECT_FALSE(alike && there.IsTruthy());
+    alike_and_not_there += alike ? 1 : 0;
+  }
+  // So it is in a third of all solutions.
+  EXPECT_GT(alike_and_not_there, 50);
+}
+
+// What a set of values that differ takes to state follows how many they are,
+// and not how many pairs they make.
+TEST(RandomizeCallTest, AUniqueSetIsStatedAsLongAsItIs) {
+  const auto bytes_of = [](std::uint32_t members) {
+    const Place on{.at = 0};
+    const Place set{.at = 1};
+    std::vector<Told> text{TellHeld{.width = 1}, TellUniqueSet{}};
+    for (std::uint32_t i = 0; i < members; ++i) {
+      const Place value{.at = static_cast<std::uint32_t>(text.size())};
+      text.emplace_back(
+          TellVariable{
+              .width = 32,
+              .chosen = true,
+              .cyclic = false,
+              .members = std::nullopt,
+              .within = std::nullopt});
+      text.emplace_back(
+          TellUniqueMember{
+              .set = {.place = set}, .value = value, .present = on});
+    }
+    text.emplace_back(TellUniqueRequire{.set = set, .guard = on});
+    const std::vector<std::uint64_t> held{1};
+    const RandomizeWork work({.nodes = 1, .work = 1}, 1U << 24U);
+    return ConstraintProblem(text, held, work).HeldBytes();
+  };
+  EXPECT_LT(bytes_of(512), 16 * bytes_of(64));
 }
 
 // LRM 11.4.13: a value is in a list where it equals one of what the list holds,

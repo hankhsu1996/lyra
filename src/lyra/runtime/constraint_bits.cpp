@@ -12,6 +12,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/constraint_circuit.hpp"
 #include "lyra/runtime/constraint_term.hpp"
+#include "lyra/runtime/randomize_work.hpp"
 #include "lyra/runtime/value_set.hpp"
 #include "lyra/value/integral_words.hpp"
 
@@ -147,7 +148,8 @@ auto FewestBits(const ValueSet& numbers, std::uint32_t width) -> LeafBits {
   return as_signed.chosen < as_unsigned.chosen ? as_signed : as_unsigned;
 }
 
-auto BitsOf(const TermList& list, ConstraintCircuit& circuit)
+auto BitsOf(
+    const TermList& list, ConstraintCircuit& circuit, RandomizeWork& work)
     -> std::vector<CircuitBits> {
   std::vector<LeafBits> leaves;
   for (const WideTerm& wide : list.terms) {
@@ -155,12 +157,19 @@ auto BitsOf(const TermList& list, ConstraintCircuit& circuit)
       leaves.push_back({.chosen = wide.width, .sign_extended = false});
     }
   }
-  return BitsOf(list, circuit, leaves);
+  return BitsOf(list, circuit, leaves, work);
 }
 
 auto BitsOf(
     const TermList& list, ConstraintCircuit& circuit,
-    std::span<const LeafBits> leaves) -> std::vector<CircuitBits> {
+    std::span<const LeafBits> leaves, RandomizeWork& work)
+    -> std::vector<CircuitBits> {
+  std::size_t spent = circuit.CostOfMaking();
+  const auto spend_made = [&] {
+    const std::size_t cost = circuit.CostOfMaking();
+    work.Spend(cost - spent);
+    spent = cost;
+  };
   std::vector<CircuitBits> bits;
   bits.reserve(list.terms.size());
   const auto of = [&](TermId id) -> const CircuitBits& { return bits[id.at]; };
@@ -211,8 +220,24 @@ auto BitsOf(
                 [&](const AmongTerm& term) {
                   return CircuitBits{IsInRanges(
                       circuit, of(term.of), list.RangeWordsOf(term))};
+                },
+                [&](const AllDifferentTerm& term) {
+                  const std::span<const TermId> operands =
+                      list.OperandsOf(term);
+                  CircuitLiteral differ = kTrueLiteral;
+                  for (std::size_t i = 0; i < operands.size(); ++i) {
+                    for (std::size_t j = 0; j < i; ++j) {
+                      differ = circuit.And(
+                          differ,
+                          circuit.Equal(of(operands[i]), of(operands[j]))
+                              .Negated());
+                    }
+                    spend_made();
+                  }
+                  return CircuitBits{differ};
                 }},
             wide.term));
+    spend_made();
   }
   return bits;
 }
