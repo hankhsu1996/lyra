@@ -15,7 +15,191 @@ module Merge #(parameter logic [3:0] MASK = 4'd0) (
   assign y = (MASK & a) | (~MASK & b);
 endmodule
 
+module Masked (input logic clk, en, output logic y);
+  assign y = clk & en;
+endmodule
+
+module WritesThrough (input logic clk, en, ref logic [7:0] lent);
+  always @(clk or en) begin
+    lent[2] = clk & en;
+    Top.parts.by_two_names[2] = clk & en;
+  end
+endmodule
+
+// Waits by one name for the variable it writes a bit of by another.
+module ReadsBack (input logic en, ref logic [7:0] lent);
+  always @(en or lent) Top.parts.renamed[0] = en & lent[4];
+endmodule
+
+// Processes that each write a part of one variable, 0 whatever the clock does
+// while its enable is 0. What one wrote stands until another writer changes it,
+// and the next change of the clock then has the process write it again, whoever
+// the writer was and whatever else of the variable changed.
+module Parts;
+  logic clk = 1'b0;
+  logic [7:0] en = 8'd0;
+
+  logic [7:0] bits, crossing, connected, read_back, by_two_names, renamed;
+  logic elements[4];
+  logic [3:0] nested[2];
+  logic [1:0] deep[1][1][1][1][1][1][2];
+  logic [199:0] wide;
+  struct packed {logic a, b; logic [1:0] c;} fields;
+  struct {logic a; logic [3:0] b;} members;
+
+  for (genvar i = 0; i < 8; i++) begin : each_bit
+    always @(clk or en) bits[i] = clk & en[i];
+    Masked masked (clk, en[i], connected[i]);
+  end
+  always @(clk or en) crossing[5:2] = {4{clk}} & en[3:0];
+  always @(clk or en) crossing[7:4] = {4{clk}} & en[3:0];
+  for (genvar i = 0; i < 4; i++) begin : each_element
+    always @(clk or en) elements[i] = clk & en[i];
+    always @(clk or en) nested[0][i] = clk & en[i];
+    always @(clk or en) nested[1][i] = clk & en[i];
+    // Waits for all of the variable it writes a bit of.
+    always @(clk or en or read_back)
+      read_back[i] = clk & en[i] & (read_back[7:4] == 4'd3);
+  end
+  for (genvar i = 0; i < 2; i++) begin : each_deep
+    always @(clk or en) deep[0][0][0][0][0][0][0][i] = clk & en[i];
+  end
+  always @(clk or en) fields.a = clk & en[0];
+  always @(clk or en) fields.c = {2{clk}} & en[1:0];
+  always @(clk or en) members.a = clk & en[0];
+  always @(clk or en) members.b[2] = clk & en[1];
+  always @(clk or en) wide[190:60] = {131{clk}} & {131{en[0]}};
+  // One process writes several parts of one variable, and another the part an
+  // index places as it runs (LRM 11.5.1).
+  logic [7:0] several, indexed;
+  logic [2:0] at = 3'd5;
+  always @(clk or en) begin
+    several[1:0] = {2{clk}} & en[1:0];
+    several[5] = clk & en[2];
+  end
+  always @(clk or en or at) indexed[at] = clk & en[3];
+  // One process may also write an element its array does not have, which writes
+  // nothing (LRM 7.4.5).
+  logic [3:0] beside;
+  logic [3:0] array[] = new[2];
+  always @(clk or en) begin
+    beside = {4{clk & en[0]}};
+    if (en[7]) array[64'h1_0000_0000] = 4'd1;
+  end
+  WritesThrough through (clk, en[2], by_two_names);
+  ReadsBack reads_back (en[0], renamed);
+
+  task automatic One(string name, logic [199:0] got, expected);
+    if (got !== expected)
+      $fatal(1, "%s was %h, expected %h", name, got, expected);
+  endtask
+
+  // Every process runs over and over and gives what it gave.
+  task automatic Settle();
+    for (int v = 0; v < 12; v++) begin
+      #1 clk = ~clk;
+      #1 read_back[7:4] = 4'(v);
+      renamed[7:4] = 4'(v);
+      several[7] = v[0];
+      indexed[7] = v[0];
+    end
+    #1;
+  endtask
+
+  // The clock moves, and each process gives what its enable says.
+  task automatic Follows();
+    clk = ~clk;
+    #1;
+    One("bits", bits, {8{clk}} & en);
+    One("connected", connected, {8{clk}} & en);
+    One("crossing", crossing[7:6], {2{clk}} & en[3:2]);
+    One("crossing", crossing[3:2], {2{clk}} & en[1:0]);
+    for (int i = 0; i < 4; i++) One("elements", elements[i], clk & en[i]);
+    foreach (nested[i]) One("nested", nested[i], {4{clk}} & en[3:0]);
+    for (int i = 0; i < 2; i++)
+      One("deep", deep[0][0][0][0][0][0][0][i], clk & en[i]);
+    One("wide", wide[190:60], {131{clk & en[0]}});
+    One("fields", {fields.a, fields.c}, {3{clk}} & {en[0], en[1:0]});
+    One("members", {members.a, members.b[2]}, {2{clk}} & {en[0], en[1]});
+    One("by two names", by_two_names[2], clk & en[2]);
+    One("several", {several[5], several[1:0]}, {3{clk}} & en[2:0]);
+    One("indexed", indexed[at], clk & en[3]);
+    One("beside", beside, {4{clk & en[0]}});
+  endtask
+
+  task automatic Run();
+    for (int round = 0; round < 6; round++) begin
+      Settle();
+      // Another writer in the part of one process and beside those of others.
+      bits[3] = 1'b1;
+      crossing[4] = 1'b1;
+      elements[2] = 1'b1;
+      nested[1][2] = 1'b1;
+      deep[0][0][0][0][0][0][0:0] = '{2'b10};
+      wide[100] = 1'b1;
+      fields.c = 2'd3;
+      members.b[2] = 1'b1;
+      by_two_names[2] = 1'b1;
+      read_back[2] = 1'b1;
+      renamed[0] = 1'b1;
+      several[round % 2 == 0 ? 5 : 0] = 1'b1;
+      indexed[at] = 1'b1;
+      array = '{4'(round + 1), 4'd9};
+      beside = 4'd9;
+      #1;
+      One("array written", {array[0], array[1]}, {4'(round + 1), 4'd9});
+      One("beside written", beside, 4'd9);
+      One("several written", $countones(several[5:0] & 6'b100011), 1);
+      One("indexed written", indexed[at], 1'b1);
+      One("bits written", bits, 8'h08);
+      One("elements written", elements[2], 1'b1);
+      One("nested written", nested[1], 4'b0100);
+      One("deep written", deep[0][0][0][0][0][0][0][1], 1'b1);
+      One("wide written", wide[190:60], 131'd1 << 40);
+      One("fields written", fields.c, 2'd3);
+      One("members written", members.b[2], 1'b1);
+      One("by two names written", by_two_names[2], 1'b1);
+      // Its process waits for the change that wrote it.
+      One("read back", read_back[3:0], 4'd0);
+      One("renamed", renamed[0], 1'b0);
+      Follows();
+
+      Settle();
+      bits = 8'hff;
+      elements = '{default: 1'b1};
+      members.b = 4'hf;
+      #1 One("bits written whole", bits, 8'hff);
+      Follows();
+
+      Settle();
+      bits[6] <= 1'b1;
+      #1 One("bits written later", bits, 8'h40);
+      Follows();
+
+      Settle();
+      force bits = 8'hf0;
+      force connected = 8'h04;
+      #1 clk = ~clk;
+      #1 One("bits forced", bits, 8'hf0);
+      One("connected forced", connected, 8'h04);
+      release bits;
+      release connected;
+      #1 One("connected released", connected, 8'd0);
+      Follows();
+
+      Settle();
+      en = 8'h0a;
+      #1 Follows();
+      Follows();
+      en = 8'd0;
+      #1 Follows();
+    end
+  endtask
+endmodule
+
 module Top;
+  Parts parts ();
+
   logic [1:0] mode = 2'd2;
   logic en = 1'b0;
   logic [3:0] a = 4'd0, b = 4'd0;
@@ -244,6 +428,7 @@ module Top;
       #1 One("gate written", {3'd0, shown_gate}, 4'd1);
       Through(1'b0, 1'b1);
     end
+    parts.Run();
     $display("All checks passed");
   end
 endmodule

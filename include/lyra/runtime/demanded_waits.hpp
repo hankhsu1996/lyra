@@ -4,6 +4,7 @@
 #include <span>
 #include <vector>
 
+#include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/wait.hpp"
@@ -25,10 +26,17 @@ class Reaction;
 // result rests on moves.
 //
 // That holds only while what it wrote stands. So while it is away from an
-// input it is told of a change of each variable it writes, whoever makes it,
-// and then waits for every input again without running, as it would have stood
-// had it never left. It is linked in the run's list of those away exactly
-// while it is.
+// input it is told of a change of each part it writes, whoever makes it, and
+// then waits for every input again without running, as it would have stood had
+// it never left. It is linked in the run's list of those away exactly while it
+// is.
+//
+// Being told of all of a variable gives the same answers and costs a write of
+// the variable nothing, where being told of a part has each write find which
+// bits moved. But where processes write a part each, the write of one then
+// brings back all the others. So the reaction is told of all of a variable
+// until a change another execution made has reached it that way, and of the
+// parts it writes of that variable from then on.
 //
 // A member may come to name other storage while a wait through it is left. It
 // then holds there what it held where it was, so nothing was missed, and the
@@ -36,10 +44,11 @@ class Reaction;
 class DemandedWaits : public IntrusiveListNode {
  public:
   // Those of `reaction`, which waits on `triggers`, each enrolled as the one
-  // of `watched` beside it, and writes the variables `outputs`.
+  // of `watched` beside it, and writes the parts `outputs` of variables.
   DemandedWaits(
       Reaction& reaction, std::span<const Trigger> triggers,
-      std::span<WaitMembership> watched, std::span<const WatchedPlace> outputs);
+      std::span<WaitMembership> watched,
+      std::vector<AccessReport::PartOfVariable> outputs);
   DemandedWaits(const DemandedWaits&) = delete;
   auto operator=(const DemandedWaits&) -> DemandedWaits& = delete;
   DemandedWaits(DemandedWaits&&) = delete;
@@ -62,6 +71,17 @@ class DemandedWaits : public IntrusiveListNode {
   [[nodiscard]] auto WaitFor(support::ReadSet demanded) -> bool;
   // Waits for every input again, and is told of nothing it writes.
   void WaitForEveryInput();
+  // The variable that `told`, one of those it is told of what it writes
+  // through, tells of a change of.
+  [[nodiscard]] auto VariableOf(const WaitMembership& told) const
+      -> const Observable&;
+  // Has it be told, from the next time it leaves an input, of the parts it
+  // writes of `variable` and no longer of all of it.
+  void NarrowToPartsOf(const Observable& variable);
+  // A wait it has left on `variable`, by whatever name; none where it has left
+  // none there. All of them run one reaction, so any one stands for the rest.
+  [[nodiscard]] auto LeftOn(const Observable& variable) const
+      -> WaitMembership*;
 
   // What asking costs, counted in runs of the body it is asked of: the body
   // once more, and leaving a wait and taking it up again, which for a small
@@ -86,18 +106,18 @@ class DemandedWaits : public IntrusiveListNode {
   [[nodiscard]] auto PaysAfterWastedRun(std::uint64_t told) -> bool;
 
  private:
-  // A membership and the place it is of, all of what which it waits for while
-  // it is enrolled.
+  // A membership and the place it waits for any change of all of.
   struct OnPlace {
     WatchedPlace place;
     WaitMembership* membership = nullptr;
   };
 
   // Enrols the membership on all of what its place names now.
-  static void EnrolOnTheWhole(const OnPlace& waiting);
+  static void EnrolOnTheWhole(
+      const WatchedPlace& place, WaitMembership& membership);
 
   // Whether the wait on `input` may be left: the place is all of a variable,
-  // and so is each place it writes, whose changes it then has to be told of.
+  // and each part it writes lies in one that tells of a change.
   [[nodiscard]] auto MayLeave(const OnPlace& input) const -> bool;
   void BeToldOfOutputs();
   void StopBeingToldOfOutputs();
@@ -106,11 +126,11 @@ class DemandedWaits : public IntrusiveListNode {
   // Each wait for any change of all of what its place names, which are those it
   // may leave.
   std::vector<OnPlace> inputs_;
-  // What is told of each variable it writes, and that variable. A net is not
-  // among them: what the reaction gives one is its own driver's, which nothing
-  // else changes.
+  // Each part of a variable it writes, and beside it what is told of a change
+  // of that. A net is not among them: what the reaction gives one is its own
+  // driver's, which nothing else changes.
+  std::vector<AccessReport::PartOfVariable> outputs_;
   std::vector<WaitMembership> told_of_outputs_;
-  std::vector<OnPlace> outputs_;
   // The runs that changed nothing in a stretch of time, and how many changes
   // the design told in it.
   struct Waste {

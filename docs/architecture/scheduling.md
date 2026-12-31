@@ -1111,18 +1111,27 @@ A parameter, a local parameter and the index of a generate block keep the value 
 (LRM 6.20, 27.4), so a process never waits on one. What each settles is still asked in the instance,
 since one text stands for instances that differ in it: `clk & ENABLED` rests on the clock where
 `ENABLED` is 1 and on no input at all where it is 0. A process resting on no input, once each has
-run it for nothing, waits only to be told of a change of the variables it writes.
+run it for nothing, waits only to be told of a change of what it writes.
 
 The run leaves its wait on an input that ran the process for nothing and is not in the answer. That
 holds while what the process assigned stands, so while it is away from an input it is told of every
-change of a variable it writes, whoever makes the change -- another process, a handle, a debugger, a
-force or its release -- and then waits for every input again. No proof that a variable has one
-writer is asked for. A driver's contribution to a net is its own, so a net needs nothing told. Only
-a wait on the whole of a variable is left, since the readers of parts are laid out as a set. A name
-may come to mean another object meanwhile, as a port does while it is forced. It holds there what it
-held before, so nothing is missed, and the wait is taken up again on what the name means by then.
-Working out the order processes run in reads what each waits on, so every process waits for every
-input again first.
+change that reaches a part it writes, whoever makes the change -- another process, a handle, a
+debugger, a force or its release -- and then waits for every input again. No proof that a part has
+one writer is asked for. A driver's contribution to a net is its own, so a net needs nothing told.
+Only a wait on the whole of a variable is left, since the readers of parts are laid out as a set.
+
+Being told of all of a variable covers each part of it, and costs a write of the variable nothing,
+where being told of a part has every write find which positions moved. But where processes each
+write a part, as gates give one bit each of a vector, the write of one would then bring back all the
+others, and what a clock costs would follow how many gates there are rather than how many are open.
+So a process is told of all of a variable at first. Once a change another execution made has reached
+it that way, it is told of the parts it writes of that variable alone, for the rest of the run. This
+decides cost and never an answer. A process may wait by one name for a variable it writes by
+another, as through a `ref` port, and a change that brings it back is then one it waited for, so it
+runs. A name may come to mean another object meanwhile, as a port does while it is forced. It holds
+there what it held before, so nothing is missed, and the wait is taken up again on what the name
+means by then. Working out the order processes run in reads what each waits on, so every process
+waits for every input again first.
 
 Waiting for every input is always right, so when to ask is a question of cost alone. Asking costs
 about a run of the body, whose size it follows, so a process is asked once it has run several times

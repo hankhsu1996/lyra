@@ -453,7 +453,7 @@ void Observable::PlaceEach(IntrusiveHList<WaitMembership>& enrolled) {
   IntrusiveHList<WaitMembership>* waits = &enrolled;
   WaitMembership* first = first_reaction(*waits);
   while (first != nullptr && first->reads.IsEmpty()) [[unlikely]] {
-    first->observer.GetIf<Reaction>()->WaitForEveryInput();
+    first->observer.GetIf<Reaction>()->OutputChanged(effects, *first);
     // A wait taken up again may be the first this place keeps a record for,
     // which the list then lies in.
     waits = &observers_.ReachedAlone();
@@ -682,8 +682,9 @@ void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
   // update is told ahead of every wait it shares a list with. So are the
   // processes that wait together for an edge, which only read storage and
   // schedule updates: they then read it as it was before any process of that
-  // list writes it, where LRM 4.7 allows either. So is a reaction told that a
-  // variable it writes changed, which waits again on what it left then.
+  // list writes it, where LRM 4.7 allows either. A reaction told of a change of
+  // what it writes goes first too, so whoever tells a list finds it at the
+  // front.
   const auto told_first = Overloaded{
       [&](const Reaction*) { return membership.reads.IsEmpty(); },
       [](const Fanout*) { return true; },
@@ -705,7 +706,9 @@ void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
       return node.whole.For(membership.edge);
     }
     std::unique_ptr<Runs>& runs =
-        reached_alone && is_a_reaction ? node.runs_reached_alone : node.runs;
+        reached_alone && is_a_reaction && !membership.reads.IsEmpty()
+            ? node.runs_reached_alone
+            : node.runs;
     if (runs == nullptr) {
       runs = std::make_unique<Runs>();
     }

@@ -658,26 +658,53 @@ void CountReached() {
   }
 }
 
-// Reaches each wait on `enrolled` that `told` answers true of.
-template <class Told>
-void TellEach(
+// Tells each reaction told through `enrolled` of a change of what it writes. A
+// reaction takes every such membership of its own off its place, of which the
+// list may hold several where the reaction writes one part under two names, so
+// each is looked for from the front.
+[[gnu::noinline]] void TellWritersOf(
+    RuntimeEffects& effects, IntrusiveHList<WaitMembership>& enrolled) {
+  const auto next = [&] {
+    return enrolled.ForEachWhile([](const WaitMembership& membership) {
+      return !membership.reads.IsEmpty();
+    });
+  };
+  for (WaitMembership* told = next(); told != nullptr; told = next()) {
+    told->observer.GetIf<Reaction>()->OutputChanged(effects, *told);
+  }
+}
+
+// Has `walk`, which visits waits on `enrolled`, reach each that `told` answers
+// true of. A reaction told there of a change of what it writes waits for
+// nothing by it, and is told once the walk has ended, since it takes others off
+// the list and puts others on.
+template <class Walk, class Told>
+void TellWaits(
     RuntimeEffects& effects, IntrusiveHList<WaitMembership>& enrolled,
-    Told told) {
-  enrolled.ForEach([&](WaitMembership& membership) {
+    Walk walk, Told told) {
+  bool tells_a_writer = false;
+  walk([&](WaitMembership& membership) {
     CountReached();
-    if (told(membership)) {
+    if (membership.reads.IsEmpty()) {
+      tells_a_writer = true;
+    } else if (told(membership)) {
       Reach(effects, membership);
     }
   });
+  if (tells_a_writer) [[unlikely]] {
+    TellWritersOf(effects, enrolled);
+  }
 }
 
 }  // namespace
 
 void RuntimeEffects::TellChange(
     IntrusiveHList<WaitMembership>& enrolled, bool accumulated) {
-  TellEach(*this, enrolled, [&](const WaitMembership& membership) {
-    return !accumulated || !ToldPerInterval(membership);
-  });
+  TellWaits(
+      *this, enrolled, [&](const auto& visit) { enrolled.ForEach(visit); },
+      [&](const WaitMembership& membership) {
+        return !accumulated || !ToldPerInterval(membership);
+      });
 }
 
 void RuntimeEffects::WakeParkedOn(IntrusiveHList<WaitMembership>& enrolled) {
@@ -694,7 +721,7 @@ void RuntimeEffects::WakeParkedOn(IntrusiveHList<WaitMembership>& enrolled) {
 void RuntimeEffects::WakeEach(IntrusiveHList<WaitMembership>& enrolled) {
   WaitMembership* const rest =
       enrolled.ForEachWhile([this](WaitMembership& membership) {
-        if (!membership.IsQueuedByReaching()) {
+        if (!membership.IsQueuedByReaching() || membership.reads.IsEmpty()) {
           return false;
         }
         CountReached();
@@ -710,10 +737,10 @@ void RuntimeEffects::TellFrom(
     IntrusiveHList<WaitMembership>& enrolled, WaitMembership& first) {
   {
     const TellingAnOccurrence telling(AsRuntime(*this).occurrences_being_told_);
-    enrolled.ForEachFrom(first, [&](WaitMembership& membership) {
-      CountReached();
-      Reach(*this, membership);
-    });
+    TellWaits(
+        *this, enrolled,
+        [&](const auto& visit) { enrolled.ForEachFrom(first, visit); },
+        [](const WaitMembership&) { return true; });
   }
   RunWokenAtTheOccurrence();
 }
@@ -760,7 +787,12 @@ void RuntimeEffects::TellOneOccurrence(base::FunctionRef<void()> tell) {
 
 void RuntimeEffects::TellIntervalChange(
     IntrusiveHList<WaitMembership>& enrolled) {
-  TellEach(*this, enrolled, ToldPerInterval);
+  enrolled.ForEach([&](WaitMembership& membership) {
+    CountReached();
+    if (ToldPerInterval(membership)) {
+      Reach(*this, membership);
+    }
+  });
 }
 
 // What runs on no thread -- a deferred effect, a timer -- or nothing at all

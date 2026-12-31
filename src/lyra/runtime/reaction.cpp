@@ -241,13 +241,13 @@ void Reaction::MayLeaveInputs(
   if (process.demanded == nullptr || process.summary == nullptr) {
     return;
   }
-  const std::optional<std::vector<WatchedPlace>> written =
-      AccessReport::VariablesWritten(*process.summary, scope_);
+  std::optional<std::vector<AccessReport::PartOfVariable>> written =
+      AccessReport::PartsOfVariablesWritten(*process.summary, scope_);
   if (!written.has_value()) {
     return;
   }
-  auto waits =
-      std::make_unique<DemandedWaits>(*this, triggers, watched, *written);
+  auto waits = std::make_unique<DemandedWaits>(
+      *this, triggers, watched, *std::move(written));
   if (waits->MayLeaveAny()) {
     on_demand_.Get().demanded_waits = std::move(waits);
     KeepWhatRunsIt();
@@ -268,6 +268,23 @@ void Reaction::WaitForEveryInput() {
   StartCountingWastedRuns();
   SetRunBy(RunsBy::kItsPassThenAsked);
   waits->WaitForEveryInput();
+}
+
+// What it writes itself reaches the part it writes either way, so only a change
+// another makes says that being told of the part alone is worth its cost.
+void Reaction::OutputChanged(
+    RuntimeEffects& effects, const WaitMembership& told) {
+  DemandedWaits& waits = *WaitsItMayLeave();
+  const Observable& variable = waits.VariableOf(told);
+  if (effects.RunningExecution() != this) {
+    waits.NarrowToPartsOf(variable);
+  }
+  WaitMembership* const input = waits.LeftOn(variable);
+  WaitForEveryInput();
+  if (input != nullptr) {
+    input->reached_since_asked = true;
+    Reached(effects, *input);
+  }
 }
 
 void Reaction::WaitForWhatIsDemanded(RuntimeEffects& effects) {

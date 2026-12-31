@@ -6,6 +6,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <tuple>
@@ -676,19 +677,33 @@ auto AccessReport::AddUses(
   return true;
 }
 
-auto AccessReport::VariablesWritten(const abi::AccessSummary& summary, void* on)
-    -> std::optional<std::vector<WatchedPlace>> {
-  std::vector<WatchedPlace> variables;
-  std::vector<std::int64_t> steps;
+auto AccessReport::PartsOfVariablesWritten(
+    const abi::AccessSummary& summary, void* on)
+    -> std::optional<std::vector<PartOfVariable>> {
+  std::vector<PartOfVariable> parts;
+  std::vector<VariablePart> watched;
+  // Two parts a path stops short of may differ in what it leaves out.
+  const auto is_among_them = [&](const WatchedPlace& place,
+                                 const VariablePart& part) {
+    return !part.path.IsInexact() &&
+           std::ranges::any_of(
+               std::views::zip(parts, watched), [&](const auto& each) {
+                 const auto& [other, of_other] = each;
+                 return other.place.Word() == place.Word() &&
+                        of_other.path == part.path && of_other.run == part.run;
+               });
+  };
   for (const abi::WrittenPart& written : summary.writes.Entries()) {
-    const WatchedPlace place = OperandsOf(written.prefix, on, steps).place;
+    const WatchedPlace place =
+        written.prefix.reports_to(Locate(written.prefix.storage, on));
     const bool tells = std::visit(
         Overloaded{
             [](std::monostate) { return false; },
             [&](Observable*) {
-              if (!std::ranges::contains(
-                      variables, place.Word(), &WatchedPlace::Word)) {
-                variables.push_back(place);
+              VariablePart part = LeafOf(written.prefix, on).part;
+              if (!is_among_them(place, part)) {
+                parts.push_back({.place = place, .prefix = &written.prefix});
+                watched.push_back(part);
               }
               return true;
             },
@@ -698,7 +713,14 @@ auto AccessReport::VariablesWritten(const abi::AccessSummary& summary, void* on)
       return std::nullopt;
     }
   }
-  return variables;
+  return parts;
+}
+
+auto AccessReport::LeafOf(const abi::StaticPrefix& prefix, void* on)
+    -> Trigger {
+  std::vector<std::int64_t> steps;
+  const PrefixOperands part = OperandsOf(prefix, on, steps);
+  return {part.place, Observation{}, part.steps, part.first, part.count};
 }
 
 auto AccessReport::EvaluatesAsConstant() const -> std::int64_t {
