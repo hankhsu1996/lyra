@@ -6,11 +6,16 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/runtime/natural.hpp"
+
 namespace lyra::runtime {
 
 // A number of a sum over values, below zero too. Whoever makes one sees to it
 // that it stays far enough inside what this holds for a few to be added.
 using Integer = __int128;
+
+// The same number, which is not below zero, as one of any size.
+[[nodiscard]] auto NaturalOf(Integer number) -> Natural;
 
 // Every integer from `low` up to `high`, both among them.
 struct IntegerRange {

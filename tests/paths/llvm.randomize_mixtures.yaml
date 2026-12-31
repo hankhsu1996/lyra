@@ -47,7 +47,7 @@ near_and_product:
 near_and_product_and_y_first:
   too much work: {8: [8, 32], 32: [8]}
 near_and_total:
-  uneven: {32: [32]}
+  too much work: {32: [32]}
 near_and_total_and_at_least:
   uneven: {32: [8]}
 ones_and_at_least_and_product:

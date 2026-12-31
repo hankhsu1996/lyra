@@ -1,11 +1,23 @@
 #include "lyra/runtime/integer_range.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <span>
 #include <utility>
 #include <vector>
 
+#include "lyra/runtime/natural.hpp"
+
 namespace lyra::runtime {
+
+auto NaturalOf(Integer number) -> Natural {
+  constexpr std::uint32_t kWordBits = 64;
+  const std::array<std::uint64_t, 2> words{
+      static_cast<std::uint64_t>(number),
+      static_cast<std::uint64_t>(number >> kWordBits)};
+  return Natural::FromWords(words);
+}
 
 auto MergedRanges(std::vector<IntegerRange> ranges)
     -> std::vector<IntegerRange> {

@@ -46,10 +46,6 @@ auto CountOf(const IntegerRange& range) -> Integer {
   return range.high - range.low + 1;
 }
 
-auto NaturalOf(Integer number) -> Natural {
-  return Natural::FromWords(WordsOf(number));
-}
-
 // A number of any size about as a double times a power of two.
 struct Scaled {
   double value = 0;
@@ -173,6 +169,9 @@ auto WaysInWindows::At(Integer number) const -> Natural {
 
 auto WaysInWindows::AtEach(IntegerRange numbers, std::size_t& words) const
     -> std::optional<std::vector<Natural>> {
+  if (CountOf(numbers) > static_cast<Integer>(words)) {
+    return std::nullopt;
+  }
   const auto count = static_cast<std::size_t>(CountOf(numbers));
   const std::size_t width = of->words_ + 1;
   const auto of_number = [&](const std::vector<std::uint64_t>& sums,
