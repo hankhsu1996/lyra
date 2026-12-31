@@ -1777,24 +1777,24 @@ constexpr void Extract(
   }
 }
 
-// The same taken into `held`, which holds a value already. Answers whether any
-// bit of it changed.
+// Word `i` of the same taken into `held`, which holds a value already. Answers
+// which bits of that word changed.
 template <
     PlaneWord WrittenWord, std::size_t kWrittenValueWords,
     std::size_t kWrittenUnknownWords>
-constexpr auto ExtractOver(
+[[nodiscard]] constexpr auto ExtractWordOver(
     IntegralViewOf<WrittenWord, kWrittenValueWords, kWrittenUnknownWords> held,
-    AnyConstIntegralView auto src, std::int64_t start) -> bool {
-  bool changed = false;
-  for (std::size_t i = 0; i < held.value.size(); ++i) {
-    const detail::SourceWord word =
-        detail::SourceWordAt(src, start + (static_cast<std::int64_t>(i) * 64));
-    changed = detail::WriteWithinWord(
-                  held, i, word.value | ~word.inside,
-                  word.unknown | ~word.inside, ValidBitsMask(i, held.width)) ||
-              changed;
-  }
-  return changed;
+    AnyConstIntegralView auto src, std::int64_t start, std::size_t i)
+    -> std::uint64_t {
+  const detail::SourceWord word =
+      detail::SourceWordAt(src, start + (static_cast<std::int64_t>(i) * 64));
+  const std::uint64_t value = WordAt(held.value, i);
+  const std::uint64_t unknown = WordOrZero(held.unknown, i);
+  detail::WriteWithinWord(
+      held, i, word.value | ~word.inside, word.unknown | ~word.inside,
+      ValidBitsMask(i, held.width));
+  return (value ^ WordAt(held.value, i)) |
+         (unknown ^ WordOrZero(held.unknown, i));
 }
 
 // The positions a write of `src_width` bits at `start` lands on in a value of

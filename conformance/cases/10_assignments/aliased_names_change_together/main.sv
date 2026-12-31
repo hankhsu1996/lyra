@@ -51,6 +51,14 @@ module Top;
   assign kept = pull;
   assign (weak0, weak1) kept_high = kept_low;
 
+  logic [191:0] span = '0;
+  wire [191:0] broad;
+  wire ends;
+  alias ends = broad[0];
+  alias ends = broad[130];
+  assign broad = span;
+
+  int unknown_ends = 0;
   int mismatched_names = 0;
   int mismatched_halves = 0;
   bit doubled_seen = 0;
@@ -84,6 +92,15 @@ module Top;
       kept_falls++;
     end
 
+  // Both of the bits one driver gives this net change together, so it is never
+  // unknown between them.
+  initial
+    #1
+    forever begin
+      @(ends iff ends === 1'bx);
+      unknown_ends++;
+    end
+
   covergroup through_low @(posedge bus[0]);
     coverpoint low[0] {bins one = {1'b1};}
   endgroup
@@ -100,12 +117,17 @@ module Top;
     pair = 2'b11;
     #1 source = 8'h00;
     whole = 16'h0000;
+    span = (192'b1 << 0) | (192'b1 << 65) | (192'b1 << 130);
     pull = 2'bz1;
     #1 source = 8'hff;
     whole = 16'hffff;
+    span = '0;
   end
 
   final begin
+    if (ends !== 1'b0) $fatal(1, "ends settled at %b", ends);
+    if (unknown_ends != 0)
+      $fatal(1, "ends was unknown %0d times", unknown_ends);
     if (mismatched_names != 0)
       $fatal(1, "bus[0] and low[0] differed %0d times", mismatched_names);
     if (mismatched_halves != 0)

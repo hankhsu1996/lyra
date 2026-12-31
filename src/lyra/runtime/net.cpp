@@ -1,7 +1,7 @@
 #include "lyra/runtime/net.hpp"
 
 #include <algorithm>
-#include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -20,6 +20,7 @@
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
+#include "lyra/runtime/net_update_storage.hpp"
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
@@ -79,11 +80,6 @@ auto LevelBit(support::StrengthLevel level) -> OccupiedLevels {
 }
 
 namespace {
-
-// The most names whose changes a showing keeps in its own frame: one for a net
-// no connection joins and for nets a port joins whole, which show one name,
-// and two for a part a port connects, its own name and the port's.
-constexpr std::size_t kNamesKeptInFrame = 2;
 
 // The levels a contribution's two values sit at.
 auto LevelBits(support::DriveStrength strength) -> OccupiedLevels {
@@ -157,9 +153,6 @@ auto RetainedCharge::operator=(const RetainedCharge&)
 auto RetainedCharge::operator=(RetainedCharge&&) noexcept
     -> RetainedCharge& = default;
 RetainedCharge::~RetainedCharge() = default;
-
-UntoldChange::UntoldChange() = default;
-UntoldChange::~UntoldChange() = default;
 
 NetName::NetName(ConnectableNet& net) : net_(&net) {
 }
@@ -585,6 +578,17 @@ namespace {
       "NetName: a three-state driver names no three-state contribution");
 }
 
+// The positions of `within`, some of a name's own, that `reach` covers,
+// counted among the physical net's own.
+auto CoveredByReach(const NetReach& reach, value::BitPositions within)
+    -> value::BitPositions {
+  const std::uint64_t low =
+      std::max<std::uint64_t>(within.lsb, reach.net_offset);
+  const std::uint64_t high = std::min<std::uint64_t>(
+      within.lsb + within.width, std::uint64_t{reach.net_offset} + reach.count);
+  return {.lsb = low - reach.net_offset, .width = high - low};
+}
+
 }  // namespace
 
 void NetName::Give(
@@ -593,10 +597,15 @@ void NetName::Give(
   if (index >= contributions_.size()) {
     DriverIsNotAttached();
   }
-  if (value::ExtractOver(
-          contributions_[index].positions.MutableView(), given, skip)) {
-    ShowContribution(runtime, index);
+  NetContribution& contribution = contributions_[index];
+  const value::IntegralView held = contribution.positions.MutableView();
+  NetUpdateStorage& storage = runtime.StorageForNetUpdates();
+  storage.Reaches().clear();
+  for (std::size_t i = 0; i < held.value.size(); ++i) {
+    AddChanged(
+        storage, contribution, i, value::ExtractWordOver(held, given, skip, i));
   }
+  ShowChanged(runtime, storage);
 }
 
 void NetName::GiveThreeState(
@@ -610,13 +619,17 @@ void NetName::GiveThreeState(
   if (!contribution.enable.has_value()) {
     ContributionHasNoEnable();
   }
-  const bool enable_changed =
-      value::ExtractOver(contribution.enable->MutableView(), enable, skip);
-  const bool value_changed =
-      value::ExtractOver(contribution.positions.MutableView(), given, skip);
-  if (enable_changed || value_changed) {
-    ShowContribution(runtime, index);
+  const value::IntegralView held = contribution.positions.MutableView();
+  const value::IntegralView held_enable = contribution.enable->MutableView();
+  NetUpdateStorage& storage = runtime.StorageForNetUpdates();
+  storage.Reaches().clear();
+  for (std::size_t i = 0; i < held.value.size(); ++i) {
+    AddChanged(
+        storage, contribution, i,
+        value::ExtractWordOver(held, given, skip, i) |
+            value::ExtractWordOver(held_enable, enable, skip, i));
   }
+  ShowChanged(runtime, storage);
 }
 
 auto NetName::DrivesEveryPosition(std::uint32_t index) const -> bool {
@@ -639,7 +652,9 @@ auto NetName::Count() const -> std::uint32_t {
 }
 
 auto NetName::DecidesAlone(std::uint32_t index) const -> bool {
-  const auto [begin, end] = reaches_of_contributions_.at(index);
+  const NetContribution& contribution = contributions_.at(index);
+  const auto [begin, end] = ReachesWithin(
+      {.lsb = contribution.first, .width = contribution.positions.Count()});
   for (std::size_t r = begin; r < end; ++r) {
     // This contribution drives every position of the reach, so a physical net
     // there shown by its one driver is shown by this one.
@@ -653,43 +668,69 @@ auto NetName::DecidesAlone(std::uint32_t index) const -> bool {
   return true;
 }
 
-void NetName::ShowContribution(RuntimeEffects& runtime, std::uint32_t index) {
-  const auto [begin, end] = reaches_of_contributions_[index];
-  ShowReaches(runtime, begin, end);
-}
-
 void NetName::Reresolve(RuntimeEffects& runtime, value::BitPositions within) {
+  NetUpdateStorage& storage = runtime.StorageForNetUpdates();
+  storage.Reaches().clear();
   const auto [begin, end] = ReachesWithin(within);
-  ShowReaches(runtime, begin, end);
+  for (std::size_t r = begin; r < end; ++r) {
+    storage.Reaches().push_back(
+        {.reach = r, .positions = CoveredByReach(reaches_[r], within)});
+  }
+  ShowChanged(runtime, storage);
 }
 
-void NetName::ShowReaches(
-    RuntimeEffects& runtime, std::size_t begin, std::size_t end) {
-  std::size_t names = 0;
-  for (std::size_t r = begin; r < end; ++r) {
-    names += reaches_[r].physical->NamesLaidInto();
-  }
-  // A showing writes few names, so what each moved is kept in the frame, and
-  // only one writing more keeps it on the heap.
-  std::array<UntoldChange, kNamesKeptInFrame> in_frame;
-  std::vector<UntoldChange> apart(names > kNamesKeptInFrame ? names : 0);
-  const std::span<UntoldChange> untold =
-      apart.empty() ? std::span(in_frame).first(names) : std::span(apart);
-  std::size_t laid = 0;
-  for (std::size_t r = begin; r < end; ++r) {
-    PhysicalNet& physical = *reaches_[r].physical;
-    const std::size_t count = physical.NamesLaidInto();
-    physical.Show(untold.subspan(laid, count));
-    laid += count;
-  }
-  auto tell = [&] {
-    std::size_t told = 0;
-    for (std::size_t r = begin; r < end; ++r) {
-      PhysicalNet& physical = *reaches_[r].physical;
-      const std::size_t count = physical.NamesLaidInto();
-      physical.Tell(runtime, untold.subspan(told, count));
-      told += count;
+void NetName::AddChanged(
+    NetUpdateStorage& storage, const NetContribution& contribution,
+    std::size_t word, std::uint64_t changed) const {
+  std::vector<NetUpdateStorage::ChangedReach>& reaches = storage.Reaches();
+  const std::uint64_t at = contribution.first + (std::uint64_t{word} * 64);
+  const auto end_of = [&](std::size_t r) {
+    return std::uint64_t{reaches_[r].net_offset} + reaches_[r].count;
+  };
+  while (changed != 0) {
+    const std::uint64_t first =
+        at + static_cast<std::uint64_t>(std::countr_zero(changed));
+    // The positions ascend, so most lie in the reach the last did or in the
+    // one after it.
+    std::size_t r =
+        reaches.empty() ? contribution.first_reach : reaches.back().reach;
+    if (first >= end_of(r)) {
+      ++r;
+      if (first >= end_of(r)) {
+        r = ReachHolding(static_cast<std::uint32_t>(first));
+      }
     }
+    const std::uint64_t here = changed & value::LowBits(end_of(r) - at);
+    const std::uint64_t end =
+        at + static_cast<std::uint64_t>(std::bit_width(here));
+    const std::uint64_t offset = reaches_[r].net_offset;
+    if (!reaches.empty() && reaches.back().reach == r) {
+      value::BitPositions& positions = reaches.back().positions;
+      positions.width = end - offset - positions.lsb;
+    } else {
+      reaches.push_back(
+          {.reach = r,
+           .positions = {.lsb = first - offset, .width = end - first}});
+    }
+    changed &= ~here;
+  }
+}
+
+void NetName::ShowChanged(RuntimeEffects& runtime, NetUpdateStorage& storage) {
+  if (storage.Reaches().empty()) {
+    return;
+  }
+  for (const NetUpdateStorage::ChangedReach& changed : storage.Reaches()) {
+    reaches_[changed.reach].physical->Show(changed.positions, storage);
+  }
+  // What telling wakes to run at the occurrence may update a net itself, once
+  // everything here has been told, and so finds the storage free.
+  auto tell = [&] {
+    for (std::size_t i = 0; i < storage.NamesKept(); ++i) {
+      const NetUpdateStorage::ChangedName& shown = storage.Name(i);
+      shown.name->Tell(runtime, *shown.untold.change);
+    }
+    storage.ForgetNames();
   };
   runtime.TellOneOccurrence(base::FunctionRef<void()>(tell));
 }
@@ -750,17 +791,6 @@ auto NetName::ReachesWithin(value::BitPositions within) const
 }
 
 namespace {
-
-// The positions of `within`, some of a name's own, that `reach` covers,
-// counted among the physical net's own.
-auto CoveredByReach(const NetReach& reach, value::BitPositions within)
-    -> value::BitPositions {
-  const std::uint64_t low =
-      std::max<std::uint64_t>(within.lsb, reach.net_offset);
-  const std::uint64_t high = std::min<std::uint64_t>(
-      within.lsb + within.width, std::uint64_t{reach.net_offset} + reach.count);
-  return {.lsb = low - reach.net_offset, .width = high - low};
-}
 
 // Every give of a driver checks for this, so the throw lives out of line: the
 // check costs the give one compare, and building and throwing the error stays
@@ -974,27 +1004,41 @@ void PhysicalNet::Settle() {
   }
 }
 
-auto PhysicalNet::Resolve() const -> NetPositions {
+void PhysicalNet::Resolve(
+    value::BitPositions run, const value::IntegralView& out) const {
   OccupiedLevels occupied = LevelBit(own_strength_);
   bool ambiguous = false;
   for (const NetPlacement& placement : placements_) {
     occupied |= placement.net->occupied_;
     ambiguous = ambiguous || placement.net->gives_ambiguous_strengths_;
   }
-  if (!ambiguous) {
-    return ResolveLevels(occupied);
+  const auto resolve_word = [&](value::BitPositions word) {
+    if (!ambiguous) {
+      return ResolveLevels(occupied, word);
+    }
+    const NetPositions low =
+        ResolveStrengthRangeEnd(occupied, value::StrengthRangeEnd::kLow, word);
+    const NetPositions high =
+        ResolveStrengthRangeEnd(occupied, value::StrengthRangeEnd::kHigh, word);
+    NetPositions shown(low.Count(), value::FourStateBit::kHighImpedance);
+    value::ShowStrengthRange(shown.MutableView(), low.View(), high.View());
+    return shown;
+  };
+  for (std::size_t i = 0; i < out.value.size(); ++i) {
+    const std::uint64_t from = std::uint64_t{i} * 64;
+    const NetPositions word = resolve_word(
+        {.lsb = run.lsb + from,
+         .width = std::min<std::uint64_t>(run.width - from, 64)});
+    value::SetWord(out.value, i, value::WordAt(word.View().value, 0));
+    value::SetWord(out.unknown, i, value::WordAt(word.View().unknown, 0));
   }
-  const NetPositions low =
-      ResolveStrengthRangeEnd(occupied, value::StrengthRangeEnd::kLow);
-  const NetPositions high =
-      ResolveStrengthRangeEnd(occupied, value::StrengthRangeEnd::kHigh);
-  NetPositions shown(Count(), value::FourStateBit::kHighImpedance);
-  value::ShowStrengthRange(shown.MutableView(), low.View(), high.View());
-  return shown;
 }
 
-auto PhysicalNet::ResolveLevels(OccupiedLevels occupied) const -> NetPositions {
-  NetPositions resolved(Count(), value::FourStateBit::kHighImpedance);
+auto PhysicalNet::ResolveLevels(
+    OccupiedLevels occupied, value::BitPositions run) const -> NetPositions {
+  const auto from = static_cast<std::uint32_t>(run.lsb);
+  const auto count = static_cast<std::uint32_t>(run.width);
+  NetPositions resolved(count, value::FourStateBit::kHighImpedance);
   for (std::size_t level = support::kStrengthLevelCount; level-- > 0;) {
     const auto at = static_cast<support::StrengthLevel>(level);
     if ((occupied & LevelBit(at)) == 0U) {
@@ -1002,10 +1046,11 @@ auto PhysicalNet::ResolveLevels(OccupiedLevels occupied) const -> NetPositions {
     }
     NetPositions group =
         own_strength_ == at
-            ? OwnPositions({.lsb = 0, .width = Count()})
-            : NetPositions(Count(), value::FourStateBit::kHighImpedance);
+            ? OwnPositions(run)
+            : NetPositions(count, value::FourStateBit::kHighImpedance);
     for (const NetPlacement& placement : placements_) {
-      placement.net->FoldContributions(at, fold_, placement.net_offset, group);
+      placement.net->FoldContributions(
+          at, fold_, placement.net_offset + from, group);
     }
     value::Dominate(resolved.MutableView(), resolved.View(), group.View());
   }
@@ -1013,16 +1058,17 @@ auto PhysicalNet::ResolveLevels(OccupiedLevels occupied) const -> NetPositions {
 }
 
 auto PhysicalNet::ResolveStrengthRangeEnd(
-    OccupiedLevels occupied, value::StrengthRangeEnd end) const
-    -> NetPositions {
-  NetPositions resolved(Count(), value::FourStateBit::kHighImpedance);
+    OccupiedLevels occupied, value::StrengthRangeEnd end,
+    value::BitPositions run) const -> NetPositions {
+  NetPositions resolved(
+      static_cast<std::uint32_t>(run.width),
+      value::FourStateBit::kHighImpedance);
   for (std::size_t level = support::kStrengthLevelCount; level-- > 0;) {
     const auto at = static_cast<support::StrengthLevel>(level);
     if ((occupied & LevelBit(at)) == 0U) {
       continue;
     }
-    const NetPositions group =
-        FoldLevelOfRangeEnd(at, end, {.lsb = 0, .width = Count()});
+    const NetPositions group = FoldLevelOfRangeEnd(at, end, run);
     value::Dominate(resolved.MutableView(), resolved.View(), group.View());
   }
   return resolved;
@@ -1052,65 +1098,76 @@ auto PhysicalNet::FoldLevelOfRangeEnd(
   return group;
 }
 
-auto PhysicalNet::NamesLaidInto() const -> std::size_t {
-  return shown_by_ != nullptr ? 1 : placements_.size();
-}
-
-void PhysicalNet::Show(std::span<UntoldChange> untold) {
-  if (deciding_.has_value() &&
-      (takeovers_ == nullptr || !takeovers_->Shows())) {
-    const NetContribution& lone =
-        deciding_->name->contributions_[deciding_->index];
-    Lay(lone.positions.View(), deciding_->at, untold);
+void PhysicalNet::Show(value::BitPositions changed, NetUpdateStorage& storage) {
+  const bool covered = takeovers_ != nullptr && takeovers_->Shows();
+  if (deciding_.has_value() && !covered) {
+    Lay(deciding_->name->contributions_[deciding_->index].positions.View(),
+        deciding_->at, changed, storage);
     return;
   }
-  if constexpr (kKeepsStatistics) {
-    TheKeptWork().counts.net_names_folded += placements_.size();
+  const value::IntegralView shown = storage.RoomForPositions(changed.width);
+  const auto first = static_cast<std::int64_t>(changed.lsb);
+  if (deciding_.has_value()) {
+    value::Extract(
+        shown,
+        deciding_->name->contributions_[deciding_->index].positions.View(),
+        first - deciding_->at);
+  } else {
+    if constexpr (kKeepsStatistics) {
+      TheKeptWork().counts.net_names_folded += placements_.size();
+    }
+    Resolve(changed, shown);
+    // A net type that retains a charge holds what its drivers last decided, so
+    // its own contribution takes the resolution it just took part in: the
+    // positions something drove are what it now carries, and the positions
+    // nothing drove are the ones it decided itself, which leaves them as they
+    // were (LRM 6.6.4). A takeover displaces what the positions show and not
+    // what they hold, so this happens before one is consulted (LRM 10.6.2).
+    std::visit(
+        Overloaded{
+            [](NoCharge&) {},
+            [&](RetainedCharge& retained) {
+              if (!retained.last_driven.has_value()) {
+                retained.last_driven.emplace(count_, own_fill_);
+              }
+              value::InsertWithin(
+                  retained.last_driven->MutableView(), shown.AsConst(), first,
+                  changed);
+            }},
+        charge_);
   }
-  NetPositions next = Resolve();
-  // A net type that retains a charge holds what its drivers last decided, so
-  // its own contribution takes the resolution it just took part in: the
-  // positions something drove are what it now carries, and the positions
-  // nothing drove are the ones it decided itself, which leaves them as they
-  // were (LRM 6.6.4). A takeover displaces what the positions show and not what
-  // they hold, so this happens before one is consulted (LRM 10.6.2).
-  std::visit(
-      Overloaded{
-          [](NoCharge&) {},
-          [&](RetainedCharge& retained) { retained.last_driven = next; }},
-      charge_);
-  if (takeovers_ != nullptr) {
-    takeovers_->Overlay(next);
+  if (covered) {
+    takeovers_->Overlay(shown, changed.lsb);
   }
-  Lay(next.View(), 0, untold);
+  Lay(shown.AsConst(), first, changed, storage);
 }
 
 void PhysicalNet::Lay(
     const value::ConstIntegralView& positions, std::int64_t at,
-    std::span<UntoldChange> untold) {
+    value::BitPositions within, NetUpdateStorage& storage) {
   if (!names_settled_) {
     LaidBeforeSettled();
   }
+  const auto lay_into = [&](NetName& name, std::uint32_t offset) {
+    if constexpr (kKeepsStatistics) {
+      ++TheKeptWork().counts.net_names_written;
+    }
+    UntoldChange& untold = storage.EntryFor(name).untold;
+    name.LayPositions(
+        positions, static_cast<std::int64_t>(offset) + at,
+        {.lsb = offset + within.lsb, .width = within.width}, untold);
+    if (untold.change.has_value()) {
+      storage.KeepName();
+    } else {
+      untold.before.reset();
+    }
+  };
   if (shown_by_ != nullptr) {
-    shown_by_->LayPositions(
-        positions, at, {.lsb = 0, .width = count_}, untold.front());
+    lay_into(*shown_by_, 0);
     return;
   }
-  for (std::size_t i = 0; i < placements_.size(); ++i) {
-    const NetPlacement& placement = placements_[i];
-    placement.net->LayPositions(
-        positions, static_cast<std::int64_t>(placement.net_offset) + at,
-        {.lsb = placement.net_offset, .width = count_}, untold[i]);
-  }
-}
-
-void PhysicalNet::Tell(
-    RuntimeEffects& runtime, std::span<UntoldChange> untold) {
-  for (std::size_t i = 0; i < untold.size(); ++i) {
-    if (untold[i].change.has_value()) {
-      NetName& name = shown_by_ != nullptr ? *shown_by_ : *placements_[i].net;
-      name.Tell(runtime, *untold[i].change);
-    }
+  for (const NetPlacement& placement : placements_) {
+    lay_into(*placement.net, placement.net_offset);
   }
 }
 
@@ -1186,7 +1243,8 @@ auto NetName::Declare(
       strength, own_fill, fold, std::move(charge), count);
   // With no name over them yet, the positions resolve to what the net type
   // alone contributes.
-  NetPositions shown = physical->Resolve();
+  NetPositions shown(count, value::FourStateBit::kHighImpedance);
+  physical->Resolve({.lsb = 0, .width = count}, shown.MutableView());
   physical->placements_.push_back(NetPlacement{.net = this, .net_offset = 0});
   reach_set_.emplace(
       0, NetReach{
@@ -1203,10 +1261,8 @@ void NetName::LayOutReaches() {
     reaches_.push_back(std::move(reach));
   }
   reach_set_.clear();
-  reaches_of_contributions_.reserve(contributions_.size());
-  for (const NetContribution& contribution : contributions_) {
-    reaches_of_contributions_.push_back(ReachesWithin(
-        {.lsb = contribution.first, .width = contribution.positions.Count()}));
+  for (NetContribution& contribution : contributions_) {
+    contribution.first_reach = ReachHolding(contribution.first);
   }
 }
 

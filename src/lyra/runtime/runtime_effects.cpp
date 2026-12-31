@@ -807,6 +807,10 @@ auto RuntimeEffects::StorageForEffects() -> EffectStorage& {
   return AsRuntime(*this).effect_storage_;
 }
 
+auto RuntimeEffects::StorageForNetUpdates() -> NetUpdateStorage& {
+  return AsRuntime(*this).net_update_storage_;
+}
+
 void RuntimeEffects::JoinInterval(IntervalAccumulator& accumulator) {
   AsRuntime(*this).interval_accumulators_.PushBack(accumulator);
 }

@@ -107,6 +107,8 @@ auto CountsOf(const RunWork& work) -> std::vector<Count> {
   counts.push_back(
       {.kind = "net names folded", .count = work.net_names_folded});
   counts.push_back(
+      {.kind = "net names written", .count = work.net_names_written});
+  counts.push_back(
       {.kind = "connected values written",
        .count = work.connected_values_written});
   counts.push_back({.kind = "procedures kept", .count = work.procedures_kept});

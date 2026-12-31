@@ -7699,6 +7699,104 @@ TEST(LyraRun, AConcurrentAssertionAllocatesNothingMoreOnceItsAttemptsEnded) {
   }
 }
 
+// Each position of a net is resolved and updated on its own (LRM 6.6.7), so a
+// change of one of them costs the names of that one, however many there are
+// beside it: a port of 64 bits, each passed to a net of its own, writes and
+// folds as many names for a change as one of 8. Nothing is allocated for it, so
+// a longer run allocates no more for what drives a net, whether the nets its
+// positions are joined to have one position each or more than a word, and
+// whether one driver decides them or two resolve.
+TEST(LyraRun, AChangeOfOneBitOfANetCostsThatBit) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+
+  const auto passed_on = [](int nets, int bits, bool two_drivers) {
+    return std::format(
+        "module Leaf (input logic [{1}-1:0] a, output logic y);\n"
+        "  assign y = ^a;\n"
+        "endmodule\n"
+        "module Child (input logic [{0}*{1}-1:0] v);\n"
+        "  logic [{0}-1:0] y;\n"
+        "  for (genvar i = 0; i < {0}; i++) begin : g\n"
+        "    Leaf u (.a(v[i*{1} +: {1}]), .y(y[i]));\n"
+        "  end\n"
+        "endmodule\n"
+        "module Test;\n"
+        "  logic [1:0][{0}*{1}-1:0] rows = '0;\n"
+        "  {2}\n"
+        "  int changes = 0;\n"
+        "  initial begin\n"
+        "    void'($value$plusargs(\"changes=%d\", changes));\n"
+        "    for (int i = 0; i < changes; i++)\n"
+        "      #1 rows[0][i % ({0}*{1})] = !rows[0][i % ({0}*{1})];\n"
+        "  end\n"
+        "endmodule\n",
+        nets, bits,
+        two_drivers ? "wire [$bits(rows[0])-1:0] w;\n"
+                      "  assign w = rows[0];\n"
+                      "  assign w = 'z;\n"
+                      "  Child c (.v(w));"
+                    : "Child c (.v(rows[0]));");
+  };
+  const auto run_for = [&](std::string_view name, int changes) {
+    const std::filesystem::path file =
+        dir / std::format("{}_{}.json", name, changes);
+    const auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format(
+            "run --backend {} --runtime-statistics --top Test {}.sv -- "
+            "+lyra+stats={} +changes={}",
+            backend, name, file.string(), changes));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    return ReadJson(file);
+  };
+  // What a run of 24 changes counts beyond one of 8.
+  const auto count_beyond = [](const nlohmann::json& longer,
+                               const nlohmann::json& shorter,
+                               const char* count) {
+    return longer["work"].value(count, std::int64_t{-1}) -
+           shorter["work"].value(count, std::int64_t{-1});
+  };
+  const auto allocated_driving = [](const nlohmann::json& stats) {
+    std::int64_t bytes = 0;
+    for (const nlohmann::json& entry : stats["procedures"]) {
+      const std::string construct = entry.value("construct", "");
+      if (construct == "port connection" ||
+          construct == "continuous assignment") {
+        bytes += entry.value("bytes_allocated", std::int64_t{0});
+      }
+    }
+    return bytes;
+  };
+
+  for (const bool two_drivers : {false, true}) {
+    SCOPED_TRACE(two_drivers ? "two drivers" : "one driver");
+    std::map<int, std::pair<std::int64_t, std::int64_t>> names_of_changes;
+    for (const auto& [nets, bits] :
+         {std::pair{8, 1}, std::pair{64, 1}, std::pair{4, 100}}) {
+      SCOPED_TRACE(std::format("{} nets of {} bits", nets, bits));
+      const std::string name =
+          std::format("passed{}x{}_{}", nets, bits, two_drivers ? 2 : 1);
+      WriteFile(dir / (name + ".sv"), passed_on(nets, bits, two_drivers));
+      const nlohmann::json shorter = run_for(name, 8);
+      const nlohmann::json longer = run_for(name, 24);
+      EXPECT_EQ(allocated_driving(longer), allocated_driving(shorter))
+          << longer["procedures"].dump(2);
+      const std::int64_t written =
+          count_beyond(longer, shorter, "net names written");
+      EXPECT_GE(written, 16) << longer["work"].dump(2);
+      names_of_changes[nets] = {
+          written, count_beyond(longer, shorter, "net names folded")};
+    }
+    EXPECT_EQ(names_of_changes[64], names_of_changes[8]);
+    EXPECT_EQ(names_of_changes[4], names_of_changes[8]);
+  }
+}
+
 // Entering a named block, or a block nested in one, allocates nothing, so a
 // run twice as long allocates no more for a procedure that does nothing else.
 // So it is whatever kind of body the block stands in, and however it is left:

@@ -29,8 +29,10 @@
 // results span (LRM 28.12.2, 28.12.4). A net groups positions however it likes
 // to compute that; this test holds every grouping to the definition, written
 // here position by position, over drivers of random parts of either of two
-// joined nets, or of the whole of one, at random strengths, writing random
-// values, under each net type, with part of one net forced. Half the seeds give
+// joined nets, or of the whole of one, at random strengths, changing every
+// position they drive or only a few, under each net type, with part of one net
+// forced. Each net, what the two share and what is forced are wider than a
+// word, and none begins or ends where a word does. Half the seeds give
 // some drivers their 0 and their 1 at different strengths, high impedance among
 // them. Some drivers are three-state ones (LRM 28.6), each giving with its
 // value whether it drives it.
@@ -43,17 +45,17 @@ using lyra::support::StrengthLevel;
 using lyra::support::TakeoverLevel;
 using lyra::value::FourStateBit;
 
-constexpr std::uint32_t kWidth = 16;
+constexpr std::uint32_t kWidth = 200;
 using Bus = lyra::value::LogicVector<kWidth>;
 
 // A second net of the same type, `kJoinedCount` of whose positions from
 // `kJoinedThere` are one physical net with the bus's from `kJoinedHere` (LRM
 // 23.3.3.7): what drives either name there drives both.
-constexpr std::uint32_t kOtherWidth = 8;
+constexpr std::uint32_t kOtherWidth = 110;
 using OtherBus = lyra::value::LogicVector<kOtherWidth>;
-constexpr std::uint32_t kJoinedHere = 6;
-constexpr std::uint32_t kJoinedThere = 2;
-constexpr std::uint32_t kJoinedCount = 4;
+constexpr std::uint32_t kJoinedHere = 50;
+constexpr std::uint32_t kJoinedThere = 20;
+constexpr std::uint32_t kJoinedCount = 70;
 
 // Every position of the two nets as one physical position: the bus's first,
 // then the other net's that are not the bus's.
@@ -184,14 +186,14 @@ auto Resolve(NetKind kind, const std::vector<Contribution>& reaching)
 template <std::size_t W>
 auto ValueOf(const std::array<FourStateBit, W>& bits)
     -> lyra::value::LogicVector<W> {
-  std::uint64_t value = 0;
-  std::uint64_t unknown = 0;
+  std::array<std::uint64_t, lyra::value::LogicVector<W>::kWords> value{};
+  std::array<std::uint64_t, lyra::value::LogicVector<W>::kWords> unknown{};
   for (std::size_t i = 0; i < W; ++i) {
     const auto encoded = static_cast<std::uint64_t>(bits.at(i));
-    value |= (encoded & 1U) << i;
-    unknown |= ((encoded >> 1U) & 1U) << i;
+    value.at(i / 64) |= (encoded & 1U) << (i % 64);
+    unknown.at(i / 64) |= ((encoded >> 1U) & 1U) << (i % 64);
   }
-  return lyra::value::LogicVector<W>::FromWords({value}, {unknown});
+  return lyra::value::LogicVector<W>::FromWords(value, unknown);
 }
 
 template <std::size_t W>
@@ -324,10 +326,10 @@ class Harness {
           AttachTo<1>(on_other);
           break;
         case 1:
-          AttachTo<4>(on_other);
+          AttachTo<20>(on_other);
           break;
         case 2:
-          AttachTo<8>(on_other);
+          AttachTo<90>(on_other);
           break;
         default:
           AttachWholeTo(on_other);
@@ -401,13 +403,29 @@ class Harness {
     return model_.size() - 1;
   }
 
+  // What a driver that last gave `given` gives next: every position drawn
+  // again, or about one in ten, or one in a hundred, so some gives change one
+  // word of several, some a few apart, and some nothing.
+  template <std::size_t W>
+  auto Redrawn(
+      const std::vector<FourStateBit>& given,
+      FourStateBit (*draw)(std::mt19937&)) -> std::array<FourStateBit, W> {
+    constexpr std::array<std::uint32_t, 3> kOneIn{1, 10, 100};
+    const std::uint32_t one_in = kOneIn.at(random_() % kOneIn.size());
+    std::array<FourStateBit, W> bits{};
+    for (std::size_t i = 0; i < W; ++i) {
+      bits.at(i) = random_() % one_in == 0 ? draw(random_) : given.at(i);
+    }
+    return bits;
+  }
+
   // A writer giving random values of `W` positions through `driver`, which the
   // definition knows as the model's driver `index`.
   template <std::size_t W, typename Driver>
   void WriteThrough(Driver driver, std::size_t index) {
     writers_.push_back([this, driver, index] {
-      std::array<FourStateBit, W> bits{};
-      for (FourStateBit& bit : bits) bit = RandomBit(random_);
+      const std::array<FourStateBit, W> bits =
+          Redrawn<W>(model_[index].given, RandomBit);
       model_[index].given.assign(bits.begin(), bits.end());
       driver.Set(ValueOf(bits));
     });
@@ -426,11 +444,14 @@ class Harness {
               static_cast<std::int64_t>(strength.strength0),
               static_cast<std::int64_t>(strength.strength1), first, first, W,
               lyra::test::kWrittenAt);
+      // A gate drives nothing until it first gives, and never gives a z.
+      model_[index].given.assign(W, FourStateBit::kUnknown);
+      model_[index].enabled.assign(W, FourStateBit::kZero);
       writers_.push_back([this, driver, index] {
-        std::array<FourStateBit, W> bits{};
-        std::array<FourStateBit, W> enable{};
-        for (FourStateBit& bit : bits) bit = RandomGateBit(random_);
-        for (FourStateBit& bit : enable) bit = RandomBit(random_);
+        const std::array<FourStateBit, W> bits =
+            Redrawn<W>(model_[index].given, RandomGateBit);
+        const std::array<FourStateBit, W> enable =
+            Redrawn<W>(model_[index].enabled, RandomBit);
         model_[index].given.assign(bits.begin(), bits.end());
         model_[index].enabled.assign(enable.begin(), enable.end());
         driver.Set(ValueOf(bits), ValueOf(enable));
@@ -461,7 +482,8 @@ class Harness {
   }
 
   void Force() {
-    forced_first_ = static_cast<std::uint32_t>(random_() % (kWidth - 4));
+    forced_first_ =
+        static_cast<std::uint32_t>(random_() % (kWidth - kForcedCount));
     std::array<FourStateBit, kWidth> bits{};
     for (FourStateBit& bit : bits) bit = RandomBit(random_);
     forced_ = bits;
@@ -525,7 +547,7 @@ class Harness {
     }
   }
 
-  static constexpr std::uint32_t kForcedCount = 4;
+  static constexpr std::uint32_t kForcedCount = 75;
 
   NetKind kind_;
   bool strengths_differ_;

@@ -1447,8 +1447,8 @@ memberships they reached, and the executions woken; how many times a process tha
 for a clock ran, the turn that runs them being one execution of its region; how many reactions the
 last ranking ranked, and how many waits and lists of waits every ranking visited; how many
 procedures beside its reactions the run keeps a record of; and how many names' contributions the
-resolutions of physical nets folded, so connecting the design's nets before time zero is counted too
-(LRM 23.3.3.7).
+resolutions of physical nets folded, and how many names the updates of nets wrote into (LRM
+23.3.3.7).
 
 It also charges the run's time and memory to whoever the work is for, so a person can see which part
 of a design the run went to without a sampler, which cannot charge the wakes a write starts to the
