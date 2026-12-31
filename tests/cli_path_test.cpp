@@ -10,6 +10,7 @@
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -25,15 +26,18 @@
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
 #include <optional>
+#include <poll.h>
 #include <ranges>
 #include <set>
 #include <span>
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <system_error>
 #include <thread>
 #include <tuple>
+#include <unistd.h>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -191,6 +195,36 @@ auto EndedBy(const ProcessOutcome& outcome, int signal) -> bool {
   if (stopped == nullptr || !stopped->ended.has_value()) return false;
   const auto* signalled = std::get_if<Signalled>(&*stopped->ended);
   return signalled != nullptr && signalled->signal == signal;
+}
+
+using OpenedStream = std::unique_ptr<std::FILE, decltype(&std::fclose)>;
+
+// Makes a pipe at `path` that has no room left and that nobody reads, for as
+// long as what is answered lasts, so the next write to it waits. It is filled
+// until it takes no more, since how much a pipe holds is the system's to say:
+// one made while its user has many open can hold a page or two (pipe(7)).
+auto MakeFullPipe(const std::filesystem::path& path) -> OpenedStream {
+  // Opened for reading as well, so that opening it waits for no reader.
+  OpenedStream pipe{
+      ::mkfifo(path.c_str(), 0600) == 0 ? std::fopen(path.c_str(), "r+e")
+                                        : nullptr,
+      &std::fclose};
+  if (pipe == nullptr) {
+    return pipe;
+  }
+  // It has room for a write as long as a page of it is free, so whole pages
+  // leave no part of one.
+  const std::string page(
+      static_cast<std::size_t>(::sysconf(_SC_PAGESIZE)), '.');
+  pollfd room{.fd = ::fileno(pipe.get()), .events = POLLOUT, .revents = 0};
+  while (::poll(&room, 1, 0) > 0) {
+    if (::write(room.fd, page.data(), page.size()) !=
+        static_cast<ssize_t>(page.size())) {
+      pipe.reset();
+      return pipe;
+    }
+  }
+  return pipe;
 }
 
 // The run was asked to end on its cue, and was still running once the time it
@@ -9711,9 +9745,6 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << "    if ($test$plusargs(\"refused\")) huge = new[64'd1 << 30];\n"
       << "    if ($test$plusargs(\"unread\")) begin\n"
       << "      unread = $fopen(\"unread\", \"r+\");\n"
-      << "      repeat (1024) $fwrite(unread, \"" << kSixtyThreeBytes
-      << "\\n\");\n"
-      << "      $fflush(unread);\n"
       << "      $fwrite(unread, \"" << kSixtyThreeBytes << "\\n\");\n"
       << "      if ($test$plusargs(\"large\"))\n"
       << "        repeat (1100) past_room = {past_room, \"" << kSixtyThreeBytes
@@ -9943,7 +9974,8 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
   // it runs, a memory it writes to a file -- reaches nothing, as does a
   // command the stop arrived at while the design's output was handed over
   // ahead of it.
-  ASSERT_EQ(::mkfifo((*tmp_or / "unread").c_str(), 0600), 0) << backend;
+  const auto unread = MakeFullPipe(*tmp_or / "unread");
+  ASSERT_NE(unread, nullptr) << backend;
   const auto on_an_unread_file =
       RunChildProcessUntilItWrites(program, with("+unread"), kCue, *tmp_or);
   EXPECT_TRUE(KilledOnceAsked(on_an_unread_file))
