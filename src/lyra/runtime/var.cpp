@@ -42,7 +42,7 @@ void VariableCell::WritePart(OwnedCall write) {
 }
 
 auto VariableCell::Watched() const -> bool {
-  return HasEnrolled() && !OverridesWrites();
+  return TellsChanges() && !OverridesWrites();
 }
 
 auto VariableCell::BeginPartialWriteTellingUsers() -> bool {
@@ -50,7 +50,7 @@ auto VariableCell::BeginPartialWriteTellingUsers() -> bool {
     return false;
   }
   BeforeActedOn();
-  return !HasEnrolled() && !KeepsOriginals();
+  return !TellsChanges() && !KeepsOriginals();
 }
 
 auto VariableCell::ReportsTo() const -> WatchedPlace {
@@ -159,7 +159,7 @@ auto ErasedReference::Watched() const -> bool {
           },
           [](const GcObject* object) { return object->Watched(); },
           [](const HeldByNet& net) {
-            return net.holding->reports_to->HasEnrolled();
+            return net.holding->reports_to->TellsChanges();
           }},
       holder);
 }
@@ -390,7 +390,7 @@ void ReplacePartAt(
     void* part, const void* value) {
   const bool accumulated = variable.BeforeModify(path, OriginalOf(type, part));
   const auto assign = [&] { type.Assign(part, value); };
-  if (!variable.HasEnrolled()) {
+  if (!variable.TellsChanges()) {
     assign();
     return;
   }
@@ -423,7 +423,7 @@ void ReplaceAnyBits(
     const auto insert = [&] {
       value::InsertWithin(live, bits, first, reached);
     };
-    if (!variable.HasEnrolled()) {
+    if (!variable.TellsChanges()) {
       insert();
       return;
     }

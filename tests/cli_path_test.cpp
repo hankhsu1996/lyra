@@ -6558,6 +6558,45 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
         << gated;
   }
 
+  // The same of a clock a clocking block drives, which changes once the active
+  // region is empty (LRM 14.16).
+  const auto added_by_driven_cycles = [&](int gates, std::string_view hints) {
+    const auto runs_over = [&](int changes) {
+      const std::string name = std::format("driven{}_{}", gates, changes);
+      WriteFile(
+          dir / (name + ".sv"),
+          std::format(
+              "module Test;\n"
+              "  localparam N = {0};\n"
+              "  logic tick = 0, clk = 0;\n"
+              "  logic en[N], gated[N];\n"
+              "  clocking cb @(tick); output clk; endclocking\n"
+              "  initial foreach (en[i]) en[i] = 0;\n"
+              "  for (genvar i = 0; i < N; i++) begin : g\n"
+              "    assign gated[i] = clk & en[i];\n"
+              "  end\n"
+              "  initial repeat ({1} + 2) #1 tick = ~tick;\n"
+              "  initial begin\n"
+              "    repeat ({1}) @(cb) cb.clk <= ~clk;\n"
+              "    #1 foreach (gated[i]) if (gated[i] !== 0) $fatal(1);\n"
+              "  end\n"
+              "endmodule\n",
+              gates, changes));
+      const std::filesystem::path stats_file = dir / (name + ".json");
+      const auto ran =
+          run(name + ".sv", stats_file.string(),
+              std::format("--runtime-statistics {}", hints), "");
+      EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+      return ReadJson(stats_file)["work"].value("Active executions run", -1);
+    };
+    return runs_over(400) - runs_over(200);
+  };
+  EXPECT_EQ(added_by_driven_cycles(40, ""), added_by_driven_cycles(160, ""));
+  EXPECT_EQ(
+      added_by_driven_cycles(40, kWaitForEveryInput) -
+          added_by_driven_cycles(40, ""),
+      200 * 40);
+
   // A shut gate that gives several parts of the variable settles once however
   // many it gives, when the open one first changes the variable, so the whole
   // run costs what it does with one part each.

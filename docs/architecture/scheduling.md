@@ -1164,6 +1164,16 @@ debugger, a force or its release -- and then waits for every input again. No pro
 one writer is asked for. A driver's contribution to a net is its own, so a net needs nothing told.
 Only a wait on the whole of a variable is left, since the readers of parts are laid out as a set.
 
+Where an input it left has changed as well, whether the process runs then is whether it would still
+have been queued had it never left. A run is owed for a change until the process's turn comes, and
+its turn has come where it began a run after the change, or where the Active region has been empty
+since, by when everything queued there had run (LRM 4.5). So where a program, a clocking block or
+one foreign call changes the input and the output before the process's turn, the process writes over
+the output, and what is written after the process had its turn stands. A variable whose wait was
+left keeps when it last changed, the run keeps when the Active region was last empty, and each
+process that is away when its last run began, all as counts of the changes told. A variable no
+process left keeps nothing.
+
 Being told of all of a variable covers each part of it, and costs a write of the variable nothing,
 where being told of a part has every write find which positions moved. But where processes each
 write a part, as gates give one bit each of a vector, the write of one would then bring back all the
@@ -1171,11 +1181,13 @@ others, and what a clock costs would follow how many gates there are rather than
 So a process is told of all of a variable at first. Once a change another execution made has reached
 it that way, it is told of the parts it writes of that variable alone, for the rest of the run. This
 decides cost and never an answer. A process may wait by one name for a variable it writes by
-another, as through a `ref` port, and a change that brings it back is then one it waited for, so it
-runs. A name may come to mean another object meanwhile, as a port does while it is forced. It holds
-there what it held before, so nothing is missed, and the wait is taken up again on what the name
-means by then. Working out the order processes run in reads what each waits on, so every process
-waits for every input again first.
+another, as through a `ref` port, and a change that brings it back is then one of an input it left,
+so it runs, unless it made the change itself. A name may come to mean another object meanwhile, as a
+port does while it is forced. It holds there what it held before, and when the input last changed is
+carried to that object, whose being given the value first is no change of the name, so nothing is
+missed and nothing made up. The wait is taken up again on what the name means by then. Working out
+the order processes run in reads what each waits on, so every process waits for every input again
+first.
 
 Waiting for every input is always right, so when to ask is a question of cost alone. Asking costs
 about a run of the body, whose size it follows, so a process is asked once it has run several times
@@ -1188,12 +1200,10 @@ and the doubling goes on. So what is spent on asking is bounded by what was bein
 body.
 
 A program built with `--process-hints=-Demanded` states no such function, and each process waits for
-every input throughout, which is how a run shows what is saved. A run left out is one that ran as
-the input changed, between two statements of the process that changed it, which LRM 4.7 allows. So a
-design whose answer that order does not decide answers the same, and one where two processes race to
-write one variable may answer differently: after `c = ~c; z = 1;` beside
-`always @(a or c) z = a & c` with `a` at 0, `z` is 1 where the run was left out and 0 where the
-process ran afterwards.
+every input throughout, which is how a run shows what is saved. Both answer the same wherever the
+standard settles the answer. Where two processes race to write one variable (LRM 4.7), a run left
+out counts as made by the time the Active region is next empty, so a write that comes later stands
+and one that comes before it is written over.
 
 ### Which region set a thread runs in
 

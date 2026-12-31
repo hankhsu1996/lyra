@@ -2281,7 +2281,7 @@ class UnresolvedNet : public Observable {
     if (KeepsContribution()) {
       return Contributing<T>{.contribution = &DriverValue()};
     }
-    return Showing<T>{.shown = &held_, .watched = this->HasEnrolled()};
+    return Showing<T>{.shown = &held_, .watched = this->TellsChanges()};
   }
 
   void SetDriver(RuntimeEffects& runtime, const T& value) {

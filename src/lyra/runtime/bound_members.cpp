@@ -177,6 +177,10 @@ void BoundMembers::Move(
     // Each goes on watching, of what the member names now, the part it
     // watched of what the member named.
     Observable* to = names.ReportsTo();
+    // A process that left its wait through one goes on asking there too.
+    if (to != nullptr) {
+      to->CarryWhenChanged(*from);
+    }
     for (const auto& [part, through, membership] : waits) {
       // A per-interval observer stops listening here and starts listening
       // there, so it is told the net change so far first, while it still

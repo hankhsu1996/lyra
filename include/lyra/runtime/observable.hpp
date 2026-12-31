@@ -29,12 +29,13 @@ class VariableTakeovers;
 
 // A place where something happens that activations wait for: an observable cell
 // or a net taking a new value (LRM 4.3 calls that an update event), a named
-// event being triggered (LRM 15.5.1). The waits enrolled here are the whole of
-// what such an occurrence is reported to -- nothing else reads one -- so an
-// occurrence where none is enrolled has nothing to report, and may skip the
-// work of describing itself. A wait stays enrolled for as long as the frame
-// holding it does, parked there or not, so an occurrence where one is enrolled
-// is described whether or not anything is parked at it yet.
+// event being triggered (LRM 15.5.1). The waits enrolled here are what such
+// an occurrence is reported to, and beside them the place itself may keep when
+// it last changed, for a process that left its wait here. An occurrence where
+// neither holds has nothing to report, and may skip the work of describing
+// itself. A wait stays enrolled for as long as the frame holding it does,
+// parked there or not, so an occurrence where one is enrolled is described
+// whether or not anything is parked at it yet.
 //
 // A wait is enrolled at the part of the place it watches (LRM 9.2.2.2.1 has a
 // procedure's list hold parts of a variable, and 9.2.2.2 has two procedures
@@ -74,8 +75,9 @@ class VariableTakeovers;
 // word alone. Whatever makes a write more than a store is reached through the
 // word: that list, or a record holding it with everything rarer -- the tree of
 // the other waits, the originals a per-interval observer is told from, the copy
-// a sampled read answers from, and the procedural continuous assignments a
-// variable was put under (LRM 10.6).
+// a sampled read answers from, when the place last changed, once a process left
+// its wait here, and the procedural continuous assignments a variable was put
+// under (LRM 10.6).
 //
 // A process that uses the place and is to be told before it is next acted on
 // puts it in such a record too, but only until it is told: a place in one for
@@ -158,7 +160,7 @@ class Observable {
       AlreadyHeld already_held, Overwrite overwrite, Changes changes,
       ReplaceAndTell replace_and_tell) {
     if constexpr (!kComparedInPlace) {
-      if (!HasEnrolled() && !HasUsersToTell()) {
+      if (!TellsChanges() && !HasUsersToTell()) {
         BeforeModifyPreponed(PartPath{});
         overwrite();
         return;
@@ -176,10 +178,28 @@ class Observable {
     }
   }
 
-  [[nodiscard]] auto HasEnrolled() const noexcept -> bool {
-    return observers_.InARecord() ? observers_.Record().HoldsWaits()
+  // Whether a change of the place is to be told: some wait is enrolled on it,
+  // or it keeps when it changed for one that was left.
+  [[nodiscard]] auto TellsChanges() const noexcept -> bool {
+    return observers_.InARecord() ? observers_.Record().HoldsWaits() ||
+                                        observers_.Record().keeps_when_changed
                                   : !observers_.None();
   }
+
+  // Has the place keep, for its life, when it last changed, so that a process
+  // that left its wait here can tell whether a change passed it by.
+  void KeepWhenChanged();
+  // How many changes the design had told as it last changed, that change among
+  // them, as far as it kept that.
+  [[nodiscard]] auto ChangedAt() const noexcept -> std::uint64_t {
+    return observers_.InARecord() ? observers_.Record().changed_at : 0;
+  }
+  // Has the place count as never having changed: it was filled with what a name
+  // shows while no name was kept here, which is a change of none of them.
+  void ForgetWhenChanged();
+  // Has the place keep when it changed where `left`, which a name now kept here
+  // was kept at until now, does, counting what `left` kept as its own.
+  void CarryWhenChanged(const Observable& left);
 
   // Has the processes `used`, which is of this place, says are to be told told
   // before the place is next acted on, once.
@@ -442,7 +462,8 @@ class Observable {
   // every other, as the tree of the place's parts; the originals of what an
   // interval modified, once a per-interval observer enrols; what the place held
   // in the Preponed region of the slot that last modified it, once something
-  // samples the place; the takeovers of a variable, once one was begun; and the
+  // samples the place; the takeovers of a variable, once one was begun; when
+  // the place last changed, once a process left its wait here; and the
   // processes to be told before the place is next acted on, while any are. The
   // place stays for its life in one made for any but the last, so nothing a
   // walk of its waits reaches is ever moved. One for the last alone holds
@@ -462,6 +483,11 @@ class Observable {
     std::unique_ptr<IntervalAccumulator> accumulator;
     std::unique_ptr<PreponedSnapshot> preponed;
     std::unique_ptr<VariableTakeovers> takeovers;
+    // How many changes the design had told as the place last changed, and
+    // whether that is kept for a wait that was left, so that a change is told
+    // though no wait stands.
+    std::uint64_t changed_at = 0;
+    bool keeps_when_changed = false;
     // Whether the place stays in it once the processes to be told are.
     bool stays = false;
 
@@ -577,7 +603,8 @@ class Observable {
   // more and runs nothing of the design, so no wait enrols here or leaves while
   // it goes. A reaction that left some of its waits takes them up again before
   // any is placed.
-  void PlaceEach(IntrusiveHList<WaitMembership>& enrolled);
+  void PlaceEach(
+      RuntimeEffects& effects, IntrusiveHList<WaitMembership>& enrolled);
 
   // What a walk of the waits does with those it comes to: with a list of them,
   // and with those on runs that are reached alone.

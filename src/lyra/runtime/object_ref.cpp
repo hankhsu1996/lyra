@@ -133,11 +133,11 @@ void GcObject::CopyModesOf(const GcObject& source) {
 }
 
 auto GcObject::Watched() const -> bool {
-  return watchers_ != nullptr && watchers_->properties.HasEnrolled();
+  return watchers_ != nullptr && watchers_->properties.TellsChanges();
 }
 
 void GcObject::PublishToWatchers() {
-  if (watchers_->properties.HasEnrolled()) {
+  if (watchers_->properties.TellsChanges()) {
     CurrentRuntime().WakeParkedOn(
         watchers_->properties, PartPath{}, Change::Whole());
   }
