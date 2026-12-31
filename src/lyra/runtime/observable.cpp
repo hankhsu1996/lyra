@@ -434,20 +434,60 @@ void Observable::KeepWhenChanged() {
   observers_.EnsureRecord().keeps_when_changed = true;
 }
 
-void Observable::ForgetWhenChanged() {
-  if (observers_.InARecord()) {
-    observers_.Record().changed_at = 0;
+auto Observable::ChangedAt(WritesTold told) const noexcept -> std::uint64_t {
+  if (!observers_.InARecord()) {
+    return 0;
+  }
+  const ObserverRecord& record = observers_.Record();
+  switch (told) {
+    case WritesTold::kEach:
+      return record.changed_at;
+    case WritesTold::kNetChangePerInterval:
+      return record.accumulator != nullptr ? record.accumulator->changed_at : 0;
+  }
+  std::unreachable();
+}
+
+void Observable::ForgetChanges() {
+  if (!observers_.InARecord()) {
+    return;
+  }
+  ObserverRecord& record = observers_.Record();
+  record.changed_at = 0;
+  if (record.accumulator != nullptr) {
+    IntervalAccumulator& accumulator = *record.accumulator;
+    accumulator.changed_at = 0;
+    accumulator.parts.clear();
+    accumulator.bits.clear();
+    accumulator.Unlink();
   }
 }
 
 void Observable::CarryWhenChanged(const Observable& left) {
-  if (!left.observers_.InARecord() ||
-      !left.observers_.Record().keeps_when_changed) {
+  if (!left.observers_.InARecord()) {
+    return;
+  }
+  const ObserverRecord& from = left.observers_.Record();
+  if (!from.keeps_when_changed) {
     return;
   }
   KeepWhenChanged();
-  ObserverRecord& record = observers_.Record();
-  record.changed_at = std::max(record.changed_at, left.ChangedAt());
+  ObserverRecord& to = observers_.Record();
+  to.changed_at = std::max(to.changed_at, from.changed_at);
+  if (from.accumulator != nullptr) {
+    IntervalAccumulator& accumulator = EnsureAccumulator();
+    accumulator.changed_at =
+        std::max(accumulator.changed_at, from.accumulator->changed_at);
+  }
+}
+
+auto Observable::EnsureAccumulator() -> IntervalAccumulator& {
+  ObserverRecord& record = observers_.EnsureRecord();
+  if (record.accumulator == nullptr) {
+    record.accumulator = std::make_unique<IntervalAccumulator>();
+    record.accumulator->place = this;
+  }
+  return *record.accumulator;
 }
 
 // The updates are enrolled ahead of every reaction, so the walk queues them
@@ -640,7 +680,11 @@ void Observable::TellChange(
   // Before any is told, since one told may ask when the place changed.
   if (observers_.InARecord() && observers_.Record().keeps_when_changed &&
       ReachesThePlace(written, change)) {
-    observers_.Record().changed_at = effects.ChangesTold();
+    ObserverRecord& record = observers_.Record();
+    record.changed_at = effects.ChangesTold();
+    if (!accumulated && record.accumulator != nullptr) {
+      record.accumulator->changed_at = effects.ChangesTold();
+    }
   }
   if (IntrusiveHList<WaitMembership>& alone = observers_.ReachedAlone();
       !alone.Empty() && ReachesThePlace(written, change)) {
@@ -703,6 +747,10 @@ void Observable::PlaceReadersOfMoved(
 
 void Observable::TellIntervalChange(
     RuntimeEffects& effects, const PartPath& at, const Change& change) {
+  if (ObserverRecord& record = observers_.Record();
+      record.keeps_when_changed && ReachesThePlace(at, change)) {
+    record.accumulator->changed_at = effects.ChangesTold();
+  }
   // Each write of the interval told what is reached alone as it landed.
   TellAround(at, change, EachList([&](IntrusiveHList<WaitMembership>& waits) {
                effects.TellIntervalChange(waits);
@@ -750,11 +798,7 @@ void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
   };
   IntrusiveHList<WaitMembership>& waits = enrolled_in();
   if (ToldPerInterval(membership)) {
-    ObserverRecord& record = observers_.EnsureRecord();
-    if (record.accumulator == nullptr) {
-      record.accumulator = std::make_unique<IntervalAccumulator>();
-      record.accumulator->place = this;
-    }
+    EnsureAccumulator();
   }
   if (goes_first) {
     waits.PushFront(membership);
@@ -763,11 +807,15 @@ void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
   }
 }
 
+auto Observable::IsReachedAlone(const WaitMembership& membership) -> bool {
+  return !ToldPerInterval(membership) && IsPlacedByBeingTold(membership);
+}
+
 // The reactions reached alone are all placed in one queue, so one woken into
 // another is told as every other wait is.
-auto Observable::IsReachedAlone(const WaitMembership& membership) -> bool {
+auto Observable::IsPlacedByBeingTold(const WaitMembership& membership) -> bool {
   const std::optional<QueuedByReaching> queued = membership.WokenByReaching();
-  if (!queued.has_value() || ToldPerInterval(membership)) {
+  if (!queued.has_value()) {
     return false;
   }
   return std::visit(

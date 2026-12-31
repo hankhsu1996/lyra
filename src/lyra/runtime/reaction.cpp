@@ -74,12 +74,11 @@ void WaitsAt(
       waiting.MayLeaveInputs(triggers, watched);
       break;
     case ReactionWait::kImplicitListPerChange:
+    case ReactionWait::kImplicitListPerInterval:
       for (auto&& [membership, trigger] : std::views::zip(watched, triggers)) {
         membership.reads = trigger.reads;
       }
       waiting.MayLeaveInputs(triggers, watched);
-      break;
-    case ReactionWait::kImplicitListPerInterval:
       break;
   }
 }
@@ -268,7 +267,7 @@ void Reaction::WaitForEveryInput(RuntimeEffects& effects) {
       waits->LeftAndChangedSince(AsRuntime(effects).ActiveRegionLastEmpty());
   waits->Unlink();
   StartCountingWastedRuns();
-  SetRunBy(RunsBy::kItsPassThenAsked);
+  KeepWhatRunsIt();
   waits->WaitForEveryInput();
   if (passed_by != nullptr) {
     passed_by->reached_since_asked = true;
@@ -299,12 +298,11 @@ void Reaction::WaitForWhatIsDemanded(RuntimeEffects& effects) {
   if (away) {
     AsRuntime(effects).AwayFromInputs().PushBack(waits);
     waits.BeginBeingAway(WastedRuns(), effects.ChangesTold());
-    SetRunBy(RunsBy::kItsPassThenAskedWhileAway);
   } else {
     waits.Unlink();
     StartCountingWastedRuns();
-    SetRunBy(RunsBy::kItsPassThenAsked);
   }
+  KeepWhatRunsIt();
 }
 
 void Reaction::AskAgainWhereAwayPays(RuntimeEffects& effects) {
@@ -316,7 +314,7 @@ void Reaction::AskAgainWhereAwayPays(RuntimeEffects& effects) {
   // The count goes on, so that leaving again waits for twice as many wasted
   // runs as this time.
   waits.Unlink();
-  SetRunBy(RunsBy::kItsPassThenAsked);
+  KeepWhatRunsIt();
   waits.WaitForEveryInput();
   waits.BeginWaitingForEvery(WastedRuns(), effects.ChangesTold());
 }
@@ -474,9 +472,14 @@ void Reaction::KeepWhatRunsIt() {
     SetRunBy(RunsBy::kItsEntry);
     return;
   }
+  const DemandedWaits* const waits = WaitsItMayLeave();
+  if (waits == nullptr) {
+    SetRunBy(RunsBy::kItsPass);
+    return;
+  }
   SetRunBy(
-      WaitsItMayLeave() == nullptr ? RunsBy::kItsPass
-                                   : RunsBy::kItsPassThenAsked);
+      waits->Linked() ? RunsBy::kItsPassThenAskedWhileAway
+                      : RunsBy::kItsPassThenAsked);
 }
 
 void Reaction::LandUnwound(RuntimeEffects& effects, const Unwound& unwound) {
@@ -490,6 +493,11 @@ auto Reaction::RunQueued(RuntimeEffects& effects) -> bool {
   // language asks for its process.
   if (made != nullptr && ResumesAtFlushPoint()) {
     made->FlushDeferredReports();
+  }
+  const std::uint64_t told_before = effects.ChangesTold();
+  if (DemandedWaits* const waits = WaitsItMayLeave();
+      waits != nullptr && waits->Linked()) {
+    waits->BeginRunWhileAway(told_before);
   }
   disposition_ = Disposition::kExecuting;
   bool left = false;
@@ -505,10 +513,25 @@ auto Reaction::RunQueued(RuntimeEffects& effects) -> bool {
       End(effects, false);
     } else {
       StopAtItsWait(effects);
+      SettleAfterAnInterval(effects, told_before);
     }
   }
   KeepWhatRunsIt();
   return left;
+}
+
+void Reaction::SettleAfterAnInterval(
+    RuntimeEffects& effects, std::uint64_t told_before) {
+  const DemandedWaits* const waits = WaitsItMayLeave();
+  if (waits == nullptr || !EachEvaluationIsAnInterval() ||
+      ProcessIfMade() != nullptr) {
+    return;
+  }
+  if (waits->Linked()) {
+    SettleWhileAway(effects, told_before);
+  } else {
+    SettleWaitingForEvery(effects, told_before);
+  }
 }
 
 auto Reaction::Evaluate() -> std::expected<bool, Unwound> {

@@ -31,7 +31,8 @@ class Reaction;
 // where an input it left has changed and its turn has not come since, so it is
 // queued then, and what overwrote its output is written over again. Its turn
 // has come where it ran, or where the region it is queued in has been empty
-// (LRM 4.5). A place it leaves its wait on keeps when it last changed for that.
+// (LRM 4.5). For that, a place it leaves its wait on keeps when the wait would
+// last have been told of a change.
 // It is linked in the run's list of those away exactly while it is.
 //
 // Salsa finds a stale result the same way: each input holds the revision it

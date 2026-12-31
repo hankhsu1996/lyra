@@ -10,6 +10,7 @@
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -25,15 +26,18 @@
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
 #include <optional>
+#include <poll.h>
 #include <ranges>
 #include <set>
 #include <span>
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <system_error>
 #include <thread>
 #include <tuple>
+#include <unistd.h>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -191,6 +195,36 @@ auto EndedBy(const ProcessOutcome& outcome, int signal) -> bool {
   if (stopped == nullptr || !stopped->ended.has_value()) return false;
   const auto* signalled = std::get_if<Signalled>(&*stopped->ended);
   return signalled != nullptr && signalled->signal == signal;
+}
+
+using OpenedStream = std::unique_ptr<std::FILE, int (*)(std::FILE*)>;
+
+// Makes a pipe at `path` that has no room left and that nobody reads, for as
+// long as what is answered lasts, so the next write to it waits. It is filled
+// until it takes no more, since how much a pipe holds is the system's to say:
+// one made while its user has many open can hold a page or two (pipe(7)).
+auto MakeFullPipe(const std::filesystem::path& path) -> OpenedStream {
+  // Opened for reading as well, so that opening it waits for no reader.
+  OpenedStream pipe{
+      ::mkfifo(path.c_str(), 0600) == 0 ? std::fopen(path.c_str(), "r+e")
+                                        : nullptr,
+      &std::fclose};
+  if (pipe == nullptr) {
+    return pipe;
+  }
+  // It has room for a write as long as a page of it is free, so whole pages
+  // leave no part of one.
+  const std::string page(
+      static_cast<std::size_t>(::sysconf(_SC_PAGESIZE)), '.');
+  pollfd room{.fd = ::fileno(pipe.get()), .events = POLLOUT, .revents = 0};
+  while (::poll(&room, 1, 0) > 0) {
+    if (::write(room.fd, page.data(), page.size()) !=
+        static_cast<ssize_t>(page.size())) {
+      pipe.reset();
+      return pipe;
+    }
+  }
+  return pipe;
 }
 
 // The run was asked to end on its cue, and was still running once the time it
@@ -9711,9 +9745,6 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << "    if ($test$plusargs(\"refused\")) huge = new[64'd1 << 30];\n"
       << "    if ($test$plusargs(\"unread\")) begin\n"
       << "      unread = $fopen(\"unread\", \"r+\");\n"
-      << "      repeat (1024) $fwrite(unread, \"" << kSixtyThreeBytes
-      << "\\n\");\n"
-      << "      $fflush(unread);\n"
       << "      $fwrite(unread, \"" << kSixtyThreeBytes << "\\n\");\n"
       << "      if ($test$plusargs(\"large\"))\n"
       << "        repeat (1100) past_room = {past_room, \"" << kSixtyThreeBytes
@@ -9943,7 +9974,8 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
   // it runs, a memory it writes to a file -- reaches nothing, as does a
   // command the stop arrived at while the design's output was handed over
   // ahead of it.
-  ASSERT_EQ(::mkfifo((*tmp_or / "unread").c_str(), 0600), 0) << backend;
+  const auto unread = MakeFullPipe(*tmp_or / "unread");
+  ASSERT_NE(unread, nullptr) << backend;
   const auto on_an_unread_file =
       RunChildProcessUntilItWrites(program, with("+unread"), kCue, *tmp_or);
   EXPECT_TRUE(KilledOnceAsked(on_an_unread_file))
@@ -10766,23 +10798,110 @@ TEST(LyraCommandLine, NamesWhichOptionalWorkABuildDoes) {
   EXPECT_TRUE(required_only.contains("BoundFrames"));
 }
 
-// What a design built with the option does.
-TEST(LyraCoalescedCombUpdates, AReaderIsToldTheNetChange) {
+// Runs `checks`, a self-checking design of `tests/coalesced_comb_updates`,
+// built with the option and with `options`.
+void ExpectCoalescedChecksPass(
+    std::string_view checks, const std::vector<std::string>& options) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
   auto tmp_or = MakeScratchDir();
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
-  const auto src = ResolveDeclaredInput("tests/coalesced_comb_updates/main.sv");
+  const auto src = ResolveDeclaredInput(
+      std::format("tests/coalesced_comb_updates/{}", checks));
   const std::string store = "--cache-dir=" + (*tmp_or / "store").string();
 
-  const auto ran = RunChildProcess(
-      lyra, std::vector<std::string>{
-                "run", "--backend", backend, store, "--coalesce-comb-updates",
-                "--top", "Top", src.string()});
+  std::vector<std::string> arguments{
+      "run",   "--backend", backend,     store, "--coalesce-comb-updates",
+      "--top", "Top",       src.string()};
+  std::ranges::copy(options, std::back_inserter(arguments));
+  const auto ran = RunChildProcess(lyra, arguments);
   EXPECT_THAT(ran, ExitedWithCode(0)) << backend << ": " << ran.stderr_text;
   EXPECT_NE(ran.stdout_text.find("All checks passed"), std::string::npos)
       << backend << ": " << ran.stdout_text;
+}
+
+// What a design built with the option does.
+TEST(LyraCoalescedCombUpdates, AReaderIsToldTheNetChange) {
+  ExpectCoalescedChecksPass("main.sv", {});
+}
+
+// It answers the same whether or not a run that cannot matter is left out.
+TEST(LyraCoalescedCombUpdates, AProcessLeftOutAnswersAsOneThatIsNot) {
+  const std::string foreign =
+      ResolveDeclaredInput("tests/coalesced_comb_updates/written_within.c")
+          .string();
+  for (const std::string hints :
+       {"--process-hints=+Demanded", "--process-hints=-Demanded"}) {
+    SCOPED_TRACE(hints);
+    ExpectCoalescedChecksPass("idle_runs.sv", {hints});
+    ExpectCoalescedChecksPass(
+        "written_within.sv", {hints, "--dpi-link", foreign});
+  }
+}
+
+// What two hundred more changes of a clock add to the run of a design of so
+// many gates of each kind, all shut: nothing but the clock's own runs, however
+// many gates there are. The gates are a latch and what it gates, a gate giving
+// a variable of its own, one giving a bit of a vector the others give too, and
+// one giving a default that then stands.
+TEST(LyraCoalescedCombUpdates, AShutGateIsNotRunByItsClock) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto dir = *tmp_or;
+  const auto added_by_changes = [&](int gates, std::string_view hints) {
+    const auto runs_over = [&](int changes) {
+      const std::string name = std::format("gates{}_{}", gates, changes);
+      WriteFile(
+          dir / (name + ".sv"),
+          std::format(
+              "module Test;\n"
+              "  localparam N = {};\n"
+              "  logic clk = 0;\n"
+              "  logic en[N], latched[N], own[N], defaulted[N];\n"
+              "  logic [N-1:0] shared;\n"
+              "  initial foreach (en[i]) en[i] = 0;\n"
+              "  for (genvar i = 0; i < N; i++) begin : g\n"
+              "    logic held;\n"
+              "    always_latch if (!clk) held = en[i];\n"
+              "    always_comb latched[i] = clk & held;\n"
+              "    always_comb own[i] = clk & en[i];\n"
+              "    always_comb shared[i] = clk & en[i];\n"
+              "    always_comb begin\n"
+              "      defaulted[i] = 0;\n"
+              "      if (en[i]) defaulted[i] = clk;\n"
+              "    end\n"
+              "  end\n"
+              "  initial begin\n"
+              "    repeat ({}) #1 clk = ~clk;\n"
+              "    en[0] = 1;\n"
+              "    repeat (2) begin\n"
+              "      #1 clk = ~clk;\n"
+              "      #1 if (own[0] !== clk || shared[0] !== clk ||\n"
+              "             defaulted[0] !== clk || own[1] !== 0) $fatal(1);\n"
+              "    end\n"
+              "  end\n"
+              "endmodule\n",
+              gates, changes));
+      const std::filesystem::path stats_file = dir / (name + ".json");
+      const auto ran = RunLyraFrom(
+          lyra, dir,
+          std::format(
+              "run --backend {} --cache-dir store --coalesce-comb-updates "
+              "--runtime-statistics {} --top Test {}.sv -- +lyra+stats={}",
+              backend, hints, name, stats_file.string()));
+      EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+      return ReadJson(stats_file)["work"].value("Active executions run", -1);
+    };
+    return runs_over(400) - runs_over(200);
+  };
+  EXPECT_EQ(added_by_changes(4, "--process-hints=+Demanded"), 200);
+  EXPECT_EQ(added_by_changes(16, "--process-hints=+Demanded"), 200);
+  EXPECT_EQ(
+      added_by_changes(4, "--process-hints=-Demanded"), 200 * (1 + (5 * 4)));
 }
 
 // A build whose every input answers as it did for an earlier build on the same

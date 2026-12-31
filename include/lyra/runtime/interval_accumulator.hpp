@@ -191,6 +191,9 @@ struct IntervalAccumulator : IntrusiveListNode {
   // `parts` holds.
   std::vector<BitsOriginalAt> bits;
   Observable* place = nullptr;
+  // How many changes the design had told as a per-interval observer of the
+  // place was last to be told of one, as far as the place keeps that.
+  std::uint64_t changed_at = 0;
 
   [[nodiscard]] auto Empty() const -> bool {
     return parts.empty() && bits.empty();

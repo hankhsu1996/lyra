@@ -639,7 +639,10 @@ void Reach(RuntimeEffects& effects, WaitMembership& membership) {
               effects.Wake(woken);
             }
           },
-          [&](Reaction* reaction) { reaction->Reached(effects, membership); },
+          [&](Reaction* reaction) {
+            membership.reached_since_asked = true;
+            reaction->Reached(effects, membership);
+          },
           [&](Fanout* fanout) { fanout->Reached(effects); },
           [&](ClockedEdge* edge) { edge->Reached(effects); },
           [&](ProgramThreads* program) { program->RootsEnded(effects); },

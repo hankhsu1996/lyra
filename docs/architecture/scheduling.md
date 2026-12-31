@@ -510,11 +510,20 @@ otherwise, its reader comparing the part's value as above. A class property's wr
 occurrence that is no write of a variable, are told as they land.
 
 The interval ends as the execution ends, and whenever such a reader begins or stops listening --
-armed, stopped or started again, or moved by a force or a release -- so none is told what changed
-before it listened, nor misses what changed while it did. It ends for every per-interval observer at
-once, which is the dialect's stated limit: a reader beginning or stopping to listen while another
-procedure's execution is under way cuts that execution's interval in two, so a change the whole
-execution cancels can be told, and its reader run once more.
+armed, stopped or started again, or moved by a force or a release while it waits -- so none is told
+what changed before it listened, nor misses what changed while it did. It ends for every
+per-interval observer at once, which is the dialect's stated limit: a reader beginning or stopping
+to listen while another procedure's execution is under way cuts that execution's interval in two, so
+a change the whole execution cancels can be told, and its reader run once more.
+
+Such a reader is left out of the changes that cannot matter to it as any other process is (below),
+and leaving a wait or taking one up again for that ends no interval. It leaves once its own
+execution has ended, when no interval is open. A write of another's execution may bring it back to a
+wait, and the variable has kept its originals since that execution began, whoever listened, so the
+reader is told as the execution ends exactly what it would have been told had it never left. Cutting
+the interval there would tell every other reader a value its writer may still take back. A name that
+comes to be kept in a place of its own meanwhile (below) is there from what it showed, and filling
+the place is no change, whatever the place held when a name was last kept in it.
 
 ### One membership primitive for every wait and queue
 
@@ -1172,7 +1181,13 @@ one foreign call changes the input and the output before the process's turn, the
 the output, and what is written after the process had its turn stands. A variable whose wait was
 left keeps when it last changed, the run keeps when the Active region was last empty, and each
 process that is away when its last run began, all as counts of the changes told. A variable no
-process left keeps nothing.
+process left keeps nothing. For a reader told by the interval, what counts as a change is what would
+have been told to it, so a variable such a reader waited on keeps that time as well, beside the
+originals.
+
+A process that writes a default and then another value over it changes the variable twice in each
+run, and an edge of it can be waited on. Such a run is not for nothing, so the process is run at
+every change of what it reads, whichever way the design is built.
 
 Being told of all of a variable covers each part of it, and costs a write of the variable nothing,
 where being told of a part has every write find which positions moved. But where processes each

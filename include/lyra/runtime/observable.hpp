@@ -189,16 +189,20 @@ class Observable {
   // Has the place keep, for its life, when it last changed, so that a process
   // that left its wait here can tell whether a change passed it by.
   void KeepWhenChanged();
-  // How many changes the design had told as it last changed, that change among
-  // them, as far as it kept that.
-  [[nodiscard]] auto ChangedAt() const noexcept -> std::uint64_t {
-    return observers_.InARecord() ? observers_.Record().changed_at : 0;
-  }
-  // Has the place count as never having changed: it was filled with what a name
-  // shows while no name was kept here, which is a change of none of them.
-  void ForgetWhenChanged();
+  // How many changes the design had told as an observer told of writes as
+  // `told` says was last to be told of a change here, that change among them,
+  // as far as the place kept that.
+  [[nodiscard]] auto ChangedAt(WritesTold told) const noexcept -> std::uint64_t;
+  // Has the place count as never having changed, in the open interval either:
+  // it was filled with what a name shows while no name was kept here, which is
+  // a change of none of them, whatever the place held before.
+  void ForgetChanges();
   // Has the place keep when it changed where `left`, which a name now kept here
-  // was kept at until now, does, counting what `left` kept as its own.
+  // was kept at until now, does, counting what `left` kept as its own. No
+  // interval holds an original of `left` then, so none has a change still to
+  // tell of it: a place names share is written by the update giving them alone,
+  // and a name goes back to one as such an update ends, and an update runs
+  // between executions, where no interval is open.
   void CarryWhenChanged(const Observable& left);
 
   // Has the processes `used`, which is of this place, says are to be told told
@@ -258,8 +262,13 @@ class Observable {
   // lasts as long as the run, and reaching one that has ended queues nothing.
   void Withdraw(const VariablePart& part, WaitMembership& membership);
 
-  // Whether a change places what `membership` observes in the one queue design
-  // code runs in, asking nothing of the change or of what observes.
+  // Whether what `membership` observes is placed in the one queue design code
+  // runs in once it is told of a change, asking nothing of the change or of
+  // what observes.
+  [[nodiscard]] static auto IsPlacedByBeingTold(
+      const WaitMembership& membership) -> bool;
+  // Whether that holds of every change as it lands, none being kept from it
+  // until an interval ends.
   [[nodiscard]] static auto IsReachedAlone(const WaitMembership& membership)
       -> bool;
 
@@ -483,9 +492,11 @@ class Observable {
     std::unique_ptr<IntervalAccumulator> accumulator;
     std::unique_ptr<PreponedSnapshot> preponed;
     std::unique_ptr<VariableTakeovers> takeovers;
-    // How many changes the design had told as the place last changed, and
-    // whether that is kept for a wait that was left, so that a change is told
-    // though no wait stands.
+    // How many changes the design had told as the place last changed, which is
+    // when an observer told of each write was last to be told, and whether that
+    // is kept for a wait that was left, so that a change is told though no wait
+    // stands. The same time of an observer told per interval is kept beside the
+    // originals.
     std::uint64_t changed_at = 0;
     bool keeps_when_changed = false;
     // Whether the place stays in it once the processes to be told are.
@@ -596,6 +607,9 @@ class Observable {
   [[nodiscard]] auto NodeOf(const PartPath& at) const -> Node*;
   // The same, made if no wait has needed it yet.
   [[nodiscard]] auto EnsureNodeOf(const PartPath& at) -> Node&;
+  // What keeps the originals of the parts an interval modifies, made if no
+  // per-interval observer has needed it yet.
+  auto EnsureAccumulator() -> IntervalAccumulator&;
 
   // Places each wait of `enrolled` that is not already queued in the one queue
   // they are all placed into, an update at its front and the rest at its back,

@@ -30,7 +30,7 @@ auto PlaceOf(const Trigger& trigger) -> WatchedPlace {
 // what its place names and for nothing else.
 auto WaitsForAnyChangeOfAll(
     const Trigger& trigger, const WaitMembership& membership) -> bool {
-  return Observable::IsReachedAlone(membership) &&
+  return Observable::IsPlacedByBeingTold(membership) &&
          !support::IsAnEdge(trigger.edge) && !trigger.part.run.has_value() &&
          trigger.part.path == PlaceOf(trigger).Path();
 }
@@ -177,8 +177,9 @@ auto DemandedWaits::LeftAndChangedSince(std::uint64_t turn_came) const
     -> WaitMembership* {
   const std::uint64_t since = std::max(turn_came, told_as_last_run_began_);
   const auto input = std::ranges::find_if(inputs_, [&](const OnPlace& each) {
-    return !each.membership->Linked() &&
-           each.place.ReportedTo()->ChangedAt() > since;
+    const WaitMembership& left = *each.membership;
+    return !left.Linked() &&
+           each.place.ReportedTo()->ChangedAt(left.told) > since;
   });
   return input != inputs_.end() ? input->membership : nullptr;
 }

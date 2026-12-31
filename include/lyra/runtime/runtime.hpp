@@ -1113,45 +1113,56 @@ inline void Reaction::RunPassAlone(
   }
 }
 
+[[gnu::always_inline]] inline auto Reaction::ChangedNothingSince(
+    const RuntimeEffects& effects, std::uint64_t told_before) const -> bool {
+  return disposition_ == Disposition::kBlocked &&
+         effects.ChangesTold() == told_before;
+}
+
+// Asked only once as much was wasted as asking costs, so all of it together
+// never costs more than the waste did. An answer holds for the values there
+// are, and a clock among them holds another at the next run, so it is asked in
+// two runs in a row. Where both left nothing, it is asked again only once twice
+// as much was wasted, and at the last not before a run changes something.
+[[gnu::always_inline]] inline void Reaction::SettleWaitingForEvery(
+    RuntimeEffects& effects, std::uint64_t told_before) {
+  if (!ChangedNothingSince(effects, told_before)) {
+    StartCountingWastedRuns();
+  } else if (CountWastedRun()) {
+    const unsigned wasted = WastedRuns();
+    const unsigned first_of_two = wasted - (wasted % 2);
+    if (wasted == 1) {
+      WaitsItMayLeave()->BeginWaitingForEvery(0, effects.ChangesTold());
+    } else if (
+        wasted >= DemandedWaits::kRunsAskingCosts &&
+        std::has_single_bit(first_of_two)) {
+      WaitForWhatIsDemanded(effects);
+    }
+  }
+}
+
+[[gnu::always_inline]] inline void Reaction::SettleWhileAway(
+    RuntimeEffects& effects, std::uint64_t told_before) {
+  if (ChangedNothingSince(effects, told_before)) {
+    AskAgainWhereAwayPays(effects);
+  } else {
+    WaitForEveryInput(effects);
+  }
+}
+
 // Kept in the loop of the executions, since nearly every pass ends it after a
 // compare or two, which the call would cost more than.
 [[gnu::always_inline]] inline void Reaction::SettleWhatItWaitsFor(
     RuntimeEffects& effects, std::uint64_t told_before) {
-  // Asked only once as much was wasted as asking costs, so all of it together
-  // never costs more than the waste did. An answer holds for the values there
-  // are, and a clock among them holds another at the next run, so it is asked
-  // in two runs in a row. Where both left nothing, it is asked again only once
-  // twice as much was wasted, and at the last not before a run changes
-  // something.
-  const auto changed_nothing = [&] {
-    return disposition_ == Disposition::kBlocked &&
-           effects.ChangesTold() == told_before;
-  };
   switch (RunBy()) {
     [[likely]] case RunsBy::kItsPass:
     case RunsBy::kItsEntry:
       return;
     case RunsBy::kItsPassThenAsked:
-      if (!changed_nothing()) {
-        StartCountingWastedRuns();
-      } else if (CountWastedRun()) {
-        const unsigned wasted = WastedRuns();
-        const unsigned first_of_two = wasted - (wasted % 2);
-        if (wasted == 1) {
-          WaitsItMayLeave()->BeginWaitingForEvery(0, effects.ChangesTold());
-        } else if (
-            wasted >= DemandedWaits::kRunsAskingCosts &&
-            std::has_single_bit(first_of_two)) {
-          WaitForWhatIsDemanded(effects);
-        }
-      }
+      SettleWaitingForEvery(effects, told_before);
       return;
     case RunsBy::kItsPassThenAskedWhileAway:
-      if (changed_nothing()) {
-        AskAgainWhereAwayPays(effects);
-      } else {
-        WaitForEveryInput(effects);
-      }
+      SettleWhileAway(effects, told_before);
       return;
   }
 }
