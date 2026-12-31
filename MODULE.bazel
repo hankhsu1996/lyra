@@ -211,8 +211,9 @@ filegroup(
 # The UVM class library, pinned as the benchmark suite is and fetched only by
 # the targets that name it: UVM 1.2's examples, which are cases, with the
 # corrections `third_party/uvm_1_2` states for the examples that break the
-# standard. The UVM 1.2 those examples are built against, and uvm-core, the
-# library of IEEE 1800.2-2020, are among the ports Lyra ships, below.
+# standard or rest on an order it leaves open. The UVM 1.2 those examples are
+# built against, and uvm-core, the library of IEEE 1800.2-2020, are among the
+# ports Lyra ships, below.
 http_archive(
     name = "uvm_1_2",
     build_file_content = """
@@ -224,6 +225,7 @@ filegroup(
 """,
     patch_strip = 1,
     patches = [
+        "//third_party/uvm_1_2:codec_interrupt_hand_over.patch",
         "//third_party/uvm_1_2:coverage_sample_override.patch",
         "//third_party/uvm_1_2:include_the_macros_not_the_package.patch",
         "//third_party/uvm_1_2:primer_array_argument.patch",

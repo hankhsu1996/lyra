@@ -1,0 +1,31 @@
+The codec example's environment serves one interrupt in two threads, and a
+thread that finds the interrupt is not its own lets go of it and waits until
+the other has let go too. With the interrupt still raised it then takes it
+again in the same time step, so a thread waiting for both to have let go is
+woken only to find the variable set again: a process woken by an event runs
+when the simulator comes to it, after others the same step may run first
+(IEEE 1800-2023 4.7, 9.4.3). The two can go on so until the example's time
+limit, and whether they do moves with the random values the stimulus draws.
+Let one clock pass before the interrupt is taken again, so that the other
+thread sees it let go.
+
+Not sent to the suite, since UVM 1.2 is a closed Accellera release.
+
+--- a/examples/integrated/codec/tb_env.svh
++++ b/examples/integrated/codec/tb_env.svh
+@@ -293,6 +293,7 @@
+          if (!regmodel.IntSrc.RxHigh.get() && !m_in_shutdown) begin
+             m_isr[RX_ISR] = 0;
+             wait (!m_isr);
++            @(posedge vif.clk);
+             continue;
+          end
+ 
+@@ -347,6 +348,7 @@
+                if (!regmodel.IntSrc.TxLow.get()) begin
+                   m_isr[TX_ISR] = 0;
+                   wait (!m_isr);
++                  @(posedge vif.clk);
+                   continue;
+                end
+ 

@@ -19,26 +19,27 @@ name: Instruction Count
 # counted against its parent, and the table is the run's summary; nothing is
 # posted where it would notify anyone. Both sides' counts are kept on the merge
 # as a git note, so how far any range of merges moved is read later as the
-# product of each merge's change. A branch can be counted before it merges, or
-# any revision against another, by dispatching this workflow, which keeps no
-# note. The cases and designs are head's, in the forms head reads, and only
-# `tools/bench`, which counts them, is the commit this workflow runs from, so
-# old revisions are counted and split as a merge today is, and a branch that
-# changes how things are counted is dispatched from itself. It goes red only
-# where counting itself broke -- a job that counted nothing, a note not kept --
-# and never on what a count says: a rise, or a measurement head could not
-# count, is in the table and the note, and is read from there with every other
-# merge's, which a red mark on one commit cannot do.
+# product of each merge's change. A branch can be counted before it merges, by
+# dispatching this workflow on it, or any commit against another, by naming the
+# two; neither keeps a note. The cases and designs are head's, in the forms
+# head reads, and only `tools/bench`, which counts them, is the commit this
+# workflow runs from, so old revisions are counted and split as a merge today
+# is, and a branch that changes how things are counted is dispatched from
+# itself. It goes red only where counting itself broke -- a job that counted
+# nothing, a note not kept -- and never on what a count says: a rise, or a
+# measurement head could not count, is in the table and the note, and is read
+# from there with every other merge's, which a red mark on one commit cannot
+# do.
 on:
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
       head:
-        description: The revision measured, such as a branch
-        required: true
+        description: The commit measured; the one this is dispatched on if empty
+        required: false
       base:
-        description: The revision compared against; the head's parent if empty
+        description: The commit compared against; where head left main if empty
         required: false
 
 permissions:
@@ -64,6 +65,10 @@ jobs:
         with:
           fetch-depth: 0
 
+      # A run can wait hours for its turn, and by then a branch may have merged
+      # and gone, or main moved. So what is measured is the commit the run was
+      # started on, and a branch's base is where it left main; a commit of main
+      # is compared with its parent.
       - name: Choose the revisions
         id: revisions
         env:
@@ -72,7 +77,13 @@ jobs:
         run: |
           head=$(git rev-parse --verify "origin/$HEAD^{commit}" 2>/dev/null \
             || git rev-parse --verify "$HEAD^{commit}")
-          base=$(git rev-parse --verify "${BASE:-$head^}^{commit}")
+          if [[ -z "$BASE" ]]; then
+            BASE=$(git merge-base origin/main "$head")
+            if [[ "$BASE" == "$head" ]]; then
+              BASE=$head^
+            fi
+          fi
+          base=$(git rev-parse --verify "$BASE^{commit}")
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "head=$head" >> "$GITHUB_OUTPUT"
 
