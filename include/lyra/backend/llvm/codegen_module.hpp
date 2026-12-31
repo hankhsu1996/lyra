@@ -21,6 +21,7 @@
 #include "lyra/backend/llvm/emit.hpp"
 #include "lyra/backend/llvm/fn_abi.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
+#include "lyra/backend/llvm/operand_value.hpp"
 #include "lyra/backend/llvm/type_realization.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/sink.hpp"
@@ -173,11 +174,10 @@ class CodeGenModule {
       -> llvm::FunctionCallee;
   // What a callee a call crosses to as `abi` arranges is handed ahead of the
   // storage its answer is built in, given the operands the call states. Each
-  // thing an entry is told of a type is a constant; an operand that is a
-  // structure crosses as its fields, read off it where `builder` stands.
+  // thing an entry is told of a type is a constant, and an operand held in two
+  // registers crosses as the two.
   auto BuildCallArgs(
-      llvm::IRBuilderBase& builder, const LlvmFnAbi& abi,
-      std::span<llvm::Value* const> operands)
+      const LlvmFnAbi& abi, std::span<const OperandValue> operands)
       -> diag::Result<std::vector<llvm::Value*>>;
   // What a callee is told of a type, as the arguments it crosses as, appended
   // to `args`.
@@ -185,7 +185,7 @@ class CodeGenModule {
       -> diag::Result<void>;
   // The arguments the operand `value` crosses as, appended to `args`.
   auto BuildCallArg(
-      llvm::IRBuilderBase& builder, const PassMode& mode, llvm::Value* value,
+      const PassMode& mode, const OperandValue& value,
       std::vector<llvm::Value*>& args) -> diag::Result<void>;
   // One step of the life of a value of `type`, emitted where `builder`
   // stands, as the unit says it is carried out: a copy or a move takes where
@@ -227,7 +227,7 @@ class CodeGenModule {
   // `value`, an immediate of `type`, as the registers it is computed with,
   // read out of the data it is laid out as.
   auto ImmediateConstant(lir::TypeId type, const lir::Constant& value)
-      -> llvm::Constant*;
+      -> OperandValue;
   // One of the unit's constants: data laid out as a value of its type is, whose
   // address is where the value lies. The module defines the ones its code and
   // its definitions name.

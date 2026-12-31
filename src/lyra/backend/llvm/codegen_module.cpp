@@ -46,6 +46,7 @@
 #include "lyra/backend/llvm/fn_abi.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
 #include "lyra/backend/llvm/machine_signature.hpp"
+#include "lyra/backend/llvm/operand_value.hpp"
 #include "lyra/backend/llvm/runtime_entry.hpp"
 #include "lyra/backend/llvm/type_realization.hpp"
 #include "lyra/base/internal_error.hpp"
@@ -307,26 +308,21 @@ auto CodeGenModule::UnitFunction(lir::FunctionId function) -> llvm::Function* {
 
 namespace {
 
-// The arguments `value` is handed over as, appended to `args`: a structure's
-// fields one after another, each expanded in turn and read off it where
-// `builder` stands, and any other value as itself. A structure is expanded, as
-// clang's `ABIArgInfo::Expand` expands one, nested records included, so every
-// argument a call hands over is a scalar or an address, which lands where its
-// own kind says on every target; one handed whole lands where that target's
-// rules for structures put it. The type a callee is declared at is expanded
-// the same way.
-void AppendExpandedArgs(
-    llvm::IRBuilderBase& builder, llvm::Value* value,
-    std::vector<llvm::Value*>& args) {
-  auto* structure = llvm::dyn_cast<llvm::StructType>(value->getType());
-  if (structure == nullptr) {
-    args.push_back(value);
-    return;
-  }
-  for (unsigned field = 0; field < structure->getNumElements(); ++field) {
-    AppendExpandedArgs(
-        builder, builder.CreateExtractValue(value, {field}), args);
-  }
+// The arguments `value` is handed over as, appended to `args`: the registers it
+// is held in, one after another. So every argument a call hands over is a
+// scalar or an address, which lands where its own kind says on every target; a
+// pair handed as one structure lands where that target's rules for structures
+// put it. The type a callee is declared at has a parameter for each.
+void AppendRegisters(
+    const OperandValue& value, std::vector<llvm::Value*>& args) {
+  std::visit(
+      Overloaded{
+          [&](llvm::Value* scalar) { args.push_back(scalar); },
+          [&](const ScalarPair& pair) {
+            args.push_back(pair.first);
+            args.push_back(pair.second);
+          }},
+      value);
 }
 
 }  // namespace
@@ -373,8 +369,7 @@ auto CodeGenModule::UnitFunctionByAddress(lir::FunctionId function)
       args.push_back(handed);
       continue;
     }
-    AppendExpandedArgs(
-        builder, types_.Load(builder, immediate->type, handed), args);
+    AppendRegisters(types_.Load(builder, immediate->type, handed), args);
   }
   if (std::holds_alternative<ReturnIndirect>(entered.ret)) {
     args.push_back(entry->getArg(next));
@@ -383,7 +378,8 @@ auto CodeGenModule::UnitFunctionByAddress(lir::FunctionId function)
   call->setAttributes(types_.AttributesOf(entered));
   if (answered != nullptr) {
     llvm::Value* const out = entry->getArg(next);
-    types_.Store(builder, answered->type, call, out);
+    types_.Store(
+        builder, answered->type, FromScalarOrPackedPair(builder, call), out);
     builder.CreateRet(out);
   } else if (call->getType()->isVoidTy()) {
     builder.CreateRetVoid();
@@ -461,8 +457,7 @@ auto CodeGenModule::FourStateArg(const value::IntegralShape& shape)
 }
 
 auto CodeGenModule::BuildCallArgs(
-    llvm::IRBuilderBase& builder, const LlvmFnAbi& abi,
-    std::span<llvm::Value* const> operands)
+    const LlvmFnAbi& abi, std::span<const OperandValue> operands)
     -> diag::Result<std::vector<llvm::Value*>> {
   if (operands.size() != abi.args.size()) {
     throw InternalError(
@@ -509,7 +504,7 @@ auto CodeGenModule::BuildCallArgs(
     if (i == operands.size()) {
       break;
     }
-    auto crossed = BuildCallArg(builder, abi.args[i].mode, operands[i], args);
+    auto crossed = BuildCallArg(abi.args[i].mode, operands[i], args);
     if (!crossed) {
       return std::unexpected(std::move(crossed.error()));
     }
@@ -566,10 +561,10 @@ auto CodeGenModule::AppendTypeArg(
 }
 
 auto CodeGenModule::BuildCallArg(
-    llvm::IRBuilderBase& builder, const PassMode& mode, llvm::Value* value,
+    const PassMode& mode, const OperandValue& value,
     std::vector<llvm::Value*>& args) -> diag::Result<void> {
   const auto alone = [&] -> diag::Result<void> {
-    AppendExpandedArgs(builder, value, args);
+    AppendRegisters(value, args);
     return {};
   };
   return std::visit(
@@ -579,7 +574,7 @@ auto CodeGenModule::BuildCallArg(
           [&](const PassWithExtent& with) -> diag::Result<void> {
             const value::IntegralShape shape =
                 types_.RequiredIntegralShapeOf(with.type);
-            AppendExpandedArgs(builder, value, args);
+            AppendRegisters(value, args);
             args.push_back(WidthArg(shape));
             args.push_back(FourStateArg(shape));
             return {};
@@ -587,7 +582,7 @@ auto CodeGenModule::BuildCallArg(
           [&](const PassWithShape& with) -> diag::Result<void> {
             const value::IntegralShape shape =
                 types_.RequiredIntegralShapeOf(with.type);
-            AppendExpandedArgs(builder, value, args);
+            AppendRegisters(value, args);
             args.push_back(WidthArg(shape));
             args.push_back(
                 llvm::ConstantInt::getBool(
@@ -600,19 +595,21 @@ auto CodeGenModule::BuildCallArg(
             if (!type_object) {
               return std::unexpected(std::move(type_object.error()));
             }
-            AppendExpandedArgs(builder, value, args);
+            AppendRegisters(value, args);
             args.push_back(*type_object);
             return {};
           },
           [&](const PassWithWidth& with) -> diag::Result<void> {
-            AppendExpandedArgs(builder, value, args);
+            AppendRegisters(value, args);
             args.push_back(WidthArg(types_.RequiredIntegralShapeOf(with.type)));
             return {};
           },
           [&](const PassWithCount& with) -> diag::Result<void> {
-            AppendExpandedArgs(builder, value, args);
+            AppendRegisters(value, args);
             args.push_back(
-                builder.getInt64(types_.LayoutOfArray(with.type).count));
+                llvm::ConstantInt::get(
+                    llvm::Type::getInt64Ty(*context_),
+                    types_.LayoutOfArray(with.type).count));
             return {};
           }},
       mode);
@@ -754,7 +751,8 @@ auto CodeGenModule::EmitLibraryStep(
   const LlvmFnAbi abi = AtMachineTypes(
       *this,
       ArrangeLibraryStep(unit_->types, type, object, op, operands.size()), ret);
-  auto crossed = BuildCallArgs(builder, abi, operands);
+  auto crossed = BuildCallArgs(
+      abi, std::vector<OperandValue>(operands.begin(), operands.end()));
   if (!crossed) {
     return std::unexpected(std::move(crossed.error()));
   }
@@ -1056,7 +1054,7 @@ auto CodeGenModule::ValueData(lir::TypeId type, const lir::Constant& value)
 }
 
 auto CodeGenModule::ImmediateConstant(
-    lir::TypeId type, const lir::Constant& value) -> llvm::Constant* {
+    lir::TypeId type, const lir::Constant& value) -> OperandValue {
   llvm::Constant* const data = ValueData(type, value);
   const llvm::DataLayout& layout = module_->getDataLayout();
   const auto read = [&](llvm::Type* as, std::uint64_t offset) {
@@ -1073,13 +1071,12 @@ auto CodeGenModule::ImmediateConstant(
   if (pair == nullptr) {
     return read(types_.Map(type), 0);
   }
-  std::vector<llvm::Constant*> planes;
-  for (unsigned i = 0; i < pair->getNumElements(); ++i) {
-    planes.push_back(read(
-        pair->getElementType(i),
-        layout.getStructLayout(pair)->getElementOffset(i)));
-  }
-  return llvm::ConstantStruct::get(pair, planes);
+  const auto plane = [&](unsigned index) {
+    return read(
+        pair->getElementType(index),
+        layout.getStructLayout(pair)->getElementOffset(index));
+  };
+  return ScalarPair{.first = plane(0), .second = plane(1)};
 }
 
 auto CodeGenModule::AddressData(const lir::Constant& address)
@@ -1432,8 +1429,8 @@ auto CodeGenModule::BuildMemberStorage(
   const LlvmFnAbi abi = AtMachineTypes(
       *this, ArrangeMemberBuild(*unit_, type, storage),
       ReturnDirect{.type = result});
-  const std::array<llvm::Value*, 1> operands{at};
-  auto args = BuildCallArgs(builder, abi, operands);
+  const std::array<OperandValue, 1> operands{at};
+  auto args = BuildCallArgs(abi, operands);
   if (!args) {
     return std::unexpected(std::move(args.error()));
   }

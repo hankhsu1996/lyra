@@ -30,6 +30,7 @@
 #include "lyra/backend/llvm/fn_abi.hpp"
 #include "lyra/backend/llvm/integral_planes.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
+#include "lyra/backend/llvm/operand_value.hpp"
 #include "lyra/backend/llvm/runtime_entry.hpp"
 #include "lyra/backend/llvm/target_lowering.hpp"
 #include "lyra/base/component_index.hpp"
@@ -210,8 +211,8 @@ auto CodeGenFunction::LowerEndAndReplaceInto(
 
 auto CodeGenFunction::LowerRvalue(
     const lir::Rvalue& value, const DestinationRef& destination)
-    -> diag::Result<llvm::Value*> {
-  using Lowered = diag::Result<llvm::Value*>;
+    -> diag::Result<OperandValue> {
+  using Lowered = diag::Result<OperandValue>;
   const lir::TypeId result_type = TypeOf(destination);
   return std::visit(
       Overloaded{
@@ -250,12 +251,12 @@ auto CodeGenFunction::LowerRvalue(
 
 auto CodeGenFunction::LoadPlace(
     const lir::Place& place, lir::TypeId result_type)
-    -> diag::Result<llvm::Value*> {
+    -> diag::Result<OperandValue> {
   auto address = ContentsAddress(place, result_type);
   if (!address) {
-    return address;
+    return std::unexpected(std::move(address.error()));
   }
-  return LoadOperand(builder_, result_type, *address);
+  return LoadOperand(result_type, *address);
 }
 
 // What a place holds lies where its storage says, whatever storage that is: a
@@ -372,11 +373,11 @@ auto CodeGenFunction::LowerStore(const lir::StoreInstr& store)
   const lir::TypeId stored = OperandType(store.value);
   // The store `entry` carries out, made on `storage`.
   const auto stored_by = [&](const EntryCall& entry, llvm::Value* storage,
-                             llvm::Value* value) -> Lowered {
+                             const OperandValue& value) -> Lowered {
     const LlvmFnAbi abi = AtMachineTypes(
         *module_, entry.abi, ReturnDirect{.type = module_->Types().Void()});
-    const std::array<llvm::Value*, 2> values{storage, value};
-    auto args = module_->BuildCallArgs(builder_, abi, values);
+    const std::array<OperandValue, 2> values{storage, value};
+    auto args = module_->BuildCallArgs(abi, values);
     if (!args) {
       return std::unexpected(std::move(args.error()));
     }
@@ -385,13 +386,13 @@ auto CodeGenFunction::LowerStore(const lir::StoreInstr& store)
   };
   // A store writes into a value that is already there, so whatever names that
   // storage goes on naming it.
-  const auto written_over = [&](llvm::Value* value,
+  const auto written_over = [&](const OperandValue& value,
                                 llvm::Value* address) -> Lowered {
     if (!HasAggregateEvaluationKind(stored)) {
       StoreInto(PlaceRef{.address = address, .type = stored}, value, builder_);
       return nullptr;
     }
-    auto assigned = AssignValue(stored, value, address);
+    auto assigned = AssignValue(stored, ScalarOf(value), address);
     if (!assigned) {
       return std::unexpected(std::move(assigned.error()));
     }
@@ -432,14 +433,14 @@ auto CodeGenFunction::LowerStore(const lir::StoreInstr& store)
           [&](const CellEntryStore& cell) -> Lowered {
             return at_the_place(
                 [&] { return lowered_for(cell.entry); },
-                [&](llvm::Value* value, llvm::Value* address) {
+                [&](const OperandValue& value, llvm::Value* address) {
                   return stored_by(cell.entry, address, value);
                 });
           },
           [&](const CellStore& cell) -> Lowered {
             return at_the_place(
                 [&] { return LowerOperand(store.value); },
-                [&](llvm::Value* value, llvm::Value* address) {
+                [&](const OperandValue& value, llvm::Value* address) {
                   return written_over(
                       value, HeldContentsAt(address, cell.contents));
                 });
@@ -477,7 +478,7 @@ auto CodeGenFunction::FilledWithZeros(
 // and any other is stored there as the assignment puts it.
 auto CodeGenFunction::LowerUse(
     const lir::UseInstr& use, const DestinationRef& destination)
-    -> diag::Result<llvm::Value*> {
+    -> diag::Result<OperandValue> {
   if (!HasAggregateEvaluationKind(TypeOf(destination))) {
     return LowerOperand(use.operand);
   }
@@ -500,8 +501,9 @@ auto CodeGenFunction::LowerUse(
   return std::visit(
       Overloaded{
           [&](const PendingOperand&) { return value; },
-          [&](const PlaceRef& place) -> diag::Result<llvm::Value*> {
-            auto relocated = RelocateValue(place.type, *value, place.address);
+          [&](const PlaceRef& place) -> diag::Result<OperandValue> {
+            auto relocated =
+                RelocateValue(place.type, ScalarOf(*value), place.address);
             if (!relocated) {
               return std::unexpected(std::move(relocated.error()));
             }
@@ -556,7 +558,7 @@ auto CodeGenFunction::ResolvePlaceAddress(
 
   const auto* use = std::get_if<lir::Use>(&place.base);
   if (lir::IsPlaceLocal(*fn_, place.base)) {
-    address = values_.at(use->value);
+    address = ScalarOf(values_.at(use->value));
   } else {
     // A value base refers to storage, so opening it is what the base value
     // already answers; the dereference is the step that says the storage is
@@ -570,7 +572,7 @@ auto CodeGenFunction::ResolvePlaceAddress(
           "llvm codegen: a place over a value base must open with a "
           "dereference");
     }
-    auto base = LowerOperand(place.base);
+    auto base = LowerScalarOperand(place.base);
     if (!base) {
       return std::unexpected(std::move(base.error()));
     }
@@ -665,7 +667,7 @@ auto CodeGenFunction::ResolvePlaceAddress(
             // where that is, as the library lays its own out.
             [&](const lir::IndexProjection& element)
                 -> diag::Result<llvm::Value*> {
-              auto index = LowerOperand(element.index);
+              auto index = LowerScalarOperand(element.index);
               if (!index) {
                 return std::unexpected(std::move(index.error()));
               }
@@ -737,15 +739,17 @@ auto CodeGenFunction::ArrayElementAddress(
   // A position names an element where none of its bits is unknown and its
   // number, read unsigned so that a negative one is past every count, counts
   // one. A position held as a machine integer has no unknown bit.
-  const Planes named =
-      module_->Unit()
-              .types.Get(position.type)
-              .MachineIntegerSignedness()
-              .has_value()
-          ? Planes{.value = position.value,
-                   .unknown =
-                       llvm::ConstantInt::get(position.value->getType(), 0)}
-          : PositionPlanes(position);
+  const auto planes_of_machine = [&] {
+    llvm::Value* const value = ScalarOf(position.value);
+    return Planes{
+        .value = value, .unknown = llvm::ConstantInt::get(value->getType(), 0)};
+  };
+  const Planes named = module_->Unit()
+                               .types.Get(position.type)
+                               .MachineIntegerSignedness()
+                               .has_value()
+                           ? planes_of_machine()
+                           : PositionPlanes(position);
   llvm::Value* const known = builder_.CreateIsNull(named.unknown);
   llvm::Value* const counted = builder_.CreateICmpULT(
       builder_.CreateZExtOrTrunc(named.value, builder_.getInt64Ty()), count);
@@ -784,7 +788,7 @@ auto CodeGenFunction::CallNoElement(const EntryCall& entry)
     -> diag::Result<llvm::Value*> {
   const LlvmFnAbi abi = AtMachineTypes(
       *module_, entry.abi, ReturnDirect{.type = module_->Types().Ptr()});
-  auto args = module_->BuildCallArgs(builder_, abi, {});
+  auto args = module_->BuildCallArgs(abi, {});
   if (!args) {
     return std::unexpected(std::move(args.error()));
   }
@@ -907,8 +911,8 @@ auto CodeGenFunction::LowerAddrOf(
 
 auto CodeGenFunction::LowerBinary(
     const lir::BinaryInstr& binary, lir::TypeId result_type, llvm::Value* out)
-    -> diag::Result<llvm::Value*> {
-  using Lowered = diag::Result<llvm::Value*>;
+    -> diag::Result<OperandValue> {
+  using Lowered = diag::Result<OperandValue>;
   auto form = lowering_.OperatorFormOf(binary);
   if (!form) {
     return std::unexpected(std::move(form.error()));
@@ -922,11 +926,11 @@ auto CodeGenFunction::LowerBinary(
             return LowerMachineBinary(binary, machine.signedness);
           },
           [&](const AddressOffset&) -> Lowered {
-            auto address = LowerOperand(binary.lhs);
+            auto address = LowerScalarOperand(binary.lhs);
             if (!address) {
               return std::unexpected(std::move(address.error()));
             }
-            auto count = LowerOperand(binary.rhs);
+            auto count = LowerScalarOperand(binary.rhs);
             if (!count) {
               return std::unexpected(std::move(count.error()));
             }
@@ -1014,7 +1018,7 @@ auto CodeGenFunction::LowerBinary(
 
 auto CodeGenFunction::LowerEntryBinary(
     const lir::BinaryInstr& binary, const EntryCall& entry,
-    lir::TypeId result_type, llvm::Value* out) -> diag::Result<llvm::Value*> {
+    lir::TypeId result_type, llvm::Value* out) -> diag::Result<OperandValue> {
   auto lhs = LowerArgument(binary.lhs, entry.abi.args.at(0).mode);
   if (!lhs) {
     return std::unexpected(std::move(lhs.error()));
@@ -1023,11 +1027,11 @@ auto CodeGenFunction::LowerEntryBinary(
   if (!rhs) {
     return std::unexpected(std::move(rhs.error()));
   }
-  const std::array<llvm::Value*, 2> values{*lhs, *rhs};
+  const std::array<OperandValue, 2> values{*lhs, *rhs};
   llvm::Value* const built_in = StorageForAnswer(result_type, out);
   const auto call = [&](ReturnInfo ret) -> diag::Result<llvm::CallInst*> {
     const LlvmFnAbi abi = AtMachineTypes(*module_, entry.abi, ret);
-    auto args = module_->BuildCallArgs(builder_, abi, values);
+    auto args = module_->BuildCallArgs(abi, values);
     if (!args) {
       return std::unexpected(std::move(args.error()));
     }
@@ -1043,7 +1047,7 @@ auto CodeGenFunction::LowerEntryBinary(
       if (!called) {
         return std::unexpected(std::move(called.error()));
       }
-      return LoadOperand(builder_, result_type, built_in);
+      return LoadOperand(result_type, built_in);
     }
     // The entry answers the scalar, which is taken here as a value of the type
     // the instruction states.
@@ -1069,11 +1073,11 @@ auto CodeGenFunction::LowerEntryBinary(
 auto CodeGenFunction::LowerMachineBinary(
     const lir::BinaryInstr& binary, lir::Signedness signedness)
     -> diag::Result<llvm::Value*> {
-  auto lhs = LowerOperand(binary.lhs);
+  auto lhs = LowerScalarOperand(binary.lhs);
   if (!lhs) {
     return std::unexpected(std::move(lhs.error()));
   }
-  auto rhs = LowerOperand(binary.rhs);
+  auto rhs = LowerScalarOperand(binary.rhs);
   if (!rhs) {
     return std::unexpected(std::move(rhs.error()));
   }
@@ -1136,12 +1140,12 @@ auto CodeGenFunction::LowerMachineBinary(
 // as the one-bit value of the design the instruction states.
 auto CodeGenFunction::LowerIdentityComparison(
     const lir::BinaryInstr& binary, lir::TypeId result_type)
-    -> diag::Result<llvm::Value*> {
-  auto lhs = LowerOperand(binary.lhs);
+    -> diag::Result<OperandValue> {
+  auto lhs = LowerScalarOperand(binary.lhs);
   if (!lhs) {
     return std::unexpected(std::move(lhs.error()));
   }
-  auto rhs = LowerOperand(binary.rhs);
+  auto rhs = LowerScalarOperand(binary.rhs);
   if (!rhs) {
     return std::unexpected(std::move(rhs.error()));
   }
@@ -1176,7 +1180,7 @@ auto CodeGenFunction::LowerIdentityComparison(
 }
 
 auto CodeGenFunction::KnownComparisonAnswer(
-    llvm::Value* holds, lir::TypeId type) -> llvm::Value* {
+    llvm::Value* holds, lir::TypeId type) -> OperandValue {
   return ComparisonAnswer(
       Planes{.value = holds, .unknown = builder_.getFalse()}, type);
 }
@@ -1191,18 +1195,18 @@ auto CodeGenFunction::KnownComparisonAnswer(
 // values.
 auto CodeGenFunction::LowerRealBinary(
     const lir::BinaryInstr& binary, lir::TypeId result_type)
-    -> diag::Result<llvm::Value*> {
-  auto lhs = LowerOperand(binary.lhs);
+    -> diag::Result<OperandValue> {
+  auto lhs = LowerScalarOperand(binary.lhs);
   if (!lhs) {
     return std::unexpected(std::move(lhs.error()));
   }
-  auto rhs = LowerOperand(binary.rhs);
+  auto rhs = LowerScalarOperand(binary.rhs);
   if (!rhs) {
     return std::unexpected(std::move(rhs.error()));
   }
   llvm::Value* const left = *lhs;
   llvm::Value* const right = *rhs;
-  const auto compared = [&](llvm::Value* holds) -> llvm::Value* {
+  const auto compared = [&](llvm::Value* holds) {
     return KnownComparisonAnswer(holds, result_type);
   };
   switch (binary.op) {
@@ -1248,7 +1252,7 @@ auto CodeGenFunction::LowerRealBinary(
 
 auto CodeGenFunction::LowerUnary(
     const lir::UnaryInstr& unary, lir::TypeId result_type, llvm::Value* out)
-    -> diag::Result<llvm::Value*> {
+    -> diag::Result<OperandValue> {
   const lir::TypeId operand_type = OperandType(unary.operand);
   // A machine integer's operator is the machine instruction over one scalar.
   // This is how the reduced predicate a real's or a reference's `!` produces
@@ -1273,7 +1277,7 @@ auto CodeGenFunction::LowerUnary(
   // arrives here.
   if (module_->Unit().types.Get(operand_type).Is<lir::RealType>() &&
       unary.op == lir::UnaryOp::kMinus) {
-    return builder_.CreateFNeg(*operand);
+    return builder_.CreateFNeg(ScalarOf(*operand));
   }
   throw InternalError(
       "llvm codegen: a unary operator over a value no instruction computes -- "
@@ -1282,7 +1286,7 @@ auto CodeGenFunction::LowerUnary(
 
 auto CodeGenFunction::LowerMachineUnary(const lir::UnaryInstr& unary)
     -> diag::Result<llvm::Value*> {
-  auto operand = LowerOperand(unary.operand);
+  auto operand = LowerScalarOperand(unary.operand);
   if (!operand) {
     return std::unexpected(std::move(operand.error()));
   }
@@ -1290,8 +1294,11 @@ auto CodeGenFunction::LowerMachineUnary(const lir::UnaryInstr& unary)
   // instruction whichever way the sign bit is read.
   llvm::Value* const zero = llvm::ConstantInt::get((*operand)->getType(), 0);
   switch (unary.op) {
+    // A predicate is negated as a bit, as clang negates one.
     case lir::UnaryOp::kLogicalNot:
-      return builder_.CreateICmpEQ(*operand, zero);
+      return (*operand)->getType()->isIntegerTy(1)
+                 ? builder_.CreateNot(*operand)
+                 : builder_.CreateICmpEQ(*operand, zero);
     case lir::UnaryOp::kMinus:
       return builder_.CreateSub(zero, *operand);
     case lir::UnaryOp::kBitwiseNot:
@@ -1310,7 +1317,7 @@ auto CodeGenFunction::LowerMachineUnary(const lir::UnaryInstr& unary)
 // admits no other pair.
 auto CodeGenFunction::LowerCast(
     const lir::CastInstr& cast, const DestinationRef& destination)
-    -> diag::Result<llvm::Value*> {
+    -> diag::Result<OperandValue> {
   const lir::TypeId result_type = TypeOf(destination);
   const lir::TypeId operand_type = OperandType(cast.operand);
   const lir::TypePool& types = module_->Unit().types;
@@ -1350,15 +1357,16 @@ auto CodeGenFunction::LowerCast(
   // which a NaN does (LRM 12.4).
   if (types.Get(result_type).Is<lir::MachineBoolType>()) {
     if (types.Get(operand_type).Is<lir::UnmanagedRefType>()) {
-      return builder_.CreateIsNotNull(*operand);
+      return builder_.CreateIsNotNull(ScalarOf(*operand));
     }
     if (types.Get(operand_type).Is<lir::RealType>()) {
+      llvm::Value* const real = ScalarOf(*operand);
       return builder_.CreateFCmpUNE(
-          *operand, llvm::ConstantFP::getZero((*operand)->getType()));
+          real, llvm::ConstantFP::getZero(real->getType()));
     }
   }
   llvm::Type* const target = module_->Types().Map(result_type);
-  if ((*operand)->getType() == target) {
+  if (module_->Types().Map(operand_type) == target) {
     return *operand;
   }
   if (module_->Unit().types.Get(result_type).Is<lir::MachineBoolType>()) {
@@ -1367,8 +1375,7 @@ auto CodeGenFunction::LowerCast(
     // which stands for no value of the design and so belongs to no domain that
     // could name an entry.
     if (module_->Unit().types.Get(operand_type).MachineIntegerSignedness()) {
-      return builder_.CreateICmpNE(
-          *operand, llvm::ConstantInt::get((*operand)->getType(), 0));
+      return builder_.CreateIsNotNull(ScalarOf(*operand));
     }
     if (read_from.has_value()) {
       const std::array<OperandRef, 1> operands{
@@ -1380,7 +1387,7 @@ auto CodeGenFunction::LowerCast(
     if (!domain) {
       return std::unexpected(std::move(domain.error()));
     }
-    const std::array<llvm::Value*, 1> args{*operand};
+    const std::array<llvm::Value*, 1> args{ScalarOf(*operand)};
     return CallEntry(
         RuntimeSymbol(*domain, RuntimeOp::kToBool), target, Addresses(1), args);
   }
@@ -1392,7 +1399,7 @@ auto CodeGenFunction::LowerCast(
         "this as a bug");
   }
   return builder_.CreateIntCast(
-      *operand, target, *signedness == lir::Signedness::kSigned);
+      ScalarOf(*operand), target, *signedness == lir::Signedness::kSigned);
 }
 
 auto CodeGenFunction::BodyAt(llvm::Value* table, std::uint64_t slot)
@@ -1492,7 +1499,7 @@ auto CodeGenFunction::ExceptionSlot() -> llvm::Value* {
 auto CodeGenFunction::LowerInvoke(
     const lir::CallInstr& call, const DestinationRef& destination,
     llvm::BasicBlock* normal, llvm::function_ref<llvm::BasicBlock*()> unwind)
-    -> diag::Result<llvm::Value*> {
+    -> diag::Result<OperandValue> {
   invoke_dest_ = InvokeDest{.normal = normal, .unwind = unwind};
   auto answered = LowerCall(call, destination);
   invoke_dest_.reset();
@@ -1582,7 +1589,7 @@ auto CodeGenFunction::ResolveCall(
   if (!abi) {
     return std::unexpected(std::move(abi.error()));
   }
-  std::vector<llvm::Value*> operands;
+  std::vector<OperandValue> operands;
   operands.reserve(call.args.size());
   for (const auto& [arg, arranged] : std::views::zip(call.args, abi->args)) {
     auto lowered = LowerArgument(arg, arranged.mode);
@@ -1591,7 +1598,7 @@ auto CodeGenFunction::ResolveCall(
     }
     operands.push_back(*lowered);
   }
-  auto args = module_->BuildCallArgs(builder_, *abi, operands);
+  auto args = module_->BuildCallArgs(*abi, operands);
   if (!args) {
     return std::unexpected(std::move(args.error()));
   }
@@ -1651,7 +1658,7 @@ auto CodeGenFunction::EmitCallOrInvoke(
 auto CodeGenFunction::LowerAwaitResume(
     const lir::CallInstr& call, lir::TypeId result_type)
     -> diag::Result<llvm::Value*> {
-  auto execution = LowerOperand(call.args.at(0));
+  auto execution = LowerScalarOperand(call.args.at(0));
   if (!execution) {
     return std::unexpected(std::move(execution.error()));
   }
@@ -1684,8 +1691,8 @@ auto CodeGenFunction::LowerAwaitResume(
 
 auto CodeGenFunction::LowerCall(
     const lir::CallInstr& call, const DestinationRef& destination)
-    -> diag::Result<llvm::Value*> {
-  using Lowered = diag::Result<llvm::Value*>;
+    -> diag::Result<OperandValue> {
+  using Lowered = diag::Result<OperandValue>;
   return std::visit(
       Overloaded{
           [&](const OrdinaryCall&) {
@@ -1704,11 +1711,11 @@ auto CodeGenFunction::LowerCall(
             return LowerOperand(call.args.at(0));
           },
           [&](const GenerationElementAddress&) -> Lowered {
-            auto data = LowerOperand(call.args.at(1));
+            auto data = LowerScalarOperand(call.args.at(1));
             if (!data) {
               return std::unexpected(std::move(data.error()));
             }
-            auto index = LowerOperand(call.args.at(2));
+            auto index = LowerScalarOperand(call.args.at(2));
             if (!index) {
               return std::unexpected(std::move(index.error()));
             }
@@ -1747,7 +1754,7 @@ auto CodeGenFunction::LowerCall(
                 module_->Types().LayoutOf(alignment.type).layout.align);
           },
           [&](const ContentsWhereUnmarked& contents) -> Lowered {
-            return LowerOperand(call.args.at(0))
+            return LowerScalarOperand(call.args.at(0))
                 .transform([&](llvm::Value* variable) -> llvm::Value* {
                   llvm::Value* const observers = builder_.CreateLoad(
                       builder_.getInt64Ty(),
@@ -1768,8 +1775,8 @@ auto CodeGenFunction::LowerCall(
 
 auto CodeGenFunction::LowerOrdinaryCall(
     const lir::CallInstr& call, const DestinationRef& destination)
-    -> diag::Result<llvm::Value*> {
-  using Lowered = diag::Result<llvm::Value*>;
+    -> diag::Result<OperandValue> {
+  using Lowered = diag::Result<OperandValue>;
   const lir::TypeId result_type = TypeOf(destination);
   // The call made on what the target names.
   const auto called = [&](const auto&) -> Lowered {
@@ -1795,11 +1802,11 @@ auto CodeGenFunction::LowerOrdinaryCall(
             [&](const ReturnDirect&) {
               return LibraryAnswer(result_type, answered);
             },
-            [&](const ReturnImmediate&) { return answered; },
+            [&](const ReturnImmediate&) { return ReturnedValue(answered); },
             // An answer going into a place was built there already.
-            [&](const ReturnIndirect&) -> llvm::Value* {
+            [&](const ReturnIndirect&) {
               return std::holds_alternative<PlaceRef>(destination)
-                         ? nullptr
+                         ? OperandValue(nullptr)
                          : LoadOnReturn(result_type, resolved->return_slot);
             }},
         resolved->ret);
@@ -1828,7 +1835,7 @@ auto CodeGenFunction::LowerOrdinaryCall(
             if (FilledWithZeros(call.args.at(0), result_type, out)) {
               return out;
             }
-            auto copied = LowerOperand(call.args.at(0));
+            auto copied = LowerScalarOperand(call.args.at(0));
             if (!copied) {
               return std::unexpected(std::move(copied.error()));
             }
@@ -1842,7 +1849,7 @@ auto CodeGenFunction::LowerOrdinaryCall(
             if (FilledWithZeros(call.args.at(0), result_type, out)) {
               return out;
             }
-            auto relocated = LowerOperand(call.args.at(0));
+            auto relocated = LowerScalarOperand(call.args.at(0));
             if (!relocated) {
               return std::unexpected(std::move(relocated.error()));
             }
@@ -1881,7 +1888,7 @@ auto CodeGenFunction::LowerOrdinaryCall(
                     allocate, {builder_.getInt64(layout->size)});
               }
               case lir::DynamicStorageTarget::Op::kDeallocate: {
-                auto given = LowerOperand(call.args.at(0));
+                auto given = LowerScalarOperand(call.args.at(0));
                 if (!given) {
                   return std::unexpected(std::move(given.error()));
                 }
@@ -1901,7 +1908,7 @@ auto CodeGenFunction::LowerOrdinaryCall(
                 "llvm codegen: unknown dynamic-storage operation");
           },
           [&](const lir::BuildCellTarget&) -> Lowered {
-            auto storage = LowerOperand(call.args.at(0));
+            auto storage = LowerScalarOperand(call.args.at(0));
             if (!storage) {
               return std::unexpected(std::move(storage.error()));
             }
@@ -1952,7 +1959,7 @@ auto CodeGenFunction::LowerBitsParts(std::span<const lir::Projection> slices)
 }
 
 auto CodeGenFunction::OuterBitRuns(std::span<const BitsPartRef> parts)
-    -> llvm::Value* {
+    -> OperandValue {
   llvm::Type* const count = builder_.getInt64Ty();
   llvm::StructType* const crossing = module_->Types().BitRunType();
   auto* const all = llvm::ArrayType::get(crossing, parts.size());
@@ -1972,7 +1979,7 @@ auto CodeGenFunction::OuterBitRuns(std::span<const BitsPartRef> parts)
 
 auto CodeGenFunction::LoadBits(
     const lir::Place& place, lir::TypeId result_type, llvm::Value* out)
-    -> diag::Result<llvm::Value*> {
+    -> diag::Result<OperandValue> {
   const std::size_t kept = place.chain.size() - SlicesEnding(place);
   const lir::Place holding = PrefixOf(place, kept);
   const lir::TypeId whole = lir::PlaceTypeBefore(
@@ -1986,7 +1993,7 @@ auto CodeGenFunction::LoadBits(
   if (!parts) {
     return std::unexpected(std::move(parts.error()));
   }
-  if (const std::optional<llvm::Value*> read =
+  if (const std::optional<OperandValue> read =
           ReadBitsInPlace(*at, whole, *parts, result_type, out)) {
     return *read;
   }
@@ -1998,16 +2005,16 @@ auto CodeGenFunction::LoadBits(
   const LlvmFnAbi abi = AtMachineTypes(
       *module_, entry.abi, ReturnDirect{.type = module_->Types().Void()});
   llvm::Value* const built_in = StorageForAnswer(result_type, out);
-  const std::array<llvm::Value*, 4> operands{
+  const std::array<OperandValue, 4> operands{
       *at, OuterBitRuns(std::span(*parts).first(parts->size() - 1)),
       LocationOf(parts->back().start.type, parts->back().start.value),
       built_in};
-  auto args = module_->BuildCallArgs(builder_, abi, operands);
+  auto args = module_->BuildCallArgs(abi, operands);
   if (!args) {
     return std::unexpected(std::move(args.error()));
   }
   builder_.CreateCall(module_->RuntimeFunction(entry.symbol, abi), *args);
-  return LoadOperand(builder_, result_type, built_in);
+  return LoadOperand(result_type, built_in);
 }
 
 auto CodeGenFunction::StoreBits(const lir::StoreInstr& store)
@@ -2034,7 +2041,7 @@ auto CodeGenFunction::StoreBits(const lir::StoreInstr& store)
   if (const lir::Type& designated = module_->Unit().types.Get(base_type);
       designated.DereferencesToLanding()) {
     const lir::TypeId value_type = *designated.FindValueType();
-    auto designation = LowerOperand(place.base);
+    auto designation = LowerScalarOperand(place.base);
     if (!designation) {
       return std::unexpected(std::move(designation.error()));
     }
@@ -2045,10 +2052,10 @@ auto CodeGenFunction::StoreBits(const lir::StoreInstr& store)
     }
     const auto call =
         [&](const EntryCall& entry,
-            std::span<llvm::Value* const> operands) -> diag::Result<void> {
+            std::span<const OperandValue> operands) -> diag::Result<void> {
       const LlvmFnAbi abi = AtMachineTypes(
           *module_, entry.abi, ReturnDirect{.type = module_->Types().Void()});
-      return module_->BuildCallArgs(builder_, abi, operands)
+      return module_->BuildCallArgs(abi, operands)
           .transform([&](const auto& args) {
             builder_.CreateCall(
                 module_->RuntimeFunction(entry.symbol, abi), args);
@@ -2068,13 +2075,14 @@ auto CodeGenFunction::StoreBits(const lir::StoreInstr& store)
                  value, value_type, *parts,
                  OperandRef{.value = *written, .type = written_type})
           .and_then([&] {
-            return call(store.entry, std::array{*designation, value});
+            return call(
+                store.entry, std::array<OperandValue, 2>{*designation, value});
           });
     };
     const auto insert_bits = [&](const InsertionOfBits& insertion) {
       return call(
           insertion.entry,
-          std::array{
+          std::array<OperandValue, 4>{
               *designation,
               OuterBitRuns(std::span(*parts).first(parts->size() - 1)),
               LocationOf(parts->back().start.type, parts->back().start.value),
@@ -2109,11 +2117,11 @@ auto CodeGenFunction::StoreBitsAt(
       lowering_.BitsStoreCallOf(whole, parts.back().start.type, bits.type);
   const LlvmFnAbi abi = AtMachineTypes(
       *module_, entry.abi, ReturnDirect{.type = module_->Types().Void()});
-  const std::array<llvm::Value*, 4> operands{
+  const std::array<OperandValue, 4> operands{
       at, OuterBitRuns(parts.first(parts.size() - 1)),
       LocationOf(parts.back().start.type, parts.back().start.value),
       LocationOf(bits.type, bits.value)};
-  auto args = module_->BuildCallArgs(builder_, abi, operands);
+  auto args = module_->BuildCallArgs(abi, operands);
   if (!args) {
     return std::unexpected(std::move(args.error()));
   }
@@ -2143,7 +2151,7 @@ auto CodeGenFunction::ResolveCallee(
           },
           [&](const lir::IndirectTarget& t)
               -> diag::Result<llvm::FunctionCallee> {
-            auto callee = LowerOperand(t.callee);
+            auto callee = LowerScalarOperand(t.callee);
             if (!callee) {
               return std::unexpected(std::move(callee.error()));
             }
@@ -2272,13 +2280,8 @@ auto CodeGenFunction::ResolveCallee(
 }
 
 auto CodeGenFunction::ViewOver(llvm::Value* storage, std::uint64_t count)
-    -> llvm::Value* {
-  llvm::Value* span = llvm::UndefValue::get(module_->Types().Span());
-  span = builder_.CreateInsertValue(span, storage, {0});
-  return builder_.CreateInsertValue(
-      span,
-      llvm::ConstantInt::get(llvm::Type::getInt64Ty(module_->Context()), count),
-      {1});
+    -> OperandValue {
+  return ScalarPair{.first = storage, .second = builder_.getInt64(count)};
 }
 
 auto CodeGenFunction::LowerAggregate(
@@ -2305,8 +2308,10 @@ auto CodeGenFunction::SelectorArgs(
       return std::unexpected(std::move(lowered.error()));
     }
     arranged.push_back(
-        LlvmArgAbi{.type = (*lowered)->getType(), .mode = modes[i]});
-    auto crossed = module_->BuildCallArg(builder_, modes[i], *lowered, args);
+        LlvmArgAbi{
+            .type = module_->Types().MapForLibrary(OperandType(operands[i])),
+            .mode = modes[i]});
+    auto crossed = module_->BuildCallArg(modes[i], *lowered, args);
     if (!crossed) {
       return std::unexpected(std::move(crossed.error()));
     }
@@ -2357,19 +2362,24 @@ auto CodeGenFunction::LowerDiscriminant(
   return builder_.CreateZExt(tag, module_->Types().Map(result_type));
 }
 
-auto CodeGenFunction::LowerOperand(const lir::Operand& operand)
+auto CodeGenFunction::LowerScalarOperand(const lir::Operand& operand)
     -> diag::Result<llvm::Value*> {
+  return LowerOperand(operand).transform(ScalarOf);
+}
+
+auto CodeGenFunction::LowerOperand(const lir::Operand& operand)
+    -> diag::Result<OperandValue> {
   return std::visit(
       Overloaded{
-          [&](const lir::Use& use) -> diag::Result<llvm::Value*> {
+          [&](const lir::Use& use) -> diag::Result<OperandValue> {
             return values_.at(use.value);
           },
-          [&](const lir::ConstOperand& c) -> diag::Result<llvm::Value*> {
+          [&](const lir::ConstOperand& c) -> diag::Result<OperandValue> {
             return LowerConstOperand(c);
           },
           // A type's size or alignment is a number of its layout, which this
           // layer lays the type out to answer.
-          [&](const lir::LayoutConst& c) -> diag::Result<llvm::Value*> {
+          [&](const lir::LayoutConst& c) -> diag::Result<OperandValue> {
             auto layout = module_->AllocationLayoutOf(c.of);
             if (!layout) {
               return std::unexpected(std::move(layout.error()));
@@ -2388,7 +2398,7 @@ auto CodeGenFunction::LowerOperand(const lir::Operand& operand)
           },
           // A constant's bytes are data of the module: an immediate is read out
           // of them, and any other value is named by where they lie.
-          [&](const lir::ConstantRef& c) -> diag::Result<llvm::Value*> {
+          [&](const lir::ConstantRef& c) -> diag::Result<OperandValue> {
             const lir::ConstantDecl& stated =
                 module_->Unit().constants.Get(c.constant);
             if (IsImmediate(stated.type)) {
@@ -2398,7 +2408,7 @@ auto CodeGenFunction::LowerOperand(const lir::Operand& operand)
           },
           // The promise is the storage the frame was identified by as it
           // began, where a C++ compiler lays a coroutine's promise out.
-          [&](const lir::PromiseAddress&) -> diag::Result<llvm::Value*> {
+          [&](const lir::PromiseAddress&) -> diag::Result<OperandValue> {
             if (coro_promise_ == nullptr) {
               throw InternalError(
                   "llvm codegen: a body not entered as a coroutine named its "
@@ -2414,7 +2424,7 @@ auto CodeGenFunction::LowerOperand(const lir::Operand& operand)
 // the unit holds, which lies in the module's data already.
 auto CodeGenFunction::LowerArgument(
     const lir::Operand& operand, const PassMode& mode)
-    -> diag::Result<llvm::Value*> {
+    -> diag::Result<OperandValue> {
   const lir::TypeId type = OperandType(operand);
   if (!IsImmediate(type) || std::holds_alternative<PassImmediate>(mode)) {
     return LowerOperand(operand);
@@ -2426,7 +2436,7 @@ auto CodeGenFunction::LowerArgument(
     return LocationOfConstant(*constant);
   }
   return LowerOperand(operand).transform(
-      [&](llvm::Value* value) { return LocationOf(type, value); });
+      [&](const OperandValue& value) { return LocationOf(type, value); });
 }
 
 auto CodeGenFunction::LocationOfConstant(const lir::ConstOperand& constant)
@@ -2443,7 +2453,7 @@ auto CodeGenFunction::LocationOfConstant(const lir::ConstOperand& constant)
 // as clang tells `emitForMemory` from a constant standing as a scalar, and the
 // void value has no bytes, so nothing stands for it.
 auto CodeGenFunction::LowerConstOperand(const lir::ConstOperand& constant)
-    -> llvm::Value* {
+    -> OperandValue {
   const lir::Type& type = module_->Unit().types.Get(constant.type);
   if (type.Is<lir::VoidType>()) {
     return nullptr;
@@ -2459,7 +2469,7 @@ auto CodeGenFunction::LowerConstOperand(const lir::ConstOperand& constant)
   if (type.Is<lir::MachineBoolType>()) {
     return builder_.getInt1(!data->isNullValue());
   }
-  return data;
+  return FromScalarOrPackedPair(builder_, data);
 }
 
 void CodeGenFunction::StoreConstant(

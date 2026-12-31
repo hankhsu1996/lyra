@@ -11,7 +11,6 @@
 #include <vector>
 
 #include <llvm/IR/Attributes.h>
-#include <llvm/IR/Constants.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/Support/Alignment.h>
@@ -22,6 +21,7 @@
 #include "lyra/backend/llvm/fn_abi.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
 #include "lyra/backend/llvm/machine_signature.hpp"
+#include "lyra/backend/llvm/operand_value.hpp"
 #include "lyra/backend/llvm/type_realization.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -160,42 +160,41 @@ auto CodeGenTypes::AlignmentOf(lir::TypeId type) -> llvm::Align {
              : module_->Module().getDataLayout().getABITypeAlign(Map(type));
 }
 
-// A structure is read and written a register at a time, as rustc reads a
+// A pair is read and written a register at a time, as rustc reads a
 // `ScalarPair`, since LLVM keeps a structure loaded whole from being split.
 auto CodeGenTypes::Load(
     llvm::IRBuilderBase& builder, lir::TypeId type, llvm::Value* at)
-    -> llvm::Value* {
+    -> OperandValue {
   const llvm::Align align = AlignmentOf(type);
-  auto* const fields = llvm::dyn_cast<llvm::StructType>(Map(type));
-  if (fields == nullptr) {
+  auto* const pair = llvm::dyn_cast<llvm::StructType>(Map(type));
+  if (pair == nullptr) {
     return builder.CreateAlignedLoad(Map(type), at, align);
   }
-  llvm::Value* loaded = llvm::PoisonValue::get(fields);
-  for (unsigned i = 0; i < fields->getNumElements(); ++i) {
-    loaded = builder.CreateInsertValue(
-        loaded,
-        builder.CreateAlignedLoad(
-            fields->getElementType(i), builder.CreateStructGEP(fields, at, i),
-            align),
-        {i});
-  }
-  return loaded;
+  const auto loaded = [&](unsigned index) {
+    return builder.CreateAlignedLoad(
+        pair->getElementType(index), builder.CreateStructGEP(pair, at, index),
+        align);
+  };
+  return ScalarPair{.first = loaded(0), .second = loaded(1)};
 }
 
 void CodeGenTypes::Store(
-    llvm::IRBuilderBase& builder, lir::TypeId type, llvm::Value* value,
+    llvm::IRBuilderBase& builder, lir::TypeId type, const OperandValue& value,
     llvm::Value* at) {
   const llvm::Align align = AlignmentOf(type);
-  auto* const fields = llvm::dyn_cast<llvm::StructType>(Map(type));
-  if (fields == nullptr) {
-    builder.CreateAlignedStore(value, at, align);
-    return;
-  }
-  for (unsigned i = 0; i < fields->getNumElements(); ++i) {
-    builder.CreateAlignedStore(
-        builder.CreateExtractValue(value, {i}),
-        builder.CreateStructGEP(fields, at, i), align);
-  }
+  std::visit(
+      Overloaded{
+          [&](llvm::Value* scalar) {
+            builder.CreateAlignedStore(scalar, at, align);
+          },
+          [&](const ScalarPair& pair) {
+            llvm::Type* const laid_out = Map(type);
+            builder.CreateAlignedStore(
+                pair.first, builder.CreateStructGEP(laid_out, at, 0), align);
+            builder.CreateAlignedStore(
+                pair.second, builder.CreateStructGEP(laid_out, at, 1), align);
+          }},
+      value);
 }
 
 auto CodeGenTypes::ExtensionOf(lir::TypeId type) const -> ArgExtension {
@@ -214,19 +213,18 @@ auto CodeGenTypes::ExtensionOf(lir::TypeId type) const -> ArgExtension {
 
 namespace {
 
-// What an argument is handed over as, appended to `params`: a structure's
-// fields one after another, each expanded in turn, and any other as itself --
-// what each call hands over once it expands its arguments, as clang's
-// `ABIArgInfo::Expand` expands a structure.
-void AppendExpanded(MachineParam argument, std::vector<MachineParam>& params) {
-  auto* structure = llvm::dyn_cast<llvm::StructType>(argument.type);
-  if (structure == nullptr) {
+// The parameters an argument crosses as, appended to `params`: one for each
+// register it is held in.
+void AppendRegisterParams(
+    MachineParam argument, std::vector<MachineParam>& params) {
+  auto* pair = llvm::dyn_cast<llvm::StructType>(argument.type);
+  if (pair == nullptr) {
     params.push_back(argument);
     return;
   }
-  for (llvm::Type* field : structure->elements()) {
-    AppendExpanded(
-        MachineParam{.type = field, .extension = ArgExtension::kZero}, params);
+  for (llvm::Type* scalar : pair->elements()) {
+    params.push_back(
+        MachineParam{.type = scalar, .extension = ArgExtension::kZero});
   }
 }
 
@@ -278,7 +276,7 @@ auto CodeGenTypes::ParamsOf(const LlvmFnAbi& abi) const
     if (i == abi.args.size()) {
       break;
     }
-    AppendExpanded(
+    AppendRegisterParams(
         MachineParam{
             .type = abi.args[i].type, .extension = abi.args[i].extension},
         params);
