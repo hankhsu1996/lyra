@@ -2830,14 +2830,22 @@ class SolutionCounter {
     const std::size_t to_find_one =
         std::max(budget.nodes, bit_count * kVisitsToABit);
     // How many draws kept tell what finding one takes. A single one is often
-    // luck, which is taken only where no larger budget follows.
+    // luck, which is taken only where no larger budget follows, or where it
+    // took so small a share of what it may that luck is no likelier than with
+    // more of them.
     const std::size_t enough = budget.nodes < budget_.nodes ? 4 : 1;
+    constexpr std::size_t kShareThatTells = 4;
+    const auto is_told = [&] {
+      return checks.kept >= enough ||
+             (checks.kept != 0 &&
+              checks.spent * kShareThatTells <= to_find_one * checks.kept);
+    };
     DrawRng rng{RandomSeed{2}};
-    while (checks.kept < enough && checks.made < most_draws) {
+    while (!is_told() && checks.made < most_draws) {
       CheckOne(draws, rng, checks);
     }
     const std::size_t before = SpentOfTheCall();
-    while (checks.kept < enough) {
+    while (!is_told()) {
       // The next to be kept may take twice the average, since one in three
       // takes more than the average itself.
       if (SpentOfTheCall() - before >= to_find_one * (checks.kept + 2)) {
