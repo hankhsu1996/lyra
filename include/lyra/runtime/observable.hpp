@@ -275,6 +275,9 @@ class Observable {
   // which runs nothing of the design, and then waking every other wait. Asked
   // only of a place with a record.
   [[nodiscard]] auto EveryWaitOnAPartIsReachedAlone() const noexcept -> bool;
+  // Whether that is all a change of the place does to any wait it has: puts it
+  // in a queue with nothing asked. Asked only of a place with a record.
+  [[nodiscard]] auto EveryWaitIsReachedAlone() const noexcept -> bool;
   // Puts in their queue the readers, in such a place, of the positions `change`
   // moved.
   void PlaceReadersOfMoved(RuntimeEffects& effects, const Change& change);

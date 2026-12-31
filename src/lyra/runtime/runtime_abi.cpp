@@ -4671,6 +4671,11 @@ auto lyra_rt_unoverridden_contents(const void* reference) noexcept -> void* {
   return ErasedAt(reference).UnoverriddenContents();
 }
 
+auto lyra_rt_may_merge_writes(const void* cell) noexcept -> bool {
+  return static_cast<const lyra::runtime::VariableCell*>(cell)
+      ->MayMergeWrites();
+}
+
 void lyra_rt_cell_replace_part(
     void* cell, void* part, const void* value, const void* steps,
     std::uint64_t steps_count, const void* value_type) {

@@ -8642,6 +8642,90 @@ TEST(LyraRun, NeighbouringUpdatesShareAnEffect) {
   EXPECT_LT(of_many, kMany / 10) << backend;
 }
 
+// Neighbouring writes of parts of one variable tell what waits on it once,
+// whatever way they are written, except where telling it once could be told
+// apart from telling it of each: a bit written twice, a value reading an
+// earlier write, an element the writes before it choose, a wait asking
+// something of each value, a variable that was once overridden, or parts too
+// far apart for one write to be cheaper.
+TEST(LyraRun, NeighbouringWritesOfPartsTellOnce) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto module_of = [](std::string_view name, std::string_view waits,
+                            std::string_view writes) {
+    return std::format(
+        "module {};\n"
+        "  logic [255:0] q = 0;\n"
+        "  logic [15:0] m [2] = '{{default: 0}}, copied [2];\n"
+        "  logic [15:0] d = 16'h1234;\n"
+        "  int seen = 0;\n"
+        "  {}\n"
+        "  initial begin #1; {} end\n"
+        "endmodule\n",
+        name, waits, writes);
+  };
+  constexpr std::string_view kWhole = "always @(q) seen++;";
+  WriteFile(
+      *tmp_or / "test.sv",
+      module_of(
+          "Scheduled", kWhole, "q[7:0] <= 1; q[15:8] <= 2; q[40:20] <= 3;") +
+          module_of(
+              "Blocking", kWhole,
+              "q[7:0] = {d[3:0], d[7:4]}; q[15:8] = d[0] ? 3 : 4; "
+              "q[16] = d[2] && d[4];") +
+          module_of(
+              "ByPart", "always @(q[15:8]) seen++;",
+              "q[7:0] = 1; q[15:8] = 2; q[23:16] = 3;") +
+          module_of(
+              "Element", "always_comb copied = m;",
+              "m[d[0]][7:0] = 1; m[d[0]][15:8] = 2;") +
+          module_of("ElementIdle", "always_comb copied = m;", "") +
+          module_of(
+              "Counting", kWhole,
+              "q[7:0]++; q[15:8] = q[15:8] + 2; q[23:16] = q[39:32] + 1;") +
+          module_of("Released", kWhole, "force q = 5; release q;") +
+          module_of(
+              "WrittenAfter", kWhole,
+              "force q = 5; release q; q[7:0] = 1; q[15:8] = 2;") +
+          module_of(
+              "Chosen", "always_comb copied = m;",
+              "m[m[0][0]][7:0] = 1; m[m[0][0]][15:8] = 2;") +
+          module_of("Idle", kWhole, "") +
+          module_of("Again", kWhole, "q[7:0] = 1; q[7:0] = 0; q[15:8] = 2;") +
+          module_of("Reading", kWhole, "q[7:0] = 1; q[15:8] = q[7:0];") +
+          module_of("Asking", "always @(^q) seen++;", "q[0] = 1; q[1] = 1;") +
+          module_of("Apart", kWhole, "q[0] = 1; q[255] = 1;"));
+  const auto told = [&](std::string_view top) -> int {
+    const std::filesystem::path file = *tmp_or / std::format("{}.json", top);
+    const auto ran = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --runtime-statistics --top {} test.sv -- "
+            "+lyra+stats={}",
+            backend, top, file.string()));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << backend << ": " << ran.stderr_text;
+    if (!std::filesystem::exists(file)) return -1;
+    return ReadJson(file)["work"].value("changes told", -1);
+  };
+  // What the start of the run tells is told whatever is written after it.
+  const int idle = told("Idle");
+  EXPECT_EQ(told("Scheduled") - idle, 1) << backend;
+  EXPECT_EQ(told("Blocking") - idle, 1) << backend;
+  EXPECT_EQ(told("ByPart") - idle, 1) << backend;
+  EXPECT_EQ(told("Counting") - idle, 1) << backend;
+  EXPECT_EQ(told("WrittenAfter") - told("Released"), 2) << backend;
+  EXPECT_EQ(told("Again") - idle, 2) << backend;
+  EXPECT_EQ(told("Reading") - idle, 2) << backend;
+  EXPECT_EQ(told("Asking") - idle, 2) << backend;
+  EXPECT_EQ(told("Apart") - idle, 2) << backend;
+  const int element_idle = told("ElementIdle");
+  EXPECT_EQ(told("Element") - element_idle, 1) << backend;
+  EXPECT_EQ(told("Chosen") - element_idle, 2) << backend;
+}
+
 // An iteration of the time queues returns the current one while the slot
 // holds an event ahead of its read-only synchronization (LRM 37.81), wherever
 // the slot keeps it.
@@ -10527,6 +10611,7 @@ TEST(LyraCommandLine, NamesWhichOptionalWorkABuildDoes) {
   const std::set<std::string> skipped = spans_of("-InstSimplify");
   EXPECT_FALSE(skipped.contains("InstSimplify"));
   EXPECT_TRUE(skipped.contains("LoopIdiomRecognize"));
+  EXPECT_TRUE(skipped.contains("MergeWrites"));
   EXPECT_TRUE(skipped.contains("OutlineWrites"));
   EXPECT_TRUE(skipped.contains("OrderEvaluation"));
   EXPECT_TRUE(skipped.contains("BoundFrames"));
@@ -10537,6 +10622,7 @@ TEST(LyraCommandLine, NamesWhichOptionalWorkABuildDoes) {
   const std::set<std::string> required_only = spans_of("none");
   EXPECT_FALSE(required_only.contains("InstSimplify"));
   EXPECT_FALSE(required_only.contains("LoopIdiomRecognize"));
+  EXPECT_FALSE(required_only.contains("MergeWrites"));
   EXPECT_FALSE(required_only.contains("OutlineWrites"));
   EXPECT_FALSE(required_only.contains("SplitReactions"));
   EXPECT_TRUE(required_only.contains("OrderEvaluation"));

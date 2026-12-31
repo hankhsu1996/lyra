@@ -1237,6 +1237,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"UnoverriddenContents"},
           .takes_the_location = false,
           .can_unwind = false};
+    case BuiltinFn::kMayMergeWrites:
+      return {
+          .name = "may_merge_writes",
+          .declaration = Method{"MayMergeWrites"},
+          .takes_the_location = false,
+          .can_unwind = false};
     case BuiltinFn::kReplacePart:
       return {
           .name = "replace_part",

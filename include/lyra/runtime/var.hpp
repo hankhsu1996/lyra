@@ -257,6 +257,14 @@ class VariableCell : public Observable {
   [[nodiscard]] auto OverridesWrites() const -> bool {
     return EverTakenOver() && TakeoversBegun().OverridesWrites();
   }
+  // Whether several writes of parts of the variable lying apart may be made as
+  // one: nothing looks at it as it changes, so nothing tells their updates
+  // (LRM 4.3) from one, and no takeover was ever begun over it, so what it
+  // reads as between the parts is what a write there leaves (LRM 10.6.2).
+  [[nodiscard]] auto MayMergeWrites() const noexcept -> bool {
+    return !EverTakenOver() &&
+           (!HasObserverRecord() || EveryWaitIsReachedAlone());
+  }
   // A write of part of the variable, asked only where one overrides it.
   void WritePart(OwnedCall write);
   // Whether a write into the variable has anyone to tell what it did, a wait

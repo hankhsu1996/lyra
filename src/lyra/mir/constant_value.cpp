@@ -1,10 +1,12 @@
 #include "lyra/mir/constant_value.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <ranges>
 #include <unordered_set>
 #include <variant>
 #include <vector>
@@ -234,6 +236,21 @@ auto IntegralPlanesNamedBy(const ConstantPool& constants, const ExprData& data)
   const auto* integral =
       std::get_if<IntegralValue>(&constants.Get(named->constant).value.value);
   return integral == nullptr ? nullptr : &integral->planes;
+}
+
+auto KnownWordNamedBy(const ConstantPool& constants, const ExprData& data)
+    -> std::optional<std::uint64_t> {
+  const IntegralConstant* constant = IntegralPlanesNamedBy(constants, data);
+  if (constant == nullptr || constant->value_words.empty()) {
+    return std::nullopt;
+  }
+  const auto is_zero = [](std::uint64_t word) { return word == 0; };
+  if (!std::ranges::all_of(constant->state_words, is_zero) ||
+      !std::ranges::all_of(
+          constant->value_words | std::views::drop(1), is_zero)) {
+    return std::nullopt;
+  }
+  return constant->value_words.front();
 }
 
 }  // namespace lyra::mir

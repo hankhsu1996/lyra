@@ -1522,6 +1522,9 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kDrivesContinuously:
     case support::BuiltinFn::kUnwatchedContents:
     case support::BuiltinFn::kUnoverriddenContents:
+    // Whether writes of a variable may be made as one is answered by who
+    // observes it, whatever its value is.
+    case support::BuiltinFn::kMayMergeWrites:
     // What an enumeration's member list answers about a value. One routine
     // serves every enumeration, because the list is the receiver and every
     // member is an integral value.

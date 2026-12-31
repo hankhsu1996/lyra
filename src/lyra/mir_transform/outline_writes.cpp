@@ -50,6 +50,7 @@
 #include "lyra/mir/verify.hpp"
 #include "lyra/mir/visit.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
+#include "lyra/mir_transform/designation.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
@@ -902,69 +903,6 @@ auto PlaceAt(
     place = mir::MakeFieldAccessExpr(block.Add(std::move(place)), field, type);
   }
   return place;
-}
-
-// One step a designation takes within what it is taken on: the element an
-// entry reaches, or a field.
-struct ElementStep {
-  support::BuiltinFn entry;
-  mir::ExprId coordinate;
-};
-using DesignationStep = std::variant<ElementStep, mir::FieldRef>;
-
-// The step the call `call` designates its part by.
-auto StepOf(const mir::CallExpr& call) -> DesignationStep {
-  if (const std::optional<mir::CallPart>& part =
-          std::get<mir::Direct>(call.callee).part) {
-    return std::visit(
-        Overloaded{
-            [](const base::ComponentIndex& position) -> DesignationStep {
-              return mir::FieldRef{
-                  mir::ComponentFieldTarget{.position = position}};
-            },
-            [](const mir::TagCheckedMemberTarget& member) -> DesignationStep {
-              return mir::FieldRef{member};
-            },
-            [](const mir::ClassFieldTarget&) -> DesignationStep {
-              throw InternalError(
-                  "mir_transform: a write into a variable designates a "
-                  "property of an object -- please report this as a bug");
-            }},
-        *part);
-  }
-  const std::optional<support::BuiltinFn> designates =
-      mir::DirectBuiltinFn(call);
-  if (designates == support::BuiltinFn::kDesignateElement ||
-      designates == support::BuiltinFn::kDynamicArrayDesignateElement ||
-      designates == support::BuiltinFn::kQueueDesignateElement) {
-    return ElementStep{
-        .entry = support::BuiltinFn::kElementMut,
-        .coordinate = call.arguments.at(0)};
-  }
-  if (designates == support::BuiltinFn::kAssocDesignateElement) {
-    return ElementStep{
-        .entry = support::BuiltinFn::kAssocElementMut,
-        .coordinate = call.arguments.at(0)};
-  }
-  throw InternalError(
-      "mir_transform: a write designates a part by an entry reaching no "
-      "element -- please report this as a bug");
-}
-
-// What a designation designates by a step taken on another: the other, and the
-// step. Nothing for one that is the whole or that a local holds.
-struct DesignatedBy {
-  mir::ExprId taken_on{};
-  DesignationStep step;
-};
-auto DesignatedByAt(const mir::Expr& expr) -> std::optional<DesignatedBy> {
-  const auto* call = std::get_if<mir::CallExpr>(&expr.data);
-  if (call == nullptr ||
-      mir::DirectBuiltinFn(*call) == support::BuiltinFn::kDesignateWhole) {
-    return std::nullopt;
-  }
-  return DesignatedBy{
-      .taken_on = mir::ReceiverOf(*call), .step = StepOf(*call)};
 }
 
 // Whether the node `id` of `block` designates a part within a write.

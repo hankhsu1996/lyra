@@ -657,6 +657,11 @@ auto Observable::EveryWaitOnAPartIsReachedAlone() const noexcept -> bool {
          !record.root.whole.WaitsForAnEdge() && record.accumulator == nullptr;
 }
 
+auto Observable::EveryWaitIsReachedAlone() const noexcept -> bool {
+  return EveryWaitOnAPartIsReachedAlone() &&
+         observers_.Record().root.whole.Empty();
+}
+
 void Observable::PlaceReadersOfMoved(
     RuntimeEffects& effects, const Change& change) {
   if (const std::unique_ptr<Runs>& runs =

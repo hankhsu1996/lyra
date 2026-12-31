@@ -805,6 +805,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
                             kWrites(BuiltinFn::kOpenForWrite),
                             kWrites(BuiltinFn::kUnwatchedContents),
                             kWrites(BuiltinFn::kUnoverriddenContents),
+                            kReads(BuiltinFn::kMayMergeWrites),
                             kWrites(BuiltinFn::kReplacePart),
                             kWrites(BuiltinFn::kReplaceBits),
                         }));
