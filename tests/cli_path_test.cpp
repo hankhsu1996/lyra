@@ -197,7 +197,7 @@ auto EndedBy(const ProcessOutcome& outcome, int signal) -> bool {
   return signalled != nullptr && signalled->signal == signal;
 }
 
-using OpenedStream = std::unique_ptr<std::FILE, decltype(&std::fclose)>;
+using OpenedStream = std::unique_ptr<std::FILE, int (*)(std::FILE*)>;
 
 // Makes a pipe at `path` that has no room left and that nobody reads, for as
 // long as what is answered lasts, so the next write to it waits. It is filled
