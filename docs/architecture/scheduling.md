@@ -215,7 +215,14 @@ any state, since what it waits on is the function's value (LRM 9.4.3). Read from
   lists what the arguments name.
 - **A query whose answer is its operand's current extent reads the operand** -- `$bits` of a
   dynamically sized value, `$size` of a queue (LRM 20.6.2, 20.7) -- and one the type fixes reads
-  nothing, which the query's lowering decides where it folds the constant.
+  nothing, which the query's lowering decides where it folds the constant. A `foreach` reads its
+  array the same way, for the indices of the dimensions it has a variable for (LRM 12.7.3), and an
+  element only where its body names one.
+- **A statement reads only the names it evaluates.** A `force` reads its right-hand side and not its
+  target, and a `release` and a `deassign` read nothing (LRM 10.6). None of them writes its target
+  either as the next rule means it, so a read of the variable elsewhere in the text stays
+  ([language_conformance.md](language_conformance.md)). The target of a procedural `assign` is
+  written.
 - **An `always_comb` or `always_latch` leaves out what its block and the functions it calls write**
   (LRM 9.2.2.2.1), where the write's part is named exactly (below) and a read of that part is taken
   out whole or by bits. A read of all of a value, by its name or by a select of every position, is
@@ -225,11 +232,10 @@ any state, since what it waits on is the function's value (LRM 9.4.3). Read from
 - **A name the text only writes is in no list, but for the actual of an `output` formal in an
   `@*`.** The target of an `=` carries nothing in. Neither does an `output` actual, which receives
   the formal's value as the call returns (LRM 10.8, 13.3), and an `always_comb` and a wait, which
-  list what is read, leave it out; an `@*` lists every variable its statement names but in a timing
-  control or as the target of an assignment, those "in subroutine calls" among them (LRM 9.4.2.2).
-  The target of an assignment operator or an `++` / `--` reads the value it replaces (LRM 11.4.1,
-  11.4.2), and an `inout` or `ref` actual is read too, so each is listed
-  ([language_conformance.md](language_conformance.md)).
+  list what is read, leave it out; an `@*` lists it, since the clause names what appears "in
+  subroutine calls" among what it includes (LRM 9.4.2.2). The target of an assignment operator or an
+  `++` / `--` reads the value it replaces (LRM 11.4.1, 11.4.2), and an `inout` or `ref` actual is
+  read too, so each is listed ([language_conformance.md](language_conformance.md)).
 - **An `@*` leaves out a variable its statement uses only to control its `for` loops.** Assigned
   before every read, it carries nothing in, so leaving it out changes how often the statement runs
   and never what it computes, and two statements looping over one shared variable settle instead of

@@ -1,5 +1,6 @@
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -25,6 +26,7 @@
 #include <slang/ast/expressions/AssignmentExpressions.h>
 #include <slang/ast/expressions/CallExpression.h>
 #include <slang/ast/expressions/MiscExpressions.h>
+#include <slang/ast/statements/ConditionalStatements.h>
 #include <slang/ast/statements/LoopStatements.h>
 #include <slang/ast/statements/MiscStatements.h>
 #include <slang/ast/symbols/BlockSymbols.h>
@@ -32,6 +34,7 @@
 #include <slang/ast/symbols/SubroutineSymbols.h>
 #include <slang/ast/symbols/VariableSymbols.h>
 #include <slang/ast/types/Type.h>
+#include <slang/util/TypeTraits.h>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/hir/param_direction.hpp"
@@ -98,18 +101,20 @@ auto IsThroughHandle(const slang::ast::MemberAccessExpression& access) -> bool {
 // written, a nonblocking assignment's as its update lands (LRM 10.4.2); a
 // compound assignment's target and an `++` / `--` operand, which read the value
 // they replace (LRM 11.4.1, 11.4.2), an `inout` and a by-reference argument are
-// both; what selects inside any name, a procedural `force` target, and
-// everything else is read. An argument a call leaves to its default is the
-// callee's code, evaluated where the callee is declared (LRM 13.5.3), so it is
-// no text of the node's and counts for neither, and nor does a timing control's
-// own expression (LRM 9.2.2.2.1 c) or a concurrent assertion, which runs apart
-// from the statement holding it. Every name counts wherever the text has it, so
-// a branch that a value the body is built with never takes still counts, and so
-// does a select that value puts past its value's end. A name or a call in an
-// immediate assertion's action is marked so. The call a deferred assertion's
-// action is runs apart from the node, so it is no call the node makes and what
-// it writes through a reference is no write of the node's, while its arguments
-// are evaluated as the assertion is (LRM 16.4).
+// both; what selects inside any name, and what else an expression names, is
+// read. Naming a place to override it or to end an override of it does neither
+// (LRM 10.6), nor does naming an array for indices its type gives (LRM 12.7.3).
+// An argument a call leaves to its default is the callee's code, evaluated
+// where the callee is declared (LRM 13.5.3), so it is no text of the node's and
+// counts for neither, and nor does a timing control's own expression (LRM
+// 9.2.2.2.1 c) or a concurrent assertion, which runs apart from the statement
+// holding it. Every name counts wherever the text has it, so a branch that a
+// value the body is built with never takes still counts, and so does a select
+// that value puts past its value's end. A name or a call in an immediate
+// assertion's action is marked so. The call a deferred assertion's action is
+// runs apart from the node, so it is no call the node makes and what it writes
+// through a reference is no write of the node's, while its arguments are
+// evaluated as the assertion is (LRM 16.4).
 class TextCollector : public slang::ast::ASTVisitor<
                           TextCollector, slang::ast::VisitFlags::AllGood> {
  public:
@@ -261,17 +266,35 @@ class TextCollector : public slang::ast::ASTVisitor<
     throw InternalError("TextCollector::BindActual: unknown ParamDirection");
   }
 
-  // A procedural force names the variable it overrides without driving it.
+  // A procedural `assign` writes its target as any assignment does, so an
+  // `always_comb` making one is the only process that may assign it (LRM
+  // 9.2.2.2). A `force` is made to override what another process assigns (LRM
+  // 10.6.2), so it is no such write, and every select in its target is
+  // constant, so nothing there is read either.
   void handle(const slang::ast::ProceduralAssignStatement& stmt) {
-    if (stmt.isForce &&
-        stmt.assignment.kind == slang::ast::ExpressionKind::Assignment) {
-      const auto& assign =
-          stmt.assignment.as<slang::ast::AssignmentExpression>();
-      assign.left().visit(*this);
-      assign.right().visit(*this);
+    if (stmt.isForce) {
+      stmt.assignment.as<slang::ast::AssignmentExpression>().right().visit(
+          *this);
       return;
     }
     visitDefault(stmt);
+  }
+
+  // Ending an override gives its target no value of the statement's own (LRM
+  // 10.6.1, 10.6.2), and every select in the target is constant.
+  void handle(
+      [[maybe_unused]] const slang::ast::ProceduralDeassignStatement& stmt) {
+  }
+
+  // A loop over an array reads the indices it has (LRM 12.7.3), which are the
+  // program's wherever a dimension it has a variable for is dynamically sized.
+  void handle(const slang::ast::ForeachLoopStatement& stmt) {
+    const bool sized_by_the_program =
+        std::ranges::any_of(stmt.loopDims, [](const auto& dim) {
+          return dim.loopVar != nullptr && !dim.range.has_value();
+        });
+    if (sized_by_the_program) stmt.arrayRef.visit(*this);
+    stmt.body.visit(*this);
   }
 
   // An automatic's initializer runs each time its block is entered; a static
@@ -301,16 +324,38 @@ class TextCollector : public slang::ast::ASTVisitor<
     if (stmt.ifFalse != nullptr) stmt.ifFalse->visit(*this);
   }
 
-  // A concurrent assertion runs apart from the statement that holds it (LRM
-  // 16.14.6), so it is no part of what that statement reads or writes; any
-  // other statement is read through.
+  // A concurrent assertion, and one a checker holds, runs apart from the
+  // statement it is written in (LRM 16.14.6, 17.3), so it is no part of what
+  // that statement reads or writes.
+  void handle(
+      [[maybe_unused]] const slang::ast::ConcurrentAssertionStatement& stmt) {
+  }
+  void handle(
+      [[maybe_unused]] const slang::ast::ProceduralCheckerStatement& stmt) {
+  }
+
+  // What a `randsequence` reads (LRM 18.17) is not yet collected.
+  void handle([[maybe_unused]] const slang::ast::RandSequenceStatement& stmt) {
+  }
+
+  // Every other statement evaluates each expression a visit of it reaches.
   template <typename T>
     requires std::is_base_of_v<slang::ast::Statement, T>
   void handle(const T& stmt) {
-    if constexpr (!std::is_same_v<
-                      T, slang::ast::ConcurrentAssertionStatement>) {
-      visitDefault(stmt);
-    }
+    static_assert(
+        slang::IsAnyOf<
+            T, slang::ast::InvalidStatement, slang::ast::EmptyStatement,
+            slang::ast::StatementList, slang::ast::BlockStatement,
+            slang::ast::ExpressionStatement, slang::ast::ReturnStatement,
+            slang::ast::BreakStatement, slang::ast::ContinueStatement,
+            slang::ast::DisableStatement, slang::ast::DisableForkStatement,
+            slang::ast::WaitForkStatement, slang::ast::ConditionalStatement,
+            slang::ast::CaseStatement, slang::ast::PatternCaseStatement,
+            slang::ast::RandCaseStatement, slang::ast::ForLoopStatement,
+            slang::ast::RepeatLoopStatement, slang::ast::WhileLoopStatement,
+            slang::ast::DoWhileLoopStatement, slang::ast::ForeverLoopStatement>,
+        "a kind of statement has to say which of the names it holds it reads");
+    visitDefault(stmt);
   }
 
   // A deferred assertion's action is nothing, or one call with no `output` or

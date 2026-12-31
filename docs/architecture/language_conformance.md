@@ -2452,6 +2452,37 @@ Lyra lists both, as `n = n + 1` lists `n`: another process's write of what the s
 and writes changes what it computes, and the first sentence says what the list is for. slang's own
 analysis of an `@*` reads the letter, and lists neither.
 
+#### A variable an implicit list's text forces, releases or loops over
+
+```systemverilog
+module M (input logic on, input logic x);
+  logic y, q;
+  int a [4];
+  int n;
+  always_comb y = x;
+  always_comb begin
+    q = y;                 // does a change of y run the block again?
+    if (on) force y = 1;
+  end
+  always @* if (on) release y;                            // and this one?
+  always @* begin n = 0; foreach (a[i]) n++; end          // does a change of a[0]?
+endmodule
+```
+
+9.2.2.2.1 leaves out "Any expression that is also written within the block". 10.6.2 calls what a
+`force` names "the left-hand side of the assignment", so the force can be read as a write of `y` by
+the block. 9.2.2.2 has what an `always_comb` assigns "not be assigned by any other process", while
+10.6.2 has a force "override a procedural assignment, continuous assignment" of the variable,
+whichever process makes it, and 4.9.2 gives the update to "a process that is sensitive to the source
+elements in the expression". 9.4.2.2 builds an `@*` by "adding all nets and variables that are read
+by the statement", then states that as "All net and variable identifiers that appear in the
+statement" but the targets of assignments. `y` in the `release` and `a` in the `foreach` appear and
+are not read.
+
+Lyra lists what is read, and takes out what the block itself assigns. `q` follows `y`, neither `@*`
+runs for a change of what it only releases or loops over, and a procedural `assign`, whose target no
+other process may assign in an `always_comb`, takes its target out.
+
 #### A virtual method named through a class scope
 
 ```systemverilog
