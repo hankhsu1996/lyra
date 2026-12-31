@@ -1504,6 +1504,65 @@ TEST(LyraRun, AForeignRoutineRaisesNothingIntoForeignCode) {
       << backend << ": " << output;
 }
 
+// A part of a variable written from foreign code (LRM 38.34) stands until the
+// process writing that part is next triggered, which then writes it again, how
+// often so ever its inputs moved before without mattering to it.
+TEST(LyraRun, AProcessWritesAgainThePartForeignCodeWrote) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "written.sv",
+      "module Test;\n"
+      "  import \"DPI-C\" context function void put();\n"
+      "  logic clk = 0;\n"
+      "  logic [3:0] en = 0, bits;\n"
+      "  int items[4];\n"
+      "  for (genvar i = 0; i < 4; i++) begin : g\n"
+      "    always @(clk or en) bits[i] = clk & en[i];\n"
+      "    always @(clk or en) items[i] = clk && en[i] ? 5 : 0;\n"
+      "  end\n"
+      "  initial begin\n"
+      "    repeat (4) begin\n"
+      "      repeat (12) #1 clk = ~clk;\n"
+      "      #1 put();\n"
+      "      #1 if (bits !== 4'b0100 || items[2] !== 9)\n"
+      "        $fatal(1, \"put %b, %0d\", bits, items[2]);\n"
+      "      clk = ~clk;\n"
+      "      #1 if (bits !== 0 || items[2] !== 0)\n"
+      "        $fatal(1, \"written again %b, %0d\", bits, items[2]);\n"
+      "    end\n"
+      "    $display(\"All checks passed\");\n"
+      "  end\n"
+      "endmodule\n");
+  WriteFile(
+      *tmp_or / "foreign.c",
+      "#include <stddef.h>\n"
+      "#include <sv_vpi_user.h>\n"
+      "static void Put(const char* name, int value) {\n"
+      "  s_vpi_value v = {.format = vpiIntVal, .value.integer = value};\n"
+      "  vpi_put_value(vpi_handle_by_name((PLI_BYTE8*)name, NULL), &v, NULL,\n"
+      "                vpiNoDelay);\n"
+      "}\n"
+      "void put(void) {\n"
+      "  Put(\"Test.bits[2]\", 1);\n"
+      "  Put(\"Test.items[2]\", 9);\n"
+      "}\n");
+
+  const auto run = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format(
+          "run --backend {} --dpi-link foreign.c --top Test written.sv",
+          backend));
+  EXPECT_THAT(run, ExitedWithCode(0))
+      << backend << ": " << run.stdout_text << run.stderr_text;
+  EXPECT_NE(run.stdout_text.find("All checks passed"), std::string::npos)
+      << backend << ": " << run.stdout_text;
+}
+
 // Foreign code calling into the design after the process that called it was
 // disabled runs nothing of the design (LRM 35.9): a read through VPI is
 // refused as an export's call would be, while a handle made before it is
@@ -6431,10 +6490,12 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   // moves, so a cycle costs as much with any number of them. One that is open
   // changes its output each time, so the process giving it runs each time,
   // while its latch, holding what it is given again, does not. What gates drive
-  // may be a variable each or positions of one net.
+  // may be a variable each or positions of one net or of one variable, and an
+  // open gate beside shut ones changes positions none of those writes.
   constexpr std::string_view kVariableEach = "logic gated[N]";
   constexpr std::string_view kOneNet = "wire [N-1:0] gated";
-  const auto added_by_cycles = [&](std::string_view gated, int gates, bool open,
+  constexpr std::string_view kOneVariable = "logic [N-1:0] gated";
+  const auto added_by_cycles = [&](std::string_view gated, int gates, int open,
                                    std::string_view hints) {
     const auto work_over = [&](int cycles) {
       const std::string name =
@@ -6444,20 +6505,22 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
           std::format(
               "module Test;\n"
               "  localparam N = {};\n"
-              "  logic clk = 0, en = {};\n"
+              "  logic clk = 0;\n"
+              "  logic en[N];\n"
+              "  initial foreach (en[i]) en[i] = i < {};\n"
               "  {};\n"
               "  for (genvar i = 0; i < N; i++) begin : g\n"
               "    logic held;\n"
-              "    always_latch if (!clk) held = en;\n"
+              "    always_latch if (!clk) held = en[i];\n"
               "    assign gated[i] = clk & held;\n"
               "  end\n"
               "  initial begin\n"
               "    repeat ({}) begin #1 clk = 1; #1 clk = 0; end\n"
               "    #1 clk = 1;\n"
-              "    #1 foreach (gated[i]) if (gated[i] !== en) $fatal(1);\n"
+              "    #1 foreach (gated[i]) if (gated[i] !== en[i]) $fatal(1);\n"
               "  end\n"
               "endmodule\n",
-              gates, open ? 1 : 0, gated, cycles));
+              gates, open, gated, cycles));
       const std::filesystem::path stats_file = dir / (name + ".json");
       const auto ran =
           run(name + ".sv", stats_file.string(),
@@ -6475,22 +6538,58 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
     return added;
   };
   constexpr std::string_view kWaitForEveryInput = "--process-hints=-Demanded";
+  // Two hundred changes of the clock, each made by the process driving it.
+  const std::map<std::string, int> one_open =
+      added_by_cycles(kOneVariable, 40, 1, "");
+  EXPECT_EQ(one_open, added_by_cycles(kOneVariable, 160, 1, ""));
+  EXPECT_EQ(one_open.at("Active executions run"), 200 * (1 + 1));
   for (const std::string_view gated : {kVariableEach, kOneNet}) {
-    const std::map<std::string, int> shut =
-        added_by_cycles(gated, 40, false, "");
-    EXPECT_EQ(shut, added_by_cycles(gated, 160, false, "")) << gated;
-    // Two hundred changes of the clock, each made by the process driving it.
+    const std::map<std::string, int> shut = added_by_cycles(gated, 40, 0, "");
+    EXPECT_EQ(shut, added_by_cycles(gated, 160, 0, "")) << gated;
     EXPECT_EQ(shut.at("Active executions run"), 200) << gated;
     EXPECT_EQ(
-        added_by_cycles(gated, 40, false, kWaitForEveryInput)
+        added_by_cycles(gated, 40, 0, kWaitForEveryInput)
             .at("Active executions run"),
         200 * (1 + (2 * 40)))
         << gated;
     EXPECT_EQ(
-        added_by_cycles(gated, 40, true, "").at("Active executions run"),
+        added_by_cycles(gated, 40, 40, "").at("Active executions run"),
         200 * (1 + 40))
         << gated;
   }
+
+  // A shut gate that gives several parts of the variable settles once however
+  // many it gives, when the open one first changes the variable, so the whole
+  // run costs what it does with one part each.
+  const auto runs_giving_parts = [&](int parts) {
+    const std::string name = std::format("parts{}", parts);
+    std::string gives;
+    for (int part = 0; part < parts; ++part) {
+      gives += std::format("      gated[8 * i + {}] = clk & en[i];\n", part);
+    }
+    WriteFile(
+        dir / (name + ".sv"),
+        std::format(
+            "module Test;\n"
+            "  logic clk = 0;\n"
+            "  logic en[40];\n"
+            "  logic [320:0] gated;\n"
+            "  initial foreach (en[i]) en[i] = 0;\n"
+            "  for (genvar i = 0; i < 40; i++) begin : g\n"
+            "    always @(clk or en[i]) begin\n"
+            "{}"
+            "    end\n"
+            "  end\n"
+            "  always @(clk) gated[320] = clk;\n"
+            "  initial repeat (200) #1 clk = ~clk;\n"
+            "endmodule\n",
+            gives));
+    const std::filesystem::path stats_file = dir / (name + ".json");
+    const auto ran = run(name + ".sv", stats_file.string());
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    return ReadJson(stats_file)["work"].value("Active executions run", -1);
+  };
+  EXPECT_EQ(runs_giving_parts(8), runs_giving_parts(1));
 
   // The same of gates shut by what is settled for good as the design is built,
   // a genvar, a parameter, a local parameter or a bound of a part one of them

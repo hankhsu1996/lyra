@@ -338,9 +338,13 @@ struct WaitMembership : IntrusiveListNode {
   // asked what its result rests on.
   bool reached_since_asked : 1 = false;
 
+  // Of one that tells a reaction of a change of what it writes, whether that is
+  // of the part written alone, or of all of the variable the part lies in.
+  bool told_of_the_part_written : 1 = false;
+
   // Which reads of what waits it stands for, where the process says what its
   // result rests on. One standing for none is no wait: a reaction is told
-  // through it that a variable it writes changed.
+  // through it of a change of what it writes.
   support::ReadSet reads = support::ReadSet::Every();
 
   // Whether being reached is all that decides here, and places what observes in

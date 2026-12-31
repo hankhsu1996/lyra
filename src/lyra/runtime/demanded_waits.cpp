@@ -1,12 +1,15 @@
 #include "lyra/runtime/demanded_waits.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
+#include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/trigger.hpp"
@@ -23,11 +26,6 @@ auto PlaceOf(const Trigger& trigger) -> WatchedPlace {
                                     : WatchedPlace(trigger.observable);
 }
 
-// Whether `place` is all of a variable that tells its changes.
-auto IsAllOfAVariable(const WatchedPlace& place) -> bool {
-  return place.ReportedTo() != nullptr && place.Path().IsWhole();
-}
-
 // Whether `trigger`, enrolled as `membership`, waits for any change of all of
 // what its place names and for nothing else.
 auto WaitsForAnyChangeOfAll(
@@ -41,45 +39,58 @@ auto WaitsForAnyChangeOfAll(
 
 DemandedWaits::DemandedWaits(
     Reaction& reaction, std::span<const Trigger> triggers,
-    std::span<WaitMembership> watched, std::span<const WatchedPlace> outputs)
-    : reaction_(&reaction), told_of_outputs_(outputs.size()) {
+    std::span<WaitMembership> watched,
+    std::vector<AccessReport::PartOfVariable> outputs)
+    : reaction_(&reaction),
+      outputs_(std::move(outputs)),
+      told_of_outputs_(outputs_.size()) {
   for (auto&& [trigger, membership] : std::views::zip(triggers, watched)) {
     if (WaitsForAnyChangeOfAll(trigger, membership)) {
       inputs_.push_back({.place = PlaceOf(trigger), .membership = &membership});
     }
   }
-  outputs_.reserve(outputs.size());
-  for (auto&& [place, membership] :
-       std::views::zip(outputs, told_of_outputs_)) {
+  for (auto&& [output, membership] :
+       std::views::zip(outputs_, told_of_outputs_)) {
     // Enrolled once and taken off again, so that it holds from here on what
     // enrolling it later needs.
     membership.reads = support::ReadSet::None();
     EnrolOnPlace(
         membership, Observer(&reaction), WritesTold::kEach,
-        Trigger::OfWhole(place));
+        Trigger::OfWhole(output.place));
     membership.Unlink();
-    outputs_.push_back({.place = place, .membership = &membership});
   }
 }
 
-void DemandedWaits::EnrolOnTheWhole(const OnPlace& waiting) {
-  waiting.place.ReportedTo()->Enrol(
-      VariablePart{.path = waiting.place.Path(), .run = std::nullopt},
-      *waiting.membership);
+void DemandedWaits::EnrolOnTheWhole(
+    const WatchedPlace& place, WaitMembership& membership) {
+  place.ReportedTo()->Enrol(
+      VariablePart{.path = place.Path(), .run = std::nullopt}, membership);
 }
 
 auto DemandedWaits::MayLeave(const OnPlace& input) const -> bool {
-  return IsAllOfAVariable(input.place) &&
-         std::ranges::all_of(outputs_, IsAllOfAVariable, &OnPlace::place);
+  return input.place.ReportedTo() != nullptr && input.place.Path().IsWhole() &&
+         std::ranges::all_of(
+             outputs_, [](const AccessReport::PartOfVariable& output) {
+               return output.place.ReportedTo() != nullptr;
+             });
 }
 
 void DemandedWaits::BeToldOfOutputs() {
-  std::ranges::for_each(outputs_, EnrolOnTheWhole);
+  for (auto&& [output, membership] :
+       std::views::zip(outputs_, told_of_outputs_)) {
+    if (membership.told_of_the_part_written) {
+      output.place.ReportedTo()->Enrol(
+          AccessReport::LeafOf(*output.prefix, reaction_->Object()).part,
+          membership);
+    } else {
+      EnrolOnTheWhole(output.place, membership);
+    }
+  }
 }
 
 void DemandedWaits::StopBeingToldOfOutputs() {
-  for (const OnPlace& output : outputs_) {
-    output.membership->Unlink();
+  for (WaitMembership& membership : told_of_outputs_) {
+    membership.Unlink();
   }
 }
 
@@ -93,7 +104,7 @@ auto DemandedWaits::WaitFor(support::ReadSet demanded) -> bool {
     const bool is_demanded = membership.reads.Meets(demanded);
     if (!membership.Linked()) {
       if (is_demanded) {
-        EnrolOnTheWhole(input);
+        EnrolOnTheWhole(input.place, membership);
       } else {
         away = true;
       }
@@ -136,9 +147,32 @@ void DemandedWaits::WaitForEveryInput() {
   StopBeingToldOfOutputs();
   for (const OnPlace& input : inputs_) {
     if (!input.membership->Linked()) {
-      EnrolOnTheWhole(input);
+      EnrolOnTheWhole(input.place, *input.membership);
     }
   }
+}
+
+auto DemandedWaits::VariableOf(const WaitMembership& told) const
+    -> const Observable& {
+  return *outputs_[static_cast<std::size_t>(&told - told_of_outputs_.data())]
+              .place.ReportedTo();
+}
+
+void DemandedWaits::NarrowToPartsOf(const Observable& variable) {
+  for (auto&& [output, membership] :
+       std::views::zip(outputs_, told_of_outputs_)) {
+    if (output.place.ReportedTo() == &variable) {
+      membership.told_of_the_part_written = true;
+    }
+  }
+}
+
+auto DemandedWaits::LeftOn(const Observable& variable) const
+    -> WaitMembership* {
+  const auto input = std::ranges::find_if(inputs_, [&](const OnPlace& each) {
+    return !each.membership->Linked() && each.place.ReportedTo() == &variable;
+  });
+  return input != inputs_.end() ? input->membership : nullptr;
 }
 
 }  // namespace lyra::runtime

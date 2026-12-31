@@ -15,6 +15,7 @@
 
 namespace lyra::abi {
 struct AccessSummary;
+struct StaticPrefix;
 }  // namespace lyra::abi
 
 namespace lyra::runtime {
@@ -147,12 +148,23 @@ class AccessReport {
       const abi::AccessSummary* summary, const void* on)
       -> std::optional<BodyUses>;
 
-  // Each variable the body `summary` states, run on `on`, writes as it runs,
-  // once each, with nothing run. A net it gives a value is not among them.
-  // None where it writes storage that tells nobody of a change.
-  [[nodiscard]] static auto VariablesWritten(
+  // A part of a variable a body writes: the place its text names the variable
+  // by, and the part as the body's summary states it, which stays a fact of the
+  // class however many instances run the body.
+  struct PartOfVariable {
+    WatchedPlace place;
+    const abi::StaticPrefix* prefix = nullptr;
+  };
+  // Each part of a variable the body `summary` states, run on `on`, writes as
+  // it runs, or writes somewhere inside, once each, with nothing run. What it
+  // gives a net is not among them. None where it writes storage that tells
+  // nobody of a change.
+  [[nodiscard]] static auto PartsOfVariablesWritten(
       const abi::AccessSummary& summary, void* on)
-      -> std::optional<std::vector<WatchedPlace>>;
+      -> std::optional<std::vector<PartOfVariable>>;
+  // What to watch, for any change, of the part `prefix` states for `on`.
+  [[nodiscard]] static auto LeafOf(const abi::StaticPrefix& prefix, void* on)
+      -> Trigger;
 
   // Every part stated written, all of it or somewhere inside.
   [[nodiscard]] auto Written() const -> std::span<const PartOfStorage> {
