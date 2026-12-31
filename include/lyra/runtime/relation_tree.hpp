@@ -64,8 +64,8 @@ class RelationTree {
     ValueSet numbers;
     Integer coefficient = 0;
   };
-  // The numbers of `values` that make the sum of them one of `sums`; none where
-  // `budget` does not allow counting them.
+  // The numbers of `values` that make the sum of them one of `sums`, of which
+  // there is at least one; none where `budget` does not allow counting them.
   [[nodiscard]] static auto OfSum(
       std::span<const Summand> values, std::vector<IntegerRange> sums,
       CountingBudget& budget) -> std::optional<RelationTree>;

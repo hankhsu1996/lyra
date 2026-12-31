@@ -2026,6 +2026,73 @@ TEST(ConstraintAnswersTest, ATotalOfManyTiedValuesIsDrawnInLittleWork) {
   }
 }
 
+// What drawing under a total takes follows how many values it adds, each its
+// own number of times, and not how far it reaches.
+TEST(ConstraintAnswersTest, ATotalCostsItsValuesHoweverFarItReaches) {
+  constexpr std::uint32_t kWidth = 32;
+  constexpr std::uint32_t kSumWidth = 48;
+  constexpr std::size_t kDraws = 20;
+  constexpr std::size_t kLittleToFind = std::size_t{1} << 18U;
+  constexpr std::size_t kLittleToDraw = std::size_t{1} << 13U;
+  enum class Asks : std::uint8_t { kAtMost, kExactly, kBetween, kRising };
+  for (const std::uint64_t count : {8U, 32U}) {
+    for (const std::uint64_t limit :
+         {3'200ULL, 12'800ULL, 100'000ULL, 800'000ULL, 4'000'000'000ULL}) {
+      for (const Asks asks :
+           {Asks::kAtMost, Asks::kExactly, Asks::kBetween, Asks::kRising}) {
+        SCOPED_TRACE(
+            std::to_string(count) + " values to " + std::to_string(limit) +
+            ", asked " + std::to_string(static_cast<int>(asks)));
+        ConstraintTerms terms;
+        TiedValues of;
+        TermId total = terms.Number(0, kSumWidth);
+        for (std::uint64_t i = 0; i < count; ++i) {
+          const TermId value = terms.TermOf(terms.Leaf(kWidth));
+          const std::uint64_t times = asks == Asks::kRising ? 1 : count - i;
+          total = terms.Binary(
+              BinaryOperator::kAdd, total,
+              terms.Binary(
+                  BinaryOperator::kMultiply, terms.ZeroExtend(value, kSumWidth),
+                  terms.Number(times, kSumWidth)));
+          if (asks == Asks::kRising && i != 0) {
+            of.conditions.push_back(terms.Not(
+                terms.Binary(BinaryOperator::kLess, value, of.values.back())));
+          }
+          of.values.push_back(value);
+        }
+        const TermId most = terms.Number(limit, kSumWidth);
+        if (asks == Asks::kExactly) {
+          of.conditions.push_back(terms.Equal(total, most));
+        } else {
+          of.conditions.push_back(
+              terms.Not(terms.Binary(BinaryOperator::kLess, most, total)));
+        }
+        if (asks == Asks::kBetween) {
+          of.conditions.push_back(terms.Not(terms.Binary(
+              BinaryOperator::kLess, total,
+              terms.Number(limit - (limit / 1000), kSumWidth))));
+        }
+        RandomizeWork work = EndlessWork(std::size_t{1} << 14U);
+        DrawRng rng{RandomSeed{34}};
+        const ValuesToDraw to_draw(terms, of.conditions, of.values, work);
+        const std::size_t found = work.Spent();
+        EXPECT_LT(found, kLittleToFind);
+        for (std::size_t i = 0; i < kDraws; ++i) {
+          const auto drawn = to_draw.Draw(rng, work);
+          ASSERT_TRUE(drawn.has_value());
+          EXPECT_TRUE(drawn->uniform);
+          std::vector<std::uint64_t> held;
+          for (const TermValue& value : drawn->values) {
+            held.push_back(value.front());
+          }
+          EXPECT_TRUE(Holds(terms, of, held, kWidth));
+        }
+        EXPECT_LT((work.Spent() - found) / kDraws, kLittleToDraw);
+      }
+    }
+  }
+}
+
 // Conditions on some bits of a value leave it one value beside the others it is
 // compared with: evens and any number that all differ are a choice of evens and
 // one of what those leave, and evens between any numbers in order are counted

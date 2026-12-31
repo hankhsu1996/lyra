@@ -20,10 +20,9 @@
 #include "lyra/runtime/integer_range.hpp"
 #include "lyra/runtime/linear_relation.hpp"
 #include "lyra/runtime/natural.hpp"
-#include "lyra/runtime/relation_tree.hpp"
 #include "lyra/runtime/rng.hpp"
+#include "lyra/runtime/sum_by_blocks.hpp"
 #include "lyra/runtime/term_facts.hpp"
-#include "lyra/runtime/value_set.hpp"
 #include "lyra/runtime/ways_by_number.hpp"
 #include "lyra/value/integral_words.hpp"
 
@@ -71,9 +70,6 @@ class ValuesBySlacks::Builder {
   }
 
   auto Build() && -> std::optional<ValuesBySlacks> {
-    if (ties_.empty() && differing_.sets.empty()) {
-      return std::nullopt;
-    }
     std::optional<Layout> best;
     for (const Sum& sum : sums_) {
       auto layout = BestLayoutOf(sum);
@@ -93,7 +89,8 @@ class ValuesBySlacks::Builder {
     std::vector<std::size_t> relations;
   };
   struct Sum {
-    std::size_t relation = 0;
+    // The relations that say so.
+    std::vector<std::size_t> relations;
     // By the values.
     std::vector<Integer> coefficients;
     std::vector<IntegerRange> sums;
@@ -174,7 +171,7 @@ class ValuesBySlacks::Builder {
       }
       auto linear = LinearRelationOf(*terms_, facts, *component_, relation);
       if (linear.has_value() && ReadsAlike(*linear)) {
-        Take(i, *std::move(linear));
+        Take(i, *linear);
       }
     }
   }
@@ -197,21 +194,29 @@ class ValuesBySlacks::Builder {
     return true;
   }
 
-  void Take(std::size_t at, LinearRelation relation) {
+  void Take(std::size_t at, const LinearRelation& relation) {
     const auto& [addends, sums] = relation;
     if (addends.size() > 2) {
-      Sum sum{
-          .relation = at,
-          .coefficients = std::vector<Integer>(component_->leaves.size(), 0),
-          .sums = std::move(relation.sums)};
+      std::vector<Integer> coefficients(component_->leaves.size(), 0);
       for (const Addend& addend : addends) {
         if (addend.coefficient > kMostTimes ||
             addend.coefficient < -kMostTimes) {
           return;
         }
-        sum.coefficients[component_->PlaceOf(addend.leaf)] = addend.coefficient;
+        coefficients[component_->PlaceOf(addend.leaf)] = addend.coefficient;
       }
-      sums_.push_back(std::move(sum));
+      // One relation may say the least a sum is and another the most.
+      const auto same =
+          std::ranges::find(sums_, coefficients, &Sum::coefficients);
+      if (same != sums_.end()) {
+        same->sums = Intersection(same->sums, sums);
+        same->relations.push_back(at);
+        return;
+      }
+      sums_.push_back(
+          {.relations = {at},
+           .coefficients = std::move(coefficients),
+           .sums = sums});
       return;
     }
     if (addends.size() != 2 || sums.size() != 1 ||
@@ -254,7 +259,9 @@ class ValuesBySlacks::Builder {
         .strides = {},
         .in_turn = {},
         .holding = std::vector<bool>(component_->relations.size(), false)};
-    out.holding[sum.relation] = true;
+    for (const std::size_t relation : sum.relations) {
+      out.holding[relation] = true;
+    }
     for (std::size_t place = 0; place < count; ++place) {
       const std::vector<IntegerRange> integers = IntegersAt(place);
       out.bounds.push_back(Bounds(integers));
@@ -478,7 +485,7 @@ class ValuesBySlacks::Builder {
 
   auto Counted(Layout layout) -> std::optional<ValuesBySlacks> {
     std::vector<Value> values;
-    std::vector<RelationTree::Summand> slacks;
+    std::vector<SumByBlocks::Summand> slacks;
     std::vector<std::size_t> place_of(component_->leaves.size(), 0);
     Integer at_zero = 0;
     Integer divides = 0;
@@ -488,14 +495,9 @@ class ValuesBySlacks::Builder {
       for (std::size_t i = 0; i < tree.steps.size(); ++i) {
         const auto& [place, from, plus, slack] = tree.steps[i];
         at_zero += layout.sum->coefficients[place] * weighed.at_zero[i];
-        if (slack != 0) {
-          divides = CommonDivisor(divides, weighed.times[i]);
-          slacks.push_back(
-              {.leaf = {.at = static_cast<std::uint32_t>(values.size())},
-               .numbers = ValueSet::Of(
-                   {.low = 0, .high = static_cast<std::uint64_t>(slack)}),
-               .coefficient = weighed.times[i]});
-        }
+        const Integer times = slack == 0 ? Integer{0} : weighed.times[i];
+        divides = CommonDivisor(divides, times);
+        slacks.push_back({.most = slack, .times = times});
         place_of[place] = values.size();
         values.push_back(
             {.leaf = component_->leaves[place],
@@ -508,12 +510,12 @@ class ValuesBySlacks::Builder {
       }
     }
     divides = std::max<Integer>(divides, 1);
-    for (RelationTree::Summand& slack : slacks) {
-      slack.coefficient /= divides;
+    for (SumByBlocks::Summand& slack : slacks) {
+      slack.times /= divides;
     }
-    auto tree = RelationTree::OfSum(
+    auto sum = SumByBlocks::Of(
         slacks, QuotientsOf(layout.sum->sums, at_zero, divides), *budget_);
-    if (!tree.has_value() || tree->Count().IsZero()) {
+    if (!sum.has_value()) {
       return std::nullopt;
     }
     for (std::vector<std::size_t>& set : layout.forest.in_turn) {
@@ -522,7 +524,7 @@ class ValuesBySlacks::Builder {
       }
     }
     return ValuesBySlacks(
-        std::move(values), std::move(layout.forest.in_turn), *std::move(tree),
+        std::move(values), std::move(layout.forest.in_turn), *std::move(sum),
         std::move(layout.forest.holding));
   }
 
@@ -541,7 +543,7 @@ class ValuesBySlacks::Builder {
 
 ValuesBySlacks::ValuesBySlacks(
     std::vector<Value> values, std::vector<std::vector<std::size_t>> in_turn,
-    RelationTree slacks, std::vector<bool> holding)
+    SumByBlocks slacks, std::vector<bool> holding)
     : values_(std::move(values)),
       in_turn_(std::move(in_turn)),
       slacks_(std::move(slacks)),
@@ -563,13 +565,12 @@ auto ValuesBySlacks::Of(
 auto ValuesBySlacks::DrawOnce(
     DrawRng& rng, std::vector<std::pair<LeafId, std::uint64_t>>& drawn) const
     -> OneDraw {
-  std::vector<std::pair<LeafId, std::uint64_t>> slacks;
-  slacks.reserve(values_.size());
-  const std::size_t words = values_.size() + slacks_.Draw(rng, slacks);
-  std::vector<Integer> integers(values_.size(), 0);
-  for (const auto& [of, slack] : slacks) {
-    integers[of.at] = slack;
+  SumByBlocks::OneDraw slacks = slacks_.DrawOnce(rng);
+  const std::size_t words = slacks.words + values_.size();
+  if (!slacks.numbers.has_value()) {
+    return {.is_solution = false, .words = words};
   }
+  std::vector<Integer>& integers = *slacks.numbers;
   for (std::size_t i = 0; i < values_.size(); ++i) {
     integers[i] = values_[i].plus + (integers[i] * values_[i].stride);
     if (const auto from = values_[i].from) {
@@ -583,7 +584,7 @@ auto ValuesBySlacks::DrawOnce(
   }
   for (std::size_t i = 0; i < values_.size(); ++i) {
     if (!Holds(values_[i].integers, integers[i])) {
-      return {.is_in_domains = false, .words = words};
+      return {.is_solution = false, .words = words};
     }
   }
   for (std::size_t i = 0; i < values_.size(); ++i) {
@@ -591,7 +592,7 @@ auto ValuesBySlacks::DrawOnce(
         values_[i].leaf, static_cast<std::uint64_t>(integers[i]) &
                              value::LowBits(values_[i].width));
   }
-  return {.is_in_domains = true, .words = words};
+  return {.is_solution = true, .words = words};
 }
 
 auto ValuesBySlacks::HeldBytes() const -> std::size_t {

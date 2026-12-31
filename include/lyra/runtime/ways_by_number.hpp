@@ -22,6 +22,9 @@ struct CountingBudget {
   std::size_t read = 0;
 };
 
+// How many solutions to come are to make up for what counting more takes.
+inline constexpr std::size_t kSolutionsToCome = 64;
+
 // A number that another one decides: where it is for zero, and how far it moves
 // for each number more.
 struct MovingNumber {

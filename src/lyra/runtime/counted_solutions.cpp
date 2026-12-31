@@ -244,7 +244,7 @@ struct CheckedDraws {
   }
 };
 // What checking one of those draws says: whether it is kept, and whether each
-// relation holds, which is not asked where a value is none it may be.
+// relation holds, which is not asked where those counted already do not.
 struct DrawChecked {
   bool is_kept = false;
   std::vector<bool> holds;
@@ -427,8 +427,8 @@ class SolutionDraw {
     return DrawSince(drawn_.size(), product);
   }
 
-  // One draw of what draws are checked on: whether each value is one it may be;
-  // none where there is no draw.
+  // One draw of what draws are checked on: whether it is one of the solutions
+  // `covering` is to give; none where there is no draw.
   auto DrawOnce(const Covering& covering) -> std::optional<bool> {
     return std::visit(
         Overloaded{
@@ -436,10 +436,9 @@ class SolutionDraw {
               return Draw(product) ? std::optional(true) : std::nullopt;
             },
             [&](const ValuesBySlacks& values) -> std::optional<bool> {
-              const auto [is_in_domains, words] =
-                  values.DrawOnce(*rng_, drawn_);
+              const auto [is_solution, words] = values.DrawOnce(*rng_, drawn_);
               work_->Spend(words / kWordsReadToAVisit);
-              return is_in_domains;
+              return is_solution;
             }},
         covering);
   }
@@ -448,11 +447,11 @@ class SolutionDraw {
   auto DrawOnce(const CheckedDraws& of) -> std::optional<DrawChecked> {
     const std::size_t first = drawn_.size();
     work_->Spend(of.CostOfADraw());
-    const std::optional<bool> is_in_domains = DrawOnce(of.covering);
-    if (!is_in_domains.has_value()) {
+    const std::optional<bool> is_solution = DrawOnce(of.covering);
+    if (!is_solution.has_value()) {
       return std::nullopt;
     }
-    if (!*is_in_domains) {
+    if (!*is_solution) {
       return DrawChecked{};
     }
     std::vector<bool> holds = of.TruthsAt(std::span(drawn_).subspan(first));
@@ -2723,8 +2722,6 @@ class SolutionCounter {
     constexpr std::size_t kFewestDraws = 16;
     // Draws kept once in so many need no further relation counted.
     constexpr std::size_t kDrawsToOneKept = 4;
-    // How many solutions to come are to make up for what counting more takes.
-    constexpr std::size_t kSolutionsToCome = 64;
     const bool is_larger_to_come = budget.nodes < budget_.nodes;
     const std::size_t first = components_.size();
     const std::size_t begun = SpentOfTheCall();
@@ -2814,6 +2811,13 @@ class SolutionCounter {
             by_slacks->draws.covering, by_slacks->count,
             by_slacks->draws.CostOfADraw()) <
             WorkOfAll(draws.covering, covering->count, draws.CostOfADraw())) {
+      // A sum counted in smaller units may keep more, which is worth a larger
+      // budget where the solutions to come take more than this one.
+      if (is_larger_to_come && !by_slacks->is_sum_exact &&
+          checks_by_slacks.spent * kSolutionsToCome >
+              budget.work * checks_by_slacks.kept) {
+        return std::nullopt;
+      }
       draws = std::move(by_slacks->draws);
       checks = std::move(checks_by_slacks);
     }
@@ -2958,6 +2962,8 @@ class SolutionCounter {
   struct CountedDraws {
     Natural count;
     CheckedDraws draws;
+    // Whether every draw meets the sum, as one counted number by number does.
+    bool is_sum_exact = false;
   };
   // The values of `component`, all of which are asked for, drawn by slacks;
   // none where they are not tied so or counting them costs more than `nodes`
@@ -2975,7 +2981,8 @@ class SolutionCounter {
     }
     CountedDraws out{
         .count = values->Count(),
-        .draws = ChecksOf(bits, values->RelationsThatHold())};
+        .draws = ChecksOf(bits, values->RelationsThatHold()),
+        .is_sum_exact = values->IsSumExact()};
     out.draws.covering = *std::move(values);
     return out;
   }

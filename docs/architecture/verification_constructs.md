@@ -739,7 +739,21 @@ a library.
   so an order with a total over the same values is one total over slacks, each counting as often as
   the values past it do. Values that must all differ and that the total adds alike are drawn in
   rising order, each at least one more than the last, and then put in any order. A slack says
-  nothing of which numbers a value may be, so a draw that gives one another is not kept.
+  nothing of which numbers a value may be, so a draw that gives one another is not kept. A total
+  that nothing ties further is the same with every value its own slack.
+- **A total is counted in units of about what the draws can afford to miss, not number by number.**
+  Counted number by number, a total whose values have different factors costs as much as the total
+  is large. So each slack is parted into blocks of consecutive numbers, a block adds the whole units
+  that fit in it, and the blocks are counted under the total in units, lowered by what rounding may
+  lose, so that no solution is left out. A place in each block is drawn freely, and the draw is kept
+  where the total itself holds, so solutions stay equally likely whatever the unit (Dyer, STOC 2003,
+  counts a knapsack's solutions so). Where the total leaves less room than the places may add, one
+  value is left out of the count and taken from what the others leave. Smaller units lose fewer
+  draws and take longer to count, so they are halved while that costs less than the draws to come
+  would lose by rounding, and a total within reach is counted number by number, which loses none. A
+  draw whose others leave no multiple of the factor of the value left out is lost whatever the unit.
+  Work is allowed in growing steps, so a count that keeps few of its draws is taken only where no
+  larger step follows to count it in smaller units.
 - **Relations that tie many values in more than a tree may stay out of reach.** Two totals over the
   same values would need the ways of several numbers at once. A value not asked for that is tied to
   its neighbours, with no one choice that does for all, would need the ways of a set of its numbers.
