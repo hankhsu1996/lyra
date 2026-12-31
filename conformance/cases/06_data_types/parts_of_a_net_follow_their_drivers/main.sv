@@ -70,6 +70,15 @@ module Top;
   assign pair.x = a[3:0];
   assign pair.y = b[3:0];
 
+  // One driver of a whole unpacked net and one of an element of another, the
+  // value they give moving a part at a time.
+  typedef struct { logic [6:0] head; logic [99:0] body [3]; } record_t;
+  record_t record_source;
+  wire record_t record;
+  assign record = record_source;
+  wire record_t records [2];
+  assign records[1] = record_source;
+
   // The member of a union its drivers write reads back what they wrote,
   // whether it is the first member or a wider one after it.
   typedef union { logic [3:0] narrow; logic [15:0] wide; } overlay_t;
@@ -128,6 +137,32 @@ module Top;
   // that changes nothing is no event.
   int sliced_events;
   always @(sliced) sliced_events++;
+
+  // Gives one element of the record's body and its head these values and
+  // nothing else a new one, and reads both nets back whole.
+  task automatic move_record(input int element, input logic [99:0] moved,
+                             input logic [6:0] head);
+    record_source.body[element] = moved;
+    record_source.head = head;
+    #1;
+    if (record.head !== record_source.head)
+      $fatal(1, "record.head %b, expected %b", record.head,
+             record_source.head);
+    if (records[1].head !== record_source.head || records[0].head !== 7'bz)
+      $fatal(1, "heads of records %b %b, expected zzzzzzz %b",
+             records[0].head, records[1].head, record_source.head);
+    foreach (record.body[i]) begin
+      if (record.body[i] !== record_source.body[i])
+        $fatal(1, "record.body[%0d] %b, expected %b", i, record.body[i],
+               record_source.body[i]);
+      if (records[1].body[i] !== record_source.body[i])
+        $fatal(1, "records[1].body[%0d] %b, expected %b", i,
+               records[1].body[i], record_source.body[i]);
+      if (records[0].body[i] !== 100'bz)
+        $fatal(1, "records[0].body[%0d] %b, expected all z", i,
+               records[0].body[i]);
+    end
+  endtask
 
   initial begin
     a = 8'h00;
@@ -240,6 +275,25 @@ module Top;
              partly_below.c, partly_below.a);
     if (below !== 8'bzzzzzz10)
       $fatal(1, "bits partly below a net gave %b, expected zzzzzz10", below);
+
+    // A bit of an element, a few bits, runs a few bits apart all along two
+    // elements, the first and last bits of one, all of one with unknown and
+    // high-impedance bits, a few bits made and unmade unknown, and two members
+    // at once.
+    foreach (record_source.body[i])
+      record_source.body[i] = {4'(i + 1), 96'h0123456789abcdef_fedcba98};
+    move_record(0, record_source.body[0], 7'h2a);
+    move_record(1, record_source.body[1] ^ (100'b1 << 37), 7'h2a);
+    move_record(2, record_source.body[2] ^ (100'b1011 << 90), 7'h2a);
+    for (int at = 0; at < 97; at += 5) begin
+      move_record(0, record_source.body[0] ^ (100'b1001 << at), 7'h2a);
+      move_record(2, record_source.body[2] ^ (100'b111 << at), 7'h2a);
+    end
+    move_record(1, record_source.body[1] ^ {4'h8, 95'b0, 1'b1}, 7'h2a);
+    move_record(1, {40'hzx_1234_5x7z, 60'h0f0f_xxxx_zzzz_12}, 7'h2a);
+    move_record(0, record_source.body[0] ^ (100'bxz1 << 61), 7'h2a);
+    move_record(0, {4'h5, 96'h0123456789abcdef_fedcba98}, 7'h2a);
+    move_record(2, ~record_source.body[2], 7'bx01z101);
     $display("All checks passed");
   end
 endmodule

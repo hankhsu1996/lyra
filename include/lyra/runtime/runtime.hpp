@@ -44,6 +44,7 @@
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/job_queue.hpp"
 #include "lyra/runtime/mem_file.hpp"
+#include "lyra/runtime/net_update_storage.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/owned_processes.hpp"
@@ -715,6 +716,8 @@ class Runtime final : public RuntimeEffects {
   // region holds it, and every original an interval keeps, so it
   // outlives every slot and every place.
   EffectStorage effect_storage_;
+  // Where every update of a net keeps what it works on, one after another.
+  NetUpdateStorage net_update_storage_;
   std::unique_ptr<Design> design_;
   // The run-time classes loaded of the design's classes for its instances (LRM
   // 6.22, 8.25), each loaded as a scope resolves and ended before any scope is.

@@ -217,17 +217,26 @@ class Takeovers {
   // there, the higher level over the lower. It is rewritten where it lies,
   // since a value may be larger than a frame keeps.
   void Overlay(T& written) const {
-    for (std::size_t level = 0; level < support::kTakeoverLevelCount; ++level) {
-      for (const Takeover& t : takeovers_) {
-        if (static_cast<std::size_t>(t.level) != level ||
-            !t.value.has_value()) {
-          continue;
-        }
-        for (const value::BitPositions run : t.held.Runs()) {
-          OverlayRun(written, *t.value, run);
-        }
+    ForEachShown([&](const T& held, value::BitPositions run) {
+      OverlayRun(written, held, run);
+    });
+  }
+
+  // The same of some of the value's positions, which `written` holds apart,
+  // its first being the value's position `first`.
+  void Overlay(const value::IntegralView& written, std::uint64_t first) const
+    requires TakenOverByBits<T>
+  {
+    ForEachShown([&](const T& held, value::BitPositions run) {
+      const std::uint64_t low = std::max(run.lsb, first);
+      const std::uint64_t high =
+          std::min(run.lsb + run.width, first + written.width);
+      if (low < high) {
+        value::InsertWithin(
+            written, held.View(), -static_cast<std::int64_t>(first),
+            {.lsb = low - first, .width = high - low});
       }
-    }
+    });
   }
 
   // Starts keeping what drives the value continuously beneath the takeovers,
@@ -282,6 +291,24 @@ class Takeovers {
     }
     std::erase_if(takeovers_, [](const Takeover& t) { return t.held.Empty(); });
     return held;
+  }
+
+  // Visits what each takeover that shows holds, with each run of positions it
+  // holds it at, the lower level before the higher, so that of two at one
+  // position the later visited is the one that shows.
+  template <class Visit>
+  void ForEachShown(const Visit& visit) const {
+    for (std::size_t level = 0; level < support::kTakeoverLevelCount; ++level) {
+      for (const Takeover& t : takeovers_) {
+        if (static_cast<std::size_t>(t.level) != level ||
+            !t.value.has_value()) {
+          continue;
+        }
+        for (const value::BitPositions run : t.held.Runs()) {
+          visit(*t.value, run);
+        }
+      }
+    }
   }
 
   // `written` showing what `held` holds at `run`. A value taken over in part

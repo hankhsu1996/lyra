@@ -49,6 +49,7 @@ class BoundMembers;
 class CarriedDrives;
 class InterfacePortConnections;
 class EffectStorage;
+class NetUpdateStorage;
 class VariableCell;
 class CoroutineThread;
 class ConnectableNet;
@@ -212,6 +213,9 @@ class RuntimeEffects {
   // Where the run's deferred effects, and the originals an interval
   // keeps, get their bytes.
   [[nodiscard]] auto StorageForEffects() -> EffectStorage&;
+
+  // Where a net's update keeps what it works on.
+  [[nodiscard]] auto StorageForNetUpdates() -> NetUpdateStorage&;
 
   // The members of scopes that references were bound into, which naming a
   // place through one goes by (LRM 23.3.3).

@@ -77,6 +77,10 @@ struct RunWork {
   // How many names' contributions the resolutions of physical nets folded,
   // summed over every resolution, which is what resolving costs.
   std::uint64_t net_names_folded = 0;
+  // How many names the updates of nets that resolve under a name wrote what
+  // their positions now show into, one for each run of joined positions a
+  // change lies in, which is what showing a change costs.
+  std::uint64_t net_names_written = 0;
   // How many values the updates of the continuous drives the run carries
   // wrote, which is what carrying a change to everything it is connected to
   // costs.
