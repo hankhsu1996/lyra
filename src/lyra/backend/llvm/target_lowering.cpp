@@ -576,6 +576,18 @@ auto TargetLowering::EntryOf(
                 .symbol = RuntimeSymbol(wrapper_at(0).first, target.fn),
                 .realization = std::nullopt};
           },
+          [&](const NamedByWrapperAndPart&) -> Named {
+            const support::LibraryDecl declared = wrapper_at(0).first;
+            const lir::TypeId part = target.TypeArgument();
+            auto domain = RealizedDomainOf(*unit_, part);
+            if (!domain) {
+              return std::unexpected(std::move(domain.error()));
+            }
+            return LibraryEntry{
+                .symbol = RuntimeSymbol(*domain, declared, target.fn),
+                .realization = Realization{
+                    .told = ToldOf(*domain, declared, target.fn), .of = part}};
+          },
           [&](const NamedByWrapperAndSource&) -> Named {
             const auto [declared, held] = wrapper_at(0);
             const support::LibraryDecl source = wrapper_at(1).first;
@@ -835,6 +847,11 @@ auto TargetLowering::ConstructorEntryOf(
             throw InternalError(
                 "llvm codegen: a constructor is named by the kind of wrapper "
                 "it acts on -- please report this as a bug");
+          },
+          [&](const NamedByWrapperAndPart&) -> Built {
+            throw InternalError(
+                "llvm codegen: a constructor is named by a part of what a "
+                "wrapper holds -- please report this as a bug");
           },
           [&](const NamedByWrapperAndSource&) -> Built {
             throw InternalError(

@@ -1638,12 +1638,84 @@ void lyra_rt_ref_replace_part(
     const void* reference, void* part, const void* value, const void* steps,
     std::uint64_t steps_count, const void* value_type);
 // The same of the bits from `first` of the integral part at `part`, as many as
-// `bits` has.
-void lyra_rt_cell_replace_bits(
+// `bits` has, for each layout such a part has.
+void lyra_rt_bit8_cell_replace_bits(
     void* cell, void* part, std::int64_t first, const void* bits,
     std::int64_t bits_width, bool bits_are_four_state, const void* steps,
     std::uint64_t steps_count, const void* value_type);
-void lyra_rt_ref_replace_bits(
+void lyra_rt_bit16_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_bit32_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_bit64_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_bit_wide_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_logic8_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_logic16_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_logic32_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_logic64_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_logic_wide_cell_replace_bits(
+    void* cell, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_bit8_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_bit16_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_bit32_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_bit64_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_bit_wide_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_logic8_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_logic16_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_logic32_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_logic64_ref_replace_bits(
+    const void* reference, void* part, std::int64_t first, const void* bits,
+    std::int64_t bits_width, bool bits_are_four_state, const void* steps,
+    std::uint64_t steps_count, const void* value_type);
+void lyra_rt_logic_wide_ref_replace_bits(
     const void* reference, void* part, std::int64_t first, const void* bits,
     std::int64_t bits_width, bool bits_are_four_state, const void* steps,
     std::uint64_t steps_count, const void* value_type);
