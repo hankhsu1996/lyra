@@ -5,7 +5,6 @@
 #include <vector>
 
 #include "lyra/runtime/constraint_component.hpp"
-#include "lyra/runtime/constraint_term.hpp"
 #include "lyra/runtime/term_facts.hpp"
 #include "lyra/runtime/value_set.hpp"
 
@@ -25,8 +24,8 @@ struct DifferingValues {
   // sets may share values. The values in none of those are put in further sets
   // by the relations of two, each value in one at most.
   std::vector<std::vector<std::size_t>> sets;
-  // The relations that say anything else.
-  std::vector<TermId> others;
+  // By the relations of the component, whether `sets` say all that it does.
+  std::vector<bool> only_differ;
 };
 [[nodiscard]] auto DifferingValuesOf(
     TermFacts& facts, const Component& component) -> DifferingValues;

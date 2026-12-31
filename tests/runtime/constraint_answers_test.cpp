@@ -1617,6 +1617,415 @@ TEST(ConstraintAnswersTest, OfTwoSumsTheOneOfFewerSolutionsIsCounted) {
   }
 }
 
+// Values two relations of each other tie to their neighbours, or that all
+// differ, and that a total ties once more.
+auto TotalsOfTiedValues() -> std::map<std::string, Tie> {
+  constexpr std::uint32_t kSumWidth = 40;
+  using Condition = std::function<TermId(
+      ConstraintTerms&, const std::vector<TermId>&, std::uint32_t width)>;
+  // Values the relations `tied` gives hold of, of which `total` is asked too.
+  const auto both = [](const auto& tied, const Condition& total) -> Tie {
+    return
+        [=](ConstraintTerms& terms, std::uint64_t count, std::uint32_t width) {
+          TiedValues of;
+          for (std::uint64_t i = 0; i < count; ++i) {
+            of.values.push_back(terms.TermOf(terms.Leaf(width)));
+          }
+          tied(terms, of.values, of.conditions);
+          of.conditions.push_back(total(terms, of.values, width));
+          return of;
+        };
+  };
+  // What `relation` says of each value, extended, and the next.
+  const auto each_two = [](const auto& relation) {
+    return [=](ConstraintTerms& terms, const std::vector<TermId>& values,
+               std::vector<TermId>& conditions) {
+      for (std::size_t i = 1; i < values.size(); ++i) {
+        conditions.push_back(relation(terms, values[i - 1], values[i]));
+      }
+    };
+  };
+  const auto wide = [](ConstraintTerms& terms, TermId value) {
+    return terms.ZeroExtend(value, kSumWidth);
+  };
+  const auto plus = [](ConstraintTerms& terms, TermId a, std::uint64_t by) {
+    return terms.Binary(
+        BinaryOperator::kAdd, a, terms.Number(by, terms.WidthOf(a)));
+  };
+  const auto at_most = [](ConstraintTerms& terms, TermId a, TermId b) {
+    return terms.Not(terms.Binary(BinaryOperator::kLess, b, a));
+  };
+  const auto rises = each_two(at_most);
+  const auto rises_more =
+      each_two([](ConstraintTerms& terms, TermId a, TermId b) {
+        return terms.Binary(BinaryOperator::kLess, a, b);
+      });
+  const auto rises_signed =
+      each_two([](ConstraintTerms& terms, TermId a, TermId b) {
+        return terms.Not(terms.Binary(BinaryOperator::kLessSigned, b, a));
+      });
+  const auto rises_little =
+      each_two([=](ConstraintTerms& terms, TermId a, TermId b) {
+        return terms.And(
+            at_most(terms, a, b),
+            at_most(terms, wide(terms, b), plus(terms, wide(terms, a), 16)));
+      });
+  const auto rises_at_most_five =
+      each_two([=](ConstraintTerms& terms, TermId a, TermId b) {
+        return at_most(terms, wide(terms, b), plus(terms, wide(terms, a), 5));
+      });
+  const auto rises_at_most_five_wrapping =
+      each_two([=](ConstraintTerms& terms, TermId a, TermId b) {
+        return at_most(terms, b, plus(terms, a, 5));
+      });
+  const auto near = each_two([=](ConstraintTerms& terms, TermId a, TermId b) {
+    return terms.And(
+        at_most(terms, wide(terms, b), plus(terms, wide(terms, a), 3)),
+        at_most(terms, wide(terms, a), plus(terms, wide(terms, b), 3)));
+  });
+  const auto first_is_greatest = [=](ConstraintTerms& terms,
+                                     const std::vector<TermId>& values,
+                                     std::vector<TermId>& conditions) {
+    for (std::size_t i = 1; i < values.size(); ++i) {
+      conditions.push_back(at_most(terms, values[i], values.front()));
+    }
+  };
+  const auto differ = [](ConstraintTerms& terms,
+                         const std::vector<TermId>& values,
+                         std::vector<TermId>& conditions) {
+    conditions.push_back(terms.AllDifferent(values));
+  };
+  const auto rises_and_differs = [=](ConstraintTerms& terms,
+                                     const std::vector<TermId>& values,
+                                     std::vector<TermId>& conditions) {
+    rises(terms, values, conditions);
+    differ(terms, values, conditions);
+  };
+  // Each value and the two at twice its place, the least one between others.
+  const auto rises_as_heap = [=](ConstraintTerms& terms,
+                                 const std::vector<TermId>& values,
+                                 std::vector<TermId>& conditions) {
+    for (std::size_t i = 1; i < values.size(); ++i) {
+      conditions.push_back(at_most(terms, values[(i - 1) / 2], values[i]));
+    }
+  };
+  const auto rises_among_few = [=](ConstraintTerms& terms,
+                                   const std::vector<TermId>& values,
+                                   std::vector<TermId>& conditions) {
+    rises(terms, values, conditions);
+    for (const TermId value : values) {
+      conditions.push_back(terms.IsAmong(
+          value, ValueSet({{.low = 0, .high = 5}, {.low = 8, .high = 14}})));
+    }
+  };
+
+  // Each value `low_bit` of its place makes even or odd.
+  const auto of_low_bits = [](const auto& tied, const auto& low_bit) {
+    return [=](ConstraintTerms& terms, const std::vector<TermId>& values,
+               std::vector<TermId>& conditions) {
+      tied(terms, values, conditions);
+      for (std::size_t i = 0; i < values.size(); ++i) {
+        conditions.push_back(terms.Equal(
+            terms.Slice(values[i], 0, 1), terms.Number(low_bit(i), 1)));
+      }
+    };
+  };
+  const auto even = [](std::size_t) -> std::uint64_t { return 0; };
+  const auto even_or_odd = [](std::size_t i) -> std::uint64_t { return i % 2; };
+
+  const auto sum_of = [](ConstraintTerms& terms,
+                         const std::vector<TermId>& values, bool is_signed,
+                         std::uint64_t weight_step) {
+    TermId sum = terms.Number(0, kSumWidth);
+    for (std::size_t i = 0; i < values.size(); ++i) {
+      sum = terms.Binary(
+          BinaryOperator::kAdd, sum,
+          terms.Binary(
+              BinaryOperator::kMultiply,
+              is_signed ? terms.SignExtend(values[i], kSumWidth)
+                        : terms.ZeroExtend(values[i], kSumWidth),
+              terms.Number(1 + (i * weight_step), kSumWidth)));
+    }
+    return sum;
+  };
+  // About a third of the greatest number for each value of few bits, and little
+  // beside it for each of more.
+  const auto limit_of = [](std::size_t count, std::uint32_t width) {
+    return count * (width > 4 ? 100 : 5);
+  };
+  const Condition little = [=](ConstraintTerms& terms,
+                               const std::vector<TermId>& values,
+                               std::uint32_t width) {
+    return at_most(
+        terms, sum_of(terms, values, false, 0),
+        terms.Number(limit_of(values.size(), width), kSumWidth));
+  };
+  // Not much more than the least that many values can differ within.
+  const Condition barely = [=](ConstraintTerms& terms,
+                               const std::vector<TermId>& values,
+                               std::uint32_t) {
+    return at_most(
+        terms, sum_of(terms, values, false, 0),
+        terms.Number(values.size() * ((values.size() / 2) + 4), kSumWidth));
+  };
+  const Condition exactly = [=](ConstraintTerms& terms,
+                                const std::vector<TermId>& values,
+                                std::uint32_t width) {
+    return terms.Equal(
+        sum_of(terms, values, false, 0),
+        terms.Number(limit_of(values.size(), width), kSumWidth));
+  };
+  const Condition much = [=](ConstraintTerms& terms,
+                             const std::vector<TermId>& values,
+                             std::uint32_t width) {
+    const std::uint64_t most =
+        values.size() * ((std::uint64_t{1} << width) - 1);
+    return at_most(
+        terms, terms.Number(most - limit_of(values.size(), width), kSumWidth),
+        sum_of(terms, values, false, 0));
+  };
+  const Condition weighed = [=](ConstraintTerms& terms,
+                                const std::vector<TermId>& values,
+                                std::uint32_t width) {
+    return at_most(
+        terms, sum_of(terms, values, false, 1),
+        terms.Number(2 * limit_of(values.size(), width), kSumWidth));
+  };
+  const Condition about_zero = [=](ConstraintTerms& terms,
+                                   const std::vector<TermId>& values,
+                                   std::uint32_t) {
+    const TermId moved =
+        plus(terms, sum_of(terms, values, true, 0), values.size());
+    return at_most(terms, moved, terms.Number(2 * values.size(), kSumWidth));
+  };
+  const Condition two_totals = [=](ConstraintTerms& terms,
+                                   const std::vector<TermId>& values,
+                                   std::uint32_t width) {
+    return terms.And(
+        little(terms, values, width), weighed(terms, values, width));
+  };
+  return {
+      {"rising to little", both(rises, little)},
+      {"rising to exactly", both(rises, exactly)},
+      {"rising to much", both(rises, much)},
+      {"rising, weighed", both(rises, weighed)},
+      {"rising, of two totals", both(rises, two_totals)},
+      {"rising more to little", both(rises_more, little)},
+      {"rising a little to little", both(rises_little, little)},
+      {"rising a little to exactly", both(rises_little, exactly)},
+      {"rising, signed, about zero", both(rises_signed, about_zero)},
+      {"rising among a few to little", both(rises_among_few, little)},
+      {"rising at most five to little", both(rises_at_most_five, little)},
+      {"rising at most five, wrapping, to little",
+       both(rises_at_most_five_wrapping, little)},
+      {"near to little", both(near, little)},
+      {"near to exactly", both(near, exactly)},
+      {"below the first to little", both(first_is_greatest, little)},
+      {"rising as a heap to little", both(rises_as_heap, little)},
+      {"rising and differing to barely", both(rises_and_differs, barely)},
+      {"differing to barely", both(differ, barely)},
+      {"differing to little", both(differ, little)},
+      {"differing to exactly", both(differ, exactly)},
+      {"differing to much", both(differ, much)},
+      {"differing, weighed", both(differ, weighed)},
+      {"rising, even and odd in turn, to little",
+       both(of_low_bits(rises, even_or_odd), little)},
+      {"differing evens to little", both(of_low_bits(differ, even), little)},
+      {"differing, even and odd in turn, to little",
+       both(of_low_bits(differ, even_or_odd), little)},
+  };
+}
+
+// Every solution of values tied twice over is drawn as often as any other.
+TEST(ConstraintAnswersTest, ATotalOfTiedValuesIsDrawnAlike) {
+  constexpr std::uint64_t kCount = 3;
+  constexpr std::uint32_t kWidth = 4;
+  constexpr std::size_t kDrawsOfEach = 40;
+  for (const auto& [name, tie] : TotalsOfTiedValues()) {
+    SCOPED_TRACE(name);
+    ConstraintTerms terms;
+    const TiedValues of = tie(terms, kCount, kWidth);
+    std::map<std::vector<TermValue>, Cell> times;
+    for (std::uint64_t at = 0; at < std::uint64_t{1} << (kCount * kWidth);
+         ++at) {
+      const std::vector<std::uint64_t> held{
+          at & 15U, (at >> kWidth) & 15U, at >> (2 * kWidth)};
+      if (Holds(terms, of, held, kWidth)) {
+        times.emplace(
+            std::vector<TermValue>{{held[0]}, {held[1]}, {held[2]}},
+            Cell{.expected = kDrawsOfEach});
+      }
+    }
+    RandomizeWork work = EndlessWork(kRoomy);
+    DrawRng rng{RandomSeed{31}};
+    const ValuesToDraw to_draw(terms, of.conditions, of.values, work);
+    for (std::size_t i = 0; i < kDrawsOfEach * times.size(); ++i) {
+      const auto drawn = to_draw.Draw(rng, work);
+      ASSERT_TRUE(drawn.has_value());
+      EXPECT_TRUE(drawn->uniform);
+      const auto found = times.find(drawn->values);
+      ASSERT_NE(found, times.end());
+      found->second.seen += 1;
+    }
+    std::vector<Cell> cells;
+    for (const auto& [values, cell] : times) {
+      cells.push_back(cell);
+    }
+    EXPECT_GT(cells.size(), 10U);
+    EXPECT_LT(ChiSquaredDeviate(cells), 4.0);
+  }
+}
+
+// So it is where a value that takes long strides counts so often that what one
+// stride adds passes a word: a <= b with 5a + 5b + 2^31 c at most 6 * 2^64 + 4,
+// c being none, one or two times 3 * 2^33, leaves both of the others zero where
+// c is two.
+TEST(ConstraintAnswersTest, ATotalOfLongStridesCountedOftenIsDrawnAlike) {
+  constexpr std::uint32_t kNarrow = 2;
+  constexpr std::uint32_t kWide = 64;
+  constexpr std::uint32_t kTotal = 128;
+  constexpr std::uint64_t kStride = std::uint64_t{3} << 33U;
+  constexpr std::size_t kDrawsOfEach = 40;
+  ConstraintTerms terms;
+  const std::array values{
+      terms.TermOf(terms.Leaf(kNarrow)), terms.TermOf(terms.Leaf(kNarrow)),
+      terms.TermOf(terms.Leaf(kWide))};
+  const auto& [a, b, c] = values;
+  const auto times = [&](TermId value, std::uint64_t by) {
+    return terms.Binary(
+        BinaryOperator::kMultiply, terms.ZeroExtend(value, kTotal),
+        terms.Number(by, kTotal));
+  };
+  const auto at_most = [&](TermId low, TermId high) {
+    return terms.Not(terms.Binary(BinaryOperator::kLess, high, low));
+  };
+  const TermId total = terms.Binary(
+      BinaryOperator::kAdd,
+      terms.Binary(BinaryOperator::kAdd, times(a, 5), times(b, 5)),
+      times(c, std::uint64_t{1} << 31U));
+  constexpr std::array<std::uint64_t, 2> kMost{4, 6};
+  const std::array conditions{
+      terms.Or(
+          terms.Equal(c, terms.Number(0, kWide)),
+          terms.Or(
+              terms.Equal(c, terms.Number(kStride, kWide)),
+              terms.Equal(c, terms.Number(2 * kStride, kWide)))),
+      at_most(a, b), at_most(total, terms.Constant(kMost, kTotal))};
+  std::map<std::vector<TermValue>, Cell> times_drawn;
+  for (std::uint64_t strides = 0; strides < 3; ++strides) {
+    for (std::uint64_t high = 0; high < (strides == 2 ? 1U : 4U); ++high) {
+      for (std::uint64_t low = 0; low <= high; ++low) {
+        times_drawn.emplace(
+            std::vector<TermValue>{{low}, {high}, {strides * kStride}},
+            Cell{.expected = kDrawsOfEach});
+      }
+    }
+  }
+  RandomizeWork work = EndlessWork(kRoomy);
+  DrawRng rng{RandomSeed{33}};
+  const ValuesToDraw to_draw(terms, conditions, values, work);
+  for (std::size_t i = 0; i < kDrawsOfEach * times_drawn.size(); ++i) {
+    const auto drawn = to_draw.Draw(rng, work);
+    ASSERT_TRUE(drawn.has_value());
+    EXPECT_TRUE(drawn->uniform);
+    const auto found = times_drawn.find(drawn->values);
+    ASSERT_NE(found, times_drawn.end());
+    found->second.seen += 1;
+  }
+  std::vector<Cell> cells;
+  for (const auto& [drawn, cell] : times_drawn) {
+    cells.push_back(cell);
+  }
+  EXPECT_LT(ChiSquaredDeviate(cells), 4.0);
+}
+
+// Which relations to count beside a check of the rest is found by counting some
+// that are not chosen, of which the answer keeps nothing: x[i] * y[i] at most a
+// thousand each, with the first of each pair in order and a total of them.
+TEST(ConstraintAnswersTest, AnAnswerKeepsNoCountThatWasNotChosen) {
+  constexpr std::uint64_t kCount = 32;
+  constexpr std::uint32_t kWidth = 8;
+  constexpr std::uint32_t kSumWidth = 16;
+  constexpr std::size_t kLittle = std::size_t{1} << 21U;
+  ConstraintTerms terms;
+  std::vector<TermId> values;
+  std::vector<TermId> conditions;
+  TermId total = terms.Number(0, kSumWidth);
+  const auto at_most = [&](TermId low, std::uint64_t high) {
+    return terms.Not(terms.Binary(
+        BinaryOperator::kLess, terms.Number(high, terms.WidthOf(low)), low));
+  };
+  for (std::uint64_t i = 0; i < kCount; ++i) {
+    const TermId x = terms.TermOf(terms.Leaf(kWidth));
+    const TermId y = terms.TermOf(terms.Leaf(kWidth));
+    if (i != 0) {
+      conditions.push_back(terms.Not(
+          terms.Binary(BinaryOperator::kLess, x, values[values.size() - 2])));
+    }
+    values.insert(values.end(), {x, y});
+    conditions.push_back(at_most(
+        terms.Binary(
+            BinaryOperator::kMultiply, terms.ZeroExtend(x, 2 * kWidth),
+            terms.ZeroExtend(y, 2 * kWidth)),
+        1000));
+    total = terms.Binary(
+        BinaryOperator::kAdd, total, terms.ZeroExtend(x, kSumWidth));
+  }
+  conditions.push_back(at_most(total, 100 * kCount));
+  RandomizeWork work = EndlessWork(std::size_t{1} << 18U);
+  const ValuesToDraw to_draw(terms, conditions, values, work);
+  EXPECT_LT(to_draw.HeldBytes(), kLittle);
+}
+
+// So it is of many values, which no count of all the relations reaches.
+TEST(ConstraintAnswersTest, ATotalOfManyTiedValuesIsDrawnInLittleWork) {
+  constexpr std::uint64_t kCount = 32;
+  constexpr std::size_t kDraws = 20;
+  constexpr std::size_t kLittle = std::size_t{1} << 18U;
+  const std::map<std::string, Tie> ties = TotalsOfTiedValues();
+  for (const auto& [name, width] : {
+           std::pair{"rising to little", 8U},
+           std::pair{"rising to little", 32U},
+           std::pair{"rising to exactly", 32U},
+           std::pair{"rising more to little", 32U},
+           std::pair{"rising a little to little", 8U},
+           std::pair{"rising a little to little", 32U},
+           std::pair{"rising a little to exactly", 32U},
+           std::pair{"rising at most five to little", 32U},
+           std::pair{"rising to much", 32U},
+           std::pair{"rising, weighed", 24U},
+           std::pair{"rising, signed, about zero", 8U},
+           std::pair{"below the first to little", 32U},
+           std::pair{"rising as a heap to little", 32U},
+           std::pair{"rising and differing to barely", 32U},
+           std::pair{"differing to barely", 32U},
+           std::pair{"differing to little", 32U},
+           std::pair{"differing to exactly", 32U},
+           std::pair{"rising, even and odd in turn, to little", 8U},
+           std::pair{"differing evens to little", 8U},
+           std::pair{"differing evens to little", 32U},
+       }) {
+    SCOPED_TRACE(name + std::string{", bits "} + std::to_string(width));
+    ConstraintTerms terms;
+    const TiedValues of = ties.at(name)(terms, kCount, width);
+    RandomizeWork work = EndlessWork(std::size_t{1} << 18U);
+    DrawRng rng{RandomSeed{32}};
+    const ValuesToDraw to_draw(terms, of.conditions, of.values, work);
+    const std::size_t found = work.Spent();
+    for (std::size_t i = 0; i < kDraws; ++i) {
+      const auto drawn = to_draw.Draw(rng, work);
+      ASSERT_TRUE(drawn.has_value());
+      EXPECT_TRUE(drawn->uniform);
+      std::vector<std::uint64_t> held;
+      for (const TermValue& value : drawn->values) {
+        held.push_back(value.front());
+      }
+      EXPECT_TRUE(Holds(terms, of, held, width));
+    }
+    EXPECT_LT((work.Spent() - found) / kDraws, kLittle);
+  }
+}
+
 // Conditions on some bits of a value leave it one value beside the others it is
 // compared with: evens and any number that all differ are a choice of evens and
 // one of what those leave, and evens between any numbers in order are counted

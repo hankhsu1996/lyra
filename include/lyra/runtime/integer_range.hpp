@@ -1,7 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace lyra::runtime {
@@ -42,6 +44,29 @@ constexpr std::size_t kMostRanges = 1024;
   const auto [low, high] = by < 0 ? Times(range, -1) : range;
   const Integer size = by < 0 ? -by : by;
   return {.low = CeilingOf(low, size), .high = FloorOf(high, size)};
+}
+
+// The greatest number that divides both, by Euclid's algorithm: the size of the
+// other where one is zero.
+[[nodiscard]] constexpr auto CommonDivisor(Integer a, Integer b) -> Integer {
+  while (b != 0) {
+    a = std::exchange(b, a % b);
+  }
+  return a < 0 ? -a : a;
+}
+
+// From the least to the greatest of `ranges`, which are in increasing order and
+// not none.
+[[nodiscard]] constexpr auto Bounds(std::span<const IntegerRange> ranges)
+    -> IntegerRange {
+  return {.low = ranges.front().low, .high = ranges.back().high};
+}
+// Whether `number` is in one of `ranges`, which are in increasing order.
+[[nodiscard]] constexpr auto Holds(
+    std::span<const IntegerRange> ranges, Integer number) -> bool {
+  const auto range =
+      std::ranges::lower_bound(ranges, number, {}, &IntegerRange::high);
+  return range != ranges.end() && range->low <= number;
 }
 
 // The integers of `ranges`, in whatever order and however they overlap, as
