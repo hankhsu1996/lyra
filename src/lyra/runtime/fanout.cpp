@@ -156,6 +156,7 @@ void Fanout::Unshare(ConnectedName& name) {
     const ErasedReference& own = name.object->Own();
     CarryPreponed(left, own);
     name.driver(CurrentRuntime(), left.storage);
+    own.ReportsTo()->ForgetWhenChanged();
     CurrentRuntime().Bound().MoveTo({left.member}, left, own);
     Fanout& given_by = *name.source->fanout;
     given_by.unshared_.push_back(&name);
@@ -190,7 +191,10 @@ void Fanout::FillSharedValue(const ErasedReference& holding) {
     shared_value_ = std::make_unique<SharedValue>(
         targets_.front()->object->MakeSharedValue());
   }
+  // Nothing waits on the value before it holds what the names showed, so what
+  // fills it is no change of theirs.
   shared_value_->Set(holding.storage);
+  shared_value_->Reference().ReportsTo()->ForgetWhenChanged();
   CarryPreponed(holding, shared_value_->Reference());
 }
 

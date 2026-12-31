@@ -247,10 +247,10 @@ constexpr std::array<std::string_view, 22> kReadWhereUsed = {
     "lyra::runtime::Observable::BeforeActedOn()",
     "lyra::runtime::Observable::HasUsersToTell() const",
     // Asked by every write of a net, and by every store of a value that is
-    // compared only once someone would be told, whether any wait is enrolled;
+    // compared only once someone would be told, whether a change is to be told;
     // and what that question reads of a place with an observer record, the
     // waits on the whole of it kept apart by the edge each waits for.
-    "lyra::runtime::Observable::HasEnrolled() const",
+    "lyra::runtime::Observable::TellsChanges() const",
     "lyra::runtime::Observable::ObserverRecord::HoldsWaits() const",
     "lyra::runtime::IntrusiveHList<lyra::runtime::WaitMembership>::Empty() "
     "const",

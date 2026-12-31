@@ -425,7 +425,29 @@ void Observable::WakeReachedAlone() {
   if constexpr (kKeepsStatistics) {
     ++TheKeptWork().counts.changes_told;
   }
-  PlaceEach(observers_.OnlyReachedAlone());
+  RuntimeEffects& effects = CurrentRuntime();
+  effects.CountChangeTold();
+  PlaceEach(effects, observers_.OnlyReachedAlone());
+}
+
+void Observable::KeepWhenChanged() {
+  observers_.EnsureRecord().keeps_when_changed = true;
+}
+
+void Observable::ForgetWhenChanged() {
+  if (observers_.InARecord()) {
+    observers_.Record().changed_at = 0;
+  }
+}
+
+void Observable::CarryWhenChanged(const Observable& left) {
+  if (!left.observers_.InARecord() ||
+      !left.observers_.Record().keeps_when_changed) {
+    return;
+  }
+  KeepWhenChanged();
+  ObserverRecord& record = observers_.Record();
+  record.changed_at = std::max(record.changed_at, left.ChangedAt());
 }
 
 // The updates are enrolled ahead of every reaction, so the walk queues them
@@ -434,9 +456,8 @@ void Observable::WakeReachedAlone() {
 // reactions that write the place and are away from some input come first too:
 // each waits for every input again, one of which may be this very place, so the
 // walk begins again after it, an update already queued staying where it is.
-void Observable::PlaceEach(IntrusiveHList<WaitMembership>& enrolled) {
-  RuntimeEffects& effects = CurrentRuntime();
-  effects.CountChangeTold();
+void Observable::PlaceEach(
+    RuntimeEffects& effects, IntrusiveHList<WaitMembership>& enrolled) {
   const auto first_reaction = [&](IntrusiveHList<WaitMembership>& waits) {
     return waits.ForEachWhile([&](WaitMembership& membership) {
       auto* const update = membership.observer.GetIf<Fanout>();
@@ -615,11 +636,15 @@ auto Observable::WatchedInside(const PartPath& at) const -> bool {
 void Observable::TellChange(
     RuntimeEffects& effects, const PartPath& written, const Change& change,
     bool accumulated) {
+  effects.CountChangeTold();
+  // Before any is told, since one told may ask when the place changed.
+  if (observers_.InARecord() && observers_.Record().keeps_when_changed &&
+      ReachesThePlace(written, change)) {
+    observers_.Record().changed_at = effects.ChangesTold();
+  }
   if (IntrusiveHList<WaitMembership>& alone = observers_.ReachedAlone();
       !alone.Empty() && ReachesThePlace(written, change)) {
-    PlaceEach(alone);
-  } else {
-    effects.CountChangeTold();
+    PlaceEach(effects, alone);
   }
   const EachWait tell{.effects = &effects, .accumulated = accumulated};
   // A path that ends inexactly says only that the write landed somewhere
@@ -640,11 +665,14 @@ void Observable::WakeEveryWait(RuntimeEffects& effects) {
   if constexpr (kKeepsStatistics) {
     ++TheKeptWork().counts.changes_told;
   }
+  effects.CountChangeTold();
   ObserverRecord& record = observers_.Record();
+  // Before any is told, since one told may ask when the place changed.
+  if (record.keeps_when_changed) {
+    record.changed_at = effects.ChangesTold();
+  }
   if (!record.reached_alone.Empty()) {
-    PlaceEach(record.reached_alone);
-  } else {
-    effects.CountChangeTold();
+    PlaceEach(effects, record.reached_alone);
   }
   if (!record.root.whole.Empty()) {
     effects.WakeEach(record.root.whole.For(support::EventEdge::kAnyChange));

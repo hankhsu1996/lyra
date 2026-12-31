@@ -110,6 +110,7 @@ auto DemandedWaits::WaitFor(support::ReadSet demanded) -> bool {
       }
     } else if (reached && !is_demanded && MayLeave(input)) {
       membership.Unlink();
+      input.place.ReportedTo()->KeepWhenChanged();
       away = true;
     }
   }
@@ -123,14 +124,19 @@ auto DemandedWaits::WaitFor(support::ReadSet demanded) -> bool {
 
 void DemandedWaits::BeginWaitingForEvery(
     std::uint8_t wasted, std::uint64_t told) {
-  stretch_began_ = {.runs = wasted, .told = told};
+  wasted_as_stretch_began_ = wasted;
+  told_as_stretch_began_ = told;
 }
 
 void DemandedWaits::BeginBeingAway(std::uint8_t wasted, std::uint64_t told) {
-  waiting_for_every_ = {
-      .runs = wasted - stretch_began_.runs, .told = told - stretch_began_.told};
+  wasted_waiting_for_every_ =
+      static_cast<std::uint8_t>(wasted - wasted_as_stretch_began_);
+  told_waiting_for_every_ = told - told_as_stretch_began_;
   wasted_while_away_ = 0;
-  stretch_began_ = {.runs = wasted, .told = told};
+  wasted_as_stretch_began_ = wasted;
+  told_as_stretch_began_ = told;
+  // The run it leaves after told no change.
+  told_as_last_run_began_ = told;
 }
 
 auto DemandedWaits::PaysAfterWastedRun(std::uint64_t told) -> bool {
@@ -139,8 +145,8 @@ auto DemandedWaits::PaysAfterWastedRun(std::uint64_t told) -> bool {
   constexpr std::uint64_t kFewestThatGiveARate = 2;
   ++wasted_while_away_;
   return wasted_while_away_ < kFewestThatGiveARate ||
-         wasted_while_away_ * kRunsAnAskedRunCosts * waiting_for_every_.told <=
-             waiting_for_every_.runs * (told - stretch_began_.told);
+         wasted_while_away_ * kRunsAnAskedRunCosts * told_waiting_for_every_ <=
+             wasted_waiting_for_every_ * (told - told_as_stretch_began_);
 }
 
 void DemandedWaits::WaitForEveryInput() {
@@ -167,10 +173,12 @@ void DemandedWaits::NarrowToPartsOf(const Observable& variable) {
   }
 }
 
-auto DemandedWaits::LeftOn(const Observable& variable) const
+auto DemandedWaits::LeftAndChangedSince(std::uint64_t turn_came) const
     -> WaitMembership* {
+  const std::uint64_t since = std::max(turn_came, told_as_last_run_began_);
   const auto input = std::ranges::find_if(inputs_, [&](const OnPlace& each) {
-    return !each.membership->Linked() && each.place.ReportedTo() == &variable;
+    return !each.membership->Linked() &&
+           each.place.ReportedTo()->ChangedAt() > since;
   });
   return input != inputs_.end() ? input->membership : nullptr;
 }

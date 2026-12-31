@@ -298,6 +298,11 @@ class Runtime final : public RuntimeEffects {
   // Has each of them wait for every input again: asked before the places each
   // reaction waits on are read off its waits, where one it left is not found.
   void WaitForEveryInput();
+  // How many changes the design had told as its active region was last empty,
+  // by when everything queued there had run (LRM 4.5).
+  [[nodiscard]] auto ActiveRegionLastEmpty() const noexcept -> std::uint64_t {
+    return active_region_last_empty_;
+  }
 
   // Runs `scheduled` as one execution of its region, with nothing running
   // around it, and ends the execution. A pass alone leaves itself published as
@@ -789,6 +794,7 @@ class Runtime final : public RuntimeEffects {
   ReactionOrder order_;
   ClockedProcesses clocked_;
   IntrusiveList<DemandedWaits> away_from_inputs_;
+  std::uint64_t active_region_last_empty_ = 0;
   // What is running: what a randomization call draws from (LRM 18.13,
   // 18.14), what a DPI-C foreign call reports its scope through (LRM 35.5.3),
   // and what a stop parks. Atomic, as the current time is, because a run
@@ -1141,7 +1147,7 @@ inline void Reaction::RunPassAlone(
       if (changed_nothing()) {
         AskAgainWhereAwayPays(effects);
       } else {
-        WaitForEveryInput();
+        WaitForEveryInput(effects);
       }
       return;
   }
@@ -1176,8 +1182,10 @@ inline void Reaction::RunPassAlone(
       run_pass();
       let_go();
       return;
-    case RunsBy::kItsPassThenAsked:
-    case RunsBy::kItsPassThenAskedWhileAway: {
+    case RunsBy::kItsPassThenAskedWhileAway:
+      static_cast<Reaction&>(scheduled).BeginRunWhileAway(ChangesTold());
+      [[fallthrough]];
+    case RunsBy::kItsPassThenAsked: {
       const std::uint64_t told_before = ChangesTold();
       run_pass().SettleWhatItWaitsFor(*this, told_before);
       let_go();

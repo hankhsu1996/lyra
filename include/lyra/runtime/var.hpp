@@ -317,10 +317,11 @@ class VariableCell : public Observable {
   }
   // A write of part of the variable, asked only where one overrides it.
   void WritePart(OwnedCall write);
-  // Whether a write into the variable has anyone to tell what it did, a wait
-  // enrolled here (LRM 4.3). A write a procedural continuous assignment
-  // overrides lands aside, and the variable tells what changed once it is
-  // handed what the write left (LRM 10.6), so the write has nothing to tell.
+  // Whether what a write into the variable did is to be told: a wait is
+  // enrolled here (LRM 4.3), or the variable keeps when it changed. A write a
+  // procedural continuous assignment overrides lands aside, and the variable
+  // tells what changed once it is handed what the write left (LRM 10.6), so the
+  // write has nothing to tell.
   [[nodiscard]] auto Watched() const -> bool;
   // Where a wait on the variable enrols: here, where every write to it is
   // told (LRM 9.4.2).

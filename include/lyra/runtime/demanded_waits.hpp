@@ -27,9 +27,15 @@ class Reaction;
 //
 // That holds only while what it wrote stands. So while it is away from an
 // input it is told of a change of each part it writes, whoever makes it, and
-// then waits for every input again without running, as it would have stood had
-// it never left. It is linked in the run's list of those away exactly while it
-// is.
+// then waits for every input again. Had it never left, it would still be queued
+// where an input it left has changed and its turn has not come since, so it is
+// queued then, and what overwrote its output is written over again. Its turn
+// has come where it ran, or where the region it is queued in has been empty
+// (LRM 4.5). A place it leaves its wait on keeps when it last changed for that.
+// It is linked in the run's list of those away exactly while it is.
+//
+// Salsa finds a stale result the same way: each input holds the revision it
+// last changed at, and each result the one it was last verified at.
 //
 // Being told of all of a variable gives the same answers and costs a write of
 // the variable nothing, where being told of a part has each write find which
@@ -39,8 +45,9 @@ class Reaction;
 // parts it writes of that variable from then on.
 //
 // A member may come to name other storage while a wait through it is left. It
-// then holds there what it held where it was, so nothing was missed, and the
-// wait is taken up again where the member names by then.
+// then holds there what it held where it was, and that storage goes on keeping
+// when it changed, so nothing was missed, and the wait is taken up again where
+// the member names by then.
 class DemandedWaits : public IntrusiveListNode {
  public:
   // Those of `reaction`, which waits on `triggers`, each enrolled as the one
@@ -78,9 +85,16 @@ class DemandedWaits : public IntrusiveListNode {
   // Has it be told, from the next time it leaves an input, of the parts it
   // writes of `variable` and no longer of all of it.
   void NarrowToPartsOf(const Observable& variable);
-  // A wait it has left on `variable`, by whatever name; none where it has left
-  // none there. All of them run one reaction, so any one stands for the rest.
-  [[nodiscard]] auto LeftOn(const Observable& variable) const
+  // The reaction, away from some input, begins a run, the design having told
+  // `told` changes.
+  void BeginRunWhileAway(std::uint64_t told) {
+    told_as_last_run_began_ = told;
+  }
+  // A wait it has left on an input that changed both since its last run began
+  // and since the design had told `turn_came` changes, when its turn last came
+  // whether or not it was queued; none where no such input did. All of them run
+  // one reaction, so any one stands for the rest.
+  [[nodiscard]] auto LeftAndChangedSince(std::uint64_t turn_came) const
       -> WaitMembership*;
 
   // What asking costs, counted in runs of the body it is asked of: the body
@@ -131,19 +145,19 @@ class DemandedWaits : public IntrusiveListNode {
   // driver's, which nothing else changes.
   std::vector<AccessReport::PartOfVariable> outputs_;
   std::vector<WaitMembership> told_of_outputs_;
-  // The runs that changed nothing in a stretch of time, and how many changes
-  // the design told in it.
-  struct Waste {
-    std::uint64_t runs = 0;
-    std::uint64_t told = 0;
-  };
-  // That of the last stretch it waited for every input, and how many such runs
-  // came since it left.
-  Waste waiting_for_every_;
-  std::uint64_t wasted_while_away_ = 0;
+  // How many changes the design told in the last stretch it waited for every
+  // input, and how many of its runs in that stretch changed nothing.
+  std::uint64_t told_waiting_for_every_ = 0;
+  std::uint8_t wasted_waiting_for_every_ = 0;
   // Where the stretch it is in began: how many runs in a row had changed
   // nothing, and how many changes the design had told.
-  Waste stretch_began_;
+  std::uint8_t wasted_as_stretch_began_ = 0;
+  std::uint64_t told_as_stretch_began_ = 0;
+  // How many runs changed nothing since it left.
+  std::uint64_t wasted_while_away_ = 0;
+  // How many changes the design had told as its last run began, while it is
+  // away.
+  std::uint64_t told_as_last_run_began_ = 0;
 };
 
 }  // namespace lyra::runtime

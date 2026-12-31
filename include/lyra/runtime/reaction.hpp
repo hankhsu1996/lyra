@@ -188,12 +188,16 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // part of a variable it writes lies in storage that tells its changes.
   void MayLeaveInputs(
       std::span<const Trigger> triggers, std::span<WaitMembership> watched);
-  // Waits for every input again, where it had left some.
-  void WaitForEveryInput();
+  // Waits for every input again, where it had left some. A change of one of
+  // those that it would not have run for yet reaches it now.
+  void WaitForEveryInput(RuntimeEffects& effects);
+  // Its pass is about to run while it is away from some input.
+  void BeginRunWhileAway(std::uint64_t told) {
+    WaitsItMayLeave()->BeginRunWhileAway(told);
+  }
   // A change reached `told`, through which it is told of what it writes while
-  // it is away from some input. It waits for every input again. Where an input
-  // it had left is the variable that changed, as by another name, the change is
-  // one it waits for, and reaches it as such.
+  // it is away from some input. It waits for every input again. The variable
+  // that changed may be an input it had left, by another name.
   void OutputChanged(RuntimeEffects& effects, const WaitMembership& told);
 
   // The generator it draws from, made now where it has none: its process's,

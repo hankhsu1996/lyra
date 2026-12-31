@@ -1168,6 +1168,13 @@ void Runtime::ExecuteTimeSlot() {
   // of the design is running, which is where a signal a callback traps is
   // called back (LRM 38.36.3), before the next region is chosen, since what the
   // callback writes may fill an earlier one.
+  //
+  // What a process in the active region would have run for by now is asked of
+  // when that region was last empty. It is empty where the active region set
+  // goes on to a later region, and may be as any execution ends. An execution
+  // other than the active set's may find it empty between two of its passes and
+  // go on writing, so there it is asked only at the end, where the active set
+  // is taken next with nothing there but what would have been woken.
   for (std::optional<Execution> executing =
            slot.MayHold({Region::kPreponed, Region::kPreActive})
                ? Execution::kPreponed
@@ -1183,6 +1190,9 @@ void Runtime::ExecuteTimeSlot() {
       if (!region.has_value()) {
         break;
       }
+      if (*executing == Execution::kActive && *region != Region::kActive) {
+        active_region_last_empty_ = ChangesTold();
+      }
       if (!CountEventToCheck() || TakeEventOrGiveUpSlot()) [[likely]] {
         RunRegion(*region, runs.First());
       }
@@ -1190,6 +1200,9 @@ void Runtime::ExecuteTimeSlot() {
         phase_ = Phase::kRunningRegions;
         return;
       }
+    }
+    if (!slot.FirstHolding({Region::kActive, Region::kActive}).has_value()) {
+      active_region_last_empty_ = ChangesTold();
     }
   }
   phase_ = Phase::kRunningRegions;
@@ -1301,8 +1314,9 @@ void Runtime::MarkReactionOrderStale() noexcept {
 }
 
 void Runtime::WaitForEveryInput() {
-  away_from_inputs_.ForEach(
-      [](DemandedWaits& waits) { waits.Waiting().WaitForEveryInput(); });
+  away_from_inputs_.ForEach([this](DemandedWaits& waits) {
+    waits.Waiting().WaitForEveryInput(*this);
+  });
 }
 
 // What unwinds out of an evaluation of a reaction's pass alone ends that

@@ -259,15 +259,21 @@ auto Reaction::WaitsItMayLeave() const noexcept -> DemandedWaits* {
   return extension != nullptr ? extension->demanded_waits.get() : nullptr;
 }
 
-void Reaction::WaitForEveryInput() {
+void Reaction::WaitForEveryInput(RuntimeEffects& effects) {
   DemandedWaits* const waits = WaitsItMayLeave();
   if (waits == nullptr || !waits->Linked()) {
     return;
   }
+  WaitMembership* const passed_by =
+      waits->LeftAndChangedSince(AsRuntime(effects).ActiveRegionLastEmpty());
   waits->Unlink();
   StartCountingWastedRuns();
   SetRunBy(RunsBy::kItsPassThenAsked);
   waits->WaitForEveryInput();
+  if (passed_by != nullptr) {
+    passed_by->reached_since_asked = true;
+    Reached(effects, *passed_by);
+  }
 }
 
 // What it writes itself reaches the part it writes either way, so only a change
@@ -279,12 +285,7 @@ void Reaction::OutputChanged(
   if (effects.RunningExecution() != this) {
     waits.NarrowToPartsOf(variable);
   }
-  WaitMembership* const input = waits.LeftOn(variable);
-  WaitForEveryInput();
-  if (input != nullptr) {
-    input->reached_since_asked = true;
-    Reached(effects, *input);
-  }
+  WaitForEveryInput(effects);
 }
 
 void Reaction::WaitForWhatIsDemanded(RuntimeEffects& effects) {
@@ -650,7 +651,7 @@ auto Reaction::MakeProcess() -> std::shared_ptr<RuntimeProcess> {
   // What holds its process may stop it or ask how it stands at any time.
   Runtime& runtime = AsRuntime(CurrentRuntime());
   runtime.Clocked().Release(runtime, *this);
-  WaitForEveryInput();
+  WaitForEveryInput(runtime);
   // The process takes over the generator, drawn from or not.
   std::shared_ptr<RuntimeProcess> made =
       RuntimeProcess::Create(*this, Generator());
