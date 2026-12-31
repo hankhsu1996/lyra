@@ -17,9 +17,22 @@
 // no element at all (LRM 11.5.2). The members of a packed union are views of
 // one storage (LRM 7.3.1), so a pass writing one member writes what a later
 // pass reads through another, while two members of a structure lie apart
-// (LRM 7.2). A variable read by
-// an always_comb is seen by it as the loop left it (LRM 9.2.2.2), and the loop
-// variable holds, after the loop, the value that ended it.
+// (LRM 7.2). A ref argument and a ref port are names of the variable passed
+// (LRM 13.5.2, 23.3.3.2), so a pass writing through one name writes what a
+// later pass reads through another. A variable read by an always_comb is seen
+// by it as the loop left it (LRM 9.2.2.2), and the loop variable holds, after
+// the loop, the value that ended it. Each pass that changes the vector is an
+// update event of its own (LRM 4.3), so a covergroup sampled as the vector
+// changes samples between two passes (LRM 19.3), and a wait for an edge of an
+// expression sees one that a later pass takes back (LRM 9.4.2).
+module Moves (
+    input logic start,
+    ref logic [255:0] from,
+    ref logic [255:0] to
+);
+  always @(posedge start) for (int z = 0; z < 200; z++) to[z + 4] = from[z];
+endmodule
+
 module Top;
   typedef union packed {
     logic [63:0] a;
@@ -71,7 +84,41 @@ module Top;
   int ended_at;
   integer base;
 
+  logic start = 0;
+  logic [255:0] through_ports;
+  logic [255:0] through_an_argument;
+
   always_comb watched_copy = watched;
+
+  logic [7:0] all_ones = '1;
+  logic [7:0] covered = '0;
+  logic [7:0] parity_of = '0;
+  int parity_rose = 0;
+  covergroup each_pass @(covered);
+    option.per_instance = 1;
+    coverpoint covered {bins second = {8'h03}; bins sixth = {8'h3f};}
+  endgroup
+  each_pass passes = new;
+  always @(posedge ^parity_of) parity_rose++;
+
+  initial begin
+    #1;
+    for (int z = 0; z < 8; z++) covered[z] = all_ones[z];
+    for (int z = 0; z < 8; z++) parity_of[z] = all_ones[z];
+  end
+
+  Moves moves (.start, .from(through_ports), .to(through_ports));
+
+  task automatic move_beside(ref logic [255:0] from);
+    for (int z = 0; z < 200; z++) through_an_argument[z + 4] = from[z];
+  endtask
+
+  initial begin
+    through_ports = Source;
+    through_an_argument = Source;
+    move_beside(through_an_argument);
+    #1 start = 1;
+  end
 
   initial begin
     src = Source;
@@ -164,6 +211,12 @@ module Top;
     if (overlap_reading_behind !== 256'hfedcba9876543888888888888888888888888888888888888888888888888888)
       $fatal(1, "moving bits up within a vector gave %h",
              overlap_reading_behind);
+    if (through_ports !== overlap_reading_behind)
+      $fatal(1, "moving bits between two ports naming one vector gave %h",
+             through_ports);
+    if (through_an_argument !== overlap_reading_behind)
+      $fatal(1, "moving bits from an argument naming the vector gave %h",
+             through_an_argument);
     if (overlap_counting_down !== 256'hfedcba9876543222222222222222222222222222222222222222222222222222)
       $fatal(1, "moving bits down while counting down gave %h",
              overlap_counting_down);
@@ -200,6 +253,12 @@ module Top;
     if (halves !== {2{64'h0F1E2D3C4B5A6978}})
       $fatal(1, "moving bits between two members of a structure gave %h",
              halves);
+    if (covered !== 8'hff || passes.get_inst_coverage() != 100.0)
+      $fatal(1, "a covergroup missed what a pass left: %h, %f", covered,
+             passes.get_inst_coverage());
+    if (parity_of !== 8'hff || parity_rose == 0)
+      $fatal(1, "a parity a pass raised was not seen: %h, %0d", parity_of,
+             parity_rose);
     $display("All checks passed");
   end
 endmodule

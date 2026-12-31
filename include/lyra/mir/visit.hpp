@@ -33,6 +33,14 @@ void VisitExprs(const Block& block, const auto& visit) {
   }
 }
 
+// Calls `visit` with `block` and then each block nested in it at any depth.
+void ForEachBlock(const Block& block, const auto& visit) {
+  visit(block);
+  for (const Block& nested : block.child_scopes) {
+    ForEachBlock(nested, visit);
+  }
+}
+
 // Whether `holds` of any expression of `block`, or of a block nested in it at
 // any depth, asked with the block holding the expression, its id there and the
 // expression, a failure meanwhile standing at that expression. Nothing is

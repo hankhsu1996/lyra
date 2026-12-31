@@ -1,88 +1,27 @@
 #pragma once
 
-#include <functional>
-#include <map>
 #include <optional>
-#include <vector>
 
 #include "lyra/mir/compilation_unit.hpp"
-#include "lyra/mir/expr.hpp"
-#include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir_transform/alias_analysis.hpp"
+#include "lyra/mir_transform/expand_code.hpp"
 #include "lyra/mir_transform/node_ref.hpp"
 
 // What a rewrite of a loop asks of the values the loop's passes compute, in
-// the terms LLVM's loop analyses answer it: which object a place is part of
-// and whether two may overlap (`getUnderlyingObject`, alias analysis), which
-// values are the same on every pass (`Loop::isLoopInvariant`), which move with
-// the loop's induction variable (`ScalarEvolution`'s add recurrences), and how
-// a value a pass computes is stated again ahead of the loop (`SCEVExpander`).
+// the terms LLVM's loop analyses answer it: which values are the same on every
+// pass (`Loop::isLoopInvariant`), and which move with the loop's induction
+// variable (`ScalarEvolution`'s add recurrences).
 namespace lyra::mir_transform {
 
-// The call `expr` makes to reach storage a write lands in: a write in progress
-// opened on it, or the whole of what that write holds.
-[[nodiscard]] auto ReachesWritten(const mir::Expr& expr)
-    -> const mir::CallExpr*;
-
-// A member taken on the way to a place, and whether it lies where its sibling
-// members do, as a union's members do (LRM 7.3).
-struct MemberStep {
-  mir::FieldRef field;
-  bool overlays_siblings = false;
-
-  auto operator==(const MemberStep&) const -> bool = default;
-};
-
-// The object a place is part of, as far as telling two places apart needs, as
-// LLVM's `getUnderlyingObject` names what a pointer is based on: the local it
-// is reached from, whether it is what that local's pointer refers to rather
-// than the local, and the members taken from there.
-struct UnderlyingObject {
-  mir::LocalId root;
-  bool through_pointer = false;
-  std::vector<MemberStep> members;
-
-  auto operator==(const UnderlyingObject&) const -> bool = default;
-};
-
-// The object `place` is part of: through a member, through bits, through what
-// a cell holds and through a write in progress opened on it; none where it is
-// reached otherwise.
-[[nodiscard]] auto UnderlyingObjectOf(
-    const mir::CompilationUnit& unit, NodeRef place)
-    -> std::optional<UnderlyingObject>;
-
-// Whether two places may share storage. Two locals never do, nor two members
-// of a structure, while two members of a union always do. The object a body
-// is entered on holds none of the body's locals, while any other pointer may
-// refer to anything.
-[[nodiscard]] auto MayAlias(
-    const UnderlyingObject& a, const UnderlyingObject& b,
-    std::optional<mir::LocalId> receiver) -> bool;
-
-// What each local a loop declares is initialized with.
-using LoopLocals = std::map<mir::LocalId, NodeRef>;
-
-// What initializes the local of `locals` that the read `node` reads, where it
-// reads one.
-[[nodiscard]] auto LoopLocalRead(NodeRef node, const LoopLocals& locals)
-    -> std::optional<NodeRef>;
-
-// A loop's induction variable: the object it lies in, and whether a cell lying
-// there holds it, read and written through the cell's own operations.
-struct InductionVariable {
-  UnderlyingObject object;
-  bool in_cell = false;
-
-  auto operator==(const InductionVariable&) const -> bool = default;
-};
-
-// The variable the read `node` reads, as an induction variable would be read.
+// The object the read `node` reads, as a loop's induction variable would be
+// read. What a cell holds is none: whatever waits on the cell is told of each
+// value a pass gives it (LRM 4.3), so no rewrite may take it past them.
 [[nodiscard]] auto InductionVariableReadBy(
     const mir::CompilationUnit& unit, NodeRef node)
-    -> std::optional<InductionVariable>;
+    -> std::optional<UnderlyingObject>;
 
 // A value moving with the induction variable, as ScalarEvolution's add
 // recurrence `{start,+,1}` does: the variable plus what every pass computes
@@ -98,9 +37,10 @@ struct AddRecurrence {
 // in it but the induction variable, which a rewrite establishes first.
 class LoopEvolution {
  public:
+  // `inits` is what each local the loop declares is initialized with.
   LoopEvolution(
       const mir::CompilationUnit& unit, std::optional<mir::LocalId> receiver,
-      const LoopLocals& locals, InductionVariable induction);
+      const LocalInits& inits, UnderlyingObject induction);
 
   [[nodiscard]] auto ReadsInductionVariable(NodeRef node) const -> bool;
   // Whether the value `node` computes is the same on every pass: it reads
@@ -117,22 +57,8 @@ class LoopEvolution {
 
   const mir::CompilationUnit* unit_;
   std::optional<mir::LocalId> receiver_;
-  const LoopLocals* locals_;
-  InductionVariable induction_;
+  const LocalInits* inits_;
+  UnderlyingObject induction_;
 };
-
-// Whether `node` and everything it takes can be stated again in another
-// block, node for node, as `SCEVExpander::isSafeToExpand` asks: no block of
-// steps, no choice among them, and no local the loop declares but through a
-// read of the value it holds.
-[[nodiscard]] auto IsSafeToExpand(NodeRef node, const LoopLocals& locals)
-    -> bool;
-
-// `node` stated again in the block `into` builds, node for node, a read of a
-// local the loop declares stated as what initializes it, as
-// `SCEVExpander::expandCodeFor` states a loop's value ahead of the loop.
-using Into = std::function<mir::ExprId(mir::Expr)>;
-auto ExpandCode(NodeRef node, const Into& into, const LoopLocals& locals)
-    -> mir::ExprId;
 
 }  // namespace lyra::mir_transform

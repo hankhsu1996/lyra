@@ -1622,6 +1622,9 @@ auto lyra_rt_unwatched_contents(const void* reference) noexcept -> void*;
 // The same for a write that compares before it changes anything, or null where
 // a write of the value already there is not nothing (LRM 10.6.2).
 auto lyra_rt_unoverridden_contents(const void* reference) noexcept -> void*;
+// Whether several writes of parts of the variable `cell` lying apart may be
+// made as one, since nothing looks at it as it changes (LRM 4.3, 10.6).
+auto lyra_rt_may_merge_writes(const void* cell) noexcept -> bool;
 
 // Replaces the part of a variable that `steps` lead to -- an element's ordinal
 // or a member's index each -- by the value at `value`, which it does not equal,

@@ -595,6 +595,11 @@ enum class BuiltinFn : std::uint16_t {
   // variable, since a write of the value it shows is then kept beneath it (LRM
   // 10.6.2), and null through a reference to what is no variable's storage.
   kUnoverriddenContents,
+  // Whether several writes of a variable may be made as one, their bits lying
+  // apart: whether a change of it only queues what waits on it, so that nothing
+  // looks at the variable between two of them (LRM 4.3), and no override was
+  // ever begun over it (LRM 10.6).
+  kMayMergeWrites,
   // Replacing the part of a variable that steps lead to -- an element's ordinal
   // or a member's index each -- by a value the part does not equal, and the
   // bits from a position of such a part, telling whatever watches the variable

@@ -189,4 +189,10 @@ void ForEachNameReached(
     const ConstantPool& constants, const ExprData& data)
     -> const IntegralConstant*;
 
+// The value of that constant read unsigned, where it has no unknown bit and
+// fits a word: a position, a width or a count known before the program runs.
+[[nodiscard]] auto KnownWordNamedBy(
+    const ConstantPool& constants, const ExprData& data)
+    -> std::optional<std::uint64_t>;
+
 }  // namespace lyra::mir

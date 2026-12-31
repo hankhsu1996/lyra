@@ -486,21 +486,22 @@ variable, net or reference is storage nothing is told a write to.
 
 ### A build that coalesces combinational updates
 
-Every write is told to every wait as it is made (LRM 4.3, 4.7), with one exception a build asks for:
-in a design built to coalesce combinational updates, where an `always_comb` or `always_latch` writes
-what another reads, the reader is triggered by the net change the writer's execution leaves of it
-(LRM 9.2.2.2). Each execution of such a procedure is an interval, and one interval is open at a
-time. A write announces the part it modifies immediately before it lands, with no code run between.
-Where an interval is open and a per-interval observer watches the variable, the variable keeps that
-part's original, unless it keeps one of a part holding it already, and the write is accumulated: a
-per-change observer is told it as it lands, a per-interval observer only when the interval ends,
-from the original against what the part then holds, so a value written and written back within one
-interval wakes nothing. What is kept follows what the writes touched: a write of bits of a packed
-value keeps the words those bits lie in, the words kept of one value forming one run from the first
-the interval modified to the last, and a member of an unpacked union keeps the union every member
-reads; an array whose size the run sets is kept whole before a write that can change its shape -- a
-write of an associative array's entry, which may make it, or of a queue's element one past its last,
-which appends it -- and an element it already holds is kept as any other part. A part a path names
+Every write is told to every wait as it is made (LRM 4.3, 4.7), but for neighbouring writes no wait
+can tell apart (below), and with one exception a build asks for: in a design built to coalesce
+combinational updates, where an `always_comb` or `always_latch` writes what another reads, the
+reader is triggered by the net change the writer's execution leaves of it (LRM 9.2.2.2). Each
+execution of such a procedure is an interval, and one interval is open at a time. A write announces
+the part it modifies immediately before it lands, with no code run between. Where an interval is
+open and a per-interval observer watches the variable, the variable keeps that part's original,
+unless it keeps one of a part holding it already, and the write is accumulated: a per-change
+observer is told it as it lands, a per-interval observer only when the interval ends, from the
+original against what the part then holds, so a value written and written back within one interval
+wakes nothing. What is kept follows what the writes touched: a write of bits of a packed value keeps
+the words those bits lie in, the words kept of one value forming one run from the first the interval
+modified to the last, and a member of an unpacked union keeps the union every member reads; an array
+whose size the run sets is kept whole before a write that can change its shape -- a write of an
+associative array's entry, which may make it, or of a queue's element one past its last, which
+appends it -- and an element it already holds is kept as any other part. A part a path names
 inexactly -- past the bounded depth, or through a reference into an array whose size changes -- is
 never kept itself; it is accumulated only where a part holding it is kept, and told as it lands
 otherwise, its reader comparing the part's value as above. A class property's write, and any
@@ -635,6 +636,24 @@ saves.
 
 Every update is still an event (LRM 4.3), so the closure is submitted with how many it performs, and
 a slot's limit on events counts what the source schedules.
+
+### Neighbouring writes of one variable are told once
+
+**Writes standing next to each other that change separate bits of one packed variable are told to
+what waits on it as one change, wherever a change does nothing to any wait but put it in a queue.**
+Each is an update event of its own (LRM 4.3), and telling each costs what waking does rather than
+what writing does, so a register written field by field would cost its readers once for every field.
+What is only queued looks at the variable after the last of them, and is queued once however often
+it is reached, so it cannot tell one change from several.
+
+Everything else may tell, so the variable is asked before the writes are made, and they are made one
+at a time where it answers so: a covergroup samples between two of them (LRM 19.3), a wait for an
+expression sees a value the last write takes back (LRM 9.4.2), and beneath an override the variable
+does not read as what its driver wrote, which its release shows again (LRM 10.6.2). Who waits is
+known only while the program runs, which is why the question is the running program's. Two writes
+naming one bit are never told as one whoever waits, since the bit may change and change back, and a
+wait for the variable is owed the first change. A loop that moves bits one pass at a time writes
+them as one run on the same answer.
 
 ### How long an effect lives, and where it is made
 
