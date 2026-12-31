@@ -80,9 +80,10 @@ class KeptOperands {
 
   // The value `operand` has where `outer` is lowering, as the body reads it.
   auto Value(const WalkFrame& outer, mir::ExprId operand) -> mir::ExprId {
+    const mir::Builder outer_block = outer.Builder();
     // A constant is the same value whenever the body runs, so the body states
     // it itself.
-    const mir::Expr& value = outer.Builder().Get(operand);
+    const mir::Expr& value = outer_block.Get(operand);
     if (mir::IsConstant(value.data)) return BodyAt(outer).Add(value);
     return BodyAt(outer).Read(Place(outer, operand));
   }
