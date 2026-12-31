@@ -758,7 +758,8 @@ a library.
   Finding which to count takes no more work than finding some tens of solutions would without. Draws
   answer the part where several are kept, each for no more on average than the budget allows, or
   than a cost that follows how many bits one gives where that is more; a single one kept is often
-  luck, and is taken only where no larger budget is left to try.
+  luck, and is taken only where it took a small share of that, or where no larger budget is left to
+  try.
 - **A part whose relations make a tree is counted over it before anything else is tried.** Whether
   they do is read off the relations, and what the count costs follows them and not how many numbers
   the values may be. It may take a share of the budget, which leaves the other ways theirs.

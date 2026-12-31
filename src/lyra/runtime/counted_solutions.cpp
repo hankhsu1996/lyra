@@ -2777,6 +2777,11 @@ class SolutionCounter {
         return Unsolvable();
       }
       draws.covering = std::move(covering->product);
+      checks = {};
+      // Which relations draws break is of use only where more can be counted.
+      if (SpentOfTheCall() >= begun + to_cover) {
+        break;
+      }
       checks = MakeChecks(draws, enough_kept, most_draws);
       if (checks.kept >= enough_kept) {
         return AnswerBy(std::move(draws), first);
