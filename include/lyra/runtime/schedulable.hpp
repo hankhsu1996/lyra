@@ -21,7 +21,8 @@ enum class SchedulableKind : std::uint8_t {
   kClockedEdge,
 };
 
-// How the engine runs one: through the entry every kind has; or, a reaction
+// How the engine runs one: through the entry every kind has, which does for a
+// reaction whatever its evaluation needs around it; or, a reaction
 // whose evaluation is a call of its pass and nothing else, by making that call
 // itself -- alone, or, where the reaction can say what its result rests on,
 // asking it that after a call that changed nothing, one that had left some of

@@ -163,7 +163,8 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // Taken off its queue, it is evaluated: its pending deferred reports are
   // withdrawn first where its wait is a flush point and it has a process to
   // keep them (LRM 12.4.2.1, 16.4.2), since every evaluation after the first
-  // resumes it from that wait.
+  // resumes it from that wait. One whose evaluations are intervals settles
+  // after each which inputs it waits for.
   auto RunQueued(RuntimeEffects& effects) -> bool;
 
   // The same, where an evaluation is a call of its pass and nothing else,
@@ -447,8 +448,23 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // nothing else where its setup has run, no process keeps deferred reports for
   // it or has to be held through the evaluation, and its updates are told as
   // each lands rather than once an interval ends. Asked again wherever one of
-  // those changes, with every input waited for.
+  // those changes, and wherever it leaves an input or comes back to all.
   void KeepWhatRunsIt();
+
+  // What settling comes to where it waited for every input as its evaluation
+  // ended, and where it was away from some, `told_before` changes told when the
+  // evaluation began.
+  void SettleWaitingForEvery(
+      RuntimeEffects& effects, std::uint64_t told_before);
+  void SettleWhileAway(RuntimeEffects& effects, std::uint64_t told_before);
+  // Settles the same of one whose evaluations are intervals: the interval has
+  // ended by then, so what it changed is told, and leaving an input or coming
+  // back to it cuts none in two.
+  void SettleAfterAnInterval(
+      RuntimeEffects& effects, std::uint64_t told_before);
+  // Whether the evaluation just over told no change and left it blocked.
+  [[nodiscard]] auto ChangedNothingSince(
+      const RuntimeEffects& effects, std::uint64_t told_before) const -> bool;
 
   // Its waits as what may leave some of them, none where it may leave none.
   [[nodiscard]] auto WaitsItMayLeave() const noexcept -> DemandedWaits*;

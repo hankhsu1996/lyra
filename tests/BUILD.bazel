@@ -1122,7 +1122,10 @@ parallel_cc_test(
 # nightly asks. The cases whose build there compiles the runtime from its sources
 # as well build several files at once, so each target says how many.
 CLI_PATH_DATA = [
+    "coalesced_comb_updates/idle_runs.sv",
     "coalesced_comb_updates/main.sv",
+    "coalesced_comb_updates/written_within.c",
+    "coalesced_comb_updates/written_within.sv",
     "//:lyra_unstamped",
 ]
 
