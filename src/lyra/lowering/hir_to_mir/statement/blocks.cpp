@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/expr.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
@@ -17,6 +18,7 @@
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
+#include "lyra/lowering/hir_to_mir/expression/assignment.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/statement/disable.hpp"
@@ -32,6 +34,30 @@
 #include "lyra/support/mutability.hpp"
 
 namespace lyra::lowering::hir_to_mir {
+
+namespace {
+
+// The statements `statements` begin with that each only schedule an update.
+// None in a constant function call, which schedules nothing (LRM 13.4.3).
+auto LeadingUpdates(
+    const ProcessLowerer& process, const WalkFrame& frame,
+    std::span<const hir::StmtId> statements) -> std::vector<ScheduledUpdate> {
+  std::vector<ScheduledUpdate> updates;
+  if (frame.IsImmediateFunctionContext()) return updates;
+  const hir::ProceduralBody& body = process.HirBody();
+  for (const hir::StmtId id : statements) {
+    const hir::Stmt& stmt = body.stmts.Get(id);
+    const auto* evaluated = std::get_if<hir::ExprStmt>(&stmt.data);
+    if (evaluated == nullptr) break;
+    const auto* assign = std::get_if<hir::AssignExpr>(
+        &body.code.exprs.Get(evaluated->expr).data);
+    if (assign == nullptr || !OnlySchedulesAnUpdate(process, *assign)) break;
+    updates.push_back(ScheduledUpdate{.assign = assign, .span = stmt.span});
+  }
+  return updates;
+}
+
+}  // namespace
 
 auto VariablesDeclaredBy(
     const hir::ProceduralBody& body, std::span<const hir::StmtId> statements)
@@ -126,10 +152,26 @@ auto LowerBlockStmt(
         const WalkFrame inside = events.at_end.empty()
                                      ? block_frame
                                      : block_frame.WithNormalCleanup(end);
-        for (const hir::StmtId child : b.statements) {
-          auto lowered = process.LowerStmt(hir_proc.stmts.Get(child), inside);
+        std::span<const hir::StmtId> rest = b.statements;
+        while (!rest.empty()) {
+          // One update alone has none to share with, so its statement is
+          // lowered as it is anywhere else.
+          const std::vector<ScheduledUpdate> updates =
+              LeadingUpdates(process, inside, rest);
+          if (updates.size() < 2) {
+            auto lowered =
+                process.LowerStmt(hir_proc.stmts.Get(rest.front()), inside);
+            if (!lowered) return std::unexpected(std::move(lowered.error()));
+            block_frame.Builder().AppendStmt(*std::move(lowered));
+            rest = rest.subspan(1);
+            continue;
+          }
+          auto lowered = LowerUpdates(process, inside, updates);
           if (!lowered) return std::unexpected(std::move(lowered.error()));
-          block_frame.Builder().AppendStmt(*std::move(lowered));
+          for (mir::Stmt& stmt : *lowered) {
+            block_frame.Builder().AppendStmt(std::move(stmt));
+          }
+          rest = rest.subspan(updates.size());
         }
         end.emit(block_frame);
         return {};

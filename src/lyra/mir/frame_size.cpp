@@ -80,6 +80,12 @@ auto TooLargeForAFrame(const support::Layout& layout) -> bool {
   return layout.size > value::kMaxInlineBytes;
 }
 
+// What a closure keeps a captured value laid out as `value` in: the value, or
+// the address of the box holding one too large for a frame.
+auto AsCaptured(const support::Layout& value) -> support::Layout {
+  return TooLargeForAFrame(value) ? kAddress : value;
+}
+
 // Values one after another, each at its alignment.
 auto Sequence(const auto& part, TypeId element, std::uint64_t count)
     -> support::Layout {
@@ -146,16 +152,14 @@ auto LaidOut(const CompilationUnit& unit, TypeId type, const auto& part)
             throw InternalError("mir: unknown record kind");
           },
           // A closure opens with the address of the vtable the library calls
-          // and ends it through, and its captures lie after it, each as
-          // it is held: one too large for a frame is held through a box,
-          // whether its declaration names the value or that box.
+          // and ends it through, and its captures lie after it, each as it is
+          // held, whether its declaration names a value too large for a frame
+          // or the box holding it.
           [&](const ClosureType& t) {
             std::vector<support::Layout> parts{kAddress};
             for (const FieldDecl& field :
                  unit.GetClosure(t.closure_id).fields) {
-              const support::Layout captured = part(field.type);
-              parts.push_back(
-                  TooLargeForAFrame(captured) ? kAddress : captured);
+              parts.push_back(AsCaptured(part(field.type)));
             }
             return value::ProductLayoutOf(parts).whole;
           },
@@ -268,6 +272,10 @@ auto FrameBytesOf(const CompilationUnit& unit, TypeId type) -> std::size_t {
   }
   const std::size_t bytes = LayoutOf(unit, type).size;
   return bytes > kAddress.size ? bytes : 0;
+}
+
+auto CaptureBytesOf(const CompilationUnit& unit, TypeId type) -> std::size_t {
+  return AsCaptured(LayoutOf(unit, type)).size;
 }
 
 auto ValuesAFrameKeeps(const CompilationUnit& unit, const Block& block)

@@ -762,7 +762,9 @@ enum class BuiltinFn : std::uint16_t {
   kCurrentRuntime,
   // LRM 4.4.2: the NBA region's effects of the current slot, a `RuntimeEffects`
   // method answering the keeper a closure the program defers there is emplaced
-  // into, as each entry below answering a keeper is.
+  // into, as each entry below answering a keeper is. The operand is how many
+  // statements' effects that closure performs, each an event of the slot (LRM
+  // 4.3).
   kNbaEffects,
   // LRM 9.4.5: the same NBA region, of the slot a delay control names (LRM
   // 4.4.2.4). The delay crosses as an amount in the scope's time unit with that

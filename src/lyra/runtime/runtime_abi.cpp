@@ -2990,8 +2990,8 @@ auto lyra_rt_shared_pointer_deref(void* handle) -> void* {
   return Read<SharedPointer>(handle).Pointee();
 }
 
-auto lyra_rt_nba_effects(void* runtime) -> void* {
-  return static_cast<RuntimeEffects*>(runtime)->NbaEffects();
+auto lyra_rt_nba_effects(void* runtime, std::uint64_t statements) -> void* {
+  return static_cast<RuntimeEffects*>(runtime)->NbaEffects(statements);
 }
 
 auto lyra_rt_nba_effects_after(

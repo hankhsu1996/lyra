@@ -4,7 +4,7 @@
 // Every clock edge writes thirteen fields of an element of a table in each of
 // many processes, each field a nonblocking assignment of its own, so a cycle
 // here is dominated by what it costs to reach part of a variable and store
-// into it, and to keep each update until it lands.
+// into it, and to keep the thirteen updates until they land.
 module Top;
   localparam int ROWS = 8;
   localparam int COLUMNS = 8;

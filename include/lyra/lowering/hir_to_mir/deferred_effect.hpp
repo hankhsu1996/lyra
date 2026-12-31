@@ -1,6 +1,7 @@
 #pragma once
 
 #include <concepts>
+#include <cstddef>
 #include <expected>
 #include <optional>
 #include <utility>
@@ -23,6 +24,14 @@
 #include "lyra/support/callable_bounds.hpp"
 
 namespace lyra::lowering::hir_to_mir {
+
+// `closure`, which performs the effects of `statements` statements, made where
+// this slot's NBA region keeps its effects and kept there (LRM 4.4.2.4). Each
+// statement's effect is an event of the slot (LRM 4.3), however many one
+// closure performs, so the region is told how many.
+auto KeepInThisSlot(
+    ExprLowerer& lowerer, const WalkFrame& frame, std::size_t statements,
+    mir::Expr closure) -> mir::Expr;
 
 // The effect is due in a region this statement can name: this slot's, or the
 // one `delay` names. The closure is made where that region's effects say and

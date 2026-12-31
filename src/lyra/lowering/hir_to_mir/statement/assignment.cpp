@@ -13,6 +13,7 @@
 #include "lyra/hir/reads_storage_only.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
+#include "lyra/hir/timing.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
@@ -253,9 +254,11 @@ auto LowerExprStmt(
     return LowerHirDynamicCastStmt(process, frame, *cast);
   }
 
-  // An assignment statement to a join of lvalues (LRM A.8.5) is a block of its
+  // A blocking assignment to a join of lvalues (LRM A.8.5) is a block of its
   // own rather than an expression whose value nobody reads.
-  if (const auto* assign = std::get_if<hir::AssignExpr>(&inner.data)) {
+  if (const auto* assign = std::get_if<hir::AssignExpr>(&inner.data);
+      assign != nullptr &&
+      std::holds_alternative<hir::ImmediateEffect>(assign->timing)) {
     const hir::Expr& lhs = hir_proc.code.exprs.Get(assign->lhs);
     if (IsJoin(process, lhs)) {
       BlockBuilder steps(frame);
