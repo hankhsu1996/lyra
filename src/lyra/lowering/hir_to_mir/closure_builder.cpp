@@ -1,5 +1,6 @@
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 
+#include <cstddef>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -20,6 +21,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/field.hpp"
+#include "lyra/mir/frame_size.hpp"
 #include "lyra/mir/keeper.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
@@ -100,6 +102,14 @@ ClosureBuilder::ClosureBuilder(
           unit, closure_decl_, invoke_, closure_id_, kind, *enclosing.bindings,
           outer_),
       frame_(enclosing.WithBlock(&invoke_.Body()).WithBindings(&bindings_)) {
+}
+
+auto ClosureBuilder::CapturedBytes() const -> std::size_t {
+  std::size_t bytes = 0;
+  for (const mir::FieldDecl& field : closure_decl_.fields) {
+    bytes += mir::CaptureBytesOf(*unit_, field.type);
+  }
+  return bytes;
 }
 
 auto ClosureBuilder::AddParam(mir::TypeId type) -> mir::LocalId {

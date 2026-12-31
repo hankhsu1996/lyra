@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <optional>
 #include <vector>
 
@@ -75,6 +76,9 @@ class ClosureBuilder {
   [[nodiscard]] auto Bindings() -> CallableBindings& {
     return bindings_;
   }
+
+  // The bytes what the body has captured so far takes in the closure.
+  [[nodiscard]] auto CapturedBytes() const -> std::size_t;
 
   // A parameter whoever calls the closure hands it on each call. It has no
   // cross-body identity: the body reaches it directly and no nested closure

@@ -25,6 +25,10 @@ auto IsTooLargeForAFrame(const CompilationUnit& unit, TypeId type) -> bool;
 // them.
 auto FrameBytesOf(const CompilationUnit& unit, TypeId type) -> std::size_t;
 
+// The bytes a closure keeps a captured value of `type` in: its layout, or the
+// address of the box holding one too large for a frame.
+auto CaptureBytesOf(const CompilationUnit& unit, TypeId type) -> std::size_t;
+
 // The nodes of `block` whose values a frame keeps beside its locals, in the
 // order the block holds them: each a value one node makes and another reads or
 // its statement discards, which is too large for a frame or takes bytes from

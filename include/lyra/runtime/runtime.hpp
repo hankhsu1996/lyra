@@ -307,12 +307,12 @@ class Runtime final : public RuntimeEffects {
   // `LandEvaluation` and goes on past it.
   void RunExecution(Schedulable& scheduled, Reaction*& evaluating);
   void LandEvaluation(Reaction*& evaluating, const Unwound& unwound);
-  // Counts an update scheduled against the slot's events, up to where each
-  // execution is checked and no further: what one execution schedules is
+  // Counts `updates` updates scheduled against the slot's events, up to where
+  // each execution is checked and no further: what one execution schedules is
   // finite, however much, so it alone never has the slot given up. A write pays
   // for this, so it is a subtraction with no branch.
-  void CountUpdate() noexcept {
-    events_before_checking_ -= events_before_checking_ > 1 ? 1U : 0U;
+  void CountUpdates(std::uint64_t updates) noexcept {
+    events_before_checking_ -= std::min(updates, events_before_checking_ - 1);
   }
   // Counts the processes one execution ran, each as the execution itself is
   // counted.

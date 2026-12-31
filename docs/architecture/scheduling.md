@@ -613,6 +613,29 @@ would be held at `#5` until the write committed.
 slot's nonblocking writes in the order they were made; every closure is submitted to one region
 queue, so commit order is the region's, not a function of which signal a write targets.
 
+### Neighbouring updates share one closure
+
+**Nonblocking assignments standing next to each other in one statement list are performed by one
+closure, in the order they are written, where each does nothing but read and put one update off**:
+it carries no control, and neither its value nor its target calls, writes or may fail. What an
+effect costs the run -- its storage, its place in the region, its end -- is the same whatever it
+does, so a block writing thirteen fields of one element would otherwise pay it thirteen times, more
+than the writes themselves cost. LLVM's OpenMP optimizer merges neighbouring parallel regions on the
+same grounds: starting one is what costs, and nothing between two can tell.
+
+Nothing observes the difference. Between two such statements nothing is written, called or waited
+for, so putting the first update off after the second has read changes no value; and two closures
+would run one straight after the other, since a process either wakes runs only once the region's
+effects are done. Since nothing is written between them, what two of them read alike is one value,
+and the closure keeps it once: the address of the element and the indexes naming it, for the
+thirteen fields. A statement whose value would take what the closure keeps past a bound starts
+another closure instead, so sharing never makes one too large for the storage the run keeps for its
+effects, whose alternative, an allocation from the system for every effect, costs more than sharing
+saves.
+
+Every update is still an event (LRM 4.3), so the closure is submitted with how many it performs, and
+a slot's limit on events counts what the source schedules.
+
 ### How long an effect lives, and where it is made
 
 **An effect lasts exactly as long as its region holds it, and is made where its region's keeper
@@ -750,11 +773,11 @@ fork-join_none, the statements LRM 13.4.4 names -- only where the thread calling
 an initial or always procedure, or a fork of one, and it is an error otherwise (LRM 13.4.4); the
 final procedures' thread and code that runs on no thread are neither. Whether a statement runs
 during a function call is fixed by where it is written, and which thread calls the function only by
-the run. So the lowering states the question as an operation of its own ahead of each such statement
-in a body that runs as a function call, and the runtime answers it from what created the running
-thread. The submit itself asks nothing, because the same statement outside a function is never
-refused -- an assertion's action may write `x <= 1` directly -- and one thread runs both, with no
-record of how deep in calls it is.
+the run. So the lowering states the question as an operation of its own ahead of each such
+statement, once ahead of those whose updates one closure performs, in a body that runs as a function
+call, and the runtime answers it from what created the running thread. The submit itself asks
+nothing, because the same statement outside a function is never refused -- an assertion's action may
+write `x <= 1` directly -- and one thread runs both, with no record of how deep in calls it is.
 
 ### An effect a later event can take back is a timer
 
@@ -1397,13 +1420,14 @@ program's start: time slots; for each region, its passes, the executions it ran 
 resumed and reactions evaluated -- those run again in the same execution of a region (LRM 4.5's
 `execute_region`: one begins with a pass of a region other than the one last executed, or with a
 move of another region's events into it, and the region's own passes after that continue it), those
-it ran by rank, the deferred effects it ran and the timers it fired; the executions run at an
-occurrence; the changes told, the memberships they reached, and the executions woken; how many times
-a process that waits with others for a clock ran, the turn that runs them being one execution of its
-region; how many reactions the last ranking ranked, and how many waits and lists of waits every
-ranking visited; how many procedures beside its reactions the run keeps a record of; and how many
-names' contributions the resolutions of physical nets folded, so connecting the design's nets before
-time zero is counted too (LRM 23.3.3.7).
+it ran by rank, the deferred effects it ran, each of which may perform the updates of several
+statements, and the timers it fired; the executions run at an occurrence; the changes told, the
+memberships they reached, and the executions woken; how many times a process that waits with others
+for a clock ran, the turn that runs them being one execution of its region; how many reactions the
+last ranking ranked, and how many waits and lists of waits every ranking visited; how many
+procedures beside its reactions the run keeps a record of; and how many names' contributions the
+resolutions of physical nets folded, so connecting the design's nets before time zero is counted too
+(LRM 23.3.3.7).
 
 It also charges the run's time and memory to whoever the work is for, so a person can see which part
 of a design the run went to without a sampler, which cannot charge the wakes a write starts to the

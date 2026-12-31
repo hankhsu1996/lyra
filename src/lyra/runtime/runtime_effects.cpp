@@ -278,14 +278,14 @@ void RuntimeEffects::RunExecutionAtTheOccurrence(Schedulable& woken) {
 auto RuntimeEffects::EffectsAt(SimTime when, support::Region region)
     -> DeferredEffects& {
   Runtime& runtime = AsRuntime(*this);
-  runtime.CountUpdate();
+  runtime.CountUpdates(1);
   return runtime.SlotAt(when)[region].EffectsToKeep();
 }
 
-auto RuntimeEffects::NbaEffects() -> DeferredEffects* {
+auto RuntimeEffects::NbaEffects(std::uint64_t statements) -> DeferredEffects* {
   // An update with no delay lands now, in the slot running now.
   Runtime& runtime = AsRuntime(*this);
-  runtime.CountUpdate();
+  runtime.CountUpdates(statements);
   return &runtime.event_queue_.Current()[RunningNbaRegion(*this)]
               .EffectsToKeep();
 }
@@ -980,7 +980,7 @@ auto LandOnceDue(
     OwnedClosure<support::EffectSignature> update, std::uint64_t turn)
     -> Coroutine<void> {
   co_await std::move(due);
-  effects->NbaEffects()->EmplaceInTurn(turn, std::move(update));
+  effects->NbaEffects(1)->EmplaceInTurn(turn, std::move(update));
 }
 
 }  // namespace

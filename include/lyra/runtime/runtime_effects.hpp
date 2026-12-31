@@ -260,8 +260,10 @@ class RuntimeEffects {
   // writing thread's region set, and the slot is the current one unless the
   // entry takes a delay. The program makes its closure in the storage they
   // hand out and keeps it there, and it runs once, where it lands, unless
-  // something withdraws it first.
-  [[nodiscard]] auto NbaEffects() -> DeferredEffects*;
+  // something withdraws it first. A closure for this slot's NBA region performs
+  // the effects of `statements` statements, each an event of the slot (LRM
+  // 4.3).
+  [[nodiscard]] auto NbaEffects(std::uint64_t statements) -> DeferredEffects*;
   // LRM 9.4.5: a nonblocking effect carrying a delay control schedules its
   // update into the NBA region of its thread's region set -- Re-NBA for a
   // program's -- in the slot that delay names (LRM 4.4.2.4, 4.4.2.8).

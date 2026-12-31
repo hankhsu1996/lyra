@@ -8402,6 +8402,16 @@ TEST(LyraRun, TheEventLimitStopsATimeSlotThatGoesOn) {
       "    #1 $display(\"updated\");\n"
       "  end\n"
       "endmodule\n"
+      "module Neighbours;\n"
+      "  int r [10];\n"
+      "  initial begin\n"
+      "    #1 repeat (20000) #0 begin\n"
+      "      r[0] <= 0; r[1] <= 1; r[2] <= 2; r[3] <= 3; r[4] <= 4;\n"
+      "      r[5] <= 5; r[6] <= 6; r[7] <= 7; r[8] <= 8; r[9] <= 9;\n"
+      "    end\n"
+      "    #1 $display(\"updated\");\n"
+      "  end\n"
+      "endmodule\n"
       "module Burst;\n"
       "  int r [100];\n"
       "  initial begin\n"
@@ -8527,6 +8537,14 @@ TEST(LyraRun, TheEventLimitStopsATimeSlotThatGoesOn) {
 
   // Twenty thousand runs of a process, each scheduling a hundred updates.
   expect_stopped(run("Updates", "+lyra+event+limit=100000"), "100000 events");
+  // As many runs, each scheduling ten updates by neighbouring statements: every
+  // update is an event, however many are performed at once.
+  expect_stopped(
+      run("Neighbours", "+lyra+event+limit=100000"), "100000 events");
+  EXPECT_THAT(
+      run("Neighbours", "+lyra+event+limit=300000").stdout_text,
+      HasSubstr("updated\n"))
+      << backend;
   // One run scheduling more updates than the limit is still finite.
   EXPECT_THAT(
       run("Burst", "+lyra+event+limit=100000").stdout_text,
@@ -8557,6 +8575,71 @@ TEST(LyraRun, TheEventLimitStopsATimeSlotThatGoesOn) {
   expect_stopped(foreign, "1000 events");
   EXPECT_EQ(foreign.stdout_text.find("final ran"), std::string::npos)
       << backend << ": " << foreign.stdout_text;
+}
+
+// Neighbouring nonblocking assignments that only read are performed by one
+// effect, since each effect costs the run alike whatever it does, until what
+// it keeps grows large; what may do more than read, or stands between them,
+// ends the run of them.
+TEST(LyraRun, NeighbouringUpdatesShareAnEffect) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  constexpr int kMany = 300;
+  std::string many;
+  for (int i = 0; i < kMany; ++i) {
+    many += std::format("    r[{}] <= d[{}];\n", i, i);
+  }
+  WriteFile(
+      *tmp_or / "test.sv",
+      std::format(
+          "module Few;\n"
+          "  int a, b, c, d;\n"
+          "  initial begin a <= d; b <= d + 1; c[7:0] <= 3; end\n"
+          "endmodule\n"
+          "module Parted;\n"
+          "  int a, b, c, d;\n"
+          "  function automatic int asked(int x); return x; endfunction\n"
+          "  initial begin\n"
+          "    a <= d; d = 1; b <= d; c <= asked(d); a <= d; b <= #0 d;\n"
+          "  end\n"
+          "endmodule\n"
+          "module Wide;\n"
+          "  logic [99999:0] a, b, d;\n"
+          "  initial begin a <= d; b <= ~d; end\n"
+          "endmodule\n"
+          "module Large;\n"
+          "  logic [1983:0] a, b, c, d;\n"
+          "  initial begin a <= c; b <= d; end\n"
+          "endmodule\n"
+          "module Many;\n"
+          "  int r [{0}], d [{0}];\n"
+          "  initial begin\n"
+          "{1}"
+          "  end\n"
+          "endmodule\n",
+          kMany, many));
+  const auto effects = [&](std::string_view top) -> int {
+    const std::filesystem::path file = *tmp_or / std::format("{}.json", top);
+    const auto ran = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --runtime-statistics --top {} test.sv -- "
+            "+lyra+stats={}",
+            backend, top, file.string()));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << backend << ": " << ran.stderr_text;
+    if (!std::filesystem::exists(file)) return -1;
+    return ReadJson(file)["work"].value("NBA deferred effects run", -1);
+  };
+  EXPECT_EQ(effects("Few"), 1) << backend;
+  EXPECT_EQ(effects("Parted"), 5) << backend;
+  EXPECT_EQ(effects("Wide"), 1) << backend;
+  EXPECT_EQ(effects("Large"), 2) << backend;
+  const int of_many = effects("Many");
+  EXPECT_GT(of_many, 1) << backend;
+  EXPECT_LT(of_many, kMany / 10) << backend;
 }
 
 // An iteration of the time queues returns the current one while the slot

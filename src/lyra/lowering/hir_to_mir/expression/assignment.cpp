@@ -1,6 +1,8 @@
 #include "lyra/lowering/hir_to_mir/expression/assignment.hpp"
 
-#include <array>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <optional>
 #include <span>
@@ -11,12 +13,16 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/inc_dec_op.hpp"
+#include "lyra/hir/reads_storage_only.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
+#include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/deferred_effect.hpp"
@@ -24,6 +30,7 @@
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/expression/saved_values.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
+#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
@@ -33,15 +40,96 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/frame_size.hpp"
 #include "lyra/mir/local.hpp"
+#include "lyra/mir/same_expression.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
+#include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/mutability.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
 namespace {
+
+// What a deferred update does with two operands that are the same expression.
+enum class AlikeOperands : std::uint8_t {
+  // Evaluating one may do more than read, as a call does, so each is evaluated
+  // and kept.
+  kKeptApart,
+  // Everything the update is made of only reads, so nothing changes what
+  // another reads and the two are one value, kept once.
+  kKeptOnce,
+};
+
+// What a deferred update keeps of the statements it is made of: each value one
+// of them reads, evaluated where the statement is reached and captured by the
+// closure performing the update (LRM 10.4.2).
+class KeptOperands {
+ public:
+  KeptOperands(
+      UnitLowerer& unit_lowerer, ClosureBuilder& closure, AlikeOperands alike)
+      : unit_lowerer_(&unit_lowerer), closure_(&closure), alike_(alike) {
+  }
+
+  [[nodiscard]] auto Closure() const -> ClosureBuilder& {
+    return *closure_;
+  }
+
+  // The value `operand` has where `outer` is lowering, as the body reads it.
+  auto Value(const WalkFrame& outer, mir::ExprId operand) -> mir::ExprId {
+    // A constant is the same value whenever the body runs, so the body states
+    // it itself.
+    const mir::Expr& value = outer.Builder().Get(operand);
+    if (mir::IsConstant(value.data)) return BodyAt(outer).Add(value);
+    return BodyAt(outer).Read(Place(outer, operand));
+  }
+
+  // The same as the place it is kept in, for one a path is rooted at.
+  auto Place(const WalkFrame& outer, mir::ExprId operand) -> mir::ExprId {
+    mir::Builder body = BodyAt(outer);
+    return body.Add(
+        closure_->Bindings().MakeBindingPlace(Binding(outer, operand), body));
+  }
+
+  // What builds into the body from the statement `outer` is lowering.
+  [[nodiscard]] auto BodyAt(const WalkFrame& outer) const -> mir::Builder {
+    return closure_->Body().At(outer.span);
+  }
+
+ private:
+  struct Kept {
+    mir::ExprId operand;
+    BodyBindingRef binding;
+  };
+
+  auto Binding(const WalkFrame& outer, mir::ExprId operand) -> BodyBindingRef {
+    switch (alike_) {
+      case AlikeOperands::kKeptApart:
+        return SnapshotBindingIntoClosure(
+            *unit_lowerer_, outer, *closure_, operand);
+      case AlikeOperands::kKeptOnce: {
+        const auto known = std::ranges::find_if(kept_, [&](const Kept& kept) {
+          return mir::IsSameExpression(
+              *outer.current_block, kept.operand, operand);
+        });
+        if (known != kept_.end()) return known->binding;
+        const BodyBindingRef binding = SnapshotBindingIntoClosure(
+            *unit_lowerer_, outer, *closure_, operand);
+        kept_.push_back(Kept{.operand = operand, .binding = binding});
+        return binding;
+      }
+    }
+    throw InternalError("KeptOperands: unknown way alike operands are kept");
+  }
+
+  UnitLowerer* unit_lowerer_;
+  ClosureBuilder* closure_;
+  AlikeOperands alike_;
+  std::vector<Kept> kept_;
+};
 
 // The owner of a target as the body reaches it, evaluated once at submit time
 // and captured (LRM 10.4.2). A target may not be automatic, so the storage it
@@ -57,19 +145,16 @@ namespace {
 // as a lambda naming a member captures `this`, so the update keeps the object
 // it lands on alive however long it waits.
 auto FrozenOwner(
-    UnitLowerer& unit_lowerer, const WalkFrame& outer_frame,
-    ClosureBuilder& closure, const PathOwner& owner) -> PathOwner {
-  mir::CompilationUnit& unit = unit_lowerer.Unit();
+    mir::CompilationUnit& unit, const WalkFrame& outer_frame,
+    KeptOperands& kept, const PathOwner& owner) -> PathOwner {
   mir::Builder outer_block = outer_frame.Builder();
-  const auto captured = [&](mir::ExprId id) {
-    return SnapshotValueIntoClosure(unit_lowerer, outer_frame, closure, id);
-  };
+  mir::Builder body = kept.BodyAt(outer_frame);
   const auto object_in_closure = [&](const ObjectProperty& property) {
     switch (property.object_is) {
       case ObjectIs::kThis:
-        return closure.Body().Add(MakeSelfRefExpr(closure.Frame()));
+        return body.Add(MakeSelfRefExpr(kept.Closure().Frame()));
       case ObjectIs::kOperand:
-        return captured(property.object);
+        return kept.Value(outer_frame, property.object);
     }
     throw InternalError("FrozenOwner: unknown way an object is reached");
   };
@@ -78,16 +163,16 @@ auto FrozenOwner(
           [&](mir::ExprId place) -> PathOwner {
             const mir::TypeId type = outer_block.Get(place).type;
             if (unit.types.Get(type).Borrows()) {
-              return SnapshotPlaceIntoClosure(
-                  unit_lowerer, outer_frame, closure,
-                  outer_block.AsValue(unit.types, place));
+              return kept.Place(
+                  outer_frame, outer_block.AsValue(unit.types, place));
             }
             const mir::ExprId address = outer_block.Add(
                 mir::MakeAddressOfExpr(
                     place,
                     mir::BorrowedPointerTo(
                         unit.types, type, support::Mutability::kMutable)));
-            return closure.Body().Deref(unit.types, captured(address), type);
+            return body.Deref(
+                unit.types, kept.Value(outer_frame, address), type);
           },
           [&](const ObjectProperty& property) -> PathOwner {
             return ObjectProperty{
@@ -103,13 +188,12 @@ auto FrozenOwner(
 // over the capture with every coordinate snapshotted by value, so the body
 // writes the part the statement named at submit time (LRM 10.4.2).
 auto FreezeTarget(
-    UnitLowerer& unit_lowerer, const WalkFrame& outer_frame,
-    ClosureBuilder& closure, const AccessPath& target) -> AccessPath {
+    mir::CompilationUnit& unit, const WalkFrame& outer_frame,
+    KeptOperands& kept, const AccessPath& target) -> AccessPath {
   AccessPath frozen = target;
-  frozen.owner = FrozenOwner(unit_lowerer, outer_frame, closure, target.owner);
+  frozen.owner = FrozenOwner(unit, outer_frame, kept, target.owner);
   frozen.descent.ForEachOperand([&](mir::ExprId& coordinate) {
-    coordinate = SnapshotValueIntoClosure(
-        unit_lowerer, outer_frame, closure, coordinate);
+    coordinate = kept.Value(outer_frame, coordinate);
   });
   return frozen;
 }
@@ -121,15 +205,36 @@ auto FreezeTarget(
 // capture with its coordinates snapshotted. LRM 10.4.2 settles both there,
 // however much later the update runs, in an order it leaves open, and the
 // value runs first as it does for every other write.
-auto FreezeShareInto(
-    UnitLowerer& unit_lowerer, const WalkFrame& outer_frame,
-    ClosureBuilder& closure, const Share& share_in_outer) -> Share {
-  const mir::ExprId value = SnapshotValueIntoClosure(
-      unit_lowerer, outer_frame, closure, share_in_outer.value);
+auto FreezeShare(
+    mir::CompilationUnit& unit, const WalkFrame& outer_frame,
+    KeptOperands& kept, const Share& share_in_outer) -> Share {
+  const mir::ExprId value = kept.Value(outer_frame, share_in_outer.value);
   return Share{
-      .place = FreezeTarget(
-          unit_lowerer, outer_frame, closure, share_in_outer.place),
+      .place = FreezeTarget(unit, outer_frame, kept, share_in_outer.place),
       .value = value};
+}
+
+auto FreezeShares(
+    mir::CompilationUnit& unit, const WalkFrame& outer_frame,
+    KeptOperands& kept, std::span<const Share> shares) -> std::vector<Share> {
+  std::vector<Share> frozen;
+  frozen.reserve(shares.size());
+  for (const Share& share : shares) {
+    frozen.push_back(FreezeShare(unit, outer_frame, kept, share));
+  }
+  return frozen;
+}
+
+// Writes each of `frozen` in `body`, the body of the update keeping them.
+void StoreEach(
+    const mir::CompilationUnit& unit, mir::Builder body,
+    std::span<const Share> frozen) {
+  for (const Share& share : frozen) {
+    body.AppendStmt(
+        mir::ExprStmt{
+            .expr = body.Add(
+                BuildStoreExpr(unit, body, share.place, share.value))});
+  }
 }
 
 // The stores one nonblocking assignment makes, as one update due later. The
@@ -141,27 +246,41 @@ auto BuildDeferredStores(
     ExprLowerer& lowerer, WalkFrame frame,
     const std::optional<hir::NonBlockingControl>& control,
     std::span<const Share> shares) -> diag::Result<mir::Expr> {
+  mir::CompilationUnit& unit = lowerer.Owner().Unit();
   return BuildDeferredEffect(
       lowerer, frame, control,
       [&](ClosureBuilder& closure) -> diag::Result<std::vector<Share>> {
-        std::vector<Share> frozen;
-        frozen.reserve(shares.size());
-        for (const Share& share : shares) {
-          frozen.push_back(
-              FreezeShareInto(lowerer.Owner(), frame, closure, share));
-        }
-        return frozen;
+        KeptOperands kept(lowerer.Owner(), closure, AlikeOperands::kKeptApart);
+        return FreezeShares(unit, frame, kept, shares);
       },
       [&](mir::Builder body, const std::vector<Share>& frozen) {
-        for (const Share& share : frozen) {
-          body.AppendStmt(
-              mir::ExprStmt{
-                  .expr = body.Add(BuildStoreExpr(
-                      lowerer.Owner().Unit(), body, share.place,
-                      share.value))});
-        }
+        StoreEach(unit, body, frozen);
       });
 }
+
+// What the nonblocking assignment `assign` writes in each place, and where,
+// evaluated in `frame`, where its statement is reached (LRM 10.4.2). What a
+// join takes is evaluated once, before any member is, since a member may
+// evaluate what its path computes where it is named.
+auto DeferredShares(
+    ExprLowerer& lowerer, const WalkFrame& frame, const hir::AssignExpr& assign)
+    -> diag::Result<std::vector<Share>> {
+  auto rhs = lowerer.LowerExpr(lowerer.HirExprs().Get(assign.rhs), frame);
+  if (!rhs) return std::unexpected(std::move(rhs.error()));
+  mir::ExprId value = frame.Builder().Add(*std::move(rhs));
+  const hir::Expr& lhs = lowerer.HirExprs().Get(assign.lhs);
+  if (IsJoin(lowerer, lhs)) value = EvaluatedOnce(frame, value);
+  auto target = LowerLvalue(lowerer, lhs, frame);
+  if (!target) return std::unexpected(std::move(target.error()));
+  return Shares(lowerer, frame, *target, value);
+}
+
+// The most bytes one closure keeps for the updates of several statements. What
+// a closure costs the run is worth some twenty small writes, so by here each
+// statement's part of it is small. One this large, with the addresses its last
+// statement adds, lies in the storage the run keeps effects in rather than in
+// an allocation of its own, which would cost more than sharing saves.
+constexpr std::size_t kMostBytesKeptTogether = 512;
 
 // The operator an increment or a decrement applies to what its target holds,
 // with one as the other operand (LRM 11.4.2).
@@ -267,7 +386,6 @@ auto AssignToJoin(
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = frame.Builder();
-  const auto* deferred = std::get_if<hir::NonBlockingEffect>(&assign.timing);
 
   auto rhs_or = lowerer.LowerExpr(lowerer.HirExprs().Get(assign.rhs), frame);
   if (!rhs_or) return std::unexpected(std::move(rhs_or.error()));
@@ -302,19 +420,69 @@ auto AssignToJoin(
                    reached->incoming, operand));
   }
 
-  if (deferred == nullptr) {
-    auto written = AppendStores(lowerer, frame, lvalue, value);
-    if (!written) return std::unexpected(std::move(written.error()));
-    return value;
-  }
-  // A nonblocking assignment writes in a later region, and every member is
-  // frozen where the statement is reached (LRM 10.4.2).
-  auto shares = Shares(lowerer, frame, lvalue, value);
-  if (!shares) return std::unexpected(std::move(shares.error()));
-  auto update = BuildDeferredStores(lowerer, frame, deferred->control, *shares);
-  if (!update) return std::unexpected(std::move(update.error()));
-  block.AppendStmt(mir::ExprStmt{.expr = block.Add(*std::move(update))});
+  auto written = AppendStores(lowerer, frame, lvalue, value);
+  if (!written) return std::unexpected(std::move(written.error()));
   return value;
+}
+
+auto OnlySchedulesAnUpdate(
+    const ExprLowerer& lowerer, const hir::AssignExpr& assign) -> bool {
+  const auto* deferred = std::get_if<hir::NonBlockingEffect>(&assign.timing);
+  if (deferred == nullptr || deferred->control.has_value()) return false;
+  const auto only_reads = [&](hir::ExprId expr) {
+    return hir::ReadsStorageOnly(
+        lowerer.Owner().Hir(), lowerer.HirExprs(), expr);
+  };
+  // Cutting a stream into a target's parts may find too few bits (LRM
+  // 11.4.14.3).
+  return !std::holds_alternative<hir::StreamingConcatExpr>(
+             lowerer.HirExprs().Get(assign.lhs).data) &&
+         only_reads(assign.rhs) && only_reads(assign.lhs);
+}
+
+auto LowerUpdates(
+    ExprLowerer& lowerer, const WalkFrame& frame,
+    std::span<const ScheduledUpdate> updates)
+    -> diag::Result<std::vector<mir::Stmt>> {
+  UnitLowerer& unit_lowerer = lowerer.Owner();
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const auto value_bytes = [&](const ScheduledUpdate& update) {
+    return mir::CaptureBytesOf(
+        unit, unit_lowerer.TranslateType(
+                  lowerer.HirExprs().Get(update.assign->rhs).type));
+  };
+  std::vector<mir::Stmt> lowered;
+  while (!updates.empty()) {
+    const source::SpanId first = updates.front().span;
+    BlockBuilder steps(frame.WithSpan(first));
+    AppendScheduleAfterReturnRequirement(unit_lowerer, steps.Frame());
+    ClosureBuilder closure(unit, steps.Frame(), support::ClosureKind::kFn);
+    KeptOperands kept(unit_lowerer, closure, AlikeOperands::kKeptOnce);
+    std::size_t count = 0;
+    for (const ScheduledUpdate& update : updates) {
+      const bool fits = closure.CapturedBytes() + value_bytes(update) <=
+                        kMostBytesKeptTogether;
+      if (count > 0 && !fits) break;
+      const diag::FailureContext at(update.span);
+      const WalkFrame stated = steps.Frame().WithSpan(update.span);
+      auto shares = diag::WithFallbackSpan(
+          DeferredShares(lowerer, stated, *update.assign), update.span);
+      if (!shares) return std::unexpected(std::move(shares.error()));
+      StoreEach(
+          unit, kept.BodyAt(stated), FreezeShares(unit, stated, kept, *shares));
+      ++count;
+    }
+    mir::Builder inside = steps.Body();
+    inside.AppendStmt(
+        mir::ExprStmt{
+            .expr = inside.Add(KeepInThisSlot(
+                lowerer, steps.Frame(), count, closure.BuildVoid()))});
+    mir::Stmt scheduling = steps.BuildStatement();
+    scheduling.span = first;
+    lowered.push_back(std::move(scheduling));
+    updates = updates.subspan(count);
+  }
+  return lowered;
 }
 
 auto LowerHirAssignWrite(
@@ -336,6 +504,14 @@ auto LowerHirAssignWrite(
     bound = *std::move(saved);
     frame = frame.WithBoundExprs(bound);
   }
+  // What a write to the target is belongs to the store, and what belongs here
+  // is when it takes place, which only a nonblocking assignment puts off (LRM
+  // 10.4.2).
+  if (const auto* deferred = std::get_if<hir::NonBlockingEffect>(&a.timing)) {
+    auto shares = DeferredShares(lowerer, frame, a);
+    if (!shares) return std::unexpected(std::move(shares.error()));
+    return BuildDeferredStores(lowerer, frame, deferred->control, *shares);
+  }
   // A write to one place is the store itself. A write to a join takes several
   // steps, so it is a sequence of them standing where the expression does.
   if (IsJoin(lowerer, lhs)) {
@@ -353,17 +529,9 @@ auto LowerHirAssignWrite(
   if (!lhs_or) return std::unexpected(std::move(lhs_or.error()));
 
   // The store brings what is stored to the target's type.
-  mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  auto [target, stored] =
+  const auto [target, stored] =
       StoreOf(lowerer.Owner(), frame, a, *std::move(lhs_or), rhs_id);
-  // What a write to the target is belongs to the store, and what belongs here
-  // is when it takes place, which only a nonblocking assignment puts off (LRM
-  // 10.4.2).
-  if (const auto* deferred = std::get_if<hir::NonBlockingEffect>(&a.timing)) {
-    const std::array shares{Share{.place = std::move(target), .value = stored}};
-    return BuildDeferredStores(lowerer, frame, deferred->control, shares);
-  }
-  return BuildStoreExpr(unit, block, target, stored);
+  return BuildStoreExpr(lowerer.Owner().Unit(), block, target, stored);
 }
 
 auto LowerHirAssignExpr(

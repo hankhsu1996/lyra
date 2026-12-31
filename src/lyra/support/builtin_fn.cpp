@@ -1463,7 +1463,8 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "nba_effects",
           .declaration = Method{"NbaEffects"},
           .takes_the_runtime_handle = true,
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine}};
     case BuiltinFn::kNbaEffectsAfter:
       return {
           .name = "nba_effects_after",

@@ -839,7 +839,7 @@ auto lyra_rt_enumeration_prev(
 // closure at the address `*_allocate` hands out, `size` bytes at a multiple of
 // `alignment`, and `*_commit` takes over the closure made at `made`: it is
 // ended once it has run, or once it is dropped unrun.
-auto lyra_rt_nba_effects(void* runtime) -> void*;
+auto lyra_rt_nba_effects(void* runtime, std::uint64_t statements) -> void*;
 auto lyra_rt_postponed_effects(void* runtime) -> void*;
 auto lyra_rt_observed_effects(void* runtime) -> void*;
 auto lyra_rt_reactive_effects(void* runtime) -> void*;

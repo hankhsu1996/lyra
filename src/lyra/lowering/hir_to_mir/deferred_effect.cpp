@@ -1,5 +1,6 @@
 #include "lyra/lowering/hir_to_mir/deferred_effect.hpp"
 
+#include <cstddef>
 #include <expected>
 #include <optional>
 #include <utility>
@@ -158,17 +159,26 @@ auto BuildDueWaitStmt(
 
 }  // namespace
 
+auto KeepInThisSlot(
+    ExprLowerer& lowerer, const WalkFrame& frame, std::size_t statements,
+    mir::Expr closure) -> mir::Expr {
+  mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  mir::Builder block = frame.Builder();
+  mir::Expr effects = BuildRegionEffectsCallExpr(
+      lowerer.Owner(), block, support::BuiltinFn::kNbaEffects,
+      {mir::BuildMachineWord(unit, block, statements)});
+  return BuildEmplacedClosure(
+      unit, frame, std::move(effects), std::move(closure));
+}
+
 auto KeepInDueRegion(
     ExprLowerer& lowerer, WalkFrame frame,
     const std::optional<hir::DelayControl>& delay, mir::Expr closure)
     -> diag::Result<mir::Expr> {
-  // An effect carrying no control is due in this slot's NBA region (LRM
-  // 4.4.2.4).
-  auto effects = delay.has_value()
-                     ? BuildNbaEffectsAfterCall(lowerer, frame, *delay)
-                     : diag::Result<mir::Expr>(BuildRegionEffectsCallExpr(
-                           lowerer.Owner(), frame.Builder(),
-                           support::BuiltinFn::kNbaEffects));
+  if (!delay.has_value()) {
+    return KeepInThisSlot(lowerer, frame, 1, std::move(closure));
+  }
+  auto effects = BuildNbaEffectsAfterCall(lowerer, frame, *delay);
   if (!effects) return std::unexpected(std::move(effects.error()));
   return BuildEmplacedClosure(
       lowerer.Owner().Unit(), frame, *std::move(effects), std::move(closure));
