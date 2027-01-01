@@ -930,6 +930,39 @@ cc_test(
 )
 
 cc_test(
+    name = "runtime_exact_chance_test",
+    srcs = ["runtime/exact_chance_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        ":framework",
+        "//:runtime",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "runtime_relation_tree_test",
+    srcs = ["runtime/relation_tree_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        ":framework",
+        "//:runtime",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "runtime_weighed_totals_test",
+    srcs = ["runtime/weighed_totals_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        ":framework",
+        "//:runtime",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "runtime_ways_by_number_test",
     srcs = ["runtime/ways_by_number_test.cpp"],
     copts = LYRA_COPTS,

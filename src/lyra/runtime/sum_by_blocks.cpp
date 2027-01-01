@@ -18,21 +18,6 @@
 
 namespace lyra::runtime {
 
-namespace {
-
-auto NumberBelow(DrawRng& rng, Integer bound) -> Integer {
-  Integer number = 0;
-  std::uint32_t shift = 0;
-  const Natural drawn = Natural::DrawBelow(rng, NaturalOf(bound));
-  for (const std::uint64_t word : drawn.Words()) {
-    number += Integer{word} << shift;
-    shift += 64;
-  }
-  return number;
-}
-
-}  // namespace
-
 class SumByBlocks::Builder {
  public:
   Builder(
@@ -389,7 +374,7 @@ auto SumByBlocks::DrawOnce(DrawRng& rng) const -> OneDraw {
     Integer& number = numbers[leaf.at];
     number = of.size * block;
     if (of.size != 1) {
-      number += NumberBelow(rng, of.size);
+      number += IntegerBelow(rng, of.size);
     }
     if (number > of.most) {
       return let_in_by_rounding();
@@ -403,7 +388,7 @@ auto SumByBlocks::DrawOnce(DrawRng& rng) const -> OneDraw {
       return let_in_by_rounding();
     }
     const auto left =
-        DistanceLeft(*left_out_, added, NumberBelow(rng, left_out_->choices));
+        DistanceLeft(*left_out_, added, IntegerBelow(rng, left_out_->choices));
     if (!left.has_value()) {
       return {.numbers = std::nullopt, .words = words};
     }

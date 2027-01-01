@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "lyra/runtime/natural.hpp"
+#include "lyra/runtime/rng.hpp"
 
 namespace lyra::runtime {
 
@@ -17,6 +18,17 @@ auto NaturalOf(Integer number) -> Natural {
       static_cast<std::uint64_t>(number),
       static_cast<std::uint64_t>(number >> kWordBits)};
   return Natural::FromWords(words);
+}
+
+auto IntegerBelow(DrawRng& rng, Integer bound) -> Integer {
+  Integer number = 0;
+  std::uint32_t shift = 0;
+  const Natural drawn = Natural::DrawBelow(rng, NaturalOf(bound));
+  for (const std::uint64_t word : drawn.Words()) {
+    number += Integer{word} << shift;
+    shift += 64;
+  }
+  return number;
 }
 
 auto MergedRanges(std::vector<IntegerRange> ranges)

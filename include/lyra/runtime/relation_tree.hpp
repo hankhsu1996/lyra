@@ -70,9 +70,37 @@ class RelationTree {
       std::span<const Summand> values, std::vector<IntegerRange> sums,
       CountingBudget& budget) -> std::optional<RelationTree>;
 
+  // The solutions of `component`, every value of which is asked for, past one
+  // that is drawn elsewhere, the one at the place `given`: its number comes
+  // with each question, read as two's complement where `is_signed` says so.
+  // None where the relations make no tree, where `budget` does not allow
+  // counting it, and where they read that value the other way or some values
+  // must all differ.
+  [[nodiscard]] static auto PastValue(
+      const ConstraintTerms& terms, TermFacts& facts,
+      const Component& component, std::size_t given, bool is_signed,
+      CountingBudget& budget) -> std::optional<RelationTree>;
+
+  // How many solutions there are, where no value is given.
   [[nodiscard]] auto Count() const -> const Natural& {
     return count_;
   }
+  // The numbers of the value given the others may have ways for, in increasing
+  // order, over each range of which the same windows say how many.
+  [[nodiscard]] auto GivenNumbers() const -> const std::vector<IntegerRange>& {
+    return given_.numbers;
+  }
+  // How many ways the others have where the value given is `number`, one of
+  // those, and no fewer than they have at any of `range`.
+  [[nodiscard]] auto WaysPast(Integer number) const -> Natural;
+  [[nodiscard]] auto MostWaysPast(IntegerRange range) const -> Natural;
+  // Adds the numbers of the others to `drawn` where the value given is
+  // `number`, each way they have as likely as any other. Answers how many words
+  // of counts were gone through for it.
+  auto DrawPast(
+      Integer number, DrawRng& rng,
+      std::vector<std::pair<LeafId, std::uint64_t>>& drawn) const
+      -> std::size_t;
   // Adds the number of each value asked for to `drawn`, each solution as likely
   // as any other, where there is one. Answers how many words of counts were
   // gone through for it, none where each number was found at once.
@@ -83,7 +111,17 @@ class RelationTree {
  private:
   class Builder;
 
+  // A step still to take, and the number that decides it.
+  using Decided = std::pair<std::size_t, Integer>;
+
   RelationTree() = default;
+
+  // Draws every value but one given, taking the steps `open` and those of the
+  // tree's own roots.
+  auto DrawWith(
+      std::vector<Decided> open, DrawRng& rng,
+      std::vector<std::pair<LeafId, std::uint64_t>>& drawn) const
+      -> std::size_t;
 
   // How the number of a step's value is read off the number taken from its
   // windows: it is that number; it is how far on that lies, over what the value
@@ -142,6 +180,13 @@ class RelationTree {
     Natural ways;
   };
   std::vector<Root> roots_;
+  // The value whose number is asked for with each question, where there is one:
+  // its numbers and the steps they decide.
+  struct Given {
+    std::vector<IntegerRange> numbers;
+    std::vector<std::size_t> next;
+  };
+  Given given_;
   std::optional<Differing> differing_;
   // The values no relation ties to another.
   std::vector<std::pair<LeafId, ValueSet>> free_;

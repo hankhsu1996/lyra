@@ -2093,6 +2093,188 @@ TEST(ConstraintAnswersTest, ATotalCostsItsValuesHoweverFarItReaches) {
   }
 }
 
+// What is asked of some values beside a limit on what they add up to, each
+// counted a number of times of its own.
+struct TotalBesides {
+  bool in_order = false;
+  bool has_kind = false;
+  // Where no value may be, ranges apart; none where the least is zero.
+  std::uint64_t gap_from = 0;
+  std::uint64_t gap_to = 0;
+  // The most each value may be.
+  std::uint64_t most = 0;
+  // Whether a second total holds of the same values, each its own times.
+  bool has_two_totals = false;
+  // Whether the total is to be near the most it can be and not near zero.
+  bool from_the_top = false;
+};
+
+// Values under a total that something else ties or limits as well are drawn in
+// work that follows how many they are, and not how far their total reaches nor
+// how far apart their ranges lie.
+TEST(ConstraintAnswersTest, SeveralLimitsOfTheSameValuesAreMetInLittleWork) {
+  constexpr std::uint32_t kWidth = 32;
+  constexpr std::uint32_t kSumWidth = 48;
+  constexpr std::size_t kDraws = 20;
+  constexpr std::size_t kLittleToFind = std::size_t{1} << 21U;
+  constexpr std::size_t kLittleToDraw = std::size_t{1} << 16U;
+  constexpr std::uint64_t kAny = 0xFFFFFFFF;
+  const std::map<std::string, TotalBesides> forms{
+      {"an order and a kind",
+       {.in_order = true, .has_kind = true, .most = kAny}},
+      {"ranges apart",
+       {.gap_from = 100'001, .gap_to = 2'999'999, .most = 4'000'000}},
+      {"ranges further apart",
+       {.gap_from = 100'001, .gap_to = 2'999'999'999, .most = 4'000'000'000}},
+      {"ranges apart and an order",
+       {.in_order = true,
+        .gap_from = 100'001,
+        .gap_to = 2'999'999,
+        .most = 4'000'000}},
+      {"an order and a most", {.in_order = true, .most = 4'000'000}},
+      {"an order and two totals",
+       {.in_order = true, .most = 4'000'000, .has_two_totals = true}},
+      {"an order and a least total",
+       {.in_order = true, .most = 4'000'000, .from_the_top = true}},
+      {"a kind and a least total",
+       {.has_kind = true, .most = 4'000'000, .from_the_top = true}},
+  };
+  for (const std::uint64_t count : {8U, 32U}) {
+    for (const std::uint64_t each : {200ULL, 12'500'000ULL}) {
+      for (const auto& [name, form] : forms) {
+        const std::uint64_t limit = each * count;
+        SCOPED_TRACE(
+            name + ", " + std::to_string(count) + " values, " +
+            std::to_string(limit));
+        ConstraintTerms terms;
+        TiedValues of;
+        const auto number = [&](std::uint64_t value) {
+          return terms.Number(value, kWidth);
+        };
+        const auto at_most = [&](TermId low, TermId high) {
+          return terms.Not(terms.Binary(BinaryOperator::kLess, high, low));
+        };
+        const auto times = [&](TermId value, std::uint64_t by) {
+          return terms.Binary(
+              BinaryOperator::kMultiply, terms.ZeroExtend(value, kSumWidth),
+              terms.Number(by, kSumWidth));
+        };
+        TermId total = terms.Number(0, kSumWidth);
+        TermId second = total;
+        std::uint64_t reach = 0;
+        std::optional<TermId> before;
+        for (std::uint64_t i = 0; i < count; ++i) {
+          const TermId value = terms.TermOf(terms.Leaf(kWidth));
+          of.values.push_back(value);
+          of.conditions.push_back(at_most(value, number(form.most)));
+          if (form.gap_from != 0) {
+            of.conditions.push_back(terms.Or(
+                terms.Binary(
+                    BinaryOperator::kLess, value, number(form.gap_from)),
+                terms.Binary(
+                    BinaryOperator::kLess, number(form.gap_to), value)));
+          }
+          if (form.has_kind) {
+            const TermId kind = terms.TermOf(terms.Leaf(kWidth));
+            of.values.push_back(kind);
+            of.conditions.push_back(at_most(kind, number(1)));
+            of.conditions.push_back(terms.Or(
+                terms.Equal(kind, number(0)), at_most(value, number(50))));
+          }
+          if (form.in_order && before.has_value()) {
+            of.conditions.push_back(at_most(*before, value));
+          }
+          before = value;
+          total = terms.Binary(
+              BinaryOperator::kAdd, total, times(value, count - i));
+          second = terms.Binary(
+              BinaryOperator::kAdd, second, times(value, 1 + (i * 7 % 5)));
+          reach += form.most * (count - i);
+        }
+        of.conditions.push_back(
+            form.from_the_top
+                ? at_most(
+                      terms.Number(reach - std::min(reach, limit), kSumWidth),
+                      total)
+                : at_most(total, terms.Number(limit, kSumWidth)));
+        if (form.has_two_totals) {
+          of.conditions.push_back(
+              at_most(second, terms.Number(limit / 6, kSumWidth)));
+        }
+        RandomizeWork work = EndlessWork(std::size_t{1} << 14U);
+        DrawRng rng{RandomSeed{35}};
+        const ValuesToDraw to_draw(terms, of.conditions, of.values, work);
+        const std::size_t found = work.Spent();
+        EXPECT_LT(found, kLittleToFind);
+        for (std::size_t i = 0; i < kDraws; ++i) {
+          const auto drawn = to_draw.Draw(rng, work);
+          ASSERT_TRUE(drawn.has_value());
+          EXPECT_TRUE(drawn->uniform);
+          std::vector<std::uint64_t> held;
+          for (const TermValue& value : drawn->values) {
+            held.push_back(value.front());
+          }
+          EXPECT_TRUE(Holds(terms, of, held, kWidth));
+        }
+        EXPECT_LT((work.Spent() - found) / kDraws, kLittleToDraw);
+      }
+    }
+  }
+}
+
+// Two totals over values whose ranges put them nearly in order are met by
+// drawing for the totals, and by counting the order with few draws lost to the
+// totals, which is many times less work a draw. Having the first way does not
+// keep the second from being found.
+TEST(ConstraintAnswersTest, ACheaperWayToDrawIsFoundPastOneThatAnswers) {
+  constexpr std::uint32_t kWidth = 32;
+  constexpr std::uint32_t kSumWidth = 48;
+  constexpr std::uint64_t kCount = 25;
+  constexpr std::size_t kDraws = 20;
+  constexpr std::size_t kLittleToDraw = 1024;
+  ConstraintTerms terms;
+  TiedValues of;
+  const auto at_most = [&](TermId low, TermId high) {
+    return terms.Not(terms.Binary(BinaryOperator::kLess, high, low));
+  };
+  TermId total = terms.Number(0, kSumWidth);
+  TermId second = total;
+  for (std::uint64_t i = 0; i < kCount; ++i) {
+    const TermId value = terms.TermOf(terms.Leaf(kWidth));
+    of.conditions.push_back(at_most(terms.Number(1000 * i, kWidth), value));
+    of.conditions.push_back(
+        at_most(value, terms.Number((1000 * i) + 1200, kWidth)));
+    if (i != 0) {
+      of.conditions.push_back(at_most(of.values.back(), value));
+    }
+    of.values.push_back(value);
+    const TermId wide = terms.ZeroExtend(value, kSumWidth);
+    total = terms.Binary(BinaryOperator::kAdd, total, wide);
+    second = terms.Binary(
+        BinaryOperator::kAdd, second,
+        terms.Binary(
+            BinaryOperator::kMultiply, wide,
+            terms.Number(1 + (i % 3), kSumWidth)));
+  }
+  of.conditions.push_back(at_most(total, terms.Number(307'500, kSumWidth)));
+  of.conditions.push_back(at_most(second, terms.Number(604'250, kSumWidth)));
+  RandomizeWork work = EndlessWork(std::size_t{1} << 18U);
+  DrawRng rng{RandomSeed{36}};
+  const ValuesToDraw to_draw(terms, of.conditions, of.values, work);
+  const std::size_t found = work.Spent();
+  for (std::size_t i = 0; i < kDraws; ++i) {
+    const auto drawn = to_draw.Draw(rng, work);
+    ASSERT_TRUE(drawn.has_value());
+    EXPECT_TRUE(drawn->uniform);
+    std::vector<std::uint64_t> held;
+    for (const TermValue& value : drawn->values) {
+      held.push_back(value.front());
+    }
+    EXPECT_TRUE(Holds(terms, of, held, kWidth));
+  }
+  EXPECT_LT((work.Spent() - found) / kDraws, kLittleToDraw);
+}
+
 // Conditions on some bits of a value leave it one value beside the others it is
 // compared with: evens and any number that all differ are a choice of evens and
 // one of what those leave, and evens between any numbers in order are counted

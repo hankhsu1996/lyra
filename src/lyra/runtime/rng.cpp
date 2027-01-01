@@ -40,6 +40,11 @@ auto DrawRng::FromStateText(std::string_view text) -> std::optional<DrawRng> {
   return DrawRng{addend, congruential, xor_low, xor_high};
 }
 
+auto NextWord(DrawRng& rng) -> std::uint64_t {
+  const std::uint64_t high = rng.NextValue();
+  return (high << 32U) | rng.NextValue();
+}
+
 auto DrawBelow(DrawRng& rng, std::uint64_t span) -> std::uint64_t {
   // Rejection rather than a modulo of the raw draw: the low values would
   // otherwise come up more often whenever the span does not divide the

@@ -266,6 +266,25 @@ auto WaysInWindows::Most() const -> Natural {
   return most;
 }
 
+auto WaysInWindows::MostOver(IntegerRange range) const -> Natural {
+  if (of->Stride() != 1) {
+    return Most();
+  }
+  // Whatever a window has at one of the numbers lies where it reaches over all
+  // of them.
+  Natural most;
+  ForEachThatReaches(range, [&](std::size_t i) {
+    const IntegerRange first = windows[i].At(range.low);
+    const IntegerRange last = windows[i].At(range.high);
+    most = most +
+           (windows[i].times * of->SumOver(
+                                   {.low = std::min(first.low, last.low),
+                                    .high = std::max(first.high, last.high)}));
+    return true;
+  });
+  return most;
+}
+
 auto WaysInWindows::Draw(
     Integer number, const Natural& ways, DrawRng& rng) const -> Taken {
   Natural rank = Natural::DrawBelow(rng, ways);

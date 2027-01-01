@@ -69,7 +69,7 @@ auto ConstraintCycle::Permute(std::uint64_t value) const -> std::uint64_t {
 }
 
 void ConstraintCycle::Restart(DrawRng& rng) {
-  key_ = (std::uint64_t{rng.NextValue()} << 32U) | rng.NextValue();
+  key_ = NextWord(rng);
   cursor_ = 0;
   taken_.clear();
 }

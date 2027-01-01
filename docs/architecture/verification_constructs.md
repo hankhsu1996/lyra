@@ -739,8 +739,9 @@ a library.
   so an order with a total over the same values is one total over slacks, each counting as often as
   the values past it do. Values that must all differ and that the total adds alike are drawn in
   rising order, each at least one more than the last, and then put in any order. A slack says
-  nothing of which numbers a value may be, so a draw that gives one another is not kept. A total
-  that nothing ties further is the same with every value its own slack.
+  nothing of which numbers a value may be, so a draw that gives one another is not kept, and where
+  few are kept the limits are weighed (below). A total that nothing ties further is the same with
+  every value its own slack.
 - **A total is counted in units of about what the draws can afford to miss, not number by number.**
   Counted number by number, a total whose values have different factors costs as much as the total
   is large. So each slack is parted into blocks of consecutive numbers, a block adds the whole units
@@ -752,28 +753,55 @@ a library.
   draws and take longer to count, so they are halved while that costs less than the draws to come
   would lose by rounding, and a total within reach is counted number by number, which loses none. A
   draw whose others leave no multiple of the factor of the value left out is lost whatever the unit.
-  Work is allowed in growing steps, so a count that keeps few of its draws is taken only where no
-  larger step follows to count it in smaller units.
-- **Relations that tie many values in more than a tree may stay out of reach.** Two totals over the
-  same values would need the ways of several numbers at once. A value not asked for that is tied to
-  its neighbours, with no one choice that does for all, would need the ways of a set of its numbers.
-  Regions that lie apart in any order, and unlike values each from ranges of its own, tie each value
-  to every other, and counting the second is counting the matchings of a graph, which no method is
-  known to do cheaply (Valiant, Theoretical Computer Science 8, 1979). Numbers that lie in very many
-  ranges, as those with few bits set do, cost by the range, and a total of the bits set in many wide
-  values is over as many numbers as there are bits. Such a part is drawn evenly while a diagram or
-  checked draws reach it.
+  Work is allowed in growing steps, so a count in larger units is taken where the draws to come cost
+  less than all the next step may take, and is made in smaller units there where they cost more.
+- **Several limits of the same values are weighed, since counting them would need the ways of
+  several numbers at once.** Two totals need that, and so do a total and what turns on a value's own
+  number: ranges apart, a kind, a most, a second value it bounds. So a total is not counted here.
+  Each list of values is drawn less often the more it adds, by a base for each total raised to what
+  it adds, which every value answers for by itself; the base is the one at which what the values add
+  comes to the limit on average. A list a total does not allow is drawn again, and any other is kept
+  as seldom as its weight made it likely, so solutions stay equally likely (a Boltzmann sampler
+  tuned to several parameters; Bendkowski, Bodini and Dovgal, arXiv 2002.12771).
+  - What else ties the values stands beside the weights only as a line: numbers each no less than
+    the last, some distance apart, counted by how many of them lie past each number. An order is
+    one, so are values that must all differ and that every total adds alike, put in any order once
+    drawn, and a value nothing orders is a line of itself. What hangs from one value of a line by a
+    tree of relations is counted by that value's number. A small value that most of the relations
+    read, a mode, makes a problem of each of its numbers.
+  - A value is told to a block of numbers, and a block is as long as some share of how far it lies
+    past the least the value may be, as a histogram that keeps relative precision parts its range
+    (HdrHistogram, DDSketch). What is not told of all the values is then that share of a limit,
+    however unlike they are in how much they add, so the blocks follow how many values there are and
+    not how far any reaches.
+  - Counts are doubles, each sum and product of them rounded up, and a draw is still exactly even: a
+    part of a table is drawn exactly as often as its doubles say, so the chance a list was drawn
+    with is known exactly, and what it is kept with is a whole number over that. Doubles tell the
+    comparison but for one draw in very many, which is told with whole numbers. The library is built
+    so that a compiler joins no two operations into one, since a seed gives the same values on every
+    machine (LRM 18.14).
+  - Ties of other shapes over values that share a total, such as a distance either way or an order
+    that branches, are left to the check of a draw where the weights are used.
+- **Relations that tie many values in more than a tree may stay out of reach.** A value not asked
+  for that is tied to its neighbours, with no one choice that does for all, would need the ways of a
+  set of its numbers. Regions that lie apart in any order, and unlike values each from ranges of its
+  own, tie each value to every other, and counting the second is counting the matchings of a graph,
+  which no method is known to do cheaply (Valiant, Theoretical Computer Science 8, 1979). Numbers
+  that lie in very many ranges, as those with few bits set do, cost by the range, and a total of the
+  bits set in many wide values is over as many numbers as there are bits. Such a part is drawn
+  evenly while a diagram or checked draws reach it.
 - **A draw is also had without counting the whole, by checking.** The relations of a part that draws
   are found to break most are counted, the others left out, and a draw from that count is kept only
   where the whole part holds, which gives every solution an equal chance still, however seldom one
   is kept. Where too few are kept, draws do not tell which it is best to count, so those of one kind
   are tried together -- that values differ, what else ties two, what ties more -- and the kind that
   leaves the least work, how many solutions there are times what a draw of one takes, is counted.
-  Finding which to count takes no more work than finding some tens of solutions would without. Draws
-  answer the part where several are kept, each for no more on average than the budget allows, or
-  than a cost that follows how many bits one gives where that is more; a single one kept is often
-  luck, and is taken only where it took a small share of that, or where no larger budget is left to
-  try.
+  Finding which to count takes no more work than finding some tens of solutions would without, and a
+  small share of what the question may plan on where weighed limits already answer, since counting
+  could then only be faster. Draws answer the part where several are kept, each for no more on
+  average than the budget allows, or than a cost that follows how many bits one gives where that is
+  more; a single one kept is often luck, and is taken only where it took a small share of that, or
+  where no larger budget is left to try.
 - **A part whose relations make a tree is counted over it before anything else is tried.** Whether
   they do is read off the relations, and what the count costs follows them and not how many numbers
   the values may be. It may take a share of the budget, which leaves the other ways theirs.

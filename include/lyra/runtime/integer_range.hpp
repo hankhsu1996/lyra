@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "lyra/runtime/natural.hpp"
+#include "lyra/runtime/rng.hpp"
 
 namespace lyra::runtime {
 
@@ -16,6 +18,8 @@ using Integer = __int128;
 
 // The same number, which is not below zero, as one of any size.
 [[nodiscard]] auto NaturalOf(Integer number) -> Natural;
+// A number from zero up to below `bound`, each as likely as any other.
+[[nodiscard]] auto IntegerBelow(DrawRng& rng, Integer bound) -> Integer;
 
 // Every integer from `low` up to `high`, both among them.
 struct IntegerRange {
@@ -60,11 +64,36 @@ constexpr std::size_t kMostRanges = 1024;
   return a < 0 ? -a : a;
 }
 
+// The most that divides what each of the numbers of `ranges` lies past the
+// least: zero where that is the only one.
+[[nodiscard]] constexpr auto StrideOf(std::span<const IntegerRange> ranges)
+    -> Integer {
+  Integer stride = 0;
+  for (const IntegerRange& range : ranges) {
+    if (range.low != range.high) {
+      return 1;
+    }
+    stride = CommonDivisor(stride, range.low - ranges.front().low);
+  }
+  return stride;
+}
+
 // From the least to the greatest of `ranges`, which are in increasing order and
 // not none.
 [[nodiscard]] constexpr auto Bounds(std::span<const IntegerRange> ranges)
     -> IntegerRange {
   return {.low = ranges.front().low, .high = ranges.back().high};
+}
+// Whether unlike integers are unlike numbers of `width` bits wherever each lies
+// in one of `bounds`: all of those then read the bits as unsigned, or all as
+// two's complement, an integer both read alike being either.
+[[nodiscard]] constexpr auto AreReadAlike(
+    std::span<const IntegerRange> bounds, std::uint32_t width) -> bool {
+  const Integer half = Integer{1} << (width - 1);
+  return std::ranges::all_of(
+             bounds, [](const IntegerRange& of) { return of.low >= 0; }) ||
+         std::ranges::all_of(
+             bounds, [&](const IntegerRange& of) { return of.high < half; });
 }
 // Whether `number` is in one of `ranges`, which are in increasing order.
 [[nodiscard]] constexpr auto Holds(
