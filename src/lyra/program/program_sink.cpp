@@ -34,7 +34,8 @@
 #include "lyra/driver/action_cache.hpp"
 #include "lyra/driver/project_layout.hpp"
 #include "lyra/hir/compilation_unit.hpp"
-#include "lyra/lir/compilation_unit.hpp"
+#include "lyra/lir/structural_identity.hpp"
+#include "lyra/lir/symbol_name.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/profiling/time_trace.hpp"
@@ -2594,41 +2595,6 @@ void CheckAgainstRuntime(const backend::llvm_backend::EmittedModule& module) {
   }
 }
 
-// A unit's module, and the form it was emitted from, which the design root's
-// entry is emitted from as well.
-struct UnitModule {
-  lir::CompilationUnit lowered;
-  backend::llvm_backend::EmittedModule module;
-};
-
-auto EmitUnitModule(
-    const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
-    const ObjectBuild& build, diag::DiagnosticSink& sink)
-    -> std::optional<UnitModule> {
-  auto lowered = compiler::LowerUnitToExecutable(
-      unit, build.passes, backend::llvm_backend::TypeOperationCollectionOf,
-      sink);
-  if (!lowered) {
-    return std::nullopt;
-  }
-  auto emitted = [&] {
-    const profiling::TimeTraceScope traced(
-        "emit LLVM IR", [&] { return unit.body_name; });
-    return backend::llvm_backend::EmitModule(
-        *lowered,
-        driver::LineTablesFor(
-            build.code_gen.debug_info, positions, build.compilation_directory),
-        LlvmLevelOf(build.code_gen.optimization), build.code_gen.sanitizer,
-        sink);
-  }();
-  if (!emitted) {
-    return std::nullopt;
-  }
-  CheckAgainstRuntime(*emitted);
-  return UnitModule{
-      .lowered = *std::move(lowered), .module = *std::move(emitted)};
-}
-
 // What a unit's module is compiled to under a build: machine code where the
 // link only links, and what a link optimizing the program together with the
 // runtime reads where it does -- the same two forms the host C++ compiler is
@@ -2657,34 +2623,95 @@ void AddCodeGeneration(driver::Action& action, const ObjectBuild& build) {
       std::format("{}", std::to_underlying(build.code_gen.sanitizer)));
 }
 
-// What `module` compiles to under this build, as the output of `action`,
-// performed now or found kept.
+// What the module `make_module` makes compiles to under this build, as the
+// output of `action`, which names everything making the module and compiling
+// it read. So a kept output is found before there is a module, as rustc
+// settles whether a codegen unit is reused before it makes one of LLVM's. What
+// is compiled is called `subject` in a time trace. Whatever stops it is
+// reported into `sink`, and nothing comes back.
+template <typename MakeModule>
 auto CompileModuleAs(
-    const driver::Action& action, backend::llvm_backend::EmittedModule module,
-    const ObjectBuild& build, driver::ActionCache& actions)
-    -> diag::Result<driver::ActionResult> {
-  const backend::llvm_backend::ModuleOutput form = OutputFor(build.link_time);
-  const llvm::OptimizationLevel level =
-      LlvmLevelOf(build.code_gen.optimization);
-  return actions.Execute(
+    const driver::Action& action, std::string_view subject,
+    const ObjectBuild& build, driver::ActionCache& actions,
+    diag::DiagnosticSink& sink, const MakeModule& make_module)
+    -> std::optional<driver::ActionResult> {
+  if (std::optional<driver::ActionResult> kept = actions.Find(action)) {
+    return kept;
+  }
+  std::optional<backend::llvm_backend::EmittedModule> module;
+  {
+    const profiling::TimeTraceScope traced(
+        "emit LLVM IR", [&] { return std::string(subject); });
+    module = make_module();
+  }
+  if (!module) {
+    return std::nullopt;
+  }
+  CheckAgainstRuntime(*module);
+  const profiling::TimeTraceScope traced(
+      "generate object", [&] { return std::string(subject); });
+  auto compiled = actions.Execute(
       action, [&](const std::filesystem::path& output) -> diag::Result<void> {
         return backend::llvm_backend::CompileModule(
-            std::move(module), output, level, form, build.code_gen.sanitizer);
+            *std::move(module), output,
+            LlvmLevelOf(build.code_gen.optimization),
+            OutputFor(build.link_time), build.code_gen.sanitizer);
+      });
+  if (!compiled) {
+    sink.Report(std::move(compiled.error()));
+    return std::nullopt;
+  }
+  return *std::move(compiled);
+}
+
+// The object of the code of `unit`, lowered now and compiled where no build
+// kept what that lowered form compiles to. Whatever stops it is reported into
+// `sink`, and nothing comes back.
+auto CompileCode(
+    const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
+    const ObjectBuild& build, driver::ActionCache& actions,
+    diag::DiagnosticSink& sink) -> std::optional<driver::ActionResult> {
+  const auto lowered = compiler::LowerUnitToExecutable(
+      unit, build.passes, backend::llvm_backend::TypeOperationCollectionOf,
+      sink);
+  if (!lowered) {
+    return std::nullopt;
+  }
+  const std::optional<source::LineTables> lines = driver::LineTablesFor(
+      build.code_gen.debug_info, positions, build.compilation_directory);
+  driver::Action action("compile a body's code");
+  action.InputDigest("code", lir::IdentityOf(*lowered));
+  AddCodeGeneration(action, build);
+  driver::AddLineTables(action, lines);
+  return CompileModuleAs(action, unit.body_name, build, actions, sink, [&] {
+    return backend::llvm_backend::EmitModule(
+        *lowered, lines, LlvmLevelOf(build.code_gen.optimization),
+        build.code_gen.sanitizer, sink);
+  });
+}
+
+// The object of where the program starts, whose module holds nothing of the
+// design but the symbol its root is built through. Whatever stops it is
+// reported into `sink`, and nothing comes back.
+auto CompileProgramEntry(
+    const mir::CompilationUnit& root, std::string_view notices,
+    const ObjectBuild& build, driver::ActionCache& actions,
+    diag::DiagnosticSink& sink) -> std::optional<driver::ActionResult> {
+  const std::string root_entry =
+      lir::ObjectEntrySymbol(root.name, root.body_name, std::nullopt);
+  driver::Action action("compile the program's entry");
+  action.Input("root", root_entry);
+  action.Input("notices", notices);
+  AddCodeGeneration(action, build);
+  return CompileModuleAs(
+      action, backend::llvm_backend::kProgramEntrySymbol, build, actions, sink,
+      [&] {
+        return std::optional(
+            backend::llvm_backend::EmitProgramEntry(root_entry, notices));
       });
 }
 
-// What a module compiles to under this build, named by the module's own text.
-auto CompileObject(
-    backend::llvm_backend::EmittedModule module, const ObjectBuild& build,
-    driver::ActionCache& actions) -> diag::Result<driver::ActionResult> {
-  driver::Action action("compile LLVM module");
-  action.Input("module", module.Print());
-  AddCodeGeneration(action, build);
-  return CompileModuleAs(action, std::move(module), build, actions);
-}
-
-// The action of compiling the record of where each of `pieces` lies, named by
-// what that record is made from, so a build finds it kept without making it.
+// The action of compiling the record of where each of `pieces` lies.
 auto SourceLocationsAction(
     std::string_view unit_name, std::string_view body_name,
     std::span<const source::SpanId> pieces,
@@ -2724,9 +2751,9 @@ auto ArtifactOf(
 // those alone, so a body whose code an earlier build kept is given its data
 // the same way as one lowered now. Whatever stops it is reported into `sink`,
 // and nothing comes back.
-auto CompileBody(
-    driver::ActionResult code, std::string unit_name, std::string body_name,
-    std::span<const source::SpanId> pieces,
+auto CompileSourceLocations(
+    driver::ActionResult code, const std::string& unit_name,
+    const std::string& body_name, std::span<const source::SpanId> pieces,
     const source::PresumedLocs& positions, const ObjectBuild& build,
     driver::ActionCache& actions, diag::DiagnosticSink& sink)
     -> std::optional<CompiledBody> {
@@ -2736,25 +2763,16 @@ auto CompileBody(
   }
   const driver::Action action =
       SourceLocationsAction(unit_name, body_name, pieces, positions, build);
-  if (std::optional<driver::ActionResult> kept = actions.Find(action)) {
-    compiled.data = *std::move(kept);
-    return compiled;
-  }
-  auto module = backend::llvm_backend::EmitModule(
-      compiler::LowerStaticData(
-          mir::SourceLocationUnit(
-              std::move(unit_name), std::move(body_name), pieces, positions)),
-      std::nullopt, LlvmLevelOf(build.code_gen.optimization),
-      build.code_gen.sanitizer, sink);
-  if (!module) {
+  compiled.data = CompileModuleAs(action, body_name, build, actions, sink, [&] {
+    return backend::llvm_backend::EmitModule(
+        compiler::LowerStaticData(
+            mir::SourceLocationUnit(unit_name, body_name, pieces, positions)),
+        std::nullopt, LlvmLevelOf(build.code_gen.optimization),
+        build.code_gen.sanitizer, sink);
+  });
+  if (!compiled.data.has_value()) {
     return std::nullopt;
   }
-  auto data = CompileModuleAs(action, *std::move(module), build, actions);
-  if (!data) {
-    sink.Report(std::move(data.error()));
-    return std::nullopt;
-  }
-  compiled.data = *std::move(data);
   return compiled;
 }
 
@@ -2818,11 +2836,10 @@ auto LoweringAction(
   action.Input("body", hir.body_name);
   action.InputDigest("lowering", body.InputsFingerprint());
   AddCodeGeneration(action, build);
-  const std::optional<source::LineTables> lines = driver::LineTablesFor(
-      build.code_gen.debug_info, positions, build.compilation_directory);
-  if (lines.has_value()) {
-    action.InputDigest("lines", driver::DigestOfLineTables(*lines));
-  }
+  AddLineTables(
+      action,
+      driver::LineTablesFor(
+          build.code_gen.debug_info, positions, build.compilation_directory));
   return action;
 }
 
@@ -2836,17 +2853,8 @@ auto LowerBody(
   if (!unit) {
     return std::nullopt;
   }
-  auto emitted = EmitUnitModule(*unit, positions, build, sink);
-  if (!emitted) {
-    return std::nullopt;
-  }
-  auto code = [&] {
-    const profiling::TimeTraceScope traced(
-        "generate object", [&] { return unit->body_name; });
-    return CompileObject(std::move(emitted->module), build, actions);
-  }();
+  auto code = CompileCode(*unit, positions, build, actions, sink);
   if (!code) {
-    sink.Report(std::move(code.error()));
     return std::nullopt;
   }
   return LoweredBody{
@@ -2869,7 +2877,7 @@ auto BuildUnit(
   if (!lowered.has_value()) {
     return std::nullopt;
   }
-  auto compiled = CompileBody(
+  auto compiled = CompileSourceLocations(
       std::move(lowered->code), hir.name, hir.body_name, lowered->pieces,
       positions, build, actions, sink);
   if (!compiled) {
@@ -2903,27 +2911,18 @@ auto ProgramSink::Finish(
     driver::ActionCache& actions,
     diag::DiagnosticSink& sink) && -> std::optional<ProgramObjects> {
   const base::WorkStage stage("llvm");
-  auto emitted = EmitUnitModule(root, positions, build, sink);
-  if (!emitted) {
-    return std::nullopt;
-  }
-  backend::llvm_backend::EmittedModule entry =
-      backend::llvm_backend::EmitProgramEntry(emitted->lowered, notices);
-  CheckAgainstRuntime(entry);
-  auto code = CompileObject(std::move(emitted->module), build, actions);
+  auto code = CompileCode(root, positions, build, actions, sink);
   if (!code) {
-    sink.Report(std::move(code.error()));
     return std::nullopt;
   }
-  auto compiled = CompileBody(
+  auto compiled = CompileSourceLocations(
       *std::move(code), root.name, root.body_name,
       mir::SourceLocationPieces(root), positions, build, actions, sink);
   if (!compiled) {
     return std::nullopt;
   }
-  auto entry_object = CompileObject(std::move(entry), build, actions);
+  auto entry_object = CompileProgramEntry(root, notices, build, actions, sink);
   if (!entry_object) {
-    sink.Report(std::move(entry_object.error()));
     return std::nullopt;
   }
   auto artifacts = ArtifactsOf(*compiled);

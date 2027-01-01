@@ -46,10 +46,10 @@ using BlockId = base::Id<BlockIdTag>;
 // path writes, not a merge of value locals.
 enum class LocalKind : std::uint8_t { kValue, kPlace };
 
+// A local is named by its identity alone.
 struct LocalDecl {
-  std::string name;
   TypeId type;
-  LocalKind kind;
+  LocalKind kind = LocalKind::kValue;
 
   // Whether the local names storage that is written through and addressed, as
   // opposed to standing for the value it was bound to once.
@@ -869,7 +869,7 @@ struct Function {
 
   // Takes the next argument of the signature, which comes before every other
   // local of the body.
-  auto AddArg(std::string name, TypeId type) -> LocalId;
+  auto AddArg(TypeId type) -> LocalId;
   [[nodiscard]] auto Args() const -> base::IdRange<LocalId> {
     return base::IdRange<LocalId>{arg_count};
   }

@@ -20,7 +20,7 @@
 // @each-adds: mir.callables, mir.constants,
 // @each-adds: mir.fields, mir.static properties, mir.statements, mir.types,
 // @each-adds: mir.static data 2, mir.static variables 1,
-// @each-adds: lir.classes 1, lir.declared classes 2, lir.definitions 2,
+// @each-adds: lir.classes 1, lir.declared classes 1, lir.definitions 2,
 // @each-adds: lir.constants, lir.functions, lir.members, lir.static storage,
 // @each-adds: lir.types
 // @each-adds: design root.unit signatures 1, design root.namespace values 1,

@@ -45,8 +45,7 @@ auto UnitComputing(lir::Rvalue computed, source::SpanId span)
   fn.span = kDeclared;
   fn.result_type = unit.types.Intern(lir::Type{lir::VoidType{}});
   const lir::LocalId read = fn.locals.Add(
-      lir::LocalDecl{
-          .name = "t", .type = integer, .kind = lir::LocalKind::kValue});
+      lir::LocalDecl{.type = integer, .kind = lir::LocalKind::kValue});
   fn.blocks.Add(
       lir::BasicBlock{
           .instrs = {lir::Instr{

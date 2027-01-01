@@ -164,18 +164,6 @@ auto TranslateUnaryOp(mir::UnaryOp op) -> lir::UnaryOp {
   throw InternalError("TranslateUnaryOp: unknown MIR UnaryOp");
 }
 
-// What a dump of this function shows beside one of its locals. A local the
-// source declared shows the identifier the design wrote; one the lowering added
-// shows nothing, and the local's own number is what a reader has. It is a
-// label: nothing resolves a name to a local at this layer, and no symbol is
-// composed from it.
-auto LocalLabel(const mir::CallableCode& code, mir::LocalId local)
-    -> std::string {
-  const std::optional<std::string_view> name =
-      mir::NameOf(code.named_locals, local);
-  return name.has_value() ? std::string{*name} : std::string{};
-}
-
 }  // namespace
 
 auto FunctionLowerer::LowerCallTarget(
@@ -251,7 +239,7 @@ auto FunctionLowerer::LowerCallTarget(
                   .requirement = unit_->SlotRef(v.slot)}};
             }
             return lir::CallTarget{
-                lir::DispatchTarget{.method = unit_->SlotRef(v.slot)}};
+                lir::DispatchTarget{.method = unit_->DispatchedRef(v.slot)}};
           }},
       callee);
 }
@@ -275,7 +263,7 @@ FunctionLowerer::FunctionLowerer(UnitLowerer& unit, mir::ClosureId closure)
 
 auto FunctionLowerer::TakeParam(mir::LocalId param) -> lir::LocalId {
   const lir::TypeId type = unit_->TranslateType(code_->locals.Get(param).type);
-  const lir::LocalId value = fn_.AddArg(LocalLabel(*code_, param), type);
+  const lir::LocalId value = fn_.AddArg(type);
   // A move-only argument is handed over rather than lent, so the body owns it
   // from here.
   if (lir::IsMoveOnly(unit_->Lir(), type) && NeedsEnd(type)) {
@@ -364,10 +352,7 @@ auto FunctionLowerer::Lower() -> diag::Result<lir::Function> {
   }
   if (answered != nothing) {
     fn_.return_place = fn_.locals.Add(
-        lir::LocalDecl{
-            .name = "return",
-            .type = answered,
-            .kind = lir::LocalKind::kPlace});
+        lir::LocalDecl{.type = answered, .kind = lir::LocalKind::kPlace});
   }
 
   // What the caller lends lasts for the call, and a coroutine runs on after it
@@ -718,7 +703,7 @@ void FunctionLowerer::Assign(lir::Destination destination, lir::Rvalue value) {
 
 auto FunctionLowerer::NewTransient(lir::TypeId type) -> lir::LocalId {
   return fn_.locals.Add(
-      lir::LocalDecl{.name = {}, .type = type, .kind = lir::LocalKind::kValue});
+      lir::LocalDecl{.type = type, .kind = lir::LocalKind::kValue});
 }
 
 auto FunctionLowerer::Emit(lir::TypeId type, lir::Rvalue value)
@@ -929,7 +914,7 @@ void FunctionLowerer::OweOnlyStorageAt(std::size_t index) {
 
 auto FunctionLowerer::NewPlaceLocal(lir::TypeId type) -> lir::LocalId {
   return fn_.locals.Add(
-      lir::LocalDecl{.name = {}, .type = type, .kind = lir::LocalKind::kPlace});
+      lir::LocalDecl{.type = type, .kind = lir::LocalKind::kPlace});
 }
 
 auto FunctionLowerer::NewLiveSlot(lir::TypeId type) -> lir::LocalId {
@@ -1747,18 +1732,17 @@ auto FunctionLowerer::LowerCondition(const mir::Block& block, mir::ExprId id)
 }
 
 auto FunctionLowerer::FieldStep(const mir::FieldRef& field) -> lir::Projection {
-  const auto member = [](lir::TypeId declared_by, auto slot) {
-    return lir::Projection{lir::MemberProjection{
-        .member = lir::StatedMemberRef{
-            .declared_by = declared_by, .slot = lir::MemberSlot{slot.value}}}};
-  };
   return std::visit(
       Overloaded{
           [&](const mir::ClassFieldTarget& t) {
-            return member(unit_->ClassValueType(t.owner), t.slot);
+            return lir::Projection{
+                lir::MemberProjection{.member = unit_->MemberRef(t)}};
           },
           [&](const mir::ClosureFieldTarget& t) {
-            return member(unit_->ClosureValueType(t.owner), t.slot);
+            return lir::Projection{lir::MemberProjection{
+                .member = lir::StatedMemberRef{
+                    .declared_by = unit_->ClosureValueType(t.owner),
+                    .slot = lir::MemberSlot{t.slot.value}}}};
           },
           [](const mir::ComponentFieldTarget& t) {
             return lir::Projection{

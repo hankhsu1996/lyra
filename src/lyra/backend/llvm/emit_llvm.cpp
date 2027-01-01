@@ -23,11 +23,9 @@
 #include "lyra/backend/llvm/codegen_module.hpp"
 #include "lyra/backend/llvm/emit.hpp"
 #include "lyra/backend/llvm/runtime_entry.hpp"
-#include "lyra/base/internal_error.hpp"
 #include "lyra/base/work_counter.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/lir/compilation_unit.hpp"
-#include "lyra/lir/symbol_name.hpp"
 #include "lyra/source/source_manager.hpp"
 #include "lyra/support/sanitizer.hpp"
 
@@ -102,12 +100,8 @@ auto EmitModule(
   return emitted;
 }
 
-auto EmitProgramEntry(
-    const lir::CompilationUnit& design_root, std::string_view notices)
+auto EmitProgramEntry(std::string_view root_entry, std::string_view notices)
     -> EmittedModule {
-  if (!design_root.root.has_value()) {
-    throw InternalError("llvm codegen: the design root roots no object tree");
-  }
   auto context = std::make_unique<llvm::LLVMContext>();
   auto module = std::make_unique<llvm::Module>(kProgramEntrySymbol, *context);
   llvm::PointerType* const ptr_ty = llvm::PointerType::getUnqual(*context);
@@ -118,8 +112,7 @@ auto EmitProgramEntry(
   auto* const make_root = llvm::cast<llvm::Constant>(
       module
           ->getOrInsertFunction(
-              lir::ObjectEntrySymbol(
-                  design_root.name, design_root.body_name, std::nullopt),
+              root_entry,
               llvm::FunctionType::get(ptr_ty, {ptr_ty, ptr_ty}, false))
           .getCallee());
   auto* const entry = llvm::Function::Create(

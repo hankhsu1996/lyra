@@ -29,7 +29,7 @@ auto CountsOf(const CompilationUnit& unit) -> std::vector<statistics::Count> {
   std::uint64_t declared = 0;
   std::uint64_t members = 0;
   for (const Class& cls : classes) {
-    const auto& [defining_unit, identity, linkage, base, own, dispatch, interface_tables] =
+    const auto& [defining_unit, states_every_member, identity, linkage, base, own, dispatch, interface_tables] =
         cls;
     // What another unit defines is declared here, and held there.
     if (defining_unit.has_value()) {

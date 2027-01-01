@@ -433,6 +433,9 @@ class CodeGenModule {
   // The address of what `body`, a code address a class states, names.
   auto EntryAddress(const std::optional<lir::TableBody>& body)
       -> llvm::Constant*;
+  // Throws where `type` is a class the unit states part of the members of,
+  // whose size that part does not give.
+  void RequireEveryMember(lir::TypeId type) const;
   // How a value of `declared` is laid out.
   auto LayOut(const Declared& declared) -> diag::Result<PlacedMembers>;
   // How a closure's captures are laid out, after the library's part of it.

@@ -5,9 +5,7 @@
 #include <cstdint>
 #include <format>
 #include <optional>
-#include <string>
 #include <string_view>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -22,16 +20,14 @@
 
 namespace lyra::lir {
 
-auto Function::AddArg(std::string name, TypeId type) -> LocalId {
+auto Function::AddArg(TypeId type) -> LocalId {
   if (locals.size() != arg_count) {
     throw InternalError(
         "lir: a body takes an argument after a local of its own -- please "
         "report this as a bug");
   }
   ++arg_count;
-  return locals.Add(
-      LocalDecl{
-          .name = std::move(name), .type = type, .kind = LocalKind::kValue});
+  return locals.Add(LocalDecl{.type = type, .kind = LocalKind::kValue});
 }
 
 auto Function::Arg(std::size_t position) const -> LocalId {

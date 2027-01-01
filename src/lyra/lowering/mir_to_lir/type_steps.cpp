@@ -47,12 +47,11 @@ class StepBody {
       bool answers) {
     fn_.result_type = result_type;
     for (const lir::TypeId param : params) {
-      fn_.AddArg({}, param);
+      fn_.AddArg(param);
     }
     if (answers) {
       fn_.return_place = fn_.locals.Add(
-          lir::LocalDecl{
-              .name = {}, .type = result_type, .kind = lir::LocalKind::kPlace});
+          lir::LocalDecl{.type = result_type, .kind = lir::LocalKind::kPlace});
     }
     current_ = NewBlock();
   }
@@ -93,8 +92,7 @@ class StepBody {
 
   auto Emit(lir::TypeId type, lir::Rvalue value) -> lir::Operand {
     const lir::LocalId made = fn_.locals.Add(
-        lir::LocalDecl{
-            .name = {}, .type = type, .kind = lir::LocalKind::kValue});
+        lir::LocalDecl{.type = type, .kind = lir::LocalKind::kValue});
     Statement(
         lir::AssignInstr{
             .destination = lir::Transient{.value = made},
@@ -118,8 +116,7 @@ class StepBody {
 
   auto Slot(lir::TypeId type) -> lir::LocalId {
     const lir::LocalId slot = fn_.locals.Add(
-        lir::LocalDecl{
-            .name = {}, .type = type, .kind = lir::LocalKind::kPlace});
+        lir::LocalDecl{.type = type, .kind = lir::LocalKind::kPlace});
     Statement(
         lir::StorageInstr{.op = lir::StorageInstr::Op::kLive, .of = slot});
     return slot;

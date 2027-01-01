@@ -22,6 +22,7 @@
 #include "lyra/lir/constant_id.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/function_id.hpp"
+#include "lyra/lir/member_ref.hpp"
 #include "lyra/lir/record_id.hpp"
 #include "lyra/lir/referent.hpp"
 #include "lyra/lir/symbol_name.hpp"
@@ -213,6 +214,15 @@ class UnitLowerer {
   [[nodiscard]] auto SlotRef(const mir::VirtualSlot& slot)
       -> lir::StatedDispatchRef;
 
+  // That behavior, for a call dispatching on it through its class's table,
+  // which reads where the class that introduced it put it.
+  [[nodiscard]] auto DispatchedRef(const mir::VirtualSlot& slot)
+      -> lir::StatedDispatchRef;
+
+  // The member of a class a step reaches, which reads where the class put it.
+  [[nodiscard]] auto MemberRef(const mir::ClassFieldTarget& member)
+      -> lir::StatedMemberRef;
+
  private:
   // How code naming a callable enters it, which its declaration's form alone
   // decides.
@@ -286,15 +296,19 @@ class UnitLowerer {
   // The type of what a class extends: a class some unit declares, or the
   // library class either root is.
   [[nodiscard]] auto BaseType(const mir::ClassRef& base) -> lir::TypeId;
+  // That type, for a class whose members are placed after it, which reads how
+  // large it is.
+  [[nodiscard]] auto ExtendedType(const mir::ClassRef& base) -> lir::TypeId;
 
   // The declaration a closure's captures are members of.
   [[nodiscard]] auto ClosureDeclaration(mir::ClosureId closure) const
       -> lir::ClosureId;
 
   // The declaration a struct or a union of this unit is, which its members and
-  // its methods are listed on. A structure C code reads is none.
-  [[nodiscard]] auto RecordDeclaration(mir::RecordId record) const
-      -> lir::RecordId;
+  // its methods are listed on. A structure C code reads is none. Naming one
+  // another unit defines declares it.
+  [[nodiscard]] auto RecordDeclaration(mir::RecordId record) -> lir::RecordId;
+  auto LowerRecord(mir::RecordId id) -> lir::RecordDecl;
 
   // Which of the introductions of the class `cls` each callable introducing a
   // behavior is, counted in the order it introduces them, recorded against the
@@ -334,8 +348,13 @@ class UnitLowerer {
   // `value`, a value of `type`, as the data it is.
   auto LowerConstant(mir::TypeId type, const mir::ConstantValue& value)
       -> lir::Constant;
-  // The class of this unit's LIR that `cls` is.
-  [[nodiscard]] auto LirClass(mir::ClassId cls) const -> lir::ClassId;
+  // The class of this unit's LIR that `cls` is. Naming one another unit
+  // defines declares it, stating nothing of what it holds.
+  [[nodiscard]] auto LirClass(mir::ClassId cls) -> lir::ClassId;
+  // Has the class `cls` state its first `count` members, where another unit
+  // defines it, or every one. A class this unit defines states its own.
+  void StateMembers(mir::ClassId cls, std::size_t count);
+  void StateEveryMember(mir::ClassId cls);
 
   // The symbol the definition of the class `of` names is linked under,
   // whichever unit defines it.
@@ -360,10 +379,6 @@ class UnitLowerer {
   // defining it.
   [[nodiscard]] auto ClassQualifier(const mir::Class& cls) const
       -> std::string_view;
-
-  // What this unit declares of a class another unit defines, as the record a
-  // class extending it, or reaching into it, is laid out against.
-  auto LowerDeclaredClass(mir::ClassId id, const mir::Class& cls) -> lir::Class;
 
   // What an object of `cls` dispatches on and what answers each behavior of
   // every interface it is an object of, as its unit stated them.
@@ -420,12 +435,13 @@ class UnitLowerer {
   // The first MIR type each LIR type translates, which is what an operation
   // asked below MIR of a value of the LIR type is built at.
   std::unordered_map<lir::TypeId, mir::TypeId> mir_type_of_;
-  base::Translation<mir::ClassId, lir::ClassId> class_identities_;
+  // The class each class lowers to: every one this unit defines, and one of
+  // another unit once something names it.
+  std::unordered_map<mir::ClassId, lir::ClassId> class_identities_;
   base::Translation<mir::ClosureId, lir::ClosureId> closure_identities_;
-  // The record each record of the language's own values lowers to, and none
-  // for a structure C code reads, which lowers to machine data.
-  base::Translation<mir::RecordId, std::optional<lir::RecordId>>
-      record_identities_;
+  // The record each record of the language's own values lowers to: every one
+  // this unit defines, and one of another unit once something names it.
+  std::unordered_map<mir::RecordId, lir::RecordId> record_identities_;
   // The function each callable of the unit's table this unit defines lowers
   // to, whoever declares it, and none for one it only declares; and which of
   // its class's introductions each callable introducing a behavior is. Both by

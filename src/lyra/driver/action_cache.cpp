@@ -515,16 +515,16 @@ void AddPositionOf(
 
 }  // namespace
 
-auto DigestOfLineTables(const source::LineTables& lines)
-    -> stable_hash::Fingerprint {
-  stable_hash::StableHasher hasher;
-  hasher.AddText(lines.compilation_directory.generic_string());
-  const std::vector<source::SpanId> pieces = lines.positions->Pieces();
-  hasher.AddNumber(pieces.size());
-  for (const source::SpanId piece : pieces) {
-    AddPositionOf(hasher, *lines.positions, piece);
+void AddLineTables(
+    Action& action, const std::optional<source::LineTables>& lines) {
+  if (!lines.has_value()) {
+    return;
   }
-  return hasher.Finish();
+  stable_hash::StableHasher hasher;
+  hasher.AddText(lines->compilation_directory.generic_string());
+  hasher.AddFingerprint(
+      DigestOfPositions(lines->positions->Pieces(), *lines->positions));
+  action.InputDigest("lines", hasher.Finish());
 }
 
 auto DigestOfPositions(

@@ -156,9 +156,15 @@ below LIR, at LIR-to-LLVM.
   declares the member and the slot that class gave it; the type the place arrived at is checked
   against that class, never consulted to find the member (LRM 8.14). A member step reaches a class
   this unit compiles or a class another unit published, both member-bearing objects of this unit's
-  own graph, and only what the artifact emits distinguishes them. A step into another unit's object
-  reaches only a member its scope published, which leads that object's storage in the order the
-  publication states; what lowering added to the object is reached by no step from outside it.
+  own graph, and only what the artifact emits distinguishes them. A class or a record of another
+  unit is declared here once something here names it, and such a class states what this unit reads
+  of it and no more, since LIR names the compile made of it and what the unit never reads would make
+  that compile run again for nothing: its members up to the last one a step reaches, its behaviors
+  up to the last one dispatched on, and every member only where a class of this unit is placed after
+  it. It says whether its members are all there, so a target never takes the size of an object from
+  part of them. A step into another unit's object reaches only a member its scope published, which
+  leads that object's storage in the order the publication states; what lowering added to the object
+  is reached by no step from outside it.
 - Each closure the unit builds: its captures as members, and its one body. It is no class -- no
   base, no dispatch, no constructor, its captures initialized where a value of it is built -- and
   shares the member vocabulary with a class and nothing else, so a capture read is a member step

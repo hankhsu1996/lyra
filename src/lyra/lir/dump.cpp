@@ -139,7 +139,9 @@ class LirDumper {
                 cls.identity),
             id.value,
             cls.defining_unit.has_value()
-                ? std::format(" of {}", *cls.defining_unit)
+                ? std::format(
+                      " of {}{}", *cls.defining_unit,
+                      cls.states_every_member ? "" : ", in part")
                 : std::string{}));
     Indent();
     if (cls.base.has_value()) {
@@ -305,7 +307,7 @@ class LirDumper {
       if (!args.empty()) {
         args += ", ";
       }
-      args += std::format("%{} {}", arg.value, fn.locals.Get(arg).name);
+      args += std::format("%{}", arg.value);
     }
     Line(
         std::format(
