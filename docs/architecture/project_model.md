@@ -270,19 +270,19 @@ differs per run makes it a record of somebody's last experiment. The line is dra
 **does the option change what program is elaborated and lowered, or how this run produces, executes
 or reports on it?** Sources, include directories, defines, library search, the top, the
 compilation-unit model, every option and warning level saying how the text is read (the language
-version among them) and the assertion policy change the program. `-o`, `--backend`, `-O`, `--lto`,
-`--sanitize`, `--rebuild`, `--verify-cache`, `--no-pch`, `--format`, `--color`, `--jobs`, `--cxx`,
-`--cache-dir`, `--ports`, `--locked`, `--time-trace` and `--stats-file` change only how this run
-produces it -- `--backend` cannot change the program at all (`north_star.md` invariant 3) -- and
-each is refused in the file by name, with the rule. The front end's tool limits are refused the same
-way: raising a limit changes only whether the tool gives up before saying what the design computes,
-so a manifest carrying one would record one machine's patience as a fact of the design. How the
-front end shows its diagnostics and how many threads it uses have no key at all, and the file
-refuses one as it refuses any key it does not know. A warning's level is different: a form reported
-as an error is a program that does not build, so the level the library's text is written for is a
-fact of the design, as Cargo's `[lints]` table is of a package. Every established manifest format
-draws the same line as a file boundary: Cargo splits `Cargo.toml` from `.cargo/config.toml`, npm
-`package.json` from `.npmrc`.
+version among them) and the assertion and covergroup policies change the program. `-o`, `--backend`,
+`-O`, `--lto`, `--sanitize`, `--rebuild`, `--verify-cache`, `--no-pch`, `--format`, `--color`,
+`--jobs`, `--cxx`, `--cache-dir`, `--ports`, `--locked`, `--time-trace` and `--stats-file` change
+only how this run produces it -- `--backend` cannot change the program at all (`north_star.md`
+invariant 3) -- and each is refused in the file by name, with the rule. The front end's tool limits
+are refused the same way: raising a limit changes only whether the tool gives up before saying what
+the design computes, so a manifest carrying one would record one machine's patience as a fact of the
+design. How the front end shows its diagnostics and how many threads it uses have no key at all, and
+the file refuses one as it refuses any key it does not know. A warning's level is different: a form
+reported as an error is a program that does not build, so the level the library's text is written
+for is a fact of the design, as Cargo's `[lints]` table is of a package. Every established manifest
+format draws the same line as a file boundary: Cargo splits `Cargo.toml` from `.cargo/config.toml`,
+npm `package.json` from `.npmrc`.
 
 **An unknown key is an error, and the top-level table namespace is closed.** A key this version does
 not know is reserved for free, and an older Lyra meeting a newer manifest fails loudly instead of
@@ -294,19 +294,23 @@ the run.** What the design computes is then what the standard says it computes w
 and the build carries nothing the off state never runs. Leaving a family out instead is not the same
 program: an immediate assertion's expression may call a function that changes state (LRM 16.3), and
 an action may declare static variables the design reads (LRM 6.21). `assertions = "check" | "skip"`
-is `$assertoff` held so ([assertions.md](assertions.md)); a covergroup passes on the same terms, as
-`stop()` held for the run (LRM 19.8), its queries answering what a stopped covergroup counted. Each
-family gets its own field and its own values, never a shared on-off switch. `coalesce_comb_updates`
-is no policy in this sense but a dialect: a different schedule of the standard's, asked for as the
-one the design is written in ([scheduling.md](scheduling.md)).
+is `$assertoff` held so ([assertions.md](assertions.md)). `covergroups = "sample" | "skip"` is
+`stop()` held so on every covergroup from its construction (LRM 19.8,
+[verification_constructs.md](verification_constructs.md)): nothing the run does covers a bin, so a
+query counts only what a database read back holds, an illegal bin is never reported, and a testbench
+running until its coverage reaches a goal does not end. Each family gets its own field and its own
+values, never a shared on-off switch. `coalesce_comb_updates` is no policy in this sense but a
+dialect: a different schedule of the standard's, asked for as the one the design is written in
+([scheduling.md](scheduling.md)).
 
 **One table per question the design answers, not per consumer.** `[compile]` holds what the front
 end reads (`std`, `timescale`, `single_unit`, `compat`, the tolerances, the ways text is read before
 it is parsed, and the warnings under `[compile.warnings]`) beside what Lyra's lowering reads
-(`assertions`, `coalesce_comb_updates`), because from the design's side "compiled as SV-2023, as a
-single unit, with its assertions skipped" is one statement, and which component acts on each part is
-not the writer's to know. A key for one of the front end's options is the option's name in
-`snake_case` and takes what the option takes, so a reader of slang's documentation knows every one.
+(`assertions`, `covergroups`, `coalesce_comb_updates`), because from the design's side "compiled as
+SV-2023, as a single unit, with its assertions skipped" is one statement, and which component acts
+on each part is not the writer's to know. A key for one of the front end's options is the option's
+name in `snake_case` and takes what the option takes, so a reader of slang's documentation knows
+every one.
 
 ## The command line selects within the declaration
 
@@ -326,6 +330,7 @@ as `cargo run --bin x` selects among the binaries a manifest declares.
 | `dpi_defines`, `dpi_incdir`                | material  | `MODEL_TRACE`    | (none)                          | the file's  |
 | `top`                                      | selection | `soc_tb`         | `--top alu`                     | `alu` alone |
 | `std`, `single_unit`, `assertions`         | selection | `check`          | `--assertions skip`             | `skip`      |
+| `covergroups`                              | selection | `sample`         | `--covergroups skip`            | `skip`      |
 | `coalesce_comb_updates`                    | selection | `true`           | `--coalesce-comb-updates=false` | `false`     |
 | `compat`, a tolerance                      | selection | `all`            | `--compat=vcs`                  | `vcs`       |
 | `translate_off_format`, `ignore_directive` | material  | `pragma`         | `--ignore-directive=protect`    | both        |
@@ -338,8 +343,8 @@ statement of how it is to be read.
 
 **A field is admitted only if the command line can express both of its values, or flipping it per
 invocation is not a real operation.** A flag that only sets true cannot unset what a manifest set,
-so `--assertions` takes a named value, and `--coalesce-comb-updates` and `--single-unit` take
-`=false`.
+so `--assertions` and `--covergroups` take a named value, and `--coalesce-comb-updates` and
+`--single-unit` take `=false`.
 
 **A command's command line holds what the command acts on, and nothing else.** A command reading a
 design is read on the front end's command line, which holds the front end's options and takes the
@@ -477,6 +482,7 @@ std         = "1800-2023"                            # selection
 timescale   = "1ns/1ps"                              # selection
 single_unit = true                                   # selection
 assertions  = "check"                                # selection: "check" or "skip"
+covergroups = "sample"                               # selection: "sample" or "skip"
 coalesce_comb_updates = false                        # selection: the dialect the library is written in
 compat      = "all"                                  # selection: a tolerant reading the front end names
 allow_hierarchical_const = true                      # selection: any of the front end's tolerances

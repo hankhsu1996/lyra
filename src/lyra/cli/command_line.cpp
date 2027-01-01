@@ -57,6 +57,7 @@
 #include "lyra/status/status.hpp"
 #include "lyra/support/assertion_policy.hpp"
 #include "lyra/support/combinational_updates.hpp"
+#include "lyra/support/covergroup_policy.hpp"
 #include "lyra/support/process_hints.hpp"
 #include "lyra/support/sanitizer.hpp"
 
@@ -83,6 +84,7 @@ enum class LyraOption : std::uint8_t {
   kNoColor,
   kFormat,
   kAssertions,
+  kCovergroups,
   kCoalesceCombUpdates,
   kConfig,
   kPorts,
@@ -158,10 +160,11 @@ constexpr OptionSet kReadsADesign = {
     LyraOption::kTimeTraceGranularity,
     LyraOption::kStatsFile,
     LyraOption::kProgress};
-// What every command lowering the design acts on besides: the policy lowering
+// What every command lowering the design acts on besides: the policies lowering
 // follows.
 constexpr OptionSet kLowersADesign =
-    kReadsADesign | OptionSet{LyraOption::kAssertions};
+    kReadsADesign |
+    OptionSet{LyraOption::kAssertions, LyraOption::kCovergroups};
 // What every command taking the design to MIR and past it acts on besides:
 // what triggers a combinational procedure, which the wait MIR states for it
 // says, which hints MIR states of each process, which of MIR's optional
@@ -387,6 +390,22 @@ auto ParseAssertionPolicy(std::string_view name)
       kNames = {
           {{"check", support::AssertionPolicy::kCheck},
            {"skip", support::AssertionPolicy::kSkip}}};
+  const auto* const it =
+      std::ranges::find(kNames, name, &decltype(kNames)::value_type::first);
+  if (it == kNames.end()) {
+    return std::nullopt;
+  }
+  return it->second;
+}
+
+// The spelling of each covergroup policy, in the same shape.
+auto ParseCovergroupPolicy(std::string_view name)
+    -> std::optional<support::CovergroupPolicy> {
+  static constexpr std::array<
+      std::pair<std::string_view, support::CovergroupPolicy>, 2>
+      kNames = {
+          {{"sample", support::CovergroupPolicy::kSample},
+           {"skip", support::CovergroupPolicy::kSkip}}};
   const auto* const it =
       std::ranges::find(kNames, name, &decltype(kNames)::value_type::first);
   if (it == kNames.end()) {
@@ -689,6 +708,15 @@ void Register(LyraOption option, slang::CommandLine& cmd, CliOptions& opts) {
           "throughout, their conditions unevaluated; check unless given here "
           "or in lyra.toml",
           "check|skip");
+      return;
+    case LyraOption::kCovergroups:
+      cmd.add(
+          "--covergroups", opts.covergroups,
+          "sample the design's covergroups, or run it with them stopped "
+          "throughout, so nothing the run does adds to their coverage, no "
+          "illegal bin is reported and no coverage database is written; sample "
+          "unless given here or in lyra.toml",
+          "sample|skip");
       return;
     case LyraOption::kCoalesceCombUpdates:
       cmd.add(
@@ -1673,10 +1701,14 @@ auto ResolveCliOptions(
     link(root.library.sources);
     link(root.design.sources);
     note(root.library);
-    // Whether an assertion is checked changes nothing the design computes, so
-    // it is the build's to say and the root's answer covers every library.
+    // Whether an assertion is checked or a covergroup sampled is asked of a
+    // whole run, so it is the build's to say and the root's answer covers every
+    // library.
     if (root.assertions) {
       out.assertions = *root.assertions;
+    }
+    if (root.covergroups) {
+      out.covergroups = *root.covergroups;
     }
   }
   auto libraries = SharedLibrariesNamedBy(opts.object_code_switches);
@@ -1701,6 +1733,16 @@ auto ResolveCliOptions(
           *opts.assertions);
     }
     out.assertions = *policy;
+  }
+  if (opts.covergroups) {
+    auto policy = ParseCovergroupPolicy(*opts.covergroups);
+    if (!policy) {
+      return diag::Fail(
+          diag::DiagCode::kHostInvalidCliArgs,
+          "'{}' given to '--covergroups' is neither 'sample' nor 'skip'",
+          *opts.covergroups);
+    }
+    out.covergroups = *policy;
   }
   if (opts.coalesce_comb_updates.has_value()) {
     out.combinational_updates.every_library =

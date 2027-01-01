@@ -118,6 +118,7 @@
 #include "lyra/source/span_table.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
 #include "lyra/support/assertion_policy.hpp"
+#include "lyra/support/covergroup_policy.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/event_edge.hpp"
 #include "lyra/support/force_targets.hpp"
@@ -734,6 +735,10 @@ class LoweringFacts {
 
   [[nodiscard]] auto AssertionPolicy() const -> support::AssertionPolicy {
     return policy_.assertions;
+  }
+
+  [[nodiscard]] auto CovergroupPolicy() const -> support::CovergroupPolicy {
+    return policy_.covergroups;
   }
 
   [[nodiscard]] auto ForceTargets() const -> support::ForceTargets {
@@ -1392,6 +1397,10 @@ class UnitLowerer {
 
   [[nodiscard]] auto AssertionPolicy() const -> support::AssertionPolicy {
     return facts_.AssertionPolicy();
+  }
+
+  [[nodiscard]] auto CovergroupPolicy() const -> support::CovergroupPolicy {
+    return facts_.CovergroupPolicy();
   }
 
   [[nodiscard]] auto Coverage() const -> const CoverageLibrary& {

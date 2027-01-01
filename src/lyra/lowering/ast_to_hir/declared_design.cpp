@@ -795,7 +795,7 @@ auto DeclaredDesign::Declare(
   const auto for_lowering =
       std::make_shared<FrontEndForLowering>(std::move(front_end), policy);
   FrontEndForLowering& reading = *for_lowering;
-  const LowerCompilationFacts facts(*reading.front_end, policy.assertions);
+  const LowerCompilationFacts facts(*reading.front_end);
 
   source::SpanTableBuilder numbering;
   if (auto stand = TopsStandAlone(facts, numbering); !stand) {

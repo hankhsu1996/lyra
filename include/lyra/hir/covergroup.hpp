@@ -15,6 +15,7 @@
 #include "lyra/base/id.hpp"
 #include "lyra/base/id_range.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/base/registry.hpp"
 #include "lyra/hir/covergroup_ref.hpp"
 #include "lyra/hir/expr_id.hpp"
@@ -148,15 +149,16 @@ struct OptionSetting {
   auto operator==(const OptionSetting&) const -> bool = default;
 };
 
-// A coverpoint (LRM 19.5): the expression sampled, its guard, its options, its
-// bins, and the coverpoint of a covergroup it extends that it replaces in the
-// count (LRM 19.4.1). Its name is what its report and the database print; one
-// the source gave no label and no variable names is named by the compiler, by
-// a name no identifier can spell (LRM 19.5). What counts its values is
-// published with the covergroup, at the coverpoint's place.
+// A coverpoint (LRM 19.5): the expression sampled, absent where the covergroup
+// is never sampled, its guard, its options, its bins, and the coverpoint of a
+// covergroup it extends that it replaces in the count (LRM 19.4.1). Its name is
+// what its report and the database print; one the source gave no label and no
+// variable names is named by the compiler, by a name no identifier can spell
+// (LRM 19.5). What counts its values is published with the covergroup, at the
+// coverpoint's place.
 struct Coverpoint {
   std::string name;
-  ExprId expression;
+  std::optional<ExprId> expression;
   std::optional<ExprId> iff;
   std::vector<OptionSetting> options;
   std::vector<BinConstruct> bins;
@@ -300,8 +302,26 @@ struct SampledAtBlocks {
   auto operator==(const SampledAtBlocks&) const -> bool = default;
 };
 
+// The covergroup is stopped as it is made and stays so for the whole run (LRM
+// 19.8). It then holds no expression that only a sample evaluates, which are
+// each coverpoint's own and every guard.
+struct NeverSampled {
+  auto operator==(const NeverSampled&) const -> bool = default;
+};
+
 using CoverageSampling =
-    std::variant<SampledByCall, SampledOnEvent, SampledAtBlocks>;
+    std::variant<SampledByCall, SampledOnEvent, SampledAtBlocks, NeverSampled>;
+
+// Whether anything samples the covergroup.
+[[nodiscard]] inline auto IsSampled(const CoverageSampling& sampling) -> bool {
+  return std::visit(
+      Overloaded{
+          [](const SampledByCall&) { return true; },
+          [](const SampledOnEvent&) { return true; },
+          [](const SampledAtBlocks&) { return true; },
+          [](const NeverSampled&) { return false; }},
+      sampling);
+}
 
 // A formal of a covergroup or of its `sample` (LRM 19.3, 19.8.1): a variable of
 // the covergroup's body, and how a construction or a sample hands its value.

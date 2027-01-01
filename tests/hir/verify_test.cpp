@@ -932,6 +932,63 @@ TEST(HirVerifyTest, AnItemReplacesOneOfACovergroupItExtends) {
   refused(replacing(true, true), "replaces an item of its own declaration");
 }
 
+// Only a sample evaluates a coverpoint's expression or a guard
+// (LRM 19.5, 19.6), so a covergroup that is sampled has an expression at each
+// coverpoint, and one never sampled holds neither.
+TEST(HirVerifyTest, ACovergroupHoldsWhatASampleEvaluatesWhereItIsSampled) {
+  // A unit declaring the covergroup `g` of one coverpoint, whose expression is
+  // held where `expression`, and where `guard` a guard with it.
+  const auto sampling = [](CoverageSampling how, bool expression, bool guard) {
+    CompilationUnit u = DeclaredUnit();
+    const ClassId counting = u.classes.Import(
+        ClassKey{.unit_name = "P", .class_path = ClassPath("counting")});
+    u.classes.SetDeclaration(counting, DeclarationOf("counting", std::nullopt));
+    const CovergroupId g = u.covergroups.DeclareOwn(ClassPath("g"));
+    u.covergroups.Publish(
+        g,
+        PublishedCovergroup{
+            .path = {},
+            .formals = {},
+            .sample_formals = {},
+            .factory = std::nullopt,
+            .coverpoints = {PublishedCoverpoint{
+                .value_type = u.builtins.int_type, .library_class = counting}},
+            .cross_count = 0,
+            .base = std::nullopt,
+            .instance_scope = std::nullopt});
+    CovergroupDecl decl;
+    decl.span = kCovergroup;
+    decl.sampling = std::move(how);
+    const auto held = [&](bool holds) {
+      return holds ? std::optional{AddLeaf(u, decl.body)} : std::nullopt;
+    };
+    const std::optional<ExprId> sampled = held(expression);
+    const std::optional<ExprId> iff = held(guard);
+    decl.coverpoints.Add(
+        Coverpoint{
+            .name = "p",
+            .expression = sampled,
+            .iff = iff,
+            .options = {},
+            .bins = {},
+            .replaces = std::nullopt});
+    u.root_scope.replicated_covergroups.Add(
+        ReplicatedCovergroup{.id = g, .code = std::move(decl)});
+    return u;
+  };
+  EXPECT_NO_THROW(Verify(sampling(SampledByCall{}, true, true), {}));
+  EXPECT_NO_THROW(Verify(sampling(NeverSampled{}, false, false), {}));
+  ExpectRefused(
+      sampling(SampledByCall{}, false, false), {}, kCovergroup,
+      {"is sampled and holds a coverpoint with no expression"});
+  constexpr std::string_view kHeldUnsampled =
+      "is never sampled and holds an expression only a sample evaluates";
+  ExpectRefused(
+      sampling(NeverSampled{}, true, false), {}, kCovergroup, {kHeldUnsampled});
+  ExpectRefused(
+      sampling(NeverSampled{}, false, true), {}, kCovergroup, {kHeldUnsampled});
+}
+
 // An id is a position in the arena of the scope that minted it, so a holder
 // naming one the arena does not have is refused where the holder is written: a
 // declaration of the scope, an expression, a statement, or, for a statement

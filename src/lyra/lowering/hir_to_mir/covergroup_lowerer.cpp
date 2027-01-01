@@ -1847,7 +1847,7 @@ class ClassWriter {
       -> diag::Result<void> {
     // What the execution waits for each time round, and whether an occurrence
     // samples under `strobe`, which a clocking event's does (LRM 19.7); a
-    // covergroup sampled only by calls has no execution.
+    // covergroup sampled only by calls, or never, has no execution.
     struct Sampler {
       std::function<diag::Result<mir::Stmt>(
           ProcessLowerer&, const Writer&, mir::Builder)>
@@ -1880,6 +1880,9 @@ class ClassWriter {
                             lowerer, at.Frame(), block, BlockEventOf(at));
                       },
                   .strobes = false};
+            },
+            [](const hir::NeverSampled&) -> std::optional<Sampler> {
+              return std::nullopt;
             }},
         decl_->sampling);
     if (!sampler.has_value()) return {};
@@ -1950,7 +1953,8 @@ class ClassWriter {
 
   // `sample` (LRM 19.8): each coverpoint's guard and expression evaluated and
   // its value counted, then each cross over what its coverpoints counted. A
-  // covergroup extending another samples the base's first (LRM 19.4.1).
+  // covergroup extending another samples the base's first (LRM 19.4.1). One of
+  // a covergroup never sampled does nothing with what it is handed.
   auto WriteSample() -> diag::Result<void> {
     mir::CompilationUnit& unit = Unit();
     SynthesizedFunction function(
@@ -1968,6 +1972,10 @@ class ClassWriter {
       lowerer.MapProceduralVar(formal.var, AutomaticVarBinding{.type = type});
       function.AddFormalLocal(local);
       forwarded.push_back(e.Block().ReadLocal(local, type));
+    }
+    if (!hir::IsSampled(decl_->sampling)) {
+      Define(kSample, function.Finish(std::nullopt));
+      return {};
     }
     if (decl_->base.has_value()) {
       e.Do(BuildFunctionCall(
@@ -2022,7 +2030,7 @@ class ClassWriter {
         return r;
       }
       const auto count = [&](const Writer& at) -> diag::Result<void> {
-        auto value = at.Value(point.expression);
+        auto value = at.Value(*point.expression);
         if (!value) return std::unexpected(std::move(value.error()));
         at.Do(at.Call(
             at.Read(at.Own(own_, own_.layout.Coverpoint(p.value))),
@@ -2094,9 +2102,9 @@ class ClassWriter {
 
   // The type's record (LRM 19.11.3), kept by whatever tells the type from
   // others. The first time it is reached the run's registry makes it and the
-  // declaration states its items and type options, and the run writes the
-  // database at its end (LRM 19.9): owed because the simulation is over, so
-  // held as a call run after the final procedures.
+  // declaration states its items and type options, and where the covergroup is
+  // sampled the run writes the database at its end (LRM 19.9): owed because the
+  // simulation is over, so held as a call run after the final procedures.
   void WriteTypeRecord() {
     mir::CompilationUnit& unit = Unit();
     SynthesizedFunction function(
@@ -2124,9 +2132,18 @@ class ClassWriter {
         mir::Direct{
             .target = mir::CallableTarget{.callable = Own(kDeclareType)}},
         std::move(arguments), std::nullopt));
+    if (hir::IsSampled(decl_->sampling)) WriteDatabaseAtRunEnd(then);
+    e.Block().AppendIfThen(undeclared, std::move(first));
+    Define(kTypeRecord, function.Finish(e.Read(kept(e))));
+  }
+
+  // Hands the run the writing of the database at its end, once however many
+  // types ask.
+  void WriteDatabaseAtRunEnd(const Writer& e) const {
+    mir::CompilationUnit& unit = Unit();
     const mir::ExprId writing_claimed =
-        then.Call(std::nullopt, then.Members().registry.claim_database_writing);
-    then.If(writing_claimed, [&](const Writer& claimed) {
+        e.Call(std::nullopt, e.Members().registry.claim_database_writing);
+    e.If(writing_claimed, [&](const Writer& claimed) {
       ClosureBuilder at_end(unit, claimed.Frame(), support::ClosureKind::kFn);
       const Writer last = claimed.At(at_end.Frame());
       last.Do(last.Call(std::nullopt, last.Members().registry.write_database));
@@ -2134,8 +2151,6 @@ class ClassWriter {
           claimed, support::BuiltinFn::kSubmitAtRunEnd,
           BuildKeptClosure(unit, claimed.Block(), at_end.BuildVoid()));
     });
-    e.Block().AppendIfThen(undeclared, std::move(first));
-    Define(kTypeRecord, function.Finish(e.Read(kept(e))));
   }
 
   // What the declaration states of its type: its items, each at its place in

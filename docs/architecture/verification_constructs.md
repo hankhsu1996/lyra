@@ -205,13 +205,25 @@ and read through for every sample (LRM 19.3 reads it as a `const ref`). A body o
 reads the covergroup's arguments takes each into a variable of its own -- an input's value, and a
 `ref` one's reference -- so a wait on one watches what it names as a wait watches any `ref` formal.
 
-**A run that made a covergroup instance writes the database at its end**, to the name
-`$set_coverage_db_name` gave or else `coverage.xml` in the working directory, in the XML format of
-Accellera's Unified Coverage Interoperability Standard, which `$load_coverage_db` reads (LRM 19.9).
-The writing is owed because the simulation is over, so it is a call held to run after the final
-procedures ([scheduling.md](scheduling.md), How a run ends), and a run the tool could not carry on
-writes none, its counts being no longer trustworthy. A covergroup in the source is itself the
-request for coverage, as `-fprofile-instr-generate` is clang's, so the database is written unasked.
+**A run that made an instance of a covergroup its build samples writes the database at its end**, to
+the name `$set_coverage_db_name` gave or else `coverage.xml` in the working directory, in the XML
+format of Accellera's Unified Coverage Interoperability Standard, which `$load_coverage_db` reads
+(LRM 19.9). The writing is owed because the simulation is over, so it is a call held to run after
+the final procedures ([scheduling.md](scheduling.md), How a run ends), and a run the tool could not
+carry on writes none, its counts being no longer trustworthy. A covergroup in the source is itself
+the request for coverage, as `-fprofile-instr-generate` is clang's, so the database is written
+unasked.
+
+**A build that skips covergroups runs as though each were stopped as it is made and never started**
+(LRM 19.8; [project_model.md](project_model.md) says why a build may ask for that). HIR states such
+a covergroup as never sampled and holds none of what only a sample evaluates -- the coverpoints'
+expressions, every guard and the sampling event -- so nothing waits for the event, no block triggers
+for it, and no past value is recorded for it, since each of those follows from an expression held.
+`sample` is still called, because its arguments are evaluated as any call's are, and does nothing
+with them. What `new` evaluates is the constructor's and stays, the bins included: a query counts
+the bins defined (LRM 19.8). The one thing a stopped covergroup does that the build leaves out is
+the database, since the build has withdrawn the request for coverage that the source makes, and one
+holding nothing this run sampled would replace the file a run that did sample wrote.
 
 **A covergroup extending another (LRM 19.4.1) is a class extending the other's class.** Each class
 holds only what its own declaration adds. The first class of the lineage makes the instance's record

@@ -53,6 +53,7 @@
 #include "lyra/source/span_id.hpp"
 #include "lyra/source/span_table.hpp"
 #include "lyra/support/assertion_policy.hpp"
+#include "lyra/support/covergroup_policy.hpp"
 #include "lyra/support/simple_identifier.hpp"
 #include "lyra/toml_file/parse.hpp"
 
@@ -1057,6 +1058,31 @@ auto ReadAssertionPolicy(
       *spelled);
 }
 
+auto ReadCovergroupPolicy(
+    const ManifestText& file, const toml::node* node,
+    std::optional<support::CovergroupPolicy>& out) -> diag::Result<void> {
+  std::optional<std::string> spelled;
+  if (auto read = ReadString(file, "[compile] covergroups", node, spelled);
+      !read) {
+    return std::unexpected(std::move(read.error()));
+  }
+  if (!spelled) {
+    return {};
+  }
+  if (*spelled == "sample") {
+    out = support::CovergroupPolicy::kSample;
+    return {};
+  }
+  if (*spelled == "skip") {
+    out = support::CovergroupPolicy::kSkip;
+    return {};
+  }
+  return Fail(
+      file, node->source(),
+      "'{}' given to '[compile] covergroups' is neither 'sample' nor 'skip'",
+      *spelled);
+}
+
 // Refuses `statement`, given to `where` and written at `at`, unless the front
 // end takes its value. Which values an option takes is the front end's to say.
 auto CheckFrontEndTakes(
@@ -1912,7 +1938,8 @@ auto LoadManifest(
   if (const auto* compile = root.get_as<toml::table>("compile");
       compile != nullptr) {
     std::vector<std::string_view> keys = {
-        "single_unit", "assertions", "coalesce_comb_updates", "warnings"};
+        "single_unit", "assertions", "covergroups", "coalesce_comb_updates",
+        "warnings"};
     for (const FrontEndOptionKey& option : kFrontEndOptions) {
       keys.push_back(option.key);
     }
@@ -1937,6 +1964,11 @@ auto LoadManifest(
     }
     if (auto ok = ReadAssertionPolicy(
             file, compile->get("assertions"), manifest.assertions);
+        !ok) {
+      return std::unexpected(std::move(ok.error()));
+    }
+    if (auto ok = ReadCovergroupPolicy(
+            file, compile->get("covergroups"), manifest.covergroups);
         !ok) {
       return std::unexpected(std::move(ok.error()));
     }

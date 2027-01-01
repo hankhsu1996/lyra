@@ -16,6 +16,7 @@
 #include "lyra/source/span_id.hpp"
 #include "lyra/source/span_table.hpp"
 #include "lyra/support/assertion_policy.hpp"
+#include "lyra/support/covergroup_policy.hpp"
 
 namespace slang::driver {
 class Driver;
@@ -152,6 +153,7 @@ struct Manifest {
   std::vector<DeclaredDependency> dependencies;
   std::optional<bool> single_unit;
   std::optional<support::AssertionPolicy> assertions;
+  std::optional<support::CovergroupPolicy> covergroups;
   std::optional<bool> coalesce_comb_updates;
   // Every option of the front end's the library's text is written for: its
   // language version, its default time scale, the tolerant reading of the

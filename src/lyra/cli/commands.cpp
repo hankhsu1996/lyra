@@ -242,6 +242,7 @@ auto DesignOf(const CommandContext& ctx, frontend::ParseResult& elaborated)
       std::move(elaborated.compilation),
       support::LoweringPolicy{
           .assertions = ctx.args->assertions,
+          .covergroups = ctx.args->covergroups,
           .force_targets = elaborated.force_targets,
           .combinational_updates = ctx.args->combinational_updates,
           .parameters = ParameterPropagationAt(ctx.args->code_gen.optimization),

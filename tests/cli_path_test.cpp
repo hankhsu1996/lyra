@@ -30,6 +30,7 @@
 #include <ranges>
 #include <set>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
@@ -5391,6 +5392,269 @@ TEST(LyraRun, ABuildCheckingNoAssertionsRunsAsTheyRunTurnedOff) {
   const nlohmann::json bare = work_of("bare.sv", "check");
   EXPECT_EQ(work_of("asserted.sv", "skip"), bare) << bare.dump(2);
   EXPECT_NE(work_of("asserted.sv", "check"), bare) << bare.dump(2);
+}
+
+// A build asked to sample no covergroup runs the design as it runs with every
+// covergroup stopped as it is made and never started again (LRM 19.8): the same
+// program built to sample, stopping each instance first, prints what the
+// unsampled build prints, and no `start` reaches the unsampled build. So
+// nothing a sample evaluates is evaluated, however the covergroup is sampled
+// and wherever it is declared, while an argument of `sample` still is, a
+// query counts the bins there are, and a database read back still counts. What
+// differs is the database, which the unsampled build does not write. A
+// covergroup never sampled costs the run nothing as it goes on: it counts the
+// work of the same design without one.
+TEST(LyraRun, ABuildSamplingNoCovergroupRunsAsTheyRunStopped) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto& dir = *tmp_or;
+
+  WriteFile(
+      dir / "covered.sv",
+      "package P;\n"
+      "  int evaluated = 0;\n"
+      "  int passed = 0;\n"
+      "  function automatic int Seen(int v);\n"
+      "    evaluated = evaluated + 1;\n"
+      "    return v;\n"
+      "  endfunction\n"
+      "  function automatic int Pass(int v);\n"
+      "    passed = passed + 1;\n"
+      "    return v;\n"
+      "  endfunction\n"
+      "  covergroup Shared with function sample (int v);\n"
+      "    cp: coverpoint Seen(v) iff (Seen(1) == 1) {\n"
+      "      bins low = {[0:3]} iff (Seen(1) == 1);\n"
+      "      bins high[] = {[4:6]};\n"
+      "      bins rise = (0 => 1);\n"
+      "      illegal_bins never = {7};\n"
+      "    }\n"
+      "    other: coverpoint v { bins b[2] = {[0:7]}; }\n"
+      "    both: cross cp, other iff (Seen(1) == 1) {\n"
+      "      bins some = binsof(cp.low) iff (Seen(1) == 1);\n"
+      "    }\n"
+      "  endgroup\n"
+      "endpackage\n"
+      "class Base;\n"
+      "  int x = 2;\n"
+      "  covergroup cg @@(end Work);\n"
+      "    cp: coverpoint P::Seen(x) { bins b[] = {[0:3]}; }\n"
+      "  endgroup\n"
+      "  function new();\n"
+      "    cg = new;\n"
+      "  endfunction\n"
+      "  task Work();\n"
+      "    x = x + 1;\n"
+      "  endtask\n"
+      "endclass\n"
+      "class Derived extends Base;\n"
+      "  covergroup extends cg;\n"
+      "    more: coverpoint P::Seen(x) { bins m[] = {[0:1]}; }\n"
+      "  endgroup\n"
+      "  function new();\n"
+      "    super.new();\n"
+      "    cg = new;\n"
+      "  endfunction\n"
+      "endclass\n"
+      "module Test;\n"
+      "  logic clk = 0;\n"
+      "  logic [1:0] a = 0;\n"
+      "  real level = 0.5;\n"
+      "  covergroup Clocked(ref logic [1:0] r, input int most)\n"
+      "      @(posedge clk);\n"
+      "    past: coverpoint P::Seen(int'($past(a, 1, , @(posedge clk))))\n"
+      "        { bins b[] = {[0:most]}; }\n"
+      "    now: coverpoint r;\n"
+      "    amount: coverpoint level { bins some = {[0.0:1.0]}; }\n"
+      "  endgroup\n"
+      "  covergroup Strobed @(posedge clk);\n"
+      "    type_option.strobe = 1;\n"
+      "    cp: coverpoint P::Seen(int'(a)) { bins b[] = {[0:3]}; }\n"
+      "  endgroup\n"
+      "  covergroup Blocks @@(begin steps or end steps);\n"
+      "    cp: coverpoint P::Seen(int'(a)) { bins b[] = {[0:3]}; }\n"
+      "  endgroup\n"
+      "  P::Shared shared;\n"
+      "  Clocked clocked;\n"
+      "  Strobed strobed;\n"
+      "  Blocks blocks;\n"
+      "  Base base;\n"
+      "  Derived derived;\n"
+      "  int hit, total;\n"
+      "  real one, whole;\n"
+      "  initial begin\n"
+      "    shared = new;\n"
+      "    clocked = new(a, 3);\n"
+      "    strobed = new;\n"
+      "    blocks = new;\n"
+      "    base = new;\n"
+      "    derived = new;\n"
+      "    if ($test$plusargs(\"stop\")) begin\n"
+      "      shared.stop();\n"
+      "      clocked.stop();\n"
+      "      strobed.stop();\n"
+      "      blocks.stop();\n"
+      "      base.cg.stop();\n"
+      "      derived.cg.stop();\n"
+      "    end\n"
+      "    if ($test$plusargs(\"start\")) begin\n"
+      "      shared.start();\n"
+      "      shared.cp.start();\n"
+      "      clocked.start();\n"
+      "      strobed.start();\n"
+      "      blocks.start();\n"
+      "      base.cg.start();\n"
+      "      derived.cg.start();\n"
+      "    end\n"
+      "    for (int i = 0; i < 4; i++) shared.sample(P::Pass(i));\n"
+      "    shared.sample(P::Pass(7));\n"
+      "    begin : steps\n"
+      "      repeat (4) begin\n"
+      "        #1 clk = 1;\n"
+      "        a = a + 1;\n"
+      "        #1 clk = 0;\n"
+      "      end\n"
+      "    end\n"
+      "    base.Work();\n"
+      "    derived.Work();\n"
+      "    #1;\n"
+      "    one = shared.get_inst_coverage(hit, total);\n"
+      "    whole = P::Shared::get_coverage();\n"
+      "    $display(\"result: shared %0.1f %0.1f %0d/%0d\", one, whole, hit,\n"
+      "             total);\n"
+      "    one = shared.cp.get_inst_coverage(hit, total);\n"
+      "    $display(\"result: point %0.1f %0d/%0d\", one, hit, total);\n"
+      "    one = shared.both.get_inst_coverage(hit, total);\n"
+      "    $display(\"result: cross %0.1f %0d/%0d\", one, hit, total);\n"
+      "    one = clocked.get_inst_coverage(hit, total);\n"
+      "    $display(\"result: clocked %0.1f %0d/%0d\", one, hit, total);\n"
+      "    one = strobed.get_inst_coverage(hit, total);\n"
+      "    $display(\"result: strobed %0.1f %0d/%0d\", one, hit, total);\n"
+      "    one = blocks.get_inst_coverage(hit, total);\n"
+      "    $display(\"result: blocks %0.1f %0d/%0d\", one, hit, total);\n"
+      "    one = base.cg.get_inst_coverage(hit, total);\n"
+      "    $display(\"result: base %0.1f %0d/%0d\", one, hit, total);\n"
+      "    one = derived.cg.get_inst_coverage(hit, total);\n"
+      "    $display(\"result: derived %0.1f %0d/%0d\", one, hit, total);\n"
+      "    $display(\"result: evaluated %0d passed %0d overall %0.1f\",\n"
+      "             P::evaluated, P::passed, $get_coverage());\n"
+      "    if ($test$plusargs(\"load\")) begin\n"
+      "      $load_coverage_db(\"kept.xml\");\n"
+      "      $display(\"result: loaded %0.1f\", P::Shared::get_coverage());\n"
+      "    end\n"
+      "  end\n"
+      "endmodule\n");
+
+  const auto result_of = [](const ProcessOutcome& run) {
+    std::string results;
+    std::istringstream lines(run.stdout_text);
+    for (std::string line; std::getline(lines, line);) {
+      if (line.starts_with("result: ")) results += line + "\n";
+    }
+    return results;
+  };
+  const std::filesystem::path database = dir / "coverage.xml";
+  const auto run = [&](std::string_view options, std::string_view plusargs) {
+    std::filesystem::remove(database);
+    auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format(
+            "run --backend {} {} --top Test covered.sv -- {}", backend, options,
+            plusargs));
+    EXPECT_THAT(ran, ExitedWithCode(0))
+        << backend << ": " << ran.stdout_text << ran.stderr_text;
+    return ran;
+  };
+
+  const auto sampled = run("", "");
+  EXPECT_TRUE(sampled.stderr_text.contains("illegal bin 'never'"))
+      << backend << ": " << sampled.stdout_text << sampled.stderr_text;
+  ASSERT_TRUE(std::filesystem::exists(database)) << backend;
+  std::filesystem::copy_file(database, dir / "kept.xml");
+
+  const auto stopped = run("--covergroups sample", "+stop +load");
+  EXPECT_TRUE(result_of(stopped).contains("result: evaluated 0 passed 5 "))
+      << backend << ": " << stopped.stdout_text;
+  EXPECT_FALSE(result_of(stopped).contains("result: loaded 0.0"))
+      << backend << ": " << stopped.stdout_text;
+  EXPECT_NE(result_of(sampled), result_of(stopped));
+  EXPECT_TRUE(std::filesystem::exists(database)) << backend;
+
+  const auto unsampled = run("--covergroups skip", "+start +load");
+  EXPECT_EQ(result_of(unsampled), result_of(stopped)) << backend;
+  EXPECT_FALSE(unsampled.stderr_text.contains("illegal bin"))
+      << backend << ": " << unsampled.stderr_text;
+  EXPECT_FALSE(std::filesystem::exists(database)) << backend;
+
+  // The project's file says the same of every build of it, and the command
+  // line replaces it.
+  WriteFile(
+      dir / "lyra.toml",
+      "[design]\ntop = [\"Test\"]\nfiles = [\"covered.sv\"]\n"
+      "[compile]\ncovergroups = \"skip\"\n");
+  const auto declared =
+      RunLyraFrom(lyra, dir, std::format("run --backend {} -- +load", backend));
+  ASSERT_THAT(declared, ExitedWithCode(0))
+      << backend << ": " << declared.stdout_text << declared.stderr_text;
+  EXPECT_EQ(result_of(declared), result_of(stopped)) << backend;
+  EXPECT_FALSE(std::filesystem::exists(database)) << backend;
+  const auto replaced = RunLyraFrom(
+      lyra, dir, std::format("run --backend {} --covergroups sample", backend));
+  ASSERT_THAT(replaced, ExitedWithCode(0))
+      << backend << ": " << replaced.stdout_text << replaced.stderr_text;
+  EXPECT_EQ(result_of(replaced), result_of(sampled)) << backend;
+  EXPECT_TRUE(std::filesystem::exists(database)) << backend;
+  std::filesystem::remove(dir / "lyra.toml");
+
+  constexpr std::string_view kClocked =
+      "  logic clk = 0;\n"
+      "  int ticks = 0;\n"
+      "  initial repeat (8) #1 clk = ~clk;\n"
+      "  always_ff @(posedge clk) begin : count\n"
+      "    ticks <= ticks + 1;\n"
+      "  end\n";
+  WriteFile(
+      dir / "bare.sv", std::format("module Test;\n{}endmodule\n", kClocked));
+  WriteFile(
+      dir / "stepped.sv", std::format(
+                              "module Test;\n{}"
+                              "  covergroup cg @@(begin count or end count);\n"
+                              "    coverpoint ticks;\n"
+                              "  endgroup\n"
+                              "  cg c = new;\n"
+                              "endmodule\n",
+                              kClocked));
+  WriteFile(
+      dir / "watched.sv",
+      std::format(
+          "module Test;\n{}"
+          "  covergroup cg @(posedge clk);\n"
+          "    coverpoint $past(ticks, 1, , @(posedge clk));\n"
+          "  endgroup\n"
+          "  cg c = new;\n"
+          "endmodule\n",
+          kClocked));
+  const auto work_of = [&](std::string_view source, std::string_view policy) {
+    const std::filesystem::path stats =
+        dir / std::format("{}.{}.json", source, policy);
+    const auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format(
+            "run --backend {} --runtime-statistics --covergroups {} --top Test "
+            "{} -- +lyra+stats={}",
+            backend, policy, source, stats.string()));
+    EXPECT_THAT(ran, ExitedWithCode(0))
+        << backend << ": " << ran.stdout_text << ran.stderr_text;
+    return ReadJson(stats)["work"];
+  };
+  const nlohmann::json bare = work_of("bare.sv", "sample");
+  for (const std::string_view sampled_by : {"watched.sv", "stepped.sv"}) {
+    EXPECT_EQ(work_of(sampled_by, "skip"), bare) << sampled_by;
+    EXPECT_NE(work_of(sampled_by, "sample"), bare) << sampled_by;
+  }
 }
 
 // A task an interface leaves to a connected module has no body of its own, so
