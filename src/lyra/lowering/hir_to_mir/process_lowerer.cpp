@@ -1,7 +1,6 @@
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 
 #include <algorithm>
-#include <cstddef>
 #include <expected>
 #include <functional>
 #include <map>
@@ -84,7 +83,6 @@
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/event_edge.hpp"
 #include "lyra/support/process_hints.hpp"
-#include "lyra/support/read_set.hpp"
 #include "lyra/support/waits_on_every_input.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -471,27 +469,6 @@ auto AccessesToldAhead(
       .transform([](mir::ConstantId record) { return std::optional{record}; });
 }
 
-// What an `always_comb` / `always_latch` waits for, numbered as the record of
-// what it accesses numbers them: the reads a change of which is told, in order.
-// One the run finds a change of by comparing is waited for whatever is
-// demanded, so it is a read of no number.
-auto ReadsOfImplicitList(const hir::AccessSummary& summary)
-    -> std::vector<ListedRead> {
-  std::vector<ListedRead> listed;
-  listed.reserve(summary.reads.size());
-  std::size_t told = 0;
-  for (const hir::StaticPrefix& read : summary.reads) {
-    const bool numbered = hir::PositionsOf(read.part).change_told;
-    listed.push_back(
-        ListedRead{
-            .cell = read.cell,
-            .read = numbered ? support::ReadSet::Of(told++)
-                             : support::ReadSet::None(),
-            .whole = numbered && hir::MayBeWhole(read.part)});
-  }
-  return listed;
-}
-
 // Whether `change` waits for any change of one variable, or of one part of it,
 // that its expression names and does nothing more with. A change of what an
 // operator makes of a variable is fewer changes than the variable has.
@@ -563,7 +540,7 @@ auto LowerImplicitListProcess(
   auto record = ProcessSummary(process, summary, false);
   if (!record) return std::unexpected(std::move(record.error()));
   auto demanded = process.DemandedOf(
-      ReadsOfImplicitList(summary), summary, process.HirRootStmt());
+      NumberedAsRecorded(summary.reads), summary, process.HirRootStmt());
   if (!demanded) return std::unexpected(std::move(demanded.error()));
   auto body = LowerForeverProcess(
       process, declared_at,
@@ -1311,9 +1288,8 @@ auto ProcessLowerer::BuildConstructionReport(
   mir::Builder block = frame.Builder();
   mir::Block asked;
   mir::Builder asking = block.Into(asked);
-  StateBodyAccesses(
-      unit, asking, report, support::BuiltinFn::kAccessReportReportCellsRead,
-      mir::BuildConstantAddress(unit, interned, asking),
+  StateCellsRead(
+      unit, asking, report, mir::BuildConstantAddress(unit, interned, asking),
       asking.Read(asking.Add(MakeSelfRefExpr(frame))));
   const mir::ExprId handed = BuildReportHanded(unit, block, report);
   block.AppendIfThen(handed, std::move(asked));
@@ -1333,8 +1309,8 @@ void ProcessLowerer::BuildRecordingPrologue(
   if (runs_on_.has_value()) {
     on = block.ReadLocal(*runs_on_, code.locals.Get(*runs_on_).type);
   }
-  StateBodyAccesses(
-      unit, block, report, support::BuiltinFn::kAccessReportReportCellsRead,
+  StateCellsRead(
+      unit, block, report,
       mir::BuildDataAddress(
           unit,
           mir::StaticDataAddress(

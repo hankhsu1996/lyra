@@ -1080,12 +1080,15 @@ discipline in general).
   driver or an object, and for a write that keeps a tagged union's member while its value is worked
   out, which lies at no address of its own that could be kept instead. And a process body that stops
   only at the head of its loop -- a continuous assignment, an `always_comb`, an `always_ff` (LRM
-  4.9.1, 9.2.2, 10.3) -- becomes two plain bodies the run calls, a setup and a pass, and one that
-  never stops becomes a setup alone, each handed over as a reaction
-  ([scheduling.md](scheduling.md)), which keeps one kind of process in every layer above and asks
-  nothing of the language: that a process is a coroutine is this compiler's representation. A
-  rewrite that changes a body's signature applies only to a body nothing outside the unit names, as
-  LLVM rewrites a signature only under local linkage.
+  4.9.1, 9.2.2, 10.3) -- becomes a pass, a plain body the run calls, and a setup beside it where
+  something runs before the loop, and one that never stops becomes a setup alone, each handed over
+  as a reaction ([scheduling.md](scheduling.md)), which keeps one kind of process in every layer
+  above and asks nothing of the language: that a process is a coroutine is this compiler's
+  representation. Where the wait of such a body follows from what its record says it accesses -- a
+  continuous assignment, an `always_comb`, an `always_latch` -- the record states which wait it is
+  and the run builds it, so no unit holds code that does. A rewrite that changes a body's signature
+  applies only to a body nothing outside the unit names, as LLVM rewrites a signature only under
+  local linkage.
 - The verification asks of a unit what its phase requires; it is verified once, as it leaves the
   rewrites, since that is the form every consumer reads, or, where a build asks, as lowered, on
   reaching each phase and after each optional rewrite; a dump, which a person reads rather than a

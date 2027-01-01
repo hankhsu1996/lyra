@@ -27,6 +27,7 @@ assertion_sequence_terms: 24
 assertion_values: 16
 assertions_of_one_clock: 64
 assignments_in_a_chain: 520
+assignments_of_elements: 256
 bound_instances_each_by_a_directive: 64
 call_arguments: 256
 calls_in_a_task: 64

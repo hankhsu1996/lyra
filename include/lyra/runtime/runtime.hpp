@@ -240,9 +240,9 @@ class Runtime final : public RuntimeEffects {
       const abi::ProcessDefinition& definition, void* object,
       const std::shared_ptr<RuntimeProcess>& process);
 
-  // What the reactions watch or which of them run changed: a reaction's setup
-  // has built its wait, whose places a write may reach, or a reaction ended, so
-  // the order ranks them afresh.
+  // What the reactions watch or which of them run changed: a reaction was given
+  // its wait, whose places a write may reach, or a reaction ended, so the order
+  // ranks them afresh.
   void MarkReactionOrderStale() noexcept;
 
   // Runs an assertion's pass or fail statement as an execution of no lineage
@@ -279,9 +279,8 @@ class Runtime final : public RuntimeEffects {
       const ProcedureContext& procedure, support::ScopeExecution runs_in,
       ProgramThreads* program, SplitSeed seed) -> Reaction&;
 
-  // `places` memberships for the wait a reaction's setup has it stop at, which
-  // last the run. Public because the entries a setup calls live outside this
-  // class.
+  // `places` memberships for the wait a reaction is given, which last the run.
+  // Public because what gives one its wait lives outside this class.
   auto ReactionMemberships(std::size_t places) -> std::span<WaitMembership> {
     return reactions_.Memberships(places);
   }

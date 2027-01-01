@@ -141,9 +141,15 @@ void ReportCells(
     ExprLowerer& lowerer, const WalkFrame& frame, mir::LocalId report,
     std::span<const hir::StaticPrefix> cells);
 
+// States in `record` each of `cells` as a part the body reads, lowered in the
+// record's frame, with the watch of its value where no write says whether the
+// part changed.
+auto StateReads(
+    ExprLowerer& lowerer, AccessSummaryBuilder& record,
+    std::span<const hir::StaticPrefix> cells) -> diag::Result<void>;
+
 // States in `record` everything `summary` names of a body (LRM 9.2.2.2.1),
-// each lowered in the record's frame: each part read, with the watch of its
-// value where no write says whether the part changed; each static declared;
+// each lowered in the record's frame: each part read; each static declared;
 // each part written, landing as the body runs or in the region nonblocking
 // updates land in (LRM 4.4.2.4); and each body a call enters, which the record
 // follows without running it. A body whose reads cannot be stated says why,
@@ -152,13 +158,12 @@ auto StateSummary(
     ExprLowerer& lowerer, AccessSummaryBuilder& record,
     const hir::AccessSummary& summary) -> diag::Result<void>;
 
-// Tells the report `report` holds a pointer to, as `entry` asks -- everything
-// the body accesses or only what it reads -- of the body whose record
-// `summary` is the address of, run on the object `on` points at, or on none.
-void StateBodyAccesses(
+// States in the report `report` holds a pointer to what the text of a body
+// reads: the body whose record `summary` is the address of, run on the object
+// `on` points at, or on none.
+void StateCellsRead(
     const mir::CompilationUnit& unit, mir::Builder block, mir::LocalId report,
-    support::BuiltinFn entry, mir::ExprId summary,
-    std::optional<mir::ExprId> on);
+    mir::ExprId summary, std::optional<mir::ExprId> on);
 
 // `entry(arguments)` acting on the report `report` holds a pointer to,
 // answering `type`, added to `block`'s expressions.
@@ -167,12 +172,11 @@ void StateBodyAccesses(
     support::BuiltinFn entry, std::vector<mir::ExprId> arguments,
     mir::TypeId type) -> mir::ExprId;
 
-// A report the library entry `factory` makes, nothing stated yet, held where
-// `frame` is writing for as long as the block it writes, and a local holding a
-// pointer to it, which is what is stated into and what a wait takes.
+// The report of a waited evaluation (LRM 9.4.2), nothing stated yet, held
+// where `frame` is writing for as long as the block it writes, and a local
+// holding a pointer to it, which is what is stated into and what a wait takes.
 [[nodiscard]] auto DeclareReport(
-    const mir::CompilationUnit& unit, const WalkFrame& frame,
-    support::BuiltinFn factory) -> mir::LocalId;
+    const mir::CompilationUnit& unit, const WalkFrame& frame) -> mir::LocalId;
 
 // Materialises an observation into a local of `block`, so every leaf watching
 // for one event names one value rather than one each. `entry` says which of the
@@ -183,14 +187,14 @@ void StateBodyAccesses(
     mir::Builder block, support::BuiltinFn entry,
     std::vector<mir::ExprId> arguments) -> mir::LocalId;
 
-// Every construct that waits for something to happen on storage converges on
-// one wait holding one trigger per leaf -- `@*` (LRM 9.4.2.2), `@(...)` (LRM
-// 9.4.2), `@e` (LRM 15.5.2), an implicit list (LRM 9.2.2.2.1), and a
-// continuous assignment (LRM 4.9.1) -- differing in what decides that reaching
-// a leaf is an event for them, in whether a change the waiting process makes
-// itself counts, and in whether each write is an event for them or only the
-// net change an interval leaves, and built so a stop reached again
-// stops at the same wait.
+// A wait the text states leaf by leaf is one wait holding one trigger per leaf
+// -- `@*` (LRM 9.4.2.2), `@(...)` (LRM 9.4.2), `@e` (LRM 15.5.2), and a
+// procedural continuous assignment (LRM 4.9.2) -- differing in what decides
+// that reaching a leaf is an event for them and in whether a change the waiting
+// process makes itself counts, and built so a stop reached again stops at the
+// same wait. An implicit list (LRM 9.2.2.2.1) and a continuous assignment (LRM
+// 4.9.1) wait for what the record of their body says it accesses, and the
+// library makes those leaves.
 
 // The block a wait built from nothing the body declares is built in to be
 // reused by the stop `stop_block` is writing: the block holding the innermost
@@ -299,25 +303,29 @@ auto BuildValueChangeWaitStmt(
     std::span<const hir::StaticPrefix> sensitivity_list)
     -> diag::Result<mir::Stmt>;
 
-// The wait of a continuous assignment or a procedural continuous assignment on
-// the source elements of its expression (LRM 10.3.2, 10.6). The process is
-// sensitive to them whenever it executes, its own update included (LRM 4.9.1,
-// 4.9.2), so the wait is the runtime's continuous one; otherwise it is built
-// and stopped at as a timing control's is.
+// The wait of a procedural continuous assignment on the source elements of its
+// expression (LRM 10.6). The process is sensitive to them whenever it executes,
+// its own update included (LRM 4.9.2), so the wait is the runtime's continuous
+// one; otherwise it is built and stopped at as a timing control's is.
 auto BuildContinuousWaitStmt(
     mir::Builder stop_block, const WalkFrame& frame, ExprLowerer& lowerer,
     std::span<const hir::StaticPrefix> sensitivity_list)
     -> diag::Result<mir::Stmt>;
 
-// The wait on an implicit list, collected once into a report ahead of the
-// procedure's first run (LRM 9.2.2.2.1): what the procedure accesses, the
-// record `summary` states of it on the procedure's own object, each call
-// followed without running, is reported, the report is settled as the list,
-// and the wait is built on it. Every statement lands in the block `frame` is
-// writing; the answer is the wait as the body holds it.
+// The wait on a procedure's implicit list, collected once, ahead of its first
+// run (LRM 9.2.2.2.1), from what the record `summary` states the procedure
+// accesses, on its own object. It is built in the block `frame` is writing; the
+// answer is the wait as the body holds it.
 auto HoldImplicitList(
     const WalkFrame& frame, const ExprLowerer& lowerer, mir::ConstantId summary)
     -> HeldWait;
+
+// The same for a continuous assignment, on what `summary` states it reads (LRM
+// 10.3.2): it is sensitive to that whenever it executes, its own update
+// included (LRM 4.9.1).
+auto HoldContinuousWait(
+    const WalkFrame& frame, const mir::CompilationUnit& unit,
+    mir::ConstantId summary) -> HeldWait;
 
 // States in `record` what a continuous drive of `lowerer`'s scope writes as it
 // runs, `writes`, and nothing else, each part all of it: where that is the

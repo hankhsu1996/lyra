@@ -1,6 +1,7 @@
 #include "lyra/lowering/hir_to_mir/demanded_reads.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -201,6 +202,23 @@ auto NumberedInOrder(std::span<const hir::StaticPrefix> cells)
             .cell = cell.cell,
             .read = support::ReadSet::Of(listed.size()),
             .whole = hir::MayBeWhole(cell.part)});
+  }
+  return listed;
+}
+
+auto NumberedAsRecorded(std::span<const hir::StaticPrefix> cells)
+    -> std::vector<ListedRead> {
+  std::vector<ListedRead> listed;
+  listed.reserve(cells.size());
+  std::size_t told = 0;
+  for (const hir::StaticPrefix& cell : cells) {
+    const bool numbered = hir::PositionsOf(cell.part).change_told;
+    listed.push_back(
+        ListedRead{
+            .cell = cell.cell,
+            .read = numbered ? support::ReadSet::Of(told++)
+                             : support::ReadSet::None(),
+            .whole = numbered && hir::MayBeWhole(cell.part)});
   }
   return listed;
 }

@@ -223,23 +223,29 @@ auto WaitUntil(std::span<const Trigger> triggers) -> StandingConditionAwaiter {
 // Each wait is made where the procedure begins, before it first runs, by the
 // thread the procedure runs as, which from then on runs combinational logic
 // in the dialect the wait states.
-auto WaitPerChangeOnImplicitList(const AccessReport* report)
-    -> StandingAwaiter {
+auto WaitPerChangeOnImplicitList(
+    const abi::AccessSummary* summary, const void* on) -> StandingAwaiter {
   CurrentRuntime().RunningThread().SetCombinationalUpdates(
       support::CombinationalUpdates::kPerChange);
-  return StandingAwaiter{report->ImplicitList()};
+  return StandingAwaiter{AccessReport::ImplicitListOf(summary, on).Reached()};
 }
 
-auto WaitPerIntervalOnImplicitList(const AccessReport* report)
-    -> PerIntervalAwaiter {
+auto WaitPerIntervalOnImplicitList(
+    const abi::AccessSummary* summary, const void* on) -> PerIntervalAwaiter {
   CurrentRuntime().RunningThread().SetCombinationalUpdates(
       support::CombinationalUpdates::kPerInterval);
-  return PerIntervalAwaiter{report->ImplicitList()};
+  return PerIntervalAwaiter{
+      AccessReport::ImplicitListOf(summary, on).Reached()};
 }
 
 auto WaitContinuouslyOn(std::span<const Trigger> triggers)
     -> ContinuousAwaiter {
   return ContinuousAwaiter{CurrentRuntime().RunningThread(), triggers};
+}
+
+auto WaitContinuouslyOnReads(const abi::AccessSummary* summary, const void* on)
+    -> ContinuousAwaiter {
+  return WaitContinuouslyOn(AccessReport::ReadsOf(summary, on).Reached());
 }
 
 auto WaitRecollectingEvent() -> RecollectingEventAwaiter {

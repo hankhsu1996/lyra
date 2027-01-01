@@ -27,19 +27,17 @@
 
 namespace lyra::runtime {
 
-class AccessReport;
 class Runtime;
 class RuntimeEffects;
 class Reaction;
 class Scope;
 
-// The construct whose wait a reaction stops at, which its setup names as it
-// makes the reaction wait: an event control a change decides (LRM 9.4.2), the
-// implicit list of an `always_comb` or `always_latch`, told each change or the
-// net change of an interval (LRM 9.2.2.2), or the sensitivity of a continuous
-// process (LRM 4.9.1). How the reaction stops there, whether resuming is a
-// report flush point, and the dialect it runs combinational logic in each
-// follow from it.
+// The construct whose wait a reaction stops at, named as the reaction is given
+// its wait: an event control a change decides (LRM 9.4.2), the implicit list of
+// an `always_comb` or `always_latch`, told each change or the net change of an
+// interval (LRM 9.2.2.2), or the sensitivity of a continuous process (LRM
+// 4.9.1). How the reaction stops there, whether resuming is a report flush
+// point, and the dialect it runs combinational logic in each follow from it.
 enum class ReactionWait : std::uint8_t {
   kEventControl,
   kImplicitListPerChange,
@@ -110,19 +108,19 @@ class ReactionEvaluation {
 // start. It needs a lasting identity and an evaluation the scheduler can
 // queue, and no continuation, since it always carries on from the start of its
 // body; so it is no activation, and nothing of it is a frame. It holds what
-// never changes once its setup has run -- the compiled definition every
-// object starting the process shares, the scope its parts run on, its number
-// among the run's procedures, the region set it runs in and where a wake
-// places it, and the wait its setup makes it stop at: which construct's, and
-// the memberships it is enrolled with, in storage the run keeps for it, which
-// are its own for its whole life and tell this process directly, but for the
-// wait on a clock it waits for with others -- the seed of its
-// generator (LRM 18.14.1), and one disposition: blocked on that wait,
+// never changes once it has its wait -- the compiled definition every object
+// starting the process shares, the scope its parts run on, its number among the
+// run's procedures, the region set it runs in and where a wake places it, and
+// that wait, which its definition records or its setup builds: which
+// construct's, and the memberships it is enrolled with, in storage the run
+// keeps for it, which are its own for its whole life and tell this process
+// directly, but for the wait on a clock it waits for with others -- the seed of
+// its generator (LRM 18.14.1), and one disposition: blocked on that wait,
 // runnable, executing, stopped from outside, or terminated. Everything else it
-// runs in follows from those. Its first evaluation calls the setup, and the
-// first pass too where its loop runs before it stops; each one after it calls
-// a pass, a plain call returning before the evaluation does; the evaluation is
-// what stops it at its wait again.
+// runs in follows from those. Its first evaluation calls the setup, where it
+// has one, and the first pass too where its loop runs before it stops; each one
+// after it calls a pass, a plain call returning before the evaluation does; the
+// evaluation is what stops it at its wait again.
 //
 // What the language may ask of it as a process -- `process::self()`, the
 // parent of a process it forks, the pass its deferred reports belong to,
@@ -280,7 +278,7 @@ class Reaction final : public Schedulable, public ProcessExecution {
     return scope_;
   }
 
-  // How many places its wait watches, none before its setup makes it wait.
+  // How many places its wait watches, none before it has a wait.
   [[nodiscard]] auto PlacesWatched() const noexcept -> std::size_t {
     return Watched().size();
   }
@@ -298,8 +296,7 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // Whether a change it makes to what it waits on, as it executes, runs it
   // again: a continuous process's does, since the change may follow its
   // reading (LRM 4.9.1), while a procedure's timing control measures afresh
-  // from what the change left (LRM 9.4.2). None does before its setup has it
-  // wait.
+  // from what the change left (LRM 9.4.2). None does before it has a wait.
   [[nodiscard]] auto RunsAgainOnAChangeItMakes() const noexcept -> bool;
 
   // Asked only while it executes: what its evaluation holds.
@@ -316,8 +313,8 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // procedure of a program is one of the program's roots (LRM 24.3).
   [[nodiscard]] auto MakeProcess() -> std::shared_ptr<RuntimeProcess>;
 
-  // Its setup makes it wait at the wait of `construct`, with `watched`, which
-  // are enrolled telling it and which it holds from here on and ends with its
+  // Gives it its wait, once: that of `construct`, with `watched`, which are
+  // enrolled telling it and which it holds from here on and ends with its
   // execution.
   void WaitAt(ReactionWait construct, std::span<WaitMembership> watched);
 
@@ -452,7 +449,7 @@ class Reaction final : public Schedulable, public ProcessExecution {
   void WakeThrough(RuntimeEffects& effects, const WaitMembership& membership);
 
   // Keeps how the engine runs it. An evaluation is a call of its pass and
-  // nothing else where its setup has run, no process keeps deferred reports for
+  // nothing else where it has its wait, no process keeps deferred reports for
   // it or has to be held through the evaluation, and its updates are told as
   // each lands rather than once an interval ends. Asked again wherever one of
   // those changes, and wherever it leaves an input or comes back to all.
@@ -487,10 +484,14 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // input, and waits for every input again where being away does not pay.
   void AskAgainWhereAwayPays(RuntimeEffects& effects);
 
-  // Calls the setup where it has not run, and then the first pass where the
-  // loop runs before it stops; a pass alone otherwise. Answers whether the
-  // body returned -- it runs once, or returned before its loop -- or what left
-  // it.
+  // Waits from here on as its definition records.
+  void WaitAsRecorded();
+
+  // Where it has not run yet, calls the setup, where it has one, has it wait as
+  // its definition records, where that records a wait, and then calls the first
+  // pass where the loop runs before it stops; a pass alone otherwise. Answers
+  // whether the body returned -- it runs once, or returned before its loop --
+  // or what left it.
   auto Evaluate() -> std::expected<bool, Unwound>;
 
   // Stops at its wait once its evaluation is over, as its body's loop stops
@@ -516,45 +517,41 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // and an error that left it is reported once it has, under its procedure.
   void Land(RuntimeEffects& effects, const Unwound& unwound);
 
-  // Ends every membership of its wait, where its setup had it wait.
+  // Ends every membership of its wait, where it has one.
   void EndWait() noexcept;
 
-  // The construct whose wait it stops at, which it has once its setup has made
-  // it wait.
+  // The construct whose wait it stops at, asked only once it has its wait.
   [[nodiscard]] auto Wait() const -> ReactionWait;
 
   // Whether resuming from its wait is a report flush point (LRM 12.4.2.1,
-  // 16.4.2), which no wait is before its setup makes it wait.
+  // 16.4.2), false before it has one.
   [[nodiscard]] auto ResumesAtFlushPoint() const noexcept -> bool;
 
   // The dialect of the `always_comb` or `always_latch` whose wait it stops at
-  // (LRM 9.2.2.2, 9.2.2.3); none for every other wait, and before its setup
-  // makes it wait.
+  // (LRM 9.2.2.2, 9.2.2.3); none for every other wait, and before it has one.
   [[nodiscard]] auto Dialect() const noexcept
       -> std::optional<support::CombinationalUpdates>;
 
   // Whether each of its evaluations is an interval whose net change what it
-  // reads tells its wait (LRM 9.2.2.2); none is before its setup makes it wait.
+  // reads tells its wait (LRM 9.2.2.2); none is before it has a wait.
   [[nodiscard]] auto EachEvaluationIsAnInterval() const noexcept -> bool;
 
   // The memberships of its wait, from the first to the one last in its row;
-  // none before its setup makes it wait, once it has ended, or where it watches
-  // nothing.
+  // none before it has a wait, once it has ended, or where it watches nothing.
   [[nodiscard]] auto Watched() const noexcept -> std::span<WaitMembership>;
 
   // The evaluation of it going on, none where it does not execute.
   [[nodiscard]] auto Evaluation() const -> ReactionEvaluation*;
 
-  // How far its body has come: its setup not yet called; called, and having
-  // it wait nowhere yet; or having it wait at the wait of one construct. One
-  // byte, as Rust lays out an `Option<Option<ReactionWait>>`, the first two in
-  // values no construct takes.
+  // How far its body has come: its setup not begun; begun, and no wait given
+  // it yet; or given the wait of one construct. One byte, as Rust lays out an
+  // `Option<Option<ReactionWait>>`, the first two in values no construct takes.
   class BodyProgress {
    public:
     [[nodiscard]] auto SetUp() const noexcept -> bool {
       return value_ != kNotSetUp;
     }
-    // The construct whose wait the setup had it wait at, none before it has.
+    // The construct whose wait it was given, none before it was.
     [[nodiscard]] auto Wait() const noexcept -> std::optional<ReactionWait> {
       if (value_ >= kSetUpWaitingNowhere) {
         return std::nullopt;
@@ -603,8 +600,8 @@ class Reaction final : public Schedulable, public ProcessExecution {
   const abi::ReactionDefinition* definition_;
   // The scope its parts run on, which is the object they are called on.
   Scope* scope_;
-  // The first membership of its wait, none before its setup makes it wait, once
-  // it has ended, or where it watches nothing.
+  // The first membership of its wait, none before it has one, once it has
+  // ended, or where it watches nothing.
   WaitMembership* watched_ = nullptr;
   OnDemand on_demand_;
 };
@@ -615,17 +612,9 @@ class Reaction final : public Schedulable, public ProcessExecution {
 static_assert(sizeof(Reaction) == 64);
 
 // A reaction's setup has `reaction` wait from here on as a frame holding the
-// wait of the same name would: on `triggers`, as an event control (LRM 9.4.2);
-// on the implicit list `report` settled, told each change or the net change of
-// an interval (LRM 9.2.2.2.1); or on `triggers` as a continuous process (LRM
-// 4.9.1). The triggers are read here and not kept.
+// wait of the same name would: on `triggers`, as an event control (LRM 9.4.2).
+// The triggers are read here and not kept.
 void ReactionWaitsOn(void* reaction, std::span<const Trigger> triggers);
-void ReactionWaitsPerChangeOnImplicitList(
-    void* reaction, const AccessReport* report);
-void ReactionWaitsPerIntervalOnImplicitList(
-    void* reaction, const AccessReport* report);
-void ReactionWaitsContinuouslyOn(
-    void* reaction, std::span<const Trigger> triggers);
 
 // Every reaction of the run and the memberships of each one's wait, each in
 // storage that never moves, made a page at a time so that a design of millions

@@ -1867,6 +1867,7 @@ using lyra::runtime::VariableCellAt;
 using lyra::runtime::VariableOf;
 using lyra::runtime::VariableTakenOver;
 using lyra::runtime::VectorPropagationDelay;
+using lyra::runtime::WaitContinuouslyOnReads;
 using lyra::runtime::WaitFork;
 using lyra::runtime::WaitForkAwaiter;
 using lyra::runtime::WaitOn;
@@ -3431,20 +3432,20 @@ auto lyra_rt_wait_until(void* triggers, std::uint64_t triggers_count, void* out)
   return out;
 }
 
-auto lyra_rt_wait_per_change_on_implicit_list(const void* report, void* out)
-    -> void* {
+auto lyra_rt_wait_per_change_on_implicit_list(
+    const void* summary, const void* on, void* out) -> void* {
   BuildWait<StandingAwaiter>(out, [&] {
     return WaitPerChangeOnImplicitList(
-        static_cast<const AccessReport*>(report));
+        static_cast<const AccessSummary*>(summary), on);
   });
   return out;
 }
 
-auto lyra_rt_wait_per_interval_on_implicit_list(const void* report, void* out)
-    -> void* {
+auto lyra_rt_wait_per_interval_on_implicit_list(
+    const void* summary, const void* on, void* out) -> void* {
   BuildWait<PerIntervalAwaiter>(out, [&] {
     return WaitPerIntervalOnImplicitList(
-        static_cast<const AccessReport*>(report));
+        static_cast<const AccessSummary*>(summary), on);
   });
   return out;
 }
@@ -3453,6 +3454,15 @@ auto lyra_rt_wait_continuously_on(
     void* triggers, std::uint64_t triggers_count, void* out) -> void* {
   BuildWait<ContinuousAwaiter>(out, [&] {
     return WaitContinuouslyOn(SpanAt<const Trigger>(triggers, triggers_count));
+  });
+  return out;
+}
+
+auto lyra_rt_wait_continuously_on_reads(
+    const void* summary, const void* on, void* out) -> void* {
+  BuildWait<ContinuousAwaiter>(out, [&] {
+    return WaitContinuouslyOnReads(
+        static_cast<const AccessSummary*>(summary), on);
   });
   return out;
 }
@@ -3539,30 +3549,8 @@ void lyra_rt_reaction_waits_on(
       reaction, SpanAt<const Trigger>(triggers, triggers_count));
 }
 
-void lyra_rt_reaction_waits_per_change_on_implicit_list(
-    void* reaction, const void* report) {
-  lyra::runtime::ReactionWaitsPerChangeOnImplicitList(
-      reaction, static_cast<const AccessReport*>(report));
-}
-
-void lyra_rt_reaction_waits_per_interval_on_implicit_list(
-    void* reaction, const void* report) {
-  lyra::runtime::ReactionWaitsPerIntervalOnImplicitList(
-      reaction, static_cast<const AccessReport*>(report));
-}
-
-void lyra_rt_reaction_waits_continuously_on(
-    void* reaction, void* triggers, std::uint64_t triggers_count) {
-  lyra::runtime::ReactionWaitsContinuouslyOn(
-      reaction, SpanAt<const Trigger>(triggers, triggers_count));
-}
-
 auto lyra_rt_access_report_for_waited_evaluation(void* out) -> void* {
   return Emplace(out, AccessReport::ForWaitedEvaluation());
-}
-
-auto lyra_rt_access_report_for_implicit_list(void* out) -> void* {
-  return Emplace(out, AccessReport::ForImplicitList());
 }
 
 auto lyra_rt_access_report_for_constant_evaluation(void* out) -> void* {
@@ -3581,20 +3569,10 @@ void lyra_rt_access_report_add_object(void* report, void* object) {
   static_cast<AccessReport*>(report)->AddObject(static_cast<GcObject*>(object));
 }
 
-void lyra_rt_access_report_report_accesses(
-    void* report, const void* summary, const void* on) {
-  static_cast<AccessReport*>(report)->ReportAccesses(
-      static_cast<const AccessSummary*>(summary), on);
-}
-
 void lyra_rt_access_report_report_cells_read(
     void* report, const void* summary, const void* on) {
   static_cast<AccessReport*>(report)->ReportCellsRead(
       static_cast<const AccessSummary*>(summary), on);
-}
-
-void lyra_rt_access_report_settle_as_implicit_list(void* report) {
-  static_cast<AccessReport*>(report)->SettleAsImplicitList();
 }
 
 auto lyra_rt_access_report_evaluates_as_constant(const void* report) noexcept

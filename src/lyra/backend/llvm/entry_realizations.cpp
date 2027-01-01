@@ -1416,6 +1416,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kWaitPerChangeOnImplicitList:
     case support::BuiltinFn::kWaitPerIntervalOnImplicitList:
     case support::BuiltinFn::kWaitContinuouslyOn:
+    case support::BuiltinFn::kWaitContinuouslyOnReads:
     case support::BuiltinFn::kWaitOnEventOrder:
     case support::BuiltinFn::kEventOrderSucceeded:
     case support::BuiltinFn::kWaitOnPropertyEvaluation:
@@ -1434,13 +1435,10 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kWaitRecollectingCondition:
     case support::BuiltinFn::kWaitRecollectingConditionWatch:
     case support::BuiltinFn::kAccessReportForWaitedEvaluation:
-    case support::BuiltinFn::kAccessReportForImplicitList:
     case support::BuiltinFn::kAccessReportForConstantEvaluation:
     case support::BuiltinFn::kAccessReportAdd:
     case support::BuiltinFn::kAccessReportAddObject:
-    case support::BuiltinFn::kAccessReportReportAccesses:
     case support::BuiltinFn::kAccessReportReportCellsRead:
-    case support::BuiltinFn::kAccessReportSettleAsImplicitList:
     case support::BuiltinFn::kAccessReportEvaluatesAsConstant:
     case support::BuiltinFn::kAccessReportBeginEvaluation:
     case support::BuiltinFn::kAccessReportEndEvaluation:
@@ -1561,9 +1559,6 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kRegisterReaction:
     case support::BuiltinFn::kSeedCarriedDriver:
     case support::BuiltinFn::kReactionWaitsOn:
-    case support::BuiltinFn::kReactionWaitsPerChangeOnImplicitList:
-    case support::BuiltinFn::kReactionWaitsPerIntervalOnImplicitList:
-    case support::BuiltinFn::kReactionWaitsContinuouslyOn:
     case support::BuiltinFn::kRegisterFinal:
     case support::BuiltinFn::kStartAssertionAction:
     case support::BuiltinFn::kCallAssertionAction:

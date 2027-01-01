@@ -45,8 +45,15 @@ struct ListedRead {
   bool whole = false;
 };
 
-// The reads `cells` list, each numbered by its place among them.
+// The reads `cells` list, each numbered by its place among them, as a list the
+// process builds its wait from numbers them.
 [[nodiscard]] auto NumberedInOrder(std::span<const hir::StaticPrefix> cells)
+    -> std::vector<ListedRead>;
+
+// The same, numbered as the record of what a body accesses numbers its reads:
+// those a change of which is told, in order. One the run finds a change of by
+// comparing is waited for whatever is demanded, so it is a read of no number.
+[[nodiscard]] auto NumberedAsRecorded(std::span<const hir::StaticPrefix> cells)
     -> std::vector<ListedRead>;
 
 // The function a process is asked by, run on the object it runs on, in

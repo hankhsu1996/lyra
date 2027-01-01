@@ -722,16 +722,22 @@ class ContinuousDriveLowerer {
   [[nodiscard]] auto TellVariablesDriven(const WalkFrame& init_frame) const
       -> diag::Result<void>;
 
-  // The drive's body, a coroutine on the enclosing object.
-  [[nodiscard]] auto BuildBody(const WalkFrame& ctor_frame) const
+  // The drive's body, a coroutine on the enclosing object, waiting for what
+  // the record `accesses` states it reads.
+  [[nodiscard]] auto BuildBody(
+      const WalkFrame& ctor_frame, mir::ConstantId accesses) const
       -> diag::Result<mir::CallableCode>;
 
-  // The record of what the drive accesses, from which the run reads what it
-  // writes: the places it writes as each pass of it runs. None for a delayed
-  // drive, which writes them from a timer, or where the run is told nothing
-  // ahead.
-  [[nodiscard]] auto BuildSummary(const WalkFrame& ctor_frame) const
-      -> diag::Result<std::optional<mir::ConstantId>>;
+  // The record of what the drive accesses: what it reads, which it waits for,
+  // and, where the run is told ahead what it accesses, the places it writes as
+  // each pass of it runs.
+  [[nodiscard]] auto RecordAccesses(const WalkFrame& ctor_frame) const
+      -> diag::Result<mir::ConstantId>;
+
+  // Whether the run is told ahead what the drive accesses: where the unit
+  // states what its processes write, and never of a delayed drive, which writes
+  // from a timer and not as it runs.
+  [[nodiscard]] auto TellsItsAccesses() const -> bool;
 
   // The function saying which of what the drive waits for what it gives rests
   // on, or why there is none.
@@ -817,13 +823,15 @@ class ContinuousDriveLowerer {
 
   // The body, appended to `entry_frame`'s block: what it does once as it
   // starts -- binds its timer and schedules its first value, where it carries
-  // a delay -- and then, for ever, its step.
-  [[nodiscard]] auto AppendBody(const WalkFrame& entry_frame) const
+  // a delay, and makes its wait on the reads `accesses` states -- and then, for
+  // ever, its step.
+  [[nodiscard]] auto AppendBody(
+      const WalkFrame& entry_frame, mir::ConstantId accesses) const
       -> diag::Result<void>;
 
-  // `<store>; wait on reads;`, appended to `body_frame`'s block.
-  [[nodiscard]] auto AppendUndelayed(const WalkFrame& body_frame) const
-      -> diag::Result<void>;
+  // `<store>; stop at wait;`, appended to `body_frame`'s block.
+  [[nodiscard]] auto AppendUndelayed(
+      const WalkFrame& body_frame, HeldWait wait) const -> diag::Result<void>;
 
   // The fields of the drive carrying `delay`, with its timer bound in
   // `entry_frame`'s block and the evaluation at time zero scheduled.
@@ -831,10 +839,10 @@ class ContinuousDriveLowerer {
       const WalkFrame& entry_frame, const hir::Delay3& delay) const
       -> diag::Result<ScheduledFields>;
 
-  // `wait on reads;` then each new value scheduled, appended to
+  // `stop at wait;` then each new value scheduled, appended to
   // `body_frame`'s block.
   [[nodiscard]] auto AppendRescheduled(
-      const WalkFrame& body_frame, const hir::Delay3& delay,
+      const WalkFrame& body_frame, HeldWait wait, const hir::Delay3& delay,
       const ScheduledFields& scheduled) const -> diag::Result<void>;
 
   // What was last scheduled, read where `frame` stands.
@@ -1153,17 +1161,13 @@ void ContinuousDriveLowerer::AppendWrite(
       write);
 }
 
-auto ContinuousDriveLowerer::AppendUndelayed(const WalkFrame& body_frame) const
-    -> diag::Result<void> {
+auto ContinuousDriveLowerer::AppendUndelayed(
+    const WalkFrame& body_frame, HeldWait wait) const -> diag::Result<void> {
   auto given = Evaluate(body_frame);
   if (!given) return std::unexpected(std::move(given.error()));
   if (auto stored = Store(body_frame, *given); !stored) return stored;
   mir::Builder block = body_frame.Builder();
-  ExprLowerer expr_lowerer = lowerer_->Expressions();
-  auto waited = BuildContinuousWaitStmt(
-      block, body_frame, expr_lowerer, drive_->sensitivity);
-  if (!waited) return std::unexpected(std::move(waited.error()));
-  block.AppendStmt(*std::move(waited));
+  block.AppendStmt(BuildParkStmt(lowerer_->Owner(), block, wait));
   return {};
 }
 
@@ -1258,15 +1262,11 @@ auto ContinuousDriveLowerer::AppendFirstScheduled(
 }
 
 auto ContinuousDriveLowerer::AppendRescheduled(
-    const WalkFrame& body_frame, const hir::Delay3& delay,
+    const WalkFrame& body_frame, HeldWait wait, const hir::Delay3& delay,
     const ScheduledFields& scheduled) const -> diag::Result<void> {
   mir::CompilationUnit& unit = Unit();
   mir::Builder body = body_frame.Builder();
-  ExprLowerer expr_lowerer = lowerer_->Expressions();
-  auto waited = BuildContinuousWaitStmt(
-      body, body_frame, expr_lowerer, drive_->sensitivity);
-  if (!waited) return std::unexpected(std::move(waited.error()));
-  body.AppendStmt(*std::move(waited));
+  body.AppendStmt(BuildParkStmt(lowerer_->Owner(), body, wait));
   auto now = Evaluate(body_frame);
   if (!now) return std::unexpected(std::move(now.error()));
   const ValueAndEnable now_canonical = CanonicalForm(unit, body_frame, *now);
@@ -1305,48 +1305,49 @@ auto ContinuousDriveLowerer::AppendRescheduled(
   return {};
 }
 
-auto ContinuousDriveLowerer::AppendBody(const WalkFrame& entry_frame) const
+auto ContinuousDriveLowerer::AppendBody(
+    const WalkFrame& entry_frame, mir::ConstantId accesses) const
     -> diag::Result<void> {
-  if (const std::optional<hir::Delay3>& delay = drive_->delay;
-      delay.has_value()) {
-    auto scheduled = AppendFirstScheduled(entry_frame, *delay);
-    if (!scheduled) return std::unexpected(std::move(scheduled.error()));
-    if (auto looped = AppendForever(
-            entry_frame,
-            [&](const WalkFrame& body_frame) {
-              return AppendRescheduled(body_frame, *delay, *scheduled);
-            });
-        !looped) {
-      return looped;
-    }
-  } else if (auto looped = AppendForever(
-                 entry_frame,
-                 [&](const WalkFrame& body_frame) {
-                   return AppendUndelayed(body_frame);
-                 });
-             !looped) {
+  const std::optional<hir::Delay3>& delay = drive_->delay;
+  std::optional<ScheduledFields> scheduled;
+  if (delay.has_value()) {
+    auto first = AppendFirstScheduled(entry_frame, *delay);
+    if (!first) return std::unexpected(std::move(first.error()));
+    scheduled = *std::move(first);
+  }
+  const HeldWait wait = HoldContinuousWait(entry_frame, Unit(), accesses);
+  if (auto looped = AppendForever(
+          entry_frame,
+          [&](const WalkFrame& body_frame) {
+            return scheduled.has_value()
+                       ? AppendRescheduled(body_frame, wait, *delay, *scheduled)
+                       : AppendUndelayed(body_frame, wait);
+          });
+      !looped) {
     return looped;
   }
   entry_frame.Builder().AppendStmt(mir::ReturnStmt{.value = std::nullopt});
   return {};
 }
 
-auto ContinuousDriveLowerer::BuildBody(const WalkFrame& ctor_frame) const
+auto ContinuousDriveLowerer::BuildBody(
+    const WalkFrame& ctor_frame, mir::ConstantId accesses) const
     -> diag::Result<mir::CallableCode> {
   return ScopeCoroutine(
       lowerer_->Owner(), ctor_frame, ctor_frame.span, {},
       Unit().builtins.void_type,
-      [this](const WalkFrame& entry_frame, std::span<const mir::LocalId>)
-          -> diag::Result<void> { return AppendBody(entry_frame); });
+      [&](const WalkFrame& entry_frame, std::span<const mir::LocalId>)
+          -> diag::Result<void> { return AppendBody(entry_frame, accesses); });
 }
 
-auto ContinuousDriveLowerer::BuildSummary(const WalkFrame& ctor_frame) const
-    -> diag::Result<std::optional<mir::ConstantId>> {
+auto ContinuousDriveLowerer::TellsItsAccesses() const -> bool {
+  return !drive_->delay.has_value() &&
+         lowerer_->Owner().ProcessHints().States(support::ProcessHint::kWrites);
+}
+
+auto ContinuousDriveLowerer::RecordAccesses(const WalkFrame& ctor_frame) const
+    -> diag::Result<mir::ConstantId> {
   UnitLowerer& unit_lowerer = lowerer_->Owner();
-  if (drive_->delay.has_value() ||
-      !unit_lowerer.ProcessHints().States(support::ProcessHint::kWrites)) {
-    return std::nullopt;
-  }
   AccessSummaryBuilder record(
       unit_lowerer, lowerer_, ctor_frame,
       [&](const WalkFrame& frame, mir::ExprId on) {
@@ -1356,8 +1357,14 @@ auto ContinuousDriveLowerer::BuildSummary(const WalkFrame& ctor_frame) const
             CallableForm::kInstanceMember, on);
       });
   ExprLowerer expr_lowerer = lowerer_->Expressions();
-  if (auto stated = StateDriveWritten(
-          expr_lowerer, record, drive_->destination, drive_->writes);
+  if (TellsItsAccesses()) {
+    if (auto stated = StateDriveWritten(
+            expr_lowerer, record, drive_->destination, drive_->writes);
+        !stated) {
+      return std::unexpected(std::move(stated.error()));
+    }
+  }
+  if (auto stated = StateReads(expr_lowerer, record, drive_->sensitivity);
       !stated) {
     return std::unexpected(std::move(stated.error()));
   }
@@ -1386,7 +1393,7 @@ auto ContinuousDriveLowerer::BuildDemanded(const WalkFrame& ctor_frame) const
   }
   ExprLowerer expr_lowerer = lowerer_->Expressions();
   DemandedReads reads(
-      expr_lowerer, code.Trees(), NumberedInOrder(drive_->sensitivity), {});
+      expr_lowerer, code.Trees(), NumberedAsRecorded(drive_->sensitivity), {});
   if (!reads.ListsAWhole()) return none(WaitsOnEveryInput::kWaitsOnPartsAlone);
   if (const std::optional<WaitsOnEveryInput> why = reads.WhyUnread(*source)) {
     return none(*why);
@@ -1482,15 +1489,16 @@ auto LowerContinuousDrive(
   if (auto told = lowering.TellVariablesDriven(init_frame); !told) {
     return std::unexpected(std::move(told.error()));
   }
-  auto summary = lowering.BuildSummary(ctor_frame);
-  if (!summary) return std::unexpected(std::move(summary.error()));
-  auto body = lowering.BuildBody(ctor_frame);
+  auto accesses = lowering.RecordAccesses(ctor_frame);
+  if (!accesses) return std::unexpected(std::move(accesses.error()));
+  auto body = lowering.BuildBody(ctor_frame, *accesses);
   if (!body) return std::unexpected(std::move(body.error()));
   auto demanded = lowering.BuildDemanded(ctor_frame);
   if (!demanded) return std::unexpected(std::move(demanded.error()));
   return ProcessCode{
       .body = *std::move(body),
-      .summary = *summary,
+      .summary =
+          lowering.TellsItsAccesses() ? std::optional{*accesses} : std::nullopt,
       .demanded = *std::move(demanded),
       .activation = std::nullopt};
 }

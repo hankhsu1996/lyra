@@ -991,28 +991,40 @@ struct ProcessDefinition {
 
 // The parts of a process that stops only at the head of its loop, each entered
 // on the object the process belongs to, erased, since one run serves the
-// processes of every class. The setup is entered on the reaction too, which it
-// makes wait where the body would build its wait; the pass is the loop's
-// statements without the stop at its head, the one statement naming the wait,
-// so it is entered on the object alone. Neither stops: the run stops the
-// process at its wait once a part returns. The setup answers whether the body
-// reaches its loop, which it does unless it returns before it.
+// processes of every class. The setup is the statements before the loop, and is
+// entered on the reaction too, which it makes wait where the body would build a
+// wait no record says; the pass is the loop's statements without the stop at
+// its head, the one statement naming the wait, so it is entered on the object
+// alone. Neither stops: the run stops the process at its wait once a part
+// returns. The setup answers whether the body reaches its loop, which it does
+// unless it returns before it.
 using ReactionSetup = bool (*)(void* receiver, void* reaction);
 using ReactionPass = void (*)(void* receiver);
 
 // How a static process whose body runs to its end each time it is triggered
-// is compiled: the setup that makes it wait where it stops, the pass that runs
-// the loop's statements once, the form saying how the run calls them, and the
-// process it is. A body that never stops is its setup alone, and states no
-// pass. The form is held as the number a constant record writes.
+// is compiled: the setup, none where the body has nothing to run before its
+// loop; the pass that runs the loop's statements once; the form saying how the
+// run calls them; and the process it is. A body that never stops is its setup
+// alone, and states no pass. The form is held as the number a constant record
+// writes.
+//
+// `waits_on` states what the body accesses where its wait follows from that,
+// and `wait` which wait it then is, a `support::RecordedWait`: the run builds
+// it once the setup has run, and no unit compiles code building it. None where
+// the setup builds the wait, or the body never stops.
 struct ReactionDefinition {
   ReactionSetup setup = nullptr;
   ReactionPass pass = nullptr;
   std::uint8_t form = 0;
+  std::uint8_t wait = 0;
+  const AccessSummary* waits_on = nullptr;
   const ProcessDefinition* process = nullptr;
 
   [[nodiscard]] auto Form() const -> support::ReactionForm {
     return static_cast<support::ReactionForm>(form);
+  }
+  [[nodiscard]] auto Wait() const -> support::RecordedWait {
+    return static_cast<support::RecordedWait>(wait);
   }
 };
 
@@ -1297,10 +1309,12 @@ constexpr void ForEachField(
 template <typename Visit>
 constexpr void ForEachField(
     const ReactionDefinition& record, const Visit& visit) {
-  const auto& [setup, pass, form, process] = record;
+  const auto& [setup, pass, form, wait, waits_on, process] = record;
   visit(setup);
   visit(pass);
   visit(form);
+  visit(wait);
+  visit(waits_on);
   visit(process);
 }
 

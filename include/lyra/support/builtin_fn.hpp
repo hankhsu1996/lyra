@@ -10,6 +10,7 @@
 #include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/integral_operation.hpp"
 #include "lyra/support/per_operand.hpp"
+#include "lyra/support/start_kind.hpp"
 
 namespace lyra::support {
 
@@ -1198,11 +1199,12 @@ enum class BuiltinFn : std::uint16_t {
   kObservationFires,
   // LRM 9.4.2 / 9.4.2.2 value-change wait -- an `@(...)`, an `@*` -- built on
   // one trigger per watched leaf, so a stop reached again stops at the same
-  // wait; and the wait of an `always_comb` or `always_latch` on the implicit
-  // list a report settled (LRM 9.2.2.2.1), woken by each change of what it
-  // watches, or, coalescing, woken by the net change an execution of another
-  // such procedure leaves on it and by each write no such execution
-  // accumulated. Each answers the wait.
+  // wait; and the wait of an `always_comb` or `always_latch` on its implicit
+  // list (LRM 9.2.2.2.1), read off the record of what the body accesses and
+  // the object it runs on, woken by each change of what it watches, or,
+  // coalescing, woken by the net change an execution of another such procedure
+  // leaves on it and by each write no such execution accumulated. Each answers
+  // the wait.
   kWaitOn,
   // LRM 9.4.3 the same for a `wait (cond)` whose condition only reads storage:
   // a change of any place the condition reads resumes the process, whose loop
@@ -1211,11 +1213,13 @@ enum class BuiltinFn : std::uint16_t {
   kWaitUntil,
   kWaitPerChangeOnImplicitList,
   kWaitPerIntervalOnImplicitList,
-  // LRM 4.9.1 / 4.9.2 the wait of a continuous assignment or a procedural
-  // continuous assignment, on one trigger per source element of its
-  // expression: a change made while the process executes evaluates it again.
-  // Answers the wait.
+  // LRM 4.9.1 / 4.9.2 the wait of a procedural continuous assignment, on one
+  // trigger per source element of its expression, and that of a continuous
+  // assignment, on what the record of its body and the object it runs on say
+  // it reads: a change made while the process executes evaluates it again.
+  // Each answers the wait.
   kWaitContinuouslyOn,
+  kWaitContinuouslyOnReads,
   // LRM 15.5.4 the wait of a `wait_order`, on the events of its list, over once
   // they have been triggered in the list's order or one is triggered ahead of
   // its turn; and, asked of the wait, whether they were in order.
@@ -1234,34 +1238,27 @@ enum class BuiltinFn : std::uint16_t {
   kWaitRecollectingCondition,
   kWaitRecollectingConditionWatch,
   // What an evaluation states the places it reached in (LRM 9.4.2): the report
-  // a waited evaluation hands on; one no evaluation makes, a procedure's
-  // implicit list; one a constant function call hands on (LRM 13.4.3), which
-  // nothing is stated into; a place it reads and the bits it reads there, and
-  // the same with the watch of a part whose value an implicit list compares;
-  // an object a property is read on, which the wait watches without keeping
-  // it; what a body accesses -- the constant stating it, and what the body runs
-  // on -- as the report's purpose asks, every function its calls reach
-  // followed; the cells the text of a body a waited evaluation runs reads, as
-  // it is entered; settling what was reported as a procedure's implicit list
-  // (LRM 9.2.2.2.1), which keeps what was read less what it excludes; whether
-  // a function handed a report runs the body a constant function call runs;
-  // and the extent of the evaluation itself, while which an exported function
-  // foreign code calls reports into it, together with the report that exported
-  // function asks for (LRM 35.5.3); and emptying a waited evaluation's report
-  // as its statement is left, so what it was handed whole is not kept past the
-  // statement. A body reading something no wait can watch yet refuses a report
-  // that asks what it reads. What a body's own computation of what it accesses
-  // works out from the object it runs on is stored where the library asked for
-  // it: a position its text leaves to that object, and the observation of a
-  // part whose value only a comparison tells changed.
+  // a waited evaluation hands on; one a constant function call hands on (LRM
+  // 13.4.3), which nothing is stated into; a place it reads and the bits it
+  // reads there; an object a property is read on, which the wait watches
+  // without keeping it; the cells the text of a body a waited evaluation runs
+  // reads, as it is entered -- by the constant stating what the body accesses,
+  // and what the body runs on; whether a function handed a report runs the
+  // body a constant function call runs; the extent of the evaluation itself,
+  // while which an exported function foreign code calls reports into it,
+  // together with the report that exported function asks for (LRM 35.5.3); and
+  // emptying a waited evaluation's report as its statement is left, so what it
+  // was handed whole is not kept past the statement. A body reading something
+  // no wait can watch yet refuses a report that asks what it reads. What a
+  // body's own computation of what it accesses works out from the object it
+  // runs on is stored where the library asked for it: a position its text
+  // leaves to that object, and the observation of a part whose value only a
+  // comparison tells changed.
   kAccessReportForWaitedEvaluation,
-  kAccessReportForImplicitList,
   kAccessReportForConstantEvaluation,
   kAccessReportAdd,
   kAccessReportAddObject,
-  kAccessReportReportAccesses,
   kAccessReportReportCellsRead,
-  kAccessReportSettleAsImplicitList,
   kAccessReportEvaluatesAsConstant,
   kAccessReportBeginEvaluation,
   kAccessReportEndEvaluation,
@@ -1882,15 +1879,10 @@ enum class BuiltinFn : std::uint16_t {
   // among the processes seeded from the instance whose text creates it.
   kSeedCarriedDriver,
   // A reaction's setup makes the reaction wait from here on, as a frame holding
-  // the wait of the same construct would: on an event control, on the implicit
-  // list of an `always_comb` or `always_latch` told each change or the net
-  // change of an interval, or as a continuous process. The reaction holds the
+  // the wait of the same event control would. The reaction holds the
   // memberships, stops there whenever it is not running, and ends them with
   // itself.
   kReactionWaitsOn,
-  kReactionWaitsPerChangeOnImplicitList,
-  kReactionWaitsPerIntervalOnImplicitList,
-  kReactionWaitsContinuouslyOn,
   // A final procedure is a function the run calls at the end of simulation
   // (LRM 9.2.3), so what registers it is a closure calling it on its scope.
   kRegisterFinal,
@@ -2546,6 +2538,11 @@ struct RuntimeEntry {
   // that wait as a reaction: it takes the reaction ahead of the same operands,
   // and the reaction holds what the wait would.
   std::optional<BuiltinFn> as_a_reaction = std::nullopt;
+  // The wait the entry builds, where it builds one from the record of what a
+  // body accesses and the object the body runs on, its two operands: a process
+  // stopping only there states the two instead of calling anything, and the
+  // run builds the wait.
+  std::optional<RecordedWait> recorded_wait = std::nullopt;
   // Whether the entry is handed the report the evaluation calling it states
   // what it reaches in (LRM 9.4.2), null where that evaluation makes none. It
   // rides after the engine handle and ahead of the operands the source wrote.

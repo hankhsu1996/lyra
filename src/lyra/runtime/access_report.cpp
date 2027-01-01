@@ -74,8 +74,22 @@ auto AccessReport::ForWaitedEvaluation() -> AccessReport {
   return AccessReport{Purpose::kWaitedEvaluation};
 }
 
-auto AccessReport::ForImplicitList() -> AccessReport {
-  return AccessReport{Purpose::kImplicitList};
+auto AccessReport::ImplicitListOf(
+    const abi::AccessSummary* summary, const void* on) -> AccessReport {
+  AccessReport report{Purpose::kImplicitList};
+  report.ReportAccesses(summary, on);
+  report.SettleAsImplicitList();
+  return report;
+}
+
+auto AccessReport::ReadsOf(const abi::AccessSummary* summary, const void* on)
+    -> AccessReport {
+  AccessReport report{Purpose::kReads};
+  report.reached_.reserve(
+      summary->reads.Entries().size() +
+      summary->compared_reads.Entries().size());
+  report.AddReads(*summary, on);
+  return report;
 }
 
 auto AccessReport::ForConstantEvaluation() -> AccessReport {
@@ -538,17 +552,7 @@ void AccessReport::ReportBody(
   // of. A write that lands as the body runs is stated written, which excludes
   // it as well where it writes all of its part.
   if (lists && !in_action) {
-    for (const abi::StaticPrefix& read : summary->reads.Entries()) {
-      tell(&AccessReport::Add, read);
-    }
-    const std::span<const abi::StaticPrefix> compared =
-        summary->compared_reads.Entries();
-    const std::vector<Observation> observations = ObservedOn(*summary, on);
-    for (std::size_t i = 0; i < compared.size(); ++i) {
-      const PrefixOperands part = OperandsOf(compared[i], on, steps_);
-      AddCompared(
-          part.place, part.steps, part.first, part.count, observations[i]);
-    }
+    AddReads(*summary, on);
   }
   if (lists) {
     for (const abi::StaticPrefix& declared :
@@ -590,6 +594,21 @@ void AccessReport::ReportBody(
     if (visited_.insert(reached).second) {
       ReportBody(callee.summary, callee.on, reached.in_action);
     }
+  }
+}
+
+void AccessReport::AddReads(const abi::AccessSummary& summary, const void* on) {
+  for (const abi::StaticPrefix& read : summary.reads.Entries()) {
+    const PrefixOperands part = OperandsOf(read, on, steps_);
+    Add(part.place, part.steps, part.first, part.count);
+  }
+  const std::span<const abi::StaticPrefix> compared =
+      summary.compared_reads.Entries();
+  const std::vector<Observation> observations = ObservedOn(summary, on);
+  for (std::size_t i = 0; i < compared.size(); ++i) {
+    const PrefixOperands part = OperandsOf(compared[i], on, steps_);
+    AddCompared(
+        part.place, part.steps, part.first, part.count, observations[i]);
   }
 }
 
@@ -732,6 +751,7 @@ auto AccessReport::EvaluatesAsConstant() const -> std::int64_t {
       return 1;
     case Purpose::kWaitedEvaluation:
     case Purpose::kImplicitList:
+    case Purpose::kReads:
     case Purpose::kWrites:
       return 0;
   }
@@ -742,6 +762,7 @@ auto AccessReport::CollectsAList() const -> bool {
   switch (purpose_) {
     case Purpose::kImplicitList:
       return true;
+    case Purpose::kReads:
     case Purpose::kWaitedEvaluation:
     case Purpose::kConstantEvaluation:
     case Purpose::kWrites:

@@ -42,7 +42,9 @@ class RuntimeEffects;
 // its text reads, what it writes, the static variables it declares and the
 // functions it calls -- and the list is read off the procedure's constant and
 // each one its calls reach, each once on each thing it runs on; the list
-// excludes the writes and the statics.
+// excludes the writes and the statics. What a continuous assignment waits for
+// is read off its constant the same way, each part its text reads on its own
+// (LRM 4.9.1).
 //
 // A constant function call hands one too (LRM 13.4.3), into which nothing is
 // stated: it tells each function it reaches that the call is a constant
@@ -83,10 +85,16 @@ class AccessReport {
   // The one a waited evaluation (LRM 9.4.2) hands each function it calls,
   // nothing stated into it yet.
   [[nodiscard]] static auto ForWaitedEvaluation() -> AccessReport;
-  // The same for a procedure's implicit list (LRM 9.2.2.2.1), which no
-  // evaluation makes: it is read off what each body states it accesses, and
-  // nothing runs, so collecting the list does nothing the procedure would not.
-  [[nodiscard]] static auto ForImplicitList() -> AccessReport;
+  // The implicit list of the procedure whose body `summary` states, run on `on`
+  // (LRM 9.2.2.2.1), which no evaluation makes: it is read off what each body
+  // states it accesses, and nothing runs, so collecting the list does nothing
+  // the procedure would not.
+  [[nodiscard]] static auto ImplicitListOf(
+      const abi::AccessSummary* summary, const void* on) -> AccessReport;
+  // What the body `summary` states, run on `on`, itself reads, each read a leaf
+  // of its own, in the order it states them.
+  [[nodiscard]] static auto ReadsOf(
+      const abi::AccessSummary* summary, const void* on) -> AccessReport;
   // The one a constant function call hands each function it calls (LRM
   // 13.4.3), into which nothing is stated: a function handed it runs the body
   // such a call runs, acting on nothing but its value.
@@ -170,17 +178,6 @@ class AccessReport {
     return written_;
   }
 
-  // Makes what was reported a procedure's implicit list (LRM 9.2.2.2.1), once
-  // everything is reported: what is excluded is taken out of what was read,
-  // and each part of a place is listed once. Excluding the whole of a part
-  // takes every read of that part and of anything in it; excluding some bits
-  // of a part takes those bits out of a read naming bits of it, and leaves a
-  // read of the whole part alone, since what is left of a whole is not known
-  // here -- a wake more, never one fewer. Excluding part of what was read
-  // leaves that read alone the same way. A part whose value its leaf compares
-  // is listed as it was read, unless what is excluded takes all of it.
-  void SettleAsImplicitList();
-
   // Whether a function handed this report runs the body a constant function
   // call runs (LRM 13.4.3), one or zero.
   [[nodiscard]] auto EvaluatesAsConstant() const -> std::int64_t;
@@ -198,8 +195,9 @@ class AccessReport {
   // wait parking on what it reached enrols on each once.
   void SettleAsReached();
 
-  // What a waited evaluation reached, once settled: the places it watches, and
-  // the objects whose expiry it watches.
+  // The places it watches -- what a waited evaluation reached, once settled, an
+  // implicit list, or what a body reads -- and the objects whose expiry a
+  // waited evaluation watches.
   [[nodiscard]] auto Reached() const -> std::span<const Trigger> {
     return reached_;
   }
@@ -214,13 +212,22 @@ class AccessReport {
   // (LRM 8.29), so this lets them go.
   void Clear() noexcept;
 
-  // The implicit list, once settled.
-  [[nodiscard]] auto ImplicitList() const -> std::span<const Trigger> {
-    return reached_;
-  }
-
  private:
   [[nodiscard]] auto CollectsAList() const -> bool;
+
+  // Makes what was reported a procedure's implicit list (LRM 9.2.2.2.1), once
+  // everything is reported: what is excluded is taken out of what was read,
+  // and each part of a place is listed once. Excluding the whole of a part
+  // takes every read of that part and of anything in it; excluding some bits
+  // of a part takes those bits out of a read naming bits of it, and leaves a
+  // read of the whole part alone, since what is left of a whole is not known
+  // here -- a wake more, never one fewer. Excluding part of what was read
+  // leaves that read alone the same way. A part whose value its leaf compares
+  // is listed as it was read, unless what is excluded takes all of it.
+  void SettleAsImplicitList();
+
+  // Every part the text of the body `summary` states, run on `on`, reads.
+  void AddReads(const abi::AccessSummary& summary, const void* on);
 
   // The part `steps` reach from `place`, and which positions of it.
   static auto PartAt(
@@ -263,6 +270,8 @@ class AccessReport {
     kWaitedEvaluation,
     // A procedure's implicit list (LRM 9.2.2.2.1), which runs nothing.
     kImplicitList,
+    // What one body reads, which runs nothing and follows no call.
+    kReads,
     // A constant function call (LRM 13.4.3), which needs the value of the
     // function it calls and runs the form acting on nothing else.
     kConstantEvaluation,

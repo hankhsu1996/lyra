@@ -477,8 +477,7 @@ auto TrampolineSummary(
   trampoline.Set(&abi::Trampoline::position, mir::NumberConstant(position));
   const mir::ConstantId entered = std::move(trampoline).Intern();
   AccessSummaryParts parts;
-  parts.trampoline = mir::AddressConstant(
-      mir::ConstantRef{.constant = entered}, unit.constants.Get(entered).type);
+  parts.trampoline = mir::AddressOf(unit, entered);
   return RecordOf(unit, std::move(parts));
 }
 
@@ -554,10 +553,7 @@ auto AccessSummaryBuilder::PositionOf(const hir::SettledPosition& position)
             stated.Set(
                 &abi::Position::kind, NumberOf(support::PositionKind::kField));
             stated.Set(&abi::Position::value, mir::NumberConstant(0));
-            stated.Set(
-                &abi::Position::field, mir::AddressConstant(
-                                           mir::ConstantRef{.constant = field},
-                                           unit.constants.Get(field).type));
+            stated.Set(&abi::Position::field, mir::AddressOf(unit, field));
           }},
       position);
   return std::move(stated).Build();
@@ -666,8 +662,7 @@ void AccessSummaryBuilder::Refuse(std::string_view why, source::SpanId at) {
       &abi::Refusal::at,
       mir::ConstantValue{mir::SourceLocationAddress(unit, at)});
   const mir::ConstantId refused = std::move(refusal).Intern();
-  unreportable_ = mir::AddressConstant(
-      mir::ConstantRef{.constant = refused}, unit.constants.Get(refused).type);
+  unreportable_ = mir::AddressOf(unit, refused);
 }
 
 auto AccessSummaryBuilder::Build() && -> mir::ConstantValue {

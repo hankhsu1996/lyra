@@ -119,15 +119,17 @@ auto BuildReportCall(
           std::move(arguments), type));
 }
 
-auto DeclareReport(
-    const mir::CompilationUnit& unit, const WalkFrame& frame,
-    support::BuiltinFn factory) -> mir::LocalId {
+auto DeclareReport(const mir::CompilationUnit& unit, const WalkFrame& frame)
+    -> mir::LocalId {
   mir::Builder block = frame.Builder();
   const mir::ExprId report = MaterializedTemporary(
-      frame, block.Add(
-                 mir::MakeCallExpr(
-                     mir::Direct{.target = factory}, {},
-                     unit.builtins.access_report)));
+      frame,
+      block.Add(
+          mir::MakeCallExpr(
+              mir::Direct{
+                  .target =
+                      support::BuiltinFn::kAccessReportForWaitedEvaluation},
+              {}, unit.builtins.access_report)));
   return DeclareLocal(
       frame,
       block.Add(
@@ -509,15 +511,11 @@ void ReportCells(
   }
 }
 
-auto StateSummary(
+auto StateReads(
     ExprLowerer& lowerer, AccessSummaryBuilder& record,
-    const hir::AccessSummary& summary) -> diag::Result<void> {
-  if (summary.unreportable.has_value()) {
-    record.Refuse(summary.unreportable->why, summary.unreportable->span);
-    return {};
-  }
+    std::span<const hir::StaticPrefix> cells) -> diag::Result<void> {
   const WalkFrame& frame = record.Frame();
-  for (const hir::StaticPrefix& cell : summary.reads) {
+  for (const hir::StaticPrefix& cell : cells) {
     const ReportedCell read = StatedCellOf(lowerer, frame, cell);
     if (!read.compared.has_value()) {
       record.AddRead(read.storage, read.part);
@@ -530,6 +528,20 @@ auto StateSummary(
         });
     if (!compared) return compared;
   }
+  return {};
+}
+
+auto StateSummary(
+    ExprLowerer& lowerer, AccessSummaryBuilder& record,
+    const hir::AccessSummary& summary) -> diag::Result<void> {
+  if (summary.unreportable.has_value()) {
+    record.Refuse(summary.unreportable->why, summary.unreportable->span);
+    return {};
+  }
+  if (auto stated = StateReads(lowerer, record, summary.reads); !stated) {
+    return stated;
+  }
+  const WalkFrame& frame = record.Frame();
   for (const hir::StaticPrefix& cell : summary.declared_statics) {
     const ReportedCell declared = StatedCellOf(lowerer, frame, cell);
     record.AddDeclaredStatic(declared.storage, declared.part);
@@ -548,14 +560,13 @@ auto StateSummary(
   return {};
 }
 
-void StateBodyAccesses(
+void StateCellsRead(
     const mir::CompilationUnit& unit, mir::Builder block, mir::LocalId report,
-    support::BuiltinFn entry, mir::ExprId summary,
-    std::optional<mir::ExprId> on) {
+    mir::ExprId summary, std::optional<mir::ExprId> on) {
   const mir::TypeId erased =
       mir::ErasedPointer(unit.types, support::Mutability::kReadOnly);
   ActOnReport(
-      unit, block, report, entry,
+      unit, block, report, support::BuiltinFn::kAccessReportReportCellsRead,
       {summary,
        on.has_value()
            ? block.Add(
@@ -786,20 +797,37 @@ auto BuildContinuousWaitStmt(
       sensitivity_list);
 }
 
+namespace {
+
+// The wait `entry` builds from the record `summary` of what a body accesses
+// and the object that body runs on, `frame`'s own.
+auto HoldRecordedWait(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    support::BuiltinFn entry, mir::ConstantId summary) -> HeldWait {
+  mir::Builder block = frame.Builder();
+  const mir::TypeId wait_type = mir::WaitBuiltBy(unit.types, entry);
+  const mir::ExprId on = block.Add(
+      mir::Expr{
+          .data =
+              mir::CastExpr{
+                  .operand = block.Read(block.Add(MakeSelfRefExpr(frame)))},
+          .type =
+              mir::ErasedPointer(unit.types, support::Mutability::kReadOnly)});
+  return HeldWait{
+      .local = DeclareLocal(
+          frame, block.Add(
+                     mir::MakeCallExpr(
+                         mir::Direct{.target = entry},
+                         {mir::BuildConstantAddress(unit, summary, block), on},
+                         wait_type))),
+      .type = wait_type};
+}
+
+}  // namespace
+
 auto HoldImplicitList(
     const WalkFrame& frame, const ExprLowerer& lowerer, mir::ConstantId summary)
     -> HeldWait {
-  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  mir::Builder block = frame.Builder();
-  const mir::LocalId pointer = DeclareReport(
-      unit, frame, support::BuiltinFn::kAccessReportForImplicitList);
-  StateBodyAccesses(
-      unit, block, pointer, support::BuiltinFn::kAccessReportReportAccesses,
-      mir::BuildConstantAddress(unit, summary, block),
-      block.Read(block.Add(MakeSelfRefExpr(frame))));
-  ActOnReport(
-      unit, block, pointer,
-      support::BuiltinFn::kAccessReportSettleAsImplicitList, {});
   const support::BuiltinFn waiting = [&] {
     switch (lowerer.Owner().CombinationalUpdates()) {
       case support::CombinationalUpdates::kPerChange:
@@ -809,16 +837,14 @@ auto HoldImplicitList(
     }
     throw InternalError("HoldImplicitList: unknown combinational updates");
   }();
-  const mir::TypeId wait_type = mir::WaitBuiltBy(unit.types, waiting);
-  return HeldWait{
-      .local = DeclareLocal(
-          frame,
-          block.Add(
-              mir::MakeCallExpr(
-                  mir::Direct{.target = waiting},
-                  {block.ReadLocal(pointer, unit.builtins.access_report_ptr)},
-                  wait_type))),
-      .type = wait_type};
+  return HoldRecordedWait(lowerer.Owner().Unit(), frame, waiting, summary);
+}
+
+auto HoldContinuousWait(
+    const WalkFrame& frame, const mir::CompilationUnit& unit,
+    mir::ConstantId summary) -> HeldWait {
+  return HoldRecordedWait(
+      unit, frame, support::BuiltinFn::kWaitContinuouslyOnReads, summary);
 }
 
 auto StateDriveWritten(

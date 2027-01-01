@@ -10,6 +10,7 @@
 #include "lyra/support/integral_operation.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/machine_signature.hpp"
+#include "lyra/support/start_kind.hpp"
 
 namespace lyra::support {
 
@@ -2360,23 +2361,29 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "wait_per_change_on_implicit_list",
           .declaration = RuntimeFunction("WaitPerChangeOnImplicitList"),
           .builds_wait = LibraryDecl::kStandingWait,
-          .as_a_reaction = BuiltinFn::kReactionWaitsPerChangeOnImplicitList,
+          .recorded_wait = RecordedWait::kImplicitListPerChange,
           .takes_the_location = false};
     case BuiltinFn::kWaitPerIntervalOnImplicitList:
       return {
           .name = "wait_per_interval_on_implicit_list",
           .declaration = RuntimeFunction("WaitPerIntervalOnImplicitList"),
           .builds_wait = LibraryDecl::kPerIntervalWait,
-          .as_a_reaction = BuiltinFn::kReactionWaitsPerIntervalOnImplicitList,
+          .recorded_wait = RecordedWait::kImplicitListPerInterval,
           .takes_the_location = false};
     case BuiltinFn::kWaitContinuouslyOn:
       return {
           .name = "wait_continuously_on",
           .declaration = RuntimeFunction("WaitContinuouslyOn"),
           .builds_wait = LibraryDecl::kContinuousWait,
-          .as_a_reaction = BuiltinFn::kReactionWaitsContinuouslyOn,
           .takes_the_location = false,
           .operands = {kElements}};
+    case BuiltinFn::kWaitContinuouslyOnReads:
+      return {
+          .name = "wait_continuously_on_reads",
+          .declaration = RuntimeFunction("WaitContinuouslyOnReads"),
+          .builds_wait = LibraryDecl::kContinuousWait,
+          .recorded_wait = RecordedWait::kContinuous,
+          .takes_the_location = false};
     case BuiltinFn::kWaitOnEventOrder:
       return {
           .name = "wait_on_event_order",
@@ -2394,11 +2401,6 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "access_report_for_waited_evaluation",
           .declaration = StaticFactory{"ForWaitedEvaluation"},
-          .takes_the_location = false};
-    case BuiltinFn::kAccessReportForImplicitList:
-      return {
-          .name = "access_report_for_implicit_list",
-          .declaration = StaticFactory{"ForImplicitList"},
           .takes_the_location = false};
     case BuiltinFn::kAccessReportForConstantEvaluation:
       return {
@@ -2418,20 +2420,10 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"AddObject"},
           .acts_on_object_as = LibraryDecl::kObjectRoot,
           .takes_the_location = false};
-    case BuiltinFn::kAccessReportReportAccesses:
-      return {
-          .name = "access_report_report_accesses",
-          .declaration = Method{"ReportAccesses"},
-          .takes_the_location = false};
     case BuiltinFn::kAccessReportReportCellsRead:
       return {
           .name = "access_report_report_cells_read",
           .declaration = Method{"ReportCellsRead"},
-          .takes_the_location = false};
-    case BuiltinFn::kAccessReportSettleAsImplicitList:
-      return {
-          .name = "access_report_settle_as_implicit_list",
-          .declaration = Method{"SettleAsImplicitList"},
           .takes_the_location = false};
     case BuiltinFn::kAccessReportEvaluatesAsConstant:
       return {
@@ -3744,24 +3736,6 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "reaction_waits_on",
           .declaration = RuntimeFunction("ReactionWaitsOn"),
-          .takes_the_location = false,
-          .operands = {kMachine, kElements}};
-    case BuiltinFn::kReactionWaitsPerChangeOnImplicitList:
-      return {
-          .name = "reaction_waits_per_change_on_implicit_list",
-          .declaration =
-              RuntimeFunction("ReactionWaitsPerChangeOnImplicitList"),
-          .takes_the_location = false};
-    case BuiltinFn::kReactionWaitsPerIntervalOnImplicitList:
-      return {
-          .name = "reaction_waits_per_interval_on_implicit_list",
-          .declaration =
-              RuntimeFunction("ReactionWaitsPerIntervalOnImplicitList"),
-          .takes_the_location = false};
-    case BuiltinFn::kReactionWaitsContinuouslyOn:
-      return {
-          .name = "reaction_waits_continuously_on",
-          .declaration = RuntimeFunction("ReactionWaitsContinuouslyOn"),
           .takes_the_location = false,
           .operands = {kMachine, kElements}};
     case BuiltinFn::kRegisterFinal:

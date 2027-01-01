@@ -63,13 +63,22 @@ auto FormOf(LoopOrder order) -> support::ReactionForm {
   throw InternalError("mir_transform: a loop of no order");
 }
 
+// A wait that follows from what a body accesses: which wait, and the unit's
+// record of the accesses.
+struct WaitOnAccesses {
+  support::RecordedWait wait;
+  mir::ConstantId accesses;
+};
+
 // Where a body that fits the rule keeps what the split takes apart: the
-// statements before its loop; the loop's block, and the path from it through
-// blocks holding nothing but one block each to the block whose statements the
-// loop runs; the order that block runs in and the statement stopping at its
-// head; and the local holding the wait.
+// statements before its loop, less the one declaring a wait on what the body
+// accesses, which `waits_on` states instead; the loop's block, and the path
+// from it through blocks holding nothing but one block each to the block whose
+// statements the loop runs; the order that block runs in and the statement
+// stopping at its head; and the local holding the wait.
 struct ReactionShape {
   std::vector<mir::StmtId> before_loop;
+  std::optional<WaitOnAccesses> waits_on;
   mir::BlockId loop;
   std::vector<mir::BlockId> inner_blocks;
   mir::StmtId stop;
@@ -77,18 +86,60 @@ struct ReactionShape {
   mir::LocalId wait_local;
 };
 
-// The entry that makes a reaction wait as the wait `data` builds would, where
-// `data` is a call of a library entry that has one.
-auto ReactionWaitOf(const mir::ExprData& data)
-    -> std::optional<support::BuiltinFn> {
+// The library entry `data` calls on no receiver, none where it calls none.
+auto EntryCalled(const mir::ExprData& data)
+    -> std::optional<support::RuntimeEntry> {
   const auto* call = std::get_if<mir::CallExpr>(&data);
   const auto* direct =
       call != nullptr ? std::get_if<mir::Direct>(&call->callee) : nullptr;
   const auto* entry = direct != nullptr && !direct->receiver.has_value()
                           ? std::get_if<support::BuiltinFn>(&direct->target)
                           : nullptr;
-  return entry != nullptr ? support::RuntimeEntryOf(*entry).as_a_reaction
+  return entry != nullptr ? std::optional{support::RuntimeEntryOf(*entry)}
                           : std::nullopt;
+}
+
+// The entry that makes a reaction wait as the wait `data` builds would, where
+// `data` is a call of a library entry that has one.
+auto ReactionWaitOf(const mir::ExprData& data)
+    -> std::optional<support::BuiltinFn> {
+  const std::optional<support::RuntimeEntry> entry = EntryCalled(data);
+  return entry.has_value() ? entry->as_a_reaction : std::nullopt;
+}
+
+// Whether `operand` is the value of `local`, its type converted or not.
+auto IsValueOf(const mir::Block& block, mir::ExprId operand, mir::LocalId local)
+    -> bool {
+  const mir::Expr* expr = &block.exprs.Get(operand);
+  if (const auto* cast = std::get_if<mir::CastExpr>(&expr->data)) {
+    expr = &block.exprs.Get(cast->operand);
+  }
+  const auto* copy = std::get_if<mir::CopyExpr>(&expr->data);
+  return copy != nullptr &&
+         mir::ReferencedLocal(block.exprs.Get(copy->place).data) == local;
+}
+
+// The wait `decl`, a statement of `block`, declares, where that is one on what
+// a body accesses, run on the object `self` holds.
+auto WaitOnAccessesOf(
+    const mir::Block& block, const mir::LocalDeclStmt& decl, mir::LocalId self)
+    -> std::optional<WaitOnAccesses> {
+  if (!decl.init.has_value()) {
+    return std::nullopt;
+  }
+  const mir::Expr& built = block.exprs.Get(*decl.init);
+  const std::optional<support::RuntimeEntry> entry = EntryCalled(built.data);
+  if (!entry.has_value() || !entry->recorded_wait.has_value()) {
+    return std::nullopt;
+  }
+  const std::vector<mir::ExprId>& operands =
+      std::get<mir::CallExpr>(built.data).arguments;
+  const std::optional<mir::ConstantId> accesses =
+      mir::ConstantAddressedBy(block, operands.at(0));
+  if (!accesses.has_value() || !IsValueOf(block, operands.at(1), self)) {
+    return std::nullopt;
+  }
+  return WaitOnAccesses{.wait = *entry->recorded_wait, .accesses = *accesses};
 }
 
 // Whether the wait `decl` declares, a statement of `block`, is built by an
@@ -274,9 +325,10 @@ auto IsEnteredOnItsObjectAlone(
 // bare return; the loop's body stopping at its last statement, or at its first
 // where the statements before the loop never return, and nowhere else, and
 // never leaving the loop; that stop parked on a wait the statements before the
-// loop declared, built by an entry that makes a reaction wait the same way; and
-// nothing else they declared named in the loop, the wait named by the stop
-// alone. `decl` is a body entered on its object alone.
+// loop declared, on what the body accesses and the last of them, or built by an
+// entry that makes a reaction wait the same way; and nothing else they declared
+// named in the loop, the wait named by the stop alone. `decl` is a body entered
+// on its object alone.
 auto MatchReaction(
     const mir::CompilationUnit& unit, const mir::CallableDecl& decl)
     -> std::optional<ReactionShape> {
@@ -367,6 +419,7 @@ auto MatchReaction(
     return unit.types.Get(code.locals.Get(local).type).IsAWait();
   };
   std::optional<mir::LocalId> wait_local;
+  std::optional<WaitOnAccesses> waits_on;
   for (const mir::StmtId id : before_loop) {
     const mir::Stmt& stmt = body.stmts.Get(id);
     const diag::FailureContext at(stmt.span);
@@ -374,7 +427,15 @@ auto MatchReaction(
     if (decl == nullptr || !is_a_wait(decl->target)) {
       continue;
     }
-    if (wait_local.has_value() || !BuiltForAReaction(body, *decl)) {
+    if (wait_local.has_value()) {
+      return std::nullopt;
+    }
+    // The run builds a wait on what the body accesses once the setup is over,
+    // so nothing may stand between it and the loop.
+    if (id == before_loop.back()) {
+      waits_on = WaitOnAccessesOf(body, *decl, *code.receiver);
+    }
+    if (!waits_on.has_value() && !BuiltForAReaction(body, *decl)) {
       return std::nullopt;
     }
     wait_local = decl->target;
@@ -420,8 +481,12 @@ auto MatchReaction(
     return std::nullopt;
   }
 
+  const std::span<const mir::StmtId> set_up =
+      waits_on.has_value() ? before_loop.first(before_loop.size() - 1)
+                           : before_loop;
   return ReactionShape{
-      .before_loop = {before_loop.begin(), before_loop.end()},
+      .before_loop = {set_up.begin(), set_up.end()},
+      .waits_on = waits_on,
       .loop = loop->scope,
       .inner_blocks = std::move(inner_blocks),
       .stop = stop,
@@ -429,12 +494,13 @@ auto MatchReaction(
       .wait_local = *wait_local};
 }
 
-// How a rewritten process was compiled: its setup, its pass where it has one,
-// and how the run calls them.
+// How a rewritten process was compiled: its setup and its pass, where it has
+// each, how the run calls them, and what it waits for where no setup says.
 struct ReactionParts {
-  mir::CallableId setup;
+  std::optional<mir::CallableId> setup;
   std::optional<mir::CallableId> pass;
   support::ReactionForm form;
+  std::optional<WaitOnAccesses> waits_on;
 };
 
 // Each rewritten process, by its callable, and how it was compiled.
@@ -543,7 +609,7 @@ auto LoopBody(const mir::Block& body, const ReactionShape& shape)
   return *runs;
 }
 
-// The statements before the loop: where the body builds its wait, the setup
+// The statements before the loop: where one of them builds the wait, the setup
 // makes the reaction it was handed wait the same way, holding what the wait
 // would, so the reaction ends it with itself however the setup leaves. What the
 // wait is built from is made as the body makes it, in the steps of any block
@@ -724,23 +790,16 @@ auto RegistersRewrittenProcess(
 
 // The constant `operand` is the address of, which an entry handing the run a
 // static process is handed its definition as.
-auto AddressedConstant(const mir::Block& block, mir::ExprId operand)
+auto RegisteredDefinition(const mir::Block& block, mir::ExprId operand)
     -> mir::ConstantId {
-  const auto* address =
-      std::get_if<mir::AddressOfExpr>(&block.exprs.Get(operand).data);
-  const auto* named = address != nullptr
-                          ? std::get_if<mir::ReferenceExpr>(
-                                &block.exprs.Get(address->operand).data)
-                          : nullptr;
-  const auto* constant = named != nullptr
-                             ? std::get_if<mir::ConstantRef>(&named->target)
-                             : nullptr;
-  if (constant == nullptr) {
+  const std::optional<mir::ConstantId> constant =
+      mir::ConstantAddressedBy(block, operand);
+  if (!constant.has_value()) {
     throw InternalError(
         "mir_transform: a process is registered with a definition that is no "
         "constant of the unit -- please report this as a bug");
   }
-  return constant->constant;
+  return *constant;
 }
 
 // The unit's record of how the process `process_definition` states was
@@ -750,23 +809,29 @@ auto InternReactionDefinition(
     mir::ConstantId process_definition) -> mir::ConstantId {
   using Record = abi::ReactionDefinition;
   mir::LibraryRecordBuilder<Record> record(unit);
-  record.Set(
-      &Record::setup, mir::AddressConstant(
-                          mir::FunctionRef{.callable = parts.setup},
-                          record.TypeOf(&Record::setup)));
-  record.Set(
-      &Record::pass, parts.pass.has_value()
-                         ? mir::AddressConstant(
-                               mir::FunctionRef{.callable = *parts.pass},
-                               record.TypeOf(&Record::pass))
-                         : mir::NullConstant());
+  const auto part = [&](auto member, std::optional<mir::CallableId> callable) {
+    record.Set(
+        member, callable.has_value()
+                    ? mir::AddressConstant(
+                          mir::FunctionRef{.callable = *callable},
+                          record.TypeOf(member))
+                    : mir::NullConstant());
+  };
+  part(&Record::setup, parts.setup);
+  part(&Record::pass, parts.pass);
   record.Set(
       &Record::form,
       mir::NumberConstant(static_cast<std::int64_t>(parts.form)));
   record.Set(
-      &Record::process, mir::AddressConstant(
-                            mir::ConstantRef{.constant = process_definition},
-                            unit.constants.Get(process_definition).type));
+      &Record::wait, mir::NumberConstant(
+                         parts.waits_on.has_value()
+                             ? static_cast<std::int64_t>(parts.waits_on->wait)
+                             : 0));
+  record.Set(
+      &Record::waits_on, parts.waits_on.has_value()
+                             ? mir::AddressOf(unit, parts.waits_on->accesses)
+                             : mir::NullConstant());
+  record.Set(&Record::process, mir::AddressOf(unit, process_definition));
   return std::move(record).Intern();
 }
 
@@ -801,7 +866,7 @@ auto RewriteRegistrations(
                 unit,
                 InternReactionDefinition(
                     unit, rewritten.at(registration->process),
-                    AddressedConstant(from, handed.at(hands.definition_at))),
+                    RegisteredDefinition(from, handed.at(hands.definition_at))),
                 rebuild));
         return mir::MakeCallExpr(
             mir::Direct{.target = hands.as_a_reaction}, std::move(operands),
@@ -836,14 +901,17 @@ auto SplitReactions(mir::CompilationUnit unit) -> mir::CompilationUnit {
       }
       const diag::FailureContext declared_at(process.code.span);
       if (std::optional<ReactionShape> shape = MatchReaction(unit, process)) {
-        setups.emplace(callable, SetupOf(unit, process.code, *shape));
+        if (!shape->before_loop.empty()) {
+          setups.emplace(callable, SetupOf(unit, process.code, *shape));
+        }
         shapes.emplace(callable, *std::move(shape));
       } else if (!StopsWithin(*process.code.body, std::nullopt)) {
         rewritten.emplace(
             callable, ReactionParts{
                           .setup = callable,
                           .pass = std::nullopt,
-                          .form = support::ReactionForm::kRunsOnce});
+                          .form = support::ReactionForm::kRunsOnce,
+                          .waits_on = std::nullopt});
       }
     }
   }
@@ -858,13 +926,17 @@ auto SplitReactions(mir::CompilationUnit unit) -> mir::CompilationUnit {
         unit.CallablesOf(owner).callables;
     for (const mir::CallableId callable : declared) {
       if (const auto shape = shapes.find(callable); shape != shapes.end()) {
-        const mir::CallableId setup = unit.AddClassCallable(
-            owner, std::nullopt, std::move(setups.at(callable)));
+        std::optional<mir::CallableId> setup;
+        if (const auto code = setups.find(callable); code != setups.end()) {
+          setup = unit.AddClassCallable(
+              owner, std::nullopt, std::move(code->second));
+        }
         rewritten.emplace(
             callable, ReactionParts{
                           .setup = setup,
                           .pass = callable,
-                          .form = FormOf(shape->second.order)});
+                          .form = FormOf(shape->second.order),
+                          .waits_on = shape->second.waits_on});
       }
     }
   }
