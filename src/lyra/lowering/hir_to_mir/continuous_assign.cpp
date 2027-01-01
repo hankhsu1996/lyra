@@ -728,10 +728,18 @@ class ContinuousDriveLowerer {
       const WalkFrame& ctor_frame, mir::ConstantId accesses) const
       -> diag::Result<mir::CallableCode>;
 
+  // Whether each pass of the drive reads the variables it waits for, writes
+  // what that gives as it runs, and does nothing else, so a pass run again
+  // with none of them changed writes what is there. A function of the source
+  // reads what its own text says, and one waited for by comparing its value is
+  // not told apart from the storage around it.
+  [[nodiscard]] auto OnlyReadsWhatItWaitsFor() const -> bool;
+
   // The record of what the drive accesses: what it reads, which it waits for,
   // and, where the run is told ahead what it accesses, the places it writes as
-  // each pass of it runs.
-  [[nodiscard]] auto RecordAccesses(const WalkFrame& ctor_frame) const
+  // each pass of it runs; `only_reads_what_it_waits_for` is the answer above.
+  [[nodiscard]] auto RecordAccesses(
+      const WalkFrame& ctor_frame, bool only_reads_what_it_waits_for) const
       -> diag::Result<mir::ConstantId>;
 
   // Whether the run is told ahead what the drive accesses: where the unit
@@ -1340,12 +1348,33 @@ auto ContinuousDriveLowerer::BuildBody(
           -> diag::Result<void> { return AppendBody(entry_frame, accesses); });
 }
 
+auto ContinuousDriveLowerer::OnlyReadsWhatItWaitsFor() const -> bool {
+  const auto* source = std::get_if<hir::ExprId>(&drive_->source);
+  const hir::ExpressionArenas& code = lowerer_->HirScope().code;
+  if (source == nullptr || drive_->delay.has_value() ||
+      !OnlyAccessesStorage(lowerer_->Owner().Hir(), code, *source) ||
+      !std::ranges::all_of(
+          drive_->sensitivity, [](const hir::StaticPrefix& read) {
+            return std::holds_alternative<hir::WholeCell>(read.part) ||
+                   hir::PositionsOf(read.part).change_told;
+          })) {
+    return false;
+  }
+  ExprLowerer expr_lowerer = lowerer_->Expressions();
+  return !DemandedReads(
+              expr_lowerer, code.Trees(),
+              NumberedAsRecorded(drive_->sensitivity), {})
+              .WhyUnread(*source)
+              .has_value();
+}
+
 auto ContinuousDriveLowerer::TellsItsAccesses() const -> bool {
   return !drive_->delay.has_value() &&
          lowerer_->Owner().ProcessHints().States(support::ProcessHint::kWrites);
 }
 
-auto ContinuousDriveLowerer::RecordAccesses(const WalkFrame& ctor_frame) const
+auto ContinuousDriveLowerer::RecordAccesses(
+    const WalkFrame& ctor_frame, bool only_reads_what_it_waits_for) const
     -> diag::Result<mir::ConstantId> {
   UnitLowerer& unit_lowerer = lowerer_->Owner();
   AccessSummaryBuilder record(
@@ -1368,6 +1397,7 @@ auto ContinuousDriveLowerer::RecordAccesses(const WalkFrame& ctor_frame) const
       !stated) {
     return std::unexpected(std::move(stated.error()));
   }
+  if (only_reads_what_it_waits_for) record.SetOnlyAccessesStorage();
   return InternSummary(Unit(), std::move(record).Build());
 }
 
@@ -1489,10 +1519,12 @@ auto LowerContinuousDrive(
   if (auto told = lowering.TellVariablesDriven(init_frame); !told) {
     return std::unexpected(std::move(told.error()));
   }
-  auto accesses = lowering.RecordAccesses(ctor_frame);
+  const bool only_reads = lowering.OnlyReadsWhatItWaitsFor();
+  auto accesses = lowering.RecordAccesses(ctor_frame, only_reads);
   if (!accesses) return std::unexpected(std::move(accesses.error()));
   auto body = lowering.BuildBody(ctor_frame, *accesses);
   if (!body) return std::unexpected(std::move(body.error()));
+  body->is_idempotent = only_reads;
   auto demanded = lowering.BuildDemanded(ctor_frame);
   if (!demanded) return std::unexpected(std::move(demanded.error()));
   return ProcessCode{

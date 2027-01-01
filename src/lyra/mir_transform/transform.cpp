@@ -24,6 +24,7 @@
 #include "lyra/mir_transform/expand_wide_integrals.hpp"
 #include "lyra/mir_transform/inst_simplify.hpp"
 #include "lyra/mir_transform/loop_idiom_recognize.hpp"
+#include "lyra/mir_transform/merge_processes.hpp"
 #include "lyra/mir_transform/merge_writes.hpp"
 #include "lyra/mir_transform/outline_writes.hpp"
 #include "lyra/mir_transform/pass.hpp"
@@ -74,13 +75,16 @@ using Step = std::variant<Conversion, Pass>;
 // conversion, which then settles in the functions it adds what it settles in
 // every other: where a failure is reported, the order of an evaluation and
 // where a large value lies.
-constexpr std::array<Step, 6> kPipeline{
+// MergeProcesses reads which processes a scope registers and as what, so it
+// follows SplitReactions, which gives each the body another can call.
+constexpr std::array<Step, 7> kPipeline{
     Pass{.name = "InstSimplify", .run_on_body = InstSimplifyOnBody},
     Pass{.name = "LoopIdiomRecognize", .run_on_body = LoopIdiomRecognizeOnBody},
     Pass{.name = "MergeWrites", .run_on_body = MergeWritesOnBody},
     Pass{.name = "OutlineWrites", .run_on_unit = OutlineWrites},
     Conversion{.into = mir::Phase::kLegalized, .passes = kBuiltToLegalized},
     Pass{.name = "SplitReactions", .run_on_unit = SplitReactions},
+    Pass{.name = "MergeProcesses", .run_on_unit = MergeProcesses},
 };
 
 auto PhaseName(mir::Phase phase) -> std::string_view {

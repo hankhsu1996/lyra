@@ -1,8 +1,9 @@
 // N continuous assignments written in one scope (LRM 10.3), each reading an
-// element of its own and the one value all of them read, and one procedure that
-// changes one element at time 1. A step adds an assignment's body and its
-// record, which says what it waits for, and to the run a process and the two
-// places its wait, built from that record, watches.
+// element of its own and the one value all of them read, so no two rest on the
+// same inputs and each runs by itself, and one procedure that changes one
+// element at time 1. A step adds an assignment's body and its record, and to
+// the run a process and the two places its wait, built from that record,
+// watches.
 // @each-adds: bytes,
 // @each-adds: mir.callables 1, lir.functions 1,
 // @each-adds: mir.constants 8, lir.constants 8, mir.static data 1,

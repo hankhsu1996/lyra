@@ -41,6 +41,7 @@ constexpr void ForEachLibraryRecord(const Visit& visit) {
   visit.template operator()<ProcedureDescription>(Decl::kProcedureDescription);
   visit.template operator()<ProcessDefinition>(Decl::kProcessDefinition);
   visit.template operator()<ReactionDefinition>(Decl::kReactionDefinition);
+  visit.template operator()<JoinedProcess>(Decl::kJoinedProcess);
   visit.template operator()<ClassObjectInfo>(Decl::kClassObjectInfo);
   visit.template operator()<InterfaceRow>(Decl::kInterfaceRow);
   visit.template operator()<ResolvedDefinition>(Decl::kResolvedDefinition);

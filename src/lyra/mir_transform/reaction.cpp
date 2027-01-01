@@ -39,6 +39,7 @@
 #include "lyra/mir_transform/block_rebuild.hpp"
 #include "lyra/mir_transform/node_ref.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/library_decl.hpp"
 #include "lyra/support/linkage.hpp"
 #include "lyra/support/mutability.hpp"
 #include "lyra/support/start_kind.hpp"
@@ -555,6 +556,7 @@ auto PassCodeOf(
   code.result_type = unit.builtins.void_type;
   code.named_locals = process.named_locals;
   code.span = process.span;
+  code.is_idempotent = process.is_idempotent;
   return PassCode{.code = std::move(code), .object = object};
 }
 
@@ -832,6 +834,12 @@ auto InternReactionDefinition(
                              ? mir::AddressOf(unit, parts.waits_on->accesses)
                              : mir::NullConstant());
   record.Set(&Record::process, mir::AddressOf(unit, process_definition));
+  record.Set(
+      &Record::joined,
+      mir::ViewOf(
+          unit,
+          mir::LibraryTypeOf(unit.types, support::LibraryDecl::kJoinedProcess),
+          {}));
   return std::move(record).Intern();
 }
 

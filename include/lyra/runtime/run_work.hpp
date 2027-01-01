@@ -16,8 +16,10 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/demanded_waits.hpp"
+#include "lyra/runtime/joined_reactions.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/support/region.hpp"
@@ -96,6 +98,11 @@ struct RunWork {
   // forking or deferring makes none, so this follows the design and not how
   // long it runs.
   std::uint64_t procedures_kept = 0;
+  // How many reactions were made to run several processes as one, and how many
+  // times the processes of one the compiler joined were run each by itself
+  // instead, by why.
+  std::uint64_t reactions_running_several = 0;
+  std::array<std::uint64_t, kRunsApartCount> reactions_taken_apart{};
 };
 
 // What one owner of the run's work took of the run's time and memory: a
@@ -185,16 +192,21 @@ struct ProcedureWork {
   std::uint64_t woken = 0;
   // Of a procedure that waits at one place of its text, each place of that
   // wait, in its order. It is woken through none of them where it is carried
-  // on or started again.
+  // on or started again. Of one that ran with others as one and then by itself,
+  // each place they all waited on and then each of its own, which begin at
+  // `waits_from`.
   std::vector<InputWork, UncountedAllocator<InputWork>> inputs;
+  std::size_t waits_from = 0;
   // How many times it was asked what its result rests on, how many times it
   // went from waiting for every input to being away from some, and how many
-  // times each thing ended that.
+  // times each thing ended that. One that runs with others as one may go away
+  // with them having never been asked itself.
   std::uint64_t asked = 0;
   std::uint64_t stopped_waiting = 0;
   std::array<std::uint64_t, kWaitsAgainCount> waited_again{};
-  // Why it is never asked, none where it may be and for a procedure that is no
-  // static process.
+  // Why it waits on every input throughout, which is why it is never asked;
+  // none where it may be asked, where it has been away from some, and for a
+  // procedure that is no static process.
   std::optional<support::WaitsOnEveryInput> waits_on_every_input;
   Usage usage;
 };
@@ -333,8 +345,17 @@ struct KeptWork {
   auto RunsAgain(const Schedulable& scheduled) -> bool;
   [[nodiscard]] auto WorkOf(support::Region region) -> RegionWork&;
   [[nodiscard]] auto WorkOf(ProcedureRef procedure) -> ProcedureWork&;
-  // The same, of the procedure an execution runs as.
-  [[nodiscard]] auto WorkOf(const Schedulable& scheduled) -> ProcedureWork&;
+  // Hands `count` the work of each procedure `scheduled` runs as: of its own,
+  // or of each of those a reaction runs as one, which are one in all it does.
+  void ForEachWorkOf(
+      const Schedulable& scheduled,
+      base::FunctionRef<void(ProcedureWork&)> count);
+  void CountWoken(const Schedulable& scheduled);
+  // Where a run of a procedure is counted, or of what runs as one; nowhere for
+  // a reaction running several as one, which has each of them counted by
+  // itself.
+  [[nodiscard]] auto WorkOfRun(ProcedureRef procedure) -> ProcedureWork*;
+  [[nodiscard]] auto WorkOfRun(const Schedulable& scheduled) -> ProcedureWork*;
   // The changes told and the effects scheduled so far, which a run of a
   // procedure that tells nothing leaves as it was.
   [[nodiscard]] auto ToldAndScheduled() const -> std::uint64_t {
@@ -432,7 +453,10 @@ class ProcedureRunUnderWay {
   explicit ProcedureRunUnderWay(const Running& running) : charged_(running) {
     if constexpr (kCounts) {
       KeptWork& kept = TheKeptWork();
-      work_ = &kept.WorkOf(running);
+      work_ = kept.WorkOfRun(running);
+      if (work_ == nullptr) {
+        return;
+      }
       ++work_->runs;
       before_ = kept.ToldAndScheduled();
       within_outer_before_ = std::exchange(kept.done_by_runs_within, 0);
@@ -440,6 +464,9 @@ class ProcedureRunUnderWay {
   }
   ~ProcedureRunUnderWay() {
     if constexpr (kCounts) {
+      if (work_ == nullptr) {
+        return;
+      }
       KeptWork& kept = TheKeptWork();
       const std::uint64_t done = kept.ToldAndScheduled() - before_;
       if (done == kept.done_by_runs_within) {

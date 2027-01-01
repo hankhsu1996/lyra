@@ -359,7 +359,7 @@ void PlaceReached(
   if constexpr (kKeepsStatistics) {
     KeptWork& kept = TheKeptWork();
     ++kept.counts.executions_woken;
-    ++kept.WorkOf(reaction).woken;
+    kept.CountWoken(reaction);
     reaction.CountWokenThrough(reached_by());
   }
 }

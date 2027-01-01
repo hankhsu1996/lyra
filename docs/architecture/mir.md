@@ -1086,9 +1086,12 @@ discipline in general).
   above and asks nothing of the language: that a process is a coroutine is this compiler's
   representation. Where the wait of such a body follows from what its record says it accesses -- a
   continuous assignment, an `always_comb`, an `always_latch` -- the record states which wait it is
-  and the run builds it, so no unit holds code that does. A rewrite that changes a body's signature
-  applies only to a body nothing outside the unit names, as LLVM rewrites a signature only under
-  local linkage.
+  and the run builds it, so no unit holds code that does. Reactions of one object that work out
+  values from the same inputs become one, whose pass calls theirs in the order they read each other
+  and whose record names each of them as it runs by itself. Which ones those are is read off the
+  constants each registration hands the run, so nothing about the source is worked out again. A
+  rewrite that changes a body's signature applies only to a body nothing outside the unit names, as
+  LLVM rewrites a signature only under local linkage.
 - The verification asks of a unit what its phase requires; it is verified once, as it leaves the
   rewrites, since that is the form every consumer reads, or, where a build asks, as lowered, on
   reaching each phase and after each optional rewrite; a dump, which a person reads rather than a
@@ -1581,11 +1584,12 @@ reference -- is entered on that value, which is the object the function belongs 
 Current implementation: the rewrites are named `InstSimplify`, `LoopIdiomRecognize`, `MergeWrites`
 and `OutlineWrites` (optional, on the built unit), the conversion into the legalized phase
 `ExpandWideIntegrals`, `ElaborateHandleDerefs`, `StateCallerLocations`, `OrderEvaluation` and
-`BoundFrames`, and `SplitReactions` (optional, on the legalized unit). `--mir-enable-passes=-<name>`
-skips an optional one, `--mir-enable-passes=none` every one, and `--mir-verify-each` asks for every
-check, LIR's included, each rewrite being a span of `--time-trace`. The runtime library's entries
-are the closed enumeration `support::BuiltinFn`, each with one row of `support::RuntimeEntry`.
-`tools/policy/check_architecture.py` holds part of invariant 19: A013 that some `switch` names an
-enumeration's alternatives, A020 against a `default:` arm, A021 against a visit arm naming no
-alternative, and A016 both consumers to every node alternative. No rule finds a consumer comparing
-with `==`, and A020's standing list names the switches still carrying a catch-all.
+`BoundFrames`, and `SplitReactions` and `MergeProcesses` (optional, on the legalized unit).
+`--mir-enable-passes=-<name>` skips an optional one, `--mir-enable-passes=none` every one, and
+`--mir-verify-each` asks for every check, LIR's included, each rewrite being a span of
+`--time-trace`. The runtime library's entries are the closed enumeration `support::BuiltinFn`, each
+with one row of `support::RuntimeEntry`. `tools/policy/check_architecture.py` holds part of
+invariant 19: A013 that some `switch` names an enumeration's alternatives, A020 against a `default:`
+arm, A021 against a visit arm naming no alternative, and A016 both consumers to every node
+alternative. No rule finds a consumer comparing with `==`, and A020's standing list names the
+switches still carrying a catch-all.

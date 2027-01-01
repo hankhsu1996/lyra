@@ -652,6 +652,16 @@ class NetName {
   void ForEachWaitListReachedBy(
       const VariablePart& written, base::FunctionRef<void(WaitsReached)> visit);
 
+  // Whether one driver alone, attached under any name, drives each position a
+  // write of `written` of this name lands in; and every net having a name over
+  // one of those positions, visited, some of them more than once. Read once
+  // settled.
+  [[nodiscard]] auto OneDriverDecides(const VariablePart& written) const
+      -> bool;
+  void ForEachNetSharing(
+      const VariablePart& written,
+      base::FunctionRef<void(const ConnectableNet&)> visit) const;
+
   // Visits each list of waits a write of every position of the name reaches,
   // under every name of its physical nets: what the whole net handed over by
   // the walk above stands for.
@@ -1149,6 +1159,17 @@ class ConnectableNet : public Observable {
   // handed as the whole net.
   void ForEachWaitListWrittenReaches(
       const VariablePart& written, base::FunctionRef<void(WaitsReached)> visit);
+
+  // Whether one driver alone drives each position a write of `written` of the
+  // net lands in, under whatever name it was attached. Read once settled.
+  [[nodiscard]] auto OneDriverDecides(const VariablePart& written) const
+      -> bool;
+
+  // Visits every net showing a position a write of `written` of this one lands
+  // in, this one included, some of them more than once. Read once settled.
+  void ForEachNetSharing(
+      const VariablePart& written,
+      base::FunctionRef<void(const ConnectableNet&)> visit) const;
 
   // Visits each list of waits a write of every position of the net reaches,
   // under every net of the simulated net it is part of.

@@ -50,7 +50,7 @@ class CountedRun {
     if constexpr (kKeepsStatistics) {
       KeptWork& kept = TheKeptWork();
       ++kept.counts.clocked_processes_run;
-      ++kept.WorkOf(*process.reaction).woken;
+      kept.CountWoken(*process.reaction);
       process.reaction->CountWokenThrough(*process.clock_wait);
     }
   }
@@ -227,7 +227,7 @@ auto ClockedEdge::RunQueued(RuntimeEffects& effects) -> bool {
       {
         const CountedRun counted(*process);
         ++ran_uncounted;
-        runtime.RunExecution(reaction, evaluating);
+        runtime.RunExecution<kKeepsStatistics>(reaction, evaluating);
       }
       // An error ends the process and leaves this turn, so one that comes here
       // stands; and as it only schedules updates, every place it read holds

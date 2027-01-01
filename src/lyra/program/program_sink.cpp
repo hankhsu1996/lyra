@@ -105,7 +105,7 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_reaction_waits_on", &lyra_rt_reaction_waits_on);
   add("lyra_rt_register_coroutine", &lyra_rt_register_coroutine);
   add("lyra_rt_register_reaction", &lyra_rt_register_reaction);
-  add("lyra_rt_seed_carried_driver", &lyra_rt_seed_carried_driver);
+  add("lyra_rt_seed_unregistered_process", &lyra_rt_seed_unregistered_process);
   add("lyra_rt_register_final", &lyra_rt_register_final);
   add("lyra_rt_start_assertion_action", &lyra_rt_start_assertion_action);
   add("lyra_rt_call_assertion_action", &lyra_rt_call_assertion_action);

@@ -312,7 +312,8 @@ auto RebuildCode(
       .supplied_positions = code.supplied_positions,
       .can_unwind = code.can_unwind,
       .never_inline = code.never_inline,
-      .is_thunk = code.is_thunk};
+      .is_thunk = code.is_thunk,
+      .is_idempotent = code.is_idempotent};
 }
 
 }  // namespace lyra::mir_transform

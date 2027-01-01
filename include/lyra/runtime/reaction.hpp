@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "lyra/abi/records.hpp"
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/demanded_waits.hpp"
@@ -24,6 +25,7 @@
 #include "lyra/support/combinational_updates.hpp"
 #include "lyra/support/region.hpp"
 #include "lyra/support/scope_execution.hpp"
+#include "lyra/support/waits_on_every_input.hpp"
 
 namespace lyra::runtime {
 
@@ -152,6 +154,15 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // The procedure it runs as, which a report names, read off what it holds
   // for as long as the run keeps it, ended or not.
   [[nodiscard]] auto AsProcedure() const noexcept -> ProcedureContext;
+  // Whether it runs several processes of the source as one.
+  [[nodiscard]] auto RunsSeveralAsOne() const noexcept -> bool {
+    return !definition_->joined.Entries().empty();
+  }
+  // Hands over each procedure the source writes that it runs, in the order it
+  // runs them: itself, or each of those it runs as one, whose first has its
+  // number and the others the ones after.
+  void ForEachProcedure(
+      base::FunctionRef<void(const ProcedureContext&)> visit) const;
 
   // The region set it runs in.
   [[nodiscard]] auto Regions() const noexcept -> RegionSet {
@@ -172,6 +183,8 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // to a handler of the engine's standing around the loop, which lands it
   // here; `evaluating` names this while the pass runs and only then, so the
   // handler lands what left the pass and nothing the stop after it raises.
+  // `kCharges` says whether the run charges what each procedure takes.
+  template <bool kCharges>
   void RunPassAlone(RuntimeEffects& effects, Reaction*& evaluating);
   void LandUnwound(RuntimeEffects& effects, const Unwound& unwound);
   // Settles which inputs it waits for from here on, its pass alone just run and
@@ -257,6 +270,16 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // Counts a wake of it as made through `membership`, one of its wait's, where
   // the run is counted.
   void CountWokenThrough(const WaitMembership& membership) const;
+  // Keeps, where the run is counted, why each procedure it runs waits on every
+  // input throughout: what its definition says, and for one that can be asked
+  // what its result rests on, what the run `found` as it began to wait, if
+  // anything.
+  void CountWhyItWaitsOnEvery(
+      std::optional<support::WaitsOnEveryInput> found) const;
+  // Counts that the procedure at position `which` of those it runs, in the
+  // order it runs them, is asked what its result rests on, where the run is
+  // counted.
+  void CountAsked(std::size_t which) const;
 
   // The region of the current slot a wake queues it in; none where a wake runs
   // it at the occurrence.
@@ -318,6 +341,17 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // execution.
   void WaitAt(ReactionWait construct, std::span<WaitMembership> watched);
 
+  // Waits from here on as its definition records, still due to run for the
+  // first time, so that what it waits for is known before anything runs.
+  void WaitBeforeItRuns();
+
+  // Has each of the processes of the source its pass runs run by itself from
+  // here on, a reaction of its own on the same object, and ends this one;
+  // nothing where it has ended. Where this one is due to run, each of them runs
+  // in its place in the queue, in the order its pass runs them; otherwise each
+  // waits, since this one ran them all for the last change any of them reads.
+  void TakeApart(Runtime& runtime);
+
   // Nothing of it runs again, the wait it held ends, and what it writes no
   // longer orders the reactions.
   void ReleaseExecution(RuntimeEffects& effects);
@@ -333,6 +367,14 @@ class Reaction final : public Schedulable, public ProcessExecution {
   [[nodiscard]] auto Activity() const -> ProcessExecutionState;
 
  private:
+  // Calls its pass or, where the run charges what each procedure takes and it
+  // runs several as one, what does the same and tells them apart.
+  template <bool kCharges>
+  void CallPass();
+  // Calls the pass each of the processes it runs as one has by itself, in
+  // their order, which does what its own pass does, each charged to its own.
+  void CallEachPassCharged();
+
   // How it takes part in execution, the one authoritative state of it. Its
   // wait, its queue place and its being in force agree with it: only a blocked
   // one is woken, only a runnable one sits in a queue, only an executing one is

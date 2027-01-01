@@ -104,6 +104,14 @@ class ReactionOrder {
       ReactionTable& reactions, std::span<const ProcedureId> procedures) const
       -> std::vector<Wake>;
 
+  // Which of `reactions` wait where a write of their own lands, under whatever
+  // name of the storage either is, so that the write reaches the wait as it is
+  // made. A wait that only an update such a write queues reaches is not among
+  // them. Each write stated is walked once, and so is each list of waits for
+  // each whole it stands in, however many writes reach it.
+  [[nodiscard]] static auto WaitingWhereTheyWrite(
+      std::span<Reaction* const> reactions) -> std::vector<Reaction*>;
+
   // What the reactions watch or which of them run changed: a reaction's wait is
   // built, so the writes stated may reach waits they did not, or a reaction
   // ended, so it writes nothing more. A coroutine that ends writes nothing more

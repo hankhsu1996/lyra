@@ -43,6 +43,7 @@
 #include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/job_queue.hpp"
+#include "lyra/runtime/joined_reactions.hpp"
 #include "lyra/runtime/mem_file.hpp"
 #include "lyra/runtime/net_update_storage.hpp"
 #include "lyra/runtime/observable.hpp"
@@ -279,6 +280,15 @@ class Runtime final : public RuntimeEffects {
       const ProcedureContext& procedure, support::ScopeExecution runs_in,
       ProgramThreads* program, SplitSeed seed) -> Reaction&;
 
+  // Keeps and queues to start what `joined` compiles, several processes
+  // `procedure` gives the scope and the place of, and the last number made:
+  // one reaction running them all where it alone decides what they write, and
+  // otherwise one for each. Either way each of them has a number, right after
+  // that one. Public for the same reason.
+  void RegisterJoined(
+      const abi::ReactionDefinition& joined, ProcedureContext procedure,
+      support::ScopeExecution runs_in, SplitSeed seed);
+
   // `places` memberships for the wait a reaction is given, which last the run.
   // Public because what gives one its wait lives outside this class.
   auto ReactionMemberships(std::size_t places) -> std::span<WaitMembership> {
@@ -309,7 +319,9 @@ class Runtime final : public RuntimeEffects {
   // what runs, since the next execution publishes its own, and is named by
   // `evaluating` while it runs; what unwinds out of it leaves this too, to a
   // handler standing around every execution of a stretch, which lands it with
-  // `LandEvaluation` and goes on past it.
+  // `LandEvaluation` and goes on past it. `kCharges` says whether the run
+  // charges what each procedure takes.
+  template <bool kCharges>
   void RunExecution(Schedulable& scheduled, Reaction*& evaluating);
   void LandEvaluation(Reaction*& evaluating, const Unwound& unwound);
   // Counts `updates` updates scheduled against the slot's events, up to where
@@ -816,6 +828,7 @@ class Runtime final : public RuntimeEffects {
   // Every reaction of the run, released after the processes made for them
   // and before the queues above, which one still waiting sits in.
   ReactionTable reactions_;
+  JoinedReactions joined_reactions_{*this};
   // Every execution no process started and no program keeps. Released before
   // the queues above, which a running one is still placed in.
   OwnedProcesses roots_;
@@ -948,11 +961,11 @@ void RegisterReaction(
     support::ScopeExecution runs_in, ProgramThreads* program) noexcept
     -> ExecutionContext;
 
-// A continuous driver the run carries, which starts no process of its own and
-// is still a static process of `unit_instance`, whose text creates it: it
-// skips, at its place among them, the generator such a process is started
-// from (LRM 10.3, 18.14.1).
-void SeedCarriedDriver(Scope* unit_instance);
+// A continuous driver the run carries, or a process that runs as part of
+// another, which is registered as none of its own and is still a static process
+// of `unit_instance`, whose text creates it: it skips, at its place among them,
+// the generator such a process is started from (LRM 10.3, 18.14.1).
+void SeedUnregisteredProcess(Scope* unit_instance);
 
 // Reached by the generated registration of a final procedure: keeps `call`, a
 // final procedure bound to its instance, to be called at the end of
@@ -1101,11 +1114,23 @@ inline auto Runtime::RunningProcedure() const noexcept -> ProcedureRef {
              : running->Procedure();
 }
 
+template <bool kCharges>
+inline void Reaction::CallPass() {
+  if constexpr (kCharges) {
+    if (RunsSeveralAsOne()) {
+      CallEachPassCharged();
+      return;
+    }
+  }
+  definition_->pass(scope_);
+}
+
+template <bool kCharges>
 inline void Reaction::RunPassAlone(
     RuntimeEffects& effects, Reaction*& evaluating) {
   disposition_ = Disposition::kExecuting;
   evaluating = this;
-  definition_->pass(scope_);
+  CallPass<kCharges>();
   evaluating = nullptr;
   switch (ReachedWhile(last_reached_while_)) {
     [[likely]] case ReachSinceWaitBegan::kNone:
@@ -1180,13 +1205,14 @@ inline void Reaction::RunPassAlone(
 // them is left, runs with nothing published, so each clears it first. A pass
 // alone opens no interval, which is part of being one, so its end has only
 // expiry and what it made to ask about.
+template <bool kCharges>
 [[gnu::always_inline]] inline void Runtime::RunExecution(
     Schedulable& scheduled, Reaction*& evaluating) {
   const auto run_pass = [&] -> Reaction& {
     Reaction* const reaction = &static_cast<Reaction&>(scheduled);
     evaluation_alone_.Begin(*reaction);
     running_.store(reaction, std::memory_order_release);
-    reaction->RunPassAlone(*this, evaluating);
+    reaction->RunPassAlone<kCharges>(*this, evaluating);
     return *reaction;
   };
   const auto let_go = [&] {

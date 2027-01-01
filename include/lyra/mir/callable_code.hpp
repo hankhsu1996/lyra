@@ -93,6 +93,10 @@ struct CallableCode {
   // whose result is a coroutine hands back the execution that code's call
   // answered and is no coroutine itself.
   bool is_thunk = false;
+  // Whether calling the callable again on the same object, with nothing it
+  // reads changed by anyone else, does nothing anyone could observe, which is
+  // what C23 (6.7.13) calls an idempotent evaluation. Unset says nothing.
+  bool is_idempotent = false;
 
   // A code skeleton for a callable this program defines, lowered from
   // `lowered_from`: the body starts present and empty, ready for a builder to

@@ -1874,10 +1874,11 @@ enum class BuiltinFn : std::uint16_t {
   // belongs to, erased.
   kRegisterCoroutine,
   kRegisterReaction,
-  // A continuous driver the run carries, created with its instance as every
-  // static process is and starting none (LRM 10.3, 18.14.1): it holds its place
+  // A process created with its instance as every static process is and
+  // registered as none of its own, being a continuous driver the run carries or
+  // one that runs as part of another (LRM 10.3, 18.14.1): it holds its place
   // among the processes seeded from the instance whose text creates it.
-  kSeedCarriedDriver,
+  kSeedUnregisteredProcess,
   // A reaction's setup makes the reaction wait from here on, as a frame holding
   // the wait of the same event control would. The reaction holds the
   // memberships, stops there whenever it is not running, and ends them with

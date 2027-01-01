@@ -3727,10 +3727,10 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "register_reaction",
           .declaration = RuntimeFunction("RegisterReaction"),
           .takes_the_location = false};
-    case BuiltinFn::kSeedCarriedDriver:
+    case BuiltinFn::kSeedUnregisteredProcess:
       return {
-          .name = "seed_carried_driver",
-          .declaration = RuntimeFunction("SeedCarriedDriver"),
+          .name = "seed_unregistered_process",
+          .declaration = RuntimeFunction("SeedUnregisteredProcess"),
           .takes_the_location = false};
     case BuiltinFn::kReactionWaitsOn:
       return {

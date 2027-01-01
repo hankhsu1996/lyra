@@ -250,7 +250,7 @@ void RuntimeEffects::PlaceWoken(
   if constexpr (kKeepsStatistics) {
     KeptWork& kept = TheKeptWork();
     ++kept.counts.executions_woken;
-    ++kept.WorkOf(woken).woken;
+    kept.CountWoken(woken);
   }
   if (const std::optional<support::Region> region =
           RegionWokenIn(placement, regions)) {
@@ -264,7 +264,7 @@ void RuntimeEffects::PlaceUpdate(Schedulable& update) {
   if constexpr (kKeepsStatistics) {
     KeptWork& kept = TheKeptWork();
     ++kept.counts.executions_woken;
-    ++kept.WorkOf(update).woken;
+    kept.CountWoken(update);
   }
   // One that has run lies in no queue.
   Schedulable*& last = AsRuntime(*this).last_update_placed_;
@@ -902,6 +902,11 @@ auto ClaimPortConnection(
 
 auto RuntimeEffects::Carried() -> CarriedDrives& {
   return AsRuntime(*this).carried_drives_;
+}
+
+void RuntimeEffects::AnotherDecides(
+    const Observable& place, RunsApartBecause why) {
+  AsRuntime(*this).joined_reactions_.AnotherDecides(place, why);
 }
 
 auto RuntimeEffects::ResolvingProgramScope() const -> bool {

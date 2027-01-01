@@ -28,6 +28,7 @@
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/callable_id.hpp"
+#include "lyra/mir/class.hpp"
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -42,14 +43,17 @@
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/local_ref.hpp"
 #include "lyra/mir/static_data_key.hpp"
+#include "lyra/mir/static_variable_id.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/access_summary.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/mutability.hpp"
+#include "lyra/support/part_step.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -284,6 +288,44 @@ auto ReportsToFunction(UnitLowerer& unit_lowerer, mir::TypeId type)
       mir::FunctionTypeOf(unit.types, unit.callables.Get(found->second).code));
 }
 
+// A position the text fixes.
+auto FixedPosition(const mir::CompilationUnit& unit, std::int64_t number)
+    -> mir::ConstantValue {
+  mir::LibraryRecordBuilder<abi::Position> stated(unit);
+  stated.Set(&abi::Position::kind, NumberOf(support::PositionKind::kConstant));
+  stated.Set(&abi::Position::value, mir::NumberConstant(number));
+  stated.Set(&abi::Position::field, mir::NullConstant());
+  return std::move(stated).Build();
+}
+
+// The positions of a static prefix: the steps into the storage, and the run
+// taken of what they reach.
+struct PrefixPositions {
+  std::vector<mir::ConstantValue> steps;
+  mir::ConstantValue first;
+  mir::ConstantValue count;
+};
+
+// The static prefix taking `positions` of the storage of type `storage` at
+// `location`.
+auto StaticPrefixOf(
+    UnitLowerer& unit_lowerer, mir::ConstantValue location, mir::TypeId storage,
+    PrefixPositions positions) -> mir::LibraryRecordBuilder<abi::StaticPrefix> {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  mir::LibraryRecordBuilder<abi::StaticPrefix> prefix(unit);
+  prefix.Set(&abi::StaticPrefix::storage, std::move(location));
+  prefix.Set(
+      &abi::StaticPrefix::reports_to, ReportsToFunction(unit_lowerer, storage));
+  prefix.Set(
+      &abi::StaticPrefix::steps,
+      mir::ViewOf(
+          unit, mir::LibraryTypeOf(unit.types, support::LibraryDecl::kPosition),
+          std::move(positions.steps)));
+  prefix.Set(&abi::StaticPrefix::first, std::move(positions.first));
+  prefix.Set(&abi::StaticPrefix::count, std::move(positions.count));
+  return prefix;
+}
+
 auto RecordOf(const mir::CompilationUnit& unit, AccessSummaryParts parts)
     -> mir::ConstantValue {
   using abi::AccessSummary;
@@ -445,6 +487,33 @@ auto LocationOf(
   return std::move(location).Build();
 }
 
+auto InternWholeStoragePrefix(
+    UnitLowerer& unit_lowerer, const mir::StorageLocation& location,
+    mir::TypeId storage) -> mir::ConstantId {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  LocationSteps steps;
+  std::visit(
+      Overloaded{
+          [&](const mir::ClassFieldTarget& field) {
+            steps.Step(
+                unit, support::LocationOpKind::kOffset,
+                mir::ConstantValue{mir::OffsetOfValue{.member = field}});
+          },
+          [&](mir::StaticVariableId variable) {
+            steps.base = support::LocationBase::kAddress;
+            steps.address = mir::AddressConstant(
+                mir::StaticVariableRef{.variable = variable}, storage);
+          }},
+      location);
+  return StaticPrefixOf(
+             unit_lowerer, std::move(steps).Build(unit), storage,
+             PrefixPositions{
+                 .steps = {},
+                 .first = FixedPosition(unit, 0),
+                 .count = FixedPosition(unit, support::kWholePartCount)})
+      .Intern();
+}
+
 auto LandsAsTheBodyRuns(const hir::WrittenPart& written) -> bool {
   switch (written.lands) {
     case support::WriteLands::kAsTheBodyRuns:
@@ -524,16 +593,9 @@ auto AccessSummaryBuilder::Restored(
 auto AccessSummaryBuilder::PositionOf(const hir::SettledPosition& position)
     -> mir::ConstantValue {
   const mir::CompilationUnit& unit = unit_lowerer_->Unit();
-  mir::LibraryRecordBuilder<abi::Position> stated(unit);
-  std::visit(
+  return std::visit(
       Overloaded{
-          [&](std::int64_t number) {
-            stated.Set(
-                &abi::Position::kind,
-                NumberOf(support::PositionKind::kConstant));
-            stated.Set(&abi::Position::value, mir::NumberConstant(number));
-            stated.Set(&abi::Position::field, mir::NullConstant());
-          },
+          [&](std::int64_t number) { return FixedPosition(unit, number); },
           [&](hir::DerivedPositionId derived) {
             if (scope_ == nullptr) {
               throw InternalError(
@@ -550,13 +612,14 @@ auto AccessSummaryBuilder::PositionOf(const hir::SettledPosition& position)
                         unit, block.Body(),
                         scope_->DerivedPositionPlace(Frame(), derived),
                         restored_.runs_on)});
+            mir::LibraryRecordBuilder<abi::Position> stated(unit);
             stated.Set(
                 &abi::Position::kind, NumberOf(support::PositionKind::kField));
             stated.Set(&abi::Position::value, mir::NumberConstant(0));
             stated.Set(&abi::Position::field, mir::AddressOf(unit, field));
+            return std::move(stated).Build();
           }},
       position);
-  return std::move(stated).Build();
 }
 
 auto AccessSummaryBuilder::PrefixOf(
@@ -568,21 +631,15 @@ auto AccessSummaryBuilder::PrefixOf(
   for (const hir::SettledPosition& step : part.steps) {
     steps.push_back(PositionOf(step));
   }
-  mir::LibraryRecordBuilder<abi::StaticPrefix> prefix(unit);
-  prefix.Set(
-      &abi::StaticPrefix::storage,
-      LocationOf(unit, block.Body(), storage, restored_.runs_on));
-  prefix.Set(
-      &abi::StaticPrefix::reports_to,
-      ReportsToFunction(*unit_lowerer_, block.Get(storage).type));
-  prefix.Set(
-      &abi::StaticPrefix::steps,
-      mir::ViewOf(
-          unit, mir::LibraryTypeOf(unit.types, support::LibraryDecl::kPosition),
-          std::move(steps)));
-  prefix.Set(&abi::StaticPrefix::first, PositionOf(part.first));
-  prefix.Set(&abi::StaticPrefix::count, PositionOf(part.count));
-  return std::move(prefix).Build();
+  return StaticPrefixOf(
+             *unit_lowerer_,
+             LocationOf(unit, block.Body(), storage, restored_.runs_on),
+             block.Get(storage).type,
+             PrefixPositions{
+                 .steps = std::move(steps),
+                 .first = PositionOf(part.first),
+                 .count = PositionOf(part.count)})
+      .Build();
 }
 
 void AccessSummaryBuilder::AddRead(

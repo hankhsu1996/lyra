@@ -15,11 +15,14 @@
 #include <vector>
 
 #include "lyra/abi/records.hpp"
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/demanded_waits.hpp"
+#include "lyra/runtime/joined_reactions.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
+#include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/run_options.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
@@ -66,6 +69,22 @@ auto RegionName(support::Region region) -> std::string_view {
       return "Postponed";
   }
   throw InternalError("RegionName: unknown region");
+}
+
+auto TextOf(RunsApartBecause why) -> std::string_view {
+  switch (why) {
+    case RunsApartBecause::kAnotherDrivesTheirNet:
+      return "another drives their net";
+    case RunsApartBecause::kTheyWriteWhatTheyWaitFor:
+      return "they write what they wait for";
+    case RunsApartBecause::kAStatementMayTakeItOver:
+      return "a statement may take over what they write";
+    case RunsApartBecause::kForeignCodeDecides:
+      return "foreign code decides what they write";
+    case RunsApartBecause::kSomethingRunsAtTheChange:
+      return "something runs at a change they make";
+  }
+  throw InternalError("TextOf: unknown RunsApartBecause");
 }
 
 struct Count {
@@ -118,6 +137,16 @@ auto CountsOf(const RunWork& work) -> std::vector<Count> {
       {.kind = "connected values written",
        .count = work.connected_values_written});
   counts.push_back({.kind = "procedures kept", .count = work.procedures_kept});
+  counts.push_back(
+      {.kind = "reactions running several processes",
+       .count = work.reactions_running_several});
+  for (std::size_t why = 0; why < work.reactions_taken_apart.size(); ++why) {
+    counts.push_back(
+        {.kind = std::format(
+             "joined processes run apart, {}",
+             TextOf(static_cast<RunsApartBecause>(why))),
+         .count = work.reactions_taken_apart.at(why)});
+  }
   return counts;
 }
 
@@ -183,6 +212,8 @@ auto TextOf(WaitsAgainBecause why) -> std::string_view {
       return "the inputs it still waited on ran it for nothing too often";
     case WaitsAgainBecause::kEveryWaitWasRead:
       return "the run looked over what every process waits on";
+    case WaitsAgainBecause::kItsProcessesRunApart:
+      return "the processes it ran as one with began to run apart";
   }
   throw InternalError("TextOf: unknown WaitsAgainBecause");
 }
@@ -400,8 +431,38 @@ auto KeptWork::WorkOf(ProcedureRef procedure) -> ProcedureWork& {
   return work;
 }
 
-auto KeptWork::WorkOf(const Schedulable& scheduled) -> ProcedureWork& {
-  return WorkOf(scheduled.Context().procedure);
+void KeptWork::ForEachWorkOf(
+    const Schedulable& scheduled,
+    base::FunctionRef<void(ProcedureWork&)> count) {
+  const ProcedureRef procedure = scheduled.Context().procedure;
+  const auto named = procedure.Get();
+  if (const auto* const reaction = std::get_if<const Reaction*>(&named)) {
+    auto count_each = [&](const ProcedureContext& each) {
+      count(WorkOf(ProcedureRef(each)));
+    };
+    (*reaction)->ForEachProcedure(
+        base::FunctionRef<void(const ProcedureContext&)>(count_each));
+    return;
+  }
+  count(WorkOf(procedure));
+}
+
+void KeptWork::CountWoken(const Schedulable& scheduled) {
+  auto count = [](ProcedureWork& work) { ++work.woken; };
+  ForEachWorkOf(scheduled, base::FunctionRef<void(ProcedureWork&)>(count));
+}
+
+auto KeptWork::WorkOfRun(ProcedureRef procedure) -> ProcedureWork* {
+  const auto named = procedure.Get();
+  if (const auto* const reaction = std::get_if<const Reaction*>(&named);
+      reaction != nullptr && (*reaction)->RunsSeveralAsOne()) {
+    return nullptr;
+  }
+  return &WorkOf(procedure);
+}
+
+auto KeptWork::WorkOfRun(const Schedulable& scheduled) -> ProcedureWork* {
+  return WorkOfRun(scheduled.Context().procedure);
 }
 
 void CountWaitingOnEvery(

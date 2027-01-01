@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/abi/records.hpp"
 #include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/reaction.hpp"
@@ -33,12 +34,22 @@ auto WaitsForAnyChangeOfAll(
 }  // namespace
 
 DemandedWaits::DemandedWaits(
-    Reaction& reaction, std::span<const Trigger> triggers,
-    std::span<WaitMembership> watched,
+    Reaction& reaction, std::span<const abi::JoinedProcess> joined,
+    std::span<const Trigger> triggers, std::span<WaitMembership> watched,
     std::vector<AccessReport::PartOfVariable> outputs)
     : reaction_(&reaction),
       outputs_(std::move(outputs)),
       told_of_outputs_(outputs_.size()) {
+  answers_.reserve(joined.size());
+  for (const abi::JoinedProcess& process : joined) {
+    answers_.push_back({.process = &process});
+  }
+  if (!joined.empty()) {
+    read_at_.reserve(triggers.size());
+    for (auto&& [trigger, membership] : std::views::zip(triggers, watched)) {
+      read_at_.push_back({.reads = membership.reads, .place = trigger.Place()});
+    }
+  }
   for (auto&& [trigger, membership] : std::views::zip(triggers, watched)) {
     if (WaitsForAnyChangeOfAll(trigger, membership)) {
       inputs_.push_back({.place = trigger.Place(), .membership = &membership});
@@ -87,6 +98,59 @@ void DemandedWaits::StopBeingToldOfOutputs() {
   for (WaitMembership& membership : told_of_outputs_) {
     membership.Unlink();
   }
+}
+
+auto DemandedWaits::DemandedByJoined(std::uint64_t told) -> support::ReadSet {
+  using support::ReadSet;
+  // A place keeps when it changed from the first time this is asked on, which
+  // is before there is an answer to stand.
+  for (const ReadAt& read : read_at_) {
+    if (Observable* const place = read.place.ReportedTo(); place != nullptr) {
+      place->KeepWhenChanged();
+    }
+  }
+  // An answer is worked out from the values as they stand, so each write that
+  // changed one counts, whatever the reaction is told of.
+  const auto stands = [&](const Answer& answer) {
+    return answer.rests_on != ReadSet::Every() &&
+           std::ranges::none_of(read_at_, [&](const ReadAt& read) {
+             const Observable* const place = read.place.ReportedTo();
+             return read.reads.Meets(answer.rests_on) &&
+                    (place == nullptr ||
+                     place->ChangedAt(WritesTold::kEach) > answer.told);
+           });
+  };
+  ReadSet all = ReadSet::None();
+  for (auto&& [which, answer] : std::views::enumerate(answers_)) {
+    if (!stands(answer)) {
+      const auto demanded = answer.process->alone->process->demanded;
+      ReadSet own = ReadSet::Every();
+      if (demanded != nullptr) {
+        reaction_->CountAsked(static_cast<std::size_t>(which));
+        own = ReadSet::FromNumber(demanded(reaction_->Object()));
+      }
+      answer.told = told;
+      // One that can be asked answers every read where it has something left to
+      // do, and then so do all of them as one.
+      if (demanded != nullptr && own == ReadSet::Every()) {
+        answer.rests_on = ReadSet::Every();
+        return ReadSet::Every();
+      }
+      answer.rests_on = ReadSet::None();
+      for (auto&& [index, of_the_one] :
+           std::views::enumerate(answer.process->reads_of_the_one.Entries())) {
+        if (!own.Meets(ReadSet::Of(static_cast<std::size_t>(index)))) {
+          continue;
+        }
+        // What another of them writes stays as it is while what that one
+        // rests on does, and that one is among those before this.
+        const ReadSet input = ReadSet::FromNumber(of_the_one);
+        answer.rests_on |= input == ReadSet::None() ? all : input;
+      }
+    }
+    all |= answer.rests_on;
+  }
+  return all;
 }
 
 auto DemandedWaits::WaitFor(support::ReadSet demanded) -> bool {

@@ -13,6 +13,7 @@
 #include "lyra/runtime/carried_drives.hpp"
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
+#include "lyra/runtime/joined_reactions.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/observation.hpp"
 #include "lyra/runtime/reaction.hpp"
@@ -29,17 +30,13 @@ namespace lyra::runtime {
 namespace {
 
 // What an occurrence does with `observer`, which enrols now at a place reached
-// and decided as `how` says. Where a waiter runs is asked of the run only for
-// one reached through a member, since only a member's name is ever kept with
-// others.
+// and decided as `how` says. An awaiter is of whatever runs now, which says
+// where it runs once woken.
 auto WhenReachedOf(Observer observer, const DecidingAndThrough& how)
     -> WhenReached {
   return std::visit(
       Overloaded{
-          [&](const WatchingAwaiter*) {
-            if (how.Through() == nullptr) {
-              return WhenReached::kTold;
-            }
+          [](const WatchingAwaiter*) {
             const Runner* const running = CurrentRuntime().RunningExecution();
             if (running == nullptr) {
               return WhenReached::kTold;
@@ -68,7 +65,9 @@ auto WhenReachedOf(Observer observer, const DecidingAndThrough& how)
 }  // namespace
 
 // A waiter run at the occurrence watching what a member names reads it before
-// any drive gives it onward, so the name is kept apart from any other.
+// any drive gives it onward, so the name is kept apart from any other. It runs
+// inside whatever changes the place, which is then to be one process of the
+// source and not several run as one.
 void EnrolOnPlace(
     WaitMembership& membership, Observer observer, WritesTold told,
     const Trigger& watched) {
@@ -83,6 +82,10 @@ void EnrolOnPlace(
   membership.deciding_and_through.Hold(watched.observation, watched.through);
   membership.when_reached =
       WhenReachedOf(observer, membership.deciding_and_through);
+  if (membership.RunsAtTheOccurrence()) {
+    CurrentRuntime().AnotherDecides(
+        *watched.observable, RunsApartBecause::kSomethingRunsAtTheChange);
+  }
   watched.observable->Enrol(watched.part, membership);
   if (watched.through != nullptr && membership.RunsAtTheOccurrence()) {
     CurrentRuntime().Carried().Unshare(*watched.through);

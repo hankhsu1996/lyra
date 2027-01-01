@@ -46,6 +46,7 @@
 #include "lyra/hir/foreign_export.hpp"
 #include "lyra/hir/gate_instance.hpp"
 #include "lyra/hir/integral_constant.hpp"
+#include "lyra/hir/namespace.hpp"
 #include "lyra/hir/owned_child_step.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_scope.hpp"
@@ -66,6 +67,7 @@
 #include "lyra/hir/unit_definition.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
+#include "lyra/lowering/hir_to_mir/access_summary.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
@@ -1421,8 +1423,8 @@ void AppendDriverRegistration(
                     .expr = block.Add(
                         mir::MakeCallExpr(
                             mir::Direct{
-                                .target =
-                                    support::BuiltinFn::kSeedCarriedDriver},
+                                .target = support::BuiltinFn::
+                                    kSeedUnregisteredProcess},
                             {CreatingInstance(unit_lowerer, activate_frame)},
                             unit_lowerer.Unit().builtins.void_type))});
           }},
@@ -2993,6 +2995,39 @@ auto DescribedCellOf(
       cell);
 }
 
+// The static prefix naming the whole of each variable and net the scope
+// declares that some statement of the design may take over (LRM 10.6), whether
+// or not a reader by name finds it.
+auto StorageThatMayBeTakenOver(const StructuralScopeLowerer& lowerer)
+    -> std::vector<mir::ConstantId> {
+  const hir::StructuralScope& scope = lowerer.HirScope();
+  UnitLowerer& owner = lowerer.Owner();
+  std::vector<mir::ConstantId> prefixes;
+  if (const std::optional<hir::NamespaceDefinition>& defined =
+          owner.Hir().namespace_definition) {
+    for (const hir::NamespaceVariableId id : defined->variables.Ids()) {
+      const hir::StructuralDataObjectId object = defined->variables.Get(id);
+      if (!scope.structural_data_objects.Get(object).may_be_taken_over) {
+        continue;
+      }
+      const hir::NamespaceValueRef kept{
+          .owner = defined->entry, .variable = id};
+      prefixes.push_back(InternWholeStoragePrefix(
+          owner, owner.NamespaceVariable(kept), owner.NamespaceCellType(kept)));
+    }
+    return prefixes;
+  }
+  for (const hir::StructuralDataObjectId id :
+       scope.structural_data_objects.Ids()) {
+    if (!scope.structural_data_objects.Get(id).may_be_taken_over) continue;
+    const mir::ClassFieldTarget field =
+        lowerer.TranslateStructuralDataObject(id);
+    prefixes.push_back(
+        InternWholeStoragePrefix(owner, field, FieldTypeOf(owner, field)));
+  }
+  return prefixes;
+}
+
 }  // namespace
 
 void AppendDesignRootProcessRegistration(
@@ -3136,6 +3171,7 @@ void DescribeScope(
                 }},
             object.object));
   }
+  declarations.may_be_taken_over = StorageThatMayBeTakenOver(lowerer);
   for (const hir::DescribedTypeParameter& type :
        scope.described_type_parameters) {
     declarations.type_parameters.push_back(
@@ -3418,6 +3454,7 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
       .elaborated = declared_scope_records_.elaborated,
       .lexical = declared_scope_records_.lexical,
       .data_objects = {},
+      .may_be_taken_over = {},
       .type_parameters = {},
       .def_params = {},
       .param_assigns = {},

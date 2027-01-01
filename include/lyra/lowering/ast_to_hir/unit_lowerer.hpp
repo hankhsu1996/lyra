@@ -110,6 +110,7 @@
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
+#include "lyra/lowering/ast_to_hir/takeover_targets.hpp"
 #include "lyra/lowering/ast_to_hir/unit_grouping.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
@@ -694,21 +695,25 @@ struct DeclaredScope {
 
 // What every unit's lowering reads and none of them changes: whether
 // assertions are turned off for the run and what a force takes over, what
-// decides the name of every unit, which every party naming one reads, and the
-// class defining each class of `std` a design names and the coverage library's
-// classes where the design asks for coverage, which only the design as a whole
-// can make. The slang compilation itself is deliberately absent: walking top
-// instances is the driver's job, and a unit lowering that could reach it would
-// be able to read another unit.
+// decides the name of every unit, which every party naming one reads, what any
+// statement of the design may take over, and the class defining each class of
+// `std` a design names and the coverage library's classes where the design asks
+// for coverage, which only the design as a whole can make. The slang
+// compilation itself is deliberately absent: walking top instances is the
+// driver's job, and a unit lowering that could reach it would be able to read
+// another unit.
 class LoweringFacts {
  public:
   LoweringFacts(
       support::LoweringPolicy policy, const InstanceNames& names,
-      const GenerateConstructs& generates, const StdDefinitions& std_classes,
+      const GenerateConstructs& generates,
+      const TakeoverTargets& takeover_targets,
+      const StdDefinitions& std_classes,
       const std::optional<CoverageLibrary>& coverage)
       : policy_(std::move(policy)),
         names_(&names),
         generates_(&generates),
+        takeover_targets_(&takeover_targets),
         std_classes_(&std_classes),
         coverage_(&coverage) {
   }
@@ -754,10 +759,19 @@ class LoweringFacts {
     return *generates_;
   }
 
+  // Whether some statement of the design, in whatever unit, may force the
+  // variable or net `declared` or assign it by a procedural `assign` (LRM
+  // 10.6), in any object built from its declaration.
+  [[nodiscard]] auto MayBeTakenOver(
+      const slang::ast::ValueSymbol& declared) const -> bool {
+    return takeover_targets_->Contains(declared);
+  }
+
  private:
   support::LoweringPolicy policy_;
   const InstanceNames* names_;
   const GenerateConstructs* generates_;
+  const TakeoverTargets* takeover_targets_;
   const StdDefinitions* std_classes_;
   const std::optional<CoverageLibrary>* coverage_;
 };
@@ -1413,6 +1427,11 @@ class UnitLowerer {
 
   [[nodiscard]] auto Generates() const -> const GenerateConstructs& {
     return facts_.Generates();
+  }
+  // Whether some statement of the design may take `declared` over.
+  [[nodiscard]] auto MayBeTakenOver(
+      const slang::ast::ValueSymbol& declared) const -> bool {
+    return facts_.MayBeTakenOver(declared);
   }
 
   // Where the value of a value parameter or a specparam comes from, for the

@@ -102,9 +102,17 @@ Read it in three steps.
    rests on, or by part of a variable, and a wait on a part is never left. Giving that part a
    variable of its own, as `wire low = bus[0];` does, makes it one that can be.
 
+Procedures of one object that rest on the same inputs run as one, and each is still listed by
+itself: with its own runs and time, and with the inputs they all wait on and the wakes of them all.
+They stop waiting on an input together, so one that is never asked may do so too, and one whose last
+answer still stands is not asked again, so it may stop more often than it is asked. The counts of
+the run's own work say how many `reactions running several processes` were made, and under
+`joined processes run apart` how many times such processes were run each by itself and why, as where
+a `force` may reach what one of them writes.
+
 The file holds the same for each procedure by itself: `told_nothing` beside `runs`, the wakes
 through each of its `inputs`, with whether it waits on a `part`, and `asked`, `stopped_waiting`,
-`waited_again` by reason, and `waits_on_every_input` where it is never asked.
+`waited_again` by reason, and `waits_on_every_input` where it waited on every one throughout.
 
 ### How a call is answered
 

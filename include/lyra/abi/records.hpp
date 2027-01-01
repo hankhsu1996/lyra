@@ -47,6 +47,7 @@ class WatchedPlace;
 namespace lyra::abi {
 
 struct AccessSummary;
+struct StaticPrefix;
 struct ObjectDefinition;
 struct ConstructionTable;
 struct RunTimeClass;
@@ -413,9 +414,12 @@ struct DescribedPort {
 // What a scope of the design hierarchy states of itself (LRM 37.10, 37.12): the
 // definition it comes from, the scopes it declares, the data objects it
 // declares, in the order it declares them, the ports connecting them, in the
-// order the declaration gives the ports (LRM 21.7.4.2), its type parameters,
-// its defparams, the parameters its instantiations assign (LRM 37.28), and the
-// entry of each DPI-C export it declares. An export's name is the
+// order the declaration gives the ports (LRM 21.7.4.2), the whole of each
+// variable and net it declares that some statement of the design, in whatever
+// unit, may take over by a `force` or a procedural `assign` (LRM 10.6), one no
+// reader by name finds among them, its type parameters, its defparams, the
+// parameters its instantiations assign (LRM 37.28), and the entry of each DPI-C
+// export it declares. An export's name is the
 // program-global C identifier the foreign side calls (LRM 35.4), so the foreign
 // side has no type to reach the body through and finds it in the current scope
 // by that name (LRM 35.5.3). A class of the hierarchy states it of its
@@ -428,6 +432,7 @@ struct ScopeDeclarations {
   value::ConstantSpan<const LexicalScopeRecord*> lexical;
   value::ConstantSpan<const DataObjectRecord*> data_objects;
   value::ConstantSpan<const DescribedPort*> ports;
+  value::ConstantSpan<const StaticPrefix*> may_be_taken_over;
   value::ConstantSpan<const TypeParameterRecord*> type_parameters;
   value::ConstantSpan<const DefParamRecord*> def_params;
   value::ConstantSpan<const ParamAssignRecord*> param_assigns;
@@ -1001,6 +1006,8 @@ struct ProcessDefinition {
 using ReactionSetup = bool (*)(void* receiver, void* reaction);
 using ReactionPass = void (*)(void* receiver);
 
+struct JoinedProcess;
+
 // How a static process whose body runs to its end each time it is triggered
 // is compiled: the setup, none where the body has nothing to run before its
 // loop; the pass that runs the loop's statements once; the form saying how the
@@ -1012,6 +1019,9 @@ using ReactionPass = void (*)(void* receiver);
 // and `wait` which wait it then is, a `support::RecordedWait`: the run builds
 // it once the setup has run, and no unit compiles code building it. None where
 // the setup builds the wait, or the body never stops.
+//
+// `joined` are the processes a pass runs one after another as one, in that
+// order; a process that is one by itself has none.
 struct ReactionDefinition {
   ReactionSetup setup = nullptr;
   ReactionPass pass = nullptr;
@@ -1019,6 +1029,7 @@ struct ReactionDefinition {
   std::uint8_t wait = 0;
   const AccessSummary* waits_on = nullptr;
   const ProcessDefinition* process = nullptr;
+  value::ConstantSpan<JoinedProcess> joined;
 
   [[nodiscard]] auto Form() const -> support::ReactionForm {
     return static_cast<support::ReactionForm>(form);
@@ -1026,6 +1037,16 @@ struct ReactionDefinition {
   [[nodiscard]] auto Wait() const -> support::RecordedWait {
     return static_cast<support::RecordedWait>(wait);
   }
+};
+
+// One of the processes that run as one: how it is compiled to run by itself,
+// and, for each of its reads in the order its summary states them, the reads
+// of the one that stands for, as the number of a `support::ReadSet`. A read of
+// what another of them writes stands for none, since the one waits for no
+// change of that.
+struct JoinedProcess {
+  const ReactionDefinition* alone = nullptr;
+  value::ConstantSpan<std::int64_t> reads_of_the_one;
 };
 
 // Hands each member of a record to `visit`, in the order the record declares
@@ -1082,13 +1103,14 @@ constexpr void ForEachField(const StorageLocation& record, const Visit& visit) {
 template <typename Visit>
 constexpr void ForEachField(
     const ScopeDeclarations& record, const Visit& visit) {
-  const auto& [definition, elaborated, lexical, data_objects, ports, type_parameters, def_params, param_assigns, exports] =
+  const auto& [definition, elaborated, lexical, data_objects, ports, may_be_taken_over, type_parameters, def_params, param_assigns, exports] =
       record;
   visit(definition);
   visit(elaborated);
   visit(lexical);
   visit(data_objects);
   visit(ports);
+  visit(may_be_taken_over);
   visit(type_parameters);
   visit(def_params);
   visit(param_assigns);
@@ -1309,13 +1331,21 @@ constexpr void ForEachField(
 template <typename Visit>
 constexpr void ForEachField(
     const ReactionDefinition& record, const Visit& visit) {
-  const auto& [setup, pass, form, wait, waits_on, process] = record;
+  const auto& [setup, pass, form, wait, waits_on, process, joined] = record;
   visit(setup);
   visit(pass);
   visit(form);
   visit(wait);
   visit(waits_on);
   visit(process);
+  visit(joined);
+}
+
+template <typename Visit>
+constexpr void ForEachField(const JoinedProcess& record, const Visit& visit) {
+  const auto& [alone, reads_of_the_one] = record;
+  visit(alone);
+  visit(reads_of_the_one);
 }
 
 template <typename Visit>

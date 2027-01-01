@@ -589,9 +589,10 @@ auto DescribedPortRecords(
 // What a scope states of itself, as the record the library reads it from: the
 // address of the record of its definition, and a view of the addresses of the
 // records of the scopes it declares, of each family, of the data objects it
-// declares, of the ports connecting them, of its type parameters, of its
-// defparams and of the parameters its instantiations assign, and the name and
-// the entry of each export it declares.
+// declares, of the ports connecting them, of what of its storage a statement
+// may take over, of its type parameters, of its defparams and of the parameters
+// its instantiations assign, and the name and the entry of each export it
+// declares.
 auto ScopeDeclarationsRecord(
     const mir::CompilationUnit& unit,
     const mir::ScopeDeclarations& scope_declarations)
@@ -650,6 +651,11 @@ auto ScopeDeclarationsRecord(
       mir::ViewOf(
           unit, RecordPointerType<abi::DescribedPort>(unit),
           addresses_of(DescribedPortRecords(unit, scope_declarations))));
+  record.Set(
+      &ScopeDeclarations::may_be_taken_over,
+      mir::ViewOf(
+          unit, RecordPointerType<abi::StaticPrefix>(unit),
+          addresses_of(scope_declarations.may_be_taken_over)));
   record.Set(
       &ScopeDeclarations::type_parameters,
       mir::ViewOf(

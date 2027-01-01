@@ -1231,6 +1231,77 @@ standard settles the answer. Where two processes race to write one variable (LRM
 out counts as made by the time the Active region is next empty, so a write that comes later stands
 and one that comes before it is written over.
 
+### Processes that rest on the same inputs run as one
+
+A module states one piece of logic as many small processes, and one change of an input then wakes
+each of them, queues it, and wakes the next by what it wrote. `assign x = a & b` and
+`assign y = x | a` both have to run whenever `a` or `b` changes, in that order, and nothing else can
+make either of them run. So the compiler has them run as one process, whose pass runs theirs one
+after another and which waits on `a` and `b` alone. LRM 4.7 allows that order as it allows any.
+
+What a process rests on is each value it reads that no other process of its object writes, and for
+one that another does write, what that process rests on. Processes of one object join where they
+rest on exactly the same values, a value being the part of a variable a process reads and never the
+whole variable. Two costs follow from that rule and are why it is the rule. A change runs no process
+that did not have to run for it, so an array each of whose elements a process of its own reads still
+costs one run for a write of one element, however many elements there are. And a path that leaves
+the joined process and comes back enters it by a value all of them rest on, so the processes by
+themselves already had that loop, and joining makes none.
+
+The joined process runs where not everything one of them reads has changed, so only a process of
+which nobody could tell takes part: it accesses storage and does nothing else, and running it again
+with nothing changed leaves what is there. A process on a loop, one that reads a value only partly
+written by the others, an `always @*`, which waits before it first runs (LRM 9.4.2.2), one that
+writes a static property of a class (LRM 8.9), which no scope declares, and one a `bind` directive
+writes apart for each object (LRM 23.11) keep running by themselves. So does one that rests on more
+than a few hundred values, since following a chain of processes that each add one would cost the
+square of its length. LLVM bounds the dependences it collects for the same reason (`MaxDependences`
+in `LoopAccessAnalysis.cpp`), as here giving up only an optimization. For the rest, one that keeps
+running by itself is outside the object.
+
+**On an object where somebody else decides a value that one of them writes, they run apart, from
+before that value changes and for the rest of the run.** A force, a write by a debugger or a foreign
+call, a second driver of a net, or an execution that runs at the occurrence of a change could each
+come between two of them, and what follows must read what that one left. No unit can rule them out
+from its own text, since any of them may come from another unit or from a foreign library. So the
+compiled program holds each process as it runs by itself beside the joined one, and the run puts
+those in the joined one's place, each queued where that one was queued. Doing it once, and not
+undoing it afterwards, keeps what it costs bounded by the size of the object. Everybody who only
+reads a value finds it as the processes by themselves would have left it, since the joined process
+never stops part way.
+
+What a statement of the design may take over is known before any unit is compiled, since the front
+end holds the text of them all. So the targets of every `force` and every procedural `assign` (LRM
+10.6) are collected once for the design, and each scope lists which of the variables and nets it
+declares are among them, whether or not a reader by name finds them. Before any process runs, the
+run takes apart what writes such a one, under whatever name of its storage. A process writing what
+no scope declares therefore joins none. The list is one for every object of a module, so a `force`
+into one of them has the processes writing that value run apart in all: a `force` itself then has
+nothing to ask, and a module is compiled once for all its objects. A link-time optimizer keeps the
+same kind of fact in its summary, whether any module of the program may write a global
+(`MaybeReadOnly` in LLVM's ThinLTO). What is left for the run to notice as it happens is foreign
+code putting a value, and an execution that comes to run at a change.
+
+**So do they on an object where a value one of them writes is, under another name, an input the
+joined process waits for.** Two names are one storage where net ports or an alias join two nets (LRM
+23.3.3.7, 10.11) or two `ref` ports name one variable (LRM 23.3.3.2), which is settled only as the
+design is built. Written by one of them, such an input has to run the others again, and a process
+does not wake itself. So once every process is created and before any runs, the run follows what
+each joined process writes to the waits it reaches, and takes apart one that reaches its own. A
+compiler that merges the iterations of a loop does the same where it cannot tell two pointers apart:
+it emits both forms and a check that picks one (LLVM's `LoopVersioning`).
+
+Asked which inputs its result rests on (above), a joined process answers what the result of any of
+them does. Each is asked in the order they run, and its answer is kept until one of the inputs in it
+changes, as rustc keeps the result of a query while everything it was worked out from stands
+(`try_mark_previous_green`). One whose result rests on a value another of them writes rests on what
+that one's result rests on, since the value stays what it is while those do. Keeping the answers is
+what lets a clock gate leave its clock: the latch rests on its enable alone while the clock is low,
+the gate on the latch alone while the clock is high, and no moment has both.
+
+A program built with `--mir-enable-passes=-MergeProcesses` runs every process by itself, which is
+how a run shows what is saved.
+
 ### Which region set a thread runs in
 
 A thread runs in one region set for its whole life: the one the thread that started it runs in, as a
@@ -1500,8 +1571,11 @@ each owner's time is its own however executions nest; an allocation is charged t
 as it is made, through the counting build's own allocation functions, so it is what each allocated,
 not what it holds. A scope's own object is allocated before its construction begins, and so is
 charged to its parent, or for the root to the run. For each procedure the run also counts its
-executions run and woken. A write that changed nothing is not counted: that is decided in the
-design's own code, which asks the library nothing, and its cost is already the writer's time.
+executions run and woken. Processes that run as one (above) are each a procedure still: the one
+calls the pass of each in turn, charged to that one, and what happens to the one, a wake or a wait
+it leaves, is counted for each. How many run so, and how often they were run apart and why, is
+counted too. A write that changed nothing is not counted: that is decided in the design's own code,
+which asks the library nothing, and its cost is already the writer's time.
 
 It counts as well what says why a procedure ran. Of a procedure that waits at one place of its text,
 each place of the design it waits on there is counted by the wakes that came through it, a wake

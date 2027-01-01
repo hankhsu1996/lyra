@@ -1306,11 +1306,12 @@ class MirDumper {
     Line(
         std::format(
             "ScopeDeclarations: definition=Constant[{}] elaborated=[{}] "
-            "lexical=[{}] data_objects=[{}] type_parameters=[{}] "
-            "def_params=[{}] param_assigns=[{}] exports=[{}]",
+            "lexical=[{}] data_objects=[{}] may_be_taken_over=[{}] "
+            "type_parameters=[{}] def_params=[{}] param_assigns=[{}] "
+            "exports=[{}]",
             declarations.definition.value, listed(declarations.elaborated),
-            lexical, data_objects, type_parameters, def_params, param_assigns,
-            exports));
+            lexical, data_objects, listed(declarations.may_be_taken_over),
+            type_parameters, def_params, param_assigns, exports));
   }
 
   void DumpFieldList(
@@ -1471,6 +1472,9 @@ class MirDumper {
     }
     if (code.is_thunk) {
       Line("Thunk");
+    }
+    if (code.is_idempotent) {
+      Line("Idempotent");
     }
   }
 

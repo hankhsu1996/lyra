@@ -176,6 +176,18 @@ class IntrusiveList {
     before.next = &link;
   }
 
+  // Puts `node`, in no list, right before `at`, in whichever list holds `at`:
+  // the ring is closed, so a node names both its neighbours and no list is
+  // asked.
+  static void InsertBefore(Node& at, Node& node) noexcept {
+    Link& after = at;
+    Link& link = node;
+    link.prev = after.prev;
+    link.next = &after;
+    after.prev->next = &link;
+    after.prev = &link;
+  }
+
   // The oldest node, or null when there is none.
   [[nodiscard]] auto Front() noexcept -> Node* {
     return After(sentinel_);

@@ -208,7 +208,8 @@ def what_it_waited_on(group):
         for reason, count in sorted(reasons.items(), key=lambda item: -item[1])
     ]
     asked = sum(p["asked"] for p in group)
-    if asked:
+    stopped = sum(p["stopped_waiting"] for p in group)
+    if asked or stopped:
         again = defaultdict(int)
         for procedure in group:
             for reason, count in procedure["waited_again"].items():
@@ -218,8 +219,7 @@ def what_it_waited_on(group):
             for reason, count in sorted(again.items(), key=lambda item: -item[1])
         )
         lines.append(
-            f"asked {asked} times and stopped waiting on some input "
-            f"{sum(p['stopped_waiting'] for p in group)}"
+            f"asked {asked} times and stopped waiting on some input {stopped}"
             + (
                 f"; waited on every one again since {returned}"
                 if returned

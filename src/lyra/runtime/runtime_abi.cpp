@@ -4165,8 +4165,8 @@ void lyra_rt_register_reaction(
       static_cast<const lyra::abi::ReactionDefinition*>(reaction));
 }
 
-void lyra_rt_seed_carried_driver(void* unit_instance) {
-  SeedCarriedDriver(static_cast<Scope*>(unit_instance));
+void lyra_rt_seed_unregistered_process(void* unit_instance) {
+  SeedUnregisteredProcess(static_cast<Scope*>(unit_instance));
 }
 
 void lyra_rt_register_final(
