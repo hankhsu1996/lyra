@@ -9,15 +9,15 @@ HIR or settings changed, as rustc reuses a codegen unit only where every query i
 before. What tells the specializations sharing a body apart is data the design root states
 ([`specialization_model.md`](specialization_model.md) invariant 13), so one more specialization
 whose code comes out alike lowers the design root again and no body it shares. Each step after that
--- compiling a module or an emitted file to an object, linking the program a run starts -- is an
-action kept under the digest of everything it reads, so a body lowered again to the same text is not
-compiled again. The front end and the lowering to HIR run whole whenever they run, with no query
-memoized and no key finer than a body; a build named as an earlier build was -- its command line and
-the ports its lock records -- and to which the world outside gives every answer it gave that build,
-takes what that build made of reading the design and runs neither, as BuildXL takes a pip's result
-where its weak fingerprint and every input it observed match. The rules here constrain every layer
-regardless, because they are what keeps a query-based implementation of the rest possible -- a
-design that assumes whole-design lowering forecloses it.
+-- compiling a body's LIR or an emitted file to an object, linking the program a run starts -- is an
+action kept under the digest of everything it reads, so a body lowered again to the same LIR, or to
+the same C++ text, is not compiled again. The front end and the lowering to HIR run whole whenever
+they run, with no query memoized and no key finer than a body; a build named as an earlier build was
+-- its command line and the ports its lock records -- and to which the world outside gives every
+answer it gave that build, takes what that build made of reading the design and runs neither, as
+BuildXL takes a pip's result where its weak fingerprint and every input it observed match. The rules
+here constrain every layer regardless, because they are what keeps a query-based implementation of
+the rest possible -- a design that assumes whole-design lowering forecloses it.
 
 ## Purpose
 
@@ -136,40 +136,48 @@ of the compile.
 13. **An entry is named by what its step reads, never by the SystemVerilog sources.** A body's
     lowering is named by its HIR whole, which states every fact of the design the lowering reads --
     each declaration of another unit included, as the lowering to HIR read it -- the settings the
-    lowering reads, and this compiler; a compile by the text it compiles, every file it includes, a
-    prepared header it is offered among them, the compiler that runs and the level it runs at; a
-    link by the bytes of what it links, the runtime library, the foreign code and the driver it runs
-    under. The name of a compile or a link is complete by construction, where one built from the
-    sources and the options would have to list every file the front end opened and every define in
-    effect, and the first one missed is a stale program that runs without a word. A lowering's name
-    reads every field equality compares, through one walk over the structure of HIR that the
-    compiler checks reaches each field, so a field added to HIR is in the name without anyone
-    listing it, as rustc derives the stable hash of a query's input rather than writing it by hand.
-    How many compiles ran at once is in no name, since the objects are the same however many there
-    were. A body's own name is another value, from its code alone -- each type by what it is, each
-    declaration of another unit by the key every unit names it under, and no local variable by its
-    identifier -- so an edit to another unit renames no body and lowers again only those whose copy
-    of what it changed differs (invariant 4). Reading the design is named in two steps, because what
-    it reads is known only once it has read it: first by this compiler, the working directory,
-    whether messages are shown in color, the words of its command line -- all but `--rebuild` and
-    `--verify-cache`, which ask that what is cached under that name be replaced, or held against
-    what this build makes -- and the port of each supported library the project's lock records once
-    the build has resolved them; and then by every question reading the design asked of what lies
-    outside it -- the bytes of a file, where a path resolves, what a pattern matches, an environment
-    variable, which program a name finds -- with the answer each got, as BuildXL names a pip by its
-    weak fingerprint and then by the inputs it observed, and ccache's direct mode by the arguments
-    and then by every file the compile included. Each question is recorded where it is asked, from
-    before the command line is read, since a command file it names is read there, and the set is
-    closed once the design is read, so what the link reads names the link and not the reading; what
-    the build writes is no input, so a question about it is left out. The lock is one such output,
-    as Cargo's is the output of resolving a workspace: a build that writes it changes nothing the
-    next build reads, a lock written differently that records the same ports is the same build, and
-    one moved to other ports names another, which Bazel's and rustc's change pruning would also
-    conclude from the resolution's result. The front end reports every question it asks, and Lyra
-    asks its own through the same recorder wherever what reading the design makes depends on the
-    answer; a question asked around it -- what kind of file a handed-over object is, where the
-    runtime library lies -- is asked again by every build, hit or miss, and nothing cached rests on
-    its answer.
+    lowering reads, and this compiler; a compile by what its backend hands the compiler that runs --
+    a body's LIR whole on the execution backend, the C++ text and every file it includes, a prepared
+    header it is offered among them, on the C++ backend -- with that compiler and every setting it
+    runs under, and under `-g` where each piece of the body's source lies; a link by the bytes of
+    what it links, the runtime library, the foreign code and the driver it runs under. The name of a
+    compile or a link is complete by construction, where one built from the sources and the options
+    would have to list every file the front end opened and every define in effect, and the first one
+    missed is a stale program that runs without a word. The name of a lowering, and of a compile of
+    LIR, reads every field through one walk over the structure of the IR that the compiler checks
+    reaches each field, so a field added to HIR or LIR is in the name without anyone listing it, as
+    rustc derives the stable hash of a query's input rather than writing it by hand. A compile of
+    LIR is found kept before an LLVM module is made of it, as rustc settles whether a codegen unit
+    is reused before it makes one. An IR is fingerprinted only where a step costing much more than
+    the fingerprint starts from it, so MIR has none: it lies within the lowering, what is made from
+    it is LIR, and LIR is named right after, at less cost and with less in it -- MIR holds the
+    identifier of every local, which the C++ backend writes and LIR does not. rustc draws the line
+    at the same place, computing no fingerprint of THIR, which is the level of Lyra's MIR, since
+    measuring showed that hashing it did not pay. How many compiles ran at once is in no name, since
+    the objects are the same however many there were. A body's own name is another value, from its
+    code alone -- each type by what it is, each declaration of another unit by the key every unit
+    names it under, and no local variable by its identifier -- so an edit to another unit renames no
+    body and lowers again only those whose copy of what it changed differs (invariant 4). Reading
+    the design is named in two steps, because what it reads is known only once it has read it: first
+    by this compiler, the working directory, whether messages are shown in color, the words of its
+    command line -- all but `--rebuild` and `--verify-cache`, which ask that what is cached under
+    that name be replaced, or held against what this build makes -- and the port of each supported
+    library the project's lock records once the build has resolved them; and then by every question
+    reading the design asked of what lies outside it -- the bytes of a file, where a path resolves,
+    what a pattern matches, an environment variable, which program a name finds -- with the answer
+    each got, as BuildXL names a pip by its weak fingerprint and then by the inputs it observed, and
+    ccache's direct mode by the arguments and then by every file the compile included. Each question
+    is recorded where it is asked, from before the command line is read, since a command file it
+    names is read there, and the set is closed once the design is read, so what the link reads names
+    the link and not the reading; what the build writes is no input, so a question about it is left
+    out. The lock is one such output, as Cargo's is the output of resolving a workspace: a build
+    that writes it changes nothing the next build reads, a lock written differently that records the
+    same ports is the same build, and one moved to other ports names another, which Bazel's and
+    rustc's change pruning would also conclude from the resolution's result. The front end reports
+    every question it asks, and Lyra asks its own through the same recorder wherever what reading
+    the design makes depends on the answer; a question asked around it -- what kind of file a
+    handed-over object is, where the runtime library lies -- is asked again by every build, hit or
+    miss, and nothing cached rests on its answer.
 14. **An entry never changes, and the store is shared.** One store per user serves every checkout
     and every configuration of every design, so two that agree share an entry and two that differ
     get different ones, and nothing one does can change what another reads. An entry is written

@@ -70,6 +70,7 @@
 #include "lyra/hir/lowering.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/dump.hpp"
+#include "lyra/lir/symbol_name.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/dump.hpp"
 #include "lyra/mir/expr.hpp"
@@ -429,8 +430,11 @@ auto RunDumpLlvm(const CommandContext& ctx, frontend::ParseResult& elaborated)
   }
   print(*root);
   fmt::print(
-      "{}",
-      backend::llvm_backend::EmitProgramEntry(lowered->root, *notices).Print());
+      "{}", backend::llvm_backend::EmitProgramEntry(
+                lir::ObjectEntrySymbol(
+                    lowered->root.name, lowered->root.body_name, std::nullopt),
+                *notices)
+                .Print());
   return 0;
 }
 

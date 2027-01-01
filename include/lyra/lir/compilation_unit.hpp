@@ -106,11 +106,14 @@ struct InterfaceTable {
 // composed by the one function that owns its category.
 struct Class {
   // The unit that defines the class, where it is another unit's. Such a class
-  // is declared here, as that unit published it: its members at the slots that
-  // class gave them -- the ones another unit may name first, then its `local`
-  // ones, which this unit never names but a class of it extending this one is
-  // placed after. This unit emits nothing of it.
+  // is declared here with what this unit reads of it and no more, so a change
+  // to the rest of it leaves this unit as it was: its members up to the last
+  // one named here, and the behaviors up to the last one dispatched on here,
+  // each where that class put it. This unit emits nothing of it.
   std::optional<std::string> defining_unit;
+  // Whether `members` is every member the class has, which the size of an
+  // object of it and the place of what extends it are worked out from.
+  bool states_every_member = true;
   // The path another unit reaches this class by, or its place among the
   // classes the lowering built for its own use, which nothing outside this unit
   // names. Every symbol qualified by this class is composed from it, and the
@@ -122,7 +125,8 @@ struct Class {
   // The type of what this class's members are placed after -- the class it
   // extends, of this unit or another, or a class of the runtime library -- and
   // absent for an interface, which holds no storage and of which no value
-  // is built.
+  // is built, and for a class of another unit none of whose members are
+  // stated.
   std::optional<TypeId> base;
   std::vector<Member> members;
   // Every behavior an object of the class dispatches on: those of the class it

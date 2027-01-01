@@ -5,6 +5,7 @@
 #include <string>
 #include <utility>
 
+#include "lyra/base/fields.hpp"
 #include "lyra/base/id_range.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/registry.hpp"
@@ -89,7 +90,12 @@ class FunctionRegistry {
     return functions_.end();
   }
 
+  // A structural walk reads each function's body and what it is declared as.
+  static constexpr std::size_t kFieldCount = 2;
+
  private:
+  friend struct base::FieldAccess;
+
   base::Registry<Function, FunctionId> functions_;
   base::SegmentedVector<FunctionDecl> declarations_;
 };

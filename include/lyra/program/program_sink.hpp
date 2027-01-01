@@ -61,9 +61,9 @@ struct BuiltUnit {
 // Taking the body to its code's object is one action of `actions`, whose
 // inputs are what the lowering reads and what the code generator is asked for,
 // and a kept result of it is taken instead of lowering the body at all. Within
-// it, compiling the module is an action of its own, whose inputs are the
-// module's text, so a body lowered again to the same module is not compiled
-// again. Before either is kept, the module is checked against the runtime
+// it, compiling the code is an action of its own, whose inputs are the LIR the
+// body was lowered to, so a body lowered again to the same LIR has no module
+// made of it. Before either is kept, the module is checked against the runtime
 // library this compiler ships, which is the library the program links: a
 // module naming an entry that library does not publish is this compiler's own
 // defect, reported by the entry's name rather than as a link that cannot

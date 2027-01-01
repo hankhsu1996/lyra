@@ -94,13 +94,13 @@ auto DigestOfFiles(
 auto DigestOfTree(const std::filesystem::path& root)
     -> stable_hash::Fingerprint;
 
-// The digest of what a build stating lines reads of one lowering: the
-// directory a file named other than whole starts at, and where each piece of
-// the lowering's source lies, in the order the lowering numbered them. Text
-// moved within a body changes it, as it changes the lines that body's code
-// states.
-auto DigestOfLineTables(const source::LineTables& lines)
-    -> stable_hash::Fingerprint;
+// Adds to `action` what making code that states `lines` reads of them, and
+// nothing where the code states none: the directory a file named other than
+// whole starts at, and where each piece of the lowering's source lies, each
+// with the number the lowering gave it. Text moved within a body changes it, as
+// it changes the lines that body's code states.
+void AddLineTables(
+    Action& action, const std::optional<source::LineTables>& lines);
 
 // The digest of where each of `pieces` lies, each with the number the lowering
 // gave it, in the order given: what a record of those pieces' places reads.

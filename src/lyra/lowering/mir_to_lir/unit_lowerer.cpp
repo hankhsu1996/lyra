@@ -1,8 +1,10 @@
 #include "lyra/lowering/mir_to_lir/unit_lowerer.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -179,35 +181,24 @@ void UnitLowerer::Populate() {
 
   std::vector<std::optional<lir::DispatchOrdinal>> ordinals(
       mir_->callables.size(), std::nullopt);
-  std::vector<lir::ClassId> classes;
-  classes.reserve(mir_->classes.size());
   for (const mir::ClassId id : mir_->classes.Ids()) {
     TakeDispatchOrdinals(id, ordinals);
-    classes.push_back(out_.classes.Declare());
+    if (!mir_->GetClass(id).defining_unit.has_value()) {
+      class_identities_.emplace(id, out_.classes.Declare());
+    }
   }
-  class_identities_ = {mir_->classes.size(), std::move(classes)};
   ordinals_ = {mir_->callables.size(), std::move(ordinals)};
 
-  // So is every record of the language's own values this unit names, since
-  // what another unit published may hold one -- a specialization of its
-  // generic on this unit's record. A structure C code reads is machine data,
-  // which no declaration of LIR stands behind.
-  std::vector<std::optional<lir::RecordId>> records;
-  records.reserve(mir_->records.size());
+  // So is every record of the language's own values this unit defines. A
+  // structure C code reads is machine data, which no declaration of LIR stands
+  // behind.
   for (const mir::RecordId id : mir_->records.Ids()) {
-    records.push_back(
-        std::visit(
-            Overloaded{
-                [&](const mir::LanguageLayout&)
-                    -> std::optional<lir::RecordId> {
-                  return out_.records.Declare();
-                },
-                [](const mir::CLayout&) -> std::optional<lir::RecordId> {
-                  return std::nullopt;
-                }},
-            mir_->GetRecord(id).layout));
+    const mir::RecordDecl& decl = mir_->GetRecord(id);
+    if (!decl.defining_unit.has_value() &&
+        std::holds_alternative<mir::LanguageLayout>(decl.layout)) {
+      record_identities_.emplace(id, out_.records.Declare());
+    }
   }
-  record_identities_ = {mir_->records.size(), std::move(records)};
 
   std::vector<lir::ClosureId> closures;
   closures.reserve(mir_->closures.size());
@@ -218,35 +209,16 @@ void UnitLowerer::Populate() {
 
   DeclareLibraryRecords();
 
-  // What every record is made of is settled before any body lowers, since a
-  // body reaching a member of one reads it -- a method of the record
-  // included. A method of a record another unit declares is that unit's
-  // function.
+  // What every record this unit defines is made of is settled before any body
+  // lowers, since a body reaching a member of one reads it -- a method of the
+  // record included.
   for (const mir::RecordId id : mir_->records.Ids()) {
     const mir::RecordDecl& decl = mir_->GetRecord(id);
-    std::visit(
-        Overloaded{
-            [&](const mir::LanguageLayout&) {
-              lir::RecordDecl lowered{
-                  .defining_unit = decl.defining_unit,
-                  .path = decl.path,
-                  .linkage = mir::LinkageOf(*mir_, id),
-                  .kind = TranslateRecordKind(mir::KindOf(decl)),
-                  .elements = TranslateTypes(mir::ComponentsOf(decl)),
-                  .methods = {}};
-              if (!decl.defining_unit.has_value()) {
-                for (const mir::CallableId method : mir_->RecordMethodsOf(id)) {
-                  lowered.methods.push_back(
-                      lir::RecordMethod{
-                          .answers = mir::AnsweredOperationOf(*mir_, method),
-                          .function = FunctionOf(method)});
-                }
-              }
-              out_.records.Define(RecordDeclaration(id), std::move(lowered));
-            },
-            // Its members are its machine type's, which states them whole.
-            [](const mir::CLayout&) {}},
-        decl.layout);
+    if (decl.defining_unit.has_value() ||
+        !std::holds_alternative<mir::LanguageLayout>(decl.layout)) {
+      continue;
+    }
+    out_.records.Define(RecordDeclaration(id), LowerRecord(id));
   }
   // What every closure captures is settled before any body lowers as well,
   // since a body holding a closure's value asks whether ending it ends any of
@@ -295,14 +267,12 @@ void UnitLowerer::Populate() {
     }
   }
 
-  // What every class declares is settled before any body lowers too, since a
-  // type a body names may be spelled by the class it is an object of.
+  // What every class of this unit declares is settled before any body lowers
+  // too, since a type a body names may be spelled by the class it is an object
+  // of.
   for (const mir::ClassId id : mir_->classes.Ids()) {
     const mir::Class& declared = mir_->GetClass(id);
-    if (declared.defining_unit.has_value()) {
-      out_.classes.Define(LirClass(id), LowerDeclaredClass(id, declared));
-      continue;
-    }
+    if (declared.defining_unit.has_value()) continue;
     out_.classes.Define(LirClass(id), LowerClass(id, declared));
   }
   if (const mir::RootedTree* tree = mir::RootedTreeOf(*mir_)) {
@@ -516,6 +486,13 @@ auto UnitLowerer::BaseType(const mir::ClassRef& base) -> lir::TypeId {
       base);
 }
 
+auto UnitLowerer::ExtendedType(const mir::ClassRef& base) -> lir::TypeId {
+  if (const auto* declared = std::get_if<mir::ClassId>(&base)) {
+    StateEveryMember(*declared);
+  }
+  return BaseType(base);
+}
+
 namespace {
 
 // What the name every body of a dispatching method's behavior is reached by
@@ -610,7 +587,7 @@ auto UnitLowerer::LowerClass(mir::ClassId owner, const mir::Class& cls)
   out.identity = cls.identity;
   out.linkage = mir::LinkageOf(*mir_, owner);
   out.base = cls.base.transform(
-      [&](const mir::ClassRef& base) { return BaseType(base); });
+      [&](const mir::ClassRef& base) { return ExtendedType(base); });
 
   for (const mir::FieldId id : cls.fields.Ids()) {
     const mir::FieldDecl& field = cls.fields.Get(id);
@@ -713,25 +690,6 @@ auto UnitLowerer::ClassQualifier(const mir::Class& cls) const
   return lir::QualifierOf(out_, cls.identity);
 }
 
-auto UnitLowerer::LowerDeclaredClass(mir::ClassId id, const mir::Class& cls)
-    -> lir::Class {
-  lir::Class record{
-      .defining_unit = cls.defining_unit,
-      .identity = cls.identity,
-      .linkage = mir::LinkageOf(*mir_, id),
-      .base = cls.base.transform(
-          [&](const mir::ClassRef& base) { return BaseType(base); }),
-      .members = {},
-      .dispatch = LowerDispatch(cls),
-      .interface_tables = {}};
-  record.members.reserve(cls.fields.size());
-  for (const mir::FieldId field : cls.fields.Ids()) {
-    record.members.push_back(
-        lir::Member{.type = TranslateType(cls.fields.Get(field).type)});
-  }
-  return record;
-}
-
 auto UnitLowerer::LowerConstant(
     mir::TypeId type, const mir::ConstantValue& value) -> lir::Constant {
   return std::visit(
@@ -749,10 +707,7 @@ auto UnitLowerer::LowerConstant(
             return {lir::ConstantFloating{.value = v.value}};
           },
           [&](const mir::OffsetOfValue& v) -> lir::Constant {
-            return {lir::ConstantOffsetOf{
-                .member = lir::StatedMemberRef{
-                    .declared_by = ClassValueType(v.member.owner),
-                    .slot = lir::MemberSlot{v.member.slot.value}}}};
+            return {lir::ConstantOffsetOf{.member = MemberRef(v.member)}};
           },
           [](const mir::NullValue&) -> lir::Constant {
             return {lir::ConstantNull{}};
@@ -888,8 +843,88 @@ auto UnitLowerer::ReferentOf(
       target);
 }
 
-auto UnitLowerer::LirClass(mir::ClassId cls) const -> lir::ClassId {
-  return class_identities_.Get(cls);
+auto UnitLowerer::LirClass(mir::ClassId cls) -> lir::ClassId {
+  if (const auto known = class_identities_.find(cls);
+      known != class_identities_.end()) {
+    return known->second;
+  }
+  const mir::Class& declared = mir_->GetClass(cls);
+  if (!declared.defining_unit.has_value()) {
+    throw InternalError(
+        "mir_to_lir: a class of this unit is named before the unit's own "
+        "classes are declared -- please report this as a bug");
+  }
+  const lir::ClassId id = out_.classes.Add(
+      lir::Class{
+          .defining_unit = declared.defining_unit,
+          .states_every_member = false,
+          .identity = declared.identity,
+          .linkage = mir::LinkageOf(*mir_, cls),
+          .base = std::nullopt,
+          .members = {},
+          .dispatch = {},
+          .interface_tables = {}});
+  class_identities_.emplace(cls, id);
+  return id;
+}
+
+void UnitLowerer::StateMembers(mir::ClassId cls, std::size_t count) {
+  const mir::Class& declared = mir_->GetClass(cls);
+  if (!declared.defining_unit.has_value()) return;
+  const lir::ClassId id = LirClass(cls);
+  // A member is placed after the whole of what its class extends.
+  if (!out_.classes.Get(id).base.has_value() && declared.base.has_value()) {
+    const lir::TypeId base = ExtendedType(*declared.base);
+    out_.classes.GetMutable(id).base = base;
+  }
+  for (std::size_t at = out_.classes.Get(id).members.size(); at < count; ++at) {
+    const mir::FieldId field{static_cast<std::uint32_t>(at)};
+    const lir::TypeId type = TranslateType(declared.fields.Get(field).type);
+    out_.classes.GetMutable(id).members.push_back(lir::Member{.type = type});
+  }
+}
+
+void UnitLowerer::StateEveryMember(mir::ClassId cls) {
+  const mir::Class& declared = mir_->GetClass(cls);
+  if (!declared.defining_unit.has_value()) return;
+  StateMembers(cls, declared.fields.size());
+  out_.classes.GetMutable(LirClass(cls)).states_every_member = true;
+}
+
+auto UnitLowerer::MemberRef(const mir::ClassFieldTarget& member)
+    -> lir::StatedMemberRef {
+  StateMembers(member.owner, std::size_t{member.slot.value} + 1);
+  return lir::StatedMemberRef{
+      .declared_by = ClassValueType(member.owner),
+      .slot = lir::MemberSlot{member.slot.value}};
+}
+
+auto UnitLowerer::DispatchedRef(const mir::VirtualSlot& slot)
+    -> lir::StatedDispatchRef {
+  const mir::ClassId introducer =
+      mir::DeclaringClassOf(*mir_, slot.introduced_by);
+  const mir::Class& declared = mir_->GetClass(introducer);
+  if (declared.defining_unit.has_value()) {
+    const lir::ClassId id = LirClass(introducer);
+    const auto found = std::ranges::find(
+        declared.dispatch, slot, &mir::DispatchedBehavior::behavior);
+    if (found == declared.dispatch.end()) {
+      throw InternalError(
+          "mir_to_lir: a dispatch names a behavior its introducer does not "
+          "list -- please report this as a bug");
+    }
+    const auto count = static_cast<std::size_t>(
+        std::distance(declared.dispatch.begin(), found) + 1);
+    for (std::size_t at = out_.classes.Get(id).dispatch.size(); at < count;
+         ++at) {
+      const lir::StatedDispatchRef behavior =
+          SlotRef(declared.dispatch[at].behavior);
+      out_.classes.GetMutable(id).dispatch.push_back(
+          lir::DispatchedBehavior{
+              .behavior = behavior, .answered_by = std::nullopt});
+    }
+  }
+  return SlotRef(slot);
 }
 
 auto UnitLowerer::SlotRef(const mir::VirtualSlot& slot)
@@ -1103,16 +1138,44 @@ auto UnitLowerer::ClosureDeclaration(mir::ClosureId closure) const
   return closure_identities_.Get(closure);
 }
 
-auto UnitLowerer::RecordDeclaration(mir::RecordId record) const
-    -> lir::RecordId {
-  const std::optional<lir::RecordId> declaration =
-      record_identities_.Get(record);
-  if (!declaration.has_value()) {
-    throw InternalError(
-        "RecordDeclaration: a structure C code reads is machine data, which no "
-        "record declaration stands behind -- please report this as a bug");
+auto UnitLowerer::RecordDeclaration(mir::RecordId record) -> lir::RecordId {
+  if (const auto known = record_identities_.find(record);
+      known != record_identities_.end()) {
+    return known->second;
   }
-  return *declaration;
+  const mir::RecordDecl& decl = mir_->GetRecord(record);
+  if (!decl.defining_unit.has_value() ||
+      !std::holds_alternative<mir::LanguageLayout>(decl.layout)) {
+    throw InternalError(
+        "RecordDeclaration: no record declaration stands behind a structure C "
+        "code reads, which is machine data, and a record of this unit is "
+        "declared before it is named -- please report this as a bug");
+  }
+  const lir::RecordId id = out_.records.Declare();
+  record_identities_.emplace(record, id);
+  out_.records.Define(id, LowerRecord(record));
+  return id;
+}
+
+auto UnitLowerer::LowerRecord(mir::RecordId id) -> lir::RecordDecl {
+  const mir::RecordDecl& decl = mir_->GetRecord(id);
+  lir::RecordDecl lowered{
+      .defining_unit = decl.defining_unit,
+      .path = decl.path,
+      .linkage = mir::LinkageOf(*mir_, id),
+      .kind = TranslateRecordKind(mir::KindOf(decl)),
+      .elements = TranslateTypes(mir::ComponentsOf(decl)),
+      .methods = {}};
+  // A method of a record another unit declares is that unit's function.
+  if (!decl.defining_unit.has_value()) {
+    for (const mir::CallableId method : mir_->RecordMethodsOf(id)) {
+      lowered.methods.push_back(
+          lir::RecordMethod{
+              .answers = mir::AnsweredOperationOf(*mir_, method),
+              .function = FunctionOf(method)});
+    }
+  }
+  return lowered;
 }
 
 auto UnitLowerer::TypeOperationFunction(const mir::TypeOperationTarget& target)

@@ -12005,8 +12005,8 @@ TEST(LyraBuild, ABodyIsLoweredAgainOnlyWhereWhatItsLoweringReadsChanged) {
 
   // An edit to one body makes nothing for another: of every body but the one
   // lowered again, the record of where its pieces lie is found kept without
-  // being made, so the modules made are that body's code and record and the
-  // design root's code and entry.
+  // being made, and so is the program's entry, so the modules made are that
+  // body's code and record and the design root's code.
   write_design(3, "W + 0");
   const std::multiset<std::string> edited = lowered_by("", 3);
   EXPECT_THAT(edited, AllOf(Not(IsEmpty()), Each(Eq("Leaf"))))
@@ -12014,7 +12014,7 @@ TEST(LyraBuild, ABodyIsLoweredAgainOnlyWhereWhatItsLoweringReadsChanged) {
   if (backend == "llvm") {
     EXPECT_EQ(
         ReadJson(*tmp_or / "stats.json")["work"]["llvm.modules"],
-        (2 * edited.size()) + 2)
+        (2 * edited.size()) + 1)
         << backend << ": modules made after one body was edited";
   }
   write_design(3);

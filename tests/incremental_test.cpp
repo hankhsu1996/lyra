@@ -163,11 +163,10 @@ auto EmittedCompileInputs(
 // handed differs, so there a body is made where what its translation units are
 // handed differs, or where the build before had no body of its name. The
 // execution backend keeps what each body's lowering past HIR made under the HIR
-// it was lowered from, and each object under the code it compiles; its own
-// report says which objects it compiled. A body lowered again from HIR naming a
-// changed declaration it does not read compiles to the object it had, so it is
-// not made again. A body found kept is one whose HIR states the same thing as
-// before, so the program built from it is the one a build keeping nothing
+// it was lowered from, and each object under the LIR it compiles; its own
+// report says which objects it compiled. A body lowered again to the LIR it had
+// is not made again. A body found kept is one whose HIR states the same thing
+// as before, so the program built from it is the one a build keeping nothing
 // writes, byte for byte; a program that differs is reported, whatever the
 // record says.
 auto BodiesMadeAgain(

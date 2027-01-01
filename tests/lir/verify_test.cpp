@@ -55,12 +55,10 @@ struct PairBody {
             .width = MachineIntWidth::k32, .signedness = Signedness::kSigned}});
     pair = unit.types.Intern(Type{TupleType{.elements = {integer, integer}}});
     fn.result_type = unit.types.Intern(Type{VoidType{}});
-    x = fn.AddArg("x", integer);
-    at = fn.AddArg("at", AddressOf(pair));
-    slot = fn.locals.Add(
-        LocalDecl{.name = "slot", .type = pair, .kind = LocalKind::kPlace});
-    other = fn.locals.Add(
-        LocalDecl{.name = "other", .type = pair, .kind = LocalKind::kPlace});
+    x = fn.AddArg(integer);
+    at = fn.AddArg(AddressOf(pair));
+    slot = fn.locals.Add(LocalDecl{.type = pair, .kind = LocalKind::kPlace});
+    other = fn.locals.Add(LocalDecl{.type = pair, .kind = LocalKind::kPlace});
   }
 
   // The type of an address a value of `pointee` is written through.
@@ -97,8 +95,8 @@ struct PairBody {
   // A value of `type` the body defines once.
   auto Transient(TypeId type) -> Destination {
     return lir::Transient{
-        .value = fn.locals.Add(
-            LocalDecl{.name = "t", .type = type, .kind = LocalKind::kValue})};
+        .value =
+            fn.locals.Add(LocalDecl{.type = type, .kind = LocalKind::kValue})};
   }
 
   void VerifyRunning(Instr instr) {
@@ -300,13 +298,11 @@ TEST(LirVerifyTest, AUnionIsTaggedOnlyInEmptyStorageWithAMemberItHas) {
     PairBody body;
     const TypeId union_type = body.RecordOfTwo(RecordKind::kTaggedUnion);
     Place place = PlaceOf(body.fn.locals.Add(
-        LocalDecl{.name = "u", .type = union_type, .kind = LocalKind::kPlace}));
+        LocalDecl{.type = union_type, .kind = LocalKind::kPlace}));
     if (!in_a_slot) {
       const LocalId at = body.fn.locals.Add(
           LocalDecl{
-              .name = "to_union",
-              .type = body.AddressOf(union_type),
-              .kind = LocalKind::kValue});
+              .type = body.AddressOf(union_type), .kind = LocalKind::kValue});
       place = Place{.base = Use{.value = at}, .chain = {DerefProjection{}}};
     }
     const Instr tag{
@@ -330,7 +326,7 @@ TEST(LirVerifyTest, ATagIsReadOnlyOfATaggedUnion) {
   PairBody body;
   const TypeId structure = body.RecordOfTwo(RecordKind::kStruct);
   const LocalId held = body.fn.locals.Add(
-      LocalDecl{.name = "s", .type = structure, .kind = LocalKind::kPlace});
+      LocalDecl{.type = structure, .kind = LocalKind::kPlace});
   ExpectRefused(
       body,
       Instr{
@@ -358,7 +354,7 @@ TEST(LirVerifyTest, AnOperatorComputesOverValuesOfOneType) {
     const auto value_of = [&](TypeId type) {
       return Use{
           .value = body.fn.locals.Add(
-              LocalDecl{.name = "v", .type = type, .kind = LocalKind::kValue})};
+              LocalDecl{.type = type, .kind = LocalKind::kValue})};
     };
     const Instr computed{
         .data = AssignInstr{
@@ -544,7 +540,7 @@ TEST(LirVerifyTest, ACallStatesWhatTheFunctionItEntersTakesAndAnswers) {
     PairBody body;
     Function callee;
     callee.result_type = body.pair;
-    callee.AddArg("p", body.integer);
+    callee.AddArg(body.integer);
     const FunctionId called = body.unit.functions.Add(
         FunctionDecl{.name = "callee", .can_unwind = false}, std::move(callee));
     const Instr call{
@@ -588,16 +584,14 @@ TEST(LirVerifyTest, OnlyAReceiverMeetsAnAddressOfAnotherClass) {
     const auto [first, second, first_handed, second_handed] = types_of(body);
     Function callee;
     callee.result_type = body.unit.types.Intern(Type{VoidType{}});
-    callee.AddArg("a", first);
-    callee.AddArg("b", second);
+    callee.AddArg(first);
+    callee.AddArg(second);
     const FunctionId called = body.unit.functions.Add(
         FunctionDecl{.name = "callee", .can_unwind = false}, std::move(callee));
     const LocalId one = body.fn.locals.Add(
-        LocalDecl{
-            .name = "p", .type = first_handed, .kind = LocalKind::kValue});
+        LocalDecl{.type = first_handed, .kind = LocalKind::kValue});
     const LocalId other = body.fn.locals.Add(
-        LocalDecl{
-            .name = "q", .type = second_handed, .kind = LocalKind::kValue});
+        LocalDecl{.type = second_handed, .kind = LocalKind::kValue});
     const Instr call{
         .data = AssignInstr{
             .destination = body.Transient(body.fn.result_type),
@@ -720,8 +714,7 @@ struct UnwindingBody {
   auto Transient() -> Destination {
     return lir::Transient{
         .value = body.locals.Add(
-            LocalDecl{
-                .name = "t", .type = void_type, .kind = LocalKind::kValue})};
+            LocalDecl{.type = void_type, .kind = LocalKind::kValue})};
   }
 
   // A call as an instruction, answering nothing.
@@ -930,8 +923,7 @@ using BlocksOver =
 
 auto OneVariable(UnwindingBody& body) -> LocalId {
   return body.body.locals.Add(
-      LocalDecl{
-          .name = "v", .type = body.void_type, .kind = LocalKind::kPlace});
+      LocalDecl{.type = body.void_type, .kind = LocalKind::kPlace});
 }
 
 // A block testing a constant and going to one of two others.
@@ -1090,7 +1082,6 @@ TEST(LirVerifyTest, AWayThatBreaksAVariablesPairingIsRefused) {
 auto WideValue(UnwindingBody& body) -> LocalId {
   return body.body.locals.Add(
       LocalDecl{
-          .name = "r",
           .type = body.unit.types.Intern(
               Type{IntegralType{
                   .bit_width = 200,
@@ -1128,8 +1119,8 @@ auto InvokingFor(
   const TypeId type = body.body.locals.Get(value).type;
   Function makes;
   makes.result_type = type;
-  makes.return_place = makes.locals.Add(
-      LocalDecl{.name = "made", .type = type, .kind = LocalKind::kPlace});
+  makes.return_place =
+      makes.locals.Add(LocalDecl{.type = type, .kind = LocalKind::kPlace});
   makes.blocks.Add(Returning({}));
   const FunctionId callee = body.unit.functions.Add(
       Declared("makes", Unwinds::kMayUnwind), std::move(makes));
@@ -1299,7 +1290,6 @@ TEST(LirVerifyTest, AWayThatBreaksAMadeValuesBytesIsRefused) {
            [](UnwindingBody& body, LocalId r) {
              const LocalId slot = body.body.locals.Add(
                  LocalDecl{
-                     .name = "s",
                      .type = body.body.locals.Get(r).type,
                      .kind = LocalKind::kPlace});
              return std::vector<BasicBlock>{Returning(
@@ -1354,16 +1344,16 @@ TEST(LirVerifyTest, ATypesDefaultAnswersAValueOfThatType) {
 // after a local of the body's own, and a position past the last names none.
 TEST(LirFunctionTest, ArgumentsLeadTheLocals) {
   Function fn;
-  const LocalId first = fn.AddArg("a", TypeId{0});
-  const LocalId second = fn.AddArg("b", TypeId{1});
-  const LocalId own = fn.locals.Add(
-      LocalDecl{.name = "t", .type = TypeId{0}, .kind = LocalKind::kValue});
+  const LocalId first = fn.AddArg(TypeId{0});
+  const LocalId second = fn.AddArg(TypeId{1});
+  const LocalId own =
+      fn.locals.Add(LocalDecl{.type = TypeId{0}, .kind = LocalKind::kValue});
   EXPECT_EQ(fn.Arg(0), first);
   EXPECT_EQ(fn.Arg(1), second);
   EXPECT_TRUE(fn.IsArg(second));
   EXPECT_FALSE(fn.IsArg(own));
   EXPECT_THROW(std::ignore = fn.Arg(2), InternalError);
-  EXPECT_THROW(fn.AddArg("late", TypeId{0}), InternalError);
+  EXPECT_THROW(fn.AddArg(TypeId{0}), InternalError);
 }
 
 // A unit leaves here complete, so a call naming a function reaches a body.

@@ -89,6 +89,17 @@ class Registry {
     return *slot;
   }
 
+  // A defined value, for an entity the pass building the registry states more
+  // of as it goes.
+  [[nodiscard]] auto GetMutable(Id id) -> T& {
+    std::optional<T>& slot = Slot(id);
+    if (!slot.has_value()) {
+      throw InternalError(
+          "Registry::GetMutable: identity is declared but not defined");
+    }
+    return *slot;
+  }
+
   // This registry with every value passed through `transform`, given its
   // identity and taking the value over, so each stays at the identity every
   // reference to it names; an identity still waiting for its value stays

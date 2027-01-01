@@ -6829,6 +6829,80 @@ TEST(LyraBuild, KeepsEachStepByWhatItRead) {
       << into_directory.stderr_text;
 }
 
+// A body's code is compiled under the LIR it was lowered to, and the entry a
+// program starts at under what it holds, so a build finds either kept before it
+// makes an LLVM module. The identifier of a local or of an argument is read by
+// no program, so a body where one is renamed is lowered again to the LIR it
+// had, and the build makes no module at all. Where a statement lies is part of
+// the code only of a program built for a debugger, and a library's notices are
+// part of the entry alone.
+TEST(LyraBuild, WhatIsKeptIsFoundBeforeAModuleIsMade) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  lyra::test::WriteNotedProject(*tmp_or);
+  const auto project = *tmp_or / "top";
+  const auto write_design = [&](std::string_view before, std::string_view local,
+                                std::string_view formal = "v") {
+    WriteFile(
+        project / "top.sv", std::format(
+                                "{0}module Top;\n"
+                                "  function automatic int f(int {2});\n"
+                                "    int {1};\n"
+                                "    {1} = {2} + 1;\n"
+                                "    return {1} * 2;\n"
+                                "  endfunction\n"
+                                "  noted_cell n ();\n"
+                                "  initial $display(\"%0d\", f(3));\n"
+                                "endmodule\n",
+                                before, local, formal));
+  };
+  // How many modules a build made, checking what it took from the cache
+  // against making all of it again.
+  const auto modules_made = [&](std::string_view how, std::string_view after) {
+    const auto stats = *tmp_or / "stats.json";
+    const auto ran = RunLyraFrom(
+        lyra, project,
+        std::format(
+            "run --backend llvm --cache-dir ../store --stats-file '{}' {}",
+            stats.string(), how));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << after << ": " << ran.stderr_text;
+    EXPECT_EQ(ran.stdout_text, "8\n") << after;
+    const auto made = ReadJson(stats).at("work").value("llvm.modules", 0);
+    const auto verified = RunLyraFrom(
+        lyra, project,
+        std::format(
+            "run --verify-cache --backend llvm --cache-dir ../store {}", how));
+    EXPECT_THAT(verified, ExitedWithCode(0))
+        << after << ": " << verified.stderr_text;
+    return made;
+  };
+
+  write_design("", "count");
+  const int first = modules_made("", "first");
+  EXPECT_GT(first, 0);
+  EXPECT_EQ(modules_made("--sanitize address", "first sanitized"), first);
+  write_design("", "total");
+  EXPECT_EQ(modules_made("", "a local renamed"), 0);
+  write_design("", "total", "given");
+  EXPECT_EQ(modules_made("", "an argument renamed"), 0);
+  // The module holding where the body's statements lie.
+  write_design("\n", "total");
+  EXPECT_EQ(modules_made("", "the text moved"), 1);
+
+  EXPECT_GT(modules_made("-g", "first for a debugger"), 0);
+  // The body's code and where its statements lie, and the design root, whose
+  // source is where the top is declared.
+  write_design("\n\n", "total");
+  EXPECT_EQ(modules_made("-g", "the text moved, for a debugger"), 3);
+  write_design("\n\n", "count");
+  EXPECT_EQ(modules_made("-g", "a local renamed, for a debugger"), 0);
+
+  WriteFile(project / "LICENSE", "another license\n");
+  EXPECT_EQ(modules_made("-g", "another notice"), 1);
+}
+
 // Bytes a disk lost under the cache fail no build: whatever a build takes from
 // the cache is made again where its file no longer holds what was kept, and is
 // kept anew, so the build after takes it. A program optimized at the link takes
@@ -8031,15 +8105,17 @@ TEST(LyraBuild, ARunReportsWhereItsCostWent) {
     // lowering from what the first kept.
     ASSERT_TRUE(spans.contains("lower to HIR"));
     EXPECT_EQ(spans.at("lower to HIR"), declared);
-    for (const std::string_view per_body :
-         {"lower to MIR", "generate object"}) {
-      if (!first) {
-        EXPECT_FALSE(spans.contains(std::string(per_body))) << per_body;
-        continue;
-      }
-      ASSERT_TRUE(spans.contains(std::string(per_body))) << per_body;
-      EXPECT_EQ(UnitsOfBodies(spans.at(std::string(per_body))), declared)
-          << per_body;
+    // What is compiled is every body, the design root's among them, and the
+    // entry the program starts at.
+    EXPECT_EQ(spans.contains("lower to MIR"), first);
+    EXPECT_EQ(spans.contains("generate object"), first);
+    if (first) {
+      EXPECT_EQ(UnitsOfBodies(spans.at("lower to MIR")), declared);
+      const std::set<std::string> compiled =
+          UnitsOfBodies(spans.at("generate object"));
+      EXPECT_EQ(compiled.size(), declared.size() + 2);
+      EXPECT_TRUE(std::ranges::includes(compiled, declared));
+      EXPECT_TRUE(compiled.contains("main"));
     }
 
     // Every body left objects behind, the design root's among them -- its

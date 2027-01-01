@@ -1308,9 +1308,7 @@ auto RenderingAction(
   action.Input("body", hir.body_name);
   action.InputDigest("lowering", body.InputsFingerprint());
   action.InputExecutable("code generator", code_generator);
-  if (lines.has_value()) {
-    action.InputDigest("lines", DigestOfLineTables(*lines));
-  }
+  AddLineTables(action, lines);
   return action;
 }
 

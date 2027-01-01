@@ -1236,6 +1236,7 @@ auto CodeGenModule::LayOut(const Declared& declared)
         "llvm codegen: an interface is laid out, which holds no storage "
         "-- please report this as a bug");
   }
+  RequireEveryMember(*declared.base);
   auto extended = PlacedMembersOf(*declared.base);
   if (!extended) {
     return std::unexpected(std::move(extended.error()));
@@ -1272,6 +1273,18 @@ auto CodeGenModule::ClosureLayout(lir::TypeId closure) const
         "please report this as a bug");
   }
   return found->second.layout;
+}
+
+void CodeGenModule::RequireEveryMember(lir::TypeId type) const {
+  const auto* object = unit_->types.Get(type).As<lir::ObjectType>();
+  if (object != nullptr &&
+      !unit_->classes.Get(object->class_id).states_every_member) {
+    throw InternalError(
+        std::format(
+            "llvm codegen: the size of an object of '{}' is read, where the "
+            "unit states part of its members -- please report this as a bug",
+            *lir::DefinitionSymbol(*unit_, type)));
+  }
 }
 
 auto CodeGenModule::PlacedMembersOf(lir::TypeId type)
@@ -1331,7 +1344,10 @@ auto CodeGenModule::AllocationLayoutOf(lir::TypeId type)
   };
   return std::visit(
       Overloaded{
-          [&](const lir::ObjectType&) { return object(); },
+          [&](const lir::ObjectType&) {
+            RequireEveryMember(type);
+            return object();
+          },
           // A closure is as large as its captures are laid out.
           [&](const lir::ClosureType&) -> diag::Result<support::Layout> {
             auto placed = PlacedMembersOf(type);
