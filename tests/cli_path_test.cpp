@@ -2659,6 +2659,63 @@ TEST(LyraRun, APackageInitializerNamesALaterSubroutinesStatic) {
       << backend << ": " << run.stdout_text;
 }
 
+// A design element the chosen top does not reach is no part of the design (LRM
+// 23.3.1), so a specialization only its classes name runs no static
+// initializer, whatever they give it: a class of their own, one the design
+// holds, or what a parameter of the element was given.
+TEST(LyraRun, AClassOfAnElementOutsideTheDesignSpecializesNothing) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "outside.sv",
+      "class Reg #(type T = int, string Name = \"\");\n"
+      "  static int added = add();\n"
+      "  static function int add();\n"
+      "    $display(\"%s\", Name);\n"
+      "    return 1;\n"
+      "  endfunction\n"
+      "  static function int get(); return added; endfunction\n"
+      "endclass\n"
+      "class Shared; endclass\n"
+      "module Test;\n"
+      "  class Own;\n"
+      "    static function int f(); return Reg#(Own, \"inside\")::get();\n"
+      "    endfunction\n"
+      "  endclass\n"
+      "  initial void'(Own::f());\n"
+      "endmodule\n"
+      "module other #(parameter type P = int);\n"
+      "  class Own;\n"
+      "    static function int f();\n"
+      "      return Reg#(Own, \"own\")::get() +\n"
+      "             Reg#(P, \"parameter\")::get() +\n"
+      "             Reg#(Shared, \"shared\")::get();\n"
+      "    endfunction\n"
+      "  endclass\n"
+      "endmodule\n"
+      "interface bus;\n"
+      "  class Own;\n"
+      "    typedef Reg#(Own, \"interface\") registered;\n"
+      "    registered r;\n"
+      "  endclass\n"
+      "endinterface\n"
+      "program prog;\n"
+      "  class Own;\n"
+      "    static function int f(); return Reg#(Own, \"program\")::get();\n"
+      "    endfunction\n"
+      "  endclass\n"
+      "endprogram\n");
+  const auto run = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format("run --backend {} --top Test outside.sv", backend));
+  ASSERT_THAT(run, ExitedWithCode(0)) << backend << ": " << run.stderr_text;
+  EXPECT_EQ(run.stdout_text, "inside\n") << backend;
+}
+
 // A value a bin lists that its coverpoint's type does not hold is told of once
 // for each element holding one, where the element is written, whether it is a
 // constant, an argument or a queue (LRM 19.5.7), and an element whose every
