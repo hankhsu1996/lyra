@@ -11,8 +11,6 @@
 # held by `randomize_forms_of_every_size_tests`, up to the last of those four
 # before the first with no even draw, so none past it is here.
 
-bits_set_in_all:
-  uneven: {64: [32]}
 differ_and_ranges:
   uneven: {8: [32], 16: [32], 32: [32], 64: [32]}
 mode_of_product:

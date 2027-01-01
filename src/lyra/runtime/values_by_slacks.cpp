@@ -5,12 +5,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <map>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "lyra/runtime/constraint_component.hpp"
@@ -18,60 +16,35 @@
 #include "lyra/runtime/distinct_values.hpp"
 #include "lyra/runtime/equivalence_classes.hpp"
 #include "lyra/runtime/integer_range.hpp"
-#include "lyra/runtime/linear_relation.hpp"
 #include "lyra/runtime/natural.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/sum_by_blocks.hpp"
-#include "lyra/runtime/term_facts.hpp"
+#include "lyra/runtime/sums_and_distances.hpp"
 #include "lyra/runtime/ways_by_number.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::runtime {
 
-namespace {
-
-// The most values, and the most a sum may count one of them, with which no sum
-// over values of a word passes what an integer holds.
-constexpr std::size_t kMostValues = std::size_t{1} << 12U;
-constexpr Integer kMostTimes = Integer{1} << 32U;
-
-// The most that divides what each of the numbers of `ranges` lies past the
-// least: zero where that is the only one.
-auto StrideOf(std::span<const IntegerRange> ranges) -> Integer {
-  Integer stride = 0;
-  for (const IntegerRange& range : ranges) {
-    if (range.low != range.high) {
-      return 1;
-    }
-    stride = CommonDivisor(stride, range.low - ranges.front().low);
-  }
-  return stride;
-}
-
-}  // namespace
-
 class ValuesBySlacks::Builder {
  public:
   Builder(
-      const ConstraintTerms& terms, TermFacts& facts,
-      const Component& component, CountingBudget& budget)
-      : terms_(&terms),
-        component_(&component),
+      const Component& component, const SumsAndDistances& relations,
+      CountingBudget& budget)
+      : component_(&component),
+        relations_(&relations),
         budget_(&budget),
-        differing_(DifferingValuesOf(facts, component)),
-        is_signed_(component.leaves.size()),
         sets_of_(component.leaves.size()) {
-    for (std::size_t set = 0; set < differing_.sets.size(); ++set) {
-      for (const std::size_t place : differing_.sets[set]) {
+    const auto& sets = relations.Differing().sets;
+    for (std::size_t set = 0; set < sets.size(); ++set) {
+      for (const std::size_t place : sets[set]) {
         sets_of_[place].push_back(set);
       }
     }
-    Read(facts);
   }
 
   auto Build() && -> std::optional<ValuesBySlacks> {
     std::optional<Layout> best;
-    for (const Sum& sum : sums_) {
+    for (const Sum& sum : relations_->Sums()) {
       auto layout = BestLayoutOf(sum);
       if (layout.has_value() &&
           (!best.has_value() || layout->size < best->size)) {
@@ -82,19 +55,8 @@ class ValuesBySlacks::Builder {
   }
 
  private:
-  // How far one value lies past another.
-  struct Tie {
-    IntegerRange apart;
-    // The relations that say so.
-    std::vector<std::size_t> relations;
-  };
-  struct Sum {
-    // The relations that say so.
-    std::vector<std::size_t> relations;
-    // By the values.
-    std::vector<Integer> coefficients;
-    std::vector<IntegerRange> sums;
-  };
+  using Sum = SumsAndDistances::Sum;
+
   // A value tied to another, and how far past that it lies.
   struct Neighbour {
     std::size_t place = 0;
@@ -153,101 +115,6 @@ class ValuesBySlacks::Builder {
     return true;
   }
 
-  // Takes in the relations that are a distance of two values, or a sum of more.
-  void Read(TermFacts& facts) {
-    const std::vector<TermId>& relations = component_->relations;
-    bool has_sum = false;
-    for (std::size_t i = 0; i < relations.size(); ++i) {
-      has_sum = has_sum || (!differing_.only_differ[i] &&
-                            facts.ShapeOf(relations[i]).leaves.size() > 2);
-    }
-    if (!has_sum || component_->leaves.size() > kMostValues) {
-      return;
-    }
-    for (std::size_t i = 0; i < relations.size(); ++i) {
-      const TermId relation = relations[i];
-      if (differing_.only_differ[i]) {
-        continue;
-      }
-      auto linear = LinearRelationOf(*terms_, facts, *component_, relation);
-      if (linear.has_value() && ReadsAlike(*linear)) {
-        Take(i, *linear);
-      }
-    }
-  }
-
-  // Whether `relation` adds each value as the integer those before it do.
-  auto ReadsAlike(const LinearRelation& relation) -> bool {
-    const auto reading = [&](const Addend& addend) -> std::optional<bool>& {
-      return is_signed_[component_->PlaceOf(addend.leaf)];
-    };
-    for (const Addend& addend : relation.addends) {
-      const auto* added = std::get_if<AsInteger>(&addend.adds);
-      if (added == nullptr ||
-          reading(addend).value_or(added->is_signed) != added->is_signed) {
-        return false;
-      }
-    }
-    for (const Addend& addend : relation.addends) {
-      reading(addend) = std::get<AsInteger>(addend.adds).is_signed;
-    }
-    return true;
-  }
-
-  void Take(std::size_t at, const LinearRelation& relation) {
-    const auto& [addends, sums] = relation;
-    if (addends.size() > 2) {
-      std::vector<Integer> coefficients(component_->leaves.size(), 0);
-      for (const Addend& addend : addends) {
-        if (addend.coefficient > kMostTimes ||
-            addend.coefficient < -kMostTimes) {
-          return;
-        }
-        coefficients[component_->PlaceOf(addend.leaf)] = addend.coefficient;
-      }
-      // One relation may say the least a sum is and another the most.
-      const auto same =
-          std::ranges::find(sums_, coefficients, &Sum::coefficients);
-      if (same != sums_.end()) {
-        same->sums = Intersection(same->sums, sums);
-        same->relations.push_back(at);
-        return;
-      }
-      sums_.push_back(
-          {.relations = {at},
-           .coefficients = std::move(coefficients),
-           .sums = sums});
-      return;
-    }
-    if (addends.size() != 2 || sums.size() != 1 ||
-        addends.front().coefficient != 1 || addends.back().coefficient != -1) {
-      return;
-    }
-    const std::size_t to = component_->PlaceOf(addends.front().leaf);
-    const std::size_t from = component_->PlaceOf(addends.back().leaf);
-    // What a relation adds goes by the values, so all of one pair say how far
-    // the same one lies past the other.
-    Tie& tie = ties_
-                   .try_emplace(
-                       {from, to}, Tie{.apart = sums.front(), .relations = {}})
-                   .first->second;
-    tie.apart = {
-        .low = std::max(tie.apart.low, sums.front().low),
-        .high = std::min(tie.apart.high, sums.front().high)};
-    tie.relations.push_back(at);
-  }
-
-  [[nodiscard]] auto IntegersAt(std::size_t place) const
-      -> std::vector<IntegerRange> {
-    return IntegersOf(
-               component_->domains[place], WidthAt(place),
-               is_signed_[place].value_or(false))
-        .integers;
-  }
-  [[nodiscard]] auto WidthAt(std::size_t place) const -> std::uint32_t {
-    return terms_->WidthOf(terms_->TermOf(component_->leaves[place]));
-  }
-
   // The ties that tell values, and beside them, of values that all differ, that
   // each is more than the one before where nothing ties them but `sum`, which
   // adds them alike.
@@ -263,7 +130,7 @@ class ValuesBySlacks::Builder {
       out.holding[relation] = true;
     }
     for (std::size_t place = 0; place < count; ++place) {
-      const std::vector<IntegerRange> integers = IntegersAt(place);
+      const std::vector<IntegerRange> integers = relations_->IntegersAt(place);
       out.bounds.push_back(Bounds(integers));
       out.strides.push_back(StrideOf(integers));
     }
@@ -273,9 +140,9 @@ class ValuesBySlacks::Builder {
       out.tied[to].push_back({.place = from, .apart = Times(apart, -1)});
     };
     EquivalenceClasses together(static_cast<std::uint32_t>(count));
-    for (const auto& [places, tie] : ties_) {
+    for (const auto& [places, distance] : relations_->Distances()) {
       const auto& [from, to] = places;
-      const auto& [apart, relations] = tie;
+      const auto& [apart, relations] = distance;
       const auto a = static_cast<std::uint32_t>(from);
       const auto b = static_cast<std::uint32_t>(to);
       if (together.LeaderOf(a) == together.LeaderOf(b)) {
@@ -292,12 +159,13 @@ class ValuesBySlacks::Builder {
         out.holding[relation] = true;
       }
     }
-    for (const std::vector<std::size_t>& set : differing_.sets) {
+    const DifferingValues& differing = relations_->Differing();
+    for (const std::vector<std::size_t>& set : differing.sets) {
       const std::size_t first = set.front();
       if (!std::ranges::all_of(set, [&](std::size_t place) {
             return out.tied[place].empty() && sum.coefficients[place] != 0 &&
                    sum.coefficients[place] == sum.coefficients[first] &&
-                   is_signed_[place] == is_signed_[first];
+                   relations_->IsSigned(place) == relations_->IsSigned(first);
           })) {
         continue;
       }
@@ -322,9 +190,9 @@ class ValuesBySlacks::Builder {
       }
       out.in_turn.push_back(set);
     }
-    if (out.in_turn.size() == differing_.sets.size()) {
+    if (out.in_turn.size() == differing.sets.size()) {
       for (std::size_t i = 0; i < out.holding.size(); ++i) {
-        out.holding[i] = out.holding[i] || differing_.only_differ[i];
+        out.holding[i] = out.holding[i] || differing.only_differ[i];
       }
     }
     return out;
@@ -501,12 +369,12 @@ class ValuesBySlacks::Builder {
         place_of[place] = values.size();
         values.push_back(
             {.leaf = component_->leaves[place],
-             .width = WidthAt(place),
+             .width = relations_->WidthAt(place),
              .from =
                  from.has_value() ? std::optional(first + *from) : std::nullopt,
              .plus = plus,
              .stride = tree.stride,
-             .integers = IntegersAt(place)});
+             .integers = relations_->IntegersAt(place)});
       }
     }
     divides = std::max<Integer>(divides, 1);
@@ -528,17 +396,11 @@ class ValuesBySlacks::Builder {
         std::move(layout.forest.holding));
   }
 
-  const ConstraintTerms* terms_;
   const Component* component_;
+  const SumsAndDistances* relations_;
   CountingBudget* budget_;
-  DifferingValues differing_;
-  // By value, how the relations taken add it; none where none does.
-  std::vector<std::optional<bool>> is_signed_;
-  // By value, those of `differing_.sets` it is in.
+  // By value, the sets of those that differ it is in.
   std::vector<std::vector<std::size_t>> sets_of_;
-  // By the places of the value it is from and the one it is to.
-  std::map<std::pair<std::size_t, std::size_t>, Tie> ties_;
-  std::vector<Sum> sums_;
 };
 
 ValuesBySlacks::ValuesBySlacks(
@@ -557,9 +419,9 @@ ValuesBySlacks::ValuesBySlacks(
 }
 
 auto ValuesBySlacks::Of(
-    const ConstraintTerms& terms, TermFacts& facts, const Component& component,
+    const Component& component, const SumsAndDistances& relations,
     CountingBudget& budget) -> std::optional<ValuesBySlacks> {
-  return Builder(terms, facts, component, budget).Build();
+  return Builder(component, relations, budget).Build();
 }
 
 auto ValuesBySlacks::DrawOnce(

@@ -211,6 +211,9 @@ class InitializationRng {
   DrawRng source_{RandomSeed{1}};
 };
 
+// Uniform 64 bits from `rng`.
+[[nodiscard]] auto NextWord(DrawRng& rng) -> std::uint64_t;
+
 // A uniform draw in [0, `span`) from `rng`, for a span of 1 to 2^32.
 [[nodiscard]] auto DrawBelow(DrawRng& rng, std::uint64_t span) -> std::uint64_t;
 

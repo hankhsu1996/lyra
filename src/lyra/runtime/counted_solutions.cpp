@@ -35,11 +35,13 @@
 #include "lyra/runtime/randomize_work.hpp"
 #include "lyra/runtime/relation_tree.hpp"
 #include "lyra/runtime/rng.hpp"
+#include "lyra/runtime/sums_and_distances.hpp"
 #include "lyra/runtime/term_facts.hpp"
 #include "lyra/runtime/value_offsets.hpp"
 #include "lyra/runtime/value_set.hpp"
 #include "lyra/runtime/values_by_slacks.hpp"
 #include "lyra/runtime/ways_by_number.hpp"
+#include "lyra/runtime/weighed_totals.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::runtime {
@@ -104,6 +106,10 @@ constexpr std::size_t kWorkToANodeOfARound = 6;
 // What finding which relations to count, before draws are checked against the
 // rest, may take of a budget's work, one part in how many.
 constexpr std::size_t kShareToCover = 4;
+// The most the same may take, of all the work a question may plan on, where
+// draws by what sums of the values may be already answer, which leaves it only
+// to find a faster way. One part in how many.
+constexpr std::size_t kShareToDoBetter = 64;
 // What each set of draws that shows which relations are broken most may take of
 // it. It is a part of the one above, the counts those draws ask for being the
 // rest.
@@ -203,7 +209,7 @@ auto NumbersOf(
 
 // What the values of a component are drawn from where some of its relations
 // hold.
-using Covering = std::variant<ProductOfParts, ValuesBySlacks>;
+using Covering = std::variant<ProductOfParts, ValuesBySlacks, WeighedTotals>;
 
 // The values of a component drawn where only some of its relations hold, each
 // draw kept where the others hold too, so that every solution is as likely as
@@ -336,7 +342,8 @@ auto BytesOf(const Covering& covering) -> std::size_t {
   return std::visit(
       Overloaded{
           [](const ProductOfParts& product) { return BytesOf(product); },
-          [](const ValuesBySlacks& values) { return values.HeldBytes(); }},
+          [](const ValuesBySlacks& values) { return values.HeldBytes(); },
+          [](const WeighedTotals& values) { return values.HeldBytes(); }},
       covering);
 }
 
@@ -436,6 +443,11 @@ class SolutionDraw {
               return Draw(product) ? std::optional(true) : std::nullopt;
             },
             [&](const ValuesBySlacks& values) -> std::optional<bool> {
+              const auto [is_solution, words] = values.DrawOnce(*rng_, drawn_);
+              work_->Spend(words / kWordsReadToAVisit);
+              return is_solution;
+            },
+            [&](const WeighedTotals& values) -> std::optional<bool> {
               const auto [is_solution, words] = values.DrawOnce(*rng_, drawn_);
               work_->Spend(words / kWordsReadToAVisit);
               return is_solution;
@@ -2209,17 +2221,21 @@ class SolutionCounter {
     }
     BitsOfComponent bits = BitsOfValues(part);
     const std::size_t first = components_.size();
+    const std::vector<QuestionBudget> rounds = RoundsWithin(budget_);
     if (auto checked = DrawnAndChecked(
-            part, bits, BudgetWithin(budget_, kNodesBeforeCounting))) {
+            part, bits, BudgetWithin(budget_, kNodesBeforeCounting),
+            rounds.front())) {
       return *std::move(checked);
     }
     Forget(first);
-    for (const QuestionBudget& round : RoundsWithin(budget_)) {
-      if (auto counted = CountWithin(round.nodes, part)) {
+    for (std::size_t i = 0; i < rounds.size(); ++i) {
+      if (auto counted = CountWithin(rounds[i].nodes, part)) {
         return *std::move(counted);
       }
       Forget(first);
-      if (auto checked = DrawnAndChecked(part, bits, round)) {
+      const auto following =
+          i + 1 < rounds.size() ? std::optional(rounds[i + 1]) : std::nullopt;
+      if (auto checked = DrawnAndChecked(part, bits, rounds[i], following)) {
         return *std::move(checked);
       }
       Forget(first);
@@ -2262,7 +2278,10 @@ class SolutionCounter {
       }
     };
     const auto use_covering = [&](const Covering& of) {
-      std::visit(Overloaded{use, [](const ValuesBySlacks&) {}}, of);
+      std::visit(
+          Overloaded{
+              use, [](const ValuesBySlacks&) {}, [](const WeighedTotals&) {}},
+          of);
     };
     use_covering(covering);
     // A component is made after those it is drawn by.
@@ -2704,7 +2723,8 @@ class SolutionCounter {
   };
 
   // `component` drawn where only some of its relations hold and checked against
-  // the others; none where too few are kept for what `budget` allows.
+  // the others; none where too few are kept for what `budget` allows, or where
+  // the one `following` it is worth trying first.
   // Which relations are counted is found by drawing: starting from those that
   // cannot be checked on a draw, the ones that draws break most often are added
   // while what they make together is still cheap to count, those of one kind at
@@ -2715,25 +2735,19 @@ class SolutionCounter {
   // more are made of the relations settled on before they are given up.
   auto DrawnAndChecked(
       const Component& component, const BitsOfComponent& bits,
-      const QuestionBudget& budget) -> std::optional<DrawablePart> {
+      const QuestionBudget& budget,
+      const std::optional<QuestionBudget>& following)
+      -> std::optional<DrawablePart> {
     // Enough draws to tell which relations are broken most, and the fewest that
     // still tell where each costs much.
     constexpr std::size_t kMostDraws = 256;
     constexpr std::size_t kFewestDraws = 16;
     // Draws kept once in so many need no further relation counted.
     constexpr std::size_t kDrawsToOneKept = 4;
-    const bool is_larger_to_come = budget.nodes < budget_.nodes;
     const std::size_t first = components_.size();
-    const std::size_t begun = SpentOfTheCall();
     const std::size_t to_cover = budget.work / kShareToCover;
-    // What finding which relations to count may take where draws are kept as
-    // `checks` shows, counting no more being the other way.
-    const auto worth_taking = [&](const ChecksMade& checks) {
-      return checks.kept == 0
-                 ? to_cover
-                 : std::min(
-                       to_cover, checks.spent * kSolutionsToCome / checks.kept);
-    };
+    const std::size_t to_do_better =
+        std::min(to_cover, budget_.work / kShareToDoBetter);
     std::vector<bool> counted;
     for (const TermId relation : component.relations) {
       counted.push_back(!std::ranges::all_of(
@@ -2750,23 +2764,49 @@ class SolutionCounter {
     const std::size_t enough_kept =
         (most_draws + kDrawsToOneKept - 1) / kDrawsToOneKept;
     std::vector<bool> refused(counted.size(), false);
-    // Slacks tell apart solutions that differ only in a value not asked for, so
-    // they are for a component all of whose values are.
-    auto by_slacks = std::ranges::contains(counted, true)
-                         ? std::nullopt
-                         : SlacksOf(component, bits, budget.nodes);
-    ChecksMade checks_by_slacks;
-    if (by_slacks.has_value()) {
-      checks_by_slacks = MakeChecks(by_slacks->draws, enough_kept, most_draws);
-      if (checks_by_slacks.kept >= enough_kept) {
-        return AnswerBy(std::move(by_slacks->draws), first);
+    // Values drawn by what sums of them may be tell apart solutions that differ
+    // only in a value not asked for, so that is for a component all of whose
+    // values are.
+    std::optional<CountedDraws> by_sums;
+    ChecksMade checks_by_sums;
+    if (!std::ranges::contains(counted, true)) {
+      const SumsAndDistances sums(terms_, facts_, component);
+      by_sums = SlacksOf(component, sums, bits, budget.nodes);
+      if (by_sums.has_value()) {
+        checks_by_sums = MakeChecks(by_sums->draws, enough_kept, most_draws);
+      }
+      if (checks_by_sums.kept < enough_kept) {
+        auto weighed = WeighedOf(component, sums, bits, budget.nodes);
+        if (weighed.has_value() &&
+            (!by_sums.has_value() ||
+             WorkOfAll(*weighed) < WorkOfAll(*by_sums))) {
+          by_sums = std::move(weighed);
+          checks_by_sums = MakeChecks(by_sums->draws, enough_kept, most_draws);
+        }
+      }
+      if (checks_by_sums.kept >= enough_kept) {
+        return AnswerBy(std::move(by_sums->draws), first);
       }
     }
+    const std::size_t begun = SpentOfTheCall();
     std::optional<CountedProduct> covering =
         CountSome(component, counted, budget.nodes);
     if (!covering.has_value()) {
       return std::nullopt;
     }
+    const auto forget_sums = [&] {
+      by_sums.reset();
+      checks_by_sums = {};
+    };
+    // What finding which relations to count may take, `at_most` or less where
+    // draws are kept as `checks` shows, counting no more being the other way.
+    const auto worth_taking = [](const ChecksMade& checks,
+                                 std::size_t at_most) {
+      return checks.kept == 0
+                 ? at_most
+                 : std::min(
+                       at_most, checks.spent * kSolutionsToCome / checks.kept);
+    };
     std::array<RelationsOfAKind, 3> kinds = KindsOf(component);
     ChecksMade checks;
     while (true) {
@@ -2774,6 +2814,11 @@ class SolutionCounter {
         return Unsolvable();
       }
       draws.covering = std::move(covering->product);
+      if (by_sums.has_value() &&
+          WorkOfAll(*by_sums) >=
+              WorkOfAll(draws.covering, covering->count, draws.CostOfADraw())) {
+        forget_sums();
+      }
       checks = {};
       // Which relations draws break is of use only where more can be counted.
       if (SpentOfTheCall() >= begun + to_cover) {
@@ -2784,21 +2829,39 @@ class SolutionCounter {
         return AnswerBy(std::move(draws), first);
       }
       // Too little is left to count any more with, and a larger budget follows.
-      if (is_larger_to_come && checks.spent >= to_cover / 2) {
+      if (following.has_value() && checks.spent >= to_cover / 2) {
+        if (by_sums.has_value()) {
+          break;
+        }
         return std::nullopt;
       }
-      const std::size_t until =
-          begun +
-          std::min(worth_taking(checks), worth_taking(checks_by_slacks));
-      std::optional<CountedSome> least;
-      for (RelationsOfAKind& kind : kinds) {
-        auto some = CountMoreOf(
-            component, kind, checks, counted, draws.CostOfADraw(), budget.nodes,
-            until, refused);
-        if (some.has_value() &&
-            (!least.has_value() || some->work < least->work)) {
-          least = std::move(some);
+      const auto count_more = [&](std::size_t at_most) {
+        const std::size_t until =
+            begun + std::min(
+                        worth_taking(checks, at_most),
+                        worth_taking(checks_by_sums, at_most));
+        std::optional<CountedSome> least;
+        for (RelationsOfAKind& kind : kinds) {
+          auto some = CountMoreOf(
+              component, kind, checks, counted, draws.CostOfADraw(),
+              budget.nodes, until, refused);
+          if (some.has_value() &&
+              (!least.has_value() || some->work < least->work)) {
+            least = std::move(some);
+          }
         }
+        return least;
+      };
+      std::optional<CountedSome> least =
+          count_more(by_sums.has_value() ? to_do_better : to_cover);
+      // Whether sums answer is asked only once something hangs on it.
+      if (!least.has_value() && by_sums.has_value() &&
+          to_do_better < to_cover &&
+          !AreKeptOftenEnough(
+              by_sums->draws, checks_by_sums, most_draws, bits.inputs.size(),
+              budget)) {
+        forget_sums();
+        least = count_more(to_cover);
       }
       if (!least.has_value()) {
         break;
@@ -2806,33 +2869,29 @@ class SolutionCounter {
       counted = std::move(least->which);
       covering = std::move(least->solutions);
     }
-    if (by_slacks.has_value() &&
-        WorkOfAll(
-            by_slacks->draws.covering, by_slacks->count,
-            by_slacks->draws.CostOfADraw()) <
-            WorkOfAll(draws.covering, covering->count, draws.CostOfADraw())) {
-      // A sum counted in smaller units may keep more, which is worth a larger
-      // budget where the solutions to come take more than this one.
-      if (is_larger_to_come && !by_slacks->is_sum_exact &&
-          checks_by_slacks.spent * kSolutionsToCome >
-              budget.work * checks_by_slacks.kept) {
-        return std::nullopt;
-      }
-      draws = std::move(by_slacks->draws);
-      checks = std::move(checks_by_slacks);
+    if (by_sums.has_value()) {
+      draws = std::move(by_sums->draws);
+      checks = std::move(checks_by_sums);
     }
     if (!AreKeptOftenEnough(
-            draws, std::move(checks), most_draws, bits.inputs.size(), budget)) {
+            draws, checks, most_draws, bits.inputs.size(), budget)) {
+      return std::nullopt;
+    }
+    // Sums counted more finely may keep more, which is worth the budget that
+    // follows where the solutions to come take more than all of it.
+    if (by_sums.has_value() && by_sums->gains_by_more_nodes &&
+        following.has_value() &&
+        checks.spent * kSolutionsToCome > following->work * checks.kept) {
       return std::nullopt;
     }
     return AnswerBy(std::move(draws), first);
   }
 
   // Whether `draws`, of `bit_count` bits each, are kept often enough to answer
-  // with, going on from the `checks` made of them, which are first made up to
+  // with, adding to the `checks` made of them, which are first made up to
   // `most_draws`.
   auto AreKeptOftenEnough(
-      const CheckedDraws& draws, ChecksMade checks, std::size_t most_draws,
+      const CheckedDraws& draws, ChecksMade& checks, std::size_t most_draws,
       std::size_t bit_count, const QuestionBudget& budget) -> bool {
     // What finding a draw that is kept may always take for each bit it gives.
     constexpr std::size_t kVisitsToABit = 32;
@@ -2962,19 +3021,20 @@ class SolutionCounter {
   struct CountedDraws {
     Natural count;
     CheckedDraws draws;
-    // Whether every draw meets the sum, as one counted number by number does.
-    bool is_sum_exact = false;
+    // Whether a larger budget may leave more of the draws kept.
+    bool gains_by_more_nodes = false;
   };
   // The values of `component`, all of which are asked for, drawn by slacks;
   // none where they are not tied so or counting them costs more than `nodes`
-  // allows.
+  // allows. `sums` are of the component.
   auto SlacksOf(
-      const Component& component, const BitsOfComponent& bits,
-      std::size_t nodes) -> std::optional<CountedDraws> {
+      const Component& component, const SumsAndDistances& sums,
+      const BitsOfComponent& bits, std::size_t nodes)
+      -> std::optional<CountedDraws> {
     BeginWithin(nodes);
     CountingBudget budget = LeftToCount();
     const std::size_t to_read = budget.read;
-    auto values = ValuesBySlacks::Of(terms_, facts_, component, budget);
+    auto values = ValuesBySlacks::Of(component, sums, budget);
     spent_ += (to_read - budget.read) / kWordsReadToAVisit;
     if (!values.has_value()) {
       return std::nullopt;
@@ -2982,9 +3042,111 @@ class SolutionCounter {
     CountedDraws out{
         .count = values->Count(),
         .draws = ChecksOf(bits, values->RelationsThatHold()),
-        .is_sum_exact = values->IsSumExact()};
+        .gains_by_more_nodes = !values->IsSumExact()};
     out.draws.covering = *std::move(values);
     return out;
+  }
+
+  // The same drawn by the weights of its sums, whole or, where one value of few
+  // numbers ties several others, with each number of that.
+  auto WeighedOf(
+      const Component& component, const SumsAndDistances& sums,
+      const BitsOfComponent& bits, std::size_t nodes)
+      -> std::optional<CountedDraws> {
+    if (sums.Sums().empty()) {
+      return std::nullopt;
+    }
+    BeginWithin(nodes);
+    CountingBudget budget = LeftToCount();
+    const std::size_t to_read = budget.read;
+    const std::array whole{
+        WeighedTotals::Case{.fixed = {}, .component = component}};
+    auto values = WeighedTotals::Of(terms_, facts_, whole, budget);
+    std::vector<bool> holding;
+    if (values.has_value()) {
+      holding = values->RelationsThatHold().front();
+    } else if (const auto place = SharedValueOf(component, sums)) {
+      if (const auto cases = CasesOf(component, *place)) {
+        values = WeighedTotals::Of(terms_, facts_, *cases, budget);
+      }
+      // What is left of a relation beside a number is not told apart from what
+      // is left of the others, so all of them are checked unless all hold.
+      holding.assign(
+          component.relations.size(),
+          values.has_value() &&
+              std::ranges::none_of(
+                  values->RelationsThatHold(), [](const auto& of_case) {
+                    return std::ranges::contains(of_case, false);
+                  }));
+    }
+    spent_ += (to_read - budget.read) / kWordsReadToAVisit;
+    if (!values.has_value()) {
+      return std::nullopt;
+    }
+    CountedDraws out{
+        .count = values->Count(),
+        .draws = ChecksOf(bits, holding),
+        .gains_by_more_nodes = !values->IsAsFineAsCanBe()};
+    out.draws.covering = *std::move(values);
+    return out;
+  }
+
+  // The place of the value of few numbers that the most relations of
+  // `component` read and that no sum adds; none where there is none.
+  auto SharedValueOf(const Component& component, const SumsAndDistances& sums)
+      -> std::optional<std::size_t> {
+    constexpr std::uint64_t kFewNumbers = 16;
+    std::vector<std::size_t> readers(component.leaves.size(), 0);
+    for (const TermId relation : component.relations) {
+      for (const LeafId leaf : facts_.ShapeOf(relation).leaves) {
+        ++readers[component.PlaceOf(leaf)];
+      }
+    }
+    std::optional<std::size_t> most;
+    for (std::size_t i = 0; i < readers.size(); ++i) {
+      const bool is_added = std::ranges::any_of(
+          sums.Sums(),
+          [&](const auto& sum) { return sum.coefficients[i] != 0; });
+      if (!is_added && readers[i] > 1 &&
+          component.domains[i].Count() <= Natural{kFewNumbers} &&
+          (!most.has_value() || readers[i] > readers[*most])) {
+        most = i;
+      }
+    }
+    return most;
+  }
+
+  // What is left of `component` for each number of the value at `place`; none
+  // where a value left is told by another.
+  auto CasesOf(const Component& component, std::size_t place)
+      -> std::optional<std::vector<WeighedTotals::Case>> {
+    std::vector<WeighedTotals::Case> cases;
+    for (const ValueRange& range : component.domains[place].Ranges()) {
+      for (std::uint64_t number = range.low;; ++number) {
+        spent_ += 1 + (SizeOf(component) / kCopiesToAVisit);
+        WeighedTotals::Case of{.fixed = {}, .component = component};
+        of.component.domains[place] = ValueSet::Of(number);
+        std::vector<bool> changed(component.leaves.size(), false);
+        changed[place] = true;
+        ProductOfParts beside;
+        if (Settle(of.component, std::move(changed), beside)) {
+          if (!beside.told.empty()) {
+            return std::nullopt;
+          }
+          of.fixed = std::move(beside.fixed);
+          cases.push_back(std::move(of));
+        }
+        if (number == range.high) {
+          break;
+        }
+      }
+    }
+    return cases;
+  }
+
+  // The work of drawing as many solutions of `of` as there are.
+  auto WorkOfAll(const CountedDraws& of) -> Natural {
+    return WorkOfAll(of.draws.covering, of.count, of.draws.CostOfADraw());
   }
 
   // The work of drawing `count` solutions of `covering`, each draw checked at

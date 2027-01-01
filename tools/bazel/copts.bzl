@@ -41,7 +41,13 @@ LYRA_COPTS = [
 # runs on, reading those objects (C++ [basic.start.term]). An object such a
 # library keeps for the whole run is therefore never destroyed. GCC has no such
 # warning, and the build under clang states the rule for both.
-RUNTIME_COPTS = LYRA_COPTS + select({
+#
+# -ffp-contract=off: a product and a sum joined into one operation round once
+# instead of twice where the target has such an operation, so one program would
+# work out other numbers on one machine than on the next. A seed gives the same
+# values on both (LRM 18.14), and what the library counts in doubles decides
+# them.
+RUNTIME_COPTS = LYRA_COPTS + ["-ffp-contract=off"] + select({
     "@rules_cc//cc/compiler:clang": ["-Wexit-time-destructors"],
     "//conditions:default": [],
 })

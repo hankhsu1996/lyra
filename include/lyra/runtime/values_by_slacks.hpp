@@ -12,7 +12,7 @@
 #include "lyra/runtime/natural.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/sum_by_blocks.hpp"
-#include "lyra/runtime/term_facts.hpp"
+#include "lyra/runtime/sums_and_distances.hpp"
 #include "lyra/runtime/ways_by_number.hpp"
 
 namespace lyra::runtime {
@@ -31,14 +31,13 @@ namespace lyra::runtime {
 // drawn from more than its solutions, so a draw may be no solution.
 class ValuesBySlacks {
  public:
-  // The values of `component` where a sum of it and the distances that tie its
-  // values hold, all of them told apart; none where it has no such sum, or
-  // where `budget`, which is left less what it took, does not allow counting
-  // them.
+  // The values of `component` where one of the sums `relations` says of it and
+  // the distances that tie its values hold, all of them told apart; none where
+  // it has no such sum, or where `budget`, which is left less what it took,
+  // does not allow counting them.
   [[nodiscard]] static auto Of(
-      const ConstraintTerms& terms, TermFacts& facts,
-      const Component& component, CountingBudget& budget)
-      -> std::optional<ValuesBySlacks>;
+      const Component& component, const SumsAndDistances& relations,
+      CountingBudget& budget) -> std::optional<ValuesBySlacks>;
 
   // How many lists a draw is one of, with those that are no solution.
   [[nodiscard]] auto Count() const -> const Natural& {

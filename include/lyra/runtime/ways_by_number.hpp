@@ -78,6 +78,8 @@ struct WaysInWindows {
   [[nodiscard]] auto At(Integer number) const -> Natural;
   // No less than there are at any number.
   [[nodiscard]] auto Most() const -> Natural;
+  // The same of the numbers of `range`, at which this is asked about.
+  [[nodiscard]] auto MostOver(IntegerRange range) const -> Natural;
   // A number taken from the windows as they lie for `number`, each as likely as
   // it has ways, which together are `ways` and not none.
   [[nodiscard]] auto Draw(
