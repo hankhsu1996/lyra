@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "lyra/abi/records.hpp"
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/access_report.hpp"
@@ -44,14 +45,13 @@ namespace lyra::runtime {
 
 namespace {
 
-// `reaction` waits from here on at the wait of `construct` on `triggers`, told
+// `waiting` waits from here on at the wait of `construct` on `triggers`, told
 // of the writes of each place as `told` says. What it watches is new, so the
 // order the reactions run in is ranked again.
 void WaitsAt(
-    void* reaction, ReactionWait construct, WritesTold told,
+    Reaction& waiting, ReactionWait construct, WritesTold told,
     std::span<const Trigger> triggers) {
   Runtime& runtime = AsRuntime(CurrentRuntime());
-  Reaction& waiting = *static_cast<Reaction*>(reaction);
   const std::span<WaitMembership> watched =
       runtime.ReactionMemberships(triggers.size());
   for (auto&& [membership, trigger] : std::views::zip(watched, triggers)) {
@@ -69,24 +69,17 @@ void WaitsAt(
         });
   }
   runtime.MarkReactionOrderStale();
-  // The entries of a list the source writes, and of a continuous process's
-  // sensitivity, are its reads in their order; an implicit list was settled
-  // from its reads, and each entry says which it stands for.
-  const auto each_entry_is_a_read = [&] {
-    for (std::size_t i = 0; i < watched.size(); ++i) {
-      watched[i].reads = support::ReadSet::Of(i);
-    }
-  };
+  // The entries of a list the source writes are its reads in their order; one
+  // read off a record says which of the record's reads it stands for.
   switch (construct) {
     case ReactionWait::kEventControl:
-      each_entry_is_a_read();
+      for (std::size_t i = 0; i < watched.size(); ++i) {
+        watched[i].reads = support::ReadSet::Of(i);
+      }
       waiting.MayLeaveInputs(triggers, watched);
       runtime.Clocked().Consider(waiting, triggers, watched);
       break;
     case ReactionWait::kContinuous:
-      each_entry_is_a_read();
-      waiting.MayLeaveInputs(triggers, watched);
-      break;
     case ReactionWait::kImplicitListPerChange:
     case ReactionWait::kImplicitListPerInterval:
       for (auto&& [membership, trigger] : std::views::zip(watched, triggers)) {
@@ -237,8 +230,8 @@ void Reaction::WaitAt(
     ReactionWait construct, std::span<WaitMembership> watched) {
   if (!progress_.SetUp() || progress_.Wait().has_value()) {
     throw InternalError(
-        "Reaction::WaitAt: a reaction's setup has it wait once -- please "
-        "report this as a bug");
+        "Reaction::WaitAt: a reaction is given its wait once -- please report "
+        "this as a bug");
   }
   progress_.WaitAt(construct);
   if (!watched.empty()) {
@@ -451,26 +444,9 @@ auto Reaction::EachEvaluationIsAnInterval() const noexcept -> bool {
 }
 
 void ReactionWaitsOn(void* reaction, std::span<const Trigger> triggers) {
-  WaitsAt(reaction, ReactionWait::kEventControl, WritesTold::kEach, triggers);
-}
-
-void ReactionWaitsPerChangeOnImplicitList(
-    void* reaction, const AccessReport* report) {
   WaitsAt(
-      reaction, ReactionWait::kImplicitListPerChange, WritesTold::kEach,
-      report->ImplicitList());
-}
-
-void ReactionWaitsPerIntervalOnImplicitList(
-    void* reaction, const AccessReport* report) {
-  WaitsAt(
-      reaction, ReactionWait::kImplicitListPerInterval,
-      WritesTold::kNetChangePerInterval, report->ImplicitList());
-}
-
-void ReactionWaitsContinuouslyOn(
-    void* reaction, std::span<const Trigger> triggers) {
-  WaitsAt(reaction, ReactionWait::kContinuous, WritesTold::kEach, triggers);
+      *static_cast<Reaction*>(reaction), ReactionWait::kEventControl,
+      WritesTold::kEach, triggers);
 }
 
 ReactionTable::~ReactionTable() {
@@ -587,17 +563,50 @@ void Reaction::SettleAfterAnInterval(
   }
 }
 
+void Reaction::WaitAsRecorded() {
+  const abi::AccessSummary* const accesses = definition_->waits_on;
+  switch (definition_->Wait()) {
+    case support::RecordedWait::kContinuous:
+      WaitsAt(
+          *this, ReactionWait::kContinuous, WritesTold::kEach,
+          AccessReport::ReadsOf(accesses, scope_).Reached());
+      return;
+    case support::RecordedWait::kImplicitListPerChange:
+      WaitsAt(
+          *this, ReactionWait::kImplicitListPerChange, WritesTold::kEach,
+          AccessReport::ImplicitListOf(accesses, scope_).Reached());
+      return;
+    case support::RecordedWait::kImplicitListPerInterval:
+      WaitsAt(
+          *this, ReactionWait::kImplicitListPerInterval,
+          WritesTold::kNetChangePerInterval,
+          AccessReport::ImplicitListOf(accesses, scope_).Reached());
+      return;
+  }
+  throw InternalError("Reaction::WaitAsRecorded: unknown RecordedWait");
+}
+
 auto Reaction::Evaluate() -> std::expected<bool, Unwound> {
   if (!progress_.SetUp()) {
     progress_.BeginSetup();
-    const std::expected<bool, Unwound> reaches_loop =
-        CatchUnwind(definition_->setup, scope_, this);
-    if (!reaches_loop.has_value()) {
-      return std::unexpected(reaches_loop.error());
+    if (definition_->setup != nullptr) {
+      const std::expected<bool, Unwound> reaches_loop =
+          CatchUnwind(definition_->setup, scope_, this);
+      if (!reaches_loop.has_value()) {
+        return std::unexpected(reaches_loop.error());
+      }
+      // A body that returns before its loop runs no pass.
+      if (!*reaches_loop) {
+        return true;
+      }
     }
-    // A body that returns before its loop runs no pass.
-    if (!*reaches_loop) {
-      return true;
+    if (definition_->waits_on != nullptr) {
+      auto wait_as_recorded = [this] { WaitAsRecorded(); };
+      const std::expected<void, Unwound> waits =
+          CatchUnwind(base::FunctionRef<void()>(wait_as_recorded));
+      if (!waits.has_value()) {
+        return std::unexpected(waits.error());
+      }
     }
     switch (definition_->Form()) {
       case support::ReactionForm::kRunsOnce:

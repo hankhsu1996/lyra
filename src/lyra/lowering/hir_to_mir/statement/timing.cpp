@@ -784,9 +784,7 @@ auto HoldRecollectingWait(
   std::vector<mir::LocalId> reports;
   reports.reserve(count);
   for (std::size_t i = 0; i < count; ++i) {
-    reports.push_back(DeclareReport(
-        unit, held_frame,
-        support::BuiltinFn::kAccessReportForWaitedEvaluation));
+    reports.push_back(DeclareReport(unit, held_frame));
   }
   const mir::TypeId wait_type = mir::WaitBuiltBy(unit.types, maker);
   const mir::LocalId wait = DeclareLocal(

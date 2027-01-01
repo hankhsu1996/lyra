@@ -279,24 +279,26 @@ class RecollectingEventAwaiter final : public ReachedPlacesAwaiter {
 [[nodiscard]] auto WaitUntil(std::span<const Trigger> triggers)
     -> StandingConditionAwaiter;
 
-// The wait of an `always_comb` or `always_latch` on the implicit list `report`
-// settled, for each dialect: a per-change observer, and a per-interval one.
-// Each states the dialect of the process making it, whose executions are then
-// intervals or not.
-[[nodiscard]] auto WaitPerChangeOnImplicitList(const AccessReport* report)
-    -> StandingAwaiter;
-[[nodiscard]] auto WaitPerIntervalOnImplicitList(const AccessReport* report)
-    -> PerIntervalAwaiter;
+// The wait of an `always_comb` or `always_latch` whose body accesses what
+// `summary` states, run on `on`, on its implicit list, for each dialect: a
+// per-change observer, and a per-interval one. Each states the dialect of the
+// process making it, whose executions are then intervals or not.
+[[nodiscard]] auto WaitPerChangeOnImplicitList(
+    const abi::AccessSummary* summary, const void* on) -> StandingAwaiter;
+[[nodiscard]] auto WaitPerIntervalOnImplicitList(
+    const abi::AccessSummary* summary, const void* on) -> PerIntervalAwaiter;
 
 // The wait of a continuous assignment or a procedural continuous assignment,
-// on one trigger per source element of its expression. Such a process is
-// sensitive to those elements whenever it executes, and its own update is a
-// change of one of them like any other (LRM 4.5, 4.9.1, 4.9.2): a change that
-// reaches the wait while the process executes is kept, and the process's next
-// stop evaluates it again in the active region of this time step instead of
-// waiting.
+// on one trigger per source element of its expression, or on each part
+// `summary` states its body reads, run on `on`. Such a process is sensitive to
+// those elements whenever it executes, and its own update is a change of one of
+// them like any other (LRM 4.5, 4.9.1, 4.9.2): a change that reaches the wait
+// while the process executes is kept, and the process's next stop evaluates it
+// again in the active region of this time step instead of waiting.
 [[nodiscard]] auto WaitContinuouslyOn(std::span<const Trigger> triggers)
     -> ContinuousAwaiter;
+[[nodiscard]] auto WaitContinuouslyOnReads(
+    const abi::AccessSummary* summary, const void* on) -> ContinuousAwaiter;
 
 // The wait of an event control its process decides, and of a `wait (cond)`
 // whose places its evaluation learns, watching nothing until a stop has it

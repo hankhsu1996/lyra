@@ -90,10 +90,9 @@ struct PotentiallyEvaluated {};
 
 // An evaluation that states the places it reaches in `report` -- an object a
 // property is read on, an interface variable read through a handle, a function
-// called -- where a waiting process decides its wait by it (LRM 9.4.2), or an
-// implicit list is collected (LRM 9.2.2.2.1). Each place is stated where the
-// evaluation reaches it, from the value it reached it through, so the
-// evaluation is the one the source wrote.
+// called -- where a waiting process decides its wait by it (LRM 9.4.2). Each
+// place is stated where the evaluation reaches it, from the value it reached it
+// through, so the evaluation is the one the source wrote.
 struct ReportingEvaluation {
   mir::LocalId report;
 };

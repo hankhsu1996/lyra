@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/mir/binary_op.hpp"
@@ -205,6 +206,21 @@ template <typename Into>
           .to = ConstantRef{.constant = constant},
           .type = unit.constants.Get(constant).type},
       into);
+}
+
+// The constant whose address `operand`, an expression of `block`, is; none
+// where it is no such address.
+[[nodiscard]] inline auto ConstantAddressedBy(
+    const Block& block, ExprId operand) -> std::optional<ConstantId> {
+  const auto* address =
+      std::get_if<AddressOfExpr>(&block.exprs.Get(operand).data);
+  const auto* named =
+      address != nullptr
+          ? std::get_if<ReferenceExpr>(&block.exprs.Get(address->operand).data)
+          : nullptr;
+  const auto* constant =
+      named != nullptr ? std::get_if<ConstantRef>(&named->target) : nullptr;
+  return constant != nullptr ? std::optional{constant->constant} : std::nullopt;
 }
 
 // Where `piece` was written, as the value of the library's location type, each

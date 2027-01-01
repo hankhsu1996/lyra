@@ -74,6 +74,13 @@ auto LibraryRecordMemberPlace(
   return ConstantValue{PointerValue{.to = std::move(to), .type = type}};
 }
 
+// The address of `constant`, a constant of the unit.
+[[nodiscard]] inline auto AddressOf(
+    const CompilationUnit& unit, ConstantId constant) -> ConstantValue {
+  return AddressConstant(
+      ConstantRef{.constant = constant}, unit.constants.Get(constant).type);
+}
+
 // An array constant of `elements`, each a value of `element`, and a view of
 // all of it, as a member of a structure of the library holds a table.
 [[nodiscard]] inline auto ViewOf(

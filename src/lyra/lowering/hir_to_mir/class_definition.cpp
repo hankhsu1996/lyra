@@ -154,14 +154,6 @@ auto SummaryTable(
   return mir::ViewOf(unit, pointer, std::move(entries));
 }
 
-// The address of `constant`, a constant of the unit.
-auto AddressOf(const mir::CompilationUnit& unit, mir::ConstantId constant)
-    -> mir::ConstantValue {
-  return mir::AddressConstant(
-      mir::ConstantRef{.constant = constant},
-      unit.constants.Get(constant).type);
-}
-
 // `address` as a pointer the library reads, a null one where there is none.
 auto AddressOrNull(const std::optional<mir::PointerValue>& address)
     -> mir::ConstantValue {

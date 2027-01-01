@@ -1110,20 +1110,25 @@ auto lyra_rt_wait_on(void* triggers, std::uint64_t triggers_count, void* out)
 // once started again after being stopped (LRM 9.4.3, 9.7).
 auto lyra_rt_wait_until(void* triggers, std::uint64_t triggers_count, void* out)
     -> void*;
-// The wait of an `always_comb` or `always_latch` on the implicit list a report
-// settled (LRM 9.2.2.2.1), woken by each change of a leaf; and the same wait in
-// a design built to coalesce combinational updates, woken by the net change an
-// execution of another such procedure leaves on a leaf, and by each write no
-// such execution accumulated.
-auto lyra_rt_wait_per_change_on_implicit_list(const void* report, void* out)
-    -> void*;
-auto lyra_rt_wait_per_interval_on_implicit_list(const void* report, void* out)
-    -> void*;
+// The wait of an `always_comb` or `always_latch` on its implicit list (LRM
+// 9.2.2.2.1), read off what `summary` states its body accesses, run on `on`,
+// woken by each change of a leaf; and the same wait in a design built to
+// coalesce combinational updates, woken by the net change an execution of
+// another such procedure leaves on a leaf, and by each write no such execution
+// accumulated.
+auto lyra_rt_wait_per_change_on_implicit_list(
+    const void* summary, const void* on, void* out) -> void*;
+auto lyra_rt_wait_per_interval_on_implicit_list(
+    const void* summary, const void* on, void* out) -> void*;
 
 // The wait of a continuous process on the source elements of its expression,
-// which a change made while it executes evaluates again (LRM 4.9.1, 4.9.2).
+// which a change made while it executes evaluates again (LRM 4.9.1, 4.9.2):
+// those `triggers` watch, or those `summary` states its body reads, run on
+// `on`.
 auto lyra_rt_wait_continuously_on(
     void* triggers, std::uint64_t triggers_count, void* out) -> void*;
+auto lyra_rt_wait_continuously_on_reads(
+    const void* summary, const void* on, void* out) -> void*;
 
 // The wait of a `wait_order` (LRM 15.5.4) on the events of its list; and, once
 // it is over, whether they were triggered in the list's order.
@@ -1174,41 +1179,27 @@ auto lyra_rt_park_coroutine(void* runtime, void* stopping, void* wait) -> bool;
 // when it ends.
 void lyra_rt_reaction_waits_on(
     void* reaction, void* triggers, std::uint64_t triggers_count);
-void lyra_rt_reaction_waits_per_change_on_implicit_list(
-    void* reaction, const void* report);
-void lyra_rt_reaction_waits_per_interval_on_implicit_list(
-    void* reaction, const void* report);
-void lyra_rt_reaction_waits_continuously_on(
-    void* reaction, void* triggers, std::uint64_t triggers_count);
 
 // What an evaluation states the places it reached in: the report a waited
-// evaluation hands on, one an implicit list is collected into, and one a
-// constant function call hands on, which nothing is stated into; a place read
-// and the bits of it read, and the same with the observation of a part whose
-// value an implicit list compares, each place with the part of it meant, as a
-// leaf names one; an object a property is read on; what a body accesses, run on
-// what it runs on, as the report's purpose asks, its calls followed; the cells
-// the text of a body a waited evaluation runs reads; settling it as a
-// procedure's implicit list once all is reported; one or zero for whether a
+// evaluation hands on, and one a constant function call hands on, which nothing
+// is stated into; a place read and the bits of it read, with the part of it
+// meant, as a leaf names one; an object a property is read on; the cells the
+// text of a body a waited evaluation runs reads; one or zero for whether a
 // function handed it runs the body a constant function call runs; the bracket
-// an evaluation takes around itself; and the report of the evaluation in
-// progress, which an exported function foreign code calls is handed; and
-// emptying a waited evaluation's report as its statement is left, so it holds
-// no object past it. A body reading something no wait can watch yet refuses a
-// report that asks what it reads, and the design fails there. The observation a
-// body makes of a part it compares is stored where the library asked for it.
+// an evaluation takes around itself; the report of the evaluation in progress,
+// which an exported function foreign code calls is handed; and emptying a
+// waited evaluation's report as its statement is left, so it holds no object
+// past it. A body reading something no wait can watch yet refuses a report that
+// asks what it reads, and the design fails there. The observation a body makes
+// of a part it compares is stored where the library asked for it.
 auto lyra_rt_access_report_for_waited_evaluation(void* out) -> void*;
-auto lyra_rt_access_report_for_implicit_list(void* out) -> void*;
 auto lyra_rt_access_report_for_constant_evaluation(void* out) -> void*;
 void lyra_rt_access_report_add(
     void* report, void* place, void* steps, std::uint64_t steps_count,
     std::int64_t first, std::int64_t count) noexcept;
 void lyra_rt_access_report_add_object(void* report, void* object);
-void lyra_rt_access_report_report_accesses(
-    void* report, const void* summary, const void* on);
 void lyra_rt_access_report_report_cells_read(
     void* report, const void* summary, const void* on);
-void lyra_rt_access_report_settle_as_implicit_list(void* report);
 auto lyra_rt_access_report_evaluates_as_constant(const void* report) noexcept
     -> std::int64_t;
 void lyra_rt_access_report_begin_evaluation(void* report, void* runtime);

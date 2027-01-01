@@ -6,9 +6,9 @@
 // own beside the member it is read through, the parent reaches the port by a
 // route it keeps, and where the connection is written is a static datum too.
 // @each-adds: bytes,
-// @each-adds: mir.callables 2, lir.functions 2, mir.fields 4, lir.members 4,
+// @each-adds: mir.callables 1, lir.functions 1, mir.fields 4, lir.members 4,
 // @each-adds: mir.constants 9, lir.constants 9, mir.static data 2
-// @each-adds: mir.statements 15
+// @each-adds: mir.statements 11
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
 module Child #(parameter int N = 4) ([[output int p{i}|, ]]);

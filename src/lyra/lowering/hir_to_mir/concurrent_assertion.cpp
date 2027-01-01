@@ -1219,8 +1219,7 @@ class AwaitedProperty {
             unit_->builtins.machine_word)),
         answer_(KeepNothingIn(frame, unit_->builtins.machine_word)) {
     if (layout.evaluates_between_ticks) {
-      report_ = DeclareReport(
-          *unit_, frame, support::BuiltinFn::kAccessReportForWaitedEvaluation);
+      report_ = DeclareReport(*unit_, frame);
     }
     KeepAttemptsCells(
         process.Owner(), process.HirBody(), expect.control, layout,

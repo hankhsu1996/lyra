@@ -59,4 +59,14 @@ enum class ReactionForm : std::uint8_t {
   kRunsOnce,
 };
 
+// The waits built from the record of what a body accesses, which says all they
+// watch: a continuous process's, on what its expression reads (LRM 4.9.1), and
+// the implicit list of an `always_comb` or `always_latch` (LRM 9.2.2.2.1), told
+// each change or the net change of an interval.
+enum class RecordedWait : std::uint8_t {
+  kContinuous,
+  kImplicitListPerChange,
+  kImplicitListPerInterval,
+};
+
 }  // namespace lyra::support

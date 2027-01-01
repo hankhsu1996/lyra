@@ -31,24 +31,26 @@ engine does not introspect. A body that stops only at the head of its loop is no
 it is a setup and a pass, plain bodies the run calls on the object they belong to, and it runs as a
 reaction, a static process that is no activation -- a lasting identity and an evaluation the
 scheduler queues, with no continuation, since each evaluation carries on from the start of its body
-(`activation.md`). The setup is also handed the reaction, which it tells what the loop's stop waits
-on, and the pass is handed nothing else, since only the stop names the wait. Neither part stops: the
-loop's stop is no statement of the pass, and the evaluation stops the process at the wait its setup
-named once a part returns, as the loop would have at its head. A body that never stops is its setup
-alone. What a region's queue holds is an execution of either kind, or work of the run's own that
-belongs to no procedure, such as the drives the run carries taking the continuous drivers' turn at
-time zero, or the turn of the processes that wait together for a clock (below), in one queue, so
-every kind keeps the order it was placed in, but for the update of what an object's drives give,
-which is placed ahead of every other kind, and the reactions a pass takes by rank (both below). The
-engine runs each through one entry -- a frame resumed, a reaction evaluated, the run's own work done
--- except the evaluation nearly every reaction makes, a call of its pass and nothing else, which the
-engine's loop makes itself, as a kernel calls a process that never suspends directly and dispatches
-only those that do. What unwinds out of such a pass ends that reaction, and the region goes on, as
-for any evaluation. Such a process is still one (Annex P): its object, which `process::self()`
-returns and process control acts on, is made the first time the language asks for it, and its
-generator is drawn as it is created (LRM 18.14.1). The runtime holds one thing as running at a time
--- a thread of frames, a reaction's evaluation, or code on no thread. The code running reads what is
-in force from it, and a stop parks it.
+(`activation.md`). What the loop's stop waits on is recorded beside the parts where it follows from
+what the body accesses, and the run builds that wait; any other the setup builds, so the setup is
+also handed the reaction, and the pass is handed nothing else, since only the stop names the wait.
+Neither part stops: the loop's stop is no statement of the pass, and the evaluation stops the
+process at its wait once a part returns, as the loop would have at its head. A body with nothing to
+run before its loop has no setup, and one that never stops is its setup alone. What a region's queue
+holds is an execution of either kind, or work of the run's own that belongs to no procedure, such as
+the drives the run carries taking the continuous drivers' turn at time zero, or the turn of the
+processes that wait together for a clock (below), in one queue, so every kind keeps the order it was
+placed in, but for the update of what an object's drives give, which is placed ahead of every other
+kind, and the reactions a pass takes by rank (both below). The engine runs each through one entry --
+a frame resumed, a reaction evaluated, the run's own work done -- except the evaluation nearly every
+reaction makes, a call of its pass and nothing else, which the engine's loop makes itself, as a
+kernel calls a process that never suspends directly and dispatches only those that do. What unwinds
+out of such a pass ends that reaction, and the region goes on, as for any evaluation. Such a process
+is still one (Annex P): its object, which `process::self()` returns and process control acts on, is
+made the first time the language asks for it, and its generator is drawn as it is created (LRM
+18.14.1). The runtime holds one thing as running at a time -- a thread of frames, a reaction's
+evaluation, or code on no thread. The code running reads what is in force from it, and a stop parks
+it.
 
 Every wait is part of that state too. A body stops in exactly one way, at a wait it holds, through
 the one entry every timing control shares, which is handed the frame stopping, as a C++ awaiter is
@@ -78,16 +80,16 @@ as the constructs it stops at take. A wait keeps its memberships in one block. O
 known where it is built allocates the block there, exactly as many as the places, and stopping at it
 again allocates nothing; one handed what an evaluation reached replaces the block only at a stop
 that watches more places than it holds. The places an awaiter enrols on point at it, so a wait is
-formed where it is held and never moves: a reaction's setup names what its stop waits on, and the
-reaction enrols itself there, holds the memberships for its whole life, though the one on a clock is
-off its list while the process waits with others and one on an input is while no change of it
-matters (both below), and ends them with itself. A wait on a standing state is reached by each
-change on the way there and asked whether the state holds now: a `join` watches each branch's
-termination, which a killed branch reaches as surely as one that ran out (LRM 9.3.2), `wait fork`
-the process's children (LRM 9.6.1), an `await` its target's termination (LRM 9.7). A `wait_order` is
-told of each trigger as it happens and counts there how far down its list the events have come (LRM
-15.5.4): one process may trigger several of them before the waiting one runs again, which would then
-find them all triggered and no longer know in what order.
+formed where it is held and never moves: a reaction's record or its setup says what its stop waits
+on, and the reaction enrols itself there, holds the memberships for its whole life, though the one
+on a clock is off its list while the process waits with others and one on an input is while no
+change of it matters (both below), and ends them with itself. A wait on a standing state is reached
+by each change on the way there and asked whether the state holds now: a `join` watches each
+branch's termination, which a killed branch reaches as surely as one that ran out (LRM 9.3.2),
+`wait fork` the process's children (LRM 9.6.1), an `await` its target's termination (LRM 9.7). A
+`wait_order` is told of each trigger as it happens and counts there how far down its list the events
+have come (LRM 15.5.4): one process may trigger several of them before the waiting one runs again,
+which would then find them all triggered and no longer know in what order.
 
 A procedure's timing control asks afresh at its next stop, since it waits only for what happens once
 it is reached (LRM 9.4.2); a continuous assignment or a procedural continuous assignment is

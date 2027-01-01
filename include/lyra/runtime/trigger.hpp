@@ -110,8 +110,9 @@ struct Trigger {
   // The edge of the part's least significant bit that the leaf waits for, or
   // any change of the part.
   support::EventEdge edge = support::EventEdge::kAnyChange;
-  // Which reads of the process an implicit list's leaf stands for, more than
-  // one where it reads a part twice or through two names.
+  // Which reads of the process the leaf stands for, where its wait was read off
+  // a record of them: more than one where an implicit list reads a part twice
+  // or through two names.
   support::ReadSet reads = support::ReadSet::Every();
 
   Trigger();

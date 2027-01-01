@@ -102,12 +102,6 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_await_resume", &lyra_rt_await_resume);
   add("lyra_rt_park_coroutine", &lyra_rt_park_coroutine);
   add("lyra_rt_reaction_waits_on", &lyra_rt_reaction_waits_on);
-  add("lyra_rt_reaction_waits_per_change_on_implicit_list",
-      &lyra_rt_reaction_waits_per_change_on_implicit_list);
-  add("lyra_rt_reaction_waits_per_interval_on_implicit_list",
-      &lyra_rt_reaction_waits_per_interval_on_implicit_list);
-  add("lyra_rt_reaction_waits_continuously_on",
-      &lyra_rt_reaction_waits_continuously_on);
   add("lyra_rt_register_coroutine", &lyra_rt_register_coroutine);
   add("lyra_rt_register_reaction", &lyra_rt_register_reaction);
   add("lyra_rt_seed_carried_driver", &lyra_rt_seed_carried_driver);
@@ -281,6 +275,8 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_wait_per_interval_on_implicit_list",
       &lyra_rt_wait_per_interval_on_implicit_list);
   add("lyra_rt_wait_continuously_on", &lyra_rt_wait_continuously_on);
+  add("lyra_rt_wait_continuously_on_reads",
+      &lyra_rt_wait_continuously_on_reads);
   add("lyra_rt_wait_on_event_order", &lyra_rt_wait_on_event_order);
   add("lyra_rt_event_order_succeeded", &lyra_rt_event_order_succeeded);
   add("lyra_rt_wait_on_property_evaluation",
@@ -303,18 +299,12 @@ void BindEngineEntries(const auto& add) {
       &lyra_rt_property_evaluation_abandon);
   add("lyra_rt_access_report_for_waited_evaluation",
       &lyra_rt_access_report_for_waited_evaluation);
-  add("lyra_rt_access_report_for_implicit_list",
-      &lyra_rt_access_report_for_implicit_list);
   add("lyra_rt_access_report_for_constant_evaluation",
       &lyra_rt_access_report_for_constant_evaluation);
   add("lyra_rt_access_report_add", &lyra_rt_access_report_add);
   add("lyra_rt_access_report_add_object", &lyra_rt_access_report_add_object);
-  add("lyra_rt_access_report_report_accesses",
-      &lyra_rt_access_report_report_accesses);
   add("lyra_rt_access_report_report_cells_read",
       &lyra_rt_access_report_report_cells_read);
-  add("lyra_rt_access_report_settle_as_implicit_list",
-      &lyra_rt_access_report_settle_as_implicit_list);
   add("lyra_rt_access_report_evaluates_as_constant",
       &lyra_rt_access_report_evaluates_as_constant);
   add("lyra_rt_access_report_begin_evaluation",
