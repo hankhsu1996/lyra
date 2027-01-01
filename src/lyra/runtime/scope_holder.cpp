@@ -4,7 +4,9 @@
 #include <variant>
 
 #include "lyra/abi/records.hpp"
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/scope.hpp"
 
 namespace lyra::runtime {
@@ -28,6 +30,24 @@ auto InstanceOf(const ScopeHolder& holder) -> GcObject* {
           [](Scope* scope) -> GcObject* { return scope; },
           [](const NamespaceObject&) -> GcObject* { return nullptr; }},
       holder);
+}
+
+namespace {
+
+void VisitFrom(
+    Scope& scope, const base::FunctionRef<void(const ScopeHolder&)>& visit) {
+  visit(&scope);
+  scope.ForEachChild([&](Scope& child) { VisitFrom(child, visit); });
+}
+
+}  // namespace
+
+void ForEachScopeHolder(
+    Runtime& runtime, base::FunctionRef<void(const ScopeHolder&)> visit) {
+  for (const abi::ScopeDeclarations* const ns : runtime.Namespaces()) {
+    visit(NamespaceObject{.scope_declarations = ns});
+  }
+  runtime.DesignRoot().ForEachChild([&](Scope& top) { VisitFrom(top, visit); });
 }
 
 auto NamespaceFullName(const NamespaceObject& ns) -> std::string {

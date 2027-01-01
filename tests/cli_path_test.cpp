@@ -6154,6 +6154,302 @@ TEST(LyraRun, TheRunsOptionsChooseWhatIsDumped) {
   }
 }
 
+// Processes that rest on the same inputs run as one, so a change of an input
+// makes one execution for all of them; those resting on parts of their own run
+// each for its own part, however many there are. Once somebody else decides a
+// value one of them writes, each runs by itself, on that object alone.
+TEST(LyraRun, ProcessesOfTheSameInputsRunAsOne) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+
+  const auto executions = [&](const std::string& name,
+                              const std::string& source,
+                              std::string_view passes) {
+    WriteFile(dir / (name + ".sv"), source);
+    const auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format(
+            "run --backend {} --runtime-statistics --mir-enable-passes={} "
+            "--top Test {}.sv -- +lyra+stats={}.json",
+            backend, passes, name, (dir / name).string()));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    return ReadJson(dir / (name + ".json"))["work"].value(
+        "Active executions run", -1);
+  };
+
+  const auto chained = [&](int changes, std::string_view first,
+                           std::string_view passes) {
+    return executions(
+        std::format("chained{}", changes),
+        std::format(
+            "module Work;\n"
+            "  logic a = 0, x, y, z;\n"
+            "  assign x = ~a;\n"
+            "  assign y = x ^ a;\n"
+            "  always_comb z = x & y;\n"
+            "endmodule\n"
+            "module Test;\n"
+            "  Work one();\n"
+            "  Work two();\n"
+            "  initial begin\n"
+            "    #1 {}\n"
+            "    repeat ({}) begin\n"
+            "      #1 one.a = ~one.a;\n"
+            "      two.a = ~two.a;\n"
+            "    end\n"
+            "    #1 if (!two.y || two.z !== ~two.a) $fatal(1);\n"
+            "  end\n"
+            "endmodule\n",
+            first, changes),
+        passes);
+  };
+  const auto for_ten_changes = [&](std::string_view first,
+                                   std::string_view passes) {
+    return chained(20, first, passes) - chained(10, first, passes);
+  };
+  // The procedure making the change runs for each too.
+  EXPECT_EQ(for_ten_changes(";", "+MergeProcesses"), 10 * (1 + 1 + 1));
+  EXPECT_EQ(for_ten_changes(";", "-MergeProcesses"), 10 * (1 + 3 + 3));
+  // A `force` the design writes has what it may reach run by itself in every
+  // object of the module declaring its target.
+  EXPECT_EQ(
+      for_ten_changes("force one.z = 1;", "+MergeProcesses"), 10 * (1 + 3 + 3));
+  const nlohmann::json forced = ReadJson(dir / "chained20.json")["work"];
+  EXPECT_EQ(forced.value("reactions running several processes", -1), 2);
+  EXPECT_EQ(
+      forced.value(
+          "joined processes run apart, a statement may take over what they "
+          "write",
+          -1),
+      2);
+
+  // The second is never asked what its result rests on, and leaves the clock
+  // with the first, which is.
+  executions(
+      "left",
+      "module Test;\n"
+      "  logic clk = 0, en = 0, x, y;\n"
+      "  assign x = clk & en;\n"
+      "  always_comb y = ~x;\n"
+      "  initial begin\n"
+      "    repeat (200) #1 clk = ~clk;\n"
+      "    #1 if (y !== 1) $fatal(1);\n"
+      "  end\n"
+      "endmodule\n",
+      "+MergeProcesses");
+  const nlohmann::json left = ReadJson(dir / "left.json");
+  std::multiset<int> lines;
+  for (const nlohmann::json& procedure : left["procedures"]) {
+    const int line = procedure.value("line", 0);
+    if (line != 3 && line != 4) {
+      continue;
+    }
+    lines.insert(line);
+    EXPECT_EQ(procedure.value("asked", 0) > 0, line == 3) << procedure.dump(2);
+    EXPECT_GT(procedure.value("stopped_waiting", 0), 0) << procedure.dump(2);
+    EXPECT_FALSE(procedure.contains("waits_on_every_input"))
+        << procedure.dump(2);
+  }
+  EXPECT_EQ(lines, (std::multiset<int>{3, 4})) << left.dump(2);
+
+  const auto procedure_at = [&](const std::string& name, int line) {
+    const nlohmann::json stated = ReadJson(dir / (name + ".json"));
+    for (const nlohmann::json& procedure : stated["procedures"]) {
+      if (procedure.value("line", 0) == line) {
+        return procedure;
+      }
+    }
+    ADD_FAILURE() << name << " has no procedure at line " << line << "\n"
+                  << stated.dump(2);
+    return nlohmann::json::object();
+  };
+
+  // One that left the clock with the others has not waited on every input
+  // throughout, whatever it does once it runs by itself.
+  executions(
+      "parted_late",
+      "module Test;\n"
+      "  logic clk = 0, en = 0, x, y;\n"
+      "  assign x = clk & en;\n"
+      "  always_comb y = ~x;\n"
+      "  covergroup Seen @(y); coverpoint x; endgroup\n"
+      "  Seen seen;\n"
+      "  initial begin\n"
+      "    repeat (200) #1 clk = ~clk;\n"
+      "    seen = new;\n"
+      "    repeat (200) #1 clk = ~clk;\n"
+      "    #1 if (y !== 1) $fatal(1);\n"
+      "  end\n"
+      "endmodule\n",
+      "+MergeProcesses");
+  const nlohmann::json parted = procedure_at("parted_late", 4);
+  EXPECT_GT(parted.value("stopped_waiting", 0), 0) << parted.dump(2);
+  EXPECT_FALSE(parted.contains("waits_on_every_input")) << parted.dump(2);
+
+  // While `b` is 0 the first rests on it alone, so its answer stands however
+  // often `a` changes, and the second is asked each time.
+  executions(
+      "answer_stands",
+      "module Test;\n"
+      "  logic a = 0, b = 0, x, w;\n"
+      "  assign x = a & b;\n"
+      "  assign w = a | b;\n"
+      "  initial begin\n"
+      "    repeat (400) #1 a = ~a;\n"
+      "    #1 if (x !== 0 || w !== a) $fatal(1);\n"
+      "  end\n"
+      "endmodule\n",
+      "+MergeProcesses");
+  EXPECT_EQ(procedure_at("answer_stands", 3).value("asked", 0), 1);
+  EXPECT_GT(procedure_at("answer_stands", 4).value("asked", 0), 1);
+
+  // The scope lists what a `force` reaches whatever its type is. Such a target
+  // is one the front end takes only where asked to (LRM 10.6.2).
+  const std::string held_beside_a_handle =
+      "module Test;\n"
+      "  covergroup Seen; endgroup\n"
+      "  typedef struct { Seen c; logic v; } held_t;\n"
+      "  held_t h;\n"
+      "  logic a = 0, y;\n"
+      "  assign h.v = a;\n"
+      "  always_comb y = h.v ^ a;\n"
+      "  initial begin\n"
+      "    #1 force h.v = 1;\n"
+      "    #1 if (y !== 1) $fatal(1);\n"
+      "  end\n"
+      "endmodule\n";
+  WriteFile(dir / "beside_a_handle.sv", held_beside_a_handle);
+  const auto beside_a_handle = RunLyraFrom(
+      lyra, dir,
+      std::format(
+          "run --backend {} --compat all --top Test beside_a_handle.sv",
+          backend));
+  EXPECT_THAT(beside_a_handle, ExitedWithCode(0))
+      << beside_a_handle.stdout_text << beside_a_handle.stderr_text;
+
+  // Foreign code that calls the VPI takes apart the processes writing what it
+  // writes, in that object alone, and none by being linked or by reading.
+  WriteFile(
+      dir / "foreign.c",
+      "#include <stddef.h>\n"
+      "#include <vpi_user.h>\n"
+      "int read_it(const char* name) {\n"
+      "  s_vpi_value v = {.format = vpiIntVal};\n"
+      "  vpi_get_value(vpi_handle_by_name((PLI_BYTE8*)name, NULL), &v);\n"
+      "  return v.value.integer;\n"
+      "}\n"
+      "void write_it(const char* name, int number) {\n"
+      "  s_vpi_value v = {.format = vpiIntVal, .value.integer = number};\n"
+      "  vpi_put_value(vpi_handle_by_name((PLI_BYTE8*)name, NULL), &v, NULL,\n"
+      "                vpiNoDelay);\n"
+      "}\n");
+  const auto with_foreign_code = [&](const std::string& name,
+                                     std::string_view then,
+                                     std::string_view passes) {
+    WriteFile(
+        dir / (name + ".sv"),
+        std::format(
+            "module Work;\n"
+            "  logic a = 0, x, y;\n"
+            "  assign x = ~a;\n"
+            "  assign y = x ^ a;\n"
+            "endmodule\n"
+            "module Test;\n"
+            "  import \"DPI-C\" context function int read_it(string name);\n"
+            "  import \"DPI-C\" context function void write_it(\n"
+            "      string name, int number);\n"
+            "  Work one();\n"
+            "  Work two();\n"
+            "  initial begin\n"
+            "    #1 if (read_it(\"Test.one.y\") !== 1) $fatal(1);\n"
+            "    {}\n"
+            "  end\n"
+            "endmodule\n",
+            then));
+    const auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format(
+            "run --backend {} --runtime-statistics --mir-enable-passes={} "
+            "--dpi-link foreign.c --top Test {}.sv -- +lyra+stats={}.json",
+            backend, passes, name, (dir / name).string()));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    const nlohmann::json work = ReadJson(dir / (name + ".json"))["work"];
+    return std::pair(
+        work.value("reactions running several processes", -1),
+        work.value(
+            "joined processes run apart, foreign code decides what they write",
+            -1));
+  };
+  EXPECT_EQ(
+      with_foreign_code("foreign_reads", ";", "+MergeProcesses"),
+      std::pair(2, 0));
+  EXPECT_EQ(
+      with_foreign_code("foreign_reads", ";", "-MergeProcesses"),
+      std::pair(0, 0));
+  EXPECT_EQ(
+      with_foreign_code(
+          "foreign_writes",
+          "write_it(\"Test.one.x\", 0); #1 if (one.y !== 0) $fatal(1);",
+          "+MergeProcesses"),
+      std::pair(2, 1));
+
+  const auto elements = [&](int count, int writes) {
+    std::string assigns;
+    for (int at = 0; at < count; ++at) {
+      assigns += std::format("  assign x[{0}] = v[{0}] ^ k;\n", at);
+    }
+    return executions(
+        std::format("elements{}_{}", count, writes),
+        std::format(
+            "module Test;\n"
+            "  logic [7:0] v [{0}], x [{0}];\n"
+            "  logic [7:0] k = 5;\n"
+            "{1}"
+            "  initial begin\n"
+            "    foreach (v[i]) v[i] = 0;\n"
+            "    #1;\n"
+            "    for (int i = 1; i <= {2}; i++) #1 v[2] = 8'(i);\n"
+            "    #1 if (x[2] !== (8'd{2} ^ 8'd5)) $fatal(1);\n"
+            "  end\n"
+            "endmodule\n",
+            count, assigns, writes),
+        "+MergeProcesses");
+  };
+  EXPECT_EQ(elements(4, 20) - elements(4, 10), 10 * (1 + 1));
+  EXPECT_EQ(elements(16, 20) - elements(16, 10), 10 * (1 + 1));
+
+  // Two objects of one class, whose processes two directives write, each at a
+  // place of its own (LRM 23.11).
+  executions(
+      "bound",
+      "module Host;\n"
+      "  logic a = 0, b = 0;\n"
+      "  initial repeat (4) begin #1 a = ~a; #1 b = ~b; end\n"
+      "endmodule\n"
+      "module Check(input logic p, q);\n"
+      "endmodule\n"
+      "module Test; Host one(); Host two(); endmodule\n"
+      "bind Host : Test.one Check check(.p(a & b), .q(a | b));\n"
+      "bind Host : Test.two Check check(.p(a & b),\n"
+      "                                 .q(a | b));\n",
+      "+MergeProcesses");
+  std::vector<std::pair<std::string, int>> written;
+  const nlohmann::json bound = ReadJson(dir / "bound.json");
+  for (const nlohmann::json& procedure : bound["procedures"]) {
+    if (procedure["construct"] == "port connection") {
+      written.emplace_back(procedure["scope"], procedure["line"]);
+    }
+  }
+  EXPECT_THAT(
+      written, testing::UnorderedElementsAre(
+                   std::pair("Test.one", 8), std::pair("Test.one", 8),
+                   std::pair("Test.two", 9), std::pair("Test.two", 10)));
+}
+
 // A program built with the runtime that counts its scheduling work says how
 // many times it did each kind, so where a run's cost goes is read off one run.
 // The counts are the runtime's, so a program of any path writes the counts one
@@ -6168,8 +6464,9 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   const std::filesystem::path dir = *tmp_or;
 
   // `d` reads `a`, and `c`, which an assignment written after it computes from
-  // `a`. The first evaluations, at time zero, run in the order written, so `d`
-  // runs once before `c` has a value and once after. A nonblocking write, a
+  // `a`. It reads `zero` too, so the two rest on inputs of their own and run
+  // apart. The first evaluations, at time zero, run in the order written, so
+  // `d` runs once before `c` has a value and once after. A nonblocking write, a
   // `#0`, a program's procedure and an event put work in other regions.
   WriteFile(
       dir / "work.sv",
@@ -6177,9 +6474,9 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       "  initial #10 $display(\"reactive\");\n"
       "endprogram\n"
       "module Test;\n"
-      "  logic [3:0] a = 0;\n"
+      "  logic [3:0] a = 0, zero = 0;\n"
       "  wire [3:0] c, d;\n"
-      "  assign d = a + c;\n"
+      "  assign d = a + c + zero;\n"
       "  assign c = a + 1;\n"
       "  logic [3:0] q;\n"
       "  event e;\n"
@@ -6536,8 +6833,11 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       << shipped.stdout_text << shipped.stderr_text;
   EXPECT_EQ(work, ReadJson(shipped_file)["work"]);
 
+  // The order processes run in shows only where each runs by itself.
+  constexpr std::string_view kEachByItself =
+      "--runtime-statistics --mir-enable-passes=-MergeProcesses";
   const std::filesystem::path chain_file = dir / "chain.json";
-  const auto chained = run("chain.sv", chain_file.string());
+  const auto chained = run("chain.sv", chain_file.string(), kEachByItself);
   ASSERT_THAT(chained, ExitedWithCode(0))
       << chained.stdout_text << chained.stderr_text;
   const nlohmann::json chain = ReadJson(chain_file);
@@ -6554,7 +6854,7 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       << forced_stats.dump(2);
 
   const std::filesystem::path ordered_file = dir / "ordered.json";
-  const auto ordered = run("ordered.sv", ordered_file.string());
+  const auto ordered = run("ordered.sv", ordered_file.string(), kEachByItself);
   ASSERT_THAT(ordered, ExitedWithCode(0))
       << ordered.stdout_text << ordered.stderr_text;
   const nlohmann::json ordered_stats = ReadJson(ordered_file);
@@ -6572,12 +6872,15 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   // no reaction split from its process, every process is an activation, which
   // the run never ranks.
   for (const auto& [name, build, plusargs] :
-       {std::tuple{
-            "queued", "--runtime-statistics", "+lyra+optimize=-OrderWakeups"},
-        std::tuple{"unhinted", "--runtime-statistics --process-hints=none", ""},
+       {std::tuple{"queued", kEachByItself, "+lyra+optimize=-OrderWakeups"},
+        std::tuple{
+            "unhinted",
+            std::string_view("--runtime-statistics --process-hints=none"), ""},
         std::tuple{
             "unsplit",
-            "--runtime-statistics --mir-enable-passes=-SplitReactions", ""}}) {
+            std::string_view(
+                "--runtime-statistics --mir-enable-passes=-SplitReactions"),
+            ""}}) {
     SCOPED_TRACE(name);
     const std::filesystem::path unordered_file =
         dir / std::format("{}.json", name);
@@ -6843,8 +7146,11 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   // What a hundred more cycles of a clock add to the run once a design of so
   // many clock gates has settled. A gate that is shut gives 0 however its clock
   // moves, so a cycle costs as much with any number of them. One that is open
-  // changes its output each time, so the process giving it runs each time,
-  // while its latch, holding what it is given again, does not. What gates drive
+  // changes its output each time, so it runs each time. A gate's latch and the
+  // assignment giving its output rest on one clock and one enable, so they run
+  // as one, though each needs the clock at the value the other does not: where
+  // every process waits for all it reads, a gate runs once each time. What
+  // gates drive
   // may be a variable each or positions of one net or of one variable, and an
   // open gate beside shut ones changes positions none of those writes.
   constexpr std::string_view kVariableEach = "logic gated[N]";
@@ -6905,7 +7211,7 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
     EXPECT_EQ(
         added_by_cycles(gated, 40, 0, kWaitForEveryInput)
             .at("Active executions run"),
-        200 * (1 + (2 * 40)))
+        200 * (1 + 40))
         << gated;
     EXPECT_EQ(
         added_by_cycles(gated, 40, 40, "").at("Active executions run"),
@@ -7769,7 +8075,10 @@ TEST(LyraRun, TheRunSaysWhatRanAProcedureAndWhatHadItWaitAgain) {
       times_again(16, "the run looked over what every process waits on"), 0)
       << by_line[16].dump(2);
 
-  // Each time it waited on every one again followed a time it had stopped.
+  // Each time it waited on every one again followed a time it had stopped. One
+  // by itself is asked each time it stops; the two resting on the same inputs
+  // stop together, and the answer of one that still stands is not asked again.
+  const std::set<int> stop_together = {11, 16};
   for (const auto& [line, entry] : by_line) {
     int again = 0;
     for (const auto& [why, times] : entry["waited_again"].items()) {
@@ -7777,7 +8086,9 @@ TEST(LyraRun, TheRunSaysWhatRanAProcedureAndWhatHadItWaitAgain) {
     }
     const int stopped = entry.value("stopped_waiting", -1);
     EXPECT_TRUE(again == stopped || again + 1 == stopped) << entry.dump(2);
-    EXPECT_LE(stopped, entry.value("asked", -1)) << entry.dump(2);
+    EXPECT_LE(
+        stop_together.contains(line) ? 1 : stopped, entry.value("asked", -1))
+        << entry.dump(2);
   }
 }
 
@@ -8592,13 +8903,15 @@ TEST(LyraRun, OnlyAReactionOnePassCanRunTwiceIsRanked) {
       "  initial repeat (10) #1 in = in + 1;\n"
       "endmodule\n");
 
+  // The order processes run in shows only where each runs by itself.
   const auto work_of = [&](std::string_view source) {
     const std::filesystem::path stats =
         dir / std::filesystem::path(source).replace_extension(".json");
     const auto ran = RunLyraFrom(
         lyra, dir,
         std::format(
-            "run --backend {} --runtime-statistics --top Test {} -- "
+            "run --backend {} --runtime-statistics "
+            "--mir-enable-passes=-MergeProcesses --top Test {} -- "
             "+lyra+stats={}",
             backend, source, stats.string()));
     EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
@@ -11379,6 +11692,7 @@ TEST(LyraCommandLine, NamesWhichOptionalWorkABuildDoes) {
   EXPECT_TRUE(skipped.contains("OrderEvaluation"));
   EXPECT_TRUE(skipped.contains("BoundFrames"));
   EXPECT_TRUE(skipped.contains("SplitReactions"));
+  EXPECT_TRUE(skipped.contains("MergeProcesses"));
   const std::set<std::string> asked_back =
       spans_of("-InstSimplify,+InstSimplify");
   EXPECT_TRUE(asked_back.contains("InstSimplify"));
@@ -11388,6 +11702,7 @@ TEST(LyraCommandLine, NamesWhichOptionalWorkABuildDoes) {
   EXPECT_FALSE(required_only.contains("MergeWrites"));
   EXPECT_FALSE(required_only.contains("OutlineWrites"));
   EXPECT_FALSE(required_only.contains("SplitReactions"));
+  EXPECT_FALSE(required_only.contains("MergeProcesses"));
   EXPECT_TRUE(required_only.contains("OrderEvaluation"));
   EXPECT_TRUE(required_only.contains("BoundFrames"));
 }

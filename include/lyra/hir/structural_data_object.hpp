@@ -146,6 +146,9 @@ struct StructuralDataObjectDecl {
   // What a reader reaching the design by name finds the declaration as; none
   // for one no such reader finds, and for one the lowering introduced.
   std::optional<TypedName> typed_name = std::nullopt;
+  // Whether some statement of the design, in whatever unit, may take the
+  // variable or net over, by a `force` or a procedural `assign` (LRM 10.6).
+  bool may_be_taken_over = false;
 
   auto operator==(const StructuralDataObjectDecl&) const -> bool = default;
 };

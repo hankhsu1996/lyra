@@ -234,6 +234,7 @@ enum class LibraryDecl : std::uint8_t {
   kProcedureDescription,
   kProcessDefinition,
   kReactionDefinition,
+  kJoinedProcess,
   kClassObjectInfo,
   kInterfaceRow,
   kResolvedDefinition,
@@ -1880,6 +1881,12 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           "reaction definition", "lyra::abi::ReactionDefinition",
           LifetimeCategory::kNotAPointer);
       return &kReactionDefinition;
+    }
+    case LibraryDecl::kJoinedProcess: {
+      static constexpr LibraryDeclData kJoinedProcess = kNamedByAddress(
+          "joined process", "lyra::abi::JoinedProcess",
+          LifetimeCategory::kNotAPointer);
+      return &kJoinedProcess;
     }
     case LibraryDecl::kClassObjectInfo: {
       static constexpr LibraryDeclData kClassObjectInfo = kNamedByAddress(

@@ -1102,7 +1102,8 @@ auto StructuralScopeLowerer::PopulateVariableMember(
           .type = *type_id_or,
           .kind = std::move(kind),
           .lexical_scope = std::nullopt,
-          .typed_name = *std::move(typed_name)});
+          .typed_name = *std::move(typed_name),
+          .may_be_taken_over = Owner().MayBeTakenOver(var)});
   return {};
 }
 
@@ -1179,7 +1180,8 @@ auto StructuralScopeLowerer::PopulateNetMember(
           .type = *type_id_or,
           .kind = *declared,
           .lexical_scope = std::nullopt,
-          .typed_name = *std::move(typed_name)});
+          .typed_name = *std::move(typed_name),
+          .may_be_taken_over = Owner().MayBeTakenOver(net)});
 
   // A net-declaration assignment (`wire w = expr;`, LRM 6.5) is a single
   // continuous driver of the net. slang carries it as the net's initializer
@@ -2046,7 +2048,8 @@ auto StructuralScopeLowerer::DefineWrittenStatic(
                       .type = *type,
                       .kind = std::move(kind),
                       .lexical_scope = scope,
-                      .typed_name = *std::move(typed_name)});
+                      .typed_name = *std::move(typed_name),
+                      .may_be_taken_over = Owner().MayBeTakenOver(value)});
   return DescribedEntryOf(value, {}, frame);
 }
 

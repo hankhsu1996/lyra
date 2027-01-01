@@ -13,6 +13,7 @@
 #include "lyra/lowering/hir_to_mir/subroutine_call.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/callable_code.hpp"
+#include "lyra/mir/class.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/constant_value.hpp"
@@ -20,6 +21,7 @@
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/library_record_builder.hpp"
 #include "lyra/mir/local.hpp"
+#include "lyra/mir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/access_summary.hpp"
 
@@ -47,6 +49,13 @@ class UnitLowerer;
 [[nodiscard]] auto LocationOf(
     const mir::CompilationUnit& unit, const mir::Block& body,
     mir::ExprId reached, std::optional<mir::LocalId> on) -> mir::ConstantValue;
+
+// The static prefix naming the whole of a variable or a net a scope declares,
+// whose storage, of type `storage`, lies at `location`, as a constant of the
+// unit, by which the library reaches what a write to it is reported to.
+[[nodiscard]] auto InternWholeStoragePrefix(
+    UnitLowerer& unit_lowerer, const mir::StorageLocation& location,
+    mir::TypeId storage) -> mir::ConstantId;
 
 // What a trampoline accesses (DWARF's `DW_AT_trampoline`): nothing of its own,
 // and the body it enters, the method at `position` among those the scope class

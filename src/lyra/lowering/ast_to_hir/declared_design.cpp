@@ -21,6 +21,7 @@
 #include <slang/ast/ASTVisitor.h>
 #include <slang/ast/Compilation.h>
 #include <slang/ast/SemanticFacts.h>
+#include <slang/ast/statements/MiscStatements.h>
 #include <slang/ast/symbols/ClassSymbols.h>
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
@@ -56,6 +57,7 @@
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
+#include "lyra/lowering/ast_to_hir/takeover_targets.hpp"
 #include "lyra/lowering/ast_to_hir/unconnected_input.hpp"
 #include "lyra/lowering/ast_to_hir/unit_definition.hpp"
 #include "lyra/lowering/ast_to_hir/unit_grouping.hpp"
@@ -254,10 +256,17 @@ auto CollectCompilationUnits(const LowerCompilationFacts& facts)
 // body of an instance inside it is one of the collected ones and is bound in
 // its turn.
 struct BindsEveryExpression : PatternVisitor<BindsEveryExpression> {
-  // Every covergroup a body declares, for the classes it is written over.
+  // Every covergroup a body declares, for the classes it is written over, and
+  // what any statement of the design may take over.
   std::vector<const slang::ast::CovergroupType*> covergroups;
+  TakeoverTargets takeover_targets;
 
   using PatternVisitor::handle;
+
+  void handle(const slang::ast::ProceduralAssignStatement& takeover) {
+    takeover_targets.AddTargetsOf(takeover);
+    visitDefault(takeover);
+  }
 
   void handle(const slang::ast::CovergroupType& covergroup) {
     covergroups.push_back(&covergroup);
@@ -270,13 +279,14 @@ struct BindsEveryExpression : PatternVisitor<BindsEveryExpression> {
 // when something reads it. So every body a unit is lowered from is bound before
 // specializations are collected; otherwise one appears only once its unit is
 // already lowering, after the scope replicating it has settled what it holds.
-// Answers every covergroup the bodies, the packages and the `$unit` scopes
-// declare, whose coverpoints each need a specialization of their own (LRM
-// 19.5).
+// Answers what was met on the way in the bodies, the packages and the `$unit`
+// scopes: every covergroup declared there, whose coverpoints each need a
+// specialization of their own (LRM 19.5), and what a statement there may take
+// over (LRM 10.6).
 auto BindEveryBody(
     const LowerCompilationFacts& facts,
     const std::vector<const slang::ast::InstanceSymbol*>& lowered)
-    -> std::vector<const slang::ast::CovergroupType*> {
+    -> BindsEveryExpression {
   BindsEveryExpression binder;
   for (const slang::ast::InstanceSymbol* inst : lowered) {
     inst->body.visit(binder);
@@ -288,7 +298,7 @@ auto BindEveryBody(
        CollectCompilationUnits(facts)) {
     cu->visit(binder);
   }
-  return std::move(binder.covergroups);
+  return binder;
 }
 
 // Binds what one class of Lyra's own SystemVerilog holds, and notes whether the
@@ -584,6 +594,7 @@ struct FrontEndForLowering {
   support::LoweringPolicy policy;
   ElaboratedInstances instances;
   GenerateConstructs generates;
+  TakeoverTargets takeover_targets;
   StdDefinitions std_classes;
   std::optional<CoverageLibrary> coverage;
   std::vector<const slang::ast::ClassType*> specialization_units;
@@ -611,7 +622,7 @@ struct FrontEndForLowering {
       const BlockClassConsumer& block_classes, diag::DiagnosticSink& sink) const
       -> std::optional<hir::UnitSignature> {
     const LoweringFacts facts_in(
-        policy, names, generates, std_classes, coverage);
+        policy, names, generates, takeover_targets, std_classes, coverage);
     UnitLowerer lowerer(
         facts_in, instance.body, EnvironmentOf(instance),
         hir::LoweringRef{
@@ -804,10 +815,11 @@ auto DeclaredDesign::Declare(
   }
   const std::vector<const slang::ast::InstanceSymbol*> lowered =
       CollectLowerings(facts);
-  const std::vector<const slang::ast::CovergroupType*> covergroups =
-      BindEveryBody(facts, lowered);
+  BindsEveryExpression bound = BindEveryBody(facts, lowered);
+  reading.takeover_targets = std::move(bound.takeover_targets);
   reading.std_classes = DefineStdClasses(facts.Compilation());
-  reading.coverage = DefineCoverageClasses(facts.Compilation(), covergroups);
+  reading.coverage =
+      DefineCoverageClasses(facts.Compilation(), bound.covergroups);
   BindEveryDefinition(reading.std_classes, reading.coverage);
   const DeclareLowering declare =
       [&reading, &sink](
@@ -823,8 +835,8 @@ auto DeclaredDesign::Declare(
   reading.specialization_units =
       CollectSpecializationUnits(facts, *reading.unit_names);
   reading.facts.emplace(
-      policy, *reading.unit_names, reading.generates, reading.std_classes,
-      reading.coverage);
+      policy, *reading.unit_names, reading.generates, reading.takeover_targets,
+      reading.std_classes, reading.coverage);
   // Those the program states the run-time classes of: what tells one from
   // another is stated there, and the code reads it.
   std::vector<const slang::ast::ClassType*> grouped;

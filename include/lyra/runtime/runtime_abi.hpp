@@ -279,9 +279,9 @@ void lyra_rt_register_coroutine(
 void lyra_rt_register_reaction(
     void* self, void* unit_instance, void* runs_as, const void* written_at,
     const void* reaction);
-// A continuous driver the run carries, which starts no process and is seeded
-// as one is.
-void lyra_rt_seed_carried_driver(void* unit_instance);
+// A continuous driver the run carries, or a process that runs as part of
+// another: registered as none of its own, and seeded as one is.
+void lyra_rt_seed_unregistered_process(void* unit_instance);
 // A final procedure, and a concurrent assertion's action, each with where the
 // source writes it and the unit's constant record of what it writes it as.
 void lyra_rt_register_final(

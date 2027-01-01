@@ -44,6 +44,7 @@
 #include "lyra/runtime/diagnostic.hpp"
 #include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
+#include "lyra/runtime/joined_reactions.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/name_lookup.hpp"
 #include "lyra/runtime/net.hpp"
@@ -378,7 +379,10 @@ void Runtime::RunSimulation() {
     // processes is therefore left only by a failure of the tool, which is
     // reported and ends the run.
     RunAsLanding(*this, [this] { WalkInitialize(design_->Root()); });
-    RunAsLanding(*this, [this] { WalkActivate(design_->Root()); });
+    RunAsLanding(*this, [this] {
+      WalkActivate(design_->Root());
+      joined_reactions_.AllAreAdded();
+    });
     // LRM 38.36.3: the beginning of the time-zero cycle, before any process
     // runs a statement.
     simulation_started_ = true;
@@ -791,8 +795,33 @@ auto Runtime::AdoptReaction(
     ProgramThreads* program, SplitSeed seed) -> Reaction& {
   Reaction& adopted =
       reactions_.Add(definition, procedure, runs_in, program, seed);
+  adopted.CountWhyItWaitsOnEvery(std::nullopt);
   MarkReactionOrderStale();
   return adopted;
+}
+
+void Runtime::RegisterJoined(
+    const abi::ReactionDefinition& joined, ProcedureContext procedure,
+    support::ScopeExecution runs_in, SplitSeed seed) {
+  const std::span<const abi::JoinedProcess> processes = joined.joined.Entries();
+  // Each process has a number of its own, `procedure` naming the first's.
+  procedures_made_ += processes.size() - 1;
+  if (JoinedReactions::DecidesWhatItWrites(joined, procedure.scope)) {
+    Reaction& made = AdoptReaction(joined, procedure, runs_in, nullptr, seed);
+    QueueStart(joined.process->Kind(), &made);
+    joined_reactions_.Add(made);
+    return;
+  }
+  if constexpr (kKeepsStatistics) {
+    ++TheKeptWork().counts.reactions_taken_apart.at(
+        std::to_underlying(RunsApartBecause::kAnotherDrivesTheirNet));
+  }
+  for (const abi::JoinedProcess& process : processes) {
+    QueueStart(
+        process.alone->process->Kind(),
+        &AdoptReaction(*process.alone, procedure, runs_in, nullptr, seed));
+    ++procedure.id.value;
+  }
 }
 
 void Runtime::StartAction(
@@ -1336,7 +1365,7 @@ void Runtime::RunExecutions(support::Region region, RunQueue& runs_from) {
       }
     }
     const ProcedureRunUnderWay<kKeepsStatistics> counted(scheduled);
-    RunExecution(scheduled, evaluating);
+    RunExecution<kKeepsStatistics>(scheduled, evaluating);
   };
   // Whether a checked execution runs. Where an ending stops the design no
   // process resumes after it. Deferred effects the slot already holds still
@@ -1633,6 +1662,18 @@ void RegisterReaction(
     Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
     base::SourceLocation written_at, const abi::ReactionDefinition* reaction) {
   Runtime& rt = AsRuntime(CurrentRuntime());
+  const support::ScopeExecution runs_in = runs_as->Definition().Execution();
+  const SplitSeed seed = unit_instance->InitializationSeeds().SplitToSeed();
+  if (!reaction->joined.Entries().empty()) {
+    rt.RegisterJoined(
+        *reaction,
+        ProcedureContext{
+            .id = rt.NextProcedureId(),
+            .scope = owning_scope,
+            .written_at = written_at},
+        runs_in, seed);
+    return;
+  }
   const support::StartKind kind = reaction->process->Kind();
   ProgramThreads* const program = ProgramRootedIn(rt, kind, *unit_instance);
   Reaction& made = rt.AdoptReaction(
@@ -1641,14 +1682,9 @@ void RegisterReaction(
           .id = rt.NextProcedureId(),
           .scope = owning_scope,
           .written_at = written_at},
-      runs_as->Definition().Execution(), program,
-      unit_instance->InitializationSeeds().SplitToSeed());
+      runs_in, program, seed);
   if (CancellableActivation* const own = made.OwnActivation()) {
     own->execution = &made;
-  }
-  if (reaction->process->demanded == nullptr) {
-    CountWaitingOnEvery(
-        ProcedureRef(made), reaction->process->WhyItWaitsOnEveryInput());
   }
   rt.QueueStart(kind, &made);
   if (program != nullptr) {
@@ -1656,7 +1692,7 @@ void RegisterReaction(
   }
 }
 
-void SeedCarriedDriver(Scope* unit_instance) {
+void SeedUnregisteredProcess(Scope* unit_instance) {
   unit_instance->InitializationSeeds().DiscardSplitSeed();
 }
 

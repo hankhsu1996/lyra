@@ -1613,7 +1613,8 @@ auto MakeForeignSignature(
       .supplied_positions = std::nullopt,
       .can_unwind = true,
       .never_inline = false,
-      .is_thunk = false};
+      .is_thunk = false,
+      .is_idempotent = false};
   CallableBindings bindings(unit, code);
   code.params.reserve(params.size());
   for (const auto& param : params) {

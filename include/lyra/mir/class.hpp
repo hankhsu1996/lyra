@@ -200,7 +200,9 @@ struct LexicalScope {
 // What a scope of the design hierarchy states of itself (LRM 37.10, 37.12):
 // the record of the definition it comes from, the record of each scope it
 // declares that the run builds, a constant of the unit, each scope it builds
-// nothing for, each data object it declares, each type parameter, each
+// nothing for, each data object it declares, the static prefix naming the whole
+// of each variable and net it declares that some statement of the design may
+// take over (LRM 10.6), a constant of the unit, each type parameter, each
 // defparam, each parameter its instantiations assign, and each DPI-C export it
 // declares -- the C identifier the foreign side calls it by and the body it
 // reaches (LRM 35.5.3) -- each in the order it lists them.
@@ -209,6 +211,7 @@ struct ScopeDeclarations {
   std::vector<ConstantId> elaborated;
   std::vector<LexicalScope> lexical;
   std::vector<DescribedDataObject> data_objects;
+  std::vector<ConstantId> may_be_taken_over;
   std::vector<DescribedTypeParameter> type_parameters;
   std::vector<DescribedDefParam> def_params;
   std::vector<DescribedParamAssign> param_assigns;

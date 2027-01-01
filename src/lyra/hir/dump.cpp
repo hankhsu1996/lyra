@@ -3133,13 +3133,14 @@ class HirDumper {
       const auto& v = s.structural_data_objects.Get(id);
       Line(
           std::format(
-              "StructuralDataObject[{}] \"{}\" : {}{}{}", id.value, v.name,
+              "StructuralDataObject[{}] \"{}\" : {}{}{}{}", id.value, v.name,
               FormatTypeId(v.type), FormatStructuralDataObject(v),
               v.lexical_scope.has_value()
                   ? std::format(
                         " lexical_scope=ProceduralScope[{}]",
                         v.lexical_scope->value)
-                  : std::string{}));
+                  : std::string{},
+              v.may_be_taken_over ? " may-be-taken-over" : ""));
     }
     for (const InterfacePortId id : s.interface_ports.Ids()) {
       const auto& port = s.interface_ports.Get(id);

@@ -1304,6 +1304,7 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
         .elaborated = declared.elaborated,
         .lexical = declared.lexical,
         .data_objects = {},
+        .may_be_taken_over = {},
         .type_parameters = {},
         .def_params = {},
         .param_assigns = {},

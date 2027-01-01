@@ -2,14 +2,16 @@
 // continuous assignment of the clock where the latch lets it through (LRM
 // 9.2.2.3, 10.3), and one procedure that runs the clock long enough for every
 // gate, shut throughout, to be left out of its changes. Every gate is one block
-// of one loop, so a step adds no code. What the run holds for each gate is held
-// to a bound: 648 bytes for two processes, the waits they build, and the scope
-// and the variable of the block; and 330 for each process, for the inputs it
-// may stop waiting for and for being told of the one variable it writes.
+// of one loop, so a step adds no code. A gate's latch and its assignment rest
+// on one clock and one enable, so they run as one process. What the run holds
+// for each gate is held to a bound: that process, the waits it builds, the
+// scope and the variable of the block, the inputs it may stop waiting for with
+// what the result of each of the two rests on, and what tells it of a change of
+// the two variables it writes.
 // @each-adds: hir.members read, hir.entries walked,
-// @each-adds: held.bytes after ranking at most 1350 along llvm,
-// @each-adds: held.most bytes while ranking at most 1500 along llvm,
-// @each-adds: held.most bytes while not ranking at most 1350 along llvm
+// @each-adds: held.bytes after ranking at most 1060 along llvm,
+// @each-adds: held.most bytes while ranking at most 1130 along llvm,
+// @each-adds: held.most bytes while not ranking at most 1060 along llvm
 module Top #(parameter int N = 4);
   logic clk = 0, en = 0;
   logic gated[N];

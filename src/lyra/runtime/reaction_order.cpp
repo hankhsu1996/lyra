@@ -4,11 +4,13 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -889,6 +891,59 @@ auto ReactionOrder::WakesAmong(
     }
   }
   return finder.Take();
+}
+
+auto ReactionOrder::WaitingWhereTheyWrite(std::span<Reaction* const> reactions)
+    -> std::vector<Reaction*> {
+  // The waits some write reaches, each once, and at its number the reactions
+  // writing there.
+  NodeSet nodes;
+  std::vector<WaitsReached> reached;
+  std::vector<std::vector<Reaction*>> writers;
+  AccessReport writes = AccessReport::ForWrites();
+  for (Reaction* const reaction : reactions) {
+    auto writes_to = [&](WaitsReached waits) {
+      const auto [number, is_new] = nodes.Insert(NodeOf(waits));
+      if (is_new) {
+        reached.push_back(waits);
+        writers.emplace_back();
+      }
+      if (writers[number].empty() || writers[number].back() != reaction) {
+        writers[number].push_back(reaction);
+      }
+    };
+    writes.Clear();
+    writes.ReportAccesses(reaction->Summary(), reaction->Object());
+    for (const AccessReport::PartOfStorage& write : writes.Written()) {
+      ForEachWaitListReachedBy(
+          write, base::FunctionRef<void(WaitsReached)>(writes_to));
+    }
+  }
+
+  std::unordered_set<Reaction*> found;
+  for (std::size_t number = 0; number < reached.size(); ++number) {
+    const std::unordered_set<Reaction*> writing(
+        writers[number].begin(), writers[number].end());
+    const auto step_out = [&](const auto& self, WaitsReached waits) -> void {
+      auto inside = [&](WaitsReached further) { self(self, further); };
+      ForEachStepOut(
+          waits,
+          Overloaded{
+              [&](Reaction& waiting) {
+                if (writing.contains(&waiting)) {
+                  found.insert(&waiting);
+                }
+              },
+              [](const WatchingAwaiter&) {}},
+          [](const Fanout&) {}, base::FunctionRef<void(WaitsReached)>(inside));
+    };
+    step_out(step_out, reached[number]);
+  }
+  std::vector<Reaction*> waiting;
+  std::ranges::copy_if(
+      reactions, std::back_inserter(waiting),
+      [&](Reaction* reaction) { return found.contains(reaction); });
+  return waiting;
 }
 
 }  // namespace lyra::runtime

@@ -88,6 +88,10 @@ class Schedulable : public IntrusiveListNode {
   // it sat in.
   void Queue(IntrusiveList<Schedulable>& queue) noexcept;
 
+  // Puts it, in no queue, right before `at` in the queue `at` sits in, to run
+  // in its place there.
+  void QueueBefore(Schedulable& at) noexcept;
+
   // Where a pass takes it among what its queue holds: zero, where it was
   // placed, for all but what the order of the reactions ranks. Held
   // here, so taking it off the queue is what reads it.

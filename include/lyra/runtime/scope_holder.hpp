@@ -4,10 +4,12 @@
 #include <variant>
 
 #include "lyra/abi/records.hpp"
+#include "lyra/base/function_ref.hpp"
 
 namespace lyra::runtime {
 
 class GcObject;
+class Runtime;
 class Scope;
 
 // A package or the compilation unit's scope (LRM 37.10): one object of the
@@ -30,6 +32,11 @@ using ScopeHolder = std::variant<Scope*, NamespaceObject>;
 // The object whose storage `holder`'s data objects are: the scope, none for a
 // namespace, whose unit holds them.
 [[nodiscard]] auto InstanceOf(const ScopeHolder& holder) -> GcObject*;
+
+// Hands `visit` every holder of `runtime`'s design: each namespace, then each
+// scope before those it holds.
+void ForEachScopeHolder(
+    Runtime& runtime, base::FunctionRef<void(const ScopeHolder&)> visit);
 
 // The full name of `ns`, its name followed by the `::` a name inside it is
 // written after (LRM 37.10).

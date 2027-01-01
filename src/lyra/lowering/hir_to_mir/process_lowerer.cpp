@@ -45,6 +45,7 @@
 #include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
+#include "lyra/lowering/hir_to_mir/idempotent_body.hpp"
 #include "lyra/lowering/hir_to_mir/named_scope.hpp"
 #include "lyra/lowering/hir_to_mir/only_accesses_storage.hpp"
 #include "lyra/lowering/hir_to_mir/passing.hpp"
@@ -537,7 +538,9 @@ auto DemandedOfTimedAlways(
 auto LowerImplicitListProcess(
     ProcessLowerer& process, source::SpanId declared_at,
     const hir::AccessSummary& summary) -> diag::Result<ProcessCode> {
-  auto record = ProcessSummary(process, summary, false);
+  const bool only_accesses_storage =
+      OnlyAccessesStorage(process, summary, process.HirRootStmt());
+  auto record = ProcessSummary(process, summary, only_accesses_storage);
   if (!record) return std::unexpected(std::move(record.error()));
   auto demanded = process.DemandedOf(
       NumberedAsRecorded(summary.reads), summary, process.HirRootStmt());
@@ -551,6 +554,8 @@ auto LowerImplicitListProcess(
         }};
       });
   if (!body) return std::unexpected(std::move(body.error()));
+  body->is_idempotent = only_accesses_storage && summary.calls.empty() &&
+                        IsIdempotent(process, process.HirRootStmt());
   return ProcessCode{
       .body = *std::move(body),
       .summary = States(process, support::ProcessHint::kWrites)

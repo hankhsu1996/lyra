@@ -169,7 +169,8 @@ class BodyBoxing {
         .supplied_positions = code_->supplied_positions,
         .can_unwind = code_->can_unwind,
         .never_inline = code_->never_inline,
-        .is_thunk = code_->is_thunk};
+        .is_thunk = code_->is_thunk,
+        .is_idempotent = code_->is_idempotent};
   }
 
   // Whether the rewrite changes the body at all.

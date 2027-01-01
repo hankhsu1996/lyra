@@ -497,6 +497,28 @@ void ConnectableNet::ForEachWaitListWrittenReaches(
   visit(WholeNet{.net = this});
 }
 
+// A net with no name has one driver at most.
+auto ConnectableNet::OneDriverDecides(const VariablePart& written) const
+    -> bool {
+  return name_ == nullptr || name_->OneDriverDecides(written);
+}
+
+void ConnectableNet::ForEachNetSharing(
+    const VariablePart& written,
+    base::FunctionRef<void(const ConnectableNet&)> visit) const {
+  if (name_ != nullptr) {
+    name_->ForEachNetSharing(written, visit);
+    return;
+  }
+  if (joined_ == nullptr) {
+    visit(*this);
+    return;
+  }
+  for (const ConnectableNet* const net : joined_->nets) {
+    visit(*net);
+  }
+}
+
 void ConnectableNet::ForEachWaitListOfWhole(
     base::FunctionRef<void(WaitsReached)> visit) {
   if (name_ != nullptr) {
@@ -814,6 +836,27 @@ void NetName::ForEachWaitListReachedBy(
   for (std::size_t r = begin; r < end; ++r) {
     reaches_[r].physical->ForEachWaitListReachedAt(
         CoveredByReach(reaches_[r], within), visit);
+  }
+}
+
+auto NetName::OneDriverDecides(const VariablePart& written) const -> bool {
+  const auto [begin, end] = ReachesWithin(PositionsWrittenBy(written));
+  for (std::size_t r = begin; r < end; ++r) {
+    if (reaches_[r].physical->driving_ != 1) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void NetName::ForEachNetSharing(
+    const VariablePart& written,
+    base::FunctionRef<void(const ConnectableNet&)> visit) const {
+  const auto [begin, end] = ReachesWithin(PositionsWrittenBy(written));
+  for (std::size_t r = begin; r < end; ++r) {
+    for (const NetPlacement& placement : reaches_[r].physical->placements_) {
+      visit(*placement.net->net_);
+    }
   }
 }
 

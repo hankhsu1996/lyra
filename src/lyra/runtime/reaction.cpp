@@ -59,14 +59,19 @@ void WaitsAt(
   }
   waiting.WaitAt(construct, watched);
   if constexpr (kKeepsStatistics) {
-    std::ranges::transform(
-        triggers, std::back_inserter(TheKeptWork().WorkOf(waiting).inputs),
-        [](const Trigger& trigger) {
-          return InputWork{
-              .place = trigger.Place(),
-              .on_a_part = trigger.part.run.has_value() ||
-                           trigger.part.path != trigger.Place().Path()};
-        });
+    auto state_inputs = [triggers](ProcedureWork& work) {
+      work.waits_from = work.inputs.size();
+      std::ranges::transform(
+          triggers, std::back_inserter(work.inputs),
+          [](const Trigger& trigger) {
+            return InputWork{
+                .place = trigger.Place(),
+                .on_a_part = trigger.part.run.has_value() ||
+                             trigger.part.path != trigger.Place().Path()};
+          });
+    };
+    TheKeptWork().ForEachWorkOf(
+        waiting, base::FunctionRef<void(ProcedureWork&)>(state_inputs));
   }
   runtime.MarkReactionOrderStale();
   // The entries of a list the source writes are its reads in their order; one
@@ -170,14 +175,52 @@ auto Reaction::Context() const noexcept -> ExecutionContext {
   return context;
 }
 
-auto Reaction::AsProcedure() const noexcept -> ProcedureContext {
+namespace {
+
+// The procedure of `scope` numbered `id` that `definition` defines, written at
+// `written_at`.
+auto ProcedureDefinedBy(
+    const abi::ProcessDefinition& definition, ProcedureId id, Scope* scope,
+    base::SourceLocation written_at) noexcept -> ProcedureContext {
   return {
-      .id = ProcedureNumber(),
-      .scope = scope_,
-      .written_at = WrittenAt(),
-      .description = definition_->process->description,
-      .evaluates_a_clocking_event =
-          EvaluatesAClockingEvent(definition_->process->Kind())};
+      .id = id,
+      .scope = scope,
+      .written_at = written_at,
+      .description = definition.description,
+      .evaluates_a_clocking_event = EvaluatesAClockingEvent(definition.Kind())};
+}
+
+}  // namespace
+
+auto Reaction::AsProcedure() const noexcept -> ProcedureContext {
+  return ProcedureDefinedBy(
+      *definition_->process, ProcedureNumber(), scope_, WrittenAt());
+}
+
+void Reaction::ForEachProcedure(
+    base::FunctionRef<void(const ProcedureContext&)> visit) const {
+  if (!RunsSeveralAsOne()) {
+    visit(AsProcedure());
+    return;
+  }
+  ProcedureId id = ProcedureNumber();
+  for (const abi::JoinedProcess& process : definition_->joined.Entries()) {
+    const abi::ProcessDefinition& alone = *process.alone->process;
+    visit(ProcedureDefinedBy(
+        alone, id, scope_, base::SourceLocation(alone.written_at)));
+    ++id.value;
+  }
+}
+
+void Reaction::CallEachPassCharged() {
+  auto process = definition_->joined.Entries().begin();
+  auto call_charged = [&](const ProcedureContext& procedure) {
+    const ProcedureRunUnderWay<true> counted{ProcedureRef(procedure)};
+    process->alone->pass(scope_);
+    ++process;
+  };
+  ForEachProcedure(
+      base::FunctionRef<void(const ProcedureContext&)>(call_charged));
 }
 
 auto Reaction::OwnActivation() const -> CancellableActivation* {
@@ -243,8 +286,15 @@ void Reaction::WaitAt(
 
 void Reaction::MayLeaveInputs(
     std::span<const Trigger> triggers, std::span<WaitMembership> watched) {
+  const std::span<const abi::JoinedProcess> joined =
+      definition_->joined.Entries();
   const abi::ProcessDefinition& process = *definition_->process;
-  if (process.demanded == nullptr) {
+  const bool may_be_asked =
+      process.demanded != nullptr ||
+      std::ranges::any_of(joined, [](const abi::JoinedProcess& each) {
+        return each.alone->process->demanded != nullptr;
+      });
+  if (!may_be_asked) {
     return;
   }
   if (process.summary == nullptr) {
@@ -253,37 +303,74 @@ void Reaction::MayLeaveInputs(
         "on does not say what it writes -- please report this as a bug");
   }
   if (RegionWokenIn() != support::Region::kActive) {
-    CountWaitingOnEvery(
-        ProcedureRef(*this),
-        support::WaitsOnEveryInput::kRunsInReactiveRegions);
+    CountWhyItWaitsOnEvery(support::WaitsOnEveryInput::kRunsInReactiveRegions);
     return;
   }
   auto waits = std::make_unique<DemandedWaits>(
-      *this, triggers, watched,
+      *this, joined, triggers, watched,
       AccessReport::PartsOfVariablesWritten(*process.summary, scope_));
   if (!waits->MayLeaveAny()) {
-    CountWaitingOnEvery(
-        ProcedureRef(*this), support::WaitsOnEveryInput::kWaitsOnPartsAlone);
+    CountWhyItWaitsOnEvery(support::WaitsOnEveryInput::kWaitsOnPartsAlone);
     return;
   }
   on_demand_.Get().demanded_waits = std::move(waits);
   KeepWhatRunsIt();
 }
 
+void Reaction::CountWhyItWaitsOnEvery(
+    std::optional<support::WaitsOnEveryInput> found) const {
+  if constexpr (kKeepsStatistics) {
+    auto joined = definition_->joined.Entries().begin();
+    auto count = [&](ProcedureWork& work) {
+      const abi::ProcessDefinition& process = RunsSeveralAsOne()
+                                                  ? *(joined++)->alone->process
+                                                  : *definition_->process;
+      // One that left an input with those it ran with has not waited on every
+      // one throughout.
+      if (work.stopped_waiting > 0) {
+        return;
+      }
+      work.waits_on_every_input =
+          process.demanded != nullptr
+              ? found
+              : std::optional(process.WhyItWaitsOnEveryInput());
+    };
+    TheKeptWork().ForEachWorkOf(
+        *this, base::FunctionRef<void(ProcedureWork&)>(count));
+  }
+}
+
+void Reaction::CountAsked(std::size_t which) const {
+  if constexpr (kKeepsStatistics) {
+    auto count = [&, at = std::size_t{0}](ProcedureWork& work) mutable {
+      if (at++ == which) {
+        ++work.asked;
+      }
+    };
+    TheKeptWork().ForEachWorkOf(
+        *this, base::FunctionRef<void(ProcedureWork&)>(count));
+  }
+}
+
 void Reaction::CountWokenThrough(const WaitMembership& membership) const {
   if constexpr (kKeepsStatistics) {
-    const auto position =
-        std::distance<const WaitMembership*>(watched_, &membership);
-    ++TheKeptWork()
-          .WorkOf(*this)
-          .inputs.at(static_cast<std::size_t>(position))
-          .woken;
+    const auto position = static_cast<std::size_t>(
+        std::distance<const WaitMembership*>(watched_, &membership));
+    auto count = [position](ProcedureWork& work) {
+      ++work.inputs.at(work.waits_from + position).woken;
+    };
+    TheKeptWork().ForEachWorkOf(
+        *this, base::FunctionRef<void(ProcedureWork&)>(count));
   }
 }
 
 void Reaction::CountWaitingAgain(WaitsAgainBecause why) const {
   if constexpr (kKeepsStatistics) {
-    ++TheKeptWork().WorkOf(*this).waited_again.at(std::to_underlying(why));
+    auto count = [why](ProcedureWork& work) {
+      ++work.waited_again.at(std::to_underlying(why));
+    };
+    TheKeptWork().ForEachWorkOf(
+        *this, base::FunctionRef<void(ProcedureWork&)>(count));
   }
 }
 
@@ -329,17 +416,26 @@ void Reaction::OutputChanged(
 void Reaction::WaitForWhatIsDemanded(RuntimeEffects& effects) {
   DemandedWaits& waits = *WaitsItMayLeave();
   const bool was_away = waits.Linked();
-  const bool away = waits.WaitFor(
-      support::ReadSet::FromNumber(definition_->process->demanded(scope_)));
-  if constexpr (kKeepsStatistics) {
-    ++TheKeptWork().WorkOf(*this).asked;
-  }
+  const support::ReadSet demanded = [&] {
+    if (RunsSeveralAsOne()) {
+      return waits.DemandedByJoined(effects.ChangesTold());
+    }
+    CountAsked(0);
+    return support::ReadSet::FromNumber(definition_->process->demanded(scope_));
+  }();
+  const bool away = waits.WaitFor(demanded);
   if (away == was_away) {
     return;
   }
   if (away) {
     if constexpr (kKeepsStatistics) {
-      ++TheKeptWork().WorkOf(*this).stopped_waiting;
+      // One never asked itself leaves an input with those it runs with.
+      auto count = [](ProcedureWork& work) {
+        ++work.stopped_waiting;
+        work.waits_on_every_input = std::nullopt;
+      };
+      TheKeptWork().ForEachWorkOf(
+          *this, base::FunctionRef<void(ProcedureWork&)>(count));
     }
     AsRuntime(effects).AwayFromInputs().PushBack(waits);
     waits.BeginBeingAway(WastedRuns(), effects.ChangesTold());
@@ -617,8 +713,13 @@ auto Reaction::Evaluate() -> std::expected<bool, Unwound> {
         break;
     }
   }
-  const std::expected<void, Unwound> ran =
-      CatchUnwind(definition_->pass, scope_);
+  const std::expected<void, Unwound> ran = [&] {
+    if constexpr (kKeepsStatistics) {
+      auto call_pass = [this] { CallPass<true>(); };
+      return CatchUnwind(base::FunctionRef<void()>(call_pass));
+    }
+    return CatchUnwind(definition_->pass, scope_);
+  }();
   if (!ran.has_value()) {
     return std::unexpected(ran.error());
   }
@@ -813,6 +914,48 @@ void Reaction::ReleaseExecution(RuntimeEffects& effects) {
   KeepWhatRunsIt();
   // It writes nothing more, so it orders no reaction after it.
   AsRuntime(effects).MarkReactionOrderStale();
+}
+
+void Reaction::WaitBeforeItRuns() {
+  progress_.BeginSetup();
+  WaitAsRecorded();
+}
+
+// The processes have the numbers the run kept for them as it made this one, its
+// own the first's. None of them can draw, so the seed says nothing.
+void Reaction::TakeApart(Runtime& runtime) {
+  // One away from an input that changed is due to run.
+  WaitForEveryInput(runtime, WaitsAgainBecause::kItsProcessesRunApart);
+  const bool due = [&] {
+    switch (disposition_) {
+      case Disposition::kBlocked:
+        return false;
+      case Disposition::kRunnable:
+        return true;
+      case Disposition::kExecuting:
+      case Disposition::kSuspendedBlocked:
+      case Disposition::kSuspendedRunnable:
+      case Disposition::kTerminal:
+        break;
+    }
+    throw InternalError(
+        "Reaction::TakeApart: processes run as one only access storage, so "
+        "nothing takes them apart while they run or stops them from outside -- "
+        "please report this as a bug");
+  }();
+  ProcedureContext procedure = AsProcedure();
+  for (const abi::JoinedProcess& process : definition_->joined.Entries()) {
+    Reaction& alone = runtime.AdoptReaction(
+        *process.alone, procedure, runs_in_, nullptr, SplitSeed{});
+    ++procedure.id.value;
+    if (due) {
+      alone.QueueBefore(*this);
+    } else {
+      alone.WaitBeforeItRuns();
+      alone.StopAtItsWait(runtime);
+    }
+  }
+  ReleaseExecution(runtime);
 }
 
 void Reaction::StopFromOutside() {

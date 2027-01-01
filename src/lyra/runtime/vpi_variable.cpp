@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "lyra/abi/records.hpp"
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/source_location.hpp"
@@ -23,6 +24,7 @@
 #include "lyra/runtime/application_routine_calls.hpp"
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/hierarchical_name.hpp"
+#include "lyra/runtime/joined_reactions.hpp"
 #include "lyra/runtime/name_lookup.hpp"
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/reflection.hpp"
@@ -1433,38 +1435,24 @@ auto ReadVariable(const VariableObject& object) -> VpiAnswer<HeldValue> {
   return HeldValue{PartOfLeaf(*leaf, PackedPartOf(object))};
 }
 
-// Each data object `holder` declares, as a variable, handed to `visit`.
-template <class Visit>
-void ForEachDataObjectOf(const ScopeHolder& holder, const Visit& visit) {
-  const std::size_t count =
-      ScopeDeclarationsOf(holder).data_objects.Entries().size();
-  for (std::size_t row = 0; row < count; ++row) {
-    visit(
-        VariableObject{
-            .holder = holder,
-            .row = static_cast<std::uint32_t>(row),
-            .selection = {},
-            .packed = {}});
-  }
-}
-
-// The same for `scope`, and then for each scope it holds, and so on down.
-template <class Visit>
-void ForEachDataObjectFrom(Scope& scope, const Visit& visit) {
-  ForEachDataObjectOf(&scope, visit);
-  scope.ForEachChild(
-      [&](Scope& child) { ForEachDataObjectFrom(child, visit); });
-}
-
 // Each data object of every namespace and scope of the run, as a variable:
 // the namespaces', then each scope's before those of the scopes it holds.
 template <class Visit>
 void ForEachDataObject(Runtime& runtime, const Visit& visit) {
-  for (const abi::ScopeDeclarations* ns : runtime.Namespaces()) {
-    ForEachDataObjectOf(NamespaceObject{.scope_declarations = ns}, visit);
-  }
-  runtime.DesignRoot().ForEachChild(
-      [&](Scope& top) { ForEachDataObjectFrom(top, visit); });
+  auto visit_objects_of = [&](const ScopeHolder& holder) {
+    const std::size_t count =
+        ScopeDeclarationsOf(holder).data_objects.Entries().size();
+    for (std::size_t row = 0; row < count; ++row) {
+      visit(
+          VariableObject{
+              .holder = holder,
+              .row = static_cast<std::uint32_t>(row),
+              .selection = {},
+              .packed = {}});
+    }
+  };
+  ForEachScopeHolder(
+      runtime, base::FunctionRef<void(const ScopeHolder&)>(visit_objects_of));
 }
 
 // What a wait for a change of `object`'s row would enrol on, which is the
@@ -2345,6 +2333,19 @@ auto Landed(const VariableObject& object, const HeldValue& part)
   return whole;
 }
 
+// Foreign code is about to decide what the data object `variable` lies in
+// holds, whatever part of it is put.
+void DecideByForeignCode(const VariableObject& variable) {
+  if (const Observable* const place =
+          TriggerOfDataObject(
+              ScopeDeclarationsOf(variable.holder), InstanceOf(variable.holder),
+              variable.row)
+              .observable) {
+    CurrentRuntime().AnotherDecides(
+        *place, RunsApartBecause::kForeignCodeDecides);
+  }
+}
+
 }  // namespace
 
 auto WriteVariablePart(const VpiObject& object, const HeldValue& written)
@@ -2361,6 +2362,7 @@ auto WriteVariablePart(const VpiObject& object, const HeldValue& written)
   VpiAnswer<HeldValue> landed = Landed(*variable, written);
   if (!landed.has_value()) return std::unexpected(landed.error());
   HandedValue handed(*landed);
+  DecideByForeignCode(*variable);
   entered->operations->write(
       entered->storage, variable->selection, handed, ForeignCallSite());
   return {};
@@ -2429,6 +2431,7 @@ auto ForceVariablePart(const VpiObject& object, const HeldValue& forced)
   VpiAnswer<HeldValue> driven = Landed(*variable, forced);
   if (!driven.has_value()) return std::unexpected(driven.error());
   HandedValue handed(*driven);
+  DecideByForeignCode(*variable);
   SelectionSettler settler;
   return TakeoverOutcome(
       entered->operations->force(

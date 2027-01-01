@@ -70,4 +70,8 @@ void Schedulable::Queue(IntrusiveList<Schedulable>& queue) noexcept {
   queue.PushBack(*this);
 }
 
+void Schedulable::QueueBefore(Schedulable& at) noexcept {
+  IntrusiveList<Schedulable>::InsertBefore(at, *this);
+}
+
 }  // namespace lyra::runtime

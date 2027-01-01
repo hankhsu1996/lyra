@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/abi/records.hpp"
 #include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/trigger.hpp"
@@ -28,9 +29,11 @@ enum class WaitsAgainBecause : std::uint8_t {
   // The places every reaction waits on were read off its waits, as ranking the
   // reactions does.
   kEveryWaitWasRead,
+  // The processes it runs as one run each by itself from here on.
+  kItsProcessesRunApart,
 };
 inline constexpr std::size_t kWaitsAgainCount =
-    std::to_underlying(WaitsAgainBecause::kEveryWaitWasRead) + 1;
+    std::to_underlying(WaitsAgainBecause::kItsProcessesRunApart) + 1;
 
 // The waits of a reaction whose body only works out what it writes from what
 // it reads, and which its definition can ask what that rests on now. Where the
@@ -68,11 +71,12 @@ inline constexpr std::size_t kWaitsAgainCount =
 // the member names by then.
 class DemandedWaits : public IntrusiveListNode {
  public:
-  // Those of `reaction`, which waits on `triggers`, each enrolled as the one
-  // of `watched` beside it, and writes the parts `outputs` of variables.
+  // Those of `reaction`, which runs `joined` as one where it holds any, waits
+  // on `triggers`, each enrolled as the one of `watched` beside it, and writes
+  // the parts `outputs` of variables.
   DemandedWaits(
-      Reaction& reaction, std::span<const Trigger> triggers,
-      std::span<WaitMembership> watched,
+      Reaction& reaction, std::span<const abi::JoinedProcess> joined,
+      std::span<const Trigger> triggers, std::span<WaitMembership> watched,
       std::vector<AccessReport::PartOfVariable> outputs);
   DemandedWaits(const DemandedWaits&) = delete;
   auto operator=(const DemandedWaits&) -> DemandedWaits& = delete;
@@ -90,6 +94,18 @@ class DemandedWaits : public IntrusiveListNode {
     return !inputs_.empty();
   }
 
+  // Which inputs the results of the processes running as one rest on, the
+  // design having told `told` changes and none of them being due to run. That
+  // is what the result of any of them does, one resting on what another writes
+  // resting on what that one does.
+  //
+  // An answer stands until an input in it changes, so a process is asked
+  // again only then. Two of them may each have inputs it can leave at values
+  // the other has none at -- a latch open while a clock is low, and a gate of
+  // that clock -- and asking both each time would leave none for good. rustc
+  // keeps a query's result the same way, as long as all it was worked out from
+  // stands, the results of other queries among that.
+  [[nodiscard]] auto DemandedByJoined(std::uint64_t told) -> support::ReadSet;
   // Waits again for each input `demanded` holds, and leaves the wait on each
   // other one that reached the reaction since this was last asked, where it
   // may. Answers whether it is then away from any.
@@ -144,6 +160,20 @@ class DemandedWaits : public IntrusiveListNode {
     WaitMembership* membership = nullptr;
   };
 
+  // One of the processes running as one, which inputs its result was last said
+  // to rest on, and how many changes the design had told by then. It rests on
+  // every input until it is asked.
+  struct Answer {
+    const abi::JoinedProcess* process = nullptr;
+    support::ReadSet rests_on = support::ReadSet::Every();
+    std::uint64_t told = 0;
+  };
+  // An input, as the reads it stands for, and where it lies.
+  struct ReadAt {
+    support::ReadSet reads = support::ReadSet::None();
+    WatchedPlace place;
+  };
+
   // Enrols the membership on all of what its place names now.
   static void EnrolOnTheWhole(
       const WatchedPlace& place, WaitMembership& membership);
@@ -158,6 +188,10 @@ class DemandedWaits : public IntrusiveListNode {
   // Each wait for any change of all of what its place names, which are those it
   // may leave.
   std::vector<OnPlace> inputs_;
+  // The processes it runs as one, and every input of theirs; none where it is
+  // one process.
+  std::vector<Answer> answers_;
+  std::vector<ReadAt> read_at_;
   // Each part of a variable it writes, and beside it what is told of a change
   // of that. A net is not among them: what the reaction gives one is its own
   // driver's, which nothing else changes.

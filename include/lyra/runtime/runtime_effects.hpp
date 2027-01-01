@@ -63,6 +63,7 @@ class RandomizeDescriptions;
 class RandomizeSettings;
 class RegionQueue;
 class RuntimeEffects;
+enum class RunsApartBecause : std::uint8_t;
 
 // The runtime capability surface reachable from generated code. Every side
 // effect an emitted body performs -- I/O, scheduler verbs, time queries,
@@ -235,6 +236,12 @@ class RuntimeEffects {
   // The continuous drives that give a net or a variable the whole of an object
   // of its own type, which the run carries itself (LRM 23.3.3, 10.3).
   [[nodiscard]] auto Carried() -> CarriedDrives&;
+
+  // Something other than the design's drives and combinational logic is about
+  // to decide what `place` holds, or to run inside a change of it, as `why`
+  // says, so each process writing it runs by itself from here on. Said before
+  // it does.
+  void AnotherDecides(const Observable& place, RunsApartBecause why);
 
   // Whether the scope resolving now is a program's, whose continuous
   // assignments update their targets in the reactive region set (LRM 24.3.1),
