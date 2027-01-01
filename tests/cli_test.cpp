@@ -400,7 +400,7 @@ TEST(LyraManifest, RefusesWhatAFileCannotDeclare) {
     // What the command line says beside the file.
     std::string_view options = {};
   };
-  static constexpr std::array<Refusal, 21> kRefusals = {
+  static constexpr std::array<Refusal, 22> kRefusals = {
       {{.name = "unknown-key.toml",
         .body = "[design]\ntops = [\"a\"]\n",
         .expected = "unknown-key.toml:2:1: error: '[design] tops' is not a "
@@ -475,10 +475,14 @@ TEST(LyraManifest, RefusesWhatAFileCannotDeclare) {
        {.name = "license-pattern.toml",
         .body = "[library]\nlicense_files = [\"LICENSE*\"]\n",
         .expected = "note: list each path"},
-       {.name = "bad-policy.toml",
+       {.name = "bad-assertion-policy.toml",
         .body = "[compile]\nassertions = \"loud\"\n",
-        .expected = "bad-policy.toml:2:14: error: 'loud' given to '[compile] "
-                    "assertions' is neither 'check' nor 'skip'"},
+        .expected = "bad-assertion-policy.toml:2:14: error: 'loud' given to "
+                    "'[compile] assertions' is neither 'check' nor 'skip'"},
+       {.name = "bad-covergroup-policy.toml",
+        .body = "[compile]\ncovergroups = \"loud\"\n",
+        .expected = "bad-covergroup-policy.toml:2:15: error: 'loud' given to "
+                    "'[compile] covergroups' is neither 'sample' nor 'skip'"},
        {.name = "name-not-an-identifier.toml",
         .body = "[library]\nname = \"riscv-cpu\"\n",
         .expected = "is not an identifier"},
@@ -935,7 +939,7 @@ TEST(LyraSupportedLibrary, TheLatestPortOfEveryShippedReleaseNamesItsNotices) {
       ASSERT_FALSE(port_versions.empty()) << version.path().string();
       const std::filesystem::path tree =
           version.path() / std::to_string(std::ranges::max(port_versions));
-      const toml::table manifest =
+      const toml::parse_result manifest =
           toml::parse_file((tree / "lyra.toml").string());
       const toml::array* files =
           manifest["library"]["license_files"].as_array();
@@ -8214,6 +8218,37 @@ TEST(LyraBuild, ACommandThatIsSoonOverShowsNoStatus) {
           "'none'"),
       std::string::npos)
       << refused.stderr_text;
+}
+
+// What a build does with its assertions and its covergroups is one of two named
+// values, and any other is refused by the names there are.
+TEST(LyraCommandLine, RefusesAPolicyNoBuildHas) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(*tmp_or / "t.sv", "module t;\nendmodule\n");
+
+  struct Refusal {
+    std::string_view option;
+    std::string_view expected;
+  };
+  for (const Refusal& refusal :
+       {Refusal{
+            .option = "--assertions",
+            .expected = "'loud' given to '--assertions' is neither 'check' nor "
+                        "'skip'"},
+        Refusal{
+            .option = "--covergroups",
+            .expected = "'loud' given to '--covergroups' is neither 'sample' "
+                        "nor 'skip'"}}) {
+    const auto refused = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format("dump hir {} loud --top t t.sv", refusal.option));
+    EXPECT_THAT(refused, ExitedWithCode(Ne(0))) << refusal.option;
+    EXPECT_NE(refused.stderr_text.find(refusal.expected), std::string::npos)
+        << refusal.option << ": " << refused.stderr_text;
+  }
 }
 
 // A build that is still going after ten seconds says which phase it is in, on

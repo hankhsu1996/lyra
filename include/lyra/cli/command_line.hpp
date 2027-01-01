@@ -28,6 +28,7 @@
 #include "lyra/status/status.hpp"
 #include "lyra/support/assertion_policy.hpp"
 #include "lyra/support/combinational_updates.hpp"
+#include "lyra/support/covergroup_policy.hpp"
 #include "lyra/support/process_hints.hpp"
 
 namespace lyra::cli {
@@ -63,6 +64,7 @@ enum class Backend : std::uint8_t { kCpp, kLlvm };
 struct ParsedArgs {
   Backend backend = Backend::kLlvm;
   support::AssertionPolicy assertions = support::AssertionPolicy::kCheck;
+  support::CovergroupPolicy covergroups = support::CovergroupPolicy::kSample;
   support::CombinationalUpdatesByLibrary combinational_updates{};
   driver::SourceFormatting formatting = driver::SourceFormatting::kOff;
   // What the caller asked every compile of the program to be told: the level,
@@ -122,6 +124,7 @@ struct CliOptions {
   std::vector<std::string> cache_limit;
 
   std::optional<std::string> assertions;
+  std::optional<std::string> covergroups;
   std::optional<std::string> optimization;
   std::optional<std::string> sanitize;
   std::optional<std::string> config;

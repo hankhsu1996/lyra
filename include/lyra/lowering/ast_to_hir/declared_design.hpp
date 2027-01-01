@@ -13,32 +13,24 @@
 #include "lyra/hir/unit_definition.hpp"
 #include "lyra/hir/unit_signatures.hpp"
 #include "lyra/source/span.hpp"
-#include "lyra/support/assertion_policy.hpp"
 #include "lyra/support/lowering_policy.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
 // Driver-supplied facts threaded into AST-to-HIR lowering. `Compilation&` is
-// the slang elaboration root. The assertion policy is what decides whether an
-// assertion construct is elided rather than refused.
+// the slang elaboration root.
 class LowerCompilationFacts {
  public:
-  LowerCompilationFacts(
-      slang::ast::Compilation& compilation,
-      support::AssertionPolicy assertion_policy)
-      : compilation_(&compilation), assertion_policy_(assertion_policy) {
+  explicit LowerCompilationFacts(slang::ast::Compilation& compilation)
+      : compilation_(&compilation) {
   }
 
   [[nodiscard]] auto Compilation() const -> slang::ast::Compilation& {
     return *compilation_;
   }
-  [[nodiscard]] auto AssertionPolicy() const -> support::AssertionPolicy {
-    return assertion_policy_;
-  }
 
  private:
   slang::ast::Compilation* compilation_;
-  support::AssertionPolicy assertion_policy_;
 };
 
 // A top-level block is an auto-promoted, uninstantiated module, named four

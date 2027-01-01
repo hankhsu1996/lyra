@@ -1471,6 +1471,36 @@ void VerifyCovergroupItems(
   }
 }
 
+// A covergroup that is sampled has an expression for each of its coverpoints,
+// and one never sampled has none, nor any guard, since only a sample evaluates
+// them (LRM 19.5, 19.6).
+void VerifyWhatASampleEvaluates(
+    const CompilationUnit& unit, CovergroupId id, const CovergroupDecl& group) {
+  const bool sampled = IsSampled(group.sampling);
+  const auto guarded = [](const auto& item) { return item.iff.has_value(); };
+  const bool expressions_agree =
+      std::ranges::all_of(group.coverpoints, [&](const Coverpoint& point) {
+        return point.expression.has_value() == sampled;
+      });
+  const bool any_guard =
+      std::ranges::any_of(
+          group.coverpoints,
+          [&](const Coverpoint& point) {
+            return guarded(point) || std::ranges::any_of(point.bins, guarded);
+          }) ||
+      std::ranges::any_of(group.crosses, [&](const Cross& cross) {
+        return guarded(cross) || std::ranges::any_of(cross.bins, guarded);
+      });
+  if (expressions_agree && (sampled || !any_guard)) return;
+  throw InternalError(
+      std::format(
+          "hir verify: covergroup '{}' in unit '{}' is {} and holds {}",
+          support::DisplayOf(unit.covergroups.PathOf(id)), unit.name,
+          sampled ? "sampled" : "never sampled",
+          sampled ? "a coverpoint with no expression"
+                  : "an expression only a sample evaluates"));
+}
+
 // A covergroup holds every expression it evaluates in its own body, outside any
 // statement: what it samples, its bins, its options and its sampling event.
 void VerifyCovergroup(
@@ -1491,12 +1521,14 @@ void VerifyCovergroup(
                   ReachEventControl(
                       on.event, OperandSlot::kOperand, from_group);
                 },
-                [](const SampledAtBlocks&) {}},
+                [](const SampledAtBlocks&) {}, [](const NeverSampled&) {}},
             group.sampling);
         const auto from_coverpoint =
             ReachFrom(reaches, std::nullopt, "a coverpoint");
         for (const Coverpoint& point : group.coverpoints) {
-          from_coverpoint(point.expression, OperandSlot::kOperand);
+          if (point.expression.has_value()) {
+            from_coverpoint(*point.expression, OperandSlot::kOperand);
+          }
           if (point.iff.has_value()) {
             from_coverpoint(*point.iff, OperandSlot::kOperand);
           }
@@ -1517,6 +1549,7 @@ void VerifyCovergroup(
       });
 
   VerifyCovergroupItems(unit, id, group);
+  VerifyWhatASampleEvaluates(unit, id, group);
 }
 
 void ReachFromDataObjects(ArenaReaches& reaches, const StructuralScope& scope) {

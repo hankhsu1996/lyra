@@ -68,6 +68,7 @@
 #include "lyra/source/span.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/source/span_table.hpp"
+#include "lyra/support/covergroup_policy.hpp"
 #include "lyra/support/def_path.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -299,6 +300,9 @@ class DeclBuilder {
 
   auto Sampling(const slang::ast::CovergroupType& first)
       -> diag::Result<hir::CoverageSampling> {
+    if (support::CovergroupsStopped(owner_->CovergroupPolicy())) {
+      return hir::CoverageSampling{hir::NeverSampled{}};
+    }
     const slang::ast::TimingControl* event = first.getCoverageEvent();
     if (event == nullptr) return hir::CoverageSampling{hir::SampledByCall{}};
     if (event->kind != slang::ast::TimingControlKind::BlockEventList) {
@@ -427,6 +431,13 @@ class DeclBuilder {
     return std::optional<hir::ExprId>{*lowered};
   }
 
+  // `expr`, which only a sample evaluates: a coverpoint's own expression or a
+  // guard (LRM 19.5, 19.6). A covergroup never sampled holds none.
+  auto EvaluatedBySample(const slang::ast::Expression* expr)
+      -> diag::Result<std::optional<hir::ExprId>> {
+    return Optional(hir::IsSampled(decl_.sampling) ? expr : nullptr);
+  }
+
   auto Form(const slang::ast::CoverageBinSymbol& bin)
       -> diag::Result<hir::BinForm> {
     if (bin.isDefaultSequence) return hir::BinForm{hir::DefaultSequenceBins{}};
@@ -491,7 +502,7 @@ class DeclBuilder {
       -> diag::Result<hir::BinConstruct> {
     auto form = Form(bin);
     if (!form) return std::unexpected(std::move(form.error()));
-    auto iff = Optional(bin.getIffExpr());
+    auto iff = EvaluatedBySample(bin.getIffExpr());
     if (!iff) return std::unexpected(std::move(iff.error()));
     return hir::BinConstruct{
         .name = std::string{bin.name},
@@ -518,9 +529,9 @@ class DeclBuilder {
 
   auto Coverpoint(const slang::ast::CoverpointSymbol& point, std::string name)
       -> diag::Result<hir::Coverpoint> {
-    auto expression = AddLowered(point.getCoverageExpr());
+    auto expression = EvaluatedBySample(&point.getCoverageExpr());
     if (!expression) return std::unexpected(std::move(expression.error()));
-    auto iff = Optional(point.getIffExpr());
+    auto iff = EvaluatedBySample(point.getIffExpr());
     if (!iff) return std::unexpected(std::move(iff.error()));
     auto options = Options(point.options, OptionsHolder::kCoverpoint);
     if (!options) return std::unexpected(std::move(options.error()));
@@ -711,7 +722,7 @@ class DeclBuilder {
       if (!ref) return std::unexpected(std::move(ref.error()));
       lowered.replaces = *ref;
     }
-    auto iff = Optional(cross.getIffExpr());
+    auto iff = EvaluatedBySample(cross.getIffExpr());
     if (!iff) return std::unexpected(std::move(iff.error()));
     lowered.iff = *iff;
     auto options = Options(cross.options, OptionsHolder::kCross);
@@ -729,7 +740,7 @@ class DeclBuilder {
         }
         auto selected = Select(cross, *select, lowered.selects);
         if (!selected) return std::unexpected(std::move(selected.error()));
-        auto bin_iff = Optional(bin.getIffExpr());
+        auto bin_iff = EvaluatedBySample(bin.getIffExpr());
         if (!bin_iff) return std::unexpected(std::move(bin_iff.error()));
         lowered.bins.push_back(
             hir::CrossBin{

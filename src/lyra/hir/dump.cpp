@@ -2715,14 +2715,18 @@ class HirDumper {
             },
             [&](const SampledAtBlocks& b) {
               Line(std::format("Sampled: at {} block events", b.events.size()));
-            }},
+            },
+            [&](const NeverSampled&) { Line("Sampled: never"); }},
         c.sampling);
     DumpOptions(c.options);
     for (const Coverpoint& point : c.coverpoints) {
       Line(
           std::format(
-              "coverpoint \"{}\" : Expr[{}]{}{}", point.name,
-              point.expression.value, FormatGuard(point.iff),
+              "coverpoint \"{}\"{}{}{}", point.name,
+              point.expression.has_value()
+                  ? std::format(" : Expr[{}]", point.expression->value)
+                  : std::string{},
+              FormatGuard(point.iff),
               point.replaces.has_value()
                   ? " replaces " + FormatCoverpoint(*point.replaces)
                   : std::string{}));
