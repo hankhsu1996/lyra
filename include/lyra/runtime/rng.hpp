@@ -117,6 +117,8 @@ class DrawRng {
       -> std::optional<DrawRng>;
 
  private:
+  friend class RunSeed;
+
   static constexpr std::uint64_t kGoldenRatio = 0x9e3779b97f4a7c15ULL;
   static constexpr std::uint64_t kSilverRatio = 0x6a09e667f3bcc909ULL;
   static constexpr std::uint64_t kMultiplier = 0xd1342543de82ef95ULL;
@@ -184,15 +186,54 @@ class DrawRng {
   std::uint64_t handed_off_ = 0;
 };
 
+// The one number every random sequence the design does not seed begins from:
+// the default seed of LRM 18.14.1, whose value the standard leaves to the
+// implementation, and the start of `$random` with no seed (LRM 20.14.1).
+//
+// A testbench often hands one number both to the run and to `srandom`, so every
+// seed of the run but the default is mixed, and names another generator than a
+// stated seed of that number does: the threads a process creates after such an
+// `srandom` would otherwise draw what every container's first ones draw.
+class RunSeed {
+ public:
+  // The seed of a run that is given none.
+  static constexpr std::uint32_t kDefault = 1;
+
+  explicit RunSeed(std::uint64_t value)
+      : departure_(DrawRng::MixMurmur(value ^ kDefault)) {
+  }
+
+  // The generator every container's initialization generator starts as.
+  [[nodiscard]] auto InitializationGenerator() const -> DrawRng {
+    return DrawRng::SpreadOver(
+        DrawRng::Spread(RandomSeed{kDefault}) ^ departure_);
+  }
+
+  // Where the stream of every `$random` called with no seed starts. The
+  // default's is zero, which the algorithm itself replaces with its own
+  // constant (LRM Annex N).
+  [[nodiscard]] auto UnseededRandomStart() const -> std::int32_t {
+    return static_cast<std::int32_t>(departure_);
+  }
+
+ private:
+  // How far this seed's starts are from the default's, none for the default.
+  std::uint64_t departure_;
+};
+
 // LRM 18.14.1: what the static processes and static initializers of one module,
 // interface, or program instance, or of one package, are started from. The
 // language can neither seed it nor read its state, so the only thing observable
-// about it is the generators it hands out, in order. Every container's runs
-// from the same default seed, which is what keeps two instances of one module
+// about it is the generators it hands out, in order. Every container's starts
+// from the seed of the run, which is what keeps two instances of one module
 // drawing alike and keeps a change elsewhere in the design from moving what
 // either of them sees.
 class InitializationRng {
  public:
+  explicit InitializationRng(RunSeed seed)
+      : source_(seed.InitializationGenerator()) {
+  }
+
   [[nodiscard]] auto Split() -> DrawRng {
     return source_.Split();
   }
@@ -208,7 +249,7 @@ class InitializationRng {
   }
 
  private:
-  DrawRng source_{RandomSeed{1}};
+  DrawRng source_;
 };
 
 // Uniform 64 bits from `rng`.

@@ -34,8 +34,9 @@ class Scope : public GcObject {
  public:
   using ChildVisitor = std::function<void(Scope&)>;
 
-  // Built when the object is created, before any constructor of its class
-  // runs; the constructor then gives it its place with `SetPlace`.
+  // Built when the object is created, in the run under way, before any
+  // constructor of its class runs; the constructor then gives it its place
+  // with `SetPlace`.
   Scope();
   ~Scope();
   Scope(const Scope&) = delete;
@@ -111,8 +112,8 @@ class Scope : public GcObject {
   // This instance's own source of seeds for the static processes and static
   // initializers declared within it (LRM 18.14.1). Meaningful on a module,
   // interface, or program instance; a caller names that instance rather than
-  // asking a scope inside one to find it. Every instance's runs from the same
-  // default seed, which is what keeps one instance's draws out of another's.
+  // asking a scope inside one to find it. Every instance's starts from the seed
+  // of the run, which is what keeps one instance's draws out of another's.
   [[nodiscard]] auto InitializationSeeds() -> InitializationRng&;
 
   // The definition the scope comes from, the scopes it declares (LRM 37.10,

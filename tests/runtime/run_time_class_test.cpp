@@ -58,18 +58,22 @@ using lyra::value::ObjectRef;
 using lyra::value::String;
 
 // Three instances of the design hierarchy, which the run-time classes below
-// are applied to and never enter.
+// are applied to and never enter, each built in a run, as every instance is.
+auto BuiltInstance() -> std::unique_ptr<Scope> {
+  const Runtime building;
+  return std::make_unique<Scope>();
+}
 auto InstanceA() -> Scope* {
-  static Scope instance;
-  return &instance;
+  static const std::unique_ptr<Scope> kInstance = BuiltInstance();
+  return kInstance.get();
 }
 auto InstanceB() -> Scope* {
-  static Scope instance;
-  return &instance;
+  static const std::unique_ptr<Scope> kInstance = BuiltInstance();
+  return kInstance.get();
 }
 auto InstanceC() -> Scope* {
-  static Scope instance;
-  return &instance;
+  static const std::unique_ptr<Scope> kInstance = BuiltInstance();
+  return kInstance.get();
 }
 
 // The dictionary of the run a test stands for, which each definition's link

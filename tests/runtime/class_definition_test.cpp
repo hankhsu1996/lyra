@@ -133,6 +133,7 @@ auto PlacedScope(
 // A scope is built of a class stating what only a scope class has. A class
 // stating none is refused as the class of one.
 TEST(ClassDefinitionTest, AScopeIsBuiltOfAScopeClass) {
+  const lyra::runtime::Runtime run;
   const auto built = PlacedScope(nullptr, Segment("u"), &kOuter);
   EXPECT_EQ(built->definition, &kOuter);
   EXPECT_EQ(&built->Info(), &kScopeInfo);
@@ -149,6 +150,7 @@ TEST(ClassDefinitionTest, AScopeIsBuiltOfAScopeClass) {
 // instance a resolution covered has one, so a scope with none is a compiler
 // fault.
 TEST(ClassDefinitionTest, AnUpwardNameStartsAtTheInstanceOfItsClassItReached) {
+  const lyra::runtime::Runtime run;
   const auto root = PlacedScope(nullptr, HierarchySegment{}, &kRoot);
   Scope* outer =
       Scope::Attach(PlacedScope(root.get(), Segment("top"), &kOuterExtended));
@@ -242,6 +244,7 @@ const ObjectDefinition kOwnClassScope{
 // what its own class's definition states of each, and letting go of it ends
 // the class it was built as, and not only the part every scope shares.
 TEST(ClassDefinitionTest, AScopeIsDrivenAndEndedAsTheClassItWasBuiltAs) {
+  const lyra::runtime::Runtime run;
   const auto held = std::make_shared<int>(0);
   auto own = std::make_unique<OwnClassScope>(held);
   own->definition = &kOwnClassScope;

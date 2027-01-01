@@ -24,6 +24,7 @@
 #include "lyra/runtime/diagnostic.hpp"
 #include "lyra/runtime/dump_scope_kind.hpp"
 #include "lyra/runtime/dump_writer.hpp"
+#include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/scope.hpp"
 #include "tests/base/written_at.hpp"
 
@@ -38,6 +39,7 @@ using lyra::runtime::DumpSelection;
 using lyra::runtime::DumpValue;
 using lyra::runtime::DumpVarDeclaration;
 using lyra::runtime::DumpWriter;
+using lyra::runtime::Runtime;
 using lyra::runtime::Scope;
 using lyra::runtime::SourceLocationText;
 using lyra::runtime::ValueDump;
@@ -183,6 +185,7 @@ TEST(ValueDumpTest, AnEndingReturnsOnceTheFileIsEndedWhereTheRunWas) {
     Handed handed;
     const std::unique_ptr<ValueDump> dump = DumpWritingTo(handed);
     // A design with no tops, so the dump declares nothing.
+    const Runtime run;
     Scope root;
     dump->Start(DumpSelection{}, root, {}, 0);
     dump->Off(3);

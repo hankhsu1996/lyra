@@ -11,6 +11,7 @@
 #include <format>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -233,11 +234,13 @@ Runtime::Runtime() : Runtime(RuntimeOptions{}) {
 
 Runtime::Runtime(RuntimeOptions options)
     : command_line_(std::move(options.command_line)),
-      warning_repeat_limit_given_(ReadCountOption(
+      warning_repeat_limit_given_(ReadNumberOption(
           command_line_.Plusargs(), RunOption::kWarningRepeatLimit)),
       event_limit_given_(
-          ReadCountOption(command_line_.Plusargs(), RunOption::kEventLimit)),
+          ReadNumberOption(command_line_.Plusargs(), RunOption::kEventLimit)),
+      seed_given_(ReadNumberOption(command_line_.Plusargs(), RunOption::kSeed)),
       event_limit_(EventLimitOf(event_limit_given_)),
+      seed_(seed_given_.number.value_or(RunSeed::kDefault)),
       dumps_(command_line_.Plusargs()),
       randomize_settings_(command_line_.Plusargs()),
       randomize_descriptions_(std::make_unique<RandomizeDescriptions>()),
@@ -327,6 +330,13 @@ auto Runtime::Run() -> int {
   EnsureReadyToRun();
   ResolveGlobalTimePrecision();
   ReportIgnoredOptions();
+  // Said before anything of the design runs, so that a run that fails, however
+  // it does, has already said how to repeat it.
+  if (seed_given_.number.has_value()) {
+    diagnostic_.Line(
+        std::format(
+            "note: random values start from seed {}", *seed_given_.number));
+  }
   dumps_.Begin(*this, design_->Root(), global_precision_power_);
   RunSimulation();
   // The dump file is complete once the run is: what it recorded is written
@@ -707,6 +717,14 @@ void Runtime::ReportIgnoredOptions() {
               SpellingOf(option)));
     }
   }
+  if (seed_given_.unread.has_value()) {
+    warn(
+        base::DiagMessage(
+            "'{}' given to '+{}' is not a whole number from 0 to {}; it is "
+            "ignored",
+            *seed_given_.unread, SpellingOf(RunOption::kSeed),
+            std::numeric_limits<std::uint64_t>::max()));
+  }
   for (const std::string& plusarg : command_line_.Plusargs()) {
     const std::optional<std::string_view> version =
         GivenTo(plusarg, RunOption::kVpiCompatibility);
@@ -928,7 +946,7 @@ auto Runtime::ClaimNamespaceInitialization(std::string_view name) -> bool {
 }
 
 auto Runtime::NamespaceSeeds(std::string_view name) -> InitializationRng& {
-  return namespace_seeds_.try_emplace(std::string{name}).first->second;
+  return namespace_seeds_.try_emplace(std::string{name}, seed_).first->second;
 }
 
 void Runtime::EnterStaticInit(
