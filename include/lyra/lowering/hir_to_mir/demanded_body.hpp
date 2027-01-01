@@ -1,5 +1,6 @@
 #pragma once
 
+#include <expected>
 #include <optional>
 #include <set>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/support/waits_on_every_input.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -32,12 +34,11 @@ class ProcessLowerer;
 class DemandedBody {
  public:
   // The statement `from` of the body `process` lowers, a process waiting on
-  // `listed`. None where nothing could be left out, or where something the
-  // body does has no such reading.
+  // `listed`, or why the process waits on every one of them throughout.
   static auto Of(
       ProcessLowerer& process, std::vector<ListedRead> listed,
       const hir::AccessSummary& summary, hir::StmtId from)
-      -> std::optional<DemandedBody>;
+      -> std::expected<DemandedBody, support::WaitsOnEveryInput>;
 
   // Appends the statement to `frame`'s block, its answer added to the set
   // `answer` holds.
@@ -53,13 +54,14 @@ class DemandedBody {
       ProcessLowerer& process, std::vector<ListedRead> listed,
       const hir::AccessSummary& summary, hir::StmtId from);
 
-  // Whether each statement of `stmt` has a reading here, noting on the way
-  // what `leaves_any_out_` and `sets_a_variable_` say.
-  auto Follows(hir::StmtId stmt) -> bool;
-  auto FollowsAssignment(hir::ExprId expr) -> bool;
-  auto FollowsConditions(const std::vector<hir::ConditionClause>& conditions)
-      -> bool;
-  auto FollowsValue(hir::ExprId expr) -> bool;
+  // Why some statement of `stmt` has no reading here, none where each has one,
+  // noting on the way what `leaves_any_out_` and `sets_a_variable_` say.
+  using Unread = std::optional<support::WaitsOnEveryInput>;
+  auto WhyUnread(hir::StmtId stmt) -> Unread;
+  auto WhyAssignmentUnread(hir::ExprId expr) -> Unread;
+  auto WhyConditionsUnread(const std::vector<hir::ConditionClause>& conditions)
+      -> Unread;
+  auto WhyValueUnread(hir::ExprId expr) -> Unread;
 
   [[nodiscard]] auto LowerAssignment(
       const hir::ExprStmt& stmt, const WalkFrame& frame)

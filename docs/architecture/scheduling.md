@@ -1164,7 +1164,8 @@ writes, beside the body, a second function that is the body with no assignment: 
 the body would assign, and answers which of the inputs the result rests on, or every one where some
 assignment would find another value. It is the demanded-bits question of a compiler's optimizer,
 asked at the values of the moment instead of over all of them. A unit writes it from its own text. A
-body that does more than assign, or in which nothing can leave a read out, has none.
+body that does more than assign, or in which nothing can leave a read out, has none, and the unit
+states the first reason it met in its place.
 
 A parameter, a local parameter and the index of a generate block keep the value they are built with
 (LRM 6.20, 27.4), so a process never waits on one. What each settles is still asked in the instance,
@@ -1177,7 +1178,9 @@ holds while what the process assigned stands, so while it is away from an input 
 change that reaches a part it writes, whoever makes the change -- another process, a handle, a
 debugger, a force or its release -- and then waits for every input again. No proof that a part has
 one writer is asked for. A driver's contribution to a net is its own, so a net needs nothing told.
-Only a wait on the whole of a variable is left, since the readers of parts are laid out as a set.
+Only a wait on the whole of a variable is left, since the readers of parts are laid out as a set,
+and only by a process a change queues in the Active region, so what a program holds waits for every
+input throughout.
 
 Where an input it left has changed as well, whether the process runs then is whether it would still
 have been queued had it never left. A run is owed for a change until the process's turn comes, and
@@ -1498,6 +1501,18 @@ charged to its parent, or for the root to the run. For each procedure the run al
 executions run and woken. A write that changed nothing is not counted: that is decided in the
 design's own code, which asks the library nothing, and its cost is already the writer's time.
 
+It counts as well what says why a procedure ran. Of a procedure that waits at one place of its text,
+each place of the design it waits on there is counted by the wakes that came through it, a wake
+being charged to the wait that reached the procedure; one that stops at waits inside its text has no
+such list. A run is counted as telling nothing where it told no change to anything waiting and
+scheduled no update or timer, so a change of a variable nothing waits on is among those, and what
+another procedure does that the change had run at once is that procedure's. Of a procedure asked
+which inputs its result rests on, it counts the askings, how often one had it stop waiting on some
+input, and how often it waited on every one again, by what had it do so. Of one never asked it keeps
+the reason, the unit's where the unit states no such function, and the run's own where only the
+built design says it. So a procedure that runs at every change of a clock is explained by one run,
+where comparing it with a build that states no such function would say only that nothing changed.
+
 A `randomize()` is the place the source writes one, since what a call costs is up to the constraints
 stated there, and one class drawn with other constraints added (LRM 18.7) is another cost. What a
 call takes is from its start to its end, the functions its constraints call and the object's
@@ -1543,8 +1558,10 @@ procedure the tool keeps for text that writes none is named by that text: the dr
 connection, placed at the expression it connects or at the port's name or `.*` standing for one (LRM
 23.3.2), and what `unconnected_drive` pulls an unconnected input to (LRM 22.9). Each description is
 a constant of the unit, shared by every instance and by every procedure written the same, and a
-procedure holds only its address. `tools/trace/report.py` reads and compares either file. A file it
-cannot write fails the run as the tool's failure.
+procedure holds only its address. A place a procedure waits on is named by the declaration its text
+reads, a port by its own name whatever it is connected to, and by nothing where no declaration names
+it. `tools/trace/report.py` reads and compares either file. A file it cannot write fails the run as
+the tool's failure.
 
 Only a program built to count carries any counting, because a count is work on every event
 ([building_a_program.md](building_a_program.md)), and nothing the engine decides reads any of it.

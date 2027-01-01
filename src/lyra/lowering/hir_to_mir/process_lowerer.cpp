@@ -85,8 +85,11 @@
 #include "lyra/support/event_edge.hpp"
 #include "lyra/support/process_hints.hpp"
 #include "lyra/support/read_set.hpp"
+#include "lyra/support/waits_on_every_input.hpp"
 
 namespace lyra::lowering::hir_to_mir {
+
+using support::WaitsOnEveryInput;
 
 namespace {
 
@@ -506,24 +509,27 @@ auto IsOfWhatItNames(
                    .has_value();
 }
 
-// What the event control or implicit list `timing` waits for, in its order.
-// None where an entry waits for less than any change of what it names -- an
-// edge, a condition, a trigger of an event, a value worked out -- since which
-// changes run the statement after it then decides what that leaves behind.
+// What the event control or implicit list `timing` waits for, in its order, or
+// why there is no such list: a control of another kind has none, and where an
+// entry waits for less than any change of what it names -- an edge, a
+// condition, a trigger of an event, a value worked out -- which changes run the
+// statement after it decides what that leaves behind.
 auto ReadsOfList(
     const ProcessLowerer& process, const hir::TimingControl& timing)
-    -> std::optional<std::vector<ListedRead>> {
+    -> std::expected<std::vector<ListedRead>, WaitsOnEveryInput> {
   if (const auto* implicit = std::get_if<hir::ImplicitEventControl>(&timing)) {
     return NumberedInOrder(implicit->sensitivity_list);
   }
   const auto* control = std::get_if<hir::EventControl>(&timing);
-  if (control == nullptr) return std::nullopt;
+  if (control == nullptr) {
+    return std::unexpected(WaitsOnEveryInput::kHasNoSingleList);
+  }
   std::vector<hir::StaticPrefix> cells;
   for (const hir::EventEntry& entry : control->entries) {
     const auto* change = std::get_if<hir::ValueChange>(&entry.occurrence);
     if (change == nullptr || !IsOfWhatItNames(process, *change) ||
         entry.condition.has_value()) {
-      return std::nullopt;
+      return std::unexpected(WaitsOnEveryInput::kWaitsForOccurrences);
     }
     cells.insert(cells.end(), change->cells.begin(), change->cells.end());
   }
@@ -534,13 +540,17 @@ auto ReadsOfList(
 // where its text is a wait on a list and then what it does each time.
 auto DemandedOfTimedAlways(
     const ProcessLowerer& process, const hir::AccessSummary& summary)
-    -> diag::Result<std::optional<mir::CallableCode>> {
+    -> diag::Result<DemandedCode> {
   const auto* timed = std::get_if<hir::TimedStmt>(
       &process.HirBody().stmts.Get(process.HirRootStmt()).data);
-  if (timed == nullptr) return std::nullopt;
-  std::optional<std::vector<ListedRead>> listed =
+  if (timed == nullptr) {
+    return DemandedCode(std::unexpect, WaitsOnEveryInput::kHasNoSingleList);
+  }
+  std::expected<std::vector<ListedRead>, WaitsOnEveryInput> listed =
       ReadsOfList(process, timed->timing);
-  if (!listed.has_value()) return std::nullopt;
+  if (!listed.has_value()) {
+    return DemandedCode(std::unexpect, listed.error());
+  }
   return process.DemandedOf(*std::move(listed), summary, timed->stmt);
 }
 
@@ -663,7 +673,8 @@ auto ProcessLowerer::Run(const hir::Process& src) -> diag::Result<ProcessCode> {
             return ProcessCode{
                 .body = *std::move(body),
                 .summary = *told,
-                .demanded = std::nullopt,
+                .demanded =
+                    std::unexpected(WaitsOnEveryInput::kHasNoSingleList),
                 .activation = ActivationMember(*this)};
           },
           // The final procedures are function calls one process makes in turn
@@ -676,7 +687,8 @@ auto ProcessLowerer::Run(const hir::Process& src) -> diag::Result<ProcessCode> {
             return ProcessCode{
                 .body = *std::move(body),
                 .summary = std::nullopt,
-                .demanded = std::nullopt,
+                .demanded =
+                    std::unexpected(WaitsOnEveryInput::kHasNoSingleList),
                 .activation = std::nullopt};
           },
           [&](const hir::AlwaysProcess& always) {
@@ -743,20 +755,28 @@ auto ProcessLowerer::SummaryOf(
 
 auto ProcessLowerer::DemandedOf(
     std::vector<ListedRead> listed, const hir::AccessSummary& summary,
-    hir::StmtId from) const -> diag::Result<std::optional<mir::CallableCode>> {
-  // A `disable` can end a body inside a scope it can name (LRM 9.6.2), and a
-  // function of the source is not asked what its own result rests on.
+    hir::StmtId from) const -> diag::Result<DemandedCode> {
+  const auto none = [](WaitsOnEveryInput why) -> DemandedCode {
+    return std::unexpected(why);
+  };
   if (!States(*this, support::ProcessHint::kWrites) ||
-      !States(*this, support::ProcessHint::kDemanded) ||
-      !summary.calls.empty() ||
-      !std::ranges::all_of(summary.writes, LandsAsTheBodyRuns) ||
-      EntersNamedScope(from) || !OnlyAccessesStorage(*this, summary, from)) {
-    return std::nullopt;
+      !States(*this, support::ProcessHint::kDemanded)) {
+    return none(WaitsOnEveryInput::kNotStated);
+  }
+  // A function of the source is not asked what its own result rests on.
+  if (!summary.calls.empty()) return none(WaitsOnEveryInput::kCallsAFunction);
+  if (!std::ranges::all_of(summary.writes, LandsAsTheBodyRuns)) {
+    return none(WaitsOnEveryInput::kAssignsLater);
+  }
+  // A `disable` can end a body inside a scope it can name (LRM 9.6.2).
+  if (EntersNamedScope(from)) return none(WaitsOnEveryInput::kHoldsANamedBlock);
+  if (!OnlyAccessesStorage(*this, summary, from)) {
+    return none(WaitsOnEveryInput::kMayDoMoreThanAssign);
   }
   ProcessLowerer reading = *this;
-  std::optional<DemandedBody> body =
+  std::expected<DemandedBody, WaitsOnEveryInput> body =
       DemandedBody::Of(reading, std::move(listed), summary, from);
-  if (!body.has_value()) return std::nullopt;
+  if (!body.has_value()) return none(body.error());
   reading.demanded_ = &*body;
   return BuildDemandedCode(
              Owner(),
@@ -765,9 +785,8 @@ auto ProcessLowerer::DemandedOf(
              [&](const WalkFrame& frame, mir::LocalId answer) {
                return body->Append(frame, answer);
              })
-      .transform([](mir::CallableCode code) {
-        return std::optional{std::move(code)};
-      });
+      .transform(
+          [](mir::CallableCode code) { return DemandedCode(std::move(code)); });
 }
 
 auto ProcessLowerer::DeclareReferenceFormal(

@@ -76,6 +76,12 @@ class VariablesByStorage {
 [[nodiscard]] auto FullNamesByWrittenStorage(RuntimeEffects& run)
     -> std::unordered_map<WrittenStorage, std::string>;
 
+// The same by the word of the place a wait written with the name watches, so a
+// port has its own name, whatever it is connected to. Read when a report names
+// what a text reads.
+[[nodiscard]] auto FullNamesByPlace(RuntimeEffects& run)
+    -> std::unordered_map<const void*, std::string>;
+
 // The variables, the references, the named events or the parameters of type
 // `relation` declared directly in `enclosing` of what `holder` declares (LRM
 // 37.15, 37.17, 37.20, 37.27, 37.28, 36.12.1), none where `relation` relates a

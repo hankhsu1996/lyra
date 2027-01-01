@@ -76,6 +76,7 @@
 #include "lyra/support/region.hpp"
 #include "lyra/support/scope_execution.hpp"
 #include "lyra/support/start_kind.hpp"
+#include "lyra/support/waits_on_every_input.hpp"
 #include "lyra/value/string.hpp"
 
 namespace lyra::runtime {
@@ -735,7 +736,7 @@ void Runtime::WriteStatistics() {
   Charging::SwitchTo(kept.UsageOf(ProcedureRef(kNoProcedure)));
   kept.counts.procedures_kept = procedures_.size();
   std::ofstream out(*file);
-  out << RunStatisticsText(kept);
+  out << RunStatisticsText(kept, *this);
   out.flush();
   if (!out) {
     ReportHostError(
@@ -812,10 +813,7 @@ void Runtime::StartAction(
   auto action = CoroutineProcess::Create(context, std::move(coroutine), rng);
   Activation* const top = action->Thread().TopActivation();
   roots_.Adopt(std::move(action));
-  if constexpr (kKeepsStatistics) {
-    ++TheKeptWork().WorkOf(context.procedure).runs;
-  }
-  const ChargedTo<kKeepsStatistics> charged(context.procedure);
+  const ProcedureRunUnderWay<kKeepsStatistics> counted(context.procedure);
   top->Run(*this);
 }
 
@@ -823,10 +821,7 @@ void Runtime::CallAction(
     const ExecutionContext& context, base::FunctionRef<void()> body,
     DrawRng rng) {
   CalledProcess action(context, rng);
-  if constexpr (kKeepsStatistics) {
-    ++TheKeptWork().WorkOf(context.procedure).runs;
-  }
-  const ChargedTo<kKeepsStatistics> charged(context.procedure);
+  const ProcedureRunUnderWay<kKeepsStatistics> counted(context.procedure);
   action.Run(*this, body);
 }
 
@@ -1315,7 +1310,8 @@ void Runtime::MarkReactionOrderStale() noexcept {
 
 void Runtime::WaitForEveryInput() {
   away_from_inputs_.ForEach([this](DemandedWaits& waits) {
-    waits.Waiting().WaitForEveryInput(*this);
+    waits.Waiting().WaitForEveryInput(
+        *this, WaitsAgainBecause::kEveryWaitWasRead);
   });
 }
 
@@ -1338,9 +1334,8 @@ void Runtime::RunExecutions(support::Region region, RunQueue& runs_from) {
       if (kept.RunsAgain(scheduled)) {
         ++work.executions_run_again;
       }
-      ++kept.WorkOf(scheduled.Context().procedure).runs;
     }
-    const ChargedTo<kKeepsStatistics> charged(scheduled);
+    const ProcedureRunUnderWay<kKeepsStatistics> counted(scheduled);
     RunExecution(scheduled, evaluating);
   };
   // Whether a checked execution runs. Where an ending stops the design no
@@ -1447,7 +1442,7 @@ class InFinalProcedure {
   InFinalProcedure(CoroutineThread& thread, const ExecutionContext& context)
       : thread_(&thread),
         left_(thread.EnterProcedure(context)),
-        charged_(context.procedure) {
+        counted_(context.procedure) {
   }
   ~InFinalProcedure() {
     thread_->LeaveProcedure(left_);
@@ -1461,7 +1456,7 @@ class InFinalProcedure {
  private:
   CoroutineThread* thread_;
   ExecutionContext left_;
-  ChargedTo<kKeepsStatistics> charged_;
+  ProcedureRunUnderWay<kKeepsStatistics> counted_;
 };
 
 }  // namespace
@@ -1489,9 +1484,6 @@ auto Runtime::CallingFinalProcedures() -> Coroutine<void> {
       // or a run-time error, reported in the procedure's own scope -- stops
       // there.
       const InFinalProcedure in_it(thread, registered.context);
-      if constexpr (kKeepsStatistics) {
-        ++TheKeptWork().WorkOf(registered.context.procedure).runs;
-      }
       RunAsLanding(*this, registered.call);
     }
     // LRM 9.2.3: a `$finish` reached inside a final procedure ends the
@@ -1624,6 +1616,7 @@ void RegisterCoroutine(
     process->Thread().Execute(*own);
   }
   rt.TakeHints(*definition, owning_scope, process);
+  CountWaitingOnEvery(context.procedure, definition->WhyItWaitsOnEveryInput());
   rt.QueueStart(definition->Kind(), process->Thread().TopActivation());
   if (context.program != nullptr) {
     context.program->AdoptRoot(std::move(process));
@@ -1652,6 +1645,10 @@ void RegisterReaction(
       unit_instance->InitializationSeeds().SplitToSeed());
   if (CancellableActivation* const own = made.OwnActivation()) {
     own->execution = &made;
+  }
+  if (reaction->process->demanded == nullptr) {
+    CountWaitingOnEvery(
+        ProcedureRef(made), reaction->process->WhyItWaitsOnEveryInput());
   }
   rt.QueueStart(kind, &made);
   if (program != nullptr) {
@@ -1684,16 +1681,17 @@ void RegisterFinalProcedure(
     base::SourceLocation written_at,
     const abi::ProcedureDescription* description) {
   Runtime& rt = AsRuntime(CurrentRuntime());
+  const ProcedureRef procedure = rt.KeepProcedure(
+      ProcedureContext{
+          .id = rt.NextProcedureId(),
+          .scope = owning_scope,
+          .written_at = written_at,
+          .description = description});
+  CountWaitingOnEvery(procedure, support::WaitsOnEveryInput::kHasNoSingleList);
   rt.RegisterFinal(
       RegisteredFinal{
           .context = ContextIn(
-              rt.KeepProcedure(
-                  ProcedureContext{
-                      .id = rt.NextProcedureId(),
-                      .scope = owning_scope,
-                      .written_at = written_at,
-                      .description = description}),
-              unit_instance, ThreadCreator::kAnotherConstruct),
+              procedure, unit_instance, ThreadCreator::kAnotherConstruct),
           .call = std::move(call)});
 }
 

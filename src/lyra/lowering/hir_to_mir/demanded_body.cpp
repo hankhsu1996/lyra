@@ -1,6 +1,5 @@
 #include "lyra/lowering/hir_to_mir/demanded_body.hpp"
 
-#include <algorithm>
 #include <expected>
 #include <optional>
 #include <utility>
@@ -38,8 +37,11 @@
 #include "lyra/mir/condition.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/support/waits_on_every_input.hpp"
 
 namespace lyra::lowering::hir_to_mir {
+
+using support::WaitsOnEveryInput;
 
 namespace {
 
@@ -106,11 +108,14 @@ DemandedBody::DemandedBody(
 auto DemandedBody::Of(
     ProcessLowerer& process, std::vector<ListedRead> listed,
     const hir::AccessSummary& summary, hir::StmtId from)
-    -> std::optional<DemandedBody> {
+    -> std::expected<DemandedBody, WaitsOnEveryInput> {
   DemandedBody body(process, std::move(listed), summary, from);
-  if (!body.reads_.ListsAWhole() || !body.Follows(from) ||
-      !body.leaves_any_out_) {
-    return std::nullopt;
+  if (!body.reads_.ListsAWhole()) {
+    return std::unexpected(WaitsOnEveryInput::kWaitsOnPartsAlone);
+  }
+  if (const Unread why = body.WhyUnread(from)) return std::unexpected(*why);
+  if (!body.leaves_any_out_) {
+    return std::unexpected(WaitsOnEveryInput::kEveryInputCounts);
   }
   return body;
 }
@@ -125,130 +130,147 @@ auto DemandedBody::Append(const WalkFrame& frame, mir::LocalId answer)
   return {};
 }
 
-auto DemandedBody::FollowsValue(hir::ExprId expr) -> bool {
-  if (!reads_.KnowsWhatIsReadBy(expr)) return false;
+auto DemandedBody::WhyValueUnread(hir::ExprId expr) -> Unread {
+  if (const Unread why = reads_.WhyUnread(expr)) return why;
   leaves_any_out_ = leaves_any_out_ || reads_.MayLeaveAnyOut(expr);
-  return true;
+  return std::nullopt;
 }
 
-auto DemandedBody::FollowsConditions(
-    const std::vector<hir::ConditionClause>& conditions) -> bool {
+auto DemandedBody::WhyConditionsUnread(
+    const std::vector<hir::ConditionClause>& conditions) -> Unread {
   leaves_any_out_ = true;
-  return std::ranges::all_of(
-      conditions, [&](const hir::ConditionClause& clause) {
-        return !clause.pattern.has_value() && FollowsValue(clause.expr);
-      });
+  for (const hir::ConditionClause& clause : conditions) {
+    if (clause.pattern.has_value()) {
+      return WaitsOnEveryInput::kHoldsAnUnreadForm;
+    }
+    if (const Unread why = WhyValueUnread(clause.expr)) return why;
+  }
+  return std::nullopt;
 }
 
-auto DemandedBody::FollowsAssignment(hir::ExprId expr) -> bool {
+auto DemandedBody::WhyAssignmentUnread(hir::ExprId expr) -> Unread {
   const auto* assign =
       std::get_if<hir::AssignExpr>(&process_->HirExprs().Get(expr).data);
   if (assign == nullptr || assign->compound.has_value() ||
-      !std::holds_alternative<hir::ImmediateEffect>(assign->timing) ||
-      JoinsWhatCannotBeAsked(*process_, assign->lhs) ||
-      !reads_.KnowsWhatIsReadBy(assign->lhs)) {
-    return false;
+      JoinsWhatCannotBeAsked(*process_, assign->lhs)) {
+    return WaitsOnEveryInput::kHoldsAnUnreadForm;
   }
-  return FollowsValue(assign->rhs);
+  if (!std::holds_alternative<hir::ImmediateEffect>(assign->timing)) {
+    return WaitsOnEveryInput::kAssignsLater;
+  }
+  if (const Unread why = reads_.WhyUnread(assign->lhs)) return why;
+  return WhyValueUnread(assign->rhs);
 }
 
-auto DemandedBody::Follows(hir::StmtId stmt) -> bool {
-  const auto each = [&](const std::vector<hir::StmtId>& stmts) {
-    return std::ranges::all_of(
-        stmts, [&](hir::StmtId child) { return Follows(child); });
+auto DemandedBody::WhyUnread(hir::StmtId stmt) -> Unread {
+  const auto unless_absent =
+      [&](const std::optional<hir::StmtId>& child) -> Unread {
+    return child.has_value() ? WhyUnread(*child) : std::nullopt;
   };
-  const auto unless_absent = [&](const std::optional<hir::StmtId>& child) {
-    return !child.has_value() || Follows(*child);
+  const auto loops = [] -> Unread { return WaitsOnEveryInput::kLoops; };
+  const auto unread_form = [] -> Unread {
+    return WaitsOnEveryInput::kHoldsAnUnreadForm;
+  };
+  const auto does_more = [] -> Unread {
+    return WaitsOnEveryInput::kMayDoMoreThanAssign;
   };
   return std::visit(
       Overloaded{
-          [](const hir::EmptyStmt&) { return true; },
-          [&](const hir::VarDeclStmt& s) {
+          [](const hir::EmptyStmt&) -> Unread { return std::nullopt; },
+          [&](const hir::VarDeclStmt& s) -> Unread {
             const hir::ProceduralVarDecl& declared =
                 process_->HirBody().code.procedural_vars.Get(s.var);
-            return !declared.lifetime_extended &&
-                   (!declared.init.has_value() || FollowsValue(*declared.init));
+            if (declared.lifetime_extended) {
+              return WaitsOnEveryInput::kHoldsAnUnreadForm;
+            }
+            return declared.init.has_value() ? WhyValueUnread(*declared.init)
+                                             : std::nullopt;
           },
-          [&](const hir::ExprStmt& s) {
-            if (!FollowsAssignment(s.expr)) return false;
+          [&](const hir::ExprStmt& s) -> Unread {
+            if (const Unread why = WhyAssignmentUnread(s.expr)) return why;
             const auto& assign = std::get<hir::AssignExpr>(
                 process_->HirExprs().Get(s.expr).data);
             if (VariableWrittenBy(*process_, assign.lhs).has_value()) {
               sets_a_variable_.insert(stmt);
             }
-            return true;
+            return std::nullopt;
           },
-          [&](const hir::BlockStmt& s) {
-            if (!each(s.statements)) return false;
-            if (std::ranges::any_of(s.statements, [&](hir::StmtId child) {
-                  return sets_a_variable_.contains(child);
-                })) {
-              sets_a_variable_.insert(stmt);
+          [&](const hir::BlockStmt& s) -> Unread {
+            bool sets = false;
+            for (const hir::StmtId child : s.statements) {
+              if (const Unread why = WhyUnread(child)) return why;
+              sets = sets || sets_a_variable_.contains(child);
             }
-            return true;
+            if (sets) sets_a_variable_.insert(stmt);
+            return std::nullopt;
           },
-          [&](const hir::IfStmt& s) {
-            if (s.check.has_value() || !FollowsConditions(s.conditions) ||
-                !Follows(s.then_stmt) || !unless_absent(s.else_stmt)) {
-              return false;
+          [&](const hir::IfStmt& s) -> Unread {
+            if (s.check.has_value()) {
+              return WaitsOnEveryInput::kMayDoMoreThanAssign;
             }
+            if (const Unread why = WhyConditionsUnread(s.conditions)) {
+              return why;
+            }
+            if (const Unread why = WhyUnread(s.then_stmt)) return why;
+            if (const Unread why = unless_absent(s.else_stmt)) return why;
             if (sets_a_variable_.contains(s.then_stmt) ||
                 (s.else_stmt.has_value() &&
                  sets_a_variable_.contains(*s.else_stmt))) {
               sets_a_variable_.insert(stmt);
             }
-            return true;
+            return std::nullopt;
           },
-          [&](const hir::CaseStmt& s) {
+          [&](const hir::CaseStmt& s) -> Unread {
             leaves_any_out_ = true;
-            if (s.check.has_value() || !FollowsValue(s.condition) ||
-                !unless_absent(s.default_stmt)) {
-              return false;
+            if (s.check.has_value()) {
+              return WaitsOnEveryInput::kMayDoMoreThanAssign;
             }
+            if (const Unread why = WhyValueUnread(s.condition)) return why;
+            if (const Unread why = unless_absent(s.default_stmt)) return why;
             bool sets = s.default_stmt.has_value() &&
                         sets_a_variable_.contains(*s.default_stmt);
             for (const hir::CaseItem& item : s.items) {
-              if (!Follows(item.stmt) ||
-                  !std::ranges::all_of(item.labels, [&](hir::ExprId label) {
-                    return reads_.KnowsWhatIsReadBy(label);
-                  })) {
-                return false;
+              if (const Unread why = WhyUnread(item.stmt)) return why;
+              for (const hir::ExprId label : item.labels) {
+                if (const Unread why = reads_.WhyUnread(label)) return why;
               }
               sets = sets || sets_a_variable_.contains(item.stmt);
             }
             if (sets) sets_a_variable_.insert(stmt);
-            return true;
+            return std::nullopt;
           },
           // A loop's body is one text run many times, each with values of its
           // own.
-          [](const hir::ForStmt&) { return false; },
-          [](const hir::ForeachStmt&) { return false; },
-          [](const hir::WhileStmt&) { return false; },
-          [](const hir::RepeatStmt&) { return false; },
-          [](const hir::DoWhileStmt&) { return false; },
-          [](const hir::ForeverStmt&) { return false; },
-          [](const hir::BreakStmt&) { return false; },
-          [](const hir::ContinueStmt&) { return false; },
-          [](const hir::ReturnStmt&) { return false; },
-          [](const hir::PatternCaseStmt&) { return false; },
-          [](const hir::RandCaseStmt&) { return false; },
-          [](const hir::ForkStmt&) { return false; },
-          [](const hir::AssertStmt&) { return false; },
-          [](const hir::CoverStmt&) { return false; },
-          [](const hir::ConcurrentAssertStmt&) { return false; },
-          [](const hir::ConcurrentCoverStmt&) { return false; },
-          [](const hir::ExpectStmt&) { return false; },
-          [](const hir::TimedStmt&) { return false; },
-          [](const hir::DelayedAssignStmt&) { return false; },
-          [](const hir::EventTriggerStmt&) { return false; },
-          [](const hir::WaitStmt&) { return false; },
-          [](const hir::WaitOrderStmt&) { return false; },
-          [](const hir::WaitForkStmt&) { return false; },
-          [](const hir::DisableForkStmt&) { return false; },
-          [](const hir::DisableStmt&) { return false; },
-          [](const hir::ProceduralContinuousAssignStmt&) { return false; },
-          [](const hir::ProceduralContinuousEndStmt&) { return false; },
-          [](const hir::ConstraintStmt&) { return false; }},
+          [&](const hir::ForStmt&) { return loops(); },
+          [&](const hir::ForeachStmt&) { return loops(); },
+          [&](const hir::WhileStmt&) { return loops(); },
+          [&](const hir::RepeatStmt&) { return loops(); },
+          [&](const hir::DoWhileStmt&) { return loops(); },
+          [&](const hir::ForeverStmt&) { return loops(); },
+          [&](const hir::BreakStmt&) { return loops(); },
+          [&](const hir::ContinueStmt&) { return loops(); },
+          [&](const hir::ReturnStmt&) { return unread_form(); },
+          [&](const hir::PatternCaseStmt&) { return unread_form(); },
+          [&](const hir::RandCaseStmt&) { return does_more(); },
+          [&](const hir::ForkStmt&) { return does_more(); },
+          [&](const hir::AssertStmt&) { return does_more(); },
+          [&](const hir::CoverStmt&) { return does_more(); },
+          [&](const hir::ConcurrentAssertStmt&) { return does_more(); },
+          [&](const hir::ConcurrentCoverStmt&) { return does_more(); },
+          [&](const hir::ExpectStmt&) { return does_more(); },
+          [&](const hir::TimedStmt&) { return does_more(); },
+          [&](const hir::DelayedAssignStmt&) { return does_more(); },
+          [&](const hir::EventTriggerStmt&) { return does_more(); },
+          [&](const hir::WaitStmt&) { return does_more(); },
+          [&](const hir::WaitOrderStmt&) { return does_more(); },
+          [&](const hir::WaitForkStmt&) { return does_more(); },
+          [&](const hir::DisableForkStmt&) { return does_more(); },
+          [&](const hir::DisableStmt&) { return does_more(); },
+          [&](const hir::ProceduralContinuousAssignStmt&) {
+            return does_more();
+          },
+          [&](const hir::ProceduralContinuousEndStmt&) { return does_more(); },
+          [&](const hir::ConstraintStmt&) { return does_more(); }},
       process_->HirBody().stmts.Get(stmt).data);
 }
 

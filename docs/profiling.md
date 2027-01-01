@@ -47,14 +47,17 @@ python3 tools/trace/report.py summary --stats run.json
 `summary` lists the procedures that took the most time, each by its instance, what the source writes
 it as and where; the same summed over every instance of one piece of text; and the same summed over
 every procedure of one construct, which answers how much of a run its gates, its clocking blocks or
-what its clocking events evaluate for its assertions took. Where the design randomizes, it says what
-part of the run that was and lists the `randomize()` calls that took the most time, each by where it
-is written, with what one call took and what it asked: the most bits it had open at once, how often
-it stated its constraints, and the diagrams, SAT solvers and SAT questions solving it came to. A
-call that builds a diagram every time asks something new every time, and a call with many questions
-is one whose distributions, soft constraints, or arrays read past the size they hold are what it
-costs. Its solvers are about one for each group of variables, tied together by constraints, that is
-asked of.
+what its clocking events evaluate for its assertions took. Each table prints the 20 rows that cost
+the most, and then one line with how many more there are and their share of the whole; `--rows <n>`
+prints another number of them and `--rows all` every one.
+
+Where the design randomizes, it says what part of the run that was and lists the `randomize()` calls
+that took the most time, each by where it is written, with what one call took and what it asked: the
+most bits it had open at once, how often it stated its constraints, and the diagrams, SAT solvers
+and SAT questions solving it came to. A call that builds a diagram every time asks something new
+every time, and a call with many questions is one whose distributions, soft constraints, or arrays
+read past the size they hold are what it costs. Its solvers are about one for each group of
+variables, tied together by constraints, that is asked of.
 
 A second table adds up what those calls drew by kind of constraint: how many draws, how many could
 not give every solution its chance, the most work that finding what to draw from took (`finding`)
@@ -62,6 +65,48 @@ and the work of all the draws (`drawing`), beside how many values of which width
 together and how many of each operation tie them. No file, place, name or constant of the design is
 in it, so that table of a private design can be shown to whoever works on the solver. A kind with
 neither a draw nor any finding is one whose call ran out of work.
+
+### Why a procedure ran
+
+The table `runs that told nothing` lists, by written text, the procedures whose runs told no change
+to anything waiting and scheduled no update or timer, with what woke them and why they waited on it:
+
+```text
+runs that told nothing, by written text: none told a change to anything waiting, and none scheduled an update or a timer
+  continuous assignment         top.sv:13:10       1987 of       2000 runs
+      woken through clk 1996, en 4
+      waits on every input, since it calls a function
+  continuous assignment         top.sv:17:10       1000 of       1005 runs
+      woken through part of bus 1000, en 4
+      asked 17 times and stopped waiting on some input 1; waited on every one again since the inputs it still waited on ran it for nothing too often 1
+  continuous assignment         top.sv:15:10         15 of         28 runs
+      woken through clk 23, en 4
+      asked 6 times and stopped waiting on some input 3; waited on every one again since a run of it made a change 2
+```
+
+Read it in three steps.
+
+1. **Were the runs for nothing?** A run that only prints, or that changes a variable nothing waits
+   on, such as one only a clocked procedure reads, is counted here too, and it may have been needed.
+   A gate whose output never moved was not.
+2. **Which input woke it?** Each is named as the text reads it, a port by its own name, the one that
+   woke it most first, and inputs past the first four are one sum. `part of bus` is a wait on some
+   bits or members of `bus` and not on all of it. `no input 3` is three wakes that came through
+   none, where a change made while it ran had it run again.
+3. **Why did it wait on that input?** `waits on every input, since ...` is a procedure the run never
+   asks, and the reason is the first one met, so rewriting that part may show another.
+   `assign gated = gate(clk, en)` calls a function, and `assign gated = clk & en` in its place is
+   asked. Any other procedure is asked, once it has run for nothing several times in a row, which
+   inputs its result rests on, and stops waiting on the rest until something has it wait on every
+   one again. One that is asked often and seldom stops waiting was woken by an input its result
+   rests on, or by part of a variable, and a wait on a part is never left. Giving that part a
+   variable of its own, as `wire low = bus[0];` does, makes it one that can be.
+
+The file holds the same for each procedure by itself: `told_nothing` beside `runs`, the wakes
+through each of its `inputs`, with whether it waits on a `part`, and `asked`, `stopped_waiting`,
+`waited_again` by reason, and `waits_on_every_input` where it is never asked.
+
+### How a call is answered
 
 Two options say how a program's calls may be answered. `+lyra+randomize+nodes=<n>` sets how large a
 diagram a call may build, 262144 when not given, and past that raises the work it may do in all.

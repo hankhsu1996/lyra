@@ -9,8 +9,11 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/part_path.hpp"
+#include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/trigger.hpp"
+#include "lyra/runtime/wait.hpp"
 #include "lyra/support/event_edge.hpp"
 
 namespace lyra::runtime {
@@ -60,7 +63,14 @@ PositionReaders::PositionReaders(std::vector<Reader> readers) {
 
   reactions_.reserve(readers.size());
   std::ranges::transform(
-      readers, std::back_inserter(reactions_), &Reader::reaction);
+      readers, std::back_inserter(reactions_), [](const Reader& reader) {
+        return reader.wait->observer.GetIf<Reaction>();
+      });
+  if constexpr (kKeepsStatistics) {
+    auto& waits = TheKeptWork().waits_laid_out[this];
+    waits.clear();
+    std::ranges::transform(readers, std::back_inserter(waits), &Reader::wait);
+  }
   const auto number_of = [&](auto reader) {
     return static_cast<std::uint32_t>(std::distance(readers.begin(), reader));
   };
@@ -161,6 +171,10 @@ PositionReaders::PositionReaders(std::vector<Reader> readers) {
   words_.shrink_to_fit();
   starts_.shrink_to_fit();
   runs_.shrink_to_fit();
+}
+
+auto PositionReaders::WaitOf(std::uint32_t at) const -> const WaitMembership& {
+  return *TheKeptWork().waits_laid_out.at(this).at(at);
 }
 
 }  // namespace lyra::runtime

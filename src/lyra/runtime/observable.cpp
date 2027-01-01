@@ -312,9 +312,7 @@ struct Observable::Runs {
     ForEachList([&](PositionRun run, IntrusiveHList<WaitMembership>& waits) {
       waits.ForEach([&](WaitMembership& membership) {
         waiting.push_back(
-            {.run = run,
-             .edge = membership.edge,
-             .reaction = membership.observer.GetIf<Reaction>()});
+            {.run = run, .edge = membership.edge, .wait = &membership});
       });
     });
     readers = std::make_unique<PositionReaders>(std::move(waiting));
@@ -346,8 +344,11 @@ auto Only(std::uint32_t step) -> PositionRun {
 }
 
 // Puts `reaction`, which a change reached and which that alone wakes, behind
-// what `woken` has placed, unless it waits to run or runs already.
-void PlaceReached(Reaction& reaction, RunQueue::BackInserter& woken) {
+// what `woken` has placed, unless it waits to run or runs already. `reached_by`
+// names the wait of it that was reached, asked only where the run is counted.
+template <class ReachedBy>
+void PlaceReached(
+    Reaction& reaction, RunQueue::BackInserter& woken, ReachedBy reached_by) {
   if constexpr (kKeepsStatistics) {
     ++TheKeptWork().counts.memberships_reached;
   }
@@ -358,7 +359,8 @@ void PlaceReached(Reaction& reaction, RunQueue::BackInserter& woken) {
   if constexpr (kKeepsStatistics) {
     KeptWork& kept = TheKeptWork();
     ++kept.counts.executions_woken;
-    ++kept.WorkOf(reaction.Context().procedure).woken;
+    ++kept.WorkOf(reaction).woken;
+    reaction.CountWokenThrough(reached_by());
   }
 }
 
@@ -527,7 +529,9 @@ void Observable::PlaceEach(
       effects.WokenQueueIn(kRegionOfReachedAlone).PlaceInOrder();
   waits->ForEachFrom(*first, [&](WaitMembership& membership) {
     membership.reached_since_asked = true;
-    PlaceReached(*membership.observer.GetIf<Reaction>(), woken);
+    PlaceReached(
+        *membership.observer.GetIf<Reaction>(), woken,
+        [&] -> const WaitMembership& { return membership; });
   });
 }
 
@@ -559,8 +563,11 @@ struct Observable::EachWait {
   void TellLaidOut(const PositionReaders& readers, const Change& change) const {
     RunQueue::BackInserter woken =
         effects->WokenQueueIn(kRegionOfReachedAlone).PlaceInOrder();
-    readers.ForEachReached(
-        change, [&](Reaction& reaction) { PlaceReached(reaction, woken); });
+    readers.ForEachReached(change, [&](Reaction& reaction, std::uint32_t at) {
+      PlaceReached(reaction, woken, [&] -> const WaitMembership& {
+        return readers.WaitOf(at);
+      });
+    });
   }
 
   // The same where no layout stands: one is made, once time has advanced.

@@ -679,7 +679,7 @@ auto AccessReport::AddUses(
 
 auto AccessReport::PartsOfVariablesWritten(
     const abi::AccessSummary& summary, void* on)
-    -> std::optional<std::vector<PartOfVariable>> {
+    -> std::vector<PartOfVariable> {
   std::vector<PartOfVariable> parts;
   std::vector<VariablePart> watched;
   // Two parts a path stops short of may differ in what it leaves out.
@@ -696,22 +696,25 @@ auto AccessReport::PartsOfVariablesWritten(
   for (const abi::WrittenPart& written : summary.writes.Entries()) {
     const WatchedPlace place =
         written.prefix.reports_to(Locate(written.prefix.storage, on));
-    const bool tells = std::visit(
+    std::visit(
         Overloaded{
-            [](std::monostate) { return false; },
+            // Only a reference to an element of a dynamically sized value lies
+            // there, and a port is connected to none (LRM 6.21).
+            [](std::monostate) {
+              throw InternalError(
+                  "AccessReport::PartsOfVariablesWritten: a name of the design "
+                  "lies in storage whose changes are told to nobody -- please "
+                  "report this as a bug");
+            },
             [&](Observable*) {
               VariablePart part = LeafOf(written.prefix, on).part;
               if (!is_among_them(place, part)) {
                 parts.push_back({.place = place, .prefix = &written.prefix});
                 watched.push_back(part);
               }
-              return true;
             },
-            [](ConnectableNet*) { return true; }},
+            [](ConnectableNet*) {}},
         place.WrittenTo());
-    if (!tells) {
-      return std::nullopt;
-    }
   }
   return parts;
 }

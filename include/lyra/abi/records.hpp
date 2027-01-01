@@ -14,6 +14,7 @@
 #include "lyra/support/scope_execution.hpp"
 #include "lyra/support/scope_kind.hpp"
 #include "lyra/support/start_kind.hpp"
+#include "lyra/support/waits_on_every_input.hpp"
 #include "lyra/value/constant_span.hpp"
 #include "lyra/value/enumeration.hpp"
 #include "lyra/value/object_ref.hpp"
@@ -965,11 +966,13 @@ struct ProcedureDescription {
 // rests on as things stand: a change of any other has the body write again what
 // is there. It answers every read where a variable the process writes holds
 // something else than the body would write. It is entered on the object the
-// process belongs to and changes nothing. None where the process does more than
-// work out what it writes, or the build states no hint.
+// process belongs to and changes nothing. Where there is none,
+// `waits_on_every_input` says why, as the number of a
+// `support::WaitsOnEveryInput`, and it says nothing anywhere else.
 struct ProcessDefinition {
   std::uint8_t kind = 0;
   std::uint8_t has_activation = 0;
+  std::uint8_t waits_on_every_input = 0;
   const AccessSummary* summary = nullptr;
   std::int64_t (*demanded)(void* receiver) = nullptr;
   const base::SourceLocation::Impl* written_at = nullptr;
@@ -978,6 +981,11 @@ struct ProcessDefinition {
 
   [[nodiscard]] auto Kind() const -> support::StartKind {
     return static_cast<support::StartKind>(kind);
+  }
+  // Asked only where `demanded` is none.
+  [[nodiscard]] auto WhyItWaitsOnEveryInput() const
+      -> support::WaitsOnEveryInput {
+    return static_cast<support::WaitsOnEveryInput>(waits_on_every_input);
   }
 };
 
@@ -1274,10 +1282,11 @@ constexpr void ForEachField(
 template <typename Visit>
 constexpr void ForEachField(
     const ProcessDefinition& record, const Visit& visit) {
-  const auto& [kind, has_activation, summary, demanded, written_at, description, activation_offset] =
+  const auto& [kind, has_activation, waits_on_every_input, summary, demanded, written_at, description, activation_offset] =
       record;
   visit(kind);
   visit(has_activation);
+  visit(waits_on_every_input);
   visit(summary);
   visit(demanded);
   visit(written_at);

@@ -155,6 +155,13 @@ void RequireObservedRegionsAhead(
       "CurrentRuntime(): called on a thread with no attached Runtime");
 }
 
+// Something that lands later in the run was scheduled, by whatever runs now.
+void CountScheduled() {
+  if constexpr (kKeepsStatistics) {
+    ++TheKeptWork().effects_scheduled;
+  }
+}
+
 }  // namespace
 
 auto CurrentRuntime() -> RuntimeEffects& {
@@ -228,6 +235,7 @@ void RuntimeEffects::ScheduleLater(
 
 void RuntimeEffects::Schedule(
     SimTime when, support::Region region, Timer& timer) {
+  CountScheduled();
   AsRuntime(*this).SlotAt(when)[region].Place(timer);
 }
 
@@ -242,7 +250,7 @@ void RuntimeEffects::PlaceWoken(
   if constexpr (kKeepsStatistics) {
     KeptWork& kept = TheKeptWork();
     ++kept.counts.executions_woken;
-    ++kept.WorkOf(woken.Context().procedure).woken;
+    ++kept.WorkOf(woken).woken;
   }
   if (const std::optional<support::Region> region =
           RegionWokenIn(placement, regions)) {
@@ -256,7 +264,7 @@ void RuntimeEffects::PlaceUpdate(Schedulable& update) {
   if constexpr (kKeepsStatistics) {
     KeptWork& kept = TheKeptWork();
     ++kept.counts.executions_woken;
-    ++kept.WorkOf(update.Context().procedure).woken;
+    ++kept.WorkOf(update).woken;
   }
   // One that has run lies in no queue.
   Schedulable*& last = AsRuntime(*this).last_update_placed_;
@@ -277,12 +285,14 @@ void RuntimeEffects::RunExecutionAtTheOccurrence(Schedulable& woken) {
 
 auto RuntimeEffects::EffectsAt(SimTime when, support::Region region)
     -> DeferredEffects& {
+  CountScheduled();
   Runtime& runtime = AsRuntime(*this);
   runtime.CountUpdates(1);
   return runtime.SlotAt(when)[region].EffectsToKeep();
 }
 
 auto RuntimeEffects::NbaEffects(std::uint64_t statements) -> DeferredEffects* {
+  CountScheduled();
   // An update with no delay lands now, in the slot running now.
   Runtime& runtime = AsRuntime(*this);
   runtime.CountUpdates(statements);
@@ -609,11 +619,10 @@ void RuntimeEffects::RunEachWokenAtTheOccurrence() {
           Overloaded{
               [&](Schedulable* scheduled) {
                 if constexpr (kKeepsStatistics) {
-                  KeptWork& kept = TheKeptWork();
-                  ++kept.counts.executions_run_at_the_occurrence;
-                  ++kept.WorkOf(scheduled->Context().procedure).runs;
+                  ++TheKeptWork().counts.executions_run_at_the_occurrence;
                 }
-                const ChargedTo<kKeepsStatistics> charged(*scheduled);
+                const ProcedureRunUnderWay<kKeepsStatistics> counted(
+                    *scheduled);
                 scheduled->RunAtTheOccurrence(rt);
               },
               [](VpiCallbacks* callbacks) { callbacks->RunDue(); }},

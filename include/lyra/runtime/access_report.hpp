@@ -157,11 +157,10 @@ class AccessReport {
   };
   // Each part of a variable the body `summary` states, run on `on`, writes as
   // it runs, or writes somewhere inside, once each, with nothing run. What it
-  // gives a net is not among them. None where it writes storage that tells
-  // nobody of a change.
+  // gives a net is not among them.
   [[nodiscard]] static auto PartsOfVariablesWritten(
       const abi::AccessSummary& summary, void* on)
-      -> std::optional<std::vector<PartOfVariable>>;
+      -> std::vector<PartOfVariable>;
   // What to watch, for any change, of the part `prefix` states for `on`.
   [[nodiscard]] static auto LeafOf(const abi::StaticPrefix& prefix, void* on)
       -> Trigger;

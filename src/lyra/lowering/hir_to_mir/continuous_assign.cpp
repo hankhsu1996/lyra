@@ -74,6 +74,7 @@
 #include "lyra/support/process_hints.hpp"
 #include "lyra/support/scope_execution.hpp"
 #include "lyra/support/strength_level.hpp"
+#include "lyra/support/waits_on_every_input.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -733,11 +734,9 @@ class ContinuousDriveLowerer {
       -> diag::Result<std::optional<mir::ConstantId>>;
 
   // The function saying which of what the drive waits for what it gives rests
-  // on. None where that could leave nothing out, where giving it takes more
-  // than reading storage, for a delayed drive, whose value is on its way after
-  // it has run, or where the unit states no such hint.
+  // on, or why there is none.
   [[nodiscard]] auto BuildDemanded(const WalkFrame& ctor_frame) const
-      -> diag::Result<std::optional<mir::CallableCode>>;
+      -> diag::Result<DemandedCode>;
 
  private:
   ContinuousDriveLowerer(
@@ -1366,23 +1365,34 @@ auto ContinuousDriveLowerer::BuildSummary(const WalkFrame& ctor_frame) const
 }
 
 auto ContinuousDriveLowerer::BuildDemanded(const WalkFrame& ctor_frame) const
-    -> diag::Result<std::optional<mir::CallableCode>> {
+    -> diag::Result<DemandedCode> {
+  using support::WaitsOnEveryInput;
+  const auto none = [](WaitsOnEveryInput why) -> DemandedCode {
+    return std::unexpected(why);
+  };
   UnitLowerer& unit_lowerer = lowerer_->Owner();
   const support::ProcessHints& hints = unit_lowerer.ProcessHints();
   const auto* source = std::get_if<hir::ExprId>(&drive_->source);
   const hir::ExpressionArenas& code = lowerer_->HirScope().code;
-  if (source == nullptr || drive_->delay.has_value() ||
-      !hints.States(support::ProcessHint::kWrites) ||
-      !hints.States(support::ProcessHint::kDemanded) ||
-      !OnlyAccessesStorage(unit_lowerer.Hir(), code, *source)) {
-    return std::nullopt;
+  if (!hints.States(support::ProcessHint::kWrites) ||
+      !hints.States(support::ProcessHint::kDemanded)) {
+    return none(WaitsOnEveryInput::kNotStated);
+  }
+  // A delayed drive's value is on its way after it has run.
+  if (drive_->delay.has_value()) return none(WaitsOnEveryInput::kAssignsLater);
+  if (source == nullptr) return none(WaitsOnEveryInput::kHoldsAnUnreadForm);
+  if (!OnlyAccessesStorage(unit_lowerer.Hir(), code, *source)) {
+    return none(WaitsOnEveryInput::kMayDoMoreThanAssign);
   }
   ExprLowerer expr_lowerer = lowerer_->Expressions();
   DemandedReads reads(
       expr_lowerer, code.Trees(), NumberedInOrder(drive_->sensitivity), {});
-  if (!reads.ListsAWhole() || !reads.KnowsWhatIsReadBy(*source) ||
-      !reads.MayLeaveAnyOut(*source)) {
-    return std::nullopt;
+  if (!reads.ListsAWhole()) return none(WaitsOnEveryInput::kWaitsOnPartsAlone);
+  if (const std::optional<WaitsOnEveryInput> why = reads.WhyUnread(*source)) {
+    return none(*why);
+  }
+  if (!reads.MayLeaveAnyOut(*source)) {
+    return none(WaitsOnEveryInput::kEveryInputCounts);
   }
   return BuildDemandedCode(
              unit_lowerer, ctor_frame,
@@ -1414,7 +1424,7 @@ auto ContinuousDriveLowerer::BuildDemanded(const WalkFrame& ctor_frame) const
                return reads.AddDemandedBy(frame, *source, answer);
              })
       .transform([](mir::CallableCode demanded) {
-        return std::optional{std::move(demanded)};
+        return DemandedCode(std::move(demanded));
       });
 }
 

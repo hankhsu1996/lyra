@@ -532,8 +532,8 @@ because no case names a path.
 
 ## Gating workflows
 
-Each runs on pull requests, and all but `exception-policy.yml`, `architecture.yml` and
-`runtime-abi.yml` on push to `main` as well.
+Each runs on pull requests, and all but `exception-policy.yml`, `architecture.yml`,
+`runtime-abi.yml` and `tool-tests.yml` on push to `main` as well.
 
 Every job of every workflow names its runner's Ubuntu release, `ubuntu-24.04`, rather than
 `ubuntu-latest`. The image moves its compiler, its C++ library and the release apt.llvm.org has to
@@ -560,6 +560,7 @@ busy day, and a pull request's checks find runners free.
 | `docs-policy.yml`      | The doc claims a machine can settle (paths, links, indexes)                               |
 | `pinned-sources.yml`   | The front end's pinned commit is on the fork's branch for its release                     |
 | `runtime-abi.yml`      | Each runtime entry is declared, defined and published alike                               |
+| `tool-tests.yml`       | What `tools/trace/report.py` prints of a run's statistics                                 |
 
 `bazel-build.yml` runs its two commands as steps of one job rather than as two jobs. The separate
 durations are worth having, but a second runner would not inherit the first's analysis: Bazel holds
