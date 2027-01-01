@@ -185,13 +185,14 @@ class Reaction final : public Schedulable, public ProcessExecution {
   void SettleWhatItWaitsFor(RuntimeEffects& effects, std::uint64_t told_before);
 
   // Its wait, just begun on `triggers` with `watched`, may leave the inputs its
-  // definition says its result does not rest on, where it says that and each
-  // part of a variable it writes lies in storage that tells its changes.
+  // definition says its result does not rest on, where it says that and a
+  // change queues it in the Active region.
   void MayLeaveInputs(
       std::span<const Trigger> triggers, std::span<WaitMembership> watched);
-  // Waits for every input again, where it had left some. A change of one of
-  // those that it would not have run for yet reaches it now.
-  void WaitForEveryInput(RuntimeEffects& effects);
+  // Waits for every input again, where it had left some, `why` saying what has
+  // it do so. A change of one of those that it would not have run for yet
+  // reaches it now.
+  void WaitForEveryInput(RuntimeEffects& effects, WaitsAgainBecause why);
   // Its pass is about to run while it is away from some input.
   void BeginRunWhileAway(std::uint64_t told) {
     WaitsItMayLeave()->BeginRunWhileAway(told);
@@ -217,7 +218,7 @@ class Reaction final : public Schedulable, public ProcessExecution {
     switch (disposition_) {
       [[likely]] case Disposition::kBlocked:
         if (ReachingIsAnEvent(membership)) {
-          Wake(effects);
+          WakeThrough(effects, membership);
         }
         return;
       case Disposition::kRunnable:
@@ -254,6 +255,10 @@ class Reaction final : public Schedulable, public ProcessExecution {
     last_reached_while_ = disposition_;
     return false;
   }
+
+  // Counts a wake of it as made through `membership`, one of its wait's, where
+  // the run is counted.
+  void CountWokenThrough(const WaitMembership& membership) const;
 
   // The region of the current slot a wake queues it in; none where a wake runs
   // it at the occurrence.
@@ -443,6 +448,8 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // its wait, a change made while it executed calling for another evaluation,
   // or being started again (LRM 4.9.1, 9.7).
   void Wake(RuntimeEffects& effects);
+  // The same where an occurrence reached `membership`, one of its wait's.
+  void WakeThrough(RuntimeEffects& effects, const WaitMembership& membership);
 
   // Keeps how the engine runs it. An evaluation is a call of its pass and
   // nothing else where its setup has run, no process keeps deferred reports for
@@ -468,6 +475,10 @@ class Reaction final : public Schedulable, public ProcessExecution {
 
   // Its waits as what may leave some of them, none where it may leave none.
   [[nodiscard]] auto WaitsItMayLeave() const noexcept -> DemandedWaits*;
+
+  // Keeps, where the run is counted, that it waits on every input again and
+  // why.
+  void CountWaitingAgain(WaitsAgainBecause why) const;
 
   // Asks its definition what the result rests on, waits for each such input,
   // and leaves each other one that ran it for nothing.

@@ -1,7 +1,9 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "lyra/runtime/access_report.hpp"
@@ -14,6 +16,21 @@ namespace lyra::runtime {
 
 class Observable;
 class Reaction;
+
+// What had a reaction that was away from some input wait for every one again.
+enum class WaitsAgainBecause : std::uint8_t {
+  kItChangedSomething,
+  kAnotherWroteItsOutput,
+  kItsResultRestsOnEvery,
+  // The inputs it still waited for went on running it for nothing, each run
+  // costing the asking after it as well.
+  kBeingAwayDidNotPay,
+  // The places every reaction waits on were read off its waits, as ranking the
+  // reactions does.
+  kEveryWaitWasRead,
+};
+inline constexpr std::size_t kWaitsAgainCount =
+    std::to_underlying(WaitsAgainBecause::kEveryWaitWasRead) + 1;
 
 // The waits of a reaction whose body only works out what it writes from what
 // it reads, and which its definition can ask what that rests on now. Where the

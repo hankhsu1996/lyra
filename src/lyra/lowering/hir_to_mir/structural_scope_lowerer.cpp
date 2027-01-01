@@ -156,6 +156,7 @@
 #include "lyra/support/scope_kind.hpp"
 #include "lyra/support/start_kind.hpp"
 #include "lyra/support/strength_level.hpp"
+#include "lyra/support/waits_on_every_input.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -1207,15 +1208,20 @@ auto StartedBody(
       unit_lowerer.Unit().builtins.coroutine_void);
 }
 
+// The method saying which of what a process waits for its result rests on, or
+// why it has none.
+using DemandedMethod =
+    std::expected<mir::CallableId, support::WaitsOnEveryInput>;
+
 // A static process on the scope's class: the body it runs, a method of the
 // class, the summary of what it accesses, from which the run reads what it
 // writes, where the run is told that ahead, the method saying which of what it
-// waits for its result rests on, where it has one, and the member of the scope
-// a `disable` finds it by, where it enters what one can name (LRM 9.6.2).
+// waits for its result rests on, or why it has none, and the member of the
+// scope a `disable` finds it by, where it enters what one can name (LRM 9.6.2).
 struct ProcessCallables {
   mir::CallableId body;
   std::optional<mir::ConstantId> summary;
-  std::optional<mir::CallableId> demanded;
+  DemandedMethod demanded;
   std::optional<mir::ClassFieldTarget> activation;
 };
 
@@ -1298,15 +1304,14 @@ constexpr std::string_view kClockingEvent = "clocking event";
 
 // The unit's record of a static process it starts: what kind of process it
 // is, the summary of what it accesses, the method saying which of what it waits
-// for its result rests on, the member of its object that a `disable` finds it
-// by, where the source writes it, `written_at`, unless a bind directive wrote
-// it apart for each object (LRM 23.11), and what it writes it as. It is a
-// value, which every instance starting the process shares, so nothing tells one
-// object's process from another's by it.
+// for its result rests on or why there is none, the member of its object that a
+// `disable` finds it by, where the source writes it, `written_at`, unless a
+// bind directive wrote it apart for each object (LRM 23.11), and what it writes
+// it as. It is a value, which every instance starting the process shares, so
+// nothing tells one object's process from another's by it.
 auto InternProcessDefinition(
     UnitLowerer& unit_lowerer, support::StartKind kind,
-    std::optional<mir::ConstantId> summary,
-    std::optional<mir::CallableId> demanded,
+    std::optional<mir::ConstantId> summary, const DemandedMethod& demanded,
     std::optional<mir::ClassFieldTarget> activation, source::SpanId written_at,
     const ProcedureDescription& described) -> mir::ConstantId {
   using Record = abi::ProcessDefinition;
@@ -1330,6 +1335,10 @@ auto InternProcessDefinition(
                 mir::FunctionTypeOf(
                     unit.types, unit.callables.Get(*demanded).code))
           : mir::NullConstant());
+  record.Set(
+      &Record::waits_on_every_input,
+      mir::NumberConstant(
+          demanded.has_value() ? 0 : std::to_underlying(demanded.error())));
   record.Set(
       &Record::written_at,
       mir::SuppliedPositionIndex(unit, written_at).has_value()
@@ -1444,7 +1453,8 @@ void AppendProcessRegistration(
       ProcessCallables{
           .body = body,
           .summary = std::nullopt,
-          .demanded = std::nullopt,
+          .demanded =
+              std::unexpected(support::WaitsOnEveryInput::kWaitsForOccurrences),
           .activation = std::nullopt},
       kind, written_at, described);
 }
@@ -3012,8 +3022,11 @@ void AppendDesignRootProcessRegistration(
                        InternProcessDefinition(
                            unit_lowerer,
                            support::StartKind::kClockingEventEvaluator,
-                           std::nullopt, std::nullopt, std::nullopt, written_at,
-                           Unnamed(kClockingEvent)),
+                           std::nullopt,
+                           std::unexpected(
+                               support::WaitsOnEveryInput::
+                                   kWaitsForOccurrences),
+                           std::nullopt, written_at, Unnamed(kClockingEvent)),
                        block),
                    BuildSourceLocationIn(unit, activate_frame, written_at),
                    block.Add(

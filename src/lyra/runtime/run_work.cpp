@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -17,13 +18,18 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/source_location.hpp"
+#include "lyra/runtime/demanded_waits.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/run_options.hpp"
 #include "lyra/runtime/running_state.hpp"
+#include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/scope.hpp"
+#include "lyra/runtime/trigger.hpp"
+#include "lyra/runtime/vpi_variable.hpp"
 #include "lyra/support/region.hpp"
 #include "lyra/support/scope_kind.hpp"
+#include "lyra/support/waits_on_every_input.hpp"
 
 namespace lyra::runtime {
 
@@ -165,9 +171,59 @@ auto ArrayText(std::span<const std::string> rows) -> std::string {
   return text + "\n  ]";
 }
 
+auto TextOf(WaitsAgainBecause why) -> std::string_view {
+  switch (why) {
+    case WaitsAgainBecause::kItChangedSomething:
+      return "a run of it made a change";
+    case WaitsAgainBecause::kAnotherWroteItsOutput:
+      return "another process wrote what it gives";
+    case WaitsAgainBecause::kItsResultRestsOnEvery:
+      return "its result came to rest on every input";
+    case WaitsAgainBecause::kBeingAwayDidNotPay:
+      return "the inputs it still waited on ran it for nothing too often";
+    case WaitsAgainBecause::kEveryWaitWasRead:
+      return "the run looked over what every process waits on";
+  }
+  throw InternalError("TextOf: unknown WaitsAgainBecause");
+}
+
+// What a procedure waits on, each place by the name the design declares it
+// under, and by none where it declares it under none.
+auto InputsText(
+    const ProcedureWork& work,
+    const std::unordered_map<const void*, std::string>& names) -> std::string {
+  std::string text;
+  for (const InputWork& input : work.inputs) {
+    const auto named = names.find(input.place.Word());
+    // A port may have come to stand for a part of what it is connected to.
+    const bool on_a_part = input.on_a_part || !input.place.Path().IsWhole();
+    text += std::format(
+        R"({}{{"name": {}, "part": {}, "woken": {}}})",
+        text.empty() ? "" : ", ",
+        JsonString(named != names.end() ? named->second : ""), on_a_part,
+        input.woken);
+  }
+  return text;
+}
+
+// What ended each time a procedure was away from some input.
+auto WaitedAgainText(const ProcedureWork& work) -> std::string {
+  std::string text;
+  for (std::size_t why = 0; why < work.waited_again.size(); ++why) {
+    if (const std::uint64_t times = work.waited_again.at(why); times != 0) {
+      text += std::format(
+          "{}\"{}\": {}", text.empty() ? "" : ", ",
+          TextOf(static_cast<WaitsAgainBecause>(why)), times);
+    }
+  }
+  return text;
+}
+
 // Each procedure by the instance it belongs to, what the source writes it as,
 // and where.
-auto ProceduresText(const KeptWork& kept) -> std::string {
+auto ProceduresText(const KeptWork& kept, RuntimeEffects& run) -> std::string {
+  const std::unordered_map<const void*, std::string> names =
+      FullNamesByPlace(run);
   std::vector<std::string> rows;
   // The first is the run's own share, and a number no procedure was charged
   // under holds none.
@@ -185,12 +241,21 @@ auto ProceduresText(const KeptWork& kept) -> std::string {
     rows.push_back(
         std::format(
             "{{\"scope\": {}, \"construct\": {}, \"name\": {}, \"file\": {}, "
-            "\"line\": {}, \"column\": {}, \"runs\": {}, \"woken\": {}, {}}}",
+            "\"line\": {}, \"column\": {}, \"runs\": {}, \"told_nothing\": {}, "
+            "\"woken\": {}, \"inputs\": [{}], \"asked\": {}, "
+            "\"stopped_waiting\": {}, \"waited_again\": {{{}}}, {}{}}}",
             JsonString(ScopeName(work.procedure.scope)),
             JsonString(described->construct), JsonString(described->name),
             JsonString(at.IsValid() ? at.File() : ""),
             at.IsValid() ? at.Line() : 0, at.IsValid() ? at.Column() : 0,
-            work.runs, work.woken, UsageText(work.usage)));
+            work.runs, work.told_nothing, work.woken, InputsText(work, names),
+            work.asked, work.stopped_waiting, WaitedAgainText(work),
+            work.waits_on_every_input.has_value()
+                ? std::format(
+                      R"("waits_on_every_input": {}, )",
+                      JsonString(support::TextOf(*work.waits_on_every_input)))
+                : "",
+            UsageText(work.usage)));
   }
   return ArrayText(rows);
 }
@@ -335,6 +400,17 @@ auto KeptWork::WorkOf(ProcedureRef procedure) -> ProcedureWork& {
   return work;
 }
 
+auto KeptWork::WorkOf(const Schedulable& scheduled) -> ProcedureWork& {
+  return WorkOf(scheduled.Context().procedure);
+}
+
+void CountWaitingOnEvery(
+    ProcedureRef procedure, support::WaitsOnEveryInput why) {
+  if constexpr (kKeepsStatistics) {
+    TheKeptWork().WorkOf(procedure).waits_on_every_input = why;
+  }
+}
+
 auto KeptWork::UsageOf(ProcedureRef procedure) -> Usage& {
   return std::visit(
       Overloaded{
@@ -450,9 +526,11 @@ auto RunStatisticsFile(std::span<const std::string> plusargs)
 
 // Every kind of work is named by this file in plain text, so none needs
 // escaping.
-auto RunStatisticsText(const KeptWork& kept) -> std::string {
-  // Read before the text is made, which takes blocks of its own.
+auto RunStatisticsText(const KeptWork& kept, RuntimeEffects& run)
+    -> std::string {
+  // Read before the text is made, which takes time and blocks of its own.
   const HeldBytes held = kept.held;
+  const Usage own = kept.procedures.front().usage;
   std::string members;
   for (const Count& one : CountsOf(kept.counts)) {
     members += std::format(
@@ -465,9 +543,9 @@ auto RunStatisticsText(const KeptWork& kept) -> std::string {
       "{}, \"most bytes while not ranking\": {}}},\n"
       "  \"procedures\": {},\n  \"randomize_calls\": {},\n"
       "  \"scopes\": {}\n}}\n",
-      members, UsageText(kept.procedures.front().usage), held.after_ranking,
-      held.most_while_ranking, held.most_while_not_ranking,
-      ProceduresText(kept), RandomizeCallsText(kept), ScopesText(kept));
+      members, UsageText(own), held.after_ranking, held.most_while_ranking,
+      held.most_while_not_ranking, ProceduresText(kept, run),
+      RandomizeCallsText(kept), ScopesText(kept));
 }
 
 }  // namespace lyra::runtime

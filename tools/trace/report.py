@@ -14,10 +14,12 @@ unit, the bodies by what they left behind, how often each kind of work ran, how
 long each tool the build ran took, and for a program's run the procedures that
 took the most time, each named by what the source writes it as and where, the
 same added up over every instance of the text they are written as and over
-every procedure of each construct, the `randomize()` calls that took the most
-time with what one of them asks of the solver, what those calls drew by kind of
-constraint with nothing the design names, and the scopes that allocated the
-most.
+every procedure of each construct, the texts whose runs told nothing most often
+with what woke them and why they waited on it, the `randomize()` calls that took
+the most time with what one of them asks of the solver, what those calls drew by
+kind of constraint with nothing the design names, and the scopes that allocated
+the most. A table prints the rows that cost the most, 20 of them or as many as
+`--rows` says, and then how many more there are with their share of the whole.
 
 `compare` holds a run against a base and exits with the number of regressions,
 so a check can be built on it. Counts -- bodies, and for each definition its
@@ -30,6 +32,7 @@ measuring instructions outside the run.
 
 Usage:
     python3 tools/trace/report.py summary --stats STATS [--trace TRACE]
+                                  [--rows N|all]
     python3 tools/trace/report.py compare BASE_STATS STATS
                                   [--percent P] [--floor-bytes B]
 """
@@ -55,14 +58,39 @@ PER_UNIT_SPANS = (
 DEFAULT_PERCENT = 5.0
 DEFAULT_FLOOR_BYTES = 1 << 20
 
-# How many procedures, places, `randomize()` calls and scopes a summary names,
-# the most costly first.
-SHOWN_OWNERS = 20
+# How many rows of a table a summary prints when it is not told.
+DEFAULT_ROWS = 20
+
+# How many of the inputs that woke one text's procedures a row names.
+INPUTS_SHOWN = 4
 
 
 def load(path):
     with Path(path).open() as handle:
         return json.load(handle)
+
+
+def print_costliest(entries, rows, cost, show, unit):
+    """Prints the `rows` of `entries` that cost the most, each by `show`, or all
+    of them where `rows` is none, and then one line for the rest together: how
+    many there are, and their share of the cost of all, which `unit` writes."""
+    ordered = sorted(entries, key=cost, reverse=True)
+    shown = ordered[:rows]
+    for entry in shown:
+        show(entry)
+    rest = ordered[len(shown) :]
+    if rest:
+        whole = sum(cost(entry) for entry in ordered)
+        share = sum(cost(entry) for entry in rest) / max(whole, 1)
+        print(f"  {len(rest)} more, {share:.1%} of {unit(whole)}")
+
+
+def nanoseconds(count):
+    return f"{count / 1e9:.6f} s"
+
+
+def allocated(count):
+    return f"{count} bytes allocated"
 
 
 def mib(count):
@@ -107,12 +135,22 @@ def written_as(procedure):
     return procedure["construct"] + (f" {name}" if name else "")
 
 
-def totals_by(procedures, key):
-    """The procedures summed for each value `key` gives, the most costly first."""
+def grouped_by(procedures, key):
+    """The procedures each value `key` gives is given by."""
     grouped = {}
     for procedure in procedures:
         grouped.setdefault(key(procedure), []).append(procedure)
-    totals = [
+    return grouped
+
+
+def text_of(procedure):
+    """The source text a procedure is written as, and where."""
+    return written_as(procedure), place(procedure)
+
+
+def totals_by(procedures, key):
+    """The procedures summed for each value `key` gives."""
+    return [
         (
             value,
             {
@@ -123,9 +161,8 @@ def totals_by(procedures, key):
                 "bytes_allocated": sum(p["bytes_allocated"] for p in group),
             },
         )
-        for value, group in grouped.items()
+        for value, group in grouped_by(procedures, key).items()
     ]
-    return sorted(totals, key=lambda item: item[1]["busy_ns"], reverse=True)
 
 
 def usage(owner):
@@ -135,7 +172,98 @@ def usage(owner):
     )
 
 
-def kinds_drawn(calls):
+def woken_through(group):
+    """Through which inputs the procedures of one text were woken, by the name
+    each instance has for it, the one that woke them most first."""
+    woken = defaultdict(int)
+    for procedure in group:
+        for read in procedure["inputs"]:
+            # A name of the procedure's own instance is the same in each.
+            name = (
+                read["name"].removeprefix(procedure["scope"] + ".")
+                or "an input with no name"
+            )
+            woken[f"part of {name}" if read["part"] else name] += read["woken"]
+    ranked = sorted(woken.items(), key=lambda item: -item[1])
+    inputs = [f"{name} {count}" for name, count in ranked[:INPUTS_SHOWN]]
+    rest = ranked[INPUTS_SHOWN:]
+    if rest:
+        inputs.append(f"{len(rest)} more {sum(count for _, count in rest)}")
+    elsewhere = sum(p["woken"] for p in group) - sum(woken.values())
+    if inputs and elsewhere:
+        inputs.append(f"no input {elsewhere}")
+    return ", ".join(inputs)
+
+
+def what_it_waited_on(group):
+    """Why the procedures of one text waited on every input throughout, and what
+    came of asking those that did not."""
+    reasons = defaultdict(int)
+    for procedure in group:
+        if "waits_on_every_input" in procedure:
+            reasons[procedure["waits_on_every_input"]] += 1
+    lines = [
+        f"waits on every input, since {reason}"
+        + (f" ({count} of {len(group)})" if count < len(group) else "")
+        for reason, count in sorted(reasons.items(), key=lambda item: -item[1])
+    ]
+    asked = sum(p["asked"] for p in group)
+    if asked:
+        again = defaultdict(int)
+        for procedure in group:
+            for reason, count in procedure["waited_again"].items():
+                again[reason] += count
+        returned = ", ".join(
+            f"{reason} {count}"
+            for reason, count in sorted(again.items(), key=lambda item: -item[1])
+        )
+        lines.append(
+            f"asked {asked} times and stopped waiting on some input "
+            f"{sum(p['stopped_waiting'] for p in group)}"
+            + (
+                f"; waited on every one again since {returned}"
+                if returned
+                else ""
+            )
+        )
+    return lines
+
+
+def runs_for_nothing(procedures, rows):
+    """The texts whose procedures ran and told nothing of it, with what woke
+    them and why they waited on what did."""
+    texts = [
+        (text, sum(p["told_nothing"] for p in group), group)
+        for text, group in grouped_by(procedures, text_of).items()
+    ]
+
+    def show(entry):
+        (as_written, written_at), told_nothing, group = entry
+        print(
+            f"  {as_written:<48}{written_at:<32}{told_nothing:>10}"
+            f" of {sum(p['runs'] for p in group):>10} runs"
+        )
+        woken = woken_through(group)
+        if woken:
+            print(f"      woken through {woken}")
+        for line in what_it_waited_on(group):
+            print(f"      {line}")
+
+    print()
+    print(
+        "runs that told nothing, by written text: none told a change to "
+        "anything waiting, and none scheduled an update or a timer"
+    )
+    print_costliest(
+        [entry for entry in texts if entry[1]],
+        rows,
+        lambda entry: entry[1],
+        show,
+        lambda count: f"{count} such runs",
+    )
+
+
+def kinds_drawn(calls, rows):
     """What the `randomize()` calls drew, by kind of constraint and with nothing
     the design names, so a table of a design that is not public may be shown."""
     kinds = {}
@@ -158,19 +286,25 @@ def kinds_drawn(calls):
     print("what randomize() drew together, with the work of finding the values once and of")
     print("every draw; one with neither a draw nor a finding ran its call out of work")
     print(f"  {'draws':>10}{'uneven':>10}{'most finding':>14}{'drawing':>14}")
-    for (values, operations), kind in sorted(
-        kinds.items(),
-        key=lambda item: item[1]["most_finding"] + item[1]["drawing"],
-        reverse=True,
-    ):
+
+    def show(entry):
+        (values, operations), kind = entry
         print(
             f"  {kind['draws']:>10}{kind['uneven']:>10}"
             f"{kind['most_finding']:>14}{kind['drawing']:>14}"
             f"  {values}: {operations or 'no constraint'}"
         )
 
+    print_costliest(
+        kinds.items(),
+        rows,
+        lambda entry: entry[1]["most_finding"] + entry[1]["drawing"],
+        show,
+        lambda count: f"the work of all, {count}",
+    )
 
-def owners(stats):
+
+def owners(stats, rows):
     """What a program's run used: itself, each procedure, each place, each
     `randomize()`, each scope."""
     if "run" not in stats:
@@ -180,16 +314,21 @@ def owners(stats):
     for what, bytes_held in stats.get("held", {}).items():
         print(f"  {what:<40}{bytes_held:>14}")
 
-    procedures = sorted(stats["procedures"], key=lambda p: p["busy_ns"], reverse=True)
+    procedures = stats["procedures"]
     print()
     print("procedures, by time")
-    for procedure in procedures[:SHOWN_OWNERS]:
-        print(
+    print_costliest(
+        procedures,
+        rows,
+        lambda procedure: procedure["busy_ns"],
+        lambda procedure: print(
             f"  {procedure['scope'] + ' ' + written_as(procedure):<48}"
             f"{place(procedure):<32}"
             f"{procedure['runs']:>10} runs{procedure['woken']:>10} woken"
             f"{usage(procedure)}"
-        )
+        ),
+        nanoseconds,
+    )
 
     # One construct written once runs in every instance (LRM 9.2), and in one
     # instance may be several procedures, as an assertion is one evaluating it
@@ -198,22 +337,41 @@ def owners(stats):
     # it reaches.
     print()
     print("written text, by time summed over its instances")
-    for (as_written, written_at), summed in totals_by(
-        procedures, lambda p: (written_as(p), place(p))
-    )[:SHOWN_OWNERS]:
+
+    def show_text(entry):
+        (as_written, written_at), summed = entry
         print(
             f"  {as_written:<48}{written_at:<32}"
             f"{summed['instances']:>10} instances"
             f"{summed['runs']:>10} runs{usage(summed)}"
         )
 
-    print()
-    print("constructs, by time summed over every procedure of each")
-    for construct, summed in totals_by(procedures, lambda p: p["construct"]):
+    print_costliest(
+        totals_by(procedures, text_of),
+        rows,
+        lambda entry: entry[1]["busy_ns"],
+        show_text,
+        nanoseconds,
+    )
+
+    runs_for_nothing(procedures, rows)
+
+    def show_construct(entry):
+        construct, summed = entry
         print(
             f"  {construct:<48}{summed['procedures']:>10} procedures"
             f"{summed['runs']:>10} runs{usage(summed)}"
         )
+
+    print()
+    print("constructs, by time summed over every procedure of each")
+    print_costliest(
+        totals_by(procedures, lambda p: p["construct"]),
+        rows,
+        lambda entry: entry[1]["busy_ns"],
+        show_construct,
+        nanoseconds,
+    )
 
     # What one call took says which shape of constraints it is, and the sum says
     # whether that shape matters to this run.
@@ -234,9 +392,8 @@ def owners(stats):
             f"{'of the run':>12}   each: {'bits':>6}{'stated':>8}"
             f"{'diagrams':>10}{'solvers':>9}{'questions':>11}{'finding':>12}"
         )
-        for call in sorted(calls, key=lambda c: c["busy_ns"], reverse=True)[
-            :SHOWN_OWNERS
-        ]:
+
+        def show_call(call):
             made = call["calls"]
             print(
                 f"  {place(call):<32}{made:>10}{call['failed']:>8}"
@@ -249,14 +406,21 @@ def owners(stats):
                 f"{call['sat_questions'] / made:>11.1f}"
                 f"{call['finding'] / made:>12.0f}"
             )
-        kinds_drawn(calls)
+
+        print_costliest(
+            calls, rows, lambda call: call["busy_ns"], show_call, nanoseconds
+        )
+        kinds_drawn(calls, rows)
 
     print()
     print("scopes, by memory allocated")
-    for scope in sorted(
-        stats["scopes"], key=lambda s: s["bytes_allocated"], reverse=True
-    )[:SHOWN_OWNERS]:
-        print(f"  {scope['scope']:<48}{usage(scope)}")
+    print_costliest(
+        stats["scopes"],
+        rows,
+        lambda scope: scope["bytes_allocated"],
+        lambda scope: print(f"  {scope['scope']:<48}{usage(scope)}"),
+        allocated,
+    )
 
 
 def summary(args):
@@ -317,19 +481,27 @@ def summary(args):
     if stats.get("bodies"):
         print()
         print("bodies")
-    for body in sorted(
-        stats.get("bodies", []),
-        key=lambda b: sum(a["bytes"] for a in b["artifacts"]),
-        reverse=True,
-    ):
+
+    def size(body):
+        return sum(artifact["bytes"] for artifact in body["artifacts"])
+
+    def show_body(body):
         artifacts = body["artifacts"]
         made = sum(1 for a in artifacts if a["made"])
         print(
             f"  {body.get('definition', body['name']):<24}"
             f"{body['name']:<48}{len(artifacts):>6} files"
-            f"{sum(a['bytes'] for a in artifacts):>12} bytes"
+            f"{size(body):>12} bytes"
             f"   {made} made"
         )
+
+    print_costliest(
+        stats.get("bodies", []),
+        args.rows,
+        size,
+        show_body,
+        lambda count: f"{count} bytes",
+    )
 
     if stats.get("work"):
         print()
@@ -337,16 +509,21 @@ def summary(args):
         for kind, count in stats["work"].items():
             print(f"  {kind:<40}{count:>12}")
 
-    owners(stats)
+    owners(stats, args.rows)
 
     if stats.get("children"):
         print()
-        print("tools the build ran")
-        for child in stats["children"]:
-            print(
+        print("tools the build ran, by time")
+        print_costliest(
+            stats["children"],
+            args.rows,
+            lambda child: child["wall_us"],
+            lambda child: print(
                 f"  {seconds(child['wall_us']):>10} wall"
                 f"{seconds(child['cpu_us']):>10} cpu   {child['command'][:80]}"
-            )
+            ),
+            seconds,
+        )
     return 0
 
 
@@ -439,6 +616,17 @@ def compare(args):
     return len(regressions)
 
 
+def rows_to_show(text):
+    """The number of rows `text` asks for, none where it asks for all."""
+    if text == "all":
+        return None
+    if not text.isdecimal() or int(text) == 0:
+        raise argparse.ArgumentTypeError(
+            f"'{text}' is neither a number of rows nor 'all'"
+        )
+    return int(text)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -446,6 +634,7 @@ def main():
     summary_parser = commands.add_parser("summary")
     summary_parser.add_argument("--stats", required=True)
     summary_parser.add_argument("--trace")
+    summary_parser.add_argument("--rows", type=rows_to_show, default=DEFAULT_ROWS)
     summary_parser.set_defaults(run=summary)
 
     compare_parser = commands.add_parser("compare")

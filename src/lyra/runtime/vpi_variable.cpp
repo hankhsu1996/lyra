@@ -34,7 +34,6 @@
 #include "lyra/runtime/synchronization_object.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/value_dump.hpp"
-#include "lyra/runtime/var.hpp"
 #include "lyra/runtime/vpi_object.hpp"
 #include "lyra/support/data_object.hpp"
 #include "lyra/support/force_targets.hpp"
@@ -1561,6 +1560,22 @@ auto IsOfRelation(
   }
 }
 
+// Each data object of the run that is no parameter, handed to `visit` with the
+// place a wait written with its name watches and its full name.
+template <class Visit>
+void ForEachNamedPlace(RuntimeEffects& run, const Visit& visit) {
+  ForEachDataObject(AsRuntime(run), [&](const VariableObject& object) {
+    const abi::DataObjectRecord& record = RecordOf(object);
+    if (record.Parameter().has_value()) return;
+    const Trigger watched = TriggerOfDataObject(
+        ScopeDeclarationsOf(object.holder), InstanceOf(object.holder),
+        object.row);
+    visit(
+        record, watched.Place(),
+        DeclarationPrefix(object.holder, record.enclosing) + record.name);
+  });
+}
+
 }  // namespace
 
 auto VariablesByStorage::Find(RuntimeEffects& run, const void* storage)
@@ -1585,22 +1600,26 @@ auto VariablesByStorage::Find(RuntimeEffects& run, const void* storage)
 auto FullNamesByWrittenStorage(RuntimeEffects& run)
     -> std::unordered_map<WrittenStorage, std::string> {
   std::unordered_map<WrittenStorage, std::string> names;
-  ForEachDataObject(AsRuntime(run), [&](const VariableObject& object) {
-    const abi::DataObjectRecord& record = RecordOf(object);
-    if (record.Reference() || record.Parameter().has_value()) return;
-    // A data object that is no `ref` port and no parameter is reached by
-    // itself, or a net through the member naming it, so the member, where
-    // there is one, is what its writes land through.
-    const Trigger watched = TriggerOfDataObject(
-        ScopeDeclarationsOf(object.holder), InstanceOf(object.holder),
-        object.row);
-    const WrittenStorage written = watched.through != nullptr
-                                       ? watched.through->WrittenTo()
-                                       : WrittenStorage{watched.observable};
-    names.try_emplace(
-        written,
-        DeclarationPrefix(object.holder, record.enclosing) + record.name);
-  });
+  ForEachNamedPlace(
+      run, [&](const abi::DataObjectRecord& record, const WatchedPlace& place,
+               std::string name) {
+        // A data object that is no `ref` port is reached by itself, or a net
+        // through the member naming it, so the member, where there is one, is
+        // what its writes land through.
+        if (record.Reference()) return;
+        names.try_emplace(place.WrittenTo(), std::move(name));
+      });
+  return names;
+}
+
+auto FullNamesByPlace(RuntimeEffects& run)
+    -> std::unordered_map<const void*, std::string> {
+  std::unordered_map<const void*, std::string> names;
+  ForEachNamedPlace(
+      run, [&](const abi::DataObjectRecord&, const WatchedPlace& place,
+               std::string name) {
+        names.try_emplace(place.Word(), std::move(name));
+      });
   return names;
 }
 

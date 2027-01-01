@@ -21,7 +21,9 @@
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/clocked_processes.hpp"
 #include "lyra/runtime/demanded_waits.hpp"
+#include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/rng.hpp"
+#include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
@@ -33,8 +35,10 @@
 #include "lyra/runtime/wait.hpp"
 #include "lyra/support/combinational_updates.hpp"
 #include "lyra/support/read_set.hpp"
+#include "lyra/support/region.hpp"
 #include "lyra/support/scope_execution.hpp"
 #include "lyra/support/start_kind.hpp"
+#include "lyra/support/waits_on_every_input.hpp"
 
 namespace lyra::runtime {
 
@@ -54,6 +58,16 @@ void WaitsAt(
     EnrolOnPlace(membership, Observer(&waiting), told, trigger);
   }
   waiting.WaitAt(construct, watched);
+  if constexpr (kKeepsStatistics) {
+    std::ranges::transform(
+        triggers, std::back_inserter(TheKeptWork().WorkOf(waiting).inputs),
+        [](const Trigger& trigger) {
+          return InputWork{
+              .place = trigger.Place(),
+              .on_a_part = trigger.part.run.has_value() ||
+                           trigger.part.path != trigger.Place().Path()};
+        });
+  }
   runtime.MarkReactionOrderStale();
   // The entries of a list the source writes, and of a continuous process's
   // sensitivity, are its reads in their order; an implicit list was settled
@@ -237,19 +251,46 @@ void Reaction::WaitAt(
 void Reaction::MayLeaveInputs(
     std::span<const Trigger> triggers, std::span<WaitMembership> watched) {
   const abi::ProcessDefinition& process = *definition_->process;
-  if (process.demanded == nullptr || process.summary == nullptr) {
+  if (process.demanded == nullptr) {
     return;
   }
-  std::optional<std::vector<AccessReport::PartOfVariable>> written =
-      AccessReport::PartsOfVariablesWritten(*process.summary, scope_);
-  if (!written.has_value()) {
+  if (process.summary == nullptr) {
+    throw InternalError(
+        "Reaction::MayLeaveInputs: a process that says what its result rests "
+        "on does not say what it writes -- please report this as a bug");
+  }
+  if (RegionWokenIn() != support::Region::kActive) {
+    CountWaitingOnEvery(
+        ProcedureRef(*this),
+        support::WaitsOnEveryInput::kRunsInReactiveRegions);
     return;
   }
   auto waits = std::make_unique<DemandedWaits>(
-      *this, triggers, watched, *std::move(written));
-  if (waits->MayLeaveAny()) {
-    on_demand_.Get().demanded_waits = std::move(waits);
-    KeepWhatRunsIt();
+      *this, triggers, watched,
+      AccessReport::PartsOfVariablesWritten(*process.summary, scope_));
+  if (!waits->MayLeaveAny()) {
+    CountWaitingOnEvery(
+        ProcedureRef(*this), support::WaitsOnEveryInput::kWaitsOnPartsAlone);
+    return;
+  }
+  on_demand_.Get().demanded_waits = std::move(waits);
+  KeepWhatRunsIt();
+}
+
+void Reaction::CountWokenThrough(const WaitMembership& membership) const {
+  if constexpr (kKeepsStatistics) {
+    const auto position =
+        std::distance<const WaitMembership*>(watched_, &membership);
+    ++TheKeptWork()
+          .WorkOf(*this)
+          .inputs.at(static_cast<std::size_t>(position))
+          .woken;
+  }
+}
+
+void Reaction::CountWaitingAgain(WaitsAgainBecause why) const {
+  if constexpr (kKeepsStatistics) {
+    ++TheKeptWork().WorkOf(*this).waited_again.at(std::to_underlying(why));
   }
 }
 
@@ -258,11 +299,13 @@ auto Reaction::WaitsItMayLeave() const noexcept -> DemandedWaits* {
   return extension != nullptr ? extension->demanded_waits.get() : nullptr;
 }
 
-void Reaction::WaitForEveryInput(RuntimeEffects& effects) {
+void Reaction::WaitForEveryInput(
+    RuntimeEffects& effects, WaitsAgainBecause why) {
   DemandedWaits* const waits = WaitsItMayLeave();
   if (waits == nullptr || !waits->Linked()) {
     return;
   }
+  CountWaitingAgain(why);
   WaitMembership* const passed_by =
       waits->LeftAndChangedSince(AsRuntime(effects).ActiveRegionLastEmpty());
   waits->Unlink();
@@ -281,10 +324,13 @@ void Reaction::OutputChanged(
     RuntimeEffects& effects, const WaitMembership& told) {
   DemandedWaits& waits = *WaitsItMayLeave();
   const Observable& variable = waits.VariableOf(told);
-  if (effects.RunningExecution() != this) {
+  const bool by_another = effects.RunningExecution() != this;
+  if (by_another) {
     waits.NarrowToPartsOf(variable);
   }
-  WaitForEveryInput(effects);
+  WaitForEveryInput(
+      effects, by_another ? WaitsAgainBecause::kAnotherWroteItsOutput
+                          : WaitsAgainBecause::kItChangedSomething);
 }
 
 void Reaction::WaitForWhatIsDemanded(RuntimeEffects& effects) {
@@ -292,13 +338,20 @@ void Reaction::WaitForWhatIsDemanded(RuntimeEffects& effects) {
   const bool was_away = waits.Linked();
   const bool away = waits.WaitFor(
       support::ReadSet::FromNumber(definition_->process->demanded(scope_)));
+  if constexpr (kKeepsStatistics) {
+    ++TheKeptWork().WorkOf(*this).asked;
+  }
   if (away == was_away) {
     return;
   }
   if (away) {
+    if constexpr (kKeepsStatistics) {
+      ++TheKeptWork().WorkOf(*this).stopped_waiting;
+    }
     AsRuntime(effects).AwayFromInputs().PushBack(waits);
     waits.BeginBeingAway(WastedRuns(), effects.ChangesTold());
   } else {
+    CountWaitingAgain(WaitsAgainBecause::kItsResultRestsOnEvery);
     waits.Unlink();
     StartCountingWastedRuns();
   }
@@ -311,6 +364,7 @@ void Reaction::AskAgainWhereAwayPays(RuntimeEffects& effects) {
     WaitForWhatIsDemanded(effects);
     return;
   }
+  CountWaitingAgain(WaitsAgainBecause::kBeingAwayDidNotPay);
   // The count goes on, so that leaving again waits for twice as many wasted
   // runs as this time.
   waits.Unlink();
@@ -523,8 +577,7 @@ auto Reaction::RunQueued(RuntimeEffects& effects) -> bool {
 void Reaction::SettleAfterAnInterval(
     RuntimeEffects& effects, std::uint64_t told_before) {
   const DemandedWaits* const waits = WaitsItMayLeave();
-  if (waits == nullptr || !EachEvaluationIsAnInterval() ||
-      ProcessIfMade() != nullptr) {
+  if (waits == nullptr || !EachEvaluationIsAnInterval()) {
     return;
   }
   if (waits->Linked()) {
@@ -630,6 +683,12 @@ void Reaction::Wake(RuntimeEffects& effects) {
   effects.PlaceWoken(*this, placement_on_wake_, Regions());
 }
 
+void Reaction::WakeThrough(
+    RuntimeEffects& effects, const WaitMembership& membership) {
+  CountWokenThrough(membership);
+  Wake(effects);
+}
+
 auto Reaction::ProcessIfMade() -> RuntimeProcess* {
   const Extension* const extension = on_demand_.IfMade();
   return extension != nullptr ? extension->process : nullptr;
@@ -671,10 +730,16 @@ auto Reaction::MakeProcess() -> std::shared_ptr<RuntimeProcess> {
         "Reaction::MakeProcess: a reaction's process is made once, and "
         "before it ends -- please report this as a bug");
   }
+  // Only what a body runs asks for its process, and one that says what its
+  // result rests on runs nothing but assignments.
+  if (WaitsItMayLeave() != nullptr) {
+    throw InternalError(
+        "Reaction::MakeProcess: a reaction that only assigns is asked for its "
+        "process -- please report this as a bug");
+  }
   // What holds its process may stop it or ask how it stands at any time.
   Runtime& runtime = AsRuntime(CurrentRuntime());
   runtime.Clocked().Release(runtime, *this);
-  WaitForEveryInput(runtime);
   // The process takes over the generator, drawn from or not.
   std::shared_ptr<RuntimeProcess> made =
       RuntimeProcess::Create(*this, Generator());

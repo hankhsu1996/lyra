@@ -45,18 +45,18 @@ namespace {
 // is charged to the process and not to whoever has it run.
 class CountedRun {
  public:
-  explicit CountedRun(const Reaction& reaction) : charged_(reaction) {
+  explicit CountedRun(const ClockedProcess& process)
+      : counted_(*process.reaction) {
     if constexpr (kKeepsStatistics) {
       KeptWork& kept = TheKeptWork();
       ++kept.counts.clocked_processes_run;
-      ProcedureWork& work = kept.WorkOf(reaction.Context().procedure);
-      ++work.woken;
-      ++work.runs;
+      ++kept.WorkOf(*process.reaction).woken;
+      process.reaction->CountWokenThrough(*process.clock_wait);
     }
   }
 
  private:
-  ChargedTo<kKeepsStatistics> charged_;
+  ProcedureRunUnderWay<kKeepsStatistics> counted_;
 };
 
 // Has the updates made while this stands kept in `held`. They are made in
@@ -225,7 +225,7 @@ auto ClockedEdge::RunQueued(RuntimeEffects& effects) -> bool {
       }
       const bool watches = process->WatchesFromThisRun();
       {
-        const CountedRun counted(reaction);
+        const CountedRun counted(*process);
         ++ran_uncounted;
         runtime.RunExecution(reaction, evaluating);
       }
@@ -323,9 +323,9 @@ void ClockedEdge::RunLate(Runtime& runtime, ClockedProcess& process) {
   for (std::uint64_t edge = std::max(process.idle_since, first_held_);
        edge != end; ++edge) {
     const HoldingUpdates holding(
-        runtime.EffectsAt(runtime.Now(), kActiveRegionSet.nba),
-        held_[edge - first_held_], *storage_);
-    const CountedRun counted(reaction);
+        runtime.EffectsHeldNow(kActiveRegionSet.nba), held_[edge - first_held_],
+        *storage_);
+    const CountedRun counted(process);
     runtime.CountProcesses(1);
     reaction.RunQueued(runtime);
     if (reaction.HasEnded()) {

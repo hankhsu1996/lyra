@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <vector>
@@ -31,6 +32,7 @@
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/support/read_set.hpp"
+#include "lyra/support/waits_on_every_input.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -78,11 +80,12 @@ class DemandedReads {
       ExprLowerer& lowerer, const hir::TreeArenas& trees,
       std::vector<ListedRead> listed, std::vector<hir::PrefixCell> written);
 
-  // Whether every read of `expr` that a change may be of is known: each
-  // variable it names is one the process waits on, one it writes itself, or one
-  // its body declares, and it calls no function of the source, whose reads its
-  // own text states.
-  [[nodiscard]] auto KnowsWhatIsReadBy(hir::ExprId expr) const -> bool;
+  // Why not every read of `expr` that a change may be of is known, none where
+  // each is: every variable it names is one the process waits on, one it writes
+  // itself, or one its body declares, and it calls no function of the source,
+  // whose reads its own text states.
+  [[nodiscard]] auto WhyUnread(hir::ExprId expr) const
+      -> std::optional<support::WaitsOnEveryInput>;
 
   // Whether the value of `expr` may rest on less than all it reads.
   [[nodiscard]] auto MayLeaveAnyOut(hir::ExprId expr) -> bool;

@@ -1,0 +1,16 @@
+name: Tool Tests
+
+on:
+  pull_request:
+
+jobs:
+  test:
+    name: Test the repository's own tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Test the report of a run's statistics
+        run: python3 tools/trace/report_test.py

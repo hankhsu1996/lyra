@@ -15,6 +15,7 @@
 namespace lyra::runtime {
 
 class Reaction;
+struct WaitMembership;
 
 // The reactions that read runs of one part's positions, laid out for a change
 // to walk: from the positions it moved to the reactions reading them, with no
@@ -29,17 +30,29 @@ class Reaction;
 // is held follows the runs read and never how many positions they cover.
 class PositionReaders {
  public:
-  // A reaction waiting for `edge` of `run`.
+  // A reaction waiting for `edge` of `run` by `wait`.
   struct Reader {
     PositionRun run;
     support::EventEdge edge = support::EventEdge::kAnyChange;
-    Reaction* reaction = nullptr;
+    WaitMembership* wait = nullptr;
   };
 
   explicit PositionReaders(std::vector<Reader> readers);
 
-  // Has `reach` reach each reaction `change` may be an event for. One that
-  // reads several positions the change moved may be reached for each.
+  // What a run being counted keeps of a layout is kept by where it lies.
+  PositionReaders(const PositionReaders&) = delete;
+  auto operator=(const PositionReaders&) -> PositionReaders& = delete;
+  PositionReaders(PositionReaders&&) = delete;
+  auto operator=(PositionReaders&&) -> PositionReaders& = delete;
+  ~PositionReaders() = default;
+
+  // The wait of the reader at `at` in the layout, which only a run being
+  // counted knows.
+  [[nodiscard]] auto WaitOf(std::uint32_t at) const -> const WaitMembership&;
+
+  // Has `reach` reach each reaction `change` may be an event for, with where
+  // the reader it is lies in the layout. One that reads several positions the
+  // change moved may be reached for each.
   template <class Reach>
   void ForEachReached(const Change& change, Reach reach) const {
     const PositionRun reached = change.Reached();
@@ -111,9 +124,11 @@ class PositionReaders {
 
   template <class Reach>
   void ReachFrom(std::uint32_t begin, std::uint32_t end, Reach& reach) const {
+    std::uint32_t at = begin;
     for (Reaction* const reaction :
          std::span(reactions_).subspan(begin, end - begin)) {
-      reach(*reaction);
+      reach(*reaction, at);
+      ++at;
     }
   }
 

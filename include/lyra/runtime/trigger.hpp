@@ -137,6 +137,8 @@ struct Trigger {
 
   // The leaf watching all of what `place` reports to.
   [[nodiscard]] static auto OfWhole(WatchedPlace place) -> Trigger;
+  // The place the part watched is part of.
+  [[nodiscard]] auto Place() const -> WatchedPlace;
 };
 
 // Which of 64 adjacent positions of a part are meant, a bit for each from the

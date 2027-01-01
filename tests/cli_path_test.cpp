@@ -7196,6 +7196,270 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
       << longer_stats["work"].dump(2);
 }
 
+// A counting run says of each procedure why it waits on every input throughout,
+// where it does: what of its text keeps the run from asking which inputs its
+// result rests on. One that is asked says none, and one written any of these
+// ways says its own. Each reason is the first one met.
+TEST(LyraRun, TheRunSaysWhyAProcedureWaitsOnEveryInput) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+
+  constexpr std::string_view kAsked;
+  constexpr std::string_view kLater =
+      "it assigns after it has run, by a nonblocking assignment or a delay";
+  constexpr std::string_view kCalls = "it calls a function";
+  constexpr std::string_view kDoesMore =
+      "a run of it may do more than assign variables";
+  constexpr std::string_view kOccurrence =
+      "each occurrence it waits for runs it, as an edge or an event does";
+  constexpr std::string_view kNoList =
+      "it does not run its text once for each change of one list of inputs";
+  constexpr std::string_view kNamed =
+      "it holds a named block, which a 'disable' may end";
+  constexpr std::string_view kForm =
+      "it holds a form whose inputs are not yet told apart";
+  const std::vector<std::pair<std::string_view, std::string_view>> written{
+      {"assign o[0] = clk & en;", kAsked},
+      {"and g1 (o[1], clk, en);", kForm},
+      {"always_comb o[2] = clk & en;", kAsked},
+      {"always_latch if (!clk) o[3] = en;", kAsked},
+      {"always @(clk or en) o[4] = clk & en;", kAsked},
+      {"always_comb for (int i = 0; i < 4; i++) many[i] = clk & ens[i];",
+       "it holds a loop"},
+      {"assign o[5] = both(clk, en);", kCalls},
+      {"always_comb o[6] = both(clk, en);", kCalls},
+      {"always_comb if (clk & en) $display(\"open\");", kDoesMore},
+      {"always_comb unique case (clk) 0: o[7] = en; 1: o[7] = 0; endcase",
+       kDoesMore},
+      {"always @(clk or en) o[8] <= clk & en;", kLater},
+      {"assign #1 o[9] = clk & en;", kLater},
+      {"always_comb begin : named o[10] = clk & en; end", kNamed},
+      {"always_comb begin o[11] = clk; o[11] &= en; end", kForm},
+      {"assign o[12] = ~clk;", "every input of it counts at any value"},
+      {"always_comb o[13] = ens[0] & ens[1];",
+       "it waits on parts of variables alone"},
+      {"always @(posedge clk) o[14] <= en;", kOccurrence},
+      {"always @(clk iff en) o[15] = clk;", kOccurrence},
+      {"always begin @(clk); #1; end", kNoList},
+      {"always #5 beat = ~beat;", kNoList},
+      {"always @(clk ^ en) o[15] = clk;", kOccurrence},
+      {"initial o[16] = 0;", kNoList},
+      {"final o[17] = 0;", kNoList},
+  };
+  std::string source =
+      "program P (input logic clk, en, output logic y); assign y = clk & en;"
+      " endprogram\n"
+      "module Test;\n"
+      "  logic clk = 0, en = 0, beat = 0, y;\n"
+      "  logic [3:0] ens = 0, many; logic o [18];\n"
+      "  function automatic logic both(logic a, logic b); return a & b;"
+      " endfunction\n"
+      "  initial begin repeat (200) #2 clk = ~clk; $finish; end\n"
+      "  P p (clk, en, y);\n";
+  constexpr int kProgramLine = 1;
+  constexpr int kFirstLine = 8;
+  for (const auto& [text, why] : written) {
+    source += std::format("  {}\n", text);
+  }
+  WriteFile(dir / "why.sv", source + "endmodule\n");
+
+  const auto procedures = [&](std::string_view name, std::string_view options) {
+    const std::filesystem::path file = dir / std::format("{}.json", name);
+    const auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format(
+            "run --backend {} --runtime-statistics {} --top Test why.sv -- "
+            "+lyra+stats={}",
+            backend, options, file.string()));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    std::map<int, nlohmann::json> by_line;
+    for (const nlohmann::json& entry : ReadJson(file)["procedures"]) {
+      by_line[entry.value("line", 0)] = entry;
+    }
+    return by_line;
+  };
+  for (const std::string_view options : {"", "--coalesce-comb-updates"}) {
+    std::map<int, nlohmann::json> by_line = procedures("why", options);
+    for (std::size_t i = 0; i < written.size(); ++i) {
+      const auto& [text, why] = written[i];
+      SCOPED_TRACE(std::format("{} [{}]", text, options));
+      const nlohmann::json& entry = by_line[kFirstLine + static_cast<int>(i)];
+      ASSERT_TRUE(entry.is_object());
+      EXPECT_EQ(entry.value("waits_on_every_input", ""), why);
+      EXPECT_EQ(entry.value("asked", 0) > 0, why == kAsked) << entry.dump(2);
+    }
+    EXPECT_EQ(
+        by_line[kProgramLine].value("waits_on_every_input", ""),
+        "it runs in the reactive regions, as what a program holds does")
+        << by_line[kProgramLine].dump(2);
+  }
+  std::map<int, nlohmann::json> unhinted =
+      procedures("unhinted", "--process-hints=-Demanded");
+  EXPECT_EQ(
+      unhinted[kFirstLine].value("waits_on_every_input", ""),
+      "the program was built to state nothing of it")
+      << unhinted[kFirstLine].dump(2);
+}
+
+// A counting run says which input each wake of a procedure came through, how
+// many of its runs told no change and scheduled nothing, how often it was asked
+// what its result rests on and stopped waiting on some input, and what had it
+// wait on every one again.
+TEST(LyraRun, TheRunSaysWhatRanAProcedureAndWhatHadItWaitAgain) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+
+  WriteFile(
+      dir / "again.sv",
+      "module Leaf (input logic c, input logic e, output logic y);\n"
+      "  assign y = c & e;\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  logic clk = 0, en = 0, sel = 0, die = 0, r = 0, off = 0;\n"
+      "  logic [7:0] x = 1, bus = 0, n = 0;\n"
+      "  logic shut, chosen, beside, q = 0, parity, d = 0, held = 0;\n"
+      "  logic [1:0] shared;\n"
+      "  wire tied;\n"
+      "  Leaf opened (.c(clk), .e(en), .y(tied));\n"
+      "  assign shared[0] = clk & off;\n"
+      "  assign shared[1] = clk;\n"
+      "  assign chosen = sel ? clk ^ off : 1'b0;\n"
+      "  assign beside = (x != 0) | r;\n"
+      "  always @(die) if (die) begin automatic process p = process::self();"
+      " p.kill(); end\n"
+      "  assign shut = clk & off;\n"
+      "  always_ff @(posedge clk) q <= ~q;\n"
+      "  always @(posedge clk) n <= 7;\n"
+      "  assign parity = bus[0] ^ bus[1];\n"
+      "  always @(shut or shared) ;\n"
+      "  always @(posedge clk) #0 if ($time % 24 == 1) d = ~d;\n"
+      "  always_ff @(posedge clk) held <= d;\n"
+      "  initial begin\n"
+      "    repeat (100) #1 clk = ~clk;\n"
+      "    #1 en = 1; repeat (4) #1 clk = ~clk; #1 en = 0;\n"
+      "    repeat (100) #1 clk = ~clk;\n"
+      "    #1 sel = 1; #1 sel = 0;\n"
+      "    repeat (100) #1 clk = ~clk;\n"
+      "    #1 die = 1;\n"
+      "    repeat (20) begin #1 r = ~r; repeat (20) #1 clk = ~clk; end\n"
+      "    repeat (100) #1 x = x % 100 + 1;\n"
+      "    repeat (10) #1 bus[0] = ~bus[0];\n"
+      "    repeat (30) #1 bus[1] = ~bus[1];\n"
+      "  end\n"
+      "endmodule\n");
+  const std::filesystem::path file = dir / "again.json";
+  const auto ran = RunLyraFrom(
+      lyra, dir,
+      std::format(
+          "run --backend {} --runtime-statistics --top Test again.sv -- "
+          "+lyra+stats={}",
+          backend, file.string()));
+  ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+  const nlohmann::json stats = ReadJson(file);
+  std::map<int, nlohmann::json> by_line;
+  for (const nlohmann::json& entry : stats["procedures"]) {
+    by_line[entry.value("line", 0)] = entry;
+  }
+  const auto woken_by = [&](int line) {
+    std::vector<std::pair<std::string, int>> inputs;
+    for (const nlohmann::json& input : by_line[line]["inputs"]) {
+      inputs.emplace_back(input.value("name", ""), input.value("woken", -1));
+    }
+    return inputs;
+  };
+  const auto times_again = [&](int line, std::string_view why) {
+    return by_line[line]["waited_again"].value(std::string{why}, 0);
+  };
+
+  // Each input is named by the declaration the text reads, a port by its own
+  // name, and every wake came through one.
+  const std::vector<std::pair<std::string, int>> shut = woken_by(16);
+  ASSERT_EQ(shut.size(), 2U) << by_line[16].dump(2);
+  EXPECT_EQ(shut[0].first, "Test.clk");
+  EXPECT_EQ(shut[1], (std::pair<std::string, int>{"Test.off", 0}));
+  EXPECT_LT(shut[0].second, 20) << by_line[16].dump(2);
+  EXPECT_EQ(shut[0].second, by_line[16].value("woken", -1));
+  const std::vector<std::pair<std::string, int>> opened = woken_by(2);
+  ASSERT_EQ(opened.size(), 2U) << by_line[2].dump(2);
+  EXPECT_EQ(opened[0].first, "Test.opened.c");
+  EXPECT_EQ(opened[1].first, "Test.opened.e");
+  EXPECT_EQ(opened[0].second + opened[1].second, by_line[2].value("woken", -1));
+
+  // A wait on a part names the variable, and tells its wakes from those of the
+  // wait on another part.
+  EXPECT_EQ(
+      woken_by(19), (std::vector<std::pair<std::string, int>>{
+                        {"Test.bus", 10}, {"Test.bus", 30}}))
+      << by_line[19].dump(2);
+  for (const auto& [line, is_a_part] :
+       std::map<int, bool>{{2, false}, {16, false}, {19, true}}) {
+    for (const nlohmann::json& input : by_line[line]["inputs"]) {
+      EXPECT_EQ(input.value("part", !is_a_part), is_a_part)
+          << by_line[line].dump(2);
+    }
+  }
+
+  // A process waiting for a clock with others is woken by the clock. What it
+  // schedules is something done, whether or not it changes what it lands in.
+  for (const int line : {17, 18}) {
+    const std::vector<std::pair<std::string, int>> clocked = woken_by(line);
+    ASSERT_EQ(clocked.size(), 1U) << by_line[line].dump(2);
+    EXPECT_EQ(clocked[0].first, "Test.clk");
+    EXPECT_GT(clocked[0].second, 0);
+    EXPECT_EQ(clocked[0].second, by_line[line].value("woken", -1));
+  }
+  EXPECT_EQ(woken_by(17)[0].second, 352);
+  EXPECT_EQ(by_line[17].value("told_nothing", -1), 1) << by_line[17].dump(2);
+
+  // Every run of the shut gate after its first found the output as it was; of
+  // the one that follows the clock, none did.
+  EXPECT_EQ(
+      by_line[16].value("told_nothing", -1), by_line[16].value("runs", -1) - 1)
+      << by_line[16].dump(2);
+  EXPECT_EQ(by_line[12].value("told_nothing", -1), 0) << by_line[12].dump(2);
+  // A change of what nothing waits on is told to nobody. What a register left
+  // out at a clock does when the change has it run late is the register's.
+  for (const int line : {19, 21}) {
+    EXPECT_EQ(
+        by_line[line].value("told_nothing", -1), by_line[line].value("runs", 0))
+        << by_line[line].dump(2);
+  }
+
+  EXPECT_GT(times_again(2, "a run of it made a change"), 0)
+      << by_line[2].dump(2);
+  EXPECT_GT(times_again(11, "another process wrote what it gives"), 0)
+      << by_line[11].dump(2);
+  EXPECT_GT(times_again(13, "its result came to rest on every input"), 0)
+      << by_line[13].dump(2);
+  EXPECT_GT(
+      times_again(
+          14, "the inputs it still waited on ran it for nothing too often"),
+      0)
+      << by_line[14].dump(2);
+  EXPECT_GT(
+      times_again(16, "the run looked over what every process waits on"), 0)
+      << by_line[16].dump(2);
+
+  // Each time it waited on every one again followed a time it had stopped.
+  for (const auto& [line, entry] : by_line) {
+    int again = 0;
+    for (const auto& [why, times] : entry["waited_again"].items()) {
+      again += times.get<int>();
+    }
+    const int stopped = entry.value("stopped_waiting", -1);
+    EXPECT_TRUE(again == stopped || again + 1 == stopped) << entry.dump(2);
+    EXPECT_LE(stopped, entry.value("asked", -1)) << entry.dump(2);
+  }
+}
+
 // A counting run says what each `randomize()` the source writes took: how many
 // calls it made and how many found no answer, what they used, how many times
 // they stated their constraints and how many bits those left open, and what the
@@ -9681,7 +9945,7 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
   auto tmp_or = MakeScratchDir();
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
 
-  // A line of a file nobody reads; a pipe holds 1024 of them, 64 KiB.
+  // A line of a file nobody reads.
   constexpr std::string_view kSixtyThreeBytes =
       "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789a";
   const auto src = *tmp_or / "test.sv";
@@ -10291,27 +10555,28 @@ TEST(LyraRun, ARunStoppedFromOutsideDeliversWhatForeignCodePrinted) {
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
 
   // A line of 64 bytes. Behind a reader that has stopped, the design first
-  // fills all but 4 KiB of the pipe's 64 KiB, then holds 8 KiB more, which
-  // the pipe takes only half of on the way into foreign code. The design's
-  // thread cannot say it is waiting there, so a thread of foreign code's says
-  // it once the pipe holds more than the design flushed itself. Only that
-  // hand-over writes more, and a write past PIPE_BUF fills the pipe before it
-  // waits.
+  // fills all but 2 KiB of the pipe, then holds 9 KiB more, which the pipe
+  // takes only some of on the way into foreign code. How much a pipe holds is
+  // the system's to say, so foreign code asks it: one made while its user has
+  // many open can hold a page or two (pipe(7)). The design's thread cannot say
+  // it is waiting there, so a thread of foreign code's says it once the pipe
+  // holds more than the design flushed itself. Only that hand-over writes more.
+  // What it writes past whole pages goes into the page the last write left half
+  // empty, so a pipe of one page takes some of it too.
+  constexpr int kLinesHeld = 144;
   const std::string line = std::string(63, 'x') + "\n";
   WriteFile(
       *tmp_or / "test.sv",
       std::format(
           "module Test;\n"
-          "  import \"DPI-C\" function void tell_once_handing_over(int "
-          "flushed);\n"
+          "  import \"DPI-C\" function int lines_to_flush();\n"
           "  import \"DPI-C\" function void talk();\n"
           "  bit gate, toggled;\n"
           "  initial begin\n"
           "    if ($test$plusargs(\"behind\")) begin\n"
-          "      tell_once_handing_over(960 * 64);\n"
-          "      repeat (960) $write(\"{0}\\n\");\n"
+          "      repeat (lines_to_flush()) $write(\"{0}\\n\");\n"
           "      $fflush(32'h8000_0001);\n"
-          "      repeat (128) $write(\"{0}\\n\");\n"
+          "      repeat ({1}) $write(\"{0}\\n\");\n"
           "    end else begin\n"
           "      $display(\"the design\");\n"
           "    end\n"
@@ -10319,9 +10584,10 @@ TEST(LyraRun, ARunStoppedFromOutsideDeliversWhatForeignCodePrinted) {
           "    while (!gate) toggled = ~toggled;\n"
           "  end\n"
           "endmodule\n",
-          std::string(63, 'x')));
+          std::string(63, 'x'), kLinesHeld));
   WriteFile(
       *tmp_or / "foreign.c",
+      "#define _GNU_SOURCE\n"
       "#include <fcntl.h>\n"
       "#include <pthread.h>\n"
       "#include <stdio.h>\n"
@@ -10339,11 +10605,13 @@ TEST(LyraRun, ARunStoppedFromOutsideDeliversWhatForeignCodePrinted) {
       "  fputs(\"behind\\n\", stderr);\n"
       "  return unused;\n"
       "}\n"
-      "void tell_once_handing_over(int flushed) {\n"
-      "  flushed_bytes = flushed;\n"
+      "int lines_to_flush(void) {\n"
+      "  flushed_bytes = fcntl(1, F_GETPIPE_SZ) - 2048;\n"
+      "  fprintf(stderr, \"flushed %d\\n\", flushed_bytes / 64);\n"
       "  pthread_t telling;\n"
       "  pthread_create(&telling, NULL, TellOnceHandingOver, NULL);\n"
       "  pthread_detach(telling);\n"
+      "  return flushed_bytes / 64;\n"
       "}\n"
       "void talk(void) {\n"
       "  printf(\"foreign code\\n\");\n"
@@ -10402,8 +10670,13 @@ TEST(LyraRun, ARunStoppedFromOutsideDeliversWhatForeignCodePrinted) {
   EXPECT_TRUE(EndedBy(stopped_behind, SIGTERM))
       << backend << ": " << Describe(stopped_behind.end) << "\n"
       << stopped_behind.stderr_text;
+  const auto lines = delivered.size() / line.size();
+  EXPECT_TRUE(stopped_behind.stderr_text.contains(
+      std::format("flushed {}\n", lines - kLinesHeld)))
+      << backend << ": " << lines << " lines delivered\n"
+      << stopped_behind.stderr_text;
   std::string expected;
-  for (int i = 0; i < 960 + 128; ++i) expected += line;
+  for (std::size_t i = 0; i < lines; ++i) expected += line;
   expected += "foreign code\n";
   EXPECT_TRUE(delivered == expected)
       << backend << ": " << delivered.size() << " bytes delivered, ending "

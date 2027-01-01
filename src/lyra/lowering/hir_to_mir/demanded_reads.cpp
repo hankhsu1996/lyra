@@ -54,6 +54,7 @@
 #include "lyra/mir/value_operations.hpp"
 #include "lyra/support/mutability.hpp"
 #include "lyra/support/read_set.hpp"
+#include "lyra/support/waits_on_every_input.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -278,33 +279,39 @@ void DemandedReads::ForEachOperand(hir::ExprId expr, const auto& visit) const {
       hir::EvaluatedOperands<decltype(each)>{.trees = trees_, .visit = &each});
 }
 
-auto DemandedReads::KnowsWhatIsReadBy(hir::ExprId expr) const -> bool {
+auto DemandedReads::WhyUnread(hir::ExprId expr) const
+    -> std::optional<support::WaitsOnEveryInput> {
+  using support::WaitsOnEveryInput;
   const hir::Expr& node = lowerer_->HirExprs().Get(expr);
   switch (hir::EffectOf(node.data)) {
     case hir::EvaluationEffect::kNone:
       break;
     case hir::EvaluationEffect::kCalls:
       if (!ReadsItsArgumentsAlone(std::get<hir::CallExpr>(node.data).callee)) {
-        return false;
+        return WaitsOnEveryInput::kCallsAFunction;
       }
       break;
     case hir::EvaluationEffect::kWrites:
     case hir::EvaluationEffect::kOther:
-      return false;
+      return WaitsOnEveryInput::kHoldsAnUnreadForm;
   }
   if (const auto* primary = std::get_if<hir::PrimaryExpr>(&node.data)) {
     const std::optional<hir::PrefixCell> cell = CellNamedWhole(node);
-    if (!cell.has_value()) return NamesNoVariable(primary->data);
-    return std::holds_alternative<hir::ProceduralVarRef>(*cell) ||
-           std::ranges::contains(listed_, *cell, &ListedRead::cell) ||
-           std::ranges::contains(written_, *cell) ||
-           NamesConstant(*lowerer_, node);
+    const bool known =
+        cell.has_value()
+            ? std::holds_alternative<hir::ProceduralVarRef>(*cell) ||
+                  std::ranges::contains(listed_, *cell, &ListedRead::cell) ||
+                  std::ranges::contains(written_, *cell) ||
+                  NamesConstant(*lowerer_, node)
+            : NamesNoVariable(primary->data);
+    if (known) return std::nullopt;
+    return WaitsOnEveryInput::kHoldsAnUnreadForm;
   }
-  bool known = true;
+  std::optional<WaitsOnEveryInput> why;
   ForEachOperand(expr, [&](hir::ExprId operand) {
-    known = known && KnowsWhatIsReadBy(operand);
+    if (!why.has_value()) why = WhyUnread(operand);
   });
-  return known;
+  return why;
 }
 
 auto DemandedReads::MayLeaveAnyOut(hir::ExprId expr) -> bool {

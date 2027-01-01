@@ -17,8 +17,11 @@
 #include <vector>
 
 #include "lyra/base/source_location.hpp"
+#include "lyra/runtime/demanded_waits.hpp"
 #include "lyra/runtime/running_state.hpp"
+#include "lyra/runtime/trigger.hpp"
 #include "lyra/support/region.hpp"
+#include "lyra/support/waits_on_every_input.hpp"
 
 // Blocks of the C library, taken and given back without the allocation
 // functions, and the bytes one holds as the C library made it, which is the
@@ -31,8 +34,11 @@ extern "C" void LyraHostRelease(void* block);
 
 namespace lyra::runtime {
 
+class PositionReaders;
+class RuntimeEffects;
 class Schedulable;
 class Scope;
+struct WaitMembership;
 
 // What the passes of one region did over the whole run.
 struct RegionWork {
@@ -103,15 +109,6 @@ struct Usage {
   std::uint64_t bytes_allocated = 0;
 };
 
-// What one procedure the run made did: how many times one of its executions
-// ran, how many times one was woken, and what it used.
-struct ProcedureWork {
-  ProcedureContext procedure;
-  std::uint64_t runs = 0;
-  std::uint64_t woken = 0;
-  Usage usage;
-};
-
 // How many bytes the blocks the run has taken and not given back hold, counted
 // on the thread charging began on, from when it began: now, as the last
 // ranking of the reactions left them, and the most at any moment of a ranking
@@ -166,6 +163,41 @@ struct UncountedAllocator : UncountedBlocks {
 template <class Key, class Value>
 using UncountedMap = std::map<
     Key, Value, std::less<>, UncountedAllocator<std::pair<const Key, Value>>>;
+
+// One place a procedure waits on, as its text names it, and how many times it
+// was woken through it.
+struct InputWork {
+  WatchedPlace place;
+  // Whether it waits on a part of what the name stands for and not on all.
+  bool on_a_part = false;
+  std::uint64_t woken = 0;
+};
+
+// What one procedure the run made did: how many times one of its executions
+// ran, how many times one was woken, and what it used.
+struct ProcedureWork {
+  ProcedureContext procedure;
+  std::uint64_t runs = 0;
+  // Those that told no change and scheduled no update or timer. A variable
+  // nothing waits on tells none, so one that changed only such a variable is
+  // among them.
+  std::uint64_t told_nothing = 0;
+  std::uint64_t woken = 0;
+  // Of a procedure that waits at one place of its text, each place of that
+  // wait, in its order. It is woken through none of them where it is carried
+  // on or started again.
+  std::vector<InputWork, UncountedAllocator<InputWork>> inputs;
+  // How many times it was asked what its result rests on, how many times it
+  // went from waiting for every input to being away from some, and how many
+  // times each thing ended that.
+  std::uint64_t asked = 0;
+  std::uint64_t stopped_waiting = 0;
+  std::array<std::uint64_t, kWaitsAgainCount> waited_again{};
+  // Why it is never asked, none where it may be and for a procedure that is no
+  // static process.
+  std::optional<support::WaitsOnEveryInput> waits_on_every_input;
+  Usage usage;
+};
 
 // What values drawn together have to meet, by its shape alone: how wide the
 // values are, how many there are and what is worked out of them, and no name
@@ -235,6 +267,12 @@ struct RandomizeCallWork {
 // to leave it and reaches no run to do so.
 struct KeptWork {
   RunWork counts;
+  // How many times an update, or a statement's several at once, or a timer was
+  // scheduled.
+  std::uint64_t effects_scheduled = 0;
+  // Of `ToldAndScheduled`, what the runs made within the one under way did
+  // since it began.
+  std::uint64_t done_by_runs_within = 0;
   HeldBytes held;
   std::optional<support::Region> executing;
   std::unordered_set<
@@ -246,6 +284,14 @@ struct KeptWork {
   // entry's, which growing it must not move.
   std::deque<ProcedureWork, UncountedAllocator<ProcedureWork>> procedures =
       std::deque<ProcedureWork, UncountedAllocator<ProcedureWork>>(1);
+  // The wait of each reader in each layout of the readers of positions, by
+  // where the layout lies and in its order. One made where another lay replaces
+  // it.
+  UncountedMap<
+      const PositionReaders*,
+      std::vector<
+          const WaitMembership*, UncountedAllocator<const WaitMembership*>>>
+      waits_laid_out;
   UncountedMap<const Scope*, Usage> scopes;
   // The scopes being built, innermost last, each with what was charged before
   // it: a scope's construction begins and ends in two calls with no frame of
@@ -287,6 +333,13 @@ struct KeptWork {
   auto RunsAgain(const Schedulable& scheduled) -> bool;
   [[nodiscard]] auto WorkOf(support::Region region) -> RegionWork&;
   [[nodiscard]] auto WorkOf(ProcedureRef procedure) -> ProcedureWork&;
+  // The same, of the procedure an execution runs as.
+  [[nodiscard]] auto WorkOf(const Schedulable& scheduled) -> ProcedureWork&;
+  // The changes told and the effects scheduled so far, which a run of a
+  // procedure that tells nothing leaves as it was.
+  [[nodiscard]] auto ToldAndScheduled() const -> std::uint64_t {
+    return counts.changes_told + effects_scheduled;
+  }
   // What each owner used. Work no procedure runs is its scope's where it has
   // one -- what a declaration's initializer started -- and otherwise the
   // run's own.
@@ -307,6 +360,11 @@ struct KeptWork {
 };
 
 [[nodiscard]] auto TheKeptWork() -> KeptWork&;
+
+// Keeps, where the run is counted, why `procedure` waits on every input
+// throughout.
+void CountWaitingOnEvery(
+    ProcedureRef procedure, support::WaitsOnEveryInput why);
 
 // What the run's time and memory are charged to on this thread, and since
 // when. A scheduler charges a task's time as it switches tasks, so the time
@@ -360,6 +418,47 @@ class ChargedTo {
 
  private:
   Usage* outer_ = nullptr;
+};
+
+// A procedure, or what runs as one, runs while it stands, however it is left:
+// the run is counted, with whether it told anything, and charged to the
+// procedure. A change it makes may have another run within it, and what that
+// one tells is its own. Built where `kCounts` is false it does nothing, as
+// `ChargedTo` does.
+template <bool kCounts>
+class ProcedureRunUnderWay {
+ public:
+  template <class Running>
+  explicit ProcedureRunUnderWay(const Running& running) : charged_(running) {
+    if constexpr (kCounts) {
+      KeptWork& kept = TheKeptWork();
+      work_ = &kept.WorkOf(running);
+      ++work_->runs;
+      before_ = kept.ToldAndScheduled();
+      within_outer_before_ = std::exchange(kept.done_by_runs_within, 0);
+    }
+  }
+  ~ProcedureRunUnderWay() {
+    if constexpr (kCounts) {
+      KeptWork& kept = TheKeptWork();
+      const std::uint64_t done = kept.ToldAndScheduled() - before_;
+      if (done == kept.done_by_runs_within) {
+        ++work_->told_nothing;
+      }
+      kept.done_by_runs_within = within_outer_before_ + done;
+    }
+  }
+
+  ProcedureRunUnderWay(const ProcedureRunUnderWay&) = delete;
+  auto operator=(const ProcedureRunUnderWay&) -> ProcedureRunUnderWay& = delete;
+  ProcedureRunUnderWay(ProcedureRunUnderWay&&) = delete;
+  auto operator=(ProcedureRunUnderWay&&) -> ProcedureRunUnderWay& = delete;
+
+ private:
+  ChargedTo<kCounts> charged_;
+  ProcedureWork* work_ = nullptr;
+  std::uint64_t before_ = 0;
+  std::uint64_t within_outer_before_ = 0;
 };
 
 // A ranking of the reactions is under way while it stands, however it is left.
@@ -421,7 +520,8 @@ class RandomizeCallUnderWay {
 // are read: its work, each kind by name, then what the run itself, each
 // procedure, each `randomize()` and each scope used, a procedure named by its
 // scope and the place its source is written, and a `randomize()` by its
-// place.
-[[nodiscard]] auto RunStatisticsText(const KeptWork& kept) -> std::string;
+// place. What a procedure waits on is named as `run`'s design declares it.
+[[nodiscard]] auto RunStatisticsText(const KeptWork& kept, RuntimeEffects& run)
+    -> std::string;
 
 }  // namespace lyra::runtime

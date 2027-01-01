@@ -93,6 +93,11 @@ auto Trigger::OfWhole(WatchedPlace place) -> Trigger {
   return {place, Observation{}, {}, 0, support::kWholePartCount};
 }
 
+auto Trigger::Place() const -> WatchedPlace {
+  return through != nullptr ? WatchedPlace::Through(*through)
+                            : WatchedPlace(observable);
+}
+
 Change::Change(PositionRun reached, Shape shape)
     : reached_(reached), shape_(std::move(shape)) {
 }

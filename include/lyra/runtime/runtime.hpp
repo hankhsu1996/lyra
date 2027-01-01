@@ -340,6 +340,12 @@ class Runtime final : public RuntimeEffects {
   void RunNext(DeferredEffects& effects) {
     pass_.effects.RunNext(effects);
   }
+  // The effects `region` holds in the slot running now, for what moves them as
+  // a whole and schedules none.
+  [[nodiscard]] auto EffectsHeldNow(support::Region region)
+      -> DeferredEffects& {
+    return event_queue_.Current()[region].EffectsToKeep();
+  }
 
   // The evaluation of `reaction` going on, none where it does not execute.
   [[nodiscard]] auto EvaluationOf(const Reaction& reaction) const noexcept
@@ -1146,7 +1152,7 @@ inline void Reaction::RunPassAlone(
   if (ChangedNothingSince(effects, told_before)) {
     AskAgainWhereAwayPays(effects);
   } else {
-    WaitForEveryInput(effects);
+    WaitForEveryInput(effects, WaitsAgainBecause::kItChangedSomething);
   }
 }
 

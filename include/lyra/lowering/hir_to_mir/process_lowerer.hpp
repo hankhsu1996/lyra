@@ -208,14 +208,12 @@ class ProcessLowerer : public ExprLowerer {
 
   // The function saying which of `listed`, what the process waits for each
   // time it has run the statement `from` of its body, what that statement
-  // leaves behind rests on, `summary` saying what the statement accesses. None
-  // where it could leave nothing out, where the statement does more than work
-  // out what it writes, or where the unit states no such hint. Asked for
-  // before the body is lowered to run, since it declares the body's variables
-  // again as its own.
+  // leaves behind rests on, `summary` saying what the statement accesses, or
+  // why there is none. Asked for before the body is lowered to run, since it
+  // declares the body's variables again as its own.
   [[nodiscard]] auto DemandedOf(
       std::vector<ListedRead> listed, const hir::AccessSummary& summary,
-      hir::StmtId from) const -> diag::Result<std::optional<mir::CallableCode>>;
+      hir::StmtId from) const -> diag::Result<DemandedCode>;
 
   // Lowers a HIR subroutine declaration into its callable code. Binds each
   // formal where its lifetime puts it -- the parameter, a frame variable, its

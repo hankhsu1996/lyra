@@ -21,18 +21,13 @@ namespace lyra::runtime {
 
 namespace {
 
-auto PlaceOf(const Trigger& trigger) -> WatchedPlace {
-  return trigger.through != nullptr ? WatchedPlace::Through(*trigger.through)
-                                    : WatchedPlace(trigger.observable);
-}
-
 // Whether `trigger`, enrolled as `membership`, waits for any change of all of
 // what its place names and for nothing else.
 auto WaitsForAnyChangeOfAll(
     const Trigger& trigger, const WaitMembership& membership) -> bool {
   return Observable::IsPlacedByBeingTold(membership) &&
          !support::IsAnEdge(trigger.edge) && !trigger.part.run.has_value() &&
-         trigger.part.path == PlaceOf(trigger).Path();
+         trigger.part.path == trigger.Place().Path();
 }
 
 }  // namespace
@@ -46,7 +41,7 @@ DemandedWaits::DemandedWaits(
       told_of_outputs_(outputs_.size()) {
   for (auto&& [trigger, membership] : std::views::zip(triggers, watched)) {
     if (WaitsForAnyChangeOfAll(trigger, membership)) {
-      inputs_.push_back({.place = PlaceOf(trigger), .membership = &membership});
+      inputs_.push_back({.place = trigger.Place(), .membership = &membership});
     }
   }
   for (auto&& [output, membership] :
