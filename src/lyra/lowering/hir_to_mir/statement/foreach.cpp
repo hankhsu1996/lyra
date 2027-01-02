@@ -28,6 +28,7 @@
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
+#include "lyra/lowering/hir_to_mir/loop_preheader.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
@@ -436,8 +437,9 @@ auto LowerForeachStmt(
     ProcessLowerer& process, WalkFrame frame, const hir::ForeachStmt& f)
     -> diag::Result<mir::Stmt> {
   const auto pass = [&](const WalkFrame& at, BreakTarget& leaves) {
+    LoopPreheader preheader(at.Builder().Body());
     return LowerStmtIntoChildScope(
-        process, at.WithBreakLeaving(leaves), f.body);
+        process, at.WithLoop(leaves, preheader), f.body);
   };
   return LowerForeachLoops(
       process, std::move(frame), f.array, f.loop_vars, pass);

@@ -69,27 +69,41 @@ decides (below) -- is built empty where that rule places it, and each stop hands
 evaluation reached before parking, so a loop of such stops builds nothing per pass; what it watches
 then stands from one stop to the next rather than for its whole life. A stop only marks the
 activation as parked on it; an occurrence while one is parked wakes it, and any other occurrence
-wakes nothing. A reaction's wait stands for its whole life and tells the reaction itself, which
-holds whether it is blocked there, so the same rule is one test of its own state. A process that
-waits with others for a clock is reached through them instead (below). That is the C++ and Rust
-shape of the same thing -- an awaitable is a local of the coroutine, declared where its inputs are
-known, and a stop only awaits it. A wait is its construct's own awaiter, a class of the library's at
-a type of its own, held by value where the body holds it, as a C++ awaiter is a temporary of the
-frame at its own type and a Rust future a field of its task at its own; a frame keeps only as much
-as the constructs it stops at take. A wait keeps its memberships in one block. One whose places are
-known where it is built allocates the block there, exactly as many as the places, and stopping at it
-again allocates nothing; one handed what an evaluation reached replaces the block only at a stop
-that watches more places than it holds. The places an awaiter enrols on point at it, so a wait is
-formed where it is held and never moves: a reaction's record or its setup says what its stop waits
-on, and the reaction enrols itself there, holds the memberships for its whole life, though the one
-on a clock is off its list while the process waits with others and one on an input is while no
-change of it matters (both below), and ends them with itself. A wait on a standing state is reached
-by each change on the way there and asked whether the state holds now: a `join` watches each
-branch's termination, which a killed branch reaches as surely as one that ran out (LRM 9.3.2),
-`wait fork` the process's children (LRM 9.6.1), an `await` its target's termination (LRM 9.7). A
-`wait_order` is told of each trigger as it happens and counts there how far down its list the events
-have come (LRM 15.5.4): one process may trigger several of them before the waiting one runs again,
-which would then find them all triggered and no longer know in what order.
+wakes nothing.
+
+The stops of one loop for the same changes are stops at one wait, built once, ahead of the loop: the
+frame stops at one place at a time, and each stop waits for what happens once it is reached (LRM
+9.4.2), so nothing tells one of them from another. An event then costs what it costs where the loop
+has one stop. The lowering shares a wait only where it reads off the text that two are for the same:
+every event of each is told by a write alone, and they name the same parts of the same variables and
+the same edges, in whatever order. An event control with anything to evaluate at the change, an
+`iff` qualifier included, has a wait of its own. Two `wait (cond)` reading the same places share
+one, since each tests its own condition once woken, and never one with an event control, which goes
+on differently where the process is started again. The stops of another loop, of a task the loop
+calls, and of a process it starts have waits of their own too, since each of those may wait while
+this one does or outlive it.
+
+A reaction's wait stands for its whole life and tells the reaction itself, which holds whether it is
+blocked there, so the same rule is one test of its own state. A process that waits with others for a
+clock is reached through them instead (below). That is the C++ and Rust shape of the same thing --
+an awaitable is a local of the coroutine, declared where its inputs are known, and a stop only
+awaits it. A wait is its construct's own awaiter, a class of the library's at a type of its own,
+held by value where the body holds it, as a C++ awaiter is a temporary of the frame at its own type
+and a Rust future a field of its task at its own; a frame keeps only as much as the constructs it
+stops at take. A wait keeps its memberships in one block. One whose places are known where it is
+built allocates the block there, exactly as many as the places, and stopping at it again allocates
+nothing; one handed what an evaluation reached replaces the block only at a stop that watches more
+places than it holds. The places an awaiter enrols on point at it, so a wait is formed where it is
+held and never moves: a reaction's record or its setup says what its stop waits on, and the reaction
+enrols itself there, holds the memberships for its whole life, though the one on a clock is off its
+list while the process waits with others and one on an input is while no change of it matters (both
+below), and ends them with itself. A wait on a standing state is reached by each change on the way
+there and asked whether the state holds now: a `join` watches each branch's termination, which a
+killed branch reaches as surely as one that ran out (LRM 9.3.2), `wait fork` the process's children
+(LRM 9.6.1), an `await` its target's termination (LRM 9.7). A `wait_order` is told of each trigger
+as it happens and counts there how far down its list the events have come (LRM 15.5.4): one process
+may trigger several of them before the waiting one runs again, which would then find them all
+triggered and no longer know in what order.
 
 A procedure's timing control asks afresh at its next stop, since it waits only for what happens once
 it is reached (LRM 9.4.2); a continuous assignment or a procedural continuous assignment is
@@ -1550,12 +1564,12 @@ resumed and reactions evaluated -- those run again in the same execution of a re
 move of another region's events into it, and the region's own passes after that continue it), those
 it ran by rank, the deferred effects it ran, each of which may perform the updates of several
 statements, and the timers it fired; the executions run at an occurrence; the changes told, the
-memberships they reached, and the executions woken; how many times a process that waits with others
-for a clock ran, the turn that runs them being one execution of its region; how many reactions the
-last ranking ranked, and how many waits and lists of waits every ranking visited; how many
-procedures beside its reactions the run keeps a record of; and how many names' contributions the
-resolutions of physical nets folded, and how many names the updates of nets wrote into (LRM
-23.3.3.7).
+memberships they reached, those of them of a wait inside a process's text that the process was not
+stopped at, and the executions woken; how many times a process that waits with others for a clock
+ran, the turn that runs them being one execution of its region; how many reactions the last ranking
+ranked, and how many waits and lists of waits every ranking visited; how many procedures beside its
+reactions the run keeps a record of; and how many names' contributions the resolutions of physical
+nets folded, and how many names the updates of nets wrote into (LRM 23.3.3.7).
 
 It also charges the run's time and memory to whoever the work is for, so a person can see which part
 of a design the run went to without a sampler, which cannot charge the wakes a write starts to the
@@ -1580,14 +1594,18 @@ which asks the library nothing, and its cost is already the writer's time.
 It counts as well what says why a procedure ran. Of a procedure that waits at one place of its text,
 each place of the design it waits on there is counted by the wakes that came through it, a wake
 being charged to the wait that reached the procedure; one that stops at waits inside its text has no
-such list. A run is counted as telling nothing where it told no change to anything waiting and
-scheduled no update or timer, so a change of a variable nothing waits on is among those, and what
-another procedure does that the change had run at once is that procedure's. Of a procedure asked
-which inputs its result rests on, it counts the askings, how often one had it stop waiting on some
-input, and how often it waited on every one again, by what had it do so. Of one never asked it keeps
-the reason, the unit's where the unit states no such function, and the run's own where only the
-built design says it. So a procedure that runs at every change of a clock is explained by one run,
-where comparing it with a build that states no such function would say only that nothing changed.
+such list. What it has is a count of the times a change reached one of its waits while it was not
+stopped there: each wait ahead of a loop stays where it was built, so a change visits it wherever
+the process is. Such a visit is charged to the writer's time, and this count is how it is traced to
+the process waiting elsewhere. A run is counted as telling nothing where it told no change to
+anything waiting and scheduled no update or timer, so a change of a variable nothing waits on is
+among those, and what another procedure does that the change had run at once is that procedure's. Of
+a procedure asked which inputs its result rests on, it counts the askings, how often one had it stop
+waiting on some input, and how often it waited on every one again, by what had it do so. Of one
+never asked it keeps the reason, the unit's where the unit states no such function, and the run's
+own where only the built design says it. So a procedure that runs at every change of a clock is
+explained by one run, where comparing it with a build that states no such function would say only
+that nothing changed.
 
 A `randomize()` is the place the source writes one, since what a call costs is up to the constraints
 stated there, and one class drawn with other constraints added (LRM 18.7) is another cost. What a

@@ -34,6 +34,7 @@ namespace lyra::lowering::hir_to_mir {
 
 class BreakTarget;
 class CallableBindings;
+class LoopPreheader;
 class SampledPlaces;
 class SampledProperties;
 struct SettledPath;
@@ -322,10 +323,9 @@ struct WalkFrame {
   // body.
   BreakTarget* continue_leaves = nullptr;
 
-  // The innermost loop's preheader: the block holding that loop, where what
-  // each pass would otherwise build again is built once, ahead of the loop.
-  // Null outside any loop of this body.
-  mir::Block* loop_preheader = nullptr;
+  // The innermost loop's preheader, where what each pass would otherwise build
+  // again is built once, ahead of the loop. Null outside any loop of this body.
+  LoopPreheader* loop_preheader = nullptr;
 
   // Whether this is a statement the source wrote, where a stop no loop repeats
   // is reached once. Code the lowering writes for itself is a body that is its
@@ -658,17 +658,18 @@ struct WalkFrame {
     return next;
   }
 
-  // Enters the body of a loop `preheader` holds.
-  [[nodiscard]] auto WithLoopPreheader(mir::Block* preheader) const
+  // Enters the body of the loop `preheader` holds.
+  [[nodiscard]] auto WithLoopPreheader(LoopPreheader& preheader) const
       -> WalkFrame {
     WalkFrame next = *this;
-    next.loop_preheader = preheader;
+    next.loop_preheader = &preheader;
     return next;
   }
 
-  // Enters the body of `loop`, which a `break` there leaves by naming it.
-  [[nodiscard]] auto WithBreakLeaving(BreakTarget& loop) const -> WalkFrame {
-    WalkFrame next = WithLoopPreheader(current_block);
+  // The same, `loop` being what a `break` there leaves by naming it.
+  [[nodiscard]] auto WithLoop(BreakTarget& loop, LoopPreheader& preheader) const
+      -> WalkFrame {
+    WalkFrame next = WithLoopPreheader(preheader);
     next.break_leaves = &loop;
     next.continue_leaves = nullptr;
     next.loop_normal_cleanups = normal_cleanups;

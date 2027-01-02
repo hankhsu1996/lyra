@@ -639,12 +639,24 @@ void RuntimeEffects::RunCallbacksAtTheOccurrence(VpiCallbacks& callbacks) {
 
 namespace {
 
+// An occurrence reached a wait. Where nothing is stopped there it is no event
+// for it, but for the wait of a continuous process, which keeps a change made
+// while the process executes (LRM 4.9.1, 9.4.2).
+void CountReachedWhileNotWaiting(const WatchingAwaiter& wait) {
+  if constexpr (kKeepsStatistics) {
+    if (wait.Parked() == nullptr && !wait.RunsAgainOnAChangeItMakes()) {
+      TheKeptWork().CountReachedWhileNotWaiting(wait);
+    }
+  }
+}
+
 // Tells the observer of `membership` that an occurrence reached it, which what
 // the occurrence was does not show to have passed it by.
 void Reach(RuntimeEffects& effects, WaitMembership& membership) {
   std::visit(
       Overloaded{
           [&](WatchingAwaiter* awaiter) {
+            CountReachedWhileNotWaiting(*awaiter);
             if (Activation* woken = awaiter->WokenBy(membership)) {
               effects.Wake(woken);
             }

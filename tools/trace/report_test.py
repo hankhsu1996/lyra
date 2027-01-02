@@ -30,6 +30,7 @@ def procedure(line, scope="Top", **stated):
         "runs": 0,
         "told_nothing": 0,
         "woken": 0,
+        "reached_while_not_waiting": 0,
         "inputs": [],
         "asked": 0,
         "stopped_waiting": 0,
@@ -272,6 +273,21 @@ class RunsThatToldNothing(unittest.TestCase):
     def test_leaves_out_a_text_whose_every_run_told_something(self):
         tables = summary(run_of([procedure(3, runs=5)]))
         self.assertEqual(table(tables, self.HEADING), [])
+
+
+class WaitsReachedWhileNotWaitedAt(unittest.TestCase):
+    HEADING = "waits reached while not waited at"
+
+    def test_sums_the_instances_of_one_text_and_leaves_out_the_rest(self):
+        loops = [
+            procedure(
+                7, scope=f"Top.g{instance}", woken=2, reached_while_not_waiting=15
+            )
+            for instance in range(3)
+        ]
+        tables = summary(run_of([*loops, procedure(9, woken=4)]))
+        (row,) = table(tables, self.HEADING)
+        self.assertRegex(row, r"top\.sv:7:10 +45 times, and woken +6$")
 
 
 if __name__ == "__main__":

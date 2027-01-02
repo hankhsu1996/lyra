@@ -32,6 +32,7 @@
 #include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/loop_preheader.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
@@ -657,39 +658,6 @@ auto BuildProcessDecidedEventWaitStmt(
       .data = mir::BlockStmt{.scope = block.AddScope(std::move(outer))}};
 }
 
-// An event control a change decides (LRM 4.7, 9.4.2): one wait, built where
-// everything it watches and `evaluated` -- the expressions its observations
-// evaluate at the change -- exists, each leaf watching for what the
-// observation of its entry decides.
-auto BuildChangeDecidedEventWaitStmt(
-    ExprLowerer& lowerer, WalkFrame frame, mir::Builder block,
-    const hir::EventControl& ec, std::span<const hir::ExprId> evaluated)
-    -> diag::Result<mir::Stmt> {
-  std::vector<hir::StaticPrefix> cells;
-  bool evaluates_where_reached = false;
-  for (const hir::EventEntry& entry : ec.entries) {
-    std::visit(
-        Overloaded{
-            [&](const hir::ValueChange& change) {
-              cells.insert(
-                  cells.end(), change.cells.begin(), change.cells.end());
-            },
-            [&](const hir::NamedEventTrigger&) {
-              evaluates_where_reached = true;
-            }},
-        entry.occurrence);
-  }
-  return BuildStopAtWait(
-      frame, block, cells, lowerer.Owner().Hir(), lowerer.HirExprs(), evaluated,
-      evaluates_where_reached,
-      [&](mir::Builder storage, mir::Builder stop) -> diag::Result<mir::Stmt> {
-        auto leaves =
-            BuildEventLeaves(lowerer, frame.WithBlock(&storage.Body()), ec);
-        if (!leaves) return std::unexpected(std::move(leaves.error()));
-        return BuildWaitOnStmt(storage, stop, frame, lowerer, *leaves);
-      });
-}
-
 // Whether a write tells by itself that `change` occurred: the operand is the
 // one part the entry reads, and a write of that part says what became of it --
 // that it changed, and which edge its least significant bit made (LRM 9.4.2).
@@ -717,6 +685,70 @@ auto WriteTellsTheEvent(
             return select.prefix == change.signal;
           }},
       cell.part);
+}
+
+// What the wait `entry` builds for `ec` waits for, by which the stops of one
+// loop share it, where a write tells the event of every entry by itself; none
+// where an entry has anything to evaluate, its `iff` qualifier included (LRM
+// 9.4.2.3).
+auto ToldWaitOfControl(
+    support::BuiltinFn entry, const hir::CompilationUnit& unit,
+    const base::Arena<hir::Expr, hir::ExprId>& exprs,
+    const hir::EventControl& ec) -> std::optional<ToldWait> {
+  ToldWait told{.entry = entry, .changes = {}};
+  told.changes.reserve(ec.entries.size());
+  for (const hir::EventEntry& each : ec.entries) {
+    const auto* change = std::get_if<hir::ValueChange>(&each.occurrence);
+    if (change == nullptr || each.condition.has_value() ||
+        !WriteTellsTheEvent(unit, exprs, *change)) {
+      return std::nullopt;
+    }
+    const hir::StaticPrefix& cell = change->cells.front();
+    told.changes.push_back(
+        ToldChange{
+            .cell = cell.cell,
+            .part = hir::PositionsOf(cell.part),
+            .edge = change->edge});
+  }
+  return told;
+}
+
+// An event control a change decides (LRM 4.7, 9.4.2): one wait, built where
+// everything it watches and `evaluated` -- the expressions its observations
+// evaluate at the change -- exists, each leaf watching for what the
+// observation of its entry decides.
+auto BuildChangeDecidedEventWaitStmt(
+    ExprLowerer& lowerer, WalkFrame frame, mir::Builder block,
+    const hir::EventControl& ec, std::span<const hir::ExprId> evaluated)
+    -> diag::Result<mir::Stmt> {
+  constexpr support::BuiltinFn kEntry = support::BuiltinFn::kWaitOn;
+  std::vector<hir::StaticPrefix> cells;
+  bool evaluates_where_reached = false;
+  for (const hir::EventEntry& entry : ec.entries) {
+    std::visit(
+        Overloaded{
+            [&](const hir::ValueChange& change) {
+              cells.insert(
+                  cells.end(), change.cells.begin(), change.cells.end());
+            },
+            [&](const hir::NamedEventTrigger&) {
+              evaluates_where_reached = true;
+            }},
+        entry.occurrence);
+  }
+  return BuildStopAtWait(
+      frame, block, cells, lowerer.Owner().Hir(), lowerer.HirExprs(), evaluated,
+      evaluates_where_reached,
+      ToldWaitOfControl(kEntry, lowerer.Owner().Hir(), lowerer.HirExprs(), ec),
+      [&](mir::Builder at) -> diag::Result<HeldWait> {
+        auto leaves =
+            BuildEventLeaves(lowerer, frame.WithBlock(&at.Body()), ec);
+        if (!leaves) return std::unexpected(std::move(leaves.error()));
+        return BuildLeafWait(kEntry, at, frame, lowerer, *leaves);
+      },
+      [&](mir::Builder at, HeldWait wait) -> diag::Result<mir::Stmt> {
+        return BuildParkStmt(lowerer.Owner(), at, wait);
+      });
 }
 
 // The observation of an entry whose event a write tells, which is left only
@@ -860,7 +892,10 @@ auto BuildEventObjectWaitStmt(
   const std::array leaves{ObservedLeaf{
       .watched = std::get<HeldEvent>(armed->watches),
       .observation = armed->observation}};
-  return BuildWaitOnStmt(block, block, frame, lowerer, leaves);
+  const auto wait =
+      BuildLeafWait(support::BuiltinFn::kWaitOn, block, frame, lowerer, leaves);
+  if (!wait) return std::unexpected(wait.error());
+  return BuildParkStmt(lowerer.Owner(), block, *wait);
 }
 
 auto ReadsStorageOrFails(
@@ -1062,9 +1097,10 @@ auto BuildRepeatedEventWaitStmt(
   mir::Builder block = frame.Builder();
   mir::Block each;
   mir::Builder each_block = block.Into(each);
+  LoopPreheader preheader(block.Body());
   auto wait = BuildEventWaitStmt(
-      lowerer, frame.WithLoopPreheader(&block.Body()).WithBlock(&each),
-      each_block, event);
+      lowerer, frame.WithLoopPreheader(preheader).WithBlock(&each), each_block,
+      event);
   if (!wait) return std::unexpected(std::move(wait.error()));
   each_block.AppendStmt(*std::move(wait));
   return BuildRepeatLoopStmt(
@@ -1210,19 +1246,21 @@ auto BuildWaitLoop(
 auto BuildStandingConditionWait(
     ProcessLowerer& process, const WalkFrame& frame, const hir::WaitStmt& w)
     -> diag::Result<mir::Stmt> {
+  constexpr support::BuiltinFn kEntry = support::BuiltinFn::kWaitUntil;
   mir::CompilationUnit& unit = process.Owner().Unit();
   return BuildStopAtWait(
       frame, frame.Builder(), w.cells, process.Owner().Hir(),
-      process.HirExprs(), {}, false,
-      [&](mir::Builder storage, mir::Builder block) -> diag::Result<mir::Stmt> {
+      process.HirExprs(), {}, false, ToldWaitOnAnyChange(kEntry, w.cells),
+      [&](mir::Builder block) {
         const std::vector<ObservedLeaf> leaves = BuildValueChangeLeaves(
-            unit, frame.WithBlock(&storage.Body()), storage, w.cells);
+            unit, frame.WithBlock(&block.Body()), block, w.cells);
+        return BuildLeafWait(kEntry, block, frame, process, leaves);
+      },
+      [&](mir::Builder block, HeldWait wait) -> diag::Result<mir::Stmt> {
         mir::Block stop;
         mir::Builder stop_builder = block.Into(stop);
-        auto parked =
-            BuildWaitUntilStmt(storage, stop_builder, frame, process, leaves);
-        if (!parked) return std::unexpected(std::move(parked.error()));
-        stop_builder.AppendStmt(*std::move(parked));
+        stop_builder.AppendStmt(
+            BuildParkStmt(process.Owner(), stop_builder, wait));
         return BuildWaitLoop(
             unit, frame.WithBlock(&block.Body()),
             [&](const WalkFrame& at) {

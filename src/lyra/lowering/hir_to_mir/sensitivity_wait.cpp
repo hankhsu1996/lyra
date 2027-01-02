@@ -27,6 +27,7 @@
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
+#include "lyra/lowering/hir_to_mir/loop_preheader.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
@@ -615,7 +616,7 @@ auto WaitReuseBlock(
 auto ReusedWaitBlock(const WalkFrame& frame, mir::Builder stop_block)
     -> std::optional<mir::Builder> {
   if (frame.loop_preheader != nullptr) {
-    return stop_block.Into(*frame.loop_preheader);
+    return stop_block.Into(frame.loop_preheader->Block());
   }
   if (frame.in_source_statements) {
     return std::nullopt;
@@ -677,47 +678,40 @@ auto BuildTriggerArray(
           .type = triggers_type});
 }
 
-namespace {
-
-// The wait the runtime's `entry` builds on `leaves`, in `storage_block`, and
-// the stop at it for `stop_block`.
-auto BuildLeafWaitStmt(
-    support::BuiltinFn entry, mir::Builder storage_block,
-    mir::Builder stop_block, const WalkFrame& frame, ExprLowerer& lowerer,
-    std::span<const ObservedLeaf> leaves) -> diag::Result<mir::Stmt> {
-  const WalkFrame storage_frame = frame.WithBlock(&storage_block.Body());
-  auto triggers =
-      BuildTriggerArray(storage_block, storage_frame, lowerer, leaves);
+auto BuildLeafWait(
+    support::BuiltinFn entry, mir::Builder block, const WalkFrame& frame,
+    ExprLowerer& lowerer, std::span<const ObservedLeaf> leaves)
+    -> diag::Result<HeldWait> {
+  const WalkFrame block_frame = frame.WithBlock(&block.Body());
+  auto triggers = BuildTriggerArray(block, block_frame, lowerer, leaves);
   if (!triggers) return std::unexpected(std::move(triggers.error()));
   const mir::TypeId wait_type =
       mir::WaitBuiltBy(lowerer.Owner().Unit().types, entry);
   const mir::LocalId wait = DeclareLocal(
-      storage_frame,
-      storage_block.Add(
+      block_frame,
+      block.Add(
           mir::MakeCallExpr(
               mir::Direct{.target = entry}, {*triggers}, wait_type)));
-  return BuildParkStmt(
-      lowerer.Owner(), stop_block, HeldWait{.local = wait, .type = wait_type});
+  return HeldWait{.local = wait, .type = wait_type};
 }
 
-}  // namespace
-
-auto BuildWaitOnStmt(
-    mir::Builder storage_block, mir::Builder stop_block, const WalkFrame& frame,
-    ExprLowerer& lowerer, std::span<const ObservedLeaf> leaves)
-    -> diag::Result<mir::Stmt> {
-  return BuildLeafWaitStmt(
-      support::BuiltinFn::kWaitOn, storage_block, stop_block, frame, lowerer,
-      leaves);
-}
-
-auto BuildWaitUntilStmt(
-    mir::Builder storage_block, mir::Builder stop_block, const WalkFrame& frame,
-    ExprLowerer& lowerer, std::span<const ObservedLeaf> leaves)
-    -> diag::Result<mir::Stmt> {
-  return BuildLeafWaitStmt(
-      support::BuiltinFn::kWaitUntil, storage_block, stop_block, frame, lowerer,
-      leaves);
+auto ToldWaitOnAnyChange(
+    support::BuiltinFn entry, std::span<const hir::StaticPrefix> cells)
+    -> std::optional<ToldWait> {
+  ToldWait told{.entry = entry, .changes = {}};
+  told.changes.reserve(cells.size());
+  for (const hir::StaticPrefix& cell : cells) {
+    hir::PartPositions part = hir::PositionsOf(cell.part);
+    if (!part.change_told) {
+      return std::nullopt;
+    }
+    told.changes.push_back(
+        ToldChange{
+            .cell = cell.cell,
+            .part = std::move(part),
+            .edge = support::EventEdge::kAnyChange});
+  }
+  return told;
 }
 
 auto BuildValueChangeLeaves(
@@ -769,11 +763,15 @@ auto BuildSensitivityWaitStmt(
   return BuildStopAtWait(
       frame, stop_block, sensitivity_list, lowerer.Owner().Hir(),
       lowerer.HirExprs(), {}, false,
-      [&](mir::Builder storage, mir::Builder stop) {
+      ToldWaitOnAnyChange(entry, sensitivity_list),
+      [&](mir::Builder block) {
         const std::vector<ObservedLeaf> leaves = BuildValueChangeLeaves(
-            lowerer.Owner().Unit(), frame.WithBlock(&storage.Body()), storage,
+            lowerer.Owner().Unit(), frame.WithBlock(&block.Body()), block,
             sensitivity_list);
-        return BuildLeafWaitStmt(entry, storage, stop, frame, lowerer, leaves);
+        return BuildLeafWait(entry, block, frame, lowerer, leaves);
+      },
+      [&](mir::Builder block, HeldWait wait) -> diag::Result<mir::Stmt> {
+        return BuildParkStmt(lowerer.Owner(), block, wait);
       });
 }
 

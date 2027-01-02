@@ -1,5 +1,6 @@
 #pragma once
 
+#include <expected>
 #include <functional>
 #include <optional>
 #include <span>
@@ -14,6 +15,7 @@
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/lowering/hir_to_mir/loop_preheader.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -220,24 +222,46 @@ void StateCellsRead(
     std::span<const hir::ExprId> evaluated, bool evaluates_where_reached)
     -> std::optional<mir::Builder>;
 
-// A wait and the stop at it, `build` being handed the block the wait is built
-// in and the block the stop stands in. Where the wait is not reused both are a
-// block of their own in `stop_block`, which ends the wait where the stop ends.
-template <typename BuildStop>
+// A wait, which `build` builds in the block it is handed, and the stop at it,
+// which `stop_at` builds in the block it is handed. Where the wait is not
+// reused both are in a block of their own in `stop_block`, which ends the wait
+// where the stop ends. `told` is what the wait is for where writes alone tell
+// it, and the stops of one loop for the same share the wait the first of them
+// builds.
+template <typename BuildWait, typename BuildStop>
 auto BuildStopAtWait(
     const WalkFrame& frame, mir::Builder stop_block,
     std::span<const hir::StaticPrefix> cells, const hir::CompilationUnit& unit,
     const base::Arena<hir::Expr, hir::ExprId>& exprs,
     std::span<const hir::ExprId> evaluated, bool evaluates_where_reached,
-    BuildStop build) -> diag::Result<mir::Stmt> {
+    std::optional<ToldWait> told, BuildWait build, BuildStop stop_at)
+    -> diag::Result<mir::Stmt> {
   if (const std::optional<mir::Builder> reuse = WaitReuseBlock(
           frame, stop_block, cells, unit, exprs, evaluated,
           evaluates_where_reached)) {
-    return build(*reuse, stop_block);
+    LoopPreheader* const preheader = frame.loop_preheader;
+    if (told.has_value() && preheader != nullptr) {
+      if (const std::optional<HeldWait> shared =
+              preheader->WaitBuiltFor(*told)) {
+        return stop_at(stop_block, *shared);
+      }
+    }
+    const diag::Result<HeldWait> wait = build(*reuse);
+    if (!wait) {
+      return std::unexpected(wait.error());
+    }
+    if (told.has_value() && preheader != nullptr) {
+      preheader->AddWait(*std::move(told), *wait);
+    }
+    return stop_at(stop_block, *wait);
   }
   mir::Block own;
   mir::Builder inside = stop_block.Into(own);
-  diag::Result<mir::Stmt> stop = build(inside, inside);
+  const diag::Result<HeldWait> wait = build(inside);
+  if (!wait) {
+    return std::unexpected(wait.error());
+  }
+  diag::Result<mir::Stmt> stop = stop_at(inside, *wait);
   if (!stop) {
     return stop;
   }
@@ -254,22 +278,19 @@ auto BuildTriggerArray(
     mir::Builder target_block, const WalkFrame& frame, ExprLowerer& lowerer,
     std::span<const ObservedLeaf> leaves) -> diag::Result<mir::ExprId>;
 
-// The wait on `leaves` and the stop at it: reaching a leaf is a candidacy, and
-// the leaf's observation says whether it is an event. The wait is built in
-// `storage_block`, which already declares the leaves' observations, and the
-// returned stop at it is for `stop_block`.
-auto BuildWaitOnStmt(
-    mir::Builder storage_block, mir::Builder stop_block, const WalkFrame& frame,
+// The wait the runtime's `entry` builds on `leaves`, in `block`, which already
+// declares the leaves' observations.
+auto BuildLeafWait(
+    support::BuiltinFn entry, mir::Builder block, const WalkFrame& frame,
     ExprLowerer& lowerer, std::span<const ObservedLeaf> leaves)
-    -> diag::Result<mir::Stmt>;
+    -> diag::Result<HeldWait>;
 
-// The same for a `wait (cond)` reading what `leaves` watch and nothing else
-// (LRM 9.4.3): the returned stop is for the loop in `stop_block` that tests the
-// condition ahead of each stop, and tests it again on a restart (LRM 9.7).
-auto BuildWaitUntilStmt(
-    mir::Builder storage_block, mir::Builder stop_block, const WalkFrame& frame,
-    ExprLowerer& lowerer, std::span<const ObservedLeaf> leaves)
-    -> diag::Result<mir::Stmt>;
+// The wait `entry` builds for a change of any of `cells`, as what the stops of
+// one loop share it by; none where a write of one of them does not say by
+// itself whether the part changed.
+[[nodiscard]] auto ToldWaitOnAnyChange(
+    support::BuiltinFn entry, std::span<const hir::StaticPrefix> cells)
+    -> std::optional<ToldWait>;
 
 // The leaves of a wait sensitive to the variables `sensitivity` names, where a
 // change to any of them is the event: each is decided by a change of its part,
