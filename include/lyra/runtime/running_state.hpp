@@ -184,6 +184,8 @@ class ProcedureRef {
 // The procedure `procedure` refers to.
 [[nodiscard]] auto ProcedureOf(ProcedureRef procedure) noexcept
     -> ProcedureContext;
+// Its number alone, the run's own for a scope's static initialization.
+[[nodiscard]] auto NumberOf(ProcedureRef procedure) noexcept -> ProcedureId;
 
 // What an execution runs in, which one it starts carries over, all but where a
 // wake places it: that is chosen where an execution is started. A thread runs

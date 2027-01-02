@@ -1255,17 +1255,21 @@ auto InternProcedureDescription(
   record.Set(
       &Record::name,
       mir::ConstantValue{mir::CStringValue{.text = described.name}});
+  record.Set(
+      &Record::for_assertions,
+      mir::NumberConstant(described.for_assertions ? 1 : 0));
   return std::move(record).Intern();
 }
 
 // A construct the source gives no name.
 auto Unnamed(std::string_view construct) -> ProcedureDescription {
-  return {.construct = std::string{construct}, .name = {}};
+  return {
+      .construct = std::string{construct}, .name = {}, .for_assertions = false};
 }
 
-// What the source writes a procedure of `kind` as (LRM 9.2), which it names
-// none of.
-auto DescriptionOf(const hir::ProcessKind& kind) -> ProcedureDescription {
+// What the source writes `process` as: the procedure of its kind (LRM 9.2),
+// which it names none of, or the assertion the procedure stands for.
+auto DescriptionOf(const hir::Process& process) -> ProcedureDescription {
   return std::visit(
       Overloaded{
           [](const hir::InitialProcess&) {
@@ -1276,13 +1280,17 @@ auto DescriptionOf(const hir::ProcessKind& kind) -> ProcedureDescription {
           [](const hir::AlwaysFfProcess&) {
             return Unnamed("always_ff procedure");
           },
-          [](const hir::AlwaysCombProcess&) {
-            return Unnamed("always_comb procedure");
+          [&](const hir::AlwaysCombProcess& comb) {
+            return comb.assertion.has_value()
+                       ? hir_to_mir::DescriptionOf(
+                             process.body.controlled_assertions.Get(
+                                 *comb.assertion))
+                       : Unnamed("always_comb procedure");
           },
           [](const hir::AlwaysLatchProcess&) {
             return Unnamed("always_latch procedure");
           }},
-      kind);
+      process.kind);
 }
 
 // What the source writes each of the drives a gate instance makes as: the
@@ -1290,19 +1298,25 @@ auto DescriptionOf(const hir::ProcessKind& kind) -> ProcedureDescription {
 auto DescriptionOf(const hir::GateInstance& gate) -> ProcedureDescription {
   return {
       .construct = std::format("{} gate", hir::KeywordOf(gate.kind)),
-      .name = gate.name};
+      .name = gate.name,
+      .for_assertions = false};
 }
 
 // What the source writes the processes a clocking block makes as: the block,
 // named as it is (LRM 14.3).
 auto DescriptionOf(const hir::ClockingBlockDecl& clocking)
     -> ProcedureDescription {
-  return {.construct = "clocking block", .name = clocking.name};
+  return {
+      .construct = "clocking block",
+      .name = clocking.name,
+      .for_assertions = false};
 }
 
 // What the process running what a clocking event has evaluated is described as:
 // the event, the one construct common to everything it runs (LRM 16.5, 16.9.3).
-constexpr std::string_view kClockingEvent = "clocking event";
+auto DescriptionOfClockingEvent() -> ProcedureDescription {
+  return {.construct = "clocking event", .name = {}, .for_assertions = true};
+}
 
 // The unit's record of a static process it starts: what kind of process it
 // is, the summary of what it accesses, the method saying which of what it waits
@@ -3061,7 +3075,8 @@ void AppendDesignRootProcessRegistration(
                            std::unexpected(
                                support::WaitsOnEveryInput::
                                    kWaitsForOccurrences),
-                           std::nullopt, written_at, Unnamed(kClockingEvent)),
+                           std::nullopt, written_at,
+                           DescriptionOfClockingEvent()),
                        block),
                    BuildSourceLocationIn(unit, activate_frame, written_at),
                    block.Add(
@@ -3213,33 +3228,39 @@ void DescribeScope(
 
 auto DescriptionOf(const hir::ControlledAssertionDecl& assertion)
     -> ProcedureDescription {
-  const auto construct = [&] -> std::string_view {
-    switch (assertion.type) {
-      case support::AssertionType::kConcurrent:
-        break;
-      case support::AssertionType::kExpect:
-        return "expect statement";
-      case support::AssertionType::kSimpleImmediate:
-      case support::AssertionType::kObservedDeferredImmediate:
-      case support::AssertionType::kFinalDeferredImmediate:
-      case support::AssertionType::kUnique:
-      case support::AssertionType::kUnique0:
-      case support::AssertionType::kPriority:
-        throw InternalError(
-            "DescriptionOf: only a statement evaluating a property runs "
-            "executions of its own");
-    }
+  const auto directive = [&] -> std::string_view {
     switch (assertion.directive.value()) {
       case support::AssertionDirectiveType::kAssert:
-        return "assert property";
+        return "assert";
       case support::AssertionDirectiveType::kCover:
-        return "cover property";
+        return "cover";
       case support::AssertionDirectiveType::kAssume:
-        return "assume property";
+        return "assume";
     }
     throw InternalError("DescriptionOf: unknown AssertionDirectiveType");
   };
-  return {.construct = std::string{construct()}, .name = assertion.name};
+  const auto construct = [&] -> std::string {
+    switch (assertion.type) {
+      case support::AssertionType::kConcurrent:
+        return std::format("{} property", directive());
+      case support::AssertionType::kExpect:
+        return "expect statement";
+      case support::AssertionType::kObservedDeferredImmediate:
+        return std::format("{} #0", directive());
+      case support::AssertionType::kFinalDeferredImmediate:
+        return std::format("{} final", directive());
+      case support::AssertionType::kSimpleImmediate:
+      case support::AssertionType::kUnique:
+      case support::AssertionType::kUnique0:
+      case support::AssertionType::kPriority:
+        break;
+    }
+    throw InternalError(
+        "DescriptionOf: the procedure holding such a statement evaluates it, "
+        "so nothing runs for it alone");
+  };
+  return {
+      .construct = construct(), .name = assertion.name, .for_assertions = true};
 }
 
 auto BuildAssertionActionStart(
@@ -4612,7 +4633,7 @@ void StructuralScopeLowerer::LowerProcesses(
     // an `always_comb` is at time zero holds of an `always_latch` too (LRM
     // 9.2.2.3).
     using support::StartKind;
-    const ProcedureDescription described = DescriptionOf(p.kind);
+    const ProcedureDescription described = DescriptionOf(p);
     const auto starts_as = [&](StartKind kind) {
       AppendProcessRegistration(
           unit_lowerer, frames.activate, process, kind, p.span, described);
@@ -4806,7 +4827,7 @@ void StructuralScopeLowerer::KeepSampledValues(
         unit_lowerer.Unit().AddClassCallable(
             class_id_, std::nullopt, std::move(process.code)),
         support::StartKind::kClockingEventEvaluator, process.written_at,
-        Unnamed(kClockingEvent));
+        DescriptionOfClockingEvent());
   }
   ArmSampledPlaces(own_exprs, frames.activate, sampled_places);
   for (mir::Stmt& fill : fills) {

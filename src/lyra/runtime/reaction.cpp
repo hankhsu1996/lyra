@@ -59,7 +59,7 @@ void WaitsAt(
   }
   waiting.WaitAt(construct, watched);
   if constexpr (kKeepsStatistics) {
-    auto state_inputs = [triggers](ProcedureWork& work) {
+    for (ProcedureWork& work : TheKeptWork().WorksOf(waiting)) {
       work.waits_from = work.inputs.size();
       std::ranges::transform(
           triggers, std::back_inserter(work.inputs),
@@ -69,9 +69,7 @@ void WaitsAt(
                 .on_a_part = trigger.part.run.has_value() ||
                              trigger.part.path != trigger.Place().Path()};
           });
-    };
-    TheKeptWork().ForEachWorkOf(
-        waiting, base::FunctionRef<void(ProcedureWork&)>(state_inputs));
+    }
   }
   runtime.MarkReactionOrderStale();
   // The entries of a list the source writes are its reads in their order; one
@@ -169,7 +167,7 @@ auto Reaction::WrittenAt() const noexcept -> base::SourceLocation {
 auto Reaction::Context() const noexcept -> ExecutionContext {
   const Extension* const extension = on_demand_.IfMade();
   ExecutionContext context = StaticProcessContext(
-      definition_->process->Kind(), ProcedureRef(*this), runs_in_,
+      definition_->process->Kind(), Procedure(), runs_in_,
       extension != nullptr ? extension->program : nullptr);
   context.combinational_updates = Dialect();
   return context;
@@ -213,14 +211,12 @@ void Reaction::ForEachProcedure(
 }
 
 void Reaction::CallEachPassCharged() {
-  auto process = definition_->joined.Entries().begin();
-  auto call_charged = [&](const ProcedureContext& procedure) {
-    const ProcedureRunUnderWay<true> counted{ProcedureRef(procedure)};
-    process->alone->pass(scope_);
-    ++process;
-  };
-  ForEachProcedure(
-      base::FunctionRef<void(const ProcedureContext&)>(call_charged));
+  ProcedureId id = ProcedureNumber();
+  for (const abi::JoinedProcess& process : definition_->joined.Entries()) {
+    const ProcedureRunUnderWay<true> counted(id);
+    process.alone->pass(scope_);
+    ++id.value;
+  }
 }
 
 auto Reaction::OwnActivation() const -> CancellableActivation* {
@@ -242,6 +238,15 @@ auto ProcedureOf(ProcedureRef procedure) noexcept -> ProcedureContext {
             return ProcedureContext{
                 .id = kNoProcedure.id, .scope = initialized};
           }},
+      procedure.Get());
+}
+
+auto NumberOf(ProcedureRef procedure) noexcept -> ProcedureId {
+  return std::visit(
+      Overloaded{
+          [](const Reaction* reaction) { return reaction->ProcedureNumber(); },
+          [](const ProcedureContext* kept) { return kept->id; },
+          [](const Scope*) { return kNoProcedure.id; }},
       procedure.Get());
 }
 
@@ -321,34 +326,26 @@ void Reaction::CountWhyItWaitsOnEvery(
     std::optional<support::WaitsOnEveryInput> found) const {
   if constexpr (kKeepsStatistics) {
     auto joined = definition_->joined.Entries().begin();
-    auto count = [&](ProcedureWork& work) {
+    for (ProcedureWork& work : TheKeptWork().WorksOf(*this)) {
       const abi::ProcessDefinition& process = RunsSeveralAsOne()
                                                   ? *(joined++)->alone->process
                                                   : *definition_->process;
       // One that left an input with those it ran with has not waited on every
       // one throughout.
       if (work.stopped_waiting > 0) {
-        return;
+        continue;
       }
       work.waits_on_every_input =
           process.demanded != nullptr
               ? found
               : std::optional(process.WhyItWaitsOnEveryInput());
-    };
-    TheKeptWork().ForEachWorkOf(
-        *this, base::FunctionRef<void(ProcedureWork&)>(count));
+    }
   }
 }
 
 void Reaction::CountAsked(std::size_t which) const {
   if constexpr (kKeepsStatistics) {
-    auto count = [&, at = std::size_t{0}](ProcedureWork& work) mutable {
-      if (at++ == which) {
-        ++work.asked;
-      }
-    };
-    TheKeptWork().ForEachWorkOf(
-        *this, base::FunctionRef<void(ProcedureWork&)>(count));
+    ++TheKeptWork().WorksOf(*this)[static_cast<std::ptrdiff_t>(which)].asked;
   }
 }
 
@@ -356,21 +353,17 @@ void Reaction::CountWokenThrough(const WaitMembership& membership) const {
   if constexpr (kKeepsStatistics) {
     const auto position = static_cast<std::size_t>(
         std::distance<const WaitMembership*>(watched_, &membership));
-    auto count = [position](ProcedureWork& work) {
+    for (ProcedureWork& work : TheKeptWork().WorksOf(*this)) {
       ++work.inputs.at(work.waits_from + position).woken;
-    };
-    TheKeptWork().ForEachWorkOf(
-        *this, base::FunctionRef<void(ProcedureWork&)>(count));
+    }
   }
 }
 
 void Reaction::CountWaitingAgain(WaitsAgainBecause why) const {
   if constexpr (kKeepsStatistics) {
-    auto count = [why](ProcedureWork& work) {
+    for (ProcedureWork& work : TheKeptWork().WorksOf(*this)) {
       ++work.waited_again.at(std::to_underlying(why));
-    };
-    TheKeptWork().ForEachWorkOf(
-        *this, base::FunctionRef<void(ProcedureWork&)>(count));
+    }
   }
 }
 
@@ -430,12 +423,10 @@ void Reaction::WaitForWhatIsDemanded(RuntimeEffects& effects) {
   if (away) {
     if constexpr (kKeepsStatistics) {
       // One never asked itself leaves an input with those it runs with.
-      auto count = [](ProcedureWork& work) {
+      for (ProcedureWork& work : TheKeptWork().WorksOf(*this)) {
         ++work.stopped_waiting;
         work.waits_on_every_input = std::nullopt;
-      };
-      TheKeptWork().ForEachWorkOf(
-          *this, base::FunctionRef<void(ProcedureWork&)>(count));
+      }
     }
     AsRuntime(effects).AwayFromInputs().PushBack(waits);
     waits.BeginBeingAway(WastedRuns(), effects.ChangesTold());

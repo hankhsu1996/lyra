@@ -98,11 +98,13 @@ auto ProcessLowerer::Run(
 auto ProcessLowerer::KindOf(
     const slang::ast::ProceduralBlockSymbol& proc, const WalkFrame& frame)
     -> diag::Result<hir::ProcessKind> {
-  const auto always_comb = [&] -> diag::Result<hir::ProcessKind> {
+  const auto always_comb =
+      [&](std::optional<hir::ControlledAssertionId> assertion)
+      -> diag::Result<hir::ProcessKind> {
     auto summary = AccessesOfImplicitListProcedure(*this, frame, proc);
     if (!summary) return std::unexpected(std::move(summary.error()));
-    return hir::ProcessKind{
-        hir::AlwaysCombProcess{.summary = *std::move(summary)}};
+    return hir::ProcessKind{hir::AlwaysCombProcess{
+        .summary = *std::move(summary), .assertion = assertion}};
   };
   switch (proc.procedureKind) {
     case slang::ast::ProceduralBlockKind::Initial:
@@ -114,15 +116,20 @@ auto ProcessLowerer::KindOf(
       // A deferred immediate assertion written outside procedural code is
       // treated as if it were contained in an always_comb procedure (LRM
       // 16.4.3), and the front end presents it as an `always` it marks as made
-      // for that assertion.
-      if (proc.isFromAssertion) return always_comb();
+      // for that assertion, the one thing in it. A build that leaves the
+      // assertion out leaves the procedure holding none.
+      if (proc.isFromAssertion) {
+        const auto& held = frame.current_procedural_body->controlled_assertions;
+        return always_comb(
+            held.empty() ? std::nullopt : std::optional(*held.Ids().begin()));
+      }
       return hir::ProcessKind{hir::AlwaysProcess{
           .summary = AccessesOfProcedure(*this, frame, proc)}};
     case slang::ast::ProceduralBlockKind::AlwaysFF:
       return hir::ProcessKind{hir::AlwaysFfProcess{
           .summary = AccessesOfProcedure(*this, frame, proc)}};
     case slang::ast::ProceduralBlockKind::AlwaysComb:
-      return always_comb();
+      return always_comb(std::nullopt);
     case slang::ast::ProceduralBlockKind::AlwaysLatch: {
       auto summary = AccessesOfImplicitListProcedure(*this, frame, proc);
       if (!summary) return std::unexpected(std::move(summary.error()));

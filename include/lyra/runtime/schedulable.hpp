@@ -6,6 +6,7 @@
 
 namespace lyra::runtime {
 
+class ProcedureRef;
 class RuntimeEffects;
 struct ExecutionContext;
 
@@ -70,6 +71,8 @@ class Schedulable : public IntrusiveListNode {
 
   // What it runs in: its region set, its procedure, what created its thread.
   [[nodiscard]] auto Context() const -> ExecutionContext;
+  // Its procedure alone.
+  [[nodiscard]] auto Procedure() const -> ProcedureRef;
 
   // Runs it, once the engine has taken it off the queue it sat in, answering
   // whether it was left -- ended by a departure or an error rather than

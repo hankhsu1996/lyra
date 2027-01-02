@@ -6,17 +6,18 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <iosfwd>
 #include <map>
 #include <new>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
-#include <unordered_set>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
-#include "lyra/base/function_ref.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/demanded_waits.hpp"
 #include "lyra/runtime/joined_reactions.hpp"
@@ -282,9 +283,9 @@ struct RandomizeCallWork {
 };
 
 // What a counting run keeps: its counts, the region whose execution is under
-// way with what has run in it, and what each owner of its work spent. The
-// process holds one, as a compiler holds its statistics, because what ends has
-// to leave it and reaches no run to do so.
+// way, the execution each thing last ran in, and what each owner of its work
+// spent. The process holds one, as a compiler holds its statistics, because
+// what ends has to leave it and reaches no run to do so.
 struct KeptWork {
   RunWork counts;
   // How many times an update, or a statement's several at once, or a timer was
@@ -295,15 +296,22 @@ struct KeptWork {
   std::uint64_t done_by_runs_within = 0;
   HeldBytes held;
   std::optional<support::Region> executing;
-  std::unordered_set<
-      const Schedulable*, std::hash<const Schedulable*>, std::equal_to<>,
-      UncountedAllocator<const Schedulable*>>
-      ran_in_execution;
+  // Executions are numbered as they begin: this is the number of the last one,
+  // and below it, for whatever has run, that of the one it last ran in, which
+  // leaves nothing to clear as an execution begins. What ends takes its entry
+  // with it.
+  std::uint64_t execution = 1;
+  std::unordered_map<
+      const Schedulable*, std::uint64_t, std::hash<const Schedulable*>,
+      std::equal_to<>,
+      UncountedAllocator<std::pair<const Schedulable* const, std::uint64_t>>>
+      last_ran_in;
   // Each procedure's work at its identity's number, so the first is the run's
   // own, which belongs to no procedure. A deque, because what is charged is an
   // entry's, which growing it must not move.
-  std::deque<ProcedureWork, UncountedAllocator<ProcedureWork>> procedures =
-      std::deque<ProcedureWork, UncountedAllocator<ProcedureWork>>(1);
+  using Procedures =
+      std::deque<ProcedureWork, UncountedAllocator<ProcedureWork>>;
+  Procedures procedures = Procedures(1);
   // The wait of each reader in each layout of the readers of positions, by
   // where the layout lies and in its order. One made where another lay replaces
   // it.
@@ -356,12 +364,18 @@ struct KeptWork {
   // in this execution of the region.
   auto RunsAgain(const Schedulable& scheduled) -> bool;
   [[nodiscard]] auto WorkOf(support::Region region) -> RegionWork&;
+  // Makes the record of `procedure`, which the run has just made and numbered
+  // after every other. One that ran with others as one is still the procedure
+  // it was once it runs by itself, and keeps the record it has.
+  void Keep(const ProcedureContext& procedure);
+  [[nodiscard]] auto WorkOf(ProcedureId procedure) -> ProcedureWork&;
+  // Work no procedure runs is the run's own.
   [[nodiscard]] auto WorkOf(ProcedureRef procedure) -> ProcedureWork&;
-  // Hands `count` the work of each procedure `scheduled` runs as: of its own,
-  // or of each of those a reaction runs as one, which are one in all it does.
-  void ForEachWorkOf(
-      const Schedulable& scheduled,
-      base::FunctionRef<void(ProcedureWork&)> count);
+  // The work of each procedure `scheduled` runs as: of its own, or of each of
+  // those a reaction runs as one, which are one in all it does, in the order
+  // it runs them.
+  [[nodiscard]] auto WorksOf(const Schedulable& scheduled)
+      -> std::ranges::subrange<Procedures::iterator>;
   void CountWoken(const Schedulable& scheduled);
   // `wait` was built by what `procedure` runs.
   void WaitBuilt(const WatchingAwaiter& wait, ProcedureRef procedure);
@@ -370,6 +384,7 @@ struct KeptWork {
   // Where a run of a procedure is counted, or of what runs as one; nowhere for
   // a reaction running several as one, which has each of them counted by
   // itself.
+  [[nodiscard]] auto WorkOfRun(ProcedureId procedure) -> ProcedureWork*;
   [[nodiscard]] auto WorkOfRun(ProcedureRef procedure) -> ProcedureWork*;
   [[nodiscard]] auto WorkOfRun(const Schedulable& scheduled) -> ProcedureWork*;
   // The changes told and the effects scheduled so far, which a run of a
@@ -380,6 +395,7 @@ struct KeptWork {
   // What each owner used. Work no procedure runs is its scope's where it has
   // one -- what a declaration's initializer started -- and otherwise the
   // run's own.
+  [[nodiscard]] auto UsageOf(ProcedureId procedure) -> Usage&;
   [[nodiscard]] auto UsageOf(ProcedureRef procedure) -> Usage&;
   [[nodiscard]] auto UsageOf(const Scope& scope) -> Usage&;
   // The same, of the procedure an execution runs as.
@@ -559,12 +575,18 @@ class RandomizeCallUnderWay {
 [[nodiscard]] auto RunStatisticsFile(std::span<const std::string> plusargs)
     -> std::optional<std::string>;
 
-// The statistics as a run writes them, read as the compiler's own statistics
-// are read: its work, each kind by name, then what the run itself, each
-// procedure, each `randomize()` and each scope used, a procedure named by its
-// scope and the place its source is written, and a `randomize()` by its
-// place. What a procedure waits on is named as `run`'s design declares it.
-[[nodiscard]] auto RunStatisticsText(const KeptWork& kept, RuntimeEffects& run)
-    -> std::string;
+// Writes the statistics to `out` as a JSON object, read as the compiler's own
+// statistics are read: its work, each kind by name, then what the run itself,
+// each scope, each procedure and each `randomize()` used.
+//
+// What the source writes is in it once, however many instances run it: what a
+// procedure is written as and where under `texts`, and what it waits on, as
+// `run`'s design names it, under `waits`. A procedure is a row of numbers, its
+// text, its wait and its scope by their positions in those tables, so a row is
+// what that one did and nothing else. Every row is written as it is made, so
+// writing holds none: it holds the texts and the waits, where each scope
+// stands, and which declaration each place waited on is.
+void WriteRunStatistics(
+    std::ostream& out, const KeptWork& kept, RuntimeEffects& run);
 
 }  // namespace lyra::runtime

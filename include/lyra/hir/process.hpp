@@ -1,9 +1,11 @@
 #pragma once
 
+#include <optional>
 #include <variant>
 
 #include "lyra/base/id.hpp"
 #include "lyra/hir/procedural_body.hpp"
+#include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/source/span_id.hpp"
@@ -42,6 +44,11 @@ struct AlwaysFfProcess {
 };
 struct AlwaysCombProcess {
   AccessSummary summary;
+  // The deferred immediate assertion the procedure stands for, which the
+  // source writes outside procedural code and LRM 16.4.3 treats as though an
+  // `always_comb` held it. None where the source writes the procedure, and
+  // where the build leaves the assertion out.
+  std::optional<ControlledAssertionId> assertion;
 
   auto operator==(const AlwaysCombProcess&) const -> bool = default;
 };

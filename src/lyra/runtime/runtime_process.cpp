@@ -316,6 +316,10 @@ auto Activation::Context() const -> ExecutionContext {
   return Thread().Context();
 }
 
+auto Activation::Procedure() const -> ProcedureRef {
+  return Thread().Procedure();
+}
+
 void EnterActivation(Activation& leaf) {
   leaf.Thread().EnterLeaf(&leaf);
 }

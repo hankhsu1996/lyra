@@ -758,7 +758,7 @@ void Runtime::WriteStatistics() {
   Charging::SwitchTo(kept.UsageOf(ProcedureRef(kNoProcedure)));
   kept.counts.procedures_kept = procedures_.size();
   std::ofstream out(*file);
-  out << RunStatisticsText(kept, *this);
+  WriteRunStatistics(out, kept, *this);
   out.flush();
   if (!out) {
     ReportHostError(
@@ -813,6 +813,11 @@ auto Runtime::AdoptReaction(
     ProgramThreads* program, SplitSeed seed) -> Reaction& {
   Reaction& adopted =
       reactions_.Add(definition, procedure, runs_in, program, seed);
+  if constexpr (kKeepsStatistics) {
+    auto keep = [](const ProcedureContext& each) { TheKeptWork().Keep(each); };
+    adopted.ForEachProcedure(
+        base::FunctionRef<void(const ProcedureContext&)>(keep));
+  }
   adopted.CountWhyItWaitsOnEvery(std::nullopt);
   MarkReactionOrderStale();
   return adopted;
@@ -1053,6 +1058,9 @@ void Runtime::NothingRunning() {
 }
 
 auto Runtime::KeepProcedure(const ProcedureContext& procedure) -> ProcedureRef {
+  if constexpr (kKeepsStatistics) {
+    TheKeptWork().Keep(procedure);
+  }
   return ProcedureRef(procedures_.emplace_back(procedure));
 }
 
@@ -1347,7 +1355,7 @@ void Runtime::TakeHints(
     return;
   }
   order_.AddCoroutine(
-      ProcedureOf(process->Context().procedure).id, process, definition.summary,
+      NumberOf(process->Context().procedure), process, definition.summary,
       object);
 }
 
@@ -1406,7 +1414,7 @@ void Runtime::RunExecutions(support::Region region, RunQueue& runs_from) {
     switch (scheduled.Kind()) {
       case SchedulableKind::kClockedEdge: {
         auto note = [&](const ClockedProcess& process) {
-          noted_runs_.ran.push_back(process.reaction->Context().procedure);
+          noted_runs_.ran.push_back(process.reaction->Procedure());
         };
         static_cast<ClockedEdge&>(scheduled).ForEachToRun(
             base::FunctionRef<void(ClockedProcess&)>(note));

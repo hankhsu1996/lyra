@@ -23,8 +23,22 @@ Schedulable::Schedulable(SchedulableKind kind) : kind_(kind) {
 // region's execution under way.
 Schedulable::~Schedulable() {
   if constexpr (kKeepsStatistics) {
-    TheKeptWork().ran_in_execution.erase(this);
+    TheKeptWork().last_ran_in.erase(this);
   }
+}
+
+auto Schedulable::Procedure() const -> ProcedureRef {
+  switch (kind_) {
+    case SchedulableKind::kActivation:
+      return static_cast<const Activation&>(*this).Procedure();
+    case SchedulableKind::kReaction:
+      return static_cast<const Reaction&>(*this).Procedure();
+    case SchedulableKind::kCarriedDrives:
+    case SchedulableKind::kFanout:
+    case SchedulableKind::kClockedEdge:
+      return ProcedureRef(kNoProcedure);
+  }
+  std::unreachable();
 }
 
 auto Schedulable::Context() const -> ExecutionContext {

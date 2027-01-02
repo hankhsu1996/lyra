@@ -114,6 +114,70 @@ auto ThePathName() -> const std::string& {
   return kPath->name;
 }
 
+// The rows of a table of a run's statistics, each an object of its values by
+// the names of their columns.
+auto RowsOf(const nlohmann::json& table) -> std::vector<nlohmann::json> {
+  std::vector<nlohmann::json> rows;
+  for (const nlohmann::json& row : table.at("rows")) {
+    nlohmann::json named = nlohmann::json::object();
+    for (std::size_t at = 0; at < row.size(); ++at) {
+      named[table.at("columns").at(at).get<std::string>()] = row.at(at);
+    }
+    rows.push_back(std::move(named));
+  }
+  return rows;
+}
+
+// Each procedure of a run's statistics with what the tables it refers to say
+// of it put in: its scope by path, its text, each input by its full name with
+// how often it woke the procedure, and why it waited on every input, where it
+// did, throughout and again.
+auto ProceduresOf(const nlohmann::json& stats) -> nlohmann::json {
+  const std::vector<nlohmann::json> scopes = RowsOf(stats.at("scopes"));
+  nlohmann::json procedures = nlohmann::json::array();
+  for (nlohmann::json& row : RowsOf(stats.at("procedures"))) {
+    nlohmann::json procedure = std::move(row);
+    const nlohmann::json wait =
+        stats.at("waits").at(procedure.at("wait").get<std::size_t>());
+    procedure.update(
+        stats.at("texts").at(procedure.at("text").get<std::size_t>()));
+    const std::string scope =
+        procedure.at("scope").is_null()
+            ? ""
+            : scopes.at(procedure.at("scope").get<std::size_t>())
+                  .at("scope")
+                  .get<std::string>();
+    procedure["scope"] = scope;
+    procedure["inputs"] = nlohmann::json::array();
+    for (std::size_t at = 0; at < wait.at("inputs").size(); ++at) {
+      const nlohmann::json& input = wait.at("inputs").at(at);
+      std::string name = input.at("name").get<std::string>();
+      if (const nlohmann::json& out = input.at("scopes_out"); !out.is_null()) {
+        std::string holding = scope;
+        for (auto left = out.get<std::size_t>(); left > 0; --left) {
+          holding.erase(holding.rfind('.'));
+        }
+        name.insert(0, holding + ".");
+      }
+      procedure["inputs"].push_back(
+          {{"name", name},
+           {"part", input.at("part")},
+           {"woken", procedure.at("woken_through").at(at)}});
+    }
+    if (wait.contains("waits_on_every_input")) {
+      procedure["waits_on_every_input"] = wait.at("waits_on_every_input");
+    }
+    nlohmann::json again = nlohmann::json::object();
+    for (std::size_t at = 0; at < procedure.at("waited_again").size(); ++at) {
+      again[stats.at("waited_again_because").at(at).get<std::string>()] =
+          procedure.at("waited_again").at(at);
+    }
+    procedure["waited_again"] = std::move(again);
+    procedures.push_back(std::move(procedure));
+  }
+  return procedures;
+}
+
 // A build on the target's path leaves what that path makes of every unit: an
 // object on the backend that generates code, C++ text on the one that writes
 // source. Every other case here asks for the path by name, and this one is
@@ -5143,7 +5207,7 @@ TEST(LyraRun, BoundTextIsPlacedWhereItsDirectiveWroteItInEachObject) {
   const nlohmann::json stats = ReadJson(file);
   ASSERT_TRUE(stats.contains("procedures")) << stats.dump(2);
   std::set<std::tuple<std::string, int, int>> drives;
-  for (const nlohmann::json& entry : stats["procedures"]) {
+  for (const nlohmann::json& entry : ProceduresOf(stats)) {
     const std::string scope = entry.value("scope", "");
     if (scope == "Test.a" || scope == "Test.b") {
       drives.emplace(scope, entry.value("line", 0), entry.value("column", 0));
@@ -5152,7 +5216,7 @@ TEST(LyraRun, BoundTextIsPlacedWhereItsDirectiveWroteItInEachObject) {
   EXPECT_EQ(
       drives, (std::set<std::tuple<std::string, int, int>>{
                   {"Test.a", 13, 27}, {"Test.b", 15, 27}}))
-      << stats["procedures"].dump(2);
+      << ProceduresOf(stats).dump(2);
 }
 
 // An immediate cover statement is one goal in each instance of the scope
@@ -6486,7 +6550,7 @@ TEST(LyraRun, ProcessesOfTheSameInputsRunAsOne) {
       "+MergeProcesses");
   const nlohmann::json left = ReadJson(dir / "left.json");
   std::multiset<int> lines;
-  for (const nlohmann::json& procedure : left["procedures"]) {
+  for (const nlohmann::json& procedure : ProceduresOf(left)) {
     const int line = procedure.value("line", 0);
     if (line != 3 && line != 4) {
       continue;
@@ -6501,7 +6565,7 @@ TEST(LyraRun, ProcessesOfTheSameInputsRunAsOne) {
 
   const auto procedure_at = [&](const std::string& name, int line) {
     const nlohmann::json stated = ReadJson(dir / (name + ".json"));
-    for (const nlohmann::json& procedure : stated["procedures"]) {
+    for (const nlohmann::json& procedure : ProceduresOf(stated)) {
       if (procedure.value("line", 0) == line) {
         return procedure;
       }
@@ -6682,7 +6746,7 @@ TEST(LyraRun, ProcessesOfTheSameInputsRunAsOne) {
       "+MergeProcesses");
   std::vector<std::pair<std::string, int>> written;
   const nlohmann::json bound = ReadJson(dir / "bound.json");
-  for (const nlohmann::json& procedure : bound["procedures"]) {
+  for (const nlohmann::json& procedure : ProceduresOf(bound)) {
     if (procedure["construct"] == "port connection") {
       written.emplace_back(procedure["scope"], procedure["line"]);
     }
@@ -7764,7 +7828,7 @@ TEST(LyraRun, AWaitReachedWhileItsProcessIsStoppedElsewhereIsCounted) {
   ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
   const nlohmann::json stats = ReadJson(stats_file);
   std::map<int, int> by_line;
-  for (const nlohmann::json& entry : stats["procedures"]) {
+  for (const nlohmann::json& entry : ProceduresOf(stats)) {
     by_line[entry.value("line", 0)] =
         entry.value("reached_while_not_waiting", -1);
   }
@@ -8040,7 +8104,7 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
   ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
   const nlohmann::json stats = ReadJson(file);
   ASSERT_TRUE(stats.contains("procedures")) << stats.dump(2);
-  const nlohmann::json& procedures = stats["procedures"];
+  const nlohmann::json procedures = ProceduresOf(stats);
 
   const auto entries_at = [&](std::string_view scope, int line) {
     std::vector<nlohmann::json> found;
@@ -8179,7 +8243,7 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
 
   ASSERT_TRUE(stats.contains("scopes")) << stats.dump(2);
   std::set<std::string> scopes;
-  for (const nlohmann::json& entry : stats["scopes"]) {
+  for (const nlohmann::json& entry : RowsOf(stats["scopes"])) {
     EXPECT_TRUE(entry.contains("bytes_allocated")) << entry.dump(2);
     EXPECT_TRUE(entry.contains("busy_ns")) << entry.dump(2);
     scopes.insert(entry.value("scope", ""));
@@ -8214,6 +8278,156 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
       longer_stats["work"].value("NBA deferred effects run", 0),
       stats["work"].value("NBA deferred effects run", 0))
       << longer_stats["work"].dump(2);
+}
+
+// What the source writes is in a run's statistics once, however many instances
+// run it: twice the instances have the same texts and the same waits, and each
+// procedure and scope of theirs is a row of numbers, and a path for the scope.
+// A name of the procedure's own instance is stated from there, in a generate
+// block of it too, and one the instance reaches elsewhere -- up the design, or
+// in a package -- in full. What runs to evaluate assertions or the history of a
+// sampled value is marked, a deferred assertion standing by itself included,
+// and what the source writes that waits for one itself is not.
+TEST(LyraRun, TheRunStatesWhatTheSourceWritesOnceForEveryInstance) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+
+  WriteFile(
+      dir / "instances.sv",
+      "package Shared; logic on = 1; endpackage\n"
+      "module Leaf (input logic c, k);\n"
+      "  logic y, z, up, both; int seen = 0;\n"
+      "  assign y = c & Shared::on;\n"
+      "  assign z = c | Shared::on;\n"
+      "  always_comb up = Test.en & c;\n"
+      "  assign both = k & c;\n"
+      "  cover property (@(posedge c) up) seen++;\n"
+      "  always @(posedge c) begin fork #1; join_none end\n"
+      "  initial expect (@(posedge c) z) else $fatal(1);\n"
+      "  always @(negedge c) if ($past(y, 1, 1, @(posedge c))) seen--;\n"
+      "  for (genvar j = 0; j < 2; j++) begin : b\n"
+      "    logic o; assign o = c | y;\n"
+      "    logic p; always_comb p = o & Test.en;\n"
+      "  end\n"
+      "  late: assert #0 (c | y | !c);\n"
+      "  assume final (up | !up);\n"
+      "endmodule\n"
+      "module Test #(int N = 1);\n"
+      "  logic clk = 0, en = 1;\n"
+      "  logic [N-1:0] k = '0;\n"
+      "  for (genvar i = 0; i < N; i++) begin : g\n"
+      "    Leaf u (.c(clk), .k(k[i]));\n"
+      "  end\n"
+      "  initial repeat (16) begin #2 k = ~k; #2 clk = ~clk; end\n"
+      "endmodule\n");
+  const auto run_with = [&](int instances) {
+    const std::filesystem::path file =
+        dir / std::format("instances{}.json", instances);
+    const auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format(
+            "run --backend {} --runtime-statistics --top Test -GN={} "
+            "instances.sv -- +lyra+stats={}",
+            backend, instances, file.string()));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    return ReadJson(file);
+  };
+  constexpr int kFew = 4;
+  const nlohmann::json few = run_with(kFew);
+  const nlohmann::json many = run_with(2 * kFew);
+  EXPECT_EQ(few.at("texts"), many.at("texts"));
+  EXPECT_EQ(few.at("waits"), many.at("waits"));
+
+  const auto count_of = [](const nlohmann::json& stats, const char* table) {
+    return stats.at(table).at("rows").size();
+  };
+  // Of each instance, the generate block holding it, itself and the two blocks
+  // it holds.
+  EXPECT_EQ(count_of(many, "scopes") - count_of(few, "scopes"), 4U * kFew);
+  std::vector<nlohmann::json> of_one_instance;
+  for (const nlohmann::json& procedure : ProceduresOf(few)) {
+    if (procedure.at("scope").get<std::string>().starts_with("Test.g[0]")) {
+      of_one_instance.push_back(procedure);
+    }
+  }
+  EXPECT_EQ(
+      count_of(many, "procedures") - count_of(few, "procedures"),
+      kFew * of_one_instance.size());
+  for (const nlohmann::json* stats : {&few, &many}) {
+    for (const char* table : {"texts", "waits"}) {
+      const nlohmann::json& stated = stats->at(table);
+      EXPECT_EQ(
+          std::set<nlohmann::json>(stated.begin(), stated.end()).size(),
+          stated.size())
+          << stated.dump(2);
+    }
+    for (const nlohmann::json& row : stats->at("procedures").at("rows")) {
+      // An empty list flattens to a null.
+      for (const nlohmann::json& value : row.flatten()) {
+        EXPECT_TRUE(value.is_number() || value.is_null()) << row.dump();
+      }
+    }
+  }
+
+  using Waited = std::vector<std::tuple<std::string, bool>>;
+  std::map<int, Waited> waited;
+  std::multiset<std::tuple<int, std::string, bool>> for_assertions;
+  for (const nlohmann::json& procedure : of_one_instance) {
+    const int line = procedure.at("line").get<int>();
+    for_assertions.emplace(
+        line, procedure.at("construct").get<std::string>(),
+        procedure.at("for_assertions").get<bool>());
+    for (const nlohmann::json& input : procedure.at("inputs")) {
+      waited[line].emplace_back(
+          input.at("name").get<std::string>(), input.at("part").get<bool>());
+    }
+  }
+  const std::string own = "Test.g[0].u.";
+  const auto expect_waits = [&](int line, const Waited& on) {
+    EXPECT_THAT(waited[line], testing::UnorderedElementsAreArray(on))
+        << "line " << line << "\n"
+        << nlohmann::json(of_one_instance).dump(2);
+  };
+  // The two of the same inputs run as one, and each says what it waits on.
+  expect_waits(4, {{own + "c", false}, {"Shared::on", false}});
+  expect_waits(5, {{own + "c", false}, {"Shared::on", false}});
+  expect_waits(6, {{own + "c", false}, {"Test.en", false}});
+  expect_waits(7, {{own + "c", false}, {own + "k", false}});
+  expect_waits(
+      13, {{own + "c", false},
+           {own + "y", false},
+           {own + "c", false},
+           {own + "y", false}});
+  expect_waits(
+      14, {{own + "b[0].o", false},
+           {"Test.en", false},
+           {own + "b[1].o", false},
+           {"Test.en", false}});
+  // The connection of each instance waits on a bit of its own.
+  expect_waits(23, {{"Test.k", true}});
+  EXPECT_EQ(
+      for_assertions, (std::multiset<std::tuple<int, std::string, bool>>{
+                          {4, "continuous assignment", false},
+                          {5, "continuous assignment", false},
+                          {6, "always_comb procedure", false},
+                          {7, "continuous assignment", false},
+                          {8, "clocking event", true},
+                          {9, "always procedure", false},
+                          {10, "initial procedure", false},
+                          {11, "always procedure", false},
+                          {11, "clocking event", true},
+                          {13, "continuous assignment", false},
+                          {13, "continuous assignment", false},
+                          {14, "always_comb procedure", false},
+                          {14, "always_comb procedure", false},
+                          {16, "assert #0", true},
+                          {17, "assume final", true},
+                          {23, "port connection", false}}))
+      << nlohmann::json(of_one_instance).dump(2);
 }
 
 // A counting run says of each procedure why it waits on every input throughout,
@@ -8297,7 +8511,7 @@ TEST(LyraRun, TheRunSaysWhyAProcedureWaitsOnEveryInput) {
             backend, options, file.string()));
     EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
     std::map<int, nlohmann::json> by_line;
-    for (const nlohmann::json& entry : ReadJson(file)["procedures"]) {
+    for (const nlohmann::json& entry : ProceduresOf(ReadJson(file))) {
       by_line[entry.value("line", 0)] = entry;
     }
     return by_line;
@@ -8385,7 +8599,7 @@ TEST(LyraRun, TheRunSaysWhatRanAProcedureAndWhatHadItWaitAgain) {
   ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
   const nlohmann::json stats = ReadJson(file);
   std::map<int, nlohmann::json> by_line;
-  for (const nlohmann::json& entry : stats["procedures"]) {
+  for (const nlohmann::json& entry : ProceduresOf(stats)) {
     by_line[entry.value("line", 0)] = entry;
   }
   const auto woken_by = [&](int line) {
@@ -8939,7 +9153,7 @@ TEST(LyraRun, ATickWakesAScopeOnceForAllItEvaluatesUnderTheClockingEvent) {
     EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
     std::int64_t wakes = 0;
     const nlohmann::json stats = ReadJson(file);
-    for (const nlohmann::json& entry : stats["procedures"]) {
+    for (const nlohmann::json& entry : ProceduresOf(stats)) {
       wakes += entry.value("woken", std::int64_t{0});
     }
     return wakes;
@@ -9037,7 +9251,7 @@ TEST(LyraRun, AConcurrentAssertionAllocatesNothingMoreOnceItsAttemptsEnded) {
   // assertion, and the watchers of what a disable condition reads.
   const auto allocated = [](const nlohmann::json& stats) {
     std::map<std::string, std::int64_t> bytes;
-    for (const nlohmann::json& entry : stats["procedures"]) {
+    for (const nlohmann::json& entry : ProceduresOf(stats)) {
       bytes[std::format(
           "{}:{} {}", entry.value("line", 0), entry.value("column", 0),
           entry.value("construct", ""))] +=
@@ -9053,8 +9267,8 @@ TEST(LyraRun, AConcurrentAssertionAllocatesNothingMoreOnceItsAttemptsEnded) {
             return row.first.ends_with("clocking event");
           }),
       1)
-      << shorter["procedures"].dump(2);
-  EXPECT_EQ(allocated(longer), in_shorter) << longer["procedures"].dump(2);
+      << ProceduresOf(shorter).dump(2);
+  EXPECT_EQ(allocated(longer), in_shorter) << ProceduresOf(longer).dump(2);
   for (const nlohmann::json* stats : {&shorter, &longer}) {
     EXPECT_EQ((*stats)["work"].value("Reactive passes", -1), 0)
         << (*stats)["work"].dump(2);
@@ -9125,7 +9339,7 @@ TEST(LyraRun, AChangeOfOneBitOfANetCostsThatBit) {
   };
   const auto allocated_driving = [](const nlohmann::json& stats) {
     std::int64_t bytes = 0;
-    for (const nlohmann::json& entry : stats["procedures"]) {
+    for (const nlohmann::json& entry : ProceduresOf(stats)) {
       const std::string construct = entry.value("construct", "");
       if (construct == "port connection" ||
           construct == "continuous assignment") {
@@ -9147,7 +9361,7 @@ TEST(LyraRun, AChangeOfOneBitOfANetCostsThatBit) {
       const nlohmann::json shorter = run_for(name, 8);
       const nlohmann::json longer = run_for(name, 24);
       EXPECT_EQ(allocated_driving(longer), allocated_driving(shorter))
-          << longer["procedures"].dump(2);
+          << ProceduresOf(longer).dump(2);
       const std::int64_t written =
           count_beyond(longer, shorter, "net names written");
       EXPECT_GE(written, 16) << longer["work"].dump(2);
@@ -9202,7 +9416,7 @@ TEST(LyraRun, EnteringANamedBlockAllocatesNothing) {
             backend, file.string(), plusargs));
     EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
     std::map<int, std::int64_t> bytes;
-    for (const nlohmann::json& entry : ReadJson(file)["procedures"]) {
+    for (const nlohmann::json& entry : ProceduresOf(ReadJson(file))) {
       bytes[entry.value("line", 0)] +=
           entry.value("bytes_allocated", std::int64_t{0});
     }
