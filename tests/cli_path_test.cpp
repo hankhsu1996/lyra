@@ -5644,6 +5644,56 @@ TEST(LyraRun, ABuildCheckingNoAssertionsRunsAsTheyRunTurnedOff) {
   EXPECT_NE(work_of("asserted.sv", "check"), bare) << bare.dump(2);
 }
 
+// A type is one of the program wherever its name stands (LRM 8.25), and its
+// static properties are initialized before any procedure starts (LRM 10.5). So
+// what a build leaves out of the run takes no type with it: a specialization
+// named only inside an assertion, or only inside a covergroup, is made in a
+// build that leaves those out as it is in one that does not.
+TEST(LyraRun, ABuildLeavingPartsOutMakesTheTypesTheyName) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto& dir = *tmp_or;
+
+  WriteFile(
+      dir / "named.sv",
+      "package P;\n"
+      "  int made = 0;\n"
+      "  class Box #(type T = int, int id = 0);\n"
+      "    static int cell_ = ++made;\n"
+      "    static function bit holds(); return 1; endfunction\n"
+      "  endclass\n"
+      "endpackage\n"
+      "module Test;\n"
+      "  class Local; endclass\n"
+      "  logic clk = 0;\n"
+      "  initial begin\n"
+      "    assert (P::Box#(Local, 1)::holds());\n"
+      "    #1 clk = 1;\n"
+      "    #1 $display(\"made %0d\", P::made);\n"
+      "  end\n"
+      "  assert property (@(posedge clk) P::Box#(Local, 2)::holds());\n"
+      "  covergroup cg @(posedge clk);\n"
+      "    coverpoint P::Box#(Local, 3)::holds();\n"
+      "  endgroup\n"
+      "  cg sampled = new;\n"
+      "endmodule\n");
+  for (const std::string_view options :
+       {"", "--assertions skip", "--covergroups skip",
+        "--assertions skip --covergroups skip"}) {
+    const auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format(
+            "run --backend {} {} --top Test named.sv", backend, options));
+    ASSERT_THAT(ran, ExitedWithCode(0))
+        << backend << ": " << ran.stdout_text << ran.stderr_text;
+    EXPECT_TRUE(ran.stdout_text.contains("made 3\n"))
+        << backend << " " << options << ": " << ran.stdout_text;
+  }
+}
+
 // A build asked to sample no covergroup runs the design as it runs with every
 // covergroup stopped as it is made and never started again (LRM 19.8): the same
 // program built to sample, stopping each instance first, prints what the

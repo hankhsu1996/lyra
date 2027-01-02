@@ -145,7 +145,7 @@ class ClassDeclLowerer {
 
   // Compiles into `compiled` what the run does to each run-time class of the
   // class (LRM 6.22, 8.25), each for the callable the class took for it.
-  // Linking one the run loads resolves each run-time class its own bodies name
+  // Linking one the run loads resolves each run-time class its own text names
   // and what it extends and each interface class it names (LRM 8.26.2);
   // preparing one makes the object holding its static properties, each cell as
   // its type starts (LRM 8.9); initializing it gives each the value its

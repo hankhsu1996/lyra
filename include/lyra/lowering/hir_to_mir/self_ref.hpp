@@ -171,7 +171,7 @@ auto BuildPrimarySuperOfObject(
 
 // The instance at `position` among those the run-time class `run_time_class`
 // is applied to, as the scope every instance is, and the run-time class at
-// `position` among those its bodies name, each added to `block`.
+// `position` among those its text names, each added to `block`.
 auto BuildRunTimeClassInstance(
     const mir::CompilationUnit& unit, mir::Builder block,
     mir::ExprId run_time_class, hir::InstancePosition position) -> mir::ExprId;

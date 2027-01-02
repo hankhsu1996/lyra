@@ -301,13 +301,13 @@ reference -- destroys a distinction a consumer has to read.
     run-time class cannot tell which of these made it.
 
     Those of instances are loaded, each once, as a JVM loads one run-time class per class file and
-    defining loader (JVMS 5.3). A scope loads, as it resolves, the run-time classes its bodies name
+    defining loader (JVMS 5.3). A scope loads, as it resolves, the run-time classes its text names
     and those of the classes it declares, each class those declare included, named or not (invariant
     13), reaching each instance-bound part through a route its unit compiles. Each one loaded is
     then linked (JVMS 5.4): it resolves the run-time classes of what it extends, of each interface
-    class its declaration names, and of each class its bodies name, and fills in what it holds of
-    its supertypes, once for every object of it, as a JVM's run-time class holds its own -- the
-    run-time class of each class of its lineage that has one, from the first such down to itself, as
+    class its declaration names, and of each class its text names, and fills in what it holds of its
+    supertypes, once for every object of it, as a JVM's run-time class holds its own -- the run-time
+    class of each class of its lineage that has one, from the first such down to itself, as
     HotSpot's primary supers, and of every interface class it is of, each once however many ways it
     is reached (LRM 8.26.6.3), as its transitive interfaces. One the program states holds the same,
     worked out as it is stated. Last each is initialized (JVMS 5.5), after each class it extends and
@@ -322,17 +322,23 @@ reference -- destroys a distinction a consumer has to read.
     that list, which its lineage fixes when the program is compiled. A cast toward such a type
     compares the one entry at the type's depth, and toward an interface class searches the set. An
     interface class records nothing, having no storage. A class or interface class another instance
-    declares is named there through a type parameter the instantiating scope binds to it (LRM
-    6.20.3) or through an interface port bound to that instance (LRM 6.18, 25.10); through a port, a
-    reference to it -- as a base, an implemented interface, a constructed or a cast-to type --
-    starts at the first port, in declaration order, bound to that instance, ahead of any
-    hierarchical name that passes through one of that instance's classes: a route starting there
-    reads alike in instances whose ports are bound to different instances, which is what lets them
-    share one body (invariant 15). It is the first port rather than the one the source wrote because
-    the elaborated type keeps only the instance, and two ports bound to one instance name one type
-    of it, so either answers rightly; an instance binding two ports to one instance then reads
-    differently from one binding them to two, and the two take separate bodies. A class the runtime
-    library defines is of no instance whatever it is specialized on, since its definition is
+    declares is named there through an interface port bound to that instance (LRM 6.18, 25.10),
+    through a type parameter the instantiating scope binds to it (LRM 6.20.3), or, in a definition
+    nested in another, as a name of the definition around it (LRM 23.4). Where such an instance
+    stands is known to the instantiating scope alone, so that scope hands the instance each scope
+    its type arguments are types of and the scope declaring its definition, connecting them as it
+    connects the interface ports, and a reference to the type -- as a base, an implemented
+    interface, a constructed or a cast-to type -- passes the fewest ports and handed scopes leading
+    there, a port ahead of a handed scope and the one declared first ahead of the rest. It goes on
+    only from a scope a name could lead through, which the one a handed structure comes from is not,
+    since the structure's fields are all it leads to and the scopes of their types are handed too. A
+    route starting there reads alike in instances given the types of different instances, which is
+    what lets them share one body (invariant 15). It is the first rather than the one the source
+    wrote because the elaborated type keeps only the instance, and two ports bound to one instance
+    name one type of it, so either answers rightly; an instance given one instance twice then reads
+    differently from one given two, and the two take separate bodies. A virtual interface's type
+    stands for no instance, so a type named through one names no object to reach. A class the
+    runtime library defines is of no instance whatever it is specialized on, since its definition is
     compiled before any design and records nothing of one. A class of the coverage library has no
     run-time class either: it keeps nothing per type, and no program names one to cast toward.
 

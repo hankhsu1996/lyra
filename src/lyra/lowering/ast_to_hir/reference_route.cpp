@@ -71,6 +71,7 @@
 #include "lyra/hir/unit_definition.hpp"
 #include "lyra/hir/unit_signature.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/climb.hpp"
 #include "lyra/lowering/ast_to_hir/connected_interface.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
@@ -178,7 +179,7 @@ auto NamedHopAbove(
     return NamedHopUp{
         .hop =
             InstanceHop{
-                .instance = inst,
+                .onto = body,
                 .name = std::string{declared.name},
                 .indices = {inst->arrayPath.begin(), inst->arrayPath.end()}},
         .scope = declared.getHierarchicalParent()};
@@ -216,6 +217,21 @@ auto NotReachedFromHere(source::SpanId span, std::string_view name)
   return diag::Fail(
       span, diag::DiagCode::kUnsupportedExpressionForm,
       "reaching '{}' from here is not yet supported", name);
+}
+
+auto InstanceOfTypeNotReached(
+    source::SpanId span, const slang::ast::Scope& scope)
+    -> std::unexpected<diag::Diagnostic> {
+  if (VirtualInterfaceInstanceOf(InstanceHolding(scope)) != nullptr) {
+    return diag::Fail(
+        span, diag::DiagCode::kUnsupportedClassFeature,
+        "a class that depends on a type reached through a virtual interface "
+        "is not yet supported");
+  }
+  return diag::Fail(
+      span, diag::DiagCode::kUnsupportedClassFeature,
+      "reaching, from here, the instance that holds a type another instance "
+      "declares is not yet supported");
 }
 
 auto UnitLowerer::PublishedLoopOf(
@@ -683,6 +699,10 @@ auto NamesOwnDeclaration(const RouteOrigin& origin) -> bool {
          !PassesAnInterfacePort(origin.written);
 }
 
+auto HandedScopeName(std::size_t position) -> std::string {
+  return std::format("handed scope {}", position);
+}
+
 auto UnitLowerer::StartOf(
     const WalkFrame& frame, const slang::ast::Symbol& found,
     const slang::ast::HierarchicalReference& written) -> RouteOrigin {
@@ -872,7 +892,7 @@ auto UnitLowerer::NamedHopsAlong(
     standing = &bound->instance->body;
     hops.emplace_back(
         NamedHop{InstanceHop{
-            .instance = bound->instance,
+            .onto = standing,
             .name = std::string{port.name},
             .indices = std::move(bound->selects)}});
   }
@@ -956,15 +976,9 @@ auto UnitLowerer::RouteSelecting(
     // Where that scope is the reader's own, the port is this unit's own
     // declaration rather than what a scope published.
     if (std::holds_alternative<InOwnScope>((*onto_holder)->place)) {
-      auto& bound = std::get<InstanceHop>(std::get<NamedHop>(past->front()));
-      past->front() = DeclaredHop{
-          .step =
-              hir::PathStep{
-                  .names = ReservedInterfacePort(port),
-                  .selects = std::move(bound.indices)},
-          .place = InPublishedScope{
-              .scope_class = ScopeClassOfInstance(*bound.instance),
-              .within = {}}};
+      past->front() = ThroughOwnMember(
+          ReservedInterfacePort(port),
+          std::get<InstanceHop>(std::get<NamedHop>(past->front())));
     }
     return ExtendRoute(**std::move(onto_holder), *past);
   }
@@ -1233,7 +1247,7 @@ auto UnitLowerer::DescendPublishedFrom(
         objects->ranges.size() != instance.indices.size()) {
       return false;
     }
-    const hir::ScopeClassId lands_on = ScopeClassOfInstance(*instance.instance);
+    const hir::ScopeClassId lands_on = PublishedClassOf(*instance.onto);
     descended.steps.push_back(
         hir::PublishedStep{
             .names =
@@ -1460,72 +1474,101 @@ auto UnitLowerer::StartInEnclosing(const slang::ast::Scope& scope)
           .passed = passed}};
 }
 
-auto UnitLowerer::StartReaching(const slang::ast::Scope& target)
-    -> std::optional<RouteOrigin> {
-  if (!hir::RootsAnObject(unit_.definition)) return std::nullopt;
-  const std::optional<ReachStart>& start = environment_.ReachOf(target);
-  if (!start.has_value()) return std::nullopt;
-  return std::visit(
-      Overloaded{
-          [](const FromReader&) {
-            return RouteOrigin{.start = FromReader{}, .written = {}};
-          },
-          [&](const FromScope& from) {
-            return RouteOrigin{
-                .start = StartInEnclosing(*from.scope), .written = {}};
-          }},
-      *start);
+auto UnitLowerer::ThroughOwnMember(
+    hir::InterfacePortId member, const InstanceHop& hop) -> DeclaredHop {
+  return DeclaredHop{
+      .step = hir::PathStep{.names = member, .selects = hop.indices},
+      .place = InPublishedScope{
+          .scope_class = PublishedClassOf(*hop.onto), .within = {}}};
 }
 
-auto UnitLowerer::StartThroughPort(const slang::ast::Scope& target)
-    -> std::optional<RouteOrigin> {
-  if (!hir::RootsAnObject(unit_.definition)) return std::nullopt;
-  const slang::ast::Scope* holder = target.getContainingInstance();
-  // Two ports bound to one instance name one type of it (LRM 6.22), so the
-  // first in declaration order answers rightly. It is not always the port the
-  // source wrote, which the elaborated type does not keep, so an instance
-  // binding two ports to one instance reads differently from one binding them
-  // to two.
-  for (const slang::ast::Symbol* member :
-       scope_->asSymbol().as<slang::ast::InstanceBodySymbol>().getPortList()) {
-    const auto* port = member->as_if<slang::ast::InterfacePortSymbol>();
-    if (port == nullptr) continue;
-    const bool bound = std::ranges::any_of(
-        environment_.BindingOf(*port).instances,
-        [&](const slang::ast::InstanceSymbol* instance) {
-          return static_cast<const slang::ast::Scope*>(&instance->body) ==
-                 holder;
-        });
-    if (!bound) continue;
-    return RouteOrigin{
-        .start = FromReader{},
-        .written = {WrittenStep{
-            .element = slang::ast::HierarchicalReference::Element{*port},
-            .expansions_around = 0}}};
+auto UnitLowerer::RouteThroughMembers(
+    const WalkFrame& frame, const ThroughMembers& path,
+    const slang::ast::Scope& target)
+    -> diag::Result<std::optional<ScopeRoute>> {
+  auto onto_reader = RouteToScope(
+      frame, *scope_, RouteOrigin{.start = FromReader{}, .written = {}});
+  if (!onto_reader) return std::unexpected(std::move(onto_reader.error()));
+  if (!onto_reader->has_value()) return std::nullopt;
+
+  // The first member is one this unit declares, and the rest are ones the
+  // instance reached there published.
+  const bool in_own_scope =
+      std::holds_alternative<InOwnScope>((*onto_reader)->place);
+  const slang::ast::Scope* standing = scope_;
+  std::vector<DescentHop> hops;
+  for (const ReachStep& step : path) {
+    auto [hop, own] = std::visit(
+        Overloaded{
+            [&](const PortPassed& passed) {
+              auto bound = BoundInstanceHolding(*passed.port, *passed.onto);
+              if (!bound.has_value()) {
+                throw InternalError(
+                    "UnitLowerer::RouteThroughMembers: a path goes on from an "
+                    "instance bound to the port it passes");
+              }
+              return std::pair{
+                  InstanceHop{
+                      .onto = passed.onto,
+                      .name = std::string{passed.port->name},
+                      .indices = std::move(bound->selects)},
+                  standing == scope_ && in_own_scope
+                      ? std::optional{ReservedInterfacePort(*passed.port)}
+                      : std::nullopt};
+            },
+            [&](const HandedScopePassed& passed) {
+              return std::pair{
+                  InstanceHop{
+                      .onto = passed.onto,
+                      .name = HandedScopeName(passed.position),
+                      .indices = {}},
+                  standing == scope_ && in_own_scope
+                      ? std::optional{ReservedHandedScope(passed.position)}
+                      : std::nullopt};
+            }},
+        step);
+    standing = hop.onto;
+    if (own.has_value()) {
+      hops.emplace_back(ThroughOwnMember(*own, hop));
+    } else {
+      hops.emplace_back(NamedHop{std::move(hop)});
+    }
   }
-  return std::nullopt;
+  auto select_of = LoopSelects(frame, {});
+  if (!select_of) return std::unexpected(std::move(select_of.error()));
+  auto down = NamedHopsDown(*standing, target, *select_of);
+  if (!down.has_value()) return std::nullopt;
+  std::ranges::move(*down, std::back_inserter(hops));
+  return ExtendRoute(**std::move(onto_reader), hops);
 }
 
 auto UnitLowerer::RouteToInstance(
     const WalkFrame& frame, const slang::ast::Scope& scope)
     -> diag::Result<std::optional<ScopeRoute>> {
-  // The standard names a type of another design element only through an
-  // interface port bound to the instance declaring it (LRM 6.18, 25.10), so
-  // where a port of the reader is bound to that instance the route starts
-  // there, and reads alike in instances whose ports are bound to different
-  // instances. The port comes first because a hierarchical name of the reader
-  // passing through one of that instance's classes lands there too, and a
-  // route starting where it lands would read differently in each instance
-  // bound differently. A type of the reader's own instance, or of a scope
-  // enclosing it, is reached the way a name written there is: from the reader
-  // where this unit lays the scope out.
-  std::optional<RouteOrigin> origin =
-      LaidOutByAnotherUnit(scope)
-          ? StartThroughPort(scope)
-          : RouteOrigin{.start = FromReader{}, .written = {}};
-  if (!origin.has_value()) origin = StartReaching(scope);
-  if (!origin.has_value()) return std::nullopt;
-  return RouteToScope(frame, scope, *std::move(origin));
+  // A type of the reader's own instance, or of one standing in it, is reached
+  // the way a name written there is.
+  const auto from_reader = [&] {
+    return RouteToScope(
+        frame, scope, RouteOrigin{.start = FromReader{}, .written = {}});
+  };
+  if (!LaidOutByAnotherUnit(scope)) return from_reader();
+  // A unit that is no design element has no instance to start from.
+  if (!hir::RootsAnObject(unit_.definition)) return std::nullopt;
+  const std::optional<ReachPath>& path = environment_.ReachOf(scope);
+  if (!path.has_value()) return std::nullopt;
+  return std::visit(
+      Overloaded{
+          [&](const ThroughMembers& through) {
+            return through.empty() ? from_reader()
+                                   : RouteThroughMembers(frame, through, scope);
+          },
+          [&](const FromLanding& from) {
+            return RouteToScope(
+                frame, scope,
+                RouteOrigin{
+                    .start = StartInEnclosing(*from.scope), .written = {}});
+          }},
+      *path);
 }
 
 auto UnitLowerer::ReachInstance(
@@ -1545,10 +1588,7 @@ auto UnitLowerer::ReachInstance(
                        ? std::get_if<InPublishedScope>(&route->place)
                        : nullptr;
   if (on == nullptr) {
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedClassFeature,
-        "reaching, from here, the instance that holds a type another "
-        "instance declares is not yet supported");
+    return InstanceOfTypeNotReached(frame.InternSpan(span), scope);
   }
   const hir::TypeId object_type = ScopeClassTypeOf(on->scope_class);
   return hir::InstanceReach{
@@ -1636,13 +1676,19 @@ auto UnitLowerer::RunTimeClassNamedBy(
       .cls = unit_.classes.KeyOf(*id),
       .pattern = std::move(pattern),
       .positions = {}};
-  // Every instance a type `naming` names belongs to is one `naming` is applied
-  // to, since the namespace holding it names no instance of its own (LRM 26.3).
+  // Every instance of the design a type `naming` names belongs to is one
+  // `naming` is applied to, since the namespace holding it names no instance of
+  // its own (LRM 26.3). A type named through a virtual interface is of an
+  // interface and its parameters alone, which `naming` may be applied to
+  // without any instance (LRM 25.9).
   const TypeInstances applied_to = InstancesOf(naming);
   for (const slang::ast::Scope* instance : InstancesOf(cls)) {
     const std::optional<hir::InstancePosition> found =
         applied_to.Find(instance);
     if (!found.has_value()) {
+      if (VirtualInterfaceInstanceOf(InstanceHolding(*instance)) != nullptr) {
+        return InstanceOfTypeNotReached(InternSpan(span), *instance);
+      }
       throw InternalError(
           "UnitLowerer::RunTimeClassNamedBy: a class a namespace holds names a "
           "type of an instance the class is not applied to -- please report "
@@ -1715,6 +1761,27 @@ auto UnitLowerer::RunTimeClassOf(
   return hir::RunTimeClassReach{hir::ScopeRunTimeClass{
       .slot =
           RoutesOf(frame.Current()).run_time_classes.Intern(std::move(slot))}};
+}
+
+auto UnitLowerer::LoadSpecializationsNamedIn(
+    const slang::ast::Scope& holder, const WalkFrame& frame, source::Span span)
+    -> diag::Result<void> {
+  // The order the front end resolves names in follows what asked it first,
+  // anywhere in the design, so they are taken in the order of their names.
+  std::vector<std::pair<DeclarationName, const slang::ast::ClassType*>> named;
+  for (const slang::ast::ClassType* cls :
+       facts_.SpecializationsNamedIn(holder)) {
+    named.emplace_back(DeclarationNameOf(*cls, Names()), cls);
+  }
+  std::ranges::stable_sort(
+      named, {},
+      [](const auto& entry) -> const DeclarationName& { return entry.first; });
+  for (const auto& [name, cls] : named) {
+    if (auto made = RunTimeClassOf(*cls, frame, span); !made) {
+      return std::unexpected(std::move(made.error()));
+    }
+  }
+  return {};
 }
 
 auto UnitLowerer::ClassNamedBy(

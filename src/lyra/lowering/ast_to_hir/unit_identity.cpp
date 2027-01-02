@@ -40,7 +40,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/frontend/library_texts.hpp"
 #include "lyra/hir/class_declaration.hpp"
-#include "lyra/lowering/ast_to_hir/connected_interface.hpp"
+#include "lyra/lowering/ast_to_hir/climb.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 #include "lyra/lowering/ast_to_hir/library_cell.hpp"
 #include "lyra/lowering/ast_to_hir/outside_reach.hpp"
@@ -554,27 +554,37 @@ auto DeclaringCompilationUnit(const slang::ast::Symbol& decl)
 namespace {
 
 auto InstanceOccurrencesOf(const slang::ast::Symbol& type)
-    -> std::vector<const slang::ast::Scope*>;
+    -> std::vector<HandedScope>;
 
 // The instances each part of a type argument belongs to, in the order its
 // parts are reached: a type its declaration identifies is of the instances
-// that declaration is, and a type built of others -- an array's elements, an
-// associative array's elements and then its index (LRM 7.8) -- is of theirs.
+// that declaration is, a structure or union then of those its fields' types
+// are, and a type built of others -- an array's elements, an associative
+// array's elements and then its index (LRM 7.8) -- is of theirs.
 auto InstanceOccurrencesOfType(const slang::ast::Type& type)
-    -> std::vector<const slang::ast::Scope*> {
+    -> std::vector<HandedScope> {
   using slang::ast::SymbolKind;
   const slang::ast::Type& canonical = type.getCanonicalType();
   if (IsIdentifiedByDeclaration(canonical)) {
-    return InstanceOccurrencesOf(canonical);
+    std::vector<HandedScope> reached = InstanceOccurrencesOf(canonical);
+    if (canonical.isStruct() || canonical.isUnion()) {
+      for (const auto& field : MembersOfType<slang::ast::FieldSymbol>(
+               canonical.as<slang::ast::Scope>())) {
+        std::ranges::move(
+            InstanceOccurrencesOfType(field.getType()),
+            std::back_inserter(reached));
+      }
+    }
+    return reached;
   }
   if (canonical.kind == SymbolKind::AssociativeArrayType) {
     const auto& assoc = canonical.as<slang::ast::AssociativeArrayType>();
-    std::vector<const slang::ast::Scope*> reached =
+    std::vector<HandedScope> reached =
         InstanceOccurrencesOfType(assoc.elementType);
     if (assoc.indexType != nullptr) {
-      const std::vector<const slang::ast::Scope*> by_index =
-          InstanceOccurrencesOfType(*assoc.indexType);
-      reached.insert(reached.end(), by_index.begin(), by_index.end());
+      std::ranges::move(
+          InstanceOccurrencesOfType(*assoc.indexType),
+          std::back_inserter(reached));
     }
     return reached;
   }
@@ -586,12 +596,19 @@ auto InstanceOccurrencesOfType(const slang::ast::Type& type)
 
 // Every instance `type` is a type of, as often as something reaches it: the
 // one replicating its declaration, then each specialization's type arguments,
-// the outermost specialization first.
+// the outermost specialization first. A class and a covergroup name types in
+// their text, which other data types do not.
 auto InstanceOccurrencesOf(const slang::ast::Symbol& type)
-    -> std::vector<const slang::ast::Scope*> {
-  std::vector<const slang::ast::Scope*> reached;
+    -> std::vector<HandedScope> {
+  std::vector<HandedScope> reached;
   const slang::ast::Scope& replicating = ReplicatingScope(type);
-  if (IsInstanceScope(replicating)) reached.push_back(&replicating);
+  if (IsInstanceScope(replicating)) {
+    const auto& declared = type.as<slang::ast::Type>();
+    reached.push_back(
+        HandedScope{
+            .scope = &replicating,
+            .leads_on = declared.isClass() || declared.isCovergroup()});
+  }
   std::vector<const slang::ast::ClassType*> specializations;
   for (const slang::ast::Symbol* level = &type;
        level != nullptr && level != &replicating.asSymbol();
@@ -608,9 +625,9 @@ auto InstanceOccurrencesOf(const slang::ast::Symbol& type)
     for (const auto* param : spec->genericParameters) {
       if (const auto* type_param =
               param->as_if<slang::ast::TypeParameterSymbol>()) {
-        const std::vector<const slang::ast::Scope*> by_argument =
-            InstanceOccurrencesOfType(type_param->targetType.getType());
-        reached.insert(reached.end(), by_argument.begin(), by_argument.end());
+        std::ranges::move(
+            InstanceOccurrencesOfType(type_param->targetType.getType()),
+            std::back_inserter(reached));
       }
     }
   }
@@ -660,64 +677,83 @@ auto DeclaredInAnInstance(const slang::ast::Symbol& decl) -> bool {
 
 auto InstancesOf(const slang::ast::Symbol& type) -> TypeInstances {
   TypeInstances instances;
-  for (const slang::ast::Scope* reached : InstanceOccurrencesOf(type)) {
-    instances.Intern(reached);
+  for (const HandedScope& reached : InstanceOccurrencesOf(type)) {
+    instances.Intern(reached.scope);
   }
   return instances;
 }
 
+auto ScopesHandedTo(const slang::ast::InstanceSymbol& inst)
+    -> std::vector<HandedScope> {
+  std::vector<HandedScope> handed;
+  const slang::ast::DefinitionSymbol& definition = inst.getDefinition();
+  if (IsNested(definition)) {
+    handed.push_back(
+        HandedScope{.scope = &BodyDeclaring(definition), .leads_on = true});
+  }
+  for (const auto* argument : InstantiationArguments(inst.body)) {
+    if (const auto* type =
+            argument->symbol.as_if<slang::ast::TypeParameterSymbol>()) {
+      std::ranges::move(
+          InstanceOccurrencesOfType(type->targetType.getType()),
+          std::back_inserter(handed));
+    }
+  }
+  const std::size_t types = handed.size();
+  for (std::size_t i = 0; i < types; ++i) {
+    const slang::ast::Scope& scope = *handed[i].scope;
+    if (handed[i].leads_on &&
+        scope.asSymbol().kind == slang::ast::SymbolKind::GenerateBlock) {
+      handed.push_back(
+          HandedScope{.scope = &InstanceHolding(scope).body, .leads_on = true});
+    }
+  }
+  return handed;
+}
+
 namespace {
 
-// Where `scope` stands within the instance holding it: the generate blocks
-// from that instance's body down to it, none where it is the body.
-auto PathWithinInstance(const slang::ast::Scope& scope) -> std::string {
-  if (scope.asSymbol().kind == slang::ast::SymbolKind::InstanceBody) return {};
-  const std::string holder = InstanceHolding(scope).getHierarchicalPath();
-  return scope.asSymbol().getHierarchicalPath().substr(holder.size());
+// The path of `scope`, a scope of the design hierarchy, as the source names it.
+auto HierarchicalPathOf(const slang::ast::Scope& scope) -> std::string {
+  return scope.asSymbol().kind == slang::ast::SymbolKind::InstanceBody
+             ? InstanceHolding(scope).getHierarchicalPath()
+             : scope.asSymbol().getHierarchicalPath();
 }
 
 // How code of the instance whose body is `body` reaches `scope`, a scope of
-// the design hierarchy, as an identity, where it reaches it lexically: a scope
-// of that instance by its path within it; one standing in an instance an
-// interface port of it is bound to by the first such port in the order the
-// ports are declared, since two ports bound to one instance name one type of
-// it (LRM 6.22), and where among the instances bound there that one stands;
-// and one of an instance enclosing it by how many instances out. None where
-// it reaches `scope` in no such way.
-auto LexicalReach(
+// the design hierarchy a type it names is of, as an identity: each interface
+// port and handed scope it passes, and the path down from there.
+auto ReachIdentity(
     const slang::ast::InstanceBodySymbol& body, const slang::ast::Scope& scope)
-    -> std::optional<std::string> {
-  const slang::ast::InstanceBodySymbol& holder = InstanceBodyHolding(scope);
-  const std::string path = PathWithinInstance(scope);
-  if (&holder == &body) return std::format("here{}", path);
-  for (const slang::ast::Symbol* member : body.getPortList()) {
-    const auto* port = member->as_if<slang::ast::InterfacePortSymbol>();
-    if (port == nullptr) continue;
-    const ConnectedInterface connected =
-        ConnectedInterfaceOf(port->getConnection());
-    const auto found = std::ranges::find_if(
-        connected.instances, [&](const slang::ast::InstanceSymbol* instance) {
-          return &instance->body == &holder;
-        });
-    if (found != connected.instances.end()) {
-      return std::format(
-          "port {}[{}]{}", port->name,
-          std::distance(connected.instances.begin(), found), path);
-    }
+    -> std::string {
+  const std::optional<ReachPath> path = ReaderPaths(body, {}).To(scope);
+  const auto* through =
+      path.has_value() ? std::get_if<ThroughMembers>(&*path) : nullptr;
+  if (through == nullptr) {
+    // A type of a virtual interface's own instance is no object's, so the
+    // interface and its parameters are the whole of what tells it apart.
+    return "nowhere " + HierarchicalPathOf(scope);
   }
-  std::uint32_t levels = 0;
-  for (const slang::ast::Scope* enclosing =
-           InstantiationOf(body).getParentScope();
-       enclosing != nullptr;
-       enclosing =
-           InstantiationOf(InstanceBodyHolding(*enclosing)).getParentScope()) {
-    if (!IsInstanceScope(*enclosing)) break;
-    ++levels;
-    if (&InstanceBodyHolding(*enclosing) == &holder) {
-      return std::format("up {}{}", levels, path);
-    }
+  std::string identity;
+  const slang::ast::Scope* standing = &body;
+  for (const ReachStep& step : *through) {
+    std::visit(
+        Overloaded{
+            [&](const PortPassed& passed) {
+              std::format_to(
+                  std::back_inserter(identity), " port {}[{}]",
+                  passed.port->name, passed.position);
+              standing = passed.onto;
+            },
+            [&](const HandedScopePassed& passed) {
+              std::format_to(
+                  std::back_inserter(identity), " handed {}", passed.position);
+              standing = passed.onto;
+            }},
+        step);
   }
-  return std::nullopt;
+  return identity + " down" +
+         HierarchicalPathOf(scope).substr(HierarchicalPathOf(*standing).size());
 }
 
 }  // namespace
@@ -727,15 +763,11 @@ auto InstancePatternOf(const slang::ast::Symbol& type)
   const TypeInstances instances = InstancesOf(type);
   const slang::ast::Scope& declaring = ReplicatingScope(type);
   std::vector<std::string> pattern;
-  for (const slang::ast::Scope* reached : InstanceOccurrencesOf(type)) {
-    if (IsInstanceScope(declaring)) {
-      if (std::optional<std::string> reach =
-              LexicalReach(InstanceBodyHolding(declaring), *reached)) {
-        pattern.push_back(*std::move(reach));
-        continue;
-      }
-    }
-    pattern.push_back(std::format("at {}", instances.Find(reached)->value));
+  for (const HandedScope& reached : InstanceOccurrencesOf(type)) {
+    pattern.push_back(
+        IsInstanceScope(declaring)
+            ? ReachIdentity(InstanceBodyHolding(declaring), *reached.scope)
+            : std::format("at {}", instances.Find(reached.scope)->value));
   }
   return pattern;
 }

@@ -38,6 +38,13 @@ class GenerateConstructs;
     const slang::ast::InstanceSymbol& inst)
     -> const slang::ast::InstanceSymbol*;
 
+// Whether an object of `a` and one of `b` can exist side by side: both stand in
+// the design, or both in one virtual interface instance, whose objects are
+// those of whichever instance the virtual interface holds.
+[[nodiscard]] auto StandInOneDesign(
+    const slang::ast::InstanceSymbol& a, const slang::ast::InstanceSymbol& b)
+    -> bool;
+
 // Whether the interface instance body `iface` is elaborated as its interface's
 // declaration and its parameters alone make it: no defparam or bind reached it
 // or an instance it holds (LRM 25.9, 23.11), and no configuration changed an

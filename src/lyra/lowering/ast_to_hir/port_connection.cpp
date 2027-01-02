@@ -31,6 +31,7 @@
 #include "lyra/hir/owned_child_step.hpp"
 #include "lyra/hir/published_callable.hpp"
 #include "lyra/hir/published_member.hpp"
+#include "lyra/hir/published_scope.hpp"
 #include "lyra/hir/published_target.hpp"
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/structural_data_object.hpp"
@@ -40,6 +41,7 @@
 #include "lyra/hir/type_id.hpp"
 #include "lyra/hir/unit_signature.hpp"
 #include "lyra/lowering/ast_to_hir/accesses.hpp"
+#include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/climb.hpp"
 #include "lyra/lowering/ast_to_hir/connected_interface.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
@@ -226,6 +228,46 @@ auto ConnectInterfacePort(
           .kind = hir::InterfacePortConnection{
               .endpoint = PublishedMemberRoute(child, std::move(member)),
               .peers = *std::move(peers)}});
+  return {};
+}
+
+// Binds the member of a child instance holding the scope at `position` of those
+// it is handed to `handed`, as a connection binds an interface port: the scope
+// is one this unit names a type of, or one its own instances stand in.
+auto HandScope(
+    UnitLowerer& unit_lowerer, const ConnectedChild& child,
+    const slang::ast::Scope& handed, std::size_t position, WalkFrame frame)
+    -> diag::Result<void> {
+  auto route = unit_lowerer.RouteToInstance(frame, handed);
+  if (!route) return std::unexpected(std::move(route.error()));
+  if (!route->has_value()) {
+    return InstanceOfTypeNotReached(frame.InternSpan(child.span), handed);
+  }
+  const hir::ScopeClassId child_class =
+      unit_lowerer.ScopeClassOf(child.signature->unit_name);
+  const hir::ScopeClassSignature& published =
+      unit_lowerer.Unit().scope_classes.Signature(child_class);
+  const std::optional<hir::PublishedMemberId> member =
+      published.FindMember(HandedScopeName(position), published.class_path);
+  if (!member.has_value()) {
+    throw InternalError(
+        "HandScope: an instance publishes a member for each scope it is "
+        "handed");
+  }
+  frame.current_structural_scope->port_connections.Add(
+      hir::PortConnection{
+          .span = frame.InternSpan(child.span),
+          .instance = child.step,
+          .kind = hir::InterfacePortConnection{
+              .endpoint = PublishedMemberRoute(
+                  child,
+                  unit_lowerer.PublishedMemberLeafOf(child_class, *member)),
+              .peers = {hir::ObjectRoute{
+                  .base = std::move((*route)->base),
+                  .steps = std::move((*route)->steps),
+                  .leaf = hir::ScopeLeaf{
+                      .type = unit_lowerer.ScopeClassTypeOf(
+                          unit_lowerer.PublishedClassOf(handed))}}}}});
   return {};
 }
 
@@ -591,6 +633,14 @@ void ConnectElementPorts(
           published);
       if (!connected) scope.Refuse(std::move(connected.error()));
     }
+  }
+
+  const std::vector<HandedScope> handed = ScopesHandedTo(inst);
+  for (std::size_t position = 0; position < handed.size(); ++position) {
+    const slang::ast::Scope& given = *handed[position].scope;
+    if (!StandInOneDesign(InstanceHolding(given), inst)) continue;
+    auto made = HandScope(unit_lowerer, child, given, position, frame);
+    if (!made) scope.Refuse(std::move(made.error()));
   }
 }
 

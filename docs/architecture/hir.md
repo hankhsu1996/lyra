@@ -35,7 +35,9 @@ visible. The translation away from that vocabulary is the next layer's job, not 
   storage it does not own -- told apart by what the declaration states, LRM 6.5), a variable a body
   declares, an instance member, and an interface port. An interface port is a kind of its own rather
   than an instance member, because the scope is handed the instance it names instead of building one
-  (LRM 25.3), so a route stepping through it continues into whatever unit that instance is of.
+  (LRM 25.3), so a route stepping through it continues into whatever unit that instance is of. A
+  scope an instance is handed for its definition or for a type it is given
+  ([`object_model.md`](object_model.md) invariant 14) is declared as one, being handed the same way.
 - The unit's type pool, a type graph whose every edge is a type identity. A packed array is one
   declared dimension over an element named by its type, so an array of a packed structure carries
   that structure, and the nest bottoms out at a scalar bit, a leaf type of its own (LRM 7.4.1);

@@ -48,6 +48,7 @@ gates_of_one_clock: 520
 generate_blocks_each_asked_once: 64
 instance_array: 512
 instances_bound_into_one_scope: 64
+instances_given_a_type_of_their_parent: 512
 interface_names_each_asked_once: 32
 latches_in_one_scope: 256
 listed_operands: 520
@@ -71,6 +72,7 @@ loop_sizing_by_index: 64
 module_members_reached_by_path: 32
 module_variables: 256
 named_blocks: 256
+names_of_one_specialization: 64
 names_through_loop_blocks: 256
 nested_sequence_and: 64
 package_class_specializations: 64
@@ -90,6 +92,7 @@ record_members_owning_storage: 160
 records_holding_records: 3
 scan_outputs: 1000
 select_depth_by_index: 64
+specializations_named_only_as_types: 64
 tagged_union_members: 520
 task_outputs: 512
 union_members: 256

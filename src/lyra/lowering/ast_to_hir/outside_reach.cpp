@@ -34,10 +34,10 @@ namespace lyra::lowering::ast_to_hir {
 namespace {
 
 // Reads what one instance's own body reaches outside itself: every name it
-// writes that leaves it and where each lands, the classes another instance
-// declares that its types hold, and the parameters of another instance it
-// reads. It visits the body's text the way the body's lowering translates it,
-// so the lowering finds each of these here.
+// writes that leaves it and where each lands, the scopes of other instances the
+// classes its types hold are types of, and the parameters of another instance
+// it reads. It visits the body's text the way the body's lowering translates
+// it, so the lowering finds each of these here.
 struct ReachedOutside : PatternVisitor<ReachedOutside> {
   explicit ReachedOutside(const slang::ast::InstanceBodySymbol& body)
       : body(&body) {
@@ -45,10 +45,10 @@ struct ReachedOutside : PatternVisitor<ReachedOutside> {
 
   const slang::ast::InstanceBodySymbol* body;
   std::vector<ClimbAnchor> landings;
-  std::vector<const slang::ast::Scope*> class_scopes;
+  std::vector<const slang::ast::Scope*> type_scopes;
   std::vector<const slang::ast::ValueSymbol*> foreign_parameters;
-  std::unordered_set<const slang::ast::ClassType*> classes_noted;
-  std::unordered_set<const slang::ast::Scope*> class_scopes_noted;
+  std::unordered_set<const slang::ast::Type*> types_noted;
+  std::unordered_set<const slang::ast::Scope*> type_scopes_noted;
   std::unordered_set<const slang::ast::ValueSymbol*> foreign_parameters_noted;
 
   using PatternVisitor::handle;
@@ -155,17 +155,18 @@ struct ReachedOutside : PatternVisitor<ReachedOutside> {
   void NoteType(const slang::ast::Type& type) {
     const slang::ast::Type& canonical = type.getCanonicalType();
     if (canonical.isClass() || canonical.isCovergroup()) {
-      const slang::ast::Scope& scope = ReplicatingScope(canonical);
-      if (InAnotherInstance(scope) &&
-          class_scopes_noted.insert(&scope).second) {
-        class_scopes.push_back(&scope);
+      // Interface classes may extend one another along many paths to one (LRM
+      // 8.26.6.3), so each class is gone into once.
+      if (!types_noted.insert(&canonical).second) return;
+      for (const slang::ast::Scope* scope : InstancesOf(canonical)) {
+        if (InAnotherInstance(*scope) &&
+            type_scopes_noted.insert(scope).second) {
+          type_scopes.push_back(scope);
+        }
       }
       // A class reaches the instance of what it extends and of each interface
-      // class it names (LRM 6.22, 8.26.2), which may be another's. Interface
-      // classes may extend one another along many paths to one (LRM
-      // 8.26.6.3), so each class is gone into once.
-      if (const auto* cls = canonical.as_if<slang::ast::ClassType>();
-          cls != nullptr && classes_noted.insert(cls).second) {
+      // class it names (LRM 6.22, 8.26.2), which may be another's.
+      if (const auto* cls = canonical.as_if<slang::ast::ClassType>()) {
         if (const slang::ast::Type* base = cls->getBaseClass()) {
           NoteType(*base);
         }
@@ -241,7 +242,7 @@ auto OutsideReachOf(const slang::ast::InstanceSymbol& inst) -> OutsideReach {
   }
   return OutsideReach{
       .landings = std::move(reached.landings),
-      .class_scopes = std::move(reached.class_scopes),
+      .type_scopes = std::move(reached.type_scopes),
       .foreign_parameters = std::move(reached.foreign_parameters)};
 }
 

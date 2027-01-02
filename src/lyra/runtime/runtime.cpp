@@ -287,7 +287,7 @@ void Runtime::EndResolution() {
   }
   declared_nets_ = {};
   carried_drives_.DesignResolved();
-  // Each scope loads the types of instances its bodies name as it resolves, and
+  // Each scope loads the types of instances its text names as it resolves, and
   // once every scope has, each is linked: what it extends and names is a type
   // of instances the whole tree reaches.
   run_time_classes_.Link();

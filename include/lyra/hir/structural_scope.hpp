@@ -421,7 +421,7 @@ struct ViewPlaceRoute {
 
 // Every walk one scope's names take, gathered while its bodies are lowered and
 // handed to the scope whole, a table per use a name is put to; and the
-// run-time classes those bodies name (LRM 6.22, 8.25), each loaded once the
+// run-time classes its text names (LRM 6.22, 8.25), each loaded once the
 // routes it reaches its instances by are bound, and kept by the scope.
 struct ScopeRoutes {
   RouteTable<DataLeaf, RoutedValueRefId> values;
@@ -515,13 +515,15 @@ struct InstanceMemberDecl {
   auto operator==(const InstanceMemberDecl&) const -> bool = default;
 };
 
-// An interface port's internal name (LRM 25.3). The scope names instances of
-// another unit that it neither owns nor builds; the parent binds them during
-// elaboration, the way it binds a `ref` port's internal name to the connected
-// variable. `array_dims` is empty for a port standing for one instance and
-// holds the range each dimension declares, outermost first, for a port
-// carrying one: the port is one member however many instances it stands for,
-// holding a handle on each.
+// An interface port's internal name (LRM 25.3), or the member holding a scope
+// the instance is handed because its definition or a type it is given is
+// declared there (LRM 23.4, 6.20.3). The scope names instances of another unit
+// that it neither owns nor builds; the parent binds them during elaboration,
+// the way it binds a `ref` port's internal name to the connected variable.
+// `array_dims` is empty for a port standing for one instance and holds the
+// range each dimension declares, outermost first, for a port carrying one: the
+// port is one member however many instances it stands for, holding a handle on
+// each.
 struct InterfacePortDecl {
   std::string name;
   std::vector<UnpackedRange> array_dims;
@@ -582,8 +584,9 @@ struct DataPortConnection {
 };
 
 // A connection binding a child's interface port to the interface instances it
-// names (LRM 25.3). No value crosses in either direction, so there is nothing
-// to drive and nothing to wait on: `endpoint` reaches the child's port member
+// names (LRM 25.3), or the member a child holds a handed scope by to that
+// scope. No value crosses in either direction, so there is nothing to drive and
+// nothing to wait on: `endpoint` reaches the child's port member
 // and each of `peers` reaches one instance bound there, each bound once, the
 // way a `ref` port's alias is. A port carrying a range is bound to as many
 // instances as it stands for, in the order its coordinates count them (LRM

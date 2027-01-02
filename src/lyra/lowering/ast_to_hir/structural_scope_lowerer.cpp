@@ -576,6 +576,7 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
   std::vector<hir::DescribedDataObject> written =
       DefineWrittenStatics(declarations.written_statics, frame);
   if (refused_) return std::nullopt;
+  Owner().DefineHandedScopes(*slang_scope_, scope);
 
   // Structural members (variables, instances, generates, subroutine bodies)
   // are lowered before the members that name them (processes, continuous
@@ -629,6 +630,13 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
   // exists so its source and child-side endpoint resolve regardless of source
   // order.
   PopulatePortConnections(*slang_scope_, frame);
+
+  if (auto loaded = Owner().LoadSpecializationsNamedIn(
+          *slang_scope_, frame,
+          frontend::PointSpanOf(slang_scope_->asSymbol().location));
+      !loaded) {
+    Refuse(std::move(loaded.error()));
+  }
 
   // What follows reads every declaration of the scope as defined, which a
   // refused member may have left undefined.

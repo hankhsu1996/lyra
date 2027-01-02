@@ -33,8 +33,9 @@ conflation.
   phase with no work in a class is an entry with no statements rather than an absent one, so the
   runtime calls every entry and no consumer carries a case for a missing one. Whether an empty entry
   is worth emitting is the question of whatever removes dead code, asked there once. The entry
-  connecting the interface ports of a scope's instances is no phase's, since Resolve runs it as
-  often as a port is asked for, and a scope connecting none states none.
+  connecting the interface ports of a scope's instances, and the scopes they are handed, is no
+  phase's, since Resolve runs it as often as one is asked for, and a scope connecting none states
+  none.
 - The rule that a generated constructor allocates the instance shell only -- each storage cell with
   its declared representation and its language default, firing nothing; port endpoint placeholders;
   the child table -- and runs no SystemVerilog semantic logic.
@@ -138,8 +139,10 @@ the scopes, nor over the connections of one, has each made before it is read. So
 port asks for that port, and the scope around the instance declaring it makes that one connection,
 whose own steps ask for the ports they pass in the same way; what nobody asked for is connected when
 the walk reaches the scope. Each is made once, and the asking ends, since the front end has followed
-the same names to an interface instance. A scope states these connections in an entry of its own,
-and one that connects no port states none.
+the same names to an interface instance. A scope an instance is handed
+([`object_model.md`](object_model.md) invariant 14) is connected the same way, since a route may
+pass it as it passes a port. A scope states these connections in an entry of its own, and one that
+connects nothing states none.
 
 Resolve also attaches every driver, local or cross-unit -- they differ only in whether a route is
 traversed first -- and joins the nets each port connection merging nets and each `alias` places in
@@ -154,19 +157,21 @@ in place before any initializer or process could call one ([`callable.md`](calla
 scopes it stands under ([`assertions.md`](assertions.md)), since a task an initializer calls selects
 by where statements stand in the hierarchy, which elaboration fixed.
 
-Each scope also loads the run-time class of every type of instances its bodies name
+Each scope also loads the run-time class of every type of instances its text names
 ([`object_model.md`](object_model.md) invariant 14) -- a class it declares among them, and each
 class that one declares, whether or not anything names it, since its static properties are
-initialized regardless (LRM 10.5) -- reaching each instance through a route it has just bound. Once
-every scope has, the run links each one loaded: it resolves the run-time classes of what the class
-extends, of the interface classes its declaration names and of the classes its bodies name, which
-may load more, and makes its static properties at their defaults. One of a specialization is linked
-from the pattern the design root states for it, which says what its code names in terms of the
-instances it is loaded for. A run-time class of no instance is stated whole by the design root, so
-nothing loads or links it. Which run-time classes exist then depends on no order the walk took,
-since a type is one whichever scope loaded it first. The same moment fixes the ranges each net's
-positions are cut into: a connection or a driver may cut one only while the walk runs, so the run
-reads them as they stood when it ended.
+initialized regardless (LRM 10.5) -- reaching each instance through a route it has just bound. What
+its text names is every name the front end resolved there, a dimension's and a type argument's
+included, and not what its bodies evaluate, so leaving assertions or covergroups out of a build
+takes no type with them. Once every scope has, the run links each one loaded: it resolves the
+run-time classes of what the class extends, of the interface classes its declaration names and of
+the classes its text names, which may load more, and makes its static properties at their defaults.
+One of a specialization is linked from the pattern the design root states for it, which says what
+its code names in terms of the instances it is loaded for. A run-time class of no instance is stated
+whole by the design root, so nothing loads or links it. Which run-time classes exist then depends on
+no order the walk took, since a type is one whichever scope loaded it first. The same moment fixes
+the ranges each net's positions are cut into: a connection or a driver may cut one only while the
+walk runs, so the run reads them as they stood when it ended.
 
 Nothing runs between Resolve and Initialize, because nothing is left to check there: whether a route
 reaches a constructed object is the front end's, so is how many drivers a net may have
@@ -256,9 +261,9 @@ begins, so the engine's loop is unchanged (`scheduling.md`).
    class's unit, so stating a connection never requires the other endpoint to exist, and nothing
    runs it before Resolve.
 4. **Resolve respects dependency order.** A reference whose route reads another reference is bound
-   after that reference. The top-down walk realizes this for every reference but an interface port,
-   which the scope connecting it binds when it is first asked for; a route neither orders is
-   admitted only with a mechanism that does.
+   after that reference. The top-down walk realizes this for every reference but an interface port
+   or a handed scope, which the scope connecting it binds when it is first asked for; a route
+   neither orders is admitted only with a mechanism that does.
 5. **Resolve ends at a design-wide barrier.** No reference observable at or after Initialize is
    unbound or a reference to another reference, and every join and driver is in place. Serves LRM 4:
    an initializer is simulation and must read the connected design.
