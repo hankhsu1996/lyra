@@ -21,6 +21,7 @@
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
+#include "lyra/lowering/hir_to_mir/loop_preheader.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/real_literal.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
@@ -108,7 +109,9 @@ auto WholeExprs(std::span<const LoopStep> steps)
 auto LowerLoopBody(
     ProcessLowerer& process, const WalkFrame& frame, hir::StmtId body,
     BreakTarget& leaves) -> diag::Result<mir::Block> {
-  return LowerStmtIntoChildScope(process, frame.WithBreakLeaving(leaves), body);
+  LoopPreheader preheader(frame.Builder().Body());
+  return LowerStmtIntoChildScope(
+      process, frame.WithLoop(leaves, preheader), body);
 }
 
 // One pass of a `for` whose steps are statements: the body, and then the
@@ -120,9 +123,10 @@ auto LowerPassWithSteps(
   mir::Block pass;
   mir::Builder statements(pass, frame.span);
   BreakTarget body_leaves(*frame.bindings);
+  LoopPreheader preheader(frame.Builder().Body());
   auto lowered = LowerStmtIntoChildScope(
-      process, frame.WithBreakLeaving(leaves).WithContinueLeaving(body_leaves),
-      body);
+      process,
+      frame.WithLoop(leaves, preheader).WithContinueLeaving(body_leaves), body);
   if (!lowered) return std::unexpected(std::move(lowered.error()));
   statements.AppendStmt(
       mir::BlockStmt{

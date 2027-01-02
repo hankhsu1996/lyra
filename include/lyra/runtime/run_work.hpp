@@ -40,6 +40,7 @@ class PositionReaders;
 class RuntimeEffects;
 class Schedulable;
 class Scope;
+class WatchingAwaiter;
 struct WaitMembership;
 
 // What the passes of one region did over the whole run.
@@ -73,6 +74,10 @@ struct RunWork {
   // triggered, an object expiring, the net change an interval left.
   std::uint64_t changes_told = 0;
   std::uint64_t memberships_reached = 0;
+  // Those of a wait inside a process's text that nothing was stopped at, where
+  // the occurrence was no event: what waits there ran, lay in a queue, was
+  // suspended, or was stopped at another of its waits.
+  std::uint64_t memberships_reached_while_not_waiting = 0;
   std::uint64_t executions_woken = 0;
   // How many times a process that waits for a clock's edge with others ran for
   // one, at the edge or late, which follows what changed and not how many edges
@@ -190,6 +195,9 @@ struct ProcedureWork {
   // among them.
   std::uint64_t told_nothing = 0;
   std::uint64_t woken = 0;
+  // How many times an occurrence reached one of the waits its executions built
+  // while none was stopped there.
+  std::uint64_t reached_while_not_waiting = 0;
   // Of a procedure that waits at one place of its text, each place of that
   // wait, in its order. It is woken through none of them where it is carried
   // on or started again. Of one that ran with others as one and then by itself,
@@ -304,6 +312,10 @@ struct KeptWork {
       std::vector<
           const WaitMembership*, UncountedAllocator<const WaitMembership*>>>
       waits_laid_out;
+  // The work of the procedure that built each wait an execution stops at, which
+  // the wait itself knows only while one is stopped there. One built where
+  // another lay replaces it.
+  UncountedMap<const WatchingAwaiter*, ProcedureWork*> waits_built;
   UncountedMap<const Scope*, Usage> scopes;
   // The scopes being built, innermost last, each with what was charged before
   // it: a scope's construction begins and ends in two calls with no frame of
@@ -351,6 +363,10 @@ struct KeptWork {
       const Schedulable& scheduled,
       base::FunctionRef<void(ProcedureWork&)> count);
   void CountWoken(const Schedulable& scheduled);
+  // `wait` was built by what `procedure` runs.
+  void WaitBuilt(const WatchingAwaiter& wait, ProcedureRef procedure);
+  // An occurrence reached `wait` while nothing was stopped there.
+  void CountReachedWhileNotWaiting(const WatchingAwaiter& wait);
   // Where a run of a procedure is counted, or of what runs as one; nowhere for
   // a reaction running several as one, which has each of them counted by
   // itself.

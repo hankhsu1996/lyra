@@ -7626,6 +7626,156 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       << both.stderr_text;
 }
 
+// The stops of one loop at the same event are stops at one wait, so what an
+// event costs does not follow how many of them the loop has. Stops at events
+// that differ, in the variable, the part, the edge or what a qualifier reads,
+// wait apart.
+TEST(LyraRun, StopsOfALoopAtOneEventCostWhatOneStopDoes) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+
+  // The waits forty changes of the clock and its bits reach.
+  const auto visits = [&](std::string_view stem, std::string_view body) {
+    WriteFile(
+        dir / std::format("{}.sv", stem),
+        std::format(
+            "module Test;\n"
+            "  logic clk = 0, en = 1;\n"
+            "  logic [3:0] bits = 0;\n"
+            "  int n = 0;\n"
+            "  initial forever begin {} end\n"
+            "  initial begin\n"
+            "    repeat (40) begin #1 clk = ~clk; bits = ~bits; end\n"
+            "    #1 $finish;\n"
+            "  end\n"
+            "endmodule\n",
+            body));
+    const std::filesystem::path stats_file = dir / std::format("{}.json", stem);
+    const auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format(
+            "run --backend {} --runtime-statistics --top Test {}.sv -- "
+            "+lyra+stats={}",
+            backend, stem, stats_file.string()));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    return ReadJson(stats_file)["work"].value("memberships reached", -1);
+  };
+
+  struct Event {
+    std::string_view name;
+    std::string_view stop;
+  };
+  constexpr std::array kShared{
+      Event{.name = "edge", .stop = "@(posedge clk)"},
+      Event{.name = "change", .stop = "@(clk)"},
+      Event{.name = "slice", .stop = "@(bits[2:1])"},
+      Event{.name = "bit_edge", .stop = "@(negedge bits[3])"},
+      Event{.name = "list", .stop = "@(posedge clk or bits[0])"},
+  };
+  for (const Event& event : kShared) {
+    SCOPED_TRACE(event.name);
+    const int once =
+        visits(std::format("{}_1", event.name), std::format("{};", event.stop));
+    EXPECT_GT(once, 0);
+    EXPECT_EQ(
+        visits(
+            std::format("{}_3", event.name),
+            std::format("{0}; n++; if (n > 5) {0}; n++; {0};", event.stop)),
+        once);
+  }
+  // The order a list names its events in means nothing.
+  EXPECT_EQ(
+      visits(
+          "reordered",
+          "@(posedge clk or bits[0]); n++; @(bits[0] or posedge clk);"),
+      visits("in_order", "@(posedge clk or bits[0]);"));
+
+  struct Pair {
+    std::string_view name;
+    std::string_view first;
+    std::string_view second;
+  };
+  constexpr std::array kApart{
+      Pair{
+          .name = "edges",
+          .first = "@(posedge clk)",
+          .second = "@(negedge clk)"},
+      Pair{.name = "parts", .first = "@(bits[0])", .second = "@(bits[1])"},
+      Pair{
+          .name = "qualified",
+          .first = "@(posedge clk)",
+          .second = "@(posedge clk iff en)"},
+      Pair{.name = "variables", .first = "@(clk)", .second = "@(bits)"},
+  };
+  for (const Pair& pair : kApart) {
+    SCOPED_TRACE(pair.name);
+    const int first = visits(
+        std::format("{}_first", pair.name), std::format("{};", pair.first));
+    const int second = visits(
+        std::format("{}_second", pair.name), std::format("{};", pair.second));
+    EXPECT_EQ(
+        visits(
+            std::format("{}_both", pair.name),
+            std::format("{}; n++; {};", pair.first, pair.second)),
+        first + second);
+  }
+}
+
+// An occurrence that reaches a wait of a process stopped at another of its
+// waits is counted, for the run and for the procedure that built the wait.
+TEST(LyraRun, AWaitReachedWhileItsProcessIsStoppedElsewhereIsCounted) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+
+  // The process on line 3 waits for the enable through ten changes of the
+  // clock, is woken by the enable and by the next change of the clock, and
+  // waits for the enable again through the last five. Those on the lines after
+  // it wait for the clock alone, or for it and then an end that never comes, so
+  // that one is reached by all but the first change while it waits elsewhere.
+  WriteFile(
+      dir / "elsewhere.sv",
+      "module Test;\n"
+      "  logic clk = 0, en = 0, never = 0; int n [3];\n"
+      "  initial forever begin @(en); @(clk); n[0]++; end\n"
+      "  always @(clk) n[1]++;\n"
+      "  initial forever begin @(clk); @(never); n[2]++; end\n"
+      "  initial begin\n"
+      "    repeat (10) #1 clk = ~clk;\n"
+      "    #1 en = 1;\n"
+      "    repeat (6) #1 clk = ~clk;\n"
+      "    #1 if (n[0] != 1 || n[1] != 16 || n[2] != 0) $fatal(1);\n"
+      "  end\n"
+      "endmodule\n");
+  const std::filesystem::path stats_file = dir / "elsewhere.json";
+  const auto ran = RunLyraFrom(
+      lyra, dir,
+      std::format(
+          "run --backend {} --runtime-statistics --top Test elsewhere.sv -- "
+          "+lyra+stats={}",
+          backend, stats_file.string()));
+  ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+  const nlohmann::json stats = ReadJson(stats_file);
+  std::map<int, int> by_line;
+  for (const nlohmann::json& entry : stats["procedures"]) {
+    by_line[entry.value("line", 0)] =
+        entry.value("reached_while_not_waiting", -1);
+  }
+  EXPECT_EQ(by_line[3], 15) << stats.dump(2);
+  EXPECT_EQ(by_line[4], 0) << stats.dump(2);
+  EXPECT_EQ(by_line[5], 15) << stats.dump(2);
+  EXPECT_EQ(
+      stats["work"].value("memberships reached while not waiting", -1), 30)
+      << stats["work"].dump(2);
+}
+
 // A change of an object connected to N others is carried by one value written,
 // which all of them are read through, whatever N is. One of them that a force
 // holds or a covergroup watches has a value of its own, written beside it, and

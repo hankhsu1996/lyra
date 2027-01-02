@@ -15,7 +15,8 @@ long each tool the build ran took, and for a program's run the procedures that
 took the most time, each named by what the source writes it as and where, the
 same added up over every instance of the text they are written as and over
 every procedure of each construct, the texts whose runs told nothing most often
-with what woke them and why they waited on it, the `randomize()` calls that took
+with what woke them and why they waited on it, the texts whose waits changes
+reached while nothing was stopped there, the `randomize()` calls that took
 the most time with what one of them asks of the solver, what those calls drew by
 kind of constraint with nothing the design names, and the scopes that allocated
 the most. A table prints the rows that cost the most, 20 of them or as many as
@@ -263,6 +264,35 @@ def runs_for_nothing(procedures, rows):
     )
 
 
+def visits_for_nothing(procedures, rows):
+    """The texts whose waits changes reached while the process was not stopped
+    there."""
+    texts = [
+        (text, sum(p["reached_while_not_waiting"] for p in group), group)
+        for text, group in grouped_by(procedures, text_of).items()
+    ]
+
+    def show(entry):
+        (as_written, written_at), reached, group = entry
+        print(
+            f"  {as_written:<48}{written_at:<32}{reached:>10} times, and woken"
+            f"{sum(p['woken'] for p in group):>11}"
+        )
+
+    print()
+    print(
+        "waits reached while not waited at, by written text: a change reached "
+        "a wait of a process that was not stopped there"
+    )
+    print_costliest(
+        [entry for entry in texts if entry[1]],
+        rows,
+        lambda entry: entry[1],
+        show,
+        lambda count: f"{count} such visits",
+    )
+
+
 def kinds_drawn(calls, rows):
     """What the `randomize()` calls drew, by kind of constraint and with nothing
     the design names, so a table of a design that is not public may be shown."""
@@ -355,6 +385,7 @@ def owners(stats, rows):
     )
 
     runs_for_nothing(procedures, rows)
+    visits_for_nothing(procedures, rows)
 
     def show_construct(entry):
         construct, summed = entry

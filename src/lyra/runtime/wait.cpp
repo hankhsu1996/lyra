@@ -14,11 +14,14 @@
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/joined_reactions.hpp"
+#include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/observation.hpp"
 #include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/region.hpp"
+#include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/running_state.hpp"
+#include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/trigger.hpp"
@@ -169,6 +172,10 @@ auto Awaiter::RunsAgainOnAChangeItMakes() const -> bool {
 
 WatchingAwaiter::WatchingAwaiter(OnResuming on_resuming, std::size_t places)
     : Awaiter(on_resuming), memberships_(places) {
+  if constexpr (kKeepsStatistics) {
+    TheKeptWork().WaitBuilt(
+        *this, AsRuntime(CurrentRuntime()).RunningProcedure());
+  }
 }
 
 auto WatchingAwaiter::EndsWait(const WaitMembership& membership) -> bool {

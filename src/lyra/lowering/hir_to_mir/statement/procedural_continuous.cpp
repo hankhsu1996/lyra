@@ -19,6 +19,7 @@
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/deferred_effect.hpp"
+#include "lyra/lowering/hir_to_mir/loop_preheader.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
@@ -234,9 +235,10 @@ auto LowerProceduralContinuousAssignStmt(
   } else {
     mir::Block wait_block;
     mir::Builder wait_block_builder = body.Into(wait_block);
+    LoopPreheader preheader(body.Body());
     auto waited = BuildContinuousWaitStmt(
         wait_block_builder,
-        closure.Frame().WithLoopPreheader(&body.Body()).WithBlock(&wait_block),
+        closure.Frame().WithLoopPreheader(preheader).WithBlock(&wait_block),
         process, pca.sensitivity_list);
     if (!waited) return std::unexpected(std::move(waited.error()));
     wait_block_builder.AppendStmt(*std::move(waited));

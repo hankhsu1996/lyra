@@ -114,6 +114,24 @@ The file holds the same for each procedure by itself: `told_nothing` beside `run
 through each of its `inputs`, with whether it waits on a `part`, and `asked`, `stopped_waiting`,
 `waited_again` by reason, and `waits_on_every_input` where it waited on every one throughout.
 
+### Changes that reached a process not waiting for them
+
+A process that stops inside a loop is reached by a change of what any of those stops waits for,
+wherever it is then: stopped at another of them, in a delay, suspended, or woken and not yet run.
+The table `waits reached while not waited at` lists, by written text, how many such visits its
+procedures had:
+
+```text
+waits reached while not waited at, by written text: a change reached a wait of a process that was not stopped there
+  initial procedure             top.sv:3:3             15 times, and woken          2
+```
+
+The time of a visit is part of the time of whatever made the change, so it shows in no time of the
+process listed here. The counts of the run's own work give the total as
+`memberships reached while not waiting`, with the visits of what a declaration's initializer
+started, which no procedure runs, beside `memberships reached`, which counts every visit. In the
+file it is each procedure's `reached_while_not_waiting`.
+
 ### How a call is answered
 
 Two options say how a program's calls may be answered. `+lyra+randomize+nodes=<n>` sets how large a

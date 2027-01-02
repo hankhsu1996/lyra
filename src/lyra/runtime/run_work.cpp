@@ -123,6 +123,9 @@ auto CountsOf(const RunWork& work) -> std::vector<Count> {
   counts.push_back(
       {.kind = "memberships reached", .count = work.memberships_reached});
   counts.push_back(
+      {.kind = "memberships reached while not waiting",
+       .count = work.memberships_reached_while_not_waiting});
+  counts.push_back(
       {.kind = "executions woken", .count = work.executions_woken});
   counts.push_back(
       {.kind = "clocked processes run", .count = work.clocked_processes_run});
@@ -273,14 +276,16 @@ auto ProceduresText(const KeptWork& kept, RuntimeEffects& run) -> std::string {
         std::format(
             "{{\"scope\": {}, \"construct\": {}, \"name\": {}, \"file\": {}, "
             "\"line\": {}, \"column\": {}, \"runs\": {}, \"told_nothing\": {}, "
-            "\"woken\": {}, \"inputs\": [{}], \"asked\": {}, "
+            "\"woken\": {}, \"reached_while_not_waiting\": {}, "
+            "\"inputs\": [{}], \"asked\": {}, "
             "\"stopped_waiting\": {}, \"waited_again\": {{{}}}, {}{}}}",
             JsonString(ScopeName(work.procedure.scope)),
             JsonString(described->construct), JsonString(described->name),
             JsonString(at.IsValid() ? at.File() : ""),
             at.IsValid() ? at.Line() : 0, at.IsValid() ? at.Column() : 0,
-            work.runs, work.told_nothing, work.woken, InputsText(work, names),
-            work.asked, work.stopped_waiting, WaitedAgainText(work),
+            work.runs, work.told_nothing, work.woken,
+            work.reached_while_not_waiting, InputsText(work, names), work.asked,
+            work.stopped_waiting, WaitedAgainText(work),
             work.waits_on_every_input.has_value()
                 ? std::format(
                       R"("waits_on_every_input": {}, )",
@@ -450,6 +455,15 @@ void KeptWork::ForEachWorkOf(
 void KeptWork::CountWoken(const Schedulable& scheduled) {
   auto count = [](ProcedureWork& work) { ++work.woken; };
   ForEachWorkOf(scheduled, base::FunctionRef<void(ProcedureWork&)>(count));
+}
+
+void KeptWork::WaitBuilt(const WatchingAwaiter& wait, ProcedureRef procedure) {
+  waits_built.insert_or_assign(&wait, &WorkOf(procedure));
+}
+
+void KeptWork::CountReachedWhileNotWaiting(const WatchingAwaiter& wait) {
+  ++counts.memberships_reached_while_not_waiting;
+  ++waits_built.at(&wait)->reached_while_not_waiting;
 }
 
 auto KeptWork::WorkOfRun(ProcedureRef procedure) -> ProcedureWork* {

@@ -46,6 +46,7 @@
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
 #include "lyra/lowering/hir_to_mir/idempotent_body.hpp"
+#include "lyra/lowering/hir_to_mir/loop_preheader.hpp"
 #include "lyra/lowering/hir_to_mir/named_scope.hpp"
 #include "lyra/lowering/hir_to_mir/only_accesses_storage.hpp"
 #include "lyra/lowering/hir_to_mir/passing.hpp"
@@ -382,8 +383,9 @@ auto LowerForeverProcess(
   if (!after_body) return std::unexpected(std::move(after_body.error()));
   mir::Block body_block;
   {
+    LoopPreheader preheader(code.Body());
     const WalkFrame body_frame =
-        entry_frame.WithLoopPreheader(&code.Body()).WithBlock(&body_block);
+        entry_frame.WithLoopPreheader(preheader).WithBlock(&body_block);
     auto lowered = LowerStraightLineBodyInto(process, body_frame);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
     (*after_body)(body_frame.Builder());
