@@ -611,7 +611,7 @@ class WakeFinder {
             [&](const WatchingAwaiter& awaiter) {
               if (const Activation* parked = awaiter.Parked()) {
                 Woke(
-                    ProcedureOf(parked->Context().procedure).id,
+                    NumberOf(parked->Procedure()),
                     awaiter.RunsAgainOnAChangeItMakes());
               }
             }},

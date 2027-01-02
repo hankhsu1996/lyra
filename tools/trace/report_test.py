@@ -19,7 +19,8 @@ def usage(busy_ns):
     return {"busy_ns": busy_ns, "bytes_allocated": busy_ns}
 
 
-def procedure(line, scope="Top", **stated):
+def procedure(line, scope="Top", inputs=(), **stated):
+    """One procedure by all a run says of it, in whichever table it says it."""
     return {
         "scope": scope,
         "construct": "continuous assignment",
@@ -27,21 +28,24 @@ def procedure(line, scope="Top", **stated):
         "file": "top.sv",
         "line": line,
         "column": 10,
+        "for_assertions": False,
+        "inputs": [name for name, _ in inputs],
+        "woken_through": [woken for _, woken in inputs],
+        "waits_on_every_input": None,
         "runs": 0,
         "told_nothing": 0,
         "woken": 0,
         "reached_while_not_waiting": 0,
-        "inputs": [],
         "asked": 0,
         "stopped_waiting": 0,
-        "waited_again": {},
+        "waited_again": [],
         **usage(0),
         **stated,
     }
 
 
-def read(name, woken, part=False):
-    return {"name": name, "part": part, "woken": woken}
+def read(name, woken, part=False, scopes_out=0):
+    return {"name": name, "scopes_out": scopes_out, "part": part}, woken
 
 
 def drawn(width, drawing):
@@ -93,12 +97,59 @@ def summary(stats, *options):
     return tables
 
 
+TEXT = ("construct", "name", "file", "line", "column", "for_assertions")
+COUNTED = (
+    "runs",
+    "told_nothing",
+    "woken",
+    "reached_while_not_waiting",
+    "asked",
+    "stopped_waiting",
+    "busy_ns",
+    "bytes_allocated",
+    "woken_through",
+    "waited_again",
+)
+WAITED_AGAIN_BECAUSE = ["a run of it made a change", "it was forced"]
+
+
 def run_of(procedures=(), calls=(), scopes=()):
+    """The statistics of a run of `procedures`, with those of the scopes, a name
+    and a cost each, that are not already a procedure's."""
+    paths, texts, waits, rows = [], [], [], []
+
+    def position(table, value):
+        if value not in table:
+            table.append(value)
+        return table.index(value)
+
+    for one in procedures:
+        wait = {"inputs": one["inputs"]}
+        if one["waits_on_every_input"] is not None:
+            wait["waits_on_every_input"] = one["waits_on_every_input"]
+        rows.append(
+            [
+                None if one["scope"] is None else position(paths, one["scope"]),
+                position(texts, {key: one[key] for key in TEXT}),
+                position(waits, wait),
+                *(one[key] for key in COUNTED),
+            ]
+        )
+    costs = dict(scopes)
     return {
         "run": usage(0),
-        "procedures": list(procedures),
+        "waited_again_because": WAITED_AGAIN_BECAUSE,
+        "scopes": {
+            "columns": ["scope", "busy_ns", "bytes_allocated"],
+            "rows": [
+                [path, costs.get(path, 0), costs.get(path, 0)]
+                for path in (*paths, *(path for path in costs if path not in paths))
+            ],
+        },
+        "procedures": {"columns": ["scope", "text", "wait", *COUNTED], "rows": rows},
+        "texts": texts,
+        "waits": waits,
         "randomize_calls": list(calls),
-        "scopes": list(scopes),
     }
 
 
@@ -116,11 +167,17 @@ class EachTableShowsTheCostliestRows(unittest.TestCase):
         return summary(
             run_of(
                 [
-                    procedure(line, runs=cost, told_nothing=cost, **usage(cost))
+                    procedure(
+                        line,
+                        scope=f"Top.s{cost}",
+                        runs=cost,
+                        told_nothing=cost,
+                        **usage(cost),
+                    )
                     for line, cost in enumerate(costs, 1)
                 ],
                 [randomize_call(1, [drawn(cost, cost) for cost in costs])],
-                [{"scope": f"Top.s{cost}", **usage(cost)} for cost in costs],
+                [(f"Top.s{cost}", cost) for cost in costs],
             ),
             *options,
         )
@@ -181,7 +238,7 @@ class RunsThatToldNothing(unittest.TestCase):
                 runs=100,
                 told_nothing=90,
                 woken=99,
-                inputs=[read(f"Top.g{instance}.clk", 95), read("Top.en", 3)],
+                inputs=[read("clk", 95), read("Top.en", 3, scopes_out=None)],
                 waits_on_every_input="it calls a function",
             )
             for instance in range(2)
@@ -201,7 +258,7 @@ class RunsThatToldNothing(unittest.TestCase):
                 3,
                 runs=1,
                 told_nothing=1,
-                woken=sum(one["woken"] for one in reads),
+                woken=sum(woken for _, woken in reads),
                 inputs=reads,
             )
             for reads in each_reads
@@ -212,15 +269,15 @@ class RunsThatToldNothing(unittest.TestCase):
     def test_counts_an_input_by_its_name_wherever_an_instance_reads_it(self):
         self.assertEqual(
             self.woken_through(
-                [read("Top.en", 1), read("Top.clk", 5)],
-                [read("Top.clk", 5)],
-                [read("", 2)],
+                [read("en", 1), read("clk", 5)],
+                [read("clk", 5)],
+                [read("", 2, scopes_out=None)],
             ),
             "woken through clk 10, an input with no name 2, en 1",
         )
 
     def test_names_the_inputs_that_woke_it_most(self):
-        names = [read(f"Top.{name}", woken) for woken, name in enumerate("abcdef")]
+        names = [read(name, woken) for woken, name in enumerate("abcdef")]
         self.assertEqual(
             self.woken_through(names[:4]), "woken through d 3, c 2, b 1, a 0"
         )
@@ -231,8 +288,8 @@ class RunsThatToldNothing(unittest.TestCase):
     def test_tells_a_part_from_the_whole(self):
         self.assertEqual(
             self.woken_through(
-                [read("Top.bus", 3, part=True), read("Top.bus", 2, part=True)],
-                [read("Top.bus", 1)],
+                [read("bus", 3, part=True), read("bus", 2, part=True)],
+                [read("bus", 1)],
             ),
             "woken through part of bus 5, bus 1",
         )
@@ -245,14 +302,14 @@ class RunsThatToldNothing(unittest.TestCase):
                 told_nothing=5,
                 asked=4,
                 stopped_waiting=2,
-                waited_again={"a run of it made a change": again},
+                waited_again=again,
             )
-            for again in (1, 2)
+            for again in ([1, 0], [2, 0], [])
         ]
         *_, why = table(summary(run_of(asked)), self.HEADING)
         self.assertEqual(
             why.strip(),
-            "asked 8 times and stopped waiting on some input 4; waited on every "
+            "asked 12 times and stopped waiting on some input 6; waited on every "
             "one again since a run of it made a change 3",
         )
 
@@ -273,6 +330,27 @@ class RunsThatToldNothing(unittest.TestCase):
     def test_leaves_out_a_text_whose_every_run_told_something(self):
         tables = summary(run_of([procedure(3, runs=5)]))
         self.assertEqual(table(tables, self.HEADING), [])
+
+    def test_counts_what_evaluates_assertions_in_one_line(self):
+        gate = procedure(3, runs=10, told_nothing=4)
+        checks = [
+            procedure(
+                5,
+                scope=f"Top.g{instance}",
+                construct="assert property",
+                for_assertions=True,
+                runs=100,
+                told_nothing=100,
+            )
+            for instance in range(2)
+        ]
+        row, left_out = table(summary(run_of([gate, *checks])), self.HEADING)
+        self.assertRegex(row, r"top\.sv:3:10 +4 of +10 runs")
+        self.assertEqual(
+            left_out.strip(),
+            "200 of 210 runs evaluated assertions or sampled value histories, "
+            "and are not listed",
+        )
 
 
 class WaitsReachedWhileNotWaitedAt(unittest.TestCase):

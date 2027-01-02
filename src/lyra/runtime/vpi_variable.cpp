@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -1549,19 +1550,24 @@ auto IsOfRelation(
 }
 
 // Each data object of the run that is no parameter, handed to `visit` with the
-// place a wait written with its name watches and its full name.
+// place a wait written with its name watches.
 template <class Visit>
 void ForEachNamedPlace(RuntimeEffects& run, const Visit& visit) {
   ForEachDataObject(AsRuntime(run), [&](const VariableObject& object) {
-    const abi::DataObjectRecord& record = RecordOf(object);
-    if (record.Parameter().has_value()) return;
+    if (RecordOf(object).Parameter().has_value()) return;
     const Trigger watched = TriggerOfDataObject(
         ScopeDeclarationsOf(object.holder), InstanceOf(object.holder),
         object.row);
-    visit(
-        record, watched.Place(),
-        DeclarationPrefix(object.holder, record.enclosing) + record.name);
+    visit(object, watched.Place());
   });
+}
+
+// The full name (LRM 23.6) of the data object at `row` of those `holder`
+// declares.
+auto FullNameAt(const ScopeHolder& holder, std::uint32_t row) -> std::string {
+  const abi::DataObjectRecord& record =
+      *ScopeDeclarationsOf(holder).data_objects.Entries()[row];
+  return DeclarationPrefix(holder, record.enclosing) + record.name;
 }
 
 }  // namespace
@@ -1589,26 +1595,34 @@ auto FullNamesByWrittenStorage(RuntimeEffects& run)
     -> std::unordered_map<WrittenStorage, std::string> {
   std::unordered_map<WrittenStorage, std::string> names;
   ForEachNamedPlace(
-      run, [&](const abi::DataObjectRecord& record, const WatchedPlace& place,
-               std::string name) {
+      run, [&](const VariableObject& object, const WatchedPlace& place) {
         // A data object that is no `ref` port is reached by itself, or a net
         // through the member naming it, so the member, where there is one, is
         // what its writes land through.
-        if (record.Reference()) return;
-        names.try_emplace(place.WrittenTo(), std::move(name));
+        if (RecordOf(object).Reference()) return;
+        names.try_emplace(
+            place.WrittenTo(), FullNameAt(object.holder, object.row));
       });
   return names;
 }
 
-auto FullNamesByPlace(RuntimeEffects& run)
-    -> std::unordered_map<const void*, std::string> {
-  std::unordered_map<const void*, std::string> names;
+DeclaredPlaces::DeclaredPlaces(
+    RuntimeEffects& run, const std::unordered_set<const void*>& words) {
   ForEachNamedPlace(
-      run, [&](const abi::DataObjectRecord&, const WatchedPlace& place,
-               std::string name) {
-        names.try_emplace(place.Word(), std::move(name));
+      run, [&](const VariableObject& object, const WatchedPlace& place) {
+        if (words.contains(place.Word())) {
+          declared_.try_emplace(
+              place.Word(),
+              Declaration{.holder = object.holder, .row = object.row});
+        }
       });
-  return names;
+}
+
+auto DeclaredPlaces::FullNameOf(const void* word) const -> std::string {
+  const auto found = declared_.find(word);
+  return found == declared_.end()
+             ? std::string{}
+             : FullNameAt(found->second.holder, found->second.row);
 }
 
 auto IsVariablePart(const VpiObject& object) -> bool {

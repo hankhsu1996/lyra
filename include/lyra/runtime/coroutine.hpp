@@ -40,6 +40,7 @@ struct Activation final : Schedulable {
 
   // A frame's is its thread's.
   [[nodiscard]] auto Context() const -> ExecutionContext;
+  [[nodiscard]] auto Procedure() const -> ProcedureRef;
 
   // Taken off its queue: off the wait it may still be parked on -- one placed
   // at a delay, or later in the slot, is -- and run.

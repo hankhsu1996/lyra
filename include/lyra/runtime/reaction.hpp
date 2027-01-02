@@ -151,12 +151,21 @@ class Reaction final : public Schedulable, public ProcessExecution {
 
   // What it runs in is what it is queued and woken in as well.
   [[nodiscard]] auto Context() const noexcept -> ExecutionContext;
-  // The procedure it runs as, which a report names, read off what it holds
-  // for as long as the run keeps it, ended or not.
+  // The procedure it runs as, as what works for it refers to it.
+  [[nodiscard]] auto Procedure() const noexcept -> ProcedureRef {
+    return ProcedureRef(*this);
+  }
+  // The same, which a report names, read off what it holds for as long as the
+  // run keeps it, ended or not.
   [[nodiscard]] auto AsProcedure() const noexcept -> ProcedureContext;
   // Whether it runs several processes of the source as one.
   [[nodiscard]] auto RunsSeveralAsOne() const noexcept -> bool {
     return !definition_->joined.Entries().empty();
+  }
+  // How many procedures the source writes it runs, which have its number and
+  // the ones right after.
+  [[nodiscard]] auto ProcedureCount() const noexcept -> std::size_t {
+    return RunsSeveralAsOne() ? definition_->joined.Entries().size() : 1;
   }
   // Hands over each procedure the source writes that it runs, in the order it
   // runs them: itself, or each of those it runs as one, whose first has its

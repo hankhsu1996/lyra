@@ -1090,7 +1090,7 @@ inline auto Runner::Regions() const noexcept -> RegionSet {
 inline auto Runner::Procedure() const noexcept -> ProcedureRef {
   switch (kind_) {
     [[likely]] case RunnerKind::kReaction:
-      return ProcedureRef(static_cast<const Reaction&>(*this));
+      return static_cast<const Reaction&>(*this).Procedure();
     case RunnerKind::kCoroutineThread:
     case RunnerKind::kCalledProcess:
     case RunnerKind::kNoThreadRun:

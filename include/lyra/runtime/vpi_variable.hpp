@@ -18,6 +18,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <variant>
 #include <vector>
 
@@ -76,11 +77,29 @@ class VariablesByStorage {
 [[nodiscard]] auto FullNamesByWrittenStorage(RuntimeEffects& run)
     -> std::unordered_map<WrittenStorage, std::string>;
 
-// The same by the word of the place a wait written with the name watches, so a
-// port has its own name, whatever it is connected to. Read when a report names
-// what a text reads.
-[[nodiscard]] auto FullNamesByPlace(RuntimeEffects& run)
-    -> std::unordered_map<const void*, std::string>;
+// The data object declaring each place a wait watches, by the place's word, so
+// a port has its own name, whatever it is connected to. Of several naming one
+// place the first declared stands, in the order of the names of written
+// storage. Made when a report names what texts read, walking every declaration
+// of the run once, and it keeps no name: a run may wait on as many places as it
+// has instances, and a name is made where it is asked for.
+class DeclaredPlaces {
+ public:
+  // Of the places of `words` alone.
+  DeclaredPlaces(
+      RuntimeEffects& run, const std::unordered_set<const void*>& words);
+
+  // The full name of the place of `word`, empty where nothing declares it.
+  [[nodiscard]] auto FullNameOf(const void* word) const -> std::string;
+
+ private:
+  struct Declaration {
+    ScopeHolder holder;
+    std::uint32_t row = 0;
+  };
+
+  std::unordered_map<const void*, Declaration> declared_;
+};
 
 // The variables, the references, the named events or the parameters of type
 // `relation` declared directly in `enclosing` of what `holder` declares (LRM

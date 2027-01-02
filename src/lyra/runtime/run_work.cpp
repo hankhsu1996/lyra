@@ -5,11 +5,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
+#include <iterator>
+#include <map>
 #include <optional>
+#include <ostream>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -20,14 +26,17 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/demanded_waits.hpp"
+#include "lyra/runtime/hierarchy_levels.hpp"
 #include "lyra/runtime/joined_reactions.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/run_options.hpp"
 #include "lyra/runtime/running_state.hpp"
+#include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/scope.hpp"
+#include "lyra/runtime/scope_holder.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/vpi_variable.hpp"
 #include "lyra/support/region.hpp"
@@ -185,23 +194,89 @@ auto ScopeName(const Scope* scope) -> std::string {
 }
 
 // In nanoseconds, since one execution often takes less than a microsecond.
+auto BusyNanoseconds(const Usage& usage) -> std::int64_t {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(usage.busy)
+      .count();
+}
+
 auto UsageText(const Usage& usage) -> std::string {
   return std::format(
-      R"("busy_ns": {}, "bytes_allocated": {})",
-      std::chrono::duration_cast<std::chrono::nanoseconds>(usage.busy).count(),
+      R"("busy_ns": {}, "bytes_allocated": {})", BusyNanoseconds(usage),
       usage.bytes_allocated);
 }
 
-// `rows` as the members of a JSON array, one to a line.
-auto ArrayText(std::span<const std::string> rows) -> std::string {
-  std::string text = "[";
-  std::string_view separator;
-  for (const std::string& row : rows) {
-    text += std::format("{}\n    {}", separator, row);
-    separator = ",";
+// The members of a JSON array, written one to a line as each is made.
+class JsonArrayWriter {
+ public:
+  explicit JsonArrayWriter(std::ostream& out) : out_(&out) {
+    *out_ << "[";
   }
-  return text + "\n  ]";
-}
+  void Write(std::string_view row) {
+    *out_ << separator_ << "\n" << row;
+    separator_ = ",";
+  }
+  void End() {
+    *out_ << "\n  ]";
+  }
+
+ private:
+  std::ostream* out_;
+  std::string_view separator_;
+};
+
+// Values kept once each however often they are met, numbered in the order they
+// were first met, as a string table numbers its strings.
+template <class Value>
+class NumberedOnce {
+ public:
+  auto PositionOf(Value value) -> std::size_t {
+    const auto [at, is_new] =
+        numbers_.try_emplace(std::move(value), numbers_.size());
+    if (is_new) {
+      in_order_.push_back(&at->first);
+    }
+    return at->second;
+  }
+  [[nodiscard]] auto InOrder() const -> std::span<const Value* const> {
+    return in_order_;
+  }
+
+ private:
+  std::map<Value, std::size_t> numbers_;
+  std::vector<const Value*> in_order_;
+};
+
+// A piece of the source a procedure is written as: what, and where. Two
+// specializations of one module state it apart, and it is one text.
+struct WrittenText {
+  std::string_view file;
+  std::uint32_t line = 0;
+  std::uint32_t column = 0;
+  std::string_view construct;
+  std::string_view name;
+  bool for_assertions = false;
+
+  auto operator<=>(const WrittenText&) const = default;
+};
+
+// What a procedure waits on, as a reader of its text knows it. What lies in the
+// instance the text belongs to is named from the nearest scope around the
+// procedure that holds it, as many scopes out as `scopes_out` says, so that it
+// is the same in every instance; any other is named in full.
+struct NamedWait {
+  struct Input {
+    std::string name;
+    std::optional<std::size_t> scopes_out;
+    bool part = false;
+
+    auto operator<=>(const Input&) const = default;
+  };
+
+  std::vector<Input> inputs;
+  std::optional<support::WaitsOnEveryInput> waits_on_every_input;
+
+  auto operator<=>(const NamedWait&) const = default;
+};
 
 auto TextOf(WaitsAgainBecause why) -> std::string_view {
   switch (why) {
@@ -221,79 +296,165 @@ auto TextOf(WaitsAgainBecause why) -> std::string_view {
   throw InternalError("TextOf: unknown WaitsAgainBecause");
 }
 
-// What a procedure waits on, each place by the name the design declares it
-// under, and by none where it declares it under none.
-auto InputsText(
-    const ProcedureWork& work,
-    const std::unordered_map<const void*, std::string>& names) -> std::string {
-  std::string text;
+// `counts` as a JSON array.
+template <class Counts>
+auto CountsText(const Counts& counts) -> std::string {
+  std::string text = "[";
+  for (const std::uint64_t count : counts) {
+    text += std::format("{}{}", text.size() > 1 ? "," : "", count);
+  }
+  return text + "]";
+}
+
+auto WrittenTextOf(const ProcedureWork& work) -> WrittenText {
+  const abi::ProcedureDescription* const described = work.procedure.description;
+  if (described == nullptr) {
+    throw InternalError(
+        "WrittenTextOf: every procedure the source writes is described");
+  }
+  const base::SourceLocation at = work.procedure.written_at;
+  return WrittenText{
+      .file = at.IsValid() ? at.File() : std::string_view{},
+      .line = at.IsValid() ? at.Line() : 0,
+      .column = at.IsValid() ? at.Column() : 0,
+      .construct = described->construct,
+      .name = described->name,
+      .for_assertions = described->for_assertions};
+}
+
+// What the name of anything in `scope` begins with, and in each scope around
+// it, out to the instance it is part of: its generate blocks are written in
+// that instance's text, and what is further out is another's.
+auto PrefixesWithinTheInstance(const Scope* scope) -> std::vector<std::string> {
+  std::vector<std::string> prefixes;
+  for (; scope != nullptr; scope = scope->Parent()) {
+    prefixes.push_back(ScopeName(scope) + ".");
+    if (CountsAsLevel(*scope)) {
+      break;
+    }
+  }
+  return prefixes;
+}
+
+// Each place is named as the design declares it, and by nothing where nothing
+// declares it.
+auto WaitOf(const ProcedureWork& work, const DeclaredPlaces& declared)
+    -> NamedWait {
+  NamedWait wait{
+      .inputs = {}, .waits_on_every_input = work.waits_on_every_input};
+  const std::vector<std::string> prefixes =
+      PrefixesWithinTheInstance(work.procedure.scope);
   for (const InputWork& input : work.inputs) {
-    const auto named = names.find(input.place.Word());
-    // A port may have come to stand for a part of what it is connected to.
-    const bool on_a_part = input.on_a_part || !input.place.Path().IsWhole();
-    text += std::format(
-        R"({}{{"name": {}, "part": {}, "woken": {}}})",
-        text.empty() ? "" : ", ",
-        JsonString(named != names.end() ? named->second : ""), on_a_part,
-        input.woken);
-  }
-  return text;
-}
-
-// What ended each time a procedure was away from some input.
-auto WaitedAgainText(const ProcedureWork& work) -> std::string {
-  std::string text;
-  for (std::size_t why = 0; why < work.waited_again.size(); ++why) {
-    if (const std::uint64_t times = work.waited_again.at(why); times != 0) {
-      text += std::format(
-          "{}\"{}\": {}", text.empty() ? "" : ", ",
-          TextOf(static_cast<WaitsAgainBecause>(why)), times);
+    std::string name = declared.FullNameOf(input.place.Word());
+    const auto holding = std::ranges::find_if(
+        prefixes,
+        [&](const std::string& prefix) { return name.starts_with(prefix); });
+    std::optional<std::size_t> scopes_out;
+    if (holding != prefixes.end()) {
+      scopes_out =
+          static_cast<std::size_t>(std::distance(prefixes.begin(), holding));
+      name.erase(0, holding->size());
     }
+    wait.inputs.push_back(
+        {.name = std::move(name),
+         .scopes_out = scopes_out,
+         // A port may have come to stand for a part of what it is connected to.
+         .part = input.on_a_part || !input.place.Path().IsWhole()});
   }
-  return text;
+  return wait;
 }
 
-// Each procedure by the instance it belongs to, what the source writes it as,
-// and where.
-auto ProceduresText(const KeptWork& kept, RuntimeEffects& run) -> std::string {
-  const std::unordered_map<const void*, std::string> names =
-      FullNamesByPlace(run);
-  std::vector<std::string> rows;
-  // The first is the run's own share, and a number no procedure was charged
-  // under holds none.
+void WriteText(JsonArrayWriter& rows, const WrittenText& text) {
+  rows.Write(
+      std::format(
+          R"({{"construct": {}, "name": {}, "file": {}, "line": {}, )"
+          R"("column": {}, "for_assertions": {}}})",
+          JsonString(text.construct), JsonString(text.name),
+          JsonString(text.file), text.line, text.column, text.for_assertions));
+}
+
+void WriteWait(JsonArrayWriter& rows, const NamedWait& wait) {
+  std::string inputs;
+  for (const NamedWait::Input& input : wait.inputs) {
+    inputs += std::format(
+        R"({}{{"name": {}, "scopes_out": {}, "part": {}}})",
+        inputs.empty() ? "" : ", ", JsonString(input.name),
+        input.scopes_out.has_value() ? std::to_string(*input.scopes_out)
+                                     : "null",
+        input.part);
+  }
+  rows.Write(
+      std::format(
+          R"({{"inputs": [{}]{}}})", inputs,
+          wait.waits_on_every_input.has_value()
+              ? std::format(
+                    R"(, "waits_on_every_input": {})",
+                    JsonString(support::TextOf(*wait.waits_on_every_input)))
+              : ""));
+}
+
+// The places the procedures wait on, as the design declares them.
+auto DeclaredInputs(const KeptWork& kept, RuntimeEffects& run)
+    -> DeclaredPlaces {
+  std::unordered_set<const void*> words;
   for (const ProcedureWork& work : kept.procedures) {
-    if (work.procedure.id == kNoProcedure.id) {
-      continue;
+    for (const InputWork& input : work.inputs) {
+      words.insert(input.place.Word());
     }
-    const abi::ProcedureDescription* const described =
-        work.procedure.description;
-    if (described == nullptr) {
-      throw InternalError(
-          "ProceduresText: every procedure the source writes is described");
-    }
-    const base::SourceLocation at = work.procedure.written_at;
-    rows.push_back(
-        std::format(
-            "{{\"scope\": {}, \"construct\": {}, \"name\": {}, \"file\": {}, "
-            "\"line\": {}, \"column\": {}, \"runs\": {}, \"told_nothing\": {}, "
-            "\"woken\": {}, \"reached_while_not_waiting\": {}, "
-            "\"inputs\": [{}], \"asked\": {}, "
-            "\"stopped_waiting\": {}, \"waited_again\": {{{}}}, {}{}}}",
-            JsonString(ScopeName(work.procedure.scope)),
-            JsonString(described->construct), JsonString(described->name),
-            JsonString(at.IsValid() ? at.File() : ""),
-            at.IsValid() ? at.Line() : 0, at.IsValid() ? at.Column() : 0,
-            work.runs, work.told_nothing, work.woken,
-            work.reached_while_not_waiting, InputsText(work, names), work.asked,
-            work.stopped_waiting, WaitedAgainText(work),
-            work.waits_on_every_input.has_value()
-                ? std::format(
-                      R"("waits_on_every_input": {}, )",
-                      JsonString(support::TextOf(*work.waits_on_every_input)))
-                : "",
-            UsageText(work.usage)));
   }
-  return ArrayText(rows);
+  return {run, words};
+}
+
+// Writes what each procedure did, a procedure by where its scope stands in
+// `scopes`, and then the texts and the waits its rows name by position. The
+// first record is the run's own share.
+void WriteProcedures(
+    std::ostream& out, const KeptWork& kept, RuntimeEffects& run,
+    const std::unordered_map<const Scope*, std::size_t>& scopes) {
+  const DeclaredPlaces declared = DeclaredInputs(kept, run);
+  NumberedOnce<WrittenText> texts;
+  NumberedOnce<NamedWait> waits;
+  out << "  \"waited_again_because\": [";
+  std::string_view separator;
+  for (std::size_t why = 0; why < kWaitsAgainCount; ++why) {
+    out << separator << JsonString(TextOf(static_cast<WaitsAgainBecause>(why)));
+    separator = ", ";
+  }
+  out << "],\n  \"procedures\": {\"columns\": [\"scope\", \"text\", \"wait\", "
+         "\"runs\", \"told_nothing\", \"woken\", "
+         "\"reached_while_not_waiting\", \"asked\", \"stopped_waiting\", "
+         "\"busy_ns\", \"bytes_allocated\", \"woken_through\", "
+         "\"waited_again\"], \"rows\": ";
+  JsonArrayWriter rows(out);
+  for (const ProcedureWork& work : kept.procedures | std::views::drop(1)) {
+    const Scope* const scope = work.procedure.scope;
+    const bool ever_again =
+        std::ranges::any_of(work.waited_again, std::identity{});
+    rows.Write(
+        std::format(
+            "[{},{},{},{},{},{},{},{},{},{},{},{},{}]",
+            scope != nullptr ? std::to_string(scopes.at(scope)) : "null",
+            texts.PositionOf(WrittenTextOf(work)),
+            waits.PositionOf(WaitOf(work, declared)), work.runs,
+            work.told_nothing, work.woken, work.reached_while_not_waiting,
+            work.asked, work.stopped_waiting, BusyNanoseconds(work.usage),
+            work.usage.bytes_allocated,
+            CountsText(work.inputs | std::views::transform(&InputWork::woken)),
+            ever_again ? CountsText(work.waited_again) : "[]"));
+  }
+  rows.End();
+  out << "},\n  \"texts\": ";
+  JsonArrayWriter text_rows(out);
+  for (const WrittenText* const text : texts.InOrder()) {
+    WriteText(text_rows, *text);
+  }
+  text_rows.End();
+  out << ",\n  \"waits\": ";
+  JsonArrayWriter wait_rows(out);
+  for (const NamedWait* const wait : waits.InOrder()) {
+    WriteWait(wait_rows, *wait);
+  }
+  wait_rows.End();
 }
 
 // The kinds of draw one `randomize()` made, on the line of its row.
@@ -323,10 +484,10 @@ auto DrawnText(const RandomizeCallWork& work) -> std::string {
 }
 
 // Each `randomize()` by where the source writes it, in the order of the text.
-auto RandomizeCallsText(const KeptWork& kept) -> std::string {
-  std::vector<std::string> rows;
+void WriteRandomizeCalls(std::ostream& out, const KeptWork& kept) {
+  JsonArrayWriter rows(out);
   for (const auto& [place, work] : kept.randomize_calls) {
-    rows.push_back(
+    rows.Write(
         std::format(
             "{{\"file\": {}, \"line\": {}, \"column\": {}, \"calls\": {}, "
             "\"failed\": {}, \"statements\": {}, \"most_bits_open\": {}, "
@@ -337,24 +498,36 @@ auto RandomizeCallsText(const KeptWork& kept) -> std::string {
             work.diagrams_built, work.sat_solvers_built, work.sat_questions,
             work.finding, DrawnText(work), UsageText(work.usage)));
   }
-  return ArrayText(rows);
+  rows.End();
 }
 
-// Each scope by its path, so a run writes them in one order however its
-// scopes were laid out in memory.
-auto ScopesText(const KeptWork& kept) -> std::string {
-  std::vector<std::pair<std::string, const Usage*>> named;
-  for (const auto& [scope, usage] : kept.scopes) {
-    named.emplace_back(ScopeName(scope), &usage);
-  }
-  std::ranges::sort(named, {}, &std::pair<std::string, const Usage*>::first);
-  std::vector<std::string> rows;
-  for (const auto& [name, usage] : named) {
-    rows.push_back(
+// Writes each scope of the design by its path, a scope before those it holds,
+// so a run writes them in one order however they were laid out in memory.
+// Answers where in the table each stands.
+auto WriteScopes(std::ostream& out, const KeptWork& kept, RuntimeEffects& run)
+    -> std::unordered_map<const Scope*, std::size_t> {
+  std::unordered_map<const Scope*, std::size_t> positions;
+  out << R"({"columns": ["scope", "busy_ns", "bytes_allocated"], "rows": )";
+  JsonArrayWriter rows(out);
+  const auto write = [&](const Scope* scope) {
+    positions.emplace(scope, positions.size());
+    const Usage& usage = kept.scopes.at(scope);
+    rows.Write(
         std::format(
-            "{{\"scope\": {}, {}}}", JsonString(name), UsageText(*usage)));
-  }
-  return ArrayText(rows);
+            "[{},{},{}]", JsonString(ScopeName(scope)), BusyNanoseconds(usage),
+            usage.bytes_allocated));
+  };
+  write(DesignRoot(run));
+  auto write_below = [&](const ScopeHolder& holder) {
+    if (const auto* const scope = std::get_if<Scope*>(&holder)) {
+      write(*scope);
+    }
+  };
+  ForEachScopeHolder(
+      AsRuntime(run), base::FunctionRef<void(const ScopeHolder&)>(write_below));
+  rows.End();
+  out << "}";
+  return positions;
 }
 
 }  // namespace
@@ -402,59 +575,64 @@ void Charging::Released(std::size_t block) {
 void KeptWork::SlotBegins() {
   ++counts.time_slots;
   executing.reset();
-  ran_in_execution.clear();
 }
 
 void KeptWork::PassBegins(support::Region region, support::Region executed) {
   ++WorkOf(region).passes;
   if (executing != executed || region != executed) {
     executing = executed;
-    ran_in_execution.clear();
+    ++execution;
   }
 }
 
 auto KeptWork::RunsAgain(const Schedulable& scheduled) -> bool {
-  return !ran_in_execution.insert(&scheduled).second;
+  return std::exchange(last_ran_in[&scheduled], execution) == execution;
 }
 
 auto KeptWork::WorkOf(support::Region region) -> RegionWork& {
   return counts.regions.at(static_cast<std::size_t>(region));
 }
 
-// The run numbers its procedures densely as it makes them, so the table grows
-// to the highest number charged.
-auto KeptWork::WorkOf(ProcedureRef procedure) -> ProcedureWork& {
-  const ProcedureContext named = ProcedureOf(procedure);
-  const std::size_t at = named.id.value;
-  if (at >= procedures.size()) {
-    procedures.resize(at + 1);
-  }
-  ProcedureWork& work = procedures[at];
-  if (work.procedure.id != named.id) {
-    work.procedure = named;
-  }
-  return work;
-}
-
-void KeptWork::ForEachWorkOf(
-    const Schedulable& scheduled,
-    base::FunctionRef<void(ProcedureWork&)> count) {
-  const ProcedureRef procedure = scheduled.Context().procedure;
-  const auto named = procedure.Get();
-  if (const auto* const reaction = std::get_if<const Reaction*>(&named)) {
-    auto count_each = [&](const ProcedureContext& each) {
-      count(WorkOf(ProcedureRef(each)));
-    };
-    (*reaction)->ForEachProcedure(
-        base::FunctionRef<void(const ProcedureContext&)>(count_each));
+void KeptWork::Keep(const ProcedureContext& procedure) {
+  if (procedure.id.value < procedures.size()) {
     return;
   }
-  count(WorkOf(procedure));
+  if (procedure.id.value > procedures.size()) {
+    throw InternalError(
+        "KeptWork::Keep: the run numbers its procedures as it makes them, and "
+        "one was numbered and never kept -- please report this as a bug");
+  }
+  procedures.emplace_back().procedure = procedure;
+}
+
+auto KeptWork::WorkOf(ProcedureId procedure) -> ProcedureWork& {
+  return procedures.at(procedure.value);
+}
+
+auto KeptWork::WorkOf(ProcedureRef procedure) -> ProcedureWork& {
+  return WorkOf(NumberOf(procedure));
+}
+
+auto KeptWork::WorksOf(const Schedulable& scheduled)
+    -> std::ranges::subrange<Procedures::iterator> {
+  const ProcedureRef procedure = scheduled.Procedure();
+  const auto named = procedure.Get();
+  const auto* const reaction = std::get_if<const Reaction*>(&named);
+  const auto first = procedures.begin() +
+                     static_cast<std::ptrdiff_t>(NumberOf(procedure).value);
+  const std::size_t count =
+      reaction != nullptr ? (*reaction)->ProcedureCount() : 1;
+  return {first, first + static_cast<std::ptrdiff_t>(count)};
 }
 
 void KeptWork::CountWoken(const Schedulable& scheduled) {
-  auto count = [](ProcedureWork& work) { ++work.woken; };
-  ForEachWorkOf(scheduled, base::FunctionRef<void(ProcedureWork&)>(count));
+  for (ProcedureWork& work : WorksOf(scheduled)) {
+    ++work.woken;
+  }
+}
+
+auto KeptWork::WorkOfRun(ProcedureId procedure) -> ProcedureWork* {
+  return &WorkOf(procedure);
 }
 
 void KeptWork::WaitBuilt(const WatchingAwaiter& wait, ProcedureRef procedure) {
@@ -476,7 +654,7 @@ auto KeptWork::WorkOfRun(ProcedureRef procedure) -> ProcedureWork* {
 }
 
 auto KeptWork::WorkOfRun(const Schedulable& scheduled) -> ProcedureWork* {
-  return WorkOfRun(scheduled.Context().procedure);
+  return WorkOfRun(scheduled.Procedure());
 }
 
 void CountWaitingOnEvery(
@@ -484,6 +662,10 @@ void CountWaitingOnEvery(
   if constexpr (kKeepsStatistics) {
     TheKeptWork().WorkOf(procedure).waits_on_every_input = why;
   }
+}
+
+auto KeptWork::UsageOf(ProcedureId procedure) -> Usage& {
+  return WorkOf(procedure).usage;
 }
 
 auto KeptWork::UsageOf(ProcedureRef procedure) -> Usage& {
@@ -502,7 +684,7 @@ auto KeptWork::UsageOf(const Scope& scope) -> Usage& {
 }
 
 auto KeptWork::UsageOf(const Schedulable& scheduled) -> Usage& {
-  return UsageOf(scheduled.Context().procedure);
+  return UsageOf(scheduled.Procedure());
 }
 
 void KeptWork::BuildingBegins(const Scope& scope) {
@@ -601,9 +783,9 @@ auto RunStatisticsFile(std::span<const std::string> plusargs)
 
 // Every kind of work is named by this file in plain text, so none needs
 // escaping.
-auto RunStatisticsText(const KeptWork& kept, RuntimeEffects& run)
-    -> std::string {
-  // Read before the text is made, which takes time and blocks of its own.
+void WriteRunStatistics(
+    std::ostream& out, const KeptWork& kept, RuntimeEffects& run) {
+  // Read before anything is written, which takes time and blocks of its own.
   const HeldBytes held = kept.held;
   const Usage own = kept.procedures.front().usage;
   std::string members;
@@ -611,16 +793,20 @@ auto RunStatisticsText(const KeptWork& kept, RuntimeEffects& run)
     members += std::format(
         "{}    \"{}\": {}", members.empty() ? "" : ",\n", one.kind, one.count);
   }
-  return std::format(
+  out << std::format(
       "{{\n  \"work\": {{\n{}\n  }},\n  \"run\": {{{}}},\n"
       "  \"held\": {{\"bytes after ranking\": {}, \"most bytes while "
       "ranking\": "
-      "{}, \"most bytes while not ranking\": {}}},\n"
-      "  \"procedures\": {},\n  \"randomize_calls\": {},\n"
-      "  \"scopes\": {}\n}}\n",
+      "{}, \"most bytes while not ranking\": {}}},\n  \"scopes\": ",
       members, UsageText(own), held.after_ranking, held.most_while_ranking,
-      held.most_while_not_ranking, ProceduresText(kept, run),
-      RandomizeCallsText(kept), ScopesText(kept));
+      held.most_while_not_ranking);
+  const std::unordered_map<const Scope*, std::size_t> scopes =
+      WriteScopes(out, kept, run);
+  out << ",\n";
+  WriteProcedures(out, kept, run, scopes);
+  out << ",\n  \"randomize_calls\": ";
+  WriteRandomizeCalls(out, kept);
+  out << "\n}\n";
 }
 
 }  // namespace lyra::runtime

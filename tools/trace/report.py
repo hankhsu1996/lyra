@@ -15,12 +15,13 @@ long each tool the build ran took, and for a program's run the procedures that
 took the most time, each named by what the source writes it as and where, the
 same added up over every instance of the text they are written as and over
 every procedure of each construct, the texts whose runs told nothing most often
-with what woke them and why they waited on it, the texts whose waits changes
-reached while nothing was stopped there, the `randomize()` calls that took
-the most time with what one of them asks of the solver, what those calls drew by
-kind of constraint with nothing the design names, and the scopes that allocated
-the most. A table prints the rows that cost the most, 20 of them or as many as
-`--rows` says, and then how many more there are with their share of the whole.
+with what woke them and why they waited on it, where those evaluating assertions
+are counted in one line, the texts whose waits changes reached while nothing was
+stopped there, the `randomize()` calls that took the most time with what one of
+them asks of the solver, what those calls drew by kind of constraint with
+nothing the design names, and the scopes that allocated the most. A table prints
+the rows that cost the most, 20 of them or as many as `--rows` says, and then
+how many more there are with their share of the whole.
 
 `compare` holds a run against a base and exits with the number of regressions,
 so a check can be built on it. Counts -- bodies, and for each definition its
@@ -41,7 +42,7 @@ Usage:
 import argparse
 import json
 import sys
-from collections import defaultdict
+from collections import defaultdict, namedtuple
 from pathlib import Path
 
 # The stages a unit passes through, which overlap between units and so are
@@ -126,14 +127,19 @@ def per_unit_times(trace):
     return summed, slowest
 
 
-def place(procedure):
-    return f"{procedure['file']}:{procedure['line']}:{procedure['column']}"
+def rows_of(table, name):
+    """The rows of a table a run wrote, each value by the name of its column."""
+    return list(map(namedtuple(name, table["columns"])._make, table["rows"]))
 
 
-def written_as(procedure):
+def place(written):
+    return f"{written['file']}:{written['line']}:{written['column']}"
+
+
+def written_as(text):
     """What the source writes a procedure as: the construct, and its name."""
-    name = procedure["name"]
-    return procedure["construct"] + (f" {name}" if name else "")
+    name = text["name"]
+    return text["construct"] + (f" {name}" if name else "")
 
 
 def grouped_by(procedures, key):
@@ -144,80 +150,77 @@ def grouped_by(procedures, key):
     return grouped
 
 
-def text_of(procedure):
-    """The source text a procedure is written as, and where."""
-    return written_as(procedure), place(procedure)
-
-
 def totals_by(procedures, key):
     """The procedures summed for each value `key` gives."""
     return [
         (
             value,
             {
-                "instances": len({p["scope"] for p in group}),
+                "instances": len({p.scope for p in group}),
                 "procedures": len(group),
-                "runs": sum(p["runs"] for p in group),
-                "busy_ns": sum(p["busy_ns"] for p in group),
-                "bytes_allocated": sum(p["bytes_allocated"] for p in group),
+                "runs": sum(p.runs for p in group),
+                "busy_ns": sum(p.busy_ns for p in group),
+                "bytes_allocated": sum(p.bytes_allocated for p in group),
             },
         )
         for value, group in grouped_by(procedures, key).items()
     ]
 
 
-def usage(owner):
-    return (
-        f"{owner['busy_ns'] / 1e9:>12.6f} s"
-        f"{owner['bytes_allocated']:>14} bytes allocated"
-    )
+def usage(busy_ns, bytes_allocated):
+    return f"{busy_ns / 1e9:>12.6f} s{bytes_allocated:>14} bytes allocated"
 
 
-def woken_through(group):
-    """Through which inputs the procedures of one text were woken, by the name
-    each instance has for it, the one that woke them most first."""
+def input_name(read):
+    """An input as its text names it: what the procedure's own instance holds
+    from the scope there that holds it, and anything else in full."""
+    name = read["name"] or "an input with no name"
+    return f"part of {name}" if read["part"] else name
+
+
+def woken_through(group, waits):
+    """Through which inputs the procedures of one text were woken, the one that
+    woke them most first."""
     woken = defaultdict(int)
-    for procedure in group:
-        for read in procedure["inputs"]:
-            # A name of the procedure's own instance is the same in each.
-            name = (
-                read["name"].removeprefix(procedure["scope"] + ".")
-                or "an input with no name"
-            )
-            woken[f"part of {name}" if read["part"] else name] += read["woken"]
+    for wait, alike in grouped_by(group, lambda p: p.wait).items():
+        for at, read in enumerate(waits[wait]["inputs"]):
+            woken[input_name(read)] += sum(p.woken_through[at] for p in alike)
     ranked = sorted(woken.items(), key=lambda item: -item[1])
     inputs = [f"{name} {count}" for name, count in ranked[:INPUTS_SHOWN]]
     rest = ranked[INPUTS_SHOWN:]
     if rest:
         inputs.append(f"{len(rest)} more {sum(count for _, count in rest)}")
-    elsewhere = sum(p["woken"] for p in group) - sum(woken.values())
+    elsewhere = sum(p.woken for p in group) - sum(woken.values())
     if inputs and elsewhere:
         inputs.append(f"no input {elsewhere}")
     return ", ".join(inputs)
 
 
-def what_it_waited_on(group):
+def what_it_waited_on(group, waits, waited_again_because):
     """Why the procedures of one text waited on every input throughout, and what
     came of asking those that did not."""
     reasons = defaultdict(int)
     for procedure in group:
-        if "waits_on_every_input" in procedure:
-            reasons[procedure["waits_on_every_input"]] += 1
+        reason = waits[procedure.wait].get("waits_on_every_input")
+        if reason is not None:
+            reasons[reason] += 1
     lines = [
         f"waits on every input, since {reason}"
         + (f" ({count} of {len(group)})" if count < len(group) else "")
         for reason, count in sorted(reasons.items(), key=lambda item: -item[1])
     ]
-    asked = sum(p["asked"] for p in group)
-    stopped = sum(p["stopped_waiting"] for p in group)
+    asked = sum(p.asked for p in group)
+    stopped = sum(p.stopped_waiting for p in group)
     if asked or stopped:
         again = defaultdict(int)
         for procedure in group:
-            for reason, count in procedure["waited_again"].items():
+            # One that never waited on every input again counts no reason.
+            for reason, count in zip(waited_again_because, procedure.waited_again):
                 again[reason] += count
         returned = ", ".join(
             f"{reason} {count}"
             for reason, count in sorted(again.items(), key=lambda item: -item[1])
+            if count
         )
         lines.append(
             f"asked {asked} times and stopped waiting on some input {stopped}"
@@ -230,24 +233,33 @@ def what_it_waited_on(group):
     return lines
 
 
-def runs_for_nothing(procedures, rows):
+def runs_for_nothing(stats, procedures, rows):
     """The texts whose procedures ran and told nothing of it, with what woke
-    them and why they waited on what did."""
-    texts = [
-        (text, sum(p["told_nothing"] for p in group), group)
-        for text, group in grouped_by(procedures, text_of).items()
+    them and why they waited on what did.
+
+    Nothing waits on the evaluation of an assertion, so a run of one that tells
+    nothing is no run the design could have been written without. Those are
+    counted in one line instead, with the statements their outcomes run."""
+    texts, waits = stats["texts"], stats["waits"]
+    for_assertions = sum(
+        p.runs for p in procedures if texts[p.text]["for_assertions"]
+    )
+    by_text = [
+        (texts[text], sum(p.told_nothing for p in group), group)
+        for text, group in grouped_by(procedures, lambda p: p.text).items()
+        if not texts[text]["for_assertions"]
     ]
 
     def show(entry):
-        (as_written, written_at), told_nothing, group = entry
+        text, told_nothing, group = entry
         print(
-            f"  {as_written:<48}{written_at:<32}{told_nothing:>10}"
-            f" of {sum(p['runs'] for p in group):>10} runs"
+            f"  {written_as(text):<48}{place(text):<32}{told_nothing:>10}"
+            f" of {sum(p.runs for p in group):>10} runs"
         )
-        woken = woken_through(group)
+        woken = woken_through(group, waits)
         if woken:
             print(f"      woken through {woken}")
-        for line in what_it_waited_on(group):
+        for line in what_it_waited_on(group, waits, stats["waited_again_because"]):
             print(f"      {line}")
 
     print()
@@ -256,27 +268,32 @@ def runs_for_nothing(procedures, rows):
         "anything waiting, and none scheduled an update or a timer"
     )
     print_costliest(
-        [entry for entry in texts if entry[1]],
+        [entry for entry in by_text if entry[1]],
         rows,
         lambda entry: entry[1],
         show,
         lambda count: f"{count} such runs",
     )
+    if for_assertions:
+        print(
+            f"  {for_assertions} of {sum(p.runs for p in procedures)} runs "
+            "evaluated assertions or sampled value histories, and are not listed"
+        )
 
 
-def visits_for_nothing(procedures, rows):
+def visits_for_nothing(texts, procedures, rows):
     """The texts whose waits changes reached while the process was not stopped
     there."""
-    texts = [
-        (text, sum(p["reached_while_not_waiting"] for p in group), group)
-        for text, group in grouped_by(procedures, text_of).items()
+    by_text = [
+        (texts[text], sum(p.reached_while_not_waiting for p in group), group)
+        for text, group in grouped_by(procedures, lambda p: p.text).items()
     ]
 
     def show(entry):
-        (as_written, written_at), reached, group = entry
+        text, reached, group = entry
         print(
-            f"  {as_written:<48}{written_at:<32}{reached:>10} times, and woken"
-            f"{sum(p['woken'] for p in group):>11}"
+            f"  {written_as(text):<48}{place(text):<32}{reached:>10} times, "
+            f"and woken{sum(p.woken for p in group):>11}"
         )
 
     print()
@@ -285,7 +302,7 @@ def visits_for_nothing(procedures, rows):
         "a wait of a process that was not stopped there"
     )
     print_costliest(
-        [entry for entry in texts if entry[1]],
+        [entry for entry in by_text if entry[1]],
         rows,
         lambda entry: entry[1],
         show,
@@ -335,29 +352,32 @@ def kinds_drawn(calls, rows):
 
 
 def owners(stats, rows):
-    """What a program's run used: itself, each procedure, each place, each
-    `randomize()`, each scope."""
+    """What a program's run used: itself, each procedure, each written
+    text, each `randomize()`, each scope."""
     if "run" not in stats:
         return
     print()
-    print(f"the run itself{usage(stats['run'])}")
+    print(f"the run itself{usage(**stats['run'])}")
     for what, bytes_held in stats.get("held", {}).items():
         print(f"  {what:<40}{bytes_held:>14}")
 
-    procedures = stats["procedures"]
+    scopes = rows_of(stats["scopes"], "ScopeRow")
+    procedures = rows_of(stats["procedures"], "ProcedureRow")
+    texts = stats["texts"]
+
+    def show_procedure(procedure):
+        text = texts[procedure.text]
+        scope = "" if procedure.scope is None else scopes[procedure.scope].scope
+        print(
+            f"  {scope + ' ' + written_as(text):<48}{place(text):<32}"
+            f"{procedure.runs:>10} runs{procedure.woken:>10} woken"
+            f"{usage(procedure.busy_ns, procedure.bytes_allocated)}"
+        )
+
     print()
     print("procedures, by time")
     print_costliest(
-        procedures,
-        rows,
-        lambda procedure: procedure["busy_ns"],
-        lambda procedure: print(
-            f"  {procedure['scope'] + ' ' + written_as(procedure):<48}"
-            f"{place(procedure):<32}"
-            f"{procedure['runs']:>10} runs{procedure['woken']:>10} woken"
-            f"{usage(procedure)}"
-        ),
-        nanoseconds,
+        procedures, rows, lambda p: p.busy_ns, show_procedure, nanoseconds
     )
 
     # One construct written once runs in every instance (LRM 9.2), and in one
@@ -369,35 +389,36 @@ def owners(stats, rows):
     print("written text, by time summed over its instances")
 
     def show_text(entry):
-        (as_written, written_at), summed = entry
+        text, summed = entry
         print(
-            f"  {as_written:<48}{written_at:<32}"
-            f"{summed['instances']:>10} instances"
-            f"{summed['runs']:>10} runs{usage(summed)}"
+            f"  {written_as(texts[text]):<48}{place(texts[text]):<32}"
+            f"{summed['instances']:>10} instances{summed['runs']:>10} runs"
+            f"{usage(summed['busy_ns'], summed['bytes_allocated'])}"
         )
 
     print_costliest(
-        totals_by(procedures, text_of),
+        totals_by(procedures, lambda p: p.text),
         rows,
         lambda entry: entry[1]["busy_ns"],
         show_text,
         nanoseconds,
     )
 
-    runs_for_nothing(procedures, rows)
-    visits_for_nothing(procedures, rows)
+    runs_for_nothing(stats, procedures, rows)
+    visits_for_nothing(texts, procedures, rows)
 
     def show_construct(entry):
         construct, summed = entry
         print(
             f"  {construct:<48}{summed['procedures']:>10} procedures"
-            f"{summed['runs']:>10} runs{usage(summed)}"
+            f"{summed['runs']:>10} runs"
+            f"{usage(summed['busy_ns'], summed['bytes_allocated'])}"
         )
 
     print()
     print("constructs, by time summed over every procedure of each")
     print_costliest(
-        totals_by(procedures, lambda p: p["construct"]),
+        totals_by(procedures, lambda p: texts[p.text]["construct"]),
         rows,
         lambda entry: entry[1]["busy_ns"],
         show_construct,
@@ -408,9 +429,8 @@ def owners(stats, rows):
     # whether that shape matters to this run.
     calls = stats.get("randomize_calls", [])
     if calls:
-        whole = sum(
-            owner["busy_ns"]
-            for owner in (*procedures, *stats["scopes"], *calls, stats["run"])
+        whole = sum(row.busy_ns for row in (*procedures, *scopes)) + sum(
+            owner["busy_ns"] for owner in (*calls, stats["run"])
         )
         print()
         print(
@@ -446,10 +466,12 @@ def owners(stats, rows):
     print()
     print("scopes, by memory allocated")
     print_costliest(
-        stats["scopes"],
+        scopes,
         rows,
-        lambda scope: scope["bytes_allocated"],
-        lambda scope: print(f"  {scope['scope']:<48}{usage(scope)}"),
+        lambda row: row.bytes_allocated,
+        lambda row: print(
+            f"  {row.scope:<48}{usage(row.busy_ns, row.bytes_allocated)}"
+        ),
         allocated,
     )
 

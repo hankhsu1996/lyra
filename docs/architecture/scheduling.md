@@ -1639,23 +1639,41 @@ Run with `+lyra+stats=<file>`, it writes all of it as it ends, as a JSON object 
 each kind to its count, the shape of the compiler's own `--stats-file`; `held` holds the bytes held;
 `run`, `procedures`, `randomize_calls` and `scopes` hold what each owner used. A `randomize()` is
 named by its file, line and column. A procedure is named by its scope, by what the source writes it
-as, and by the place that is written. One construct of one instance may run as several procedures,
-as what an assertion tests between ticks is watched by one and its statement run by another; each
-has a row, and those rows name the same text, since it is the text a reader looks for. What a
-clocking event has evaluated at its ticks -- the assertions of the scope under it and the histories
-of its sampled value functions (LRM 16.5, 16.9.3) -- is one procedure and one row, named by the
-event, and a statement one of those assertions runs is the assertion's. What it is written as is the
-construct, in the standard's words -- an `always_ff` procedure, a continuous assignment, an `and`
-gate, a clocking block, an `assert property` -- and the name the source gives it, a gate's or a
-clocking block's or the label of an assertion (LRM 16.14, 39.3.2), empty where it gives none. A
-procedure the tool keeps for text that writes none is named by that text: the drive across a port
-connection, placed at the expression it connects or at the port's name or `.*` standing for one (LRM
-23.3.2), and what `unconnected_drive` pulls an unconnected input to (LRM 22.9). Each description is
-a constant of the unit, shared by every instance and by every procedure written the same, and a
-procedure holds only its address. A place a procedure waits on is named by the declaration its text
-reads, a port by its own name whatever it is connected to, and by nothing where no declaration names
-it. `tools/trace/report.py` reads and compares either file. A file it cannot write fails the run as
-the tool's failure.
+as, and by the place that is written.
+
+**What the source states once, the file states once, and of each instance it states only what that
+instance did.** The path of a scope, the text of a procedure and the inputs a text waits on are
+tables, and a procedure is a row of counts that names its entry in each by position, as debug
+information names a file and a line table its strings. So the file and the time to write it follow
+the text and add one row for an instance, and no row is held to be written. An input that lies in
+the instance the procedure's text belongs to is named from the nearest scope around the procedure
+that holds it, a generate block or the instance itself, and by how many scopes out that is, and so
+is the same in every instance; what an instance reaches elsewhere, up the design or through a port
+onto one element of an array, is stated in full. Counting follows the same rule: what a run or a
+wake is counted under is reached by the number the run gave the procedure, and nothing is made or
+cleared for it.
+
+One construct of one instance may run as several procedures, as what an assertion tests between
+ticks is watched by one and its statement run by another; each has a row, and those rows name the
+same text, since it is the text a reader looks for. What a clocking event has evaluated at its ticks
+-- the assertions of the scope under it and the histories of its sampled value functions (LRM 16.5,
+16.9.3) -- is one procedure and one row, named by the event, and a statement one of those assertions
+runs is the assertion's. A text says whether it runs to evaluate assertions, as that one and an
+assertion's own do, a deferred immediate assertion standing outside procedural code included (LRM
+16.4.3), because nothing waits on evaluating one, so a run of it that tells nothing is not one the
+design could have avoided; the statements its outcome runs are marked with it. An assertion a
+procedure holds is that procedure's work. What it is written as is the construct, in the standard's
+words -- an `always_ff` procedure, a continuous assignment, an `and` gate, a clocking block, an
+`assert property` -- and the name the source gives it, a gate's or a clocking block's or the label
+of an assertion (LRM 16.14, 39.3.2), empty where it gives none. A procedure the tool keeps for text
+that writes none is named by that text: the drive across a port connection, placed at the expression
+it connects or at the port's name or `.*` standing for one (LRM 23.3.2), and what
+`unconnected_drive` pulls an unconnected input to (LRM 22.9). Each description is a constant of the
+unit, shared by every instance and by every procedure written the same, and a procedure holds only
+its address. A place a procedure waits on is named by the declaration its text reads, a port by its
+own name whatever it is connected to, and by nothing where no declaration names it.
+`tools/trace/report.py` reads and compares either file. A file it cannot write fails the run as the
+tool's failure.
 
 Only a program built to count carries any counting, because a count is work on every event
 ([building_a_program.md](building_a_program.md)), and nothing the engine decides reads any of it.

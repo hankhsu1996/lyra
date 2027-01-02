@@ -684,18 +684,20 @@ void DescribeScope(
     mir::ScopeDeclarations& declarations);
 
 // What the source writes a procedure as, which a report on a counted run names
-// it by: the construct, in the standard's words, and the name the source gives
-// it, empty where it gives none. The unit states it as a constant every
-// object running the procedure shares.
+// it by: the construct, in the standard's words, the name the source gives it,
+// empty where it gives none, and whether it runs to evaluate assertions. The
+// unit states it as a constant every object running the procedure shares.
 struct ProcedureDescription {
   std::string construct;
   std::string name;
+  bool for_assertions = false;
 };
 
-// What the source writes `assertion` as, a statement evaluating a property,
-// whose evaluation and the statements it selects run as executions of their
-// own (LRM 16.14, 16.17): the statement, by its directive, and the name its
-// label gives it (LRM 16.14, 39.3.2).
+// What the source writes `assertion` as, one that runs as executions of its
+// own: a statement evaluating a property, with the statements it selects (LRM
+// 16.14, 16.17), or a deferred immediate assertion outside procedural code (LRM
+// 16.4.3). It is the statement, by its directive, and the name its label gives
+// it (LRM 16.14, 39.3.2).
 [[nodiscard]] auto DescriptionOf(const hir::ControlledAssertionDecl& assertion)
     -> ProcedureDescription;
 

@@ -110,9 +110,26 @@ the run's own work say how many `reactions running several processes` were made,
 `joined processes run apart` how many times such processes were run each by itself and why, as where
 a `force` may reach what one of them writes.
 
-The file holds the same for each procedure by itself: `told_nothing` beside `runs`, the wakes
-through each of its `inputs`, with whether it waits on a `part`, and `asked`, `stopped_waiting`,
-`waited_again` by reason, and `waits_on_every_input` where it waited on every one throughout.
+What evaluates assertions is not listed, nor are the statements their outcomes run. Nothing waits on
+evaluating one, so a run of it that told nothing is no run the design could have been written
+without. An immediate assertion written inside a procedure is part of that procedure's runs, which
+are listed. The table ends with how many runs were left out:
+
+```text
+  34 of 172 runs evaluated assertions or sampled value histories, and are not listed
+```
+
+The histories are those of the sampled value functions, such as `$past`, which a clocking event
+records together with what it evaluates of the assertions under it.
+
+The file holds the same for each procedure by itself, as a row under `procedures`, whose `columns`
+name its values. `scope`, `text` and `wait` are positions in the tables of those names, `scopes`,
+`texts` and `waits`: where the procedure is, what the source writes it as, and the inputs it waits
+on, with `waits_on_every_input` where it waited on every one throughout. `woken_through` counts the
+wakes through each of those inputs in their order, and `waited_again` the times it waited on every
+one again for each reason in `waited_again_because`, empty where it never did. An input's
+`scopes_out` says from where it is named: 0 is the procedure's own scope, 1 the scope around that,
+as from a generate block to the module holding it, and `null` a name written in full.
 
 ### Changes that reached a process not waiting for them
 

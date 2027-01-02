@@ -945,11 +945,15 @@ struct AccessSummary {
 // What the source writes a procedure as, for a report naming it: the
 // construct, in the standard's words, and the name the source gives it, empty
 // where it gives none, as it gives none to a procedure (LRM 9.2) and need not
-// to an assertion (LRM 16.14). Every object running the procedure shares it,
-// a bind directive's included, since neither depends on where the text lies.
+// to an assertion (LRM 16.14); and whether it runs to evaluate assertions, what
+// a clocking event has evaluated being one evaluation for every assertion and
+// every sampled value function's history under it (LRM 16.5, 16.9.3). Every
+// object running the procedure shares it, a bind directive's included, since
+// none of it depends on where the text lies.
 struct ProcedureDescription {
   const char* construct = nullptr;
   const char* name = nullptr;
+  bool for_assertions = false;
 };
 
 // A static process as compiled (Annex P): what kind of process it is, which
@@ -1308,9 +1312,10 @@ constexpr void ForEachField(const AccessSummary& record, const Visit& visit) {
 template <typename Visit>
 constexpr void ForEachField(
     const ProcedureDescription& record, const Visit& visit) {
-  const auto& [construct, name] = record;
+  const auto& [construct, name, for_assertions] = record;
   visit(construct);
   visit(name);
+  visit(for_assertions);
 }
 
 template <typename Visit>

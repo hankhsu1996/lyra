@@ -3526,7 +3526,8 @@ class HirDumper {
             [&](const AlwaysCombProcess& comb) {
               Line(
                   std::format(
-                      "Process (AlwaysComb) implicit {}",
+                      "Process (AlwaysComb{}) implicit {}",
+                      comb.assertion.has_value() ? " of an assertion" : "",
                       FormatSummary(comb.summary)));
             },
             [&](const AlwaysLatchProcess& latch) {
