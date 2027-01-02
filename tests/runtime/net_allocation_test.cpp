@@ -56,7 +56,8 @@ void Release(void* block) noexcept {
 
 }  // namespace
 
-// Every other form is the C++ library's, defined in terms of these four.
+// The array and the nothrow forms are the C++ library's, defined in terms of
+// these.
 auto operator new(std::size_t size) -> void* {
   return Allocate(size, alignof(std::max_align_t));
 }
@@ -71,6 +72,16 @@ void operator delete(void* block) noexcept {
 
 void operator delete(
     void* block, [[maybe_unused]] std::align_val_t alignment) noexcept {
+  Release(block);
+}
+
+void operator delete(void* block, [[maybe_unused]] std::size_t size) noexcept {
+  Release(block);
+}
+
+void operator delete(
+    void* block, [[maybe_unused]] std::size_t size,
+    [[maybe_unused]] std::align_val_t alignment) noexcept {
   Release(block);
 }
 
