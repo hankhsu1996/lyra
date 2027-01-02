@@ -12,6 +12,7 @@
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/fanout.hpp"
 #include "lyra/runtime/schedulable.hpp"
+#include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/var.hpp"
 #include "lyra/value/value_type.hpp"
 
@@ -52,7 +53,7 @@ class ConnectedObject {
   [[nodiscard]] virtual auto OverridesWrites() -> bool = 0;
 
   // The value it holds of its own, and that value's type.
-  [[nodiscard]] virtual auto Own() -> const ErasedReference& = 0;
+  [[nodiscard]] virtual auto Own() -> ErasedReference = 0;
   [[nodiscard]] virtual auto Type() -> const value::ValueType& = 0;
 
   // Makes the one value it is kept in with the other names its source is given
@@ -62,6 +63,32 @@ class ConnectedObject {
  protected:
   ConnectedObject();
   ~ConnectedObject();
+};
+
+// A net as a reference to its own value reaches it, to ask what only the net
+// can answer.
+class NetObject : public ConnectedObject {
+ public:
+  NetObject(const NetObject&) = delete;
+  auto operator=(const NetObject&) -> NetObject& = delete;
+  NetObject(NetObject&&) = delete;
+  auto operator=(NetObject&&) -> NetObject& = delete;
+
+  // What a driver of the net writes. That of a resolved net writes positions of
+  // physical nets, which every name reaching them shows (LRM 23.3.3.7, 10.11),
+  // so such a net answers as the one that knows them; one with no resolution is
+  // decided by its one driver and joined to nothing (LRM 6.6.7), so it answers
+  // as the place its waits are told.
+  [[nodiscard]] virtual auto WrittenTo() -> WrittenStorage = 0;
+
+  // Arms the net to answer for the sampled value of its own value, whose
+  // default is the type's (LRM 16.5.1, 6.8 Table 6-7) whatever the net showed
+  // before time zero.
+  virtual void ArmOwnSampling() = 0;
+
+ protected:
+  NetObject();
+  ~NetObject();
 };
 
 // One object a drive the run carries joins to another, as the target of one or

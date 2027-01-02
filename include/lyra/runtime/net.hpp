@@ -229,8 +229,9 @@ struct NetPositionNumbering {};
 
 template <value::NetResolvable T>
 struct NetPositionNumbering<T> {
-  [[nodiscard]] auto PositionCount() const -> std::int64_t {
-    return value::PositionCountOf<T>();
+  // Every bit of the value is a position (LRM 6.7.1).
+  [[nodiscard]] auto PositionCount() const -> std::uint32_t {
+    return static_cast<std::uint32_t>(value::PositionCountOf<T>());
   }
   // Every position of the value lying at `value`, written into `out`. They
   // are as many as the value's bits, so they are made where a frame does not
@@ -259,8 +260,8 @@ struct NetPositionNumbering<T> {
   const value::ValueType* type = nullptr;
   const value::NetWitnessTable* table = nullptr;
 
-  [[nodiscard]] auto PositionCount() const -> std::int64_t {
-    return table->position_count(*type);
+  [[nodiscard]] auto PositionCount() const -> std::uint32_t {
+    return static_cast<std::uint32_t>(table->position_count(*type));
   }
   void ToPositions(const void* value, const value::IntegralView& out) const {
     table->to_positions(*type, value, out);
@@ -321,7 +322,7 @@ struct ContributionId {
 // (LRM 10.3.2): one of some positions hands over those positions, whatever type
 // it names them by, and one of the whole net a value of the net's own type,
 // where it lies, which the net alone needs to know the type of.
-class DrivenNet : public ConnectedObject {
+class DrivenNet : public NetObject {
  public:
   DrivenNet(const DrivenNet&) = delete;
   auto operator=(const DrivenNet&) -> DrivenNet& = delete;
@@ -411,78 +412,47 @@ class ResolvedNet;
 // only where that always shows the same: the one every net a connection made
 // one simulated net with it shows (LRM 23.3.3.7), or the one a drive the run
 // carries keeps it in with others.
-//
-// The member names a value where it lies, as every reference does, and the net
-// holds its own value as `HeldAs` holds it, which reads and takes a value
-// lying anywhere as its own is laid out.
-template <class HeldAs>
 class NetShowing {
  public:
-  NetShowing(
-      Observable& net, WrittenStorage written_to, ConnectedObject& connected,
-      void (*arm_sampling)(Observable& net))
-      : holding_{.reports_to = &net, .written_to = written_to, .connected = &connected, .arm_sampling = arm_sampling},
-        own_{.holder = HeldByNet{&holding_}, .storage = nullptr, .whole = true},
-        shown_(own_) {
-    shown_.member = &shown_;
-  }
+  NetShowing();
   NetShowing(const NetShowing&) = delete;
   auto operator=(const NetShowing&) -> NetShowing& = delete;
   NetShowing(NetShowing&&) = delete;
   auto operator=(NetShowing&&) -> NetShowing& = delete;
   ~NetShowing() = default;
 
-  // The net's own value is `own`, built after this and before anything names
-  // the net, so the member names it from the net's construction on.
-  void ShowOwn(HeldAs& own) {
-    own_value_ = &own;
-    own_.storage = own.Bytes();
-    shown_.storage = own_.storage;
-  }
+  // The net shows `own`, its own value, which is built after this and before
+  // anything names the net, so the member names it from the net's construction
+  // on.
+  void ShowOwn(const ErasedReference& own);
 
-  // Where what the net shows lies.
-  [[nodiscard]] auto Shown() const noexcept -> const void* {
+  // Where what the net shows lies. Every read of a net asks it, so it is
+  // written here, as what names the same member below is, and forced inline,
+  // leaving a unit nothing of it to compile again.
+  [[nodiscard, gnu::always_inline]] auto Shown() const noexcept -> const void* {
     return shown_.storage;
   }
 
   // Where the address of what the net shows is kept, which is what generated
   // code reads it through.
-  [[nodiscard]] auto ShownThrough() const noexcept -> void* const* {
+  [[nodiscard, gnu::always_inline]] auto ShownThrough() const noexcept
+      -> void* const* {
     return &shown_.storage;
   }
 
   // The member, which a wait on the net is enrolled through and another net
   // showing this one is bound from.
-  [[nodiscard]] auto Member() const noexcept -> const ErasedReference& {
+  [[nodiscard, gnu::always_inline]] auto Member() const noexcept
+      -> const ErasedReference& {
     return shown_;
-  }
-
-  // The net's own value, whatever the member names.
-  [[nodiscard]] auto Own() const noexcept -> const ErasedReference& {
-    return own_;
   }
 
   // The net shows what `other` does for the whole run, the member of another
   // name of the one simulated net it is part of. No driver has given yet, so
   // both show what the one net type they state contributes.
-  void ShowAnotherName(const ErasedReference& other) {
-    CurrentRuntime().Bound().Bind(shown_, other);
-  }
-
-  // The net's own value takes the value lying at `bytes`, of the net's type,
-  // as a whole write of a variable takes one, whoever waits on the net told
-  // what moved (LRM 4.3).
-  void TakeIntoOwn(RuntimeEffects& runtime, const void* bytes) {
-    ShowNetValue(
-        runtime, *holding_.reports_to, *own_value_,
-        [&] { return own_value_->IsBitIdenticalTo(bytes); },
-        [&] { own_value_->AssignBytes(bytes); });
-  }
+  void ShowAnotherName(const ErasedReference& other);
 
  private:
-  HeldAs* own_value_ = nullptr;
-  NetHolding holding_;
-  ErasedReference own_;
   ErasedReference shown_;
 };
 
@@ -1257,19 +1227,19 @@ class ConnectableNet : public Observable {
       std::int64_t reached_count) const -> value::String;
 
  protected:
-  explicit ConnectableNet(DrivenNet& driven);
+  // A net of `count` positions.
+  ConnectableNet(DrivenNet& driven, std::uint32_t count);
   ~ConnectableNet();
 
-  // Fixes, once, what the net's declared net type states over its `count`
-  // positions: the scalar it contributes at each and the one strength it is
-  // held at, how contributions of equal strength fold, and whether that
-  // contribution retains what the drivers last decided (LRM 6.6, 6.7.1).
-  // Answers what the positions show before any driver attaches. The run is
-  // told of the net, which hears from it once the design has resolved.
+  // Fixes, once, what the net's declared net type states over its positions:
+  // the scalar it contributes at each and the one strength it is held at, how
+  // contributions of equal strength fold, and whether that contribution
+  // retains what the drivers last decided (LRM 6.6, 6.7.1). Answers what the
+  // positions show before any driver attaches. The run is told of the net,
+  // which hears from it once the design has resolved.
   auto Declare(
       support::StrengthLevel strength, value::FourStateBit own_fill,
-      value::NetResolution fold, NetCharge charge, std::uint32_t count)
-      -> NetPositions;
+      value::NetResolution fold, NetCharge charge) -> NetPositions;
 
   // Where no name has been made: the member of the net that every net a
   // connection made one simulated net with this one shows -- the one a driver
@@ -1326,7 +1296,7 @@ class ConnectableNet : public Observable {
   // Where no name has been made and a connection made this net one simulated
   // net with others: every one of them.
   std::shared_ptr<WholeJoin> joined_;
-  std::uint32_t count_ = 0;
+  std::uint32_t count_;
   // What the net type of a net with no name states: the scalar it contributes
   // at each position and how contributions of equal strength fold. It is held
   // at high impedance and retains no charge, or the net would have a name.
@@ -1522,10 +1492,10 @@ class PositionalNet : public ConnectableNet {
   }
 
   // What the net shows and where, as a net of every kind keeps it.
-  [[nodiscard]] auto Showing() -> NetShowing<HeldAs>& {
+  [[nodiscard]] auto Showing() -> NetShowing& {
     return showing_;
   }
-  [[nodiscard]] auto Showing() const -> const NetShowing<HeldAs>& {
+  [[nodiscard]] auto Showing() const -> const NetShowing& {
     return showing_;
   }
 
@@ -1533,7 +1503,7 @@ class PositionalNet : public ConnectableNet {
   // Only `Self` builds this, so nothing is taken for a net it is not.
   friend Self;
 
-  PositionalNet() : ConnectableNet(driven_) {
+  explicit PositionalNet(std::uint32_t count) : ConnectableNet(driven_, count) {
   }
 
   // This net as the physical nets it reaches see it, made only once the net
@@ -1598,8 +1568,14 @@ class PositionalNet : public ConnectableNet {
     [[nodiscard]] auto OverridesWrites() -> bool override {
       return net_->Overridden();
     }
-    [[nodiscard]] auto Own() -> const ErasedReference& override {
-      return net_->showing_.Own();
+    [[nodiscard]] auto Own() -> ErasedReference override {
+      return net_->OwnReference();
+    }
+    [[nodiscard]] auto WrittenTo() -> WrittenStorage override {
+      return static_cast<ConnectableNet*>(net_);
+    }
+    void ArmOwnSampling() override {
+      net_->ArmOwnSampling();
     }
     [[nodiscard]] auto Type() -> const value::ValueType& override {
       return net_->Itself().held_.Type();
@@ -1630,8 +1606,8 @@ class PositionalNet : public ConnectableNet {
     return static_cast<const Self&>(*this);
   }
 
-  // The declaration's own contribution, over as many positions as the net's
-  // type numbers, which the net then shows.
+  // The declaration's own contribution, over every position of the net, which
+  // the net then shows.
   void Install(
       std::int64_t fill, std::int64_t strength, value::NetResolution resolution,
       NetCharge charge) {
@@ -1642,7 +1618,7 @@ class PositionalNet : public ConnectableNet {
     installed_ = true;
     const NetPositions declared = this->Declare(
         static_cast<support::StrengthLevel>(strength), NetFillOf(fill),
-        resolution, std::move(charge), Itself().PositionCount());
+        resolution, std::move(charge));
     // Nothing is yet enrolled to be told of what it moved.
     UntoldChange untold;
     LayPositions(
@@ -1660,12 +1636,20 @@ class PositionalNet : public ConnectableNet {
     Itself().LayPositions(positions, start, within, untold);
   }
 
-  // Arms the net, as `net`, to answer for the sampled value of its own value:
-  // at time zero its type's default in every position, whatever it shows then,
-  // and in every later time slot what it held in the Preponed region (LRM
-  // 16.5.1, 6.8 Table 6-7).
-  static void ArmOwnSampling(Observable& net) {
-    auto& self = static_cast<Self&>(static_cast<PositionalNet&>(net));
+  // A reference to the net's own value, whatever the net shows.
+  [[nodiscard]] auto OwnReference() -> ErasedReference {
+    return {
+        .holder = HeldByNet{.reports_to = this, .net = &driven_},
+        .storage = Itself().held_.Bytes(),
+        .whole = true};
+  }
+
+  // Arms the net to answer for the sampled value of its own value: at time zero
+  // its type's default in every position, whatever it shows then, and in every
+  // later time slot what it held in the Preponed region (LRM 16.5.1, 6.8 Table
+  // 6-7).
+  void ArmOwnSampling() {
+    Self& self = Itself();
     const value::ValueType& type = self.held_.Type();
     if (CurrentRuntime().Now() != 0) {
       self.Observable::ArmSampling(type, self.held_.Bytes());
@@ -1674,9 +1658,8 @@ class PositionalNet : public ConnectableNet {
     auto show_default = [&] {
       UntoldChange untold;
       self.LayPositions(
-          NetPositions(self.PositionCount(), value::FourStateBit::kUnknown)
-              .View(),
-          0, {.lsb = 0, .width = self.PositionCount()}, untold);
+          NetPositions(this->Count(), value::FourStateBit::kUnknown).View(), 0,
+          {.lsb = 0, .width = this->Count()}, untold);
     };
     self.Observable::ArmSampling(
         type, self.held_.Bytes(), base::FunctionRef<void()>(show_default));
@@ -1775,7 +1758,9 @@ class PositionalNet : public ConnectableNet {
   }
 
   // The driver of the contribution `index`, which drives every position of the
-  // net, gives the whole of the value lying at `bytes`, of the net's type.
+  // net, gives the whole of the value lying at `bytes`, of the net's type. A
+  // net with no name takes it as a whole write of a variable takes one, whoever
+  // waits on the net told what moved (LRM 4.3).
   void GiveWhole(
       RuntimeEffects& runtime, std::uint32_t index, const void* bytes) {
     if (NetName* const name = this->MadeName(); name != nullptr) {
@@ -1784,7 +1769,10 @@ class PositionalNet : public ConnectableNet {
       });
       return;
     }
-    showing_.TakeIntoOwn(runtime, bytes);
+    HeldAs& own = Itself().held_;
+    ShowNetValue(
+        runtime, *this, own, [&] { return own.IsBitIdenticalTo(bytes); },
+        [&] { own.AssignBytes(bytes); });
   }
 
   // The three-state driver of the contribution `index` gives `given` where
@@ -1797,9 +1785,7 @@ class PositionalNet : public ConnectableNet {
   }
 
   DrivenPart driven_{*this};
-  NetShowing<HeldAs> showing_{
-      *this, static_cast<ConnectableNet*>(this), driven_,
-      &PositionalNet::ArmOwnSampling};
+  NetShowing showing_;
   bool installed_ = false;
   // Whether one driver alone decides every position, fixed as the net settles.
   bool one_driver_ = false;
@@ -1851,15 +1837,11 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
   {
     const base::SourceLocationScope bound(at);
     return this->DriveTakeoverPositions(
-        level, generation, value::WideViewAt(bytes, count_, T::kDomain));
+        level, generation, value::WideViewAt(bytes, this->Count(), T::kDomain));
   }
 
  private:
   friend Positional;
-
-  [[nodiscard]] auto PositionCount() const -> std::uint32_t {
-    return count_;
-  }
 
   // Writes the positions into the net's value where they lie, and keeps in
   // `untold` what moved, which what is kept of them from before says.
@@ -1880,7 +1862,7 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
   template <class Read>
   auto ReadPositions(const void* bytes, const Read& read) const {
     if constexpr (value::HeldAsWords<T>) {
-      return read(value::WideViewAt(bytes, count_, T::kDomain));
+      return read(value::WideViewAt(bytes, this->Count(), T::kDomain));
     } else {
       return read(static_cast<const T*>(bytes)->AsWords().View());
     }
@@ -1910,8 +1892,6 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
     }
   }
 
-  // How many positions the declared type has.
-  std::uint32_t count_;
   // The net's own value, last, so words it lays out after itself lie where
   // the net ends.
   HeldAs held_;
@@ -1972,12 +1952,6 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
 
  private:
   friend Positional;
-
-  // How many positions the net's type numbers: every bit of its value is one
-  // (LRM 6.7.1).
-  [[nodiscard]] auto PositionCount() const -> std::uint32_t {
-    return static_cast<std::uint32_t>(numbering_.PositionCount());
-  }
 
   // Lays the positions into the aggregate where it lies, reaching only the
   // parts they lie in, which says whether what it shows moved, and keeps in
@@ -2201,8 +2175,9 @@ class UnresolvedNet : public Observable {
  private:
   friend class UnresolvedNetDriver<T>;
 
-  // This net as the drives the run carries reach it.
-  class ConnectedPart final : public ConnectedObject {
+  // This net as the drives the run carries and a reference to its own value
+  // reach it.
+  class ConnectedPart final : public NetObject {
    public:
     explicit ConnectedPart(UnresolvedNet& net) : net_(&net) {
     }
@@ -2214,8 +2189,14 @@ class UnresolvedNet : public Observable {
     [[nodiscard]] auto OverridesWrites() -> bool override {
       return net_->Overridden();
     }
-    [[nodiscard]] auto Own() -> const ErasedReference& override {
-      return net_->showing_.Own();
+    [[nodiscard]] auto Own() -> ErasedReference override {
+      return net_->OwnReference();
+    }
+    [[nodiscard]] auto WrittenTo() -> WrittenStorage override {
+      return static_cast<Observable*>(net_);
+    }
+    void ArmOwnSampling() override {
+      net_->ArmOwnSampling();
     }
     [[nodiscard]] auto Type() -> const value::ValueType& override {
       return net_->held_.Type();
@@ -2399,26 +2380,30 @@ class UnresolvedNet : public Observable {
     return *driven_;
   }
 
-  // Arms the net, as `net`, to answer for the sampled value of its own value:
-  // at time zero its type's default, whatever it shows then, and in every
-  // later time slot what it held in the Preponed region (LRM 16.5.1, 6.8 Table
-  // 6-7).
-  static void ArmOwnSampling(Observable& net) {
-    auto& self = static_cast<UnresolvedNet&>(net);
-    self.StartKeepingContribution();
-    const value::ValueType& type = self.held_.Type();
-    if (CurrentRuntime().Now() != 0) {
-      self.Observable::ArmSampling(type, self.held_.Bytes());
-      return;
-    }
-    auto show_default = [&] { self.held_.Assign(self.nondriving_); };
-    self.Observable::ArmSampling(
-        type, self.held_.Bytes(), base::FunctionRef<void()>(show_default));
+  // A reference to the net's own value, whatever the net shows.
+  [[nodiscard]] auto OwnReference() -> ErasedReference {
+    return {
+        .holder = HeldByNet{.reports_to = this, .net = &connected_part_},
+        .storage = held_.Bytes(),
+        .whole = true};
   }
 
-  NetShowing<HeldAs> showing_{
-      *this, static_cast<Observable*>(this), connected_part_,
-      &UnresolvedNet::ArmOwnSampling};
+  // Arms the net to answer for the sampled value of its own value: at time zero
+  // its type's default, whatever it shows then, and in every later time slot
+  // what it held in the Preponed region (LRM 16.5.1, 6.8 Table 6-7).
+  void ArmOwnSampling() {
+    StartKeepingContribution();
+    const value::ValueType& type = held_.Type();
+    if (CurrentRuntime().Now() != 0) {
+      Observable::ArmSampling(type, held_.Bytes());
+      return;
+    }
+    auto show_default = [&] { held_.Assign(nondriving_); };
+    Observable::ArmSampling(
+        type, held_.Bytes(), base::FunctionRef<void()>(show_default));
+  }
+
+  NetShowing showing_;
   // What the net shows where nothing drives it, its type's default.
   T nondriving_{};
   bool installed_ = false;
@@ -2449,12 +2434,12 @@ ResolvedNet<T>::ResolvedNet()
 template <NetValue T>
   requires BitAddressed<T>
 ResolvedNet<T>::ResolvedNet(std::uint64_t count)
-    : count_(static_cast<std::uint32_t>(count)), held_(HeldFor(count)) {
+    : Positional(static_cast<std::uint32_t>(count)), held_(HeldFor(count)) {
   // A value the type lays out wider than the net's positions holds nothing
   // above them, as every integral value holds nothing above its width; the
   // install lays the positions themselves.
   value::FillScalar(Own().MutableView(), value::FourStateBit::kZero);
-  this->Showing().ShowOwn(held_);
+  this->Showing().ShowOwn(this->OwnReference());
 }
 
 template <NetValue T>
@@ -2465,22 +2450,22 @@ template <NetValue T>
   requires(!BitAddressed<T> && ResolvedNetValue<T>)
 ResolvedNet<T>::ResolvedNet()
   requires(!value::LaidOutByType<T>)
-{
-  this->Showing().ShowOwn(held_);
+    : Positional(NetPositionNumbering<T>{}.PositionCount()) {
+  this->Showing().ShowOwn(this->OwnReference());
 }
 
 template <NetValue T>
 UnresolvedNet<T>::UnresolvedNet()
   requires(!value::LaidOutByType<T>)
 {
-  showing_.ShowOwn(held_);
+  showing_.ShowOwn(OwnReference());
 }
 
 template <NetValue T>
 UnresolvedNet<T>::UnresolvedNet(const value::ElementType& held)
   requires value::LaidOutByType<T>
     : held_(held) {
-  showing_.ShowOwn(held_);
+  showing_.ShowOwn(OwnReference());
 }
 
 template <NetValue T>
@@ -2491,8 +2476,12 @@ template <NetValue T>
 ResolvedNet<T>::ResolvedNet(
     const value::ElementType& held, const value::NetWitnessTable& witnesses)
   requires value::LaidOutByType<T>
-    : numbering_{.type = &held.Type(), .table = &witnesses}, held_(held) {
-  this->Showing().ShowOwn(held_);
+    : Positional(
+          NetPositionNumbering<T>{.type = &held.Type(), .table = &witnesses}
+              .PositionCount()),
+      numbering_{.type = &held.Type(), .table = &witnesses},
+      held_(held) {
+  this->Showing().ShowOwn(this->OwnReference());
 }
 
 template <NetValue T>

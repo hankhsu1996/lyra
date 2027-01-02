@@ -875,6 +875,19 @@ cc_test(
 )
 
 cc_test(
+    name = "runtime_net_allocation_test",
+    srcs = ["runtime/net_allocation_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        ":written_at",
+        "//:runtime",
+        "//:support",
+        "//:value",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "runtime_net_resolution_test",
     srcs = ["runtime/net_resolution_test.cpp"],
     copts = LYRA_COPTS,

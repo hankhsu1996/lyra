@@ -19,6 +19,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
+#include "lyra/runtime/bound_members.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/net_update_storage.hpp"
 #include "lyra/runtime/part_path.hpp"
@@ -165,7 +166,19 @@ auto NetName::ShownMember() const -> const ErasedReference& {
 DrivenNet::DrivenNet() = default;
 DrivenNet::~DrivenNet() = default;
 
-ConnectableNet::ConnectableNet(DrivenNet& driven) : driven_(&driven) {
+NetShowing::NetShowing() = default;
+
+void NetShowing::ShowOwn(const ErasedReference& own) {
+  shown_ = own;
+  shown_.member = &shown_;
+}
+
+void NetShowing::ShowAnotherName(const ErasedReference& other) {
+  CurrentRuntime().Bound().Bind(shown_, other);
+}
+
+ConnectableNet::ConnectableNet(DrivenNet& driven, std::uint32_t count)
+    : driven_(&driven), count_(count) {
 }
 
 namespace {
@@ -190,9 +203,7 @@ auto Undriven(PositionRun driven) -> NetPositions {
 
 auto ConnectableNet::Declare(
     support::StrengthLevel strength, value::FourStateBit own_fill,
-    value::NetResolution fold, NetCharge charge, std::uint32_t count)
-    -> NetPositions {
-  count_ = count;
+    value::NetResolution fold, NetCharge charge) -> NetPositions {
   CurrentRuntime().RegisterNet(*this);
   // A net type contributing at high impedance takes no part in a resolution
   // (LRM 28.12.1), and one that retains no charge holds nothing its drivers
@@ -202,13 +213,13 @@ auto ConnectableNet::Declare(
                            std::holds_alternative<RetainedCharge>(charge);
   if (contributes) {
     name_ = driven_->MakeName();
-    return name_->Declare(strength, own_fill, fold, std::move(charge), count);
+    return name_->Declare(strength, own_fill, fold, std::move(charge), count_);
   }
   fill_ = own_fill;
   fold_ = fold;
   // Nothing drives the positions yet and the net type takes no part, so they
   // resolve to high impedance.
-  return {count, value::FourStateBit::kHighImpedance};
+  return {count_, value::FourStateBit::kHighImpedance};
 }
 
 void ConnectableNet::DesignResolved() {

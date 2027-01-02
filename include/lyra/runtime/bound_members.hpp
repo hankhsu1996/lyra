@@ -106,7 +106,7 @@ class BoundMembers {
 
     auto WrittenByOneDesignDriver() -> bool override;
     auto OverridesWrites() -> bool override;
-    auto Own() -> const ErasedReference& override;
+    auto Own() -> ErasedReference override;
     auto Type() -> const value::ValueType& override;
     auto MakeSharedValue() -> SharedValue override;
 

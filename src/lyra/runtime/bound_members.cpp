@@ -37,7 +37,7 @@ auto BoundMembers::ConnectedPart::OverridesWrites() -> bool {
   return own_->OverridesWrites();
 }
 
-auto BoundMembers::ConnectedPart::Own() -> const ErasedReference& {
+auto BoundMembers::ConnectedPart::Own() -> ErasedReference {
   return *own_;
 }
 

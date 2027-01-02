@@ -153,7 +153,7 @@ void Fanout::Unshare(ConnectedName& name) {
   if (name.source != nullptr) {
     // Nothing waits on the value before it holds what the name showed, so
     // nobody is told of a change nobody could see.
-    const ErasedReference& own = name.object->Own();
+    const ErasedReference own = name.object->Own();
     CarryPreponed(left, own);
     name.driver(CurrentRuntime(), left.storage);
     own.ReportsTo()->ForgetChanges();
@@ -229,7 +229,7 @@ auto Fanout::MayShareAgain(ConnectedName& name, SimTime now) const -> bool {
     name.remaining_skips = name.skips;
     return false;
   }
-  const ErasedReference& own = name.object->Own();
+  const ErasedReference own = name.object->Own();
   if (!name.equal_since.has_value()) {
     if (name.object->Type().BitIdentical(
             own.storage, source_->reference->storage)) {
@@ -252,7 +252,7 @@ auto Fanout::MayShareAgain(ConnectedName& name, SimTime now) const -> bool {
 }
 
 void Fanout::Share(ConnectedName& target) {
-  const ErasedReference& own = target.object->Own();
+  const ErasedReference own = target.object->Own();
   const bool in_use = SharedValueInUse();
   if (!in_use && source_->unshared) {
     FillSharedValue(own);

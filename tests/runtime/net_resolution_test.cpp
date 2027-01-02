@@ -766,4 +766,12 @@ TEST(NetStorage, ANetNarrowerThanItsWordHoldsNothingAboveItsPositions) {
   }
 }
 
+// A design has a net for nearly every port of every instance, so what each
+// keeps is paid at every one of them. The size is stated exactly, so that one
+// more member is a choice somebody makes: a member belongs in every net only
+// where nets differ in it and every net uses it.
+TEST(NetStorage, ANetOfOneBitKeepsOnlyWhatEveryNetNeeds) {
+  EXPECT_EQ(sizeof(ResolvedNet<lyra::value::LogicVector<1>>), 152U);
+}
+
 }  // namespace

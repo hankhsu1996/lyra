@@ -455,14 +455,20 @@ auto TailThroughOffset(Through through) -> std::uint64_t {
         },
         scratch);
     // A net resolving positions is built holding what it asks of its type
-    // too, which a probe asking nothing hands as a table of no functions.
+    // too: as it is built, only how many positions a value has, one for the
+    // bit; what reads and writes them, a probe never reaches.
     if constexpr (std::constructible_from<
                       Holder, const value::ElementType&,
                       const value::NetWitnessTable&>) {
-      static constexpr value::NetWitnessTable kAsksNothing{};
+      static constexpr value::NetWitnessTable kOfOneBit{
+          .to_positions = nullptr,
+          .position_count = [](const value::ValueType&) -> std::int64_t {
+            return 1;
+          },
+          .write_positions = nullptr};
       return ThroughOffset<Holder>(
           HeldAs::ValueLayoutFor(kHeld), through, std::cref(kHeld),
-          std::cref(kAsksNothing));
+          std::cref(kOfOneBit));
     } else {
       return ThroughOffset<Holder>(
           HeldAs::ValueLayoutFor(kHeld), through, std::cref(kHeld));
