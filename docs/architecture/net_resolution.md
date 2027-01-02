@@ -276,6 +276,15 @@ topology assembled as the design is built, never a list the net's unit gathers.
     the ending statement needs no handle on it; with nothing whose change could matter it drives
     once and ends, since one is begun per execution of a statement and a parked evaluation per pass
     of a testbench loop would grow without bound.
+15. A net keeps no description of itself for the references to its value: where that value lies,
+    what a driver of it writes and how it is armed for a sampled read follow from which net it is
+    and from its type, so the net answers them when asked. What it does keep, it keeps once. A new
+    fact is kept in every net only where nets differ in it and every net uses it: one that nets of a
+    declaration share belongs with what they share, and one few nets need is allocated by those that
+    need it, so a net no connection joins, given whole by its one driver, allocates nothing. Serves
+    the iteration-time target (`north_star.md` invariant 1): a design has a net for nearly every
+    port of every instance, so what a net keeps is paid at each of them, and a run waits on the
+    memory it reads.
 
 ## Boundary to Adjacent Layers
 

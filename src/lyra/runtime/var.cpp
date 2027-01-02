@@ -15,6 +15,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
+#include "lyra/runtime/carried_drives.hpp"
 #include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/open_write.hpp"
@@ -158,8 +159,8 @@ auto ErasedReference::Watched() const -> bool {
             return variable.cell->Watched();
           },
           [](const GcObject* object) { return object->Watched(); },
-          [](const HeldByNet& net) {
-            return net.holding->reports_to->TellsChanges();
+          [](const HeldByNet& held) {
+            return held.reports_to->TellsChanges();
           }},
       holder);
 }
@@ -290,9 +291,7 @@ auto ErasedReference::ReportsTo() const -> Observable* {
           [](GcObject* object) -> Observable* {
             return &object->EventSource();
           },
-          [](HeldByNet held) -> Observable* {
-            return held.holding->reports_to;
-          }},
+          [](HeldByNet held) -> Observable* { return held.reports_to; }},
       holder);
 }
 
@@ -317,7 +316,7 @@ auto ErasedReference::WrittenTo() const -> WrittenStorage {
           [](GcObject* object) -> WrittenStorage {
             return &object->EventSource();
           },
-          [](HeldByNet held) { return held.holding->written_to; }},
+          [](HeldByNet held) { return held.net->WrittenTo(); }},
       holder);
 }
 
@@ -345,10 +344,7 @@ void ErasedReference::ArmSampling() const {
           [](const HeldByVariable& variable) {
             variable.arm_sampling(*variable.cell);
           },
-          [](GcObject*) {},
-          [](HeldByNet net) {
-            net.holding->arm_sampling(*net.holding->reports_to);
-          }},
+          [](GcObject*) {}, [](HeldByNet held) { held.net->ArmOwnSampling(); }},
       holder);
 }
 
@@ -362,15 +358,14 @@ auto ErasedReference::Preponed() const -> const void* {
           [&](const GcObject* object) -> const void* {
             return object->Preponed(storage, CurrentRuntime().Now());
           },
-          [&](HeldByNet net) -> const void* {
+          [&](HeldByNet held) -> const void* {
             // A net's default sampled value is its type's, which no
             // initializer decides (LRM 16.5.1), so a read reaching the net
             // before the design arms it, an initializer's, arms it here.
-            Observable& reports_to = *net.holding->reports_to;
-            if (!reports_to.Sampled()) {
-              net.holding->arm_sampling(reports_to);
+            if (!held.reports_to->Sampled()) {
+              held.net->ArmOwnSampling();
             }
-            return reports_to.Preponed(storage);
+            return held.reports_to->Preponed(storage);
           }},
       holder);
 }

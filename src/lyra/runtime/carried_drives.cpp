@@ -21,6 +21,9 @@ namespace lyra::runtime {
 ConnectedObject::ConnectedObject() = default;
 ConnectedObject::~ConnectedObject() = default;
 
+NetObject::NetObject() = default;
+NetObject::~NetObject() = default;
+
 CarriedDrives::CarriedDrives() : Schedulable(SchedulableKind::kCarriedDrives) {
 }
 CarriedDrives::~CarriedDrives() = default;
@@ -61,9 +64,7 @@ auto ObjectHolding(const ErasedReference& member) -> ConnectedObject* {
           [](std::monostate) -> ConnectedObject* { return nullptr; },
           [](const HeldByVariable&) -> ConnectedObject* { return nullptr; },
           [](const GcObject*) -> ConnectedObject* { return nullptr; },
-          [](const HeldByNet& net) -> ConnectedObject* {
-            return net.holding->connected;
-          }},
+          [](const HeldByNet& held) -> ConnectedObject* { return held.net; }},
       member.holder);
 }
 

@@ -240,7 +240,7 @@ template <typename Container, typename Key>
 template <class Sink>
 class ScopedMutation;
 
-class ConnectedObject;
+class NetObject;
 
 template <value::LyraValue T>
 class VariableRef;
@@ -1071,30 +1071,15 @@ void StoreInto(T& storage, const T& value) {
   storage = value;
 }
 
-// What a net keeps of itself, once, for the references to its own value: where
-// its waits are told, what a write to it lands in, which is the net, and the
-// net as a drive the run carries asks who writes the value. What a driver of a
-// resolved net writes is positions of physical nets, which every name reaching
-// them shows (LRM 23.3.3.7, 10.11), so the net is named as one that answers for
-// them; one with no resolution is decided by its one driver and joined to
-// nothing (LRM 6.6.7), so it is named as the place it reports.
-struct NetHolding {
-  Observable* reports_to;
-  WrittenStorage written_to;
-  ConnectedObject* connected;
-  // Arms the net, which `reports_to` is, to answer for the sampled value of
-  // its own value, whose default is the type's (LRM 16.5.1, 6.8 Table 6-7)
-  // whatever the net showed before time zero.
-  void (*arm_sampling)(Observable& net);
-};
-
 // The value a net shows of its own, held by that net (LRM 6.5). Only the net
 // changes it -- resolving, taking its one driver's value, or a forced one --
 // and the net tells its own waits when it does, so a wait reached through a
 // reference to it enrols on the net, and a write through one never happens.
-// One word: what the net keeps of itself for its references says the rest.
+// Where the waits are told is asked at every wait and change, so it is at hand;
+// everything else is the net's to answer.
 struct HeldByNet {
-  const NetHolding* holding;
+  Observable* reports_to;
+  NetObject* net;
 };
 
 // A variable something may wait on, and how to arm it to answer for its
@@ -1153,8 +1138,8 @@ struct ErasedReference {
             [] [[gnu::always_inline]] (const GcObject* object) {
               return object->Quiet();
             },
-            [] [[gnu::always_inline]] (const HeldByNet& net) {
-              return net.holding->reports_to->Quiet();
+            [] [[gnu::always_inline]] (const HeldByNet& held) {
+              return held.reports_to->Quiet();
             }},
         holder);
   }
