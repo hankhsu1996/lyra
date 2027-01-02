@@ -8,6 +8,7 @@
 #include <slang/ast/HierarchicalReference.h>
 #include <slang/ast/Scope.h>
 #include <slang/ast/Symbol.h>
+#include <slang/ast/symbols/ClassSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
 #include <slang/ast/symbols/ParameterSymbols.h>
 #include <slang/ast/symbols/PortSymbols.h>
@@ -18,19 +19,37 @@
 #include "lyra/lowering/ast_to_hir/climb.hpp"
 #include "lyra/lowering/ast_to_hir/connected_interface.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
+#include "lyra/lowering/ast_to_hir/named_specializations.hpp"
 #include "lyra/lowering/ast_to_hir/outside_reach.hpp"
 #include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
+#include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
-auto EnvironmentOf(const slang::ast::InstanceSymbol& inst) -> Environment {
+auto EnvironmentOf(
+    const slang::ast::InstanceSymbol& inst, const NamedSpecializations& named)
+    -> Environment {
   const slang::ast::InstanceBodySymbol& body = CanonicalBodyOf(inst);
   const OutsideReach context = OutsideReachOf(inst);
-  const CarriedLandings carried = CarriedLandingsOf(context.landings);
+  ReaderPaths paths(body, CarriedLandingsOf(context.landings));
 
-  ClassHomes homes;
-  for (const slang::ast::Scope* scope : context.class_scopes) {
-    homes.try_emplace(scope, StartOfReach(*scope, body, carried));
+  TypeReaches reaches;
+  const auto reach = [&](const slang::ast::Scope& scope) {
+    if (&InstanceHolding(scope).body == &body || reaches.contains(&scope)) {
+      return;
+    }
+    reaches.emplace(&scope, paths.To(scope));
+  };
+  for (const slang::ast::Scope* scope : context.type_scopes) {
+    reach(*scope);
+  }
+  for (const slang::ast::ClassType* cls : named.InBodyOf(body)) {
+    for (const slang::ast::Scope* scope : InstancesOf(*cls)) reach(*scope);
+  }
+  for (const slang::ast::InstanceSymbol* child : InstancesHeldIn(body)) {
+    for (const HandedScope& handed : ScopesHandedTo(*child)) {
+      reach(*handed.scope);
+    }
   }
 
   PortBindings ports;
@@ -44,18 +63,18 @@ auto EnvironmentOf(const slang::ast::InstanceSymbol& inst) -> Environment {
   }
 
   return {
-      body, ParametersOf(inst), std::move(homes), context.foreign_parameters,
+      body, ParametersOf(inst), std::move(reaches), context.foreign_parameters,
       std::move(ports)};
 }
 
 Environment::Environment(
     const slang::ast::InstanceBodySymbol& reader,
-    ParametersOfInstance parameters, ClassHomes class_homes,
+    ParametersOfInstance parameters, TypeReaches type_reaches,
     const std::vector<const slang::ast::ValueSymbol*>& foreign_parameters,
     PortBindings ports)
     : reader_(&reader),
       parameters_(std::move(parameters)),
-      class_homes_(std::move(class_homes)),
+      type_reaches_(std::move(type_reaches)),
       foreign_parameters_(foreign_parameters.begin(), foreign_parameters.end()),
       ports_(std::move(ports)) {
 }
@@ -70,14 +89,14 @@ auto Environment::LandingOf(
 }
 
 auto Environment::ReachOf(const slang::ast::Scope& scope) const
-    -> const std::optional<ReachStart>& {
-  if (const auto it = class_homes_.find(&scope); it != class_homes_.end()) {
+    -> const std::optional<ReachPath>& {
+  if (const auto it = type_reaches_.find(&scope); it != type_reaches_.end()) {
     return it->second;
   }
   throw InternalError(
       std::format(
           "Environment: a class of '{}' was lowered but never recorded as one "
-          "the body reaches, so the walk filling its environment missed it -- "
+          "the body reaches, so filling its environment missed it -- "
           "please report this as a bug",
           scope.asSymbol().name));
 }

@@ -131,6 +131,12 @@ auto VirtualInterfaceInstanceOf(const slang::ast::InstanceSymbol& inst)
   return nullptr;
 }
 
+auto StandInOneDesign(
+    const slang::ast::InstanceSymbol& a, const slang::ast::InstanceSymbol& b)
+    -> bool {
+  return VirtualInterfaceInstanceOf(a) == VirtualInterfaceInstanceOf(b);
+}
+
 auto ElaboratedAsDeclared(const slang::ast::InstanceBodySymbol& iface) -> bool {
   return iface.hierarchyOverrideNode == nullptr &&
          !iface.getCompilation().hasInstanceChangedByConfig(iface);

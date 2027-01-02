@@ -106,6 +106,7 @@
 #include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
 #include "lyra/lowering/ast_to_hir/evaluator_parameter.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
+#include "lyra/lowering/ast_to_hir/named_specializations.hpp"
 #include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
@@ -264,6 +265,13 @@ struct ScopePublicationRecord {
     const slang::ast::InterfacePortSymbol* symbol = nullptr;
     hir::InterfacePortId id;
   };
+  // A scope the instance is handed beside what its ports are bound to, by its
+  // position among them, which no declaration of the source stands for.
+  struct HandedScope {
+    std::size_t position = 0;
+    hir::InterfacePortId id;
+    const slang::ast::Symbol* symbol = nullptr;
+  };
   // A variable a clocking block holds (LRM 14.3), published as a declaration
   // of the block: an input clockvar under its own name, and under a name no
   // identifier holds (LRM 5.6.1) the block's event and the variable an output
@@ -280,10 +288,11 @@ struct ScopePublicationRecord {
     hir::StructuralDataObjectId id;
   };
   using Member = std::variant<
-      DataObject, CovergroupEvent, Instance, InterfacePort, ClockingVariable>;
+      DataObject, CovergroupEvent, Instance, InterfacePort, HandedScope,
+      ClockingVariable>;
   // Finds a member by the declaration it stands for. What no declaration of
-  // the source is, a clocking block's event or driving variable, is found by
-  // none.
+  // the source is, a scope the instance is handed or a clocking block's event
+  // or driving variable, is found by none.
   struct BySymbol {
     using Key = const slang::ast::Symbol*;
     using Hash = std::hash<Key>;
@@ -464,17 +473,19 @@ struct ScopeRoute {
 // the name reached it: an instance, by the name of what stands for it in the
 // scope above -- the instance or instance array declared there, or an
 // interface port bound to it (LRM 25.3) -- and its position in each dimension
-// of that; a block of a loop generate, by the label of the loop and the select
-// the name wrote, evaluated in each object the name is read in (LRM 27.4); a
-// block that stands alone or that a conditional chose, by where the source
-// wrote its construct among those of its scope (LRM 27.5); or a named block, a
-// subroutine or a clocking block, none of which is an object (LRM 23.9, 14.7).
-// An instance and a block carry the declaration the front end resolved the name
-// to, which is built where the name is read and says which class the object
-// is. It is resolved against what the scope standing above it published,
-// which is known only once the whole descent is in hand.
+// of that; a scope the instance above was handed, the same way, `onto` then
+// being an instance's body or a generate block; a block of a loop generate, by
+// the label of the loop and the select the name wrote, evaluated in each object
+// the name is read in (LRM 27.4); a block that stands alone or that a
+// conditional chose, by where the source wrote its construct among those of its
+// scope (LRM 27.5); or a named block, a subroutine or a clocking block, none of
+// which is an object (LRM 23.9, 14.7). An instance and a block carry the
+// declaration the front end resolved the name to, which is built where the name
+// is read and says which class the object is. It is resolved against what the
+// scope standing above it published, which is known only once the whole descent
+// is in hand.
 struct InstanceHop {
-  const slang::ast::InstanceSymbol* instance = nullptr;
+  const slang::ast::Scope* onto = nullptr;
   std::string name;
   std::vector<std::uint32_t> indices;
 };
@@ -523,6 +534,9 @@ struct BoundInstance {
   const slang::ast::InstanceSymbol* instance = nullptr;
   std::vector<std::uint32_t> selects;
 };
+
+// Where a name that stays inside the reader's instance starts.
+struct FromReader {};
 
 // Where a name searched upward starts (LRM 23.8): the base the route takes,
 // and `below`, the enclosing scope the search landed in, which the descent
@@ -602,10 +616,21 @@ struct RouteOrigin {
 // elaboration the front end resolved it in.
 [[nodiscard]] auto NamesOwnDeclaration(const RouteOrigin& origin) -> bool;
 
+// The name of the member holding the scope at `position` of those an instance
+// is handed. It holds a space, which no identifier does (LRM 5.6.1), so no name
+// of the source reaches the member.
+[[nodiscard]] auto HandedScopeName(std::size_t position) -> std::string;
+
 // The refusal of a name written at `span` that no route this compiler builds
 // leads to, `name` being what the name ends at.
 [[nodiscard]] auto NotReachedFromHere(
     source::SpanId span, std::string_view name)
+    -> std::unexpected<diag::Diagnostic>;
+
+// The refusal of a type used at `span` that is a type of `scope`, where no
+// route this compiler builds leads to an object of that scope.
+[[nodiscard]] auto InstanceOfTypeNotReached(
+    source::SpanId span, const slang::ast::Scope& scope)
     -> std::unexpected<diag::Diagnostic>;
 
 // A static variable, or a constant each object built from the scope is handed
@@ -665,6 +690,9 @@ struct DeclaredScope {
       data_object_bindings;
   std::unordered_map<const slang::ast::Symbol*, hir::InterfacePortId>
       interface_port_bindings;
+  // The member holding each scope the instance is handed, by its position among
+  // them. Only an instance's own scope has any.
+  std::vector<hir::InterfacePortId> handed_scopes;
   std::unordered_map<
       const slang::ast::SubroutineSymbol*, hir::StructuralSubroutineId>
       subroutine_bindings;
@@ -696,12 +724,12 @@ struct DeclaredScope {
 // What every unit's lowering reads and none of them changes: whether
 // assertions are turned off for the run and what a force takes over, what
 // decides the name of every unit, which every party naming one reads, what any
-// statement of the design may take over, and the class defining each class of
-// `std` a design names and the coverage library's classes where the design asks
-// for coverage, which only the design as a whole can make. The slang
-// compilation itself is deliberately absent: walking top instances is the
-// driver's job, and a unit lowering that could reach it would be able to read
-// another unit.
+// statement of the design may take over, the class defining each class of `std`
+// a design names, the coverage library's classes where the design asks for
+// coverage, and which specializations of instances each text names, which only
+// the design as a whole can make. The slang compilation itself is deliberately
+// absent: walking top instances is the driver's job, and a unit lowering that
+// could reach it would be able to read another unit.
 class LoweringFacts {
  public:
   LoweringFacts(
@@ -709,13 +737,15 @@ class LoweringFacts {
       const GenerateConstructs& generates,
       const TakeoverTargets& takeover_targets,
       const StdDefinitions& std_classes,
-      const std::optional<CoverageLibrary>& coverage)
+      const std::optional<CoverageLibrary>& coverage,
+      const NamedSpecializations& named_specializations)
       : policy_(std::move(policy)),
         names_(&names),
         generates_(&generates),
         takeover_targets_(&takeover_targets),
         std_classes_(&std_classes),
-        coverage_(&coverage) {
+        coverage_(&coverage),
+        named_specializations_(&named_specializations) {
   }
 
   // The class Lyra defines for `cls`, a class `std` declares, or nothing where
@@ -767,6 +797,13 @@ class LoweringFacts {
     return takeover_targets_->Contains(declared);
   }
 
+  // The specializations of instances the text of `holder`, a class or a scope
+  // of the design hierarchy, names.
+  [[nodiscard]] auto SpecializationsNamedIn(const slang::ast::Scope& holder)
+      const -> std::span<const slang::ast::ClassType* const> {
+    return named_specializations_->In(holder);
+  }
+
  private:
   support::LoweringPolicy policy_;
   const InstanceNames* names_;
@@ -774,6 +811,7 @@ class LoweringFacts {
   const TakeoverTargets* takeover_targets_;
   const StdDefinitions* std_classes_;
   const std::optional<CoverageLibrary>* coverage_;
+  const NamedSpecializations* named_specializations_;
 };
 
 // Per-unit lowerer, over a design element's body, a package, a `$unit` scope or
@@ -1481,6 +1519,16 @@ class UnitLowerer {
       const slang::ast::InterfacePortSymbol& port) const
       -> hir::InterfacePortId;
 
+  // The same for the scope at `position` of those this unit's instance is
+  // handed.
+  [[nodiscard]] auto ReservedHandedScope(std::size_t position) const
+      -> hir::InterfacePortId;
+
+  // Defines in `into`, the scope built for `scope`, the member holding each
+  // scope it is handed.
+  void DefineHandedScopes(
+      const slang::ast::Scope& scope, hir::StructuralScope& into) const;
+
   [[nodiscard]] auto LookupSubroutineBinding(
       const slang::ast::SubroutineSymbol& sym) const
       -> std::optional<SubroutineBinding>;
@@ -1698,6 +1746,14 @@ class UnitLowerer {
   [[nodiscard]] auto RunTimeClassOf(
       const slang::ast::ClassType& cls, const WalkFrame& frame,
       source::Span span) -> diag::Result<std::optional<hir::RunTimeClassReach>>;
+
+  // Has a body at `frame` load the run-time class of every specialization of
+  // instances the text of `holder` names, a class or a scope of the design
+  // hierarchy, so each is made with its static properties initialized whether
+  // or not anything the text evaluates reaches it (LRM 8.25, 10.5).
+  [[nodiscard]] auto LoadSpecializationsNamedIn(
+      const slang::ast::Scope& holder, const WalkFrame& frame,
+      source::Span span) -> diag::Result<void>;
 
   // How a body at `frame` names `cls` where it creates an object of it or casts
   // to it (LRM 8.7, 8.16): as one its own run-time class resolves, where the
@@ -2058,25 +2114,6 @@ class UnitLowerer {
       const WalkFrame& frame, const ClockOfAnotherInstance& clock,
       source::Span span) -> diag::Result<std::vector<hir::EventEntry>>;
 
-  // Where a route to `target` starts when no name says so -- a scope reached
-  // because a type belongs to it: at the reader where `target` stands in this
-  // unit's instance or below it, and otherwise at `target` where this unit's
-  // instance stands in it, at the scope one of this unit's names lands in once
-  // it leaves, or at the enclosing scope a type handed down came from. The
-  // anchor is the same in every instance this lowering serves, since those
-  // instances share where those names land. Nothing where none of these
-  // applies, which leaves no route to the scope.
-  [[nodiscard]] auto StartReaching(const slang::ast::Scope& target)
-      -> std::optional<RouteOrigin>;
-
-  // Where this reader starts reaching `target` through an interface port of its
-  // instance bound to the instance `target` stands in: at the port, as a name
-  // through it starts, since a type that instance declares is named through the
-  // port (LRM 6.18, 25.3, 25.10). Nothing where no port of the reader is bound
-  // to that instance.
-  [[nodiscard]] auto StartThroughPort(const slang::ast::Scope& target)
-      -> std::optional<RouteOrigin>;
-
   // The class the unit of the instance holding `scope` published that scope
   // as, recorded in this unit -- this unit's own included.
   [[nodiscard]] auto PublishedClassOf(const slang::ast::Scope& scope)
@@ -2102,10 +2139,22 @@ class UnitLowerer {
       -> RouteStart;
 
   // How this reader reaches `scope`, an instance whose types it names (LRM
-  // 6.22), by a route to its object.
+  // 6.22), by a route to its object. Nothing where it reaches no object of it.
   [[nodiscard]] auto RouteToInstance(
       const WalkFrame& frame, const slang::ast::Scope& scope)
       -> diag::Result<std::optional<ScopeRoute>>;
+
+  // The route through each member of `path` in turn, the first a member of this
+  // unit's own instance, and then down to `target`.
+  [[nodiscard]] auto RouteThroughMembers(
+      const WalkFrame& frame, const ThroughMembers& path,
+      const slang::ast::Scope& target)
+      -> diag::Result<std::optional<ScopeRoute>>;
+
+  // The step `hop` is where the scope it is taken from is this unit's own, so
+  // what stands for the instance there is `member`, which this unit declares.
+  [[nodiscard]] auto ThroughOwnMember(
+      hir::InterfacePortId member, const InstanceHop& hop) -> DeclaredHop;
 
   // Whether `target`, a scope enclosing this reader that declares a subroutine
   // it calls, is the reader's own scope, whose identity for the subroutine the

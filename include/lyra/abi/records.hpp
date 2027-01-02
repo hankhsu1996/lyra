@@ -661,7 +661,7 @@ struct ResolvedStatic {
 // finds its own at position d, and a cast toward a class compares one entry;
 // `transitive_interfaces` is every interface class it is of, each once however
 // many ways it is reached (LRM 8.26.6.3). The run-time class of each class its
-// bodies name is in `resolved_classes`, at the position those bodies read it
+// text names is in `resolved_classes`, at the position its bodies read it
 // at. The specializations one code serves each name classes of their own, so
 // each class of another unit that code creates an object of or casts to is in
 // `resolved_definitions`, at the position that code reads it at; each method of
@@ -720,7 +720,7 @@ struct RunTimeClassReference {
 // `local_interfaces` the interface classes its declaration names,
 // `declared` the classes declared in it, which are types of the same instances
 // and are made whether or not anything names them (LRM 10.5), and
-// `resolved_classes` the classes its bodies name. `definition_classes`,
+// `resolved_classes` the classes its text names. `definition_classes`,
 // `method_classes` and `static_classes` name the run-time class of the entry at
 // the same position of the list each is beside, since the entry itself cannot
 // state one the run loads.

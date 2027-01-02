@@ -27,13 +27,13 @@ namespace lyra::lowering::ast_to_hir {
 // What one walk of the instance's own body finds it reaching outside itself:
 // `landings`, where each name it writes that leaves it lands, in the order it
 // writes them, as a closure's captures are the names it reaches outside itself
-// and not its locals; `class_scopes`, the scope of each class and covergroup
-// another instance declares that a type it states holds; and
+// and not its locals; `type_scopes`, each scope of another instance that a
+// class or covergroup a type it states holds is a type of; and
 // `foreign_parameters`, each value parameter and specparam of another instance
 // it reads.
 struct OutsideReach {
   std::vector<ClimbAnchor> landings;
-  std::vector<const slang::ast::Scope*> class_scopes;
+  std::vector<const slang::ast::Scope*> type_scopes;
   std::vector<const slang::ast::ValueSymbol*> foreign_parameters;
 };
 

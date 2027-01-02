@@ -1,9 +1,11 @@
 #include "lyra/lowering/ast_to_hir/climb.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <optional>
 #include <span>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <slang/ast/HierarchicalReference.h>
@@ -12,11 +14,14 @@
 #include <slang/ast/symbols/BlockSymbols.h>
 #include <slang/ast/symbols/ClassSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
+#include <slang/ast/symbols/PortSymbols.h>
 #include <slang/ast/symbols/ValueSymbol.h>
 #include <slang/ast/types/AllTypes.h>
 #include <slang/ast/types/Type.h>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/lowering/ast_to_hir/canonical_body.hpp"
+#include "lyra/lowering/ast_to_hir/connected_interface.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -222,18 +227,68 @@ auto CarriedLandingsOf(std::span<const ClimbAnchor> landings)
   return carried;
 }
 
-auto StartOfReach(
-    const slang::ast::Scope& target,
-    const slang::ast::InstanceBodySymbol& reader,
-    const CarriedLandings& carried) -> std::optional<ReachStart> {
-  if (StandsIn(target, reader)) return FromReader{};
-  if (StandsIn(reader, target)) return FromScope{.scope = &target};
-  if (const auto landing = carried.find(&target); landing != carried.end()) {
-    return FromScope{.scope = landing->second};
+ReaderPaths::ReaderPaths(
+    const slang::ast::InstanceBodySymbol& reader, CarriedLandings carried)
+    : reader_(&reader),
+      carried_(std::move(carried)),
+      paths_{{&reader, ThroughMembers{}}},
+      to_visit_{&reader} {
+}
+
+void ReaderPaths::Reach(
+    const slang::ast::InstanceBodySymbol& from, ReachStep step) {
+  const slang::ast::Scope* onto =
+      std::visit([](const auto& passed) { return passed.onto; }, step);
+  if (paths_.contains(onto)) return;
+  ThroughMembers path = paths_.at(&from);
+  path.push_back(step);
+  paths_.emplace(onto, std::move(path));
+}
+
+void ReaderPaths::VisitNext() {
+  const slang::ast::Scope& scope = *to_visit_.front();
+  to_visit_.pop_front();
+  // A generate block is bound to nothing and handed nothing of its own.
+  const auto* body = scope.asSymbol().as_if<slang::ast::InstanceBodySymbol>();
+  if (body == nullptr || !visited_.insert(body).second) return;
+  for (const slang::ast::Symbol* member : body->getPortList()) {
+    const auto* port = member->as_if<slang::ast::InterfacePortSymbol>();
+    if (port == nullptr) continue;
+    const ConnectedInterface bound =
+        ConnectedInterfaceOf(port->getConnection());
+    for (std::size_t i = 0; i < bound.instances.size(); ++i) {
+      const slang::ast::Scope* onto = &bound.instances[i]->body;
+      Reach(*body, PortPassed{.port = port, .position = i, .onto = onto});
+      to_visit_.push_back(onto);
+    }
   }
-  const slang::ast::InstanceBodySymbol* holder = InstanceBodyAround(&target);
-  if (holder != nullptr && Encloses(*holder, reader)) {
-    return FromScope{.scope = holder};
+  const std::vector<HandedScope> handed =
+      ScopesHandedTo(InstantiationOf(*body));
+  for (std::size_t i = 0; i < handed.size(); ++i) {
+    const slang::ast::Scope* onto = handed[i].scope;
+    if (!StandInOneDesign(InstanceHolding(*onto), InstantiationOf(*body))) {
+      continue;
+    }
+    Reach(*body, HandedScopePassed{.position = i, .onto = onto});
+    if (handed[i].leads_on) to_visit_.push_back(onto);
+  }
+}
+
+auto ReaderPaths::To(const slang::ast::Scope& target)
+    -> std::optional<ReachPath> {
+  if (!StandInOneDesign(InstanceHolding(target), InstantiationOf(*reader_))) {
+    return std::nullopt;
+  }
+  if (StandsIn(target, *reader_)) return ThroughMembers{};
+  while (!paths_.contains(&target) && !to_visit_.empty()) VisitNext();
+  for (const slang::ast::Scope* around = &target; around != nullptr;
+       around = around->asSymbol().getHierarchicalParent()) {
+    if (const auto found = paths_.find(around); found != paths_.end()) {
+      return found->second;
+    }
+  }
+  if (const auto landing = carried_.find(&target); landing != carried_.end()) {
+    return FromLanding{.scope = landing->second};
   }
   return std::nullopt;
 }

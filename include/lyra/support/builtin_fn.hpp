@@ -1433,7 +1433,7 @@ enum class BuiltinFn : std::uint16_t {
   // applied to the instances its machine array holds, loaded where the run has
   // none yet (LRM 6.22, 8.25): as the specialization whose pattern its second
   // operand points at has it, null for a class an instance declares. A scope
-  // loads those its bodies name as it resolves, and linking one loads those it
+  // loads those its text names as it resolves, and linking one loads those it
   // names.
   kLoadRunTimeClass,
   // The instance at the machine-integer position among those the run-time

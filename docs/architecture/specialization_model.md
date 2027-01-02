@@ -1,10 +1,13 @@
 # Specialization Model
 
-The compiler does not yet realize one of the rules below. A lowering on a cycle of units, each of
-which publishes a type another on the cycle declares -- two interfaces holding virtual interfaces of
-each other -- is a unit of its own written by its instance's hierarchical path rather than by what
-it publishes (invariants 7 and 10). It loses a share and never an answer, and the rule binds
-regardless.
+The compiler does not yet realize two of the rules below, and each binds regardless. A lowering on a
+cycle of units, each of which publishes a type another on the cycle declares -- two interfaces
+holding virtual interfaces of each other -- is a unit of its own written by its instance's
+hierarchical path rather than by what it publishes (invariants 7 and 10), which loses a share and
+never an answer. And the frontend compares each type argument and each interface port alone, so it
+finds an instance given one enumeration or structure twice alike one given those of two instances
+([What the frontend supplies](#what-the-frontend-supplies)), and the second takes its two types as
+one, which is a wrong answer. A class it tells apart.
 
 ## Purpose
 
@@ -156,6 +159,14 @@ an instance is read through the member at the same site under the body pointed a
 frontend got wrong is its defect, corrected there and never second-guessed here. Every elaborated
 body nothing points at from elsewhere is lowered on its own, for the instance it was elaborated for,
 and whether it shares code with another is found afterwards by comparing what the two lowered to.
+
+Which instances a body's types come from does not tell two bodies apart, and which of those
+instances are the same one does: a type declared in an instance is a type of that instance (LRM
+6.22.1), so a body given one type twice may assign between the two, and a body given the types of
+two instances may not. An instance is therefore handed, by the scope instantiating it, each instance
+a type argument is a type of, as it is handed the values of its parameters
+([`object_model.md`](object_model.md) invariant 14), and its code names the instance by what it was
+handed, which reads alike wherever that instance stands.
 
 ```mermaid
 flowchart TB

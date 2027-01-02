@@ -13,9 +13,9 @@
 // the lowering of the body takes every such fact from it and from nowhere
 // else. Where a name lands is read off where the instance stands each time it
 // is asked, so it is answered for every name alike. Every other fact is
-// gathered by a walk of the body, and one the lowering asks for that the record
-// does not hold is one that walk missed, which is this compiler's defect and is
-// reported as one.
+// gathered beforehand, by a walk of the body and from the specializations its
+// text names, and one the lowering asks for that the record does not hold is
+// this compiler's defect and is reported as one.
 
 #include <optional>
 #include <unordered_map>
@@ -39,10 +39,13 @@ class ValueSymbol;
 
 namespace lyra::lowering::ast_to_hir {
 
-// Where the body starts reaching each scope declaring a class or covergroup it
-// uses that stands in another instance, nothing where it cannot.
-using ClassHomes =
-    std::unordered_map<const slang::ast::Scope*, std::optional<ReachStart>>;
+class NamedSpecializations;
+
+// How the body reaches each scope of another instance that a class or
+// covergroup it uses is a type of, or that it hands an instance it holds.
+// Nothing where it reaches no object of the scope.
+using TypeReaches =
+    std::unordered_map<const slang::ast::Scope*, std::optional<ReachPath>>;
 
 // What the instance's parent bound to each interface port of the body.
 using PortBindings =
@@ -58,7 +61,7 @@ class Environment {
   // The environment of the instance whose body is `reader`.
   Environment(
       const slang::ast::InstanceBodySymbol& reader,
-      ParametersOfInstance parameters, ClassHomes class_homes,
+      ParametersOfInstance parameters, TypeReaches type_reaches,
       const std::vector<const slang::ast::ValueSymbol*>& foreign_parameters,
       PortBindings ports);
 
@@ -69,10 +72,11 @@ class Environment {
       const slang::ast::HierarchicalReference& written) const
       -> const slang::ast::Scope*;
 
-  // Where the body starts reaching `scope`, the scope of another instance
-  // declaring a class or covergroup it uses, or nothing where it cannot.
+  // How the body reaches `scope`, a scope of another instance that a class or
+  // covergroup it uses is a type of, or that it hands an instance it holds.
+  // Nothing where it reaches no object of the scope.
   [[nodiscard]] auto ReachOf(const slang::ast::Scope& scope) const
-      -> const std::optional<ReachStart>&;
+      -> const std::optional<ReachPath>&;
 
   // The constant `parameter`, a value parameter or specparam of another
   // instance, settled to.
@@ -90,16 +94,19 @@ class Environment {
  private:
   const slang::ast::InstanceBodySymbol* reader_ = nullptr;
   ParametersOfInstance parameters_;
-  ClassHomes class_homes_;
+  TypeReaches type_reaches_;
   std::unordered_set<const slang::ast::ValueSymbol*> foreign_parameters_;
   PortBindings ports_;
 };
 
 // What the body `inst` is read through reaches outside itself, resolved for
-// `inst`: where each name it writes lands, where it starts reaching each class
-// another instance declares, what each parameter of another instance it reads
-// settled to, and what each of its interface ports is bound to.
-[[nodiscard]] auto EnvironmentOf(const slang::ast::InstanceSymbol& inst)
+// `inst`: where each name it writes lands, how it reaches each instance a class
+// it uses is a type of, one of the specializations `named` holds for it
+// included, and each scope it hands the instances it holds, what each parameter
+// of another instance it reads settled to, and what each of its interface ports
+// is bound to.
+[[nodiscard]] auto EnvironmentOf(
+    const slang::ast::InstanceSymbol& inst, const NamedSpecializations& named)
     -> Environment;
 
 }  // namespace lyra::lowering::ast_to_hir

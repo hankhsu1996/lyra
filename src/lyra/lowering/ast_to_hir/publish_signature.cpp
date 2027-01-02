@@ -754,6 +754,14 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
                 -> diag::Result<hir::PublishedMember> {
               return interface_port(*port.symbol);
             },
+            [&](const ScopePublicationRecord::HandedScope& handed)
+                -> diag::Result<hir::PublishedMember> {
+              return hir::PublishedMember{
+                  .name = HandedScopeName(handed.position),
+                  .holder = published.class_path,
+                  .type = objects_type({}),
+                  .storage = hir::InterfacePortStorage{}};
+            },
             [&](const ScopePublicationRecord::ClockingVariable& variable)
                 -> diag::Result<hir::PublishedMember> {
               auto type = std::visit(

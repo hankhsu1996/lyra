@@ -52,6 +52,7 @@
 #include "lyra/lowering/ast_to_hir/elaborated_instances.hpp"
 #include "lyra/lowering/ast_to_hir/environment.hpp"
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
+#include "lyra/lowering/ast_to_hir/named_specializations.hpp"
 #include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
 #include "lyra/lowering/ast_to_hir/pattern_visitor.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
@@ -597,6 +598,7 @@ struct FrontEndForLowering {
   TakeoverTargets takeover_targets;
   StdDefinitions std_classes;
   std::optional<CoverageLibrary> coverage;
+  NamedSpecializations named_specializations;
   std::vector<const slang::ast::ClassType*> specialization_units;
   std::unique_ptr<UnitNames> unit_names;
   std::optional<LoweringFacts> facts;
@@ -622,9 +624,10 @@ struct FrontEndForLowering {
       const BlockClassConsumer& block_classes, diag::DiagnosticSink& sink) const
       -> std::optional<hir::UnitSignature> {
     const LoweringFacts facts_in(
-        policy, names, generates, takeover_targets, std_classes, coverage);
+        policy, names, generates, takeover_targets, std_classes, coverage,
+        named_specializations);
     UnitLowerer lowerer(
-        facts_in, instance.body, EnvironmentOf(instance),
+        facts_in, instance.body, EnvironmentOf(instance, named_specializations),
         hir::LoweringRef{
             .unit = names.NameOf(instance),
             .lowering = LoweringNameOf(instance, generates)});
@@ -669,7 +672,7 @@ struct FrontEndForLowering {
             [&](const InstanceOwner& lowered) {
               return std::make_unique<UnitLowerer>(
                   *facts, lowered.instance->body,
-                  EnvironmentOf(*lowered.instance),
+                  EnvironmentOf(*lowered.instance, named_specializations),
                   hir::LoweringRef{
                       .unit = unit_names->NameOf(*lowered.instance),
                       .lowering =
@@ -821,6 +824,7 @@ auto DeclaredDesign::Declare(
   reading.coverage =
       DefineCoverageClasses(facts.Compilation(), bound.covergroups);
   BindEveryDefinition(reading.std_classes, reading.coverage);
+  reading.named_specializations = NamedSpecializations(facts.Compilation());
   const DeclareLowering declare =
       [&reading, &sink](
           const slang::ast::InstanceSymbol& instance,
@@ -836,7 +840,7 @@ auto DeclaredDesign::Declare(
       CollectSpecializationUnits(facts, *reading.unit_names);
   reading.facts.emplace(
       policy, *reading.unit_names, reading.generates, reading.takeover_targets,
-      reading.std_classes, reading.coverage);
+      reading.std_classes, reading.coverage, reading.named_specializations);
   // Those the program states the run-time classes of: what tells one from
   // another is stated there, and the code reads it.
   std::vector<const slang::ast::ClassType*> grouped;

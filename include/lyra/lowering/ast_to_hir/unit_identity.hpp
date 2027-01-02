@@ -12,6 +12,7 @@
 // stage reads the same, because the unit naming itself and every unit naming
 // it must reach the same answer with no shared table.
 
+#include <compare>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -334,6 +335,9 @@ struct DeclarationName {
   std::string unit_name;
   support::DefPath path;
   hir::SpecializationName specialization;
+
+  auto operator<=>(const DeclarationName&) const
+      -> std::strong_ordering = default;
 };
 
 auto DeclarationNameOf(
@@ -397,15 +401,39 @@ using TypeInstances = base::Interner<
 // no instance.
 [[nodiscard]] auto InstancesOf(const slang::ast::Symbol& type) -> TypeInstances;
 
+// The scopes of other instances that `inst` is handed by whoever instantiates
+// it, as it is handed the values of its parameters: the scope declaring its
+// definition, where that is nested in another (LRM 23.4), and each scope a type
+// it is given is a type of (LRM 6.20.3, 6.22). Its code names a type of
+// another instance only through these and its interface ports, and where such a
+// scope stands is known to the scope instantiating it alone.
+//
+// Each is listed as often as the types are of it, so how many there are follows
+// from the definition and its parameters, which is all a virtual interface's
+// type names an interface by (LRM 25.9).
+//
+// `leads_on` says whether code handed the scope can name, through what it was
+// given, a type the scope's own instance was given: one a class names, as its
+// member or its base, or one in reach of a nested definition. A structure leads
+// to the types of its fields, which are handed themselves, and to no other. A
+// generate block that leads on is given nothing of its own, so the instance
+// around it is handed as well, after all the rest.
+struct HandedScope {
+  const slang::ast::Scope* scope = nullptr;
+  bool leads_on = false;
+};
+[[nodiscard]] auto ScopesHandedTo(const slang::ast::InstanceSymbol& inst)
+    -> std::vector<HandedScope>;
+
 // How the code of `type` reaches each instance it is a type of, in the order
 // `InstancesOf` reaches them, counting each as often as it is reached: where an
-// instance declares `type`, how that instance's code reaches it -- itself, an
-// instance an interface port of it is bound to, or one enclosing it -- and
-// otherwise where it stands among `InstancesOf(type)`, which is how a run-time
-// class of it holds it. Two specializations of one generic whose parameters
-// name types alike are one code exactly where these agree, since their code
-// differs only in how it reaches the instances, and which of their types are
-// the same type is what it can compare (LRM 6.23).
+// instance declares `type`, how that instance's code reaches it -- through the
+// interface ports it has and the scopes it is handed -- and otherwise where it
+// stands among `InstancesOf(type)`, which is how a run-time class of it holds
+// it. Two specializations of one generic whose parameters name types alike are
+// one code exactly where these agree, since their code differs only in how it
+// reaches the instances, and which of their types are the same type is what it
+// can compare (LRM 6.23).
 [[nodiscard]] auto InstancePatternOf(const slang::ast::Symbol& type)
     -> std::vector<std::string>;
 

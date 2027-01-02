@@ -2025,6 +2025,10 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   if (!IsInstanceScope(*pending.replicating_scope)) {
     PopulateCovergroupsEmbeddedIn(cls, class_frame);
   }
+  if (auto loaded = LoadSpecializationsNamedIn(cls, class_frame, span);
+      !loaded) {
+    Report(std::move(loaded.error()));
+  }
   // What a class a namespace holds names of other run-time classes is its
   // specialization's and not its code's.
   if (std::optional<hir::StatedRunTimeClassName> name =

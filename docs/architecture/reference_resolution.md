@@ -173,7 +173,9 @@ both accessing the target's value and observing its changes.
     instances sharing that code. It tells the referrer's unit apart only through what the unit
     publishes, since the route is the code's and no referrer compiles against it. A construction of
     a class another instance declares, and a call of that class's own method, are handed that
-    instance by such a route, starting where the name the class's type came through landed.
+    instance by such a route, which starts at the referrer and passes the interface ports and the
+    scopes it was handed that lead there ([`object_model.md`](object_model.md) invariant 14), or
+    starts where the name the class's type came through landed.
 11. Each use of a name is a reference of its own. A value read, written or waited on ends at data; a
     call or a construction made on another object ends at that object, and the subroutine is a name
     on what the object's unit published, so no endpoint ends at a callable; a `disable` ends at a

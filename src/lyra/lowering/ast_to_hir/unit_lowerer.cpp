@@ -561,6 +561,17 @@ auto UnitLowerer::DeclareStructuralIdentities(const slang::ast::Scope& scope)
   for (const auto& member : OwnMembersOf(scope)) {
     DeclareMemberIdentities(member, into);
   }
+  if (const auto* body =
+          scope.asSymbol().as_if<slang::ast::InstanceBodySymbol>()) {
+    const std::size_t handed = ScopesHandedTo(InstantiationOf(*body)).size();
+    for (std::size_t position = 0; position < handed; ++position) {
+      const hir::InterfacePortId id =
+          into.declarations.interface_ports.Declare();
+      into.handed_scopes.push_back(id);
+      into.publication.members.Add(
+          ScopePublicationRecord::HandedScope{.position = position, .id = id});
+    }
+  }
   // A `disable` names a block or task by static identity (LRM 9.6.2), so it can
   // name one whose body lowers later, lives in another process entirely, or
   // stands in a block instance its body was not lowered from.
@@ -1398,6 +1409,8 @@ auto UnitLowerer::TakePublication(const slang::ast::Scope& scope)
                     -> hir::PublishedDecl { return instance.id; },
                 [](const ScopePublicationRecord::InterfacePort& port)
                     -> hir::PublishedDecl { return port.id; },
+                [](const ScopePublicationRecord::HandedScope& handed)
+                    -> hir::PublishedDecl { return handed.id; },
                 [](const ScopePublicationRecord::ClockingVariable& variable)
                     -> hir::PublishedDecl { return variable.id; }},
             member));
@@ -1510,6 +1523,32 @@ auto UnitLowerer::ReservedInterfacePort(
         "identity for every interface port a scope declares");
   }
   return *found->second;
+}
+
+auto UnitLowerer::ReservedHandedScope(std::size_t position) const
+    -> hir::InterfacePortId {
+  const DeclaredScope* own = FindDeclaredScope(*scope_);
+  if (own == nullptr) {
+    throw InternalError(
+        "UnitLowerer::ReservedHandedScope: a unit's own scope is declared "
+        "while anything of it lowers");
+  }
+  return own->handed_scopes.at(position);
+}
+
+void UnitLowerer::DefineHandedScopes(
+    const slang::ast::Scope& scope, hir::StructuralScope& into) const {
+  const DeclaredScope* declared = FindDeclaredScope(scope);
+  if (declared == nullptr) {
+    throw InternalError(
+        "UnitLowerer::DefineHandedScopes: a scope is declared before it is "
+        "built");
+  }
+  for (std::size_t at = 0; at < declared->handed_scopes.size(); ++at) {
+    into.interface_ports.Define(
+        declared->handed_scopes[at],
+        hir::InterfacePortDecl{.name = HandedScopeName(at), .array_dims = {}});
+  }
 }
 
 auto UnitLowerer::ReservedDataObject(const slang::ast::ValueSymbol& declared)

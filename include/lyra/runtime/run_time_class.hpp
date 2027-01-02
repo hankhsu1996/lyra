@@ -47,7 +47,7 @@ struct LoadedRunTimeClass {
 
 // The run-time classes of one run, as a JVM's dictionary holds those a loader
 // defined: those the program states, which the design's root registers, and
-// those the run loads. Each scope loads those its bodies name, and those of the
+// those the run loads. Each scope loads those its text names, and those of the
 // classes it declares, as it resolves; once every scope has, each is linked,
 // which may load more. Their static properties are given the values their
 // declarations assign as the design's root initializes, once every namespace
@@ -163,7 +163,7 @@ auto NameBelowRunTimeClass(
 
 // What `cls` holds, each read off it and raising nothing, so a body reads them
 // on its way out as well: the instance at `position` among those it is applied
-// to; the run-time class at `position` among those its bodies name; the code of
+// to; the run-time class at `position` among those its text names; the code of
 // the method at `position` among those its specialization resolves for them,
 // and the run-time class that method is entered with, null where it is entered
 // with none; the cell of the static property at `position` among those resolved
