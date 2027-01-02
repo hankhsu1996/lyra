@@ -204,10 +204,10 @@ cannot be manually seeded, and a static initializer may write `$urandom(seed)`, 
 from is seeded from the initialization generator and is not it. Each scope's static initialization
 takes one seed from its module, interface or program instance -- a generate scope from the instance
 holding it -- since a scope's initializers run before any child's and the run deliberately keeps no
-record of which scopes are instances. A package or `$unit` is not instantiated, so its generator
-starts from the default seed, which keeps one package's draws from moving when another is added. An
-object a static initializer creates takes its seed from a split of the container's initialization
-generator, as LRM 18.14.1 names. Seeds leave an instance in a fixed order: its static
+record of which scopes are instances. A package or `$unit` is not instantiated, so it has an
+initialization generator of its own, which keeps one package's draws from moving when another is
+added. An object a static initializer creates takes its seed from a split of the container's
+initialization generator, as LRM 18.14.1 names. Seeds leave an instance in a fixed order: its static
 initializations, one more for each object they make, then each static process as it is created.
 
 Work handed over to run where no thread runs it draws from a generator derived from the giver's
@@ -216,7 +216,24 @@ one thread that no thread created (LRM 9.2.3), so 18.14.1 does not say where the
 from: it is split from the design root's initialization generator once the simulation has ended, the
 last draw that generator is asked for. `$random` and the `$dist_` functions are the algorithm LRM
 20.14 and Annex N state, not this generator's, with Annex N's `long` read as 32 bits; a `$random`
-with no seed advances one seed the run keeps, starting at zero.
+with no seed advances one seed the run keeps.
+
+**One number, the seed of the run, decides where every sequence the design does not seed begins.**
+It is the default seed LRM 18.14.1 starts every container's initialization generator from, so two
+instances of one module draw alike whatever it is, and it starts the `$random` of no seed too. A
+run's command line gives it as `+lyra+seed=<n>`, a whole number of 64 bits, and the run writes the
+number on its error stream before anything of the design runs, so a failure found under one seed is
+repeated by giving it again, as Go's `-shuffle` and rustc's test harness print theirs. A run given
+none starts from a fixed seed rather than one taken from the clock, since each execution of a
+program cycles through the same sequence (LRM 18.13.1), and writes nothing of it.
+
+A given seed is mixed before it starts anything. A testbench often hands one number both to the run
+and to `srandom`, and put in as a stated seed is, the run's would name the same generator: the
+threads a process forks after `srandom(42)` would draw exactly what the first initializers and
+processes of every container draw under `+lyra+seed=42`. The default alone is not mixed, so a run
+given no seed still starts where a stated seed of 1 does. A sequence the design seeds itself never
+moves with the seed of the run. Since Annex N's algorithm is one cycle of 2^32 values, two seeds
+give `$random` two stretches of one cycle.
 
 ## A run keeps the job queues a design names
 

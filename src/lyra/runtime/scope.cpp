@@ -77,7 +77,8 @@ class Scope::ChildrenByName {
   PositionsByName<Name, Name::Hash> positions_;
 };
 
-Scope::Scope() = default;
+Scope::Scope() : initialization_seeds_(CurrentRuntime().Seed()) {
+}
 
 Scope::~Scope() = default;
 

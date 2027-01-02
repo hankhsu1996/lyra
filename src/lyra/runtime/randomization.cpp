@@ -21,8 +21,8 @@ namespace lyra::runtime {
 
 RandomizeSettings::RandomizeSettings(std::span<const std::string> plusargs)
     : uniform_only_(IsGiven(plusargs, RunOption::kRandomizeUniform)) {
-  CountOption budget = ReadCountOption(plusargs, RunOption::kRandomizeNodes);
-  node_budget_ = budget.count.value_or(node_budget_);
+  NumberOption budget = ReadNumberOption(plusargs, RunOption::kRandomizeNodes);
+  node_budget_ = budget.number.value_or(node_budget_);
   unread_node_budget_ = std::move(budget.unread);
 }
 

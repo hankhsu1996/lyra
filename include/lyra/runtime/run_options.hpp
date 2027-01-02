@@ -27,18 +27,26 @@ enum class RunOption : std::uint8_t {
   kOptimize,
   kRandomizeNodes,
   kRandomizeUniform,
+  kSeed,
   kStatistics,
   kVpiCompatibility,
   kWarningRepeatLimit,
 };
 
 inline constexpr std::array kEveryRunOption{
-    RunOption::kDumpFile,          RunOption::kDumpForce,
-    RunOption::kDumpNone,          RunOption::kDumpScope,
-    RunOption::kDumpWindow,        RunOption::kEventLimit,
-    RunOption::kLicenses,          RunOption::kOptimize,
-    RunOption::kRandomizeNodes,    RunOption::kRandomizeUniform,
-    RunOption::kStatistics,        RunOption::kVpiCompatibility,
+    RunOption::kDumpFile,
+    RunOption::kDumpForce,
+    RunOption::kDumpNone,
+    RunOption::kDumpScope,
+    RunOption::kDumpWindow,
+    RunOption::kEventLimit,
+    RunOption::kLicenses,
+    RunOption::kOptimize,
+    RunOption::kRandomizeNodes,
+    RunOption::kRandomizeUniform,
+    RunOption::kSeed,
+    RunOption::kStatistics,
+    RunOption::kVpiCompatibility,
     RunOption::kWarningRepeatLimit};
 
 // How `option` is written, up to its value: an option that takes one ends with
@@ -54,15 +62,15 @@ inline constexpr std::array kEveryRunOption{
 [[nodiscard]] auto IsGiven(
     std::span<const std::string> plusargs, RunOption option) -> bool;
 
-// What an option that takes a count in decimal was given: the last count, and
-// what was given last where it is no count, which leaves the option as it
-// stood.
-struct CountOption {
-  std::optional<std::uint64_t> count;
+// What an option that takes a whole number in decimal was given: the last
+// number, and what was given last where it is none, which leaves the option as
+// it stood.
+struct NumberOption {
+  std::optional<std::uint64_t> number;
   std::optional<std::string> unread;
 };
-[[nodiscard]] auto ReadCountOption(
-    std::span<const std::string> plusargs, RunOption option) -> CountOption;
+[[nodiscard]] auto ReadNumberOption(
+    std::span<const std::string> plusargs, RunOption option) -> NumberOption;
 
 // One message for each of `plusargs` that is written as the tool's own and is
 // no option as options are written: it names none, or it leaves out the value

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -12,6 +13,7 @@ namespace {
 
 using lyra::runtime::DrawRng;
 using lyra::runtime::RandomSeed;
+using lyra::runtime::RunSeed;
 
 auto Draws(DrawRng rng) -> std::array<std::uint32_t, 4> {
   return {rng.NextValue(), rng.NextValue(), rng.NextValue(), rng.NextValue()};
@@ -65,6 +67,32 @@ TEST(DrawRngTest, OnlyATextNamingAStateIsReadBack) {
     EXPECT_FALSE(DrawRng::FromStateText(text).has_value())
         << "'" << text << "'";
   }
+}
+
+// The seed of a run given none starts the containers' generators as the stated
+// seed of that number does, and `$random` at the start the algorithm of LRM
+// Annex N replaces with its own constant.
+TEST(RunSeedTest, TheDefaultStartsWhereTheStatedSeedOfThatNumberDoes) {
+  const RunSeed seed{RunSeed::kDefault};
+  EXPECT_EQ(
+      Draws(seed.InitializationGenerator()),
+      Draws(DrawRng{RandomSeed{RunSeed::kDefault}}));
+  EXPECT_EQ(seed.UnseededRandomStart(), 0);
+}
+
+// Every other seed of a run starts a generator of its own, and not the one the
+// same number names where the design states it (LRM 18.13.3).
+TEST(RunSeedTest, ASeedOfTheRunIsNotTheStatedSeedOfThatNumber) {
+  std::set<std::string> generators;
+  std::set<std::int32_t> random_starts;
+  for (std::uint32_t seed = 0; seed < 1000; ++seed) {
+    generators.insert(RunSeed{seed}.InitializationGenerator().StateText());
+    generators.insert(DrawRng{RandomSeed{seed}}.StateText());
+    random_starts.insert(RunSeed{seed}.UnseededRandomStart());
+  }
+  // The default is the one they share.
+  EXPECT_EQ(generators.size(), 1999U);
+  EXPECT_EQ(random_starts.size(), 1000U);
 }
 
 }  // namespace

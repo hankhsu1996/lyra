@@ -42,6 +42,7 @@
 #include "lyra/runtime/property_wait.hpp"
 #include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/region.hpp"
+#include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime.hpp"
@@ -1117,6 +1118,10 @@ void NoThreadContext::Enter() const {
 auto RuntimeEffects::TryRunning() -> RunningState* {
   Runner* const running = RunningExecution();
   return running != nullptr ? &running->State() : nullptr;
+}
+
+auto RuntimeEffects::Seed() const -> RunSeed {
+  return AsRuntime(*this).seed_;
 }
 
 auto RuntimeEffects::UnseededRandomSeed() -> std::int32_t& {

@@ -25,16 +25,17 @@ auto TakesAValue(RunOption option) -> bool {
   return SpellingOf(option).ends_with('=');
 }
 
-// The whole of `text` read as a count in decimal; none where any of it is not.
-auto CountIn(std::string_view text) -> std::optional<std::uint64_t> {
-  std::uint64_t count = 0;
+// The whole of `text` read as a whole number in decimal; none where any of it
+// is not.
+auto NumberIn(std::string_view text) -> std::optional<std::uint64_t> {
+  std::uint64_t number = 0;
   const char* const last = std::to_address(text.end());
   const auto [end, error] =
-      std::from_chars(std::to_address(text.begin()), last, count);
+      std::from_chars(std::to_address(text.begin()), last, number);
   if (error != std::errc{} || end != last) {
     return std::nullopt;
   }
-  return count;
+  return number;
 }
 
 // What is wrong with how `plusarg`, one of the tool's own, is written.
@@ -86,6 +87,8 @@ auto SpellingOf(RunOption option) -> std::string_view {
       return "lyra+randomize+nodes=";
     case RunOption::kRandomizeUniform:
       return "lyra+randomize+uniform";
+    case RunOption::kSeed:
+      return "lyra+seed=";
     case RunOption::kStatistics:
       return "lyra+stats=";
     case RunOption::kVpiCompatibility:
@@ -113,16 +116,16 @@ auto IsGiven(std::span<const std::string> plusargs, RunOption option) -> bool {
   });
 }
 
-auto ReadCountOption(std::span<const std::string> plusargs, RunOption option)
-    -> CountOption {
-  CountOption read;
+auto ReadNumberOption(std::span<const std::string> plusargs, RunOption option)
+    -> NumberOption {
+  NumberOption read;
   for (const std::string& plusarg : plusargs) {
     const std::optional<std::string_view> given = GivenTo(plusarg, option);
     if (!given.has_value()) {
       continue;
     }
-    if (const std::optional<std::uint64_t> count = CountIn(*given)) {
-      read = {.count = count, .unread = std::nullopt};
+    if (const std::optional<std::uint64_t> number = NumberIn(*given)) {
+      read = {.number = number, .unread = std::nullopt};
     } else {
       read.unread = std::string(*given);
     }

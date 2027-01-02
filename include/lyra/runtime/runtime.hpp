@@ -472,9 +472,9 @@ class Runtime final : public RuntimeEffects {
   // a crash's report, so it reads only what a signal handler may.
   [[nodiscard]] auto RunningProcedure() const noexcept -> ProcedureRef;
 
-  // The initialization RNG of the namespace named `name` (LRM 18.14.1), seeded
-  // with the default seed as the first initializer drawing from it runs. Held
-  // for the run, as an instance's is.
+  // The initialization RNG of the namespace named `name` (LRM 18.14.1), started
+  // from the seed of the run as the first initializer drawing from it runs.
+  // Held for the run, as an instance's is.
   [[nodiscard]] auto NamespaceSeeds(std::string_view name)
       -> InitializationRng&;
 
@@ -539,8 +539,8 @@ class Runtime final : public RuntimeEffects {
   static constexpr std::uint64_t kDefaultEventLimit = 10'000'000;
   // The limit the command line gives: every event a count can hold where 0
   // removes the limit, so that a slot meets the same test whatever was given.
-  static auto EventLimitOf(const CountOption& given) -> std::uint64_t {
-    const std::uint64_t limit = given.count.value_or(kDefaultEventLimit);
+  static auto EventLimitOf(const NumberOption& given) -> std::uint64_t {
+    const std::uint64_t limit = given.number.value_or(kDefaultEventLimit);
     return limit == 0 ? std::numeric_limits<std::uint64_t>::max() : limit;
   }
   // How many process runs and passes a slot checks before its limit, noting
@@ -699,14 +699,16 @@ class Runtime final : public RuntimeEffects {
 
   FileTable files_;
   runtime::CommandLine command_line_;
-  // What the command line's plusargs give as each limit of the run, read before
-  // what it governs.
-  CountOption warning_repeat_limit_given_;
-  CountOption event_limit_given_;
+  // What the command line's plusargs give as each limit of the run and as its
+  // seed, read before what it governs.
+  NumberOption warning_repeat_limit_given_;
+  NumberOption event_limit_given_;
+  NumberOption seed_given_;
   DiagnosticDispatcher diagnostic_{
-      files_, warning_repeat_limit_given_.count.value_or(0)};
+      files_, warning_repeat_limit_given_.number.value_or(0)};
   // How many events one slot may hold.
   std::uint64_t event_limit_;
+  RunSeed seed_;
   // Built from the command line's plusargs.
   ValueDumps dumps_;
   runtime::JobQueues job_queues_;
@@ -853,10 +855,8 @@ class Runtime final : public RuntimeEffects {
   std::atomic<ProcedureRef> procedure_in_force_{ProcedureRef(kNoProcedure)};
   // How many procedures the run has made.
   std::uint64_t procedures_made_ = 0;
-  // The stream of every `$random` called with no seed (LRM 20.14.1). The
-  // standard states no start for it; zero is what the algorithm itself
-  // replaces with its own constant (LRM Annex N).
-  std::int32_t unseeded_random_seed_ = 0;
+  // The stream of every `$random` called with no seed (LRM 20.14.1).
+  std::int32_t unseeded_random_seed_ = seed_.UnseededRandomStart();
   // The code running on no thread: static initializations, which own no
   // object to keep their state on and whose entry and exit are two separate
   // calls from generated code with no frame spanning them, and deferred bodies,
@@ -1015,7 +1015,7 @@ void CallAssertionAction(
 // `unit_instance` is the scope holding those seeds: the scope itself unless the
 // declaration sits in a generate scope, which keeps no seeds of its own. A
 // namespace has no instance at all (LRM 26.2); its entry names the namespace,
-// whose initialization RNG starts from the default seed.
+// which has an initialization RNG of its own.
 void EnterScopeStaticInit(RuntimeEffects& runtime, Scope* unit_instance);
 void EnterNamespaceStaticInit(RuntimeEffects& runtime, const char* name);
 void LeaveStaticInit(RuntimeEffects& runtime);

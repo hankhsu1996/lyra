@@ -3346,7 +3346,7 @@ TEST(LyraRun, ARunSaysWhichOfItsOwnOptionsItIgnores) {
   for (const std::string_view valueless :
        {"+lyra+dump", "+lyra+dump+scope", "+lyra+dump+window",
         "+lyra+event+limit", "+lyra+optimize", "+lyra+randomize+nodes",
-        "+lyra+stats", "+lyra+vpi+compatibility",
+        "+lyra+seed", "+lyra+stats", "+lyra+vpi+compatibility",
         "+lyra+warning+repeat+limit"}) {
     expect_one_warning(
         valueless,
@@ -3387,6 +3387,199 @@ TEST(LyraRun, ARunSaysWhichOfItsOwnOptionsItIgnores) {
           "+lyra+vpi+compatibility=1364v1995 +lyra+warning+repeat+limit=1 "
           "+lyrawarning +lyra +other+lyra+dump"),
       "");
+}
+
+// One number given to a run decides where every random sequence the design does
+// not seed itself begins, in every way of drawing (LRM 18.13, 18.14.1, 20.14.1)
+// and wherever the draw stands, and the run says the number before anything of
+// the design runs. What the design seeds draws what its own seed says (LRM
+// 18.13.1, 18.13.3), and the same number given to the run and to `srandom`
+// makes two unrelated generators.
+TEST(LyraRun, ASeedGivenToTheRunMovesEveryDrawTheDesignDoesNotSeed) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "seeds.sv",
+      "package p;\n"
+      "  function automatic int told();\n"
+      "    $fdisplay(32'h8000_0002, \"the design starts\");\n"
+      "    return 0;\n"
+      "  endfunction\n"
+      "  class Item;\n"
+      "    rand int unsigned value;\n"
+      "    randc bit [7:0] cycle;\n"
+      "    static int unsigned in_class = $urandom;\n"
+      "  endclass\n"
+      "  int starts = told();\n"
+      "  int unsigned in_package = $urandom;\n"
+      "  Item made = new;\n"
+      "endpackage\n"
+      "module Leaf;\n"
+      "  int unsigned in_instance = $urandom;\n"
+      "  int unsigned in_process;\n"
+      "  initial in_process = $urandom;\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  import p::*;\n"
+      "  int unsigned in_module = $urandom;\n"
+      "  Item made_here = new;\n"
+      "  Leaf leaf ();\n"
+      "  function automatic void show(string name, int unsigned value);\n"
+      "    $display(\"%s %h\", name, value);\n"
+      "  endfunction\n"
+      "  function automatic void show_object(string name, Item item);\n"
+      "    bit [31:0] cycle;\n"
+      "    if (!item.randomize()) $fatal(1, \"randomize\");\n"
+      "    show(name, item.value);\n"
+      "    repeat (4) begin\n"
+      "      if (!item.randomize()) $fatal(1, \"randomize\");\n"
+      "      cycle = {cycle[23:0], item.cycle};\n"
+      "    end\n"
+      "    show({name, \"_randc\"}, cycle);\n"
+      "  endfunction\n"
+      "  initial begin\n"
+      "    automatic process me = process::self();\n"
+      "    automatic Item item = new;\n"
+      "    automatic Item stated = new;\n"
+      "    automatic bit [3:0] order[16];\n"
+      "    automatic bit [31:0] cases;\n"
+      "    automatic int unsigned free;\n"
+      "    automatic int legacy = 7;\n"
+      "    automatic int same_number;\n"
+      "    #1;\n"
+      "    show(\"urandom\", $urandom);\n"
+      "    show(\"urandom_range\", $urandom_range(32'hffff_fffe));\n"
+      "    show(\"random\", $random);\n"
+      "    show_object(\"object\", item);\n"
+      "    if (!std::randomize(free)) $fatal(1, \"randomize\");\n"
+      "    show(\"variable\", free);\n"
+      "    foreach (order[i]) order[i] = 4'(i);\n"
+      "    order.shuffle();\n"
+      "    $display(\"shuffle %p\", order);\n"
+      "    repeat (32) randcase\n"
+      "      1: cases = {cases[30:0], 1'b0};\n"
+      "      1: cases = {cases[30:0], 1'b1};\n"
+      "    endcase\n"
+      "    show(\"randcase\", cases);\n"
+      "    fork show(\"fork\", $urandom); join\n"
+      "    show(\"package\", in_package);\n"
+      "    show(\"class\", Item::in_class);\n"
+      "    show(\"module\", in_module);\n"
+      "    show(\"instance\", leaf.in_instance);\n"
+      "    show(\"instance_process\", leaf.in_process);\n"
+      "    show_object(\"package_object\", made);\n"
+      "    show_object(\"module_object\", made_here);\n"
+      "    show(\"stated_random\", $random(legacy));\n"
+      "    show(\"stated_urandom\", $urandom(7));\n"
+      "    show(\"stated_later\", $urandom);\n"
+      "    me.srandom(7);\n"
+      "    show(\"stated_process\", $urandom);\n"
+      "    fork show(\"stated_fork\", $urandom); join\n"
+      "    stated.srandom(7);\n"
+      "    show_object(\"stated_object\", stated);\n"
+      "    if ($value$plusargs(\"same=%d\", same_number)) begin\n"
+      "      me.srandom(same_number);\n"
+      "      for (int i = 0; i < 4; i++)\n"
+      "        fork show($sformatf(\"same_%0d\", i), $urandom); join\n"
+      "    end\n"
+      "  end\n"
+      "  final show(\"final\", $urandom);\n"
+      "endmodule\n");
+  const auto program = *tmp_or / "seeds";
+  const auto built = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format(
+          "build --backend {} --top Test -o {} seeds.sv", backend,
+          program.string()));
+  ASSERT_THAT(built, ExitedWithCode(0))
+      << built.stdout_text << built.stderr_text;
+
+  // What each draw gave, by its name; `said` is what the run writes to its
+  // error stream ahead of the design.
+  using Draws = std::map<std::string, std::string>;
+  const auto draws_of = [&](const std::vector<std::string>& plusargs,
+                            std::string_view said) {
+    const auto ran = RunChildProcess(program, plusargs);
+    const std::string given =
+        std::format("{} on {}", testing::PrintToString(plusargs), backend);
+    EXPECT_THAT(ran, ExitedWithCode(0)) << given << ": " << ran.stderr_text;
+    EXPECT_EQ(ran.stderr_text, std::format("{}the design starts\n", said))
+        << given;
+    Draws draws;
+    std::istringstream lines(ran.stdout_text);
+    for (std::string line; std::getline(lines, line);) {
+      const auto name_ends = line.find(' ');
+      draws.emplace(line.substr(0, name_ends), line.substr(name_ends + 1));
+    }
+    EXPECT_GE(draws.size(), 26U) << given << ": " << ran.stdout_text;
+    return draws;
+  };
+  const auto starts_from = [](std::string_view seed) {
+    return std::format("note: random values start from seed {}\n", seed);
+  };
+
+  const Draws unseeded = draws_of({}, "");
+  EXPECT_EQ(draws_of({"+lyra+seed=1"}, starts_from("1")), unseeded) << backend;
+
+  const std::vector<std::string> seeds = {
+      "0", "42", "43", "18446744073709551615"};
+  std::map<std::string, Draws> given{{"none", unseeded}};
+  for (const std::string& seed : seeds) {
+    const std::string plusarg = std::format("+lyra+seed={}", seed);
+    const Draws draws = draws_of({plusarg}, starts_from(seed));
+    EXPECT_EQ(draws_of({plusarg}, starts_from(seed)), draws)
+        << seed << " on " << backend;
+    given.emplace(seed, draws);
+  }
+  for (const auto& [name, unseeded_value] : unseeded) {
+    std::set<std::string> values;
+    for (const auto& [seed, draws] : given) {
+      ASSERT_TRUE(draws.contains(name)) << name << " under " << seed;
+      values.insert(draws.at(name));
+    }
+    EXPECT_EQ(values.size(), name.starts_with("stated_") ? 1U : given.size())
+        << name << " on " << backend << ": " << testing::PrintToString(values);
+  }
+
+  EXPECT_EQ(
+      draws_of({"+lyra+seed=42", "+lyra+seed=43"}, starts_from("43")),
+      given.at("43"))
+      << backend;
+  const auto ignored = [](std::string_view value) {
+    return std::format(
+        "warning: '{}' given to '+lyra+seed=' is not a whole number from 0 to "
+        "18446744073709551615; it is ignored\n"
+        "note: at time 0ns\n",
+        value);
+  };
+  for (const std::string_view value :
+       {"4x", "-1", "", "18446744073709551616"}) {
+    EXPECT_EQ(
+        draws_of({std::format("+lyra+seed={}", value)}, ignored(value)),
+        unseeded)
+        << "'" << value << "' on " << backend;
+  }
+  EXPECT_EQ(
+      draws_of(
+          {"+lyra+seed=42", "+lyra+seed=4x"},
+          ignored("4x") + starts_from("42")),
+      given.at("42"))
+      << backend;
+
+  std::set<std::string> others;
+  std::set<std::string> of_the_same_number;
+  for (const auto& [name, value] :
+       draws_of({"+lyra+seed=42", "+same=42"}, starts_from("42"))) {
+    (name.starts_with("same_") ? of_the_same_number : others).insert(value);
+  }
+  EXPECT_EQ(of_the_same_number.size(), 4U) << backend;
+  for (const std::string& value : of_the_same_number) {
+    EXPECT_FALSE(others.contains(value)) << value << " on " << backend;
+  }
 }
 
 // A dump file that cannot be opened fails the task that asked for it, at the

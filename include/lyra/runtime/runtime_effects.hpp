@@ -18,6 +18,7 @@
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/region.hpp"
+#include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/trigger.hpp"
@@ -484,6 +485,10 @@ class RuntimeEffects {
   // while nothing of the design is executing -- `svGetScope` outside an
   // imported subroutine (LRM 35.5.3) reports a null scope rather than faulting.
   [[nodiscard]] auto TryRunning() -> RunningState*;
+
+  // The seed of the run, which every container's initialization generator
+  // starts from (LRM 18.14.1).
+  [[nodiscard]] auto Seed() const -> RunSeed;
 
   // The seed every `$random` called with no seed advances (LRM 20.14.1).
   [[nodiscard]] auto UnseededRandomSeed() -> std::int32_t&;
